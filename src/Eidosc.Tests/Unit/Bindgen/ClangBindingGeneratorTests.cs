@@ -95,7 +95,9 @@ public sealed class ClangBindingGeneratorTests
         var result = new BindingPackageGenerator().Generate(new BindingPackageGenerateOptions(packageDir, Check: false, NoShim: false));
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
+        Assert.Contains("Demo :: module {", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("Raw :: module", raw, StringComparison.Ordinal);
 
         // struct → @[repr(c)]
         Assert.Contains("@[repr(c)]", raw, StringComparison.Ordinal);
@@ -150,7 +152,7 @@ public sealed class ClangBindingGeneratorTests
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         Assert.Contains("@[extern(c, name: \"eidos_shim_make_point\")]", raw, StringComparison.Ordinal);
         Assert.Contains("export make_point :: Int32 -> Int32 -> RawPtr need ffi;", raw, StringComparison.Ordinal);
 
@@ -182,7 +184,7 @@ public sealed class ClangBindingGeneratorTests
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         // 窄标量以原生位宽直接过 FFI 边界（E5337 收口），不再生成窄化 shim
         Assert.Contains("export demo :: Int32 -> UInt32 -> Int32 need ffi;", raw, StringComparison.Ordinal);
         Assert.Contains("@[extern(c, name: \"demo\")]", raw, StringComparison.Ordinal);
@@ -222,7 +224,7 @@ public sealed class ClangBindingGeneratorTests
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         Assert.Contains("export draw_vec :: Float32 -> Float32 -> Float32 -> Unit need ffi;", raw, StringComparison.Ordinal);
         Assert.Contains("export begin2d :: Float32 -> Float32 -> Float32 -> Unit need ffi;", raw, StringComparison.Ordinal);
 
@@ -277,7 +279,7 @@ public sealed class ClangBindingGeneratorTests
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         // enum + union 对 ↦ 单个和类型（case-type 形式）
         Assert.Contains("export EventValue :: type { KindClick :: type(Int32), KindMove :: type(Float32) }", raw, StringComparison.Ordinal);
         Assert.Contains("export event_value_decode :: RawPtr -> EventValue need ffi", raw, StringComparison.Ordinal);
@@ -295,7 +297,7 @@ public sealed class ClangBindingGeneratorTests
         Assert.Contains("void* eidos_shim_struct_Event_payload_ptr(void* p)", shim, StringComparison.Ordinal);
 
         // 生成模块过完整语义管线（extern + ADT + decode/encode）
-        var rawPath = Path.Combine(packageDir, "src", "raw.eidos");
+        var rawPath = Path.Combine(packageDir, "src", "demo.eidos");
         var pipeline = new Eidosc.Pipeline.CompilationPipeline(
             File.ReadAllText(rawPath),
             new Eidosc.Pipeline.CompilationOptions
@@ -347,7 +349,7 @@ public sealed class ClangBindingGeneratorTests
         var result = new BindingPackageGenerator().Generate(new BindingPackageGenerateOptions(packageDir, Check: false, NoShim: false));
 
         Assert.True(result.Success);
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         Assert.Contains("// SKIP tagged union Value: union member 'Value.missing_member' not found", raw, StringComparison.Ordinal);
     }
 
@@ -373,7 +375,7 @@ public sealed class ClangBindingGeneratorTests
         var result = new BindingPackageGenerator().Generate(new BindingPackageGenerateOptions(packageDir, Check: false, NoShim: true));
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         Assert.Contains("// SKIP box_area: struct parameter 'b' contains unsplittable fields (union/array/unknown)", raw, StringComparison.Ordinal);
     }
 
@@ -401,7 +403,7 @@ public sealed class ClangBindingGeneratorTests
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         // mixed：可拆分的 Good + 不可拆分的 Bad → 整函数 SKIP，不产出缺参数坏绑定
         Assert.Contains("// SKIP mixed: struct parameter 'b' contains unsplittable fields (union/array/unknown)", raw, StringComparison.Ordinal);
         Assert.Contains("export only_good :: Int32 -> Int32 -> Unit need ffi;", raw, StringComparison.Ordinal);
@@ -430,7 +432,7 @@ public sealed class ClangBindingGeneratorTests
         var result = new BindingPackageGenerator().Generate(new BindingPackageGenerateOptions(packageDir, Check: false, NoShim: true));
 
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(packageDir, "src", "demo.eidos"));
         Assert.Contains("export a :: Unit -> Unit need ffi;", raw, StringComparison.Ordinal);
         Assert.Contains("export c :: Unit -> Unit need ffi;", raw, StringComparison.Ordinal);
         Assert.DoesNotContain("export b ::", raw, StringComparison.Ordinal);
