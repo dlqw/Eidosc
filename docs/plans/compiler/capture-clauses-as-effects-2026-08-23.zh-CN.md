@@ -104,12 +104,50 @@ own/move 不引入新 effect 标签：克隆是纯函数语义，捕获义务完
 - **对 stdlib 立即受益**：`and_pred`/`both` 等可以改写为
   `fn own(value) v => ...` 形态（消除前置克隆变量）。
 
-## 4. 后续（不在 v1）
+## 4. 后续（v2 已落字段路径；ref 与 effect 行设计定稿）
 
-- `ref(x)` 借用捕获：非逃逸闭包（已有栈提升判定 `MirToLlvmConverter.CallLowering.cs:104`）
-  携带借用区域；逃逸闭包诊断拒绝。
-- 捕获义务进闭包类型 effect 行（`(A -> B) need own(T)`），让高阶组合子按需传播。
-- 字段路径捕获 `own(foo.{a, b})`（文章的批量访问）。
+### 4.1 字段路径捕获（已落地 2026-08-23 v2）
+
+`own(p.heavy)` / `own(p.{a, b})` / `own(o.inner.val)`（深路径）/ `move(p.field)`。
+脱糖：生成 `let _cap_p_heavy = <clone(ref p.heavy)> / p.field`，并以反射重写器把
+闭包体内匹配的成员链（MethodCallExpr 链）改指新绑定。`move(p.field)` 即常规
+字段读取 let——RC 载荷字段为保留共享，不引入新语义（实测无 E1001 部分移动）。
+
+### 4.2 `ref(x)` 借用捕获与捕获 effect 行（设计定稿，待实现）
+
+**为什么不能简单做**：`ref(x)` 的价值在于把闭包传给组合子（map/filter/spawn），
+而这意味着闭包值逃逸出创建表达式。健全性要求类型系统知道「这个闭包持有借用」。
+分析过三条捷径均不成立：
+
+- 直接调用式闭包（IIFE）：等价于 `f(ref x)`，无增益；
+- 闭包体内影子 `let x = ref x`：借用在载荷中存活，但借用检查器不追踪闭包载荷
+  内的借用，外层 x 可在闭包仍存活时被移动 → 悬垂；
+- 调用期急切解引用 + 语法限制不逃逸：把闭包传给组合子即逃逸，恰是核心用例。
+
+**架构（capture-clauses-as-effects 的完整形态）**：
+
+1. 内建 effect 标签 `borrow`（与 `ffi`/`io` 同级的封闭内建，非用户可声明）。
+2. `fn ref(x) ...` 的闭包类型携带 `need borrow`：`TyFun.Effects` 加入 `borrow` 标签；
+   捕获按 `Ref[T]` 参数物化（合成闭包函数首位捕获参为 `Ref[T]`，体内经隐式
+   解引用读取——需要 MirBuilder 在捕获参绑定处插入 entry 解引用局部）。
+3. **感染与授权走既有 effect 代数**：接受 `need borrow` 闭包的函数，其自身推断
+   effect 并入 `borrow`（EffectInferer 既有定点传播即可承载）；`EffectAuthorizationChecker`
+   在调用点要求 `borrow ⊆ 可用能力`。由此：把 borrow 闭包存入全局/返回/传给
+   未声明 borrow 的参数，都会在类型层被拒绝（E3003）——逃逸即不可编译。
+4. `main` 等入口不授予 `borrow`（借用不可越过程序边界）。
+5. 借用活跃性：捕获处登记 `ActiveBorrow(x)`，以闭包局部的活跃区间为借用区间
+   （需要 BorrowChecker 为「闭包载荷持有借用」增加一种 provenance；NLL 式结束
+   于闭包最后使用）。
+
+该设计使「捕获即 effect」字面成立：own/move 是纯编译期仿射事实（无标签），
+ref 是运行期真实effect（borrow 标签 + OCap 授权 + 类型感染）。实现规模：
+EffectTag 注册 + TypeInferer 感染 + 捕获参数化 + BorrowChecker provenance，
+估计 2-3 个专注工作日。
+
+### 4.3 与 stdlib 的联动（待 ref 落地后）
+
+`map/filter` 的闭包参已有 `E: effects` 行参——ref 闭包传入即自然要求
+`map need borrow` 实例化，组合子无需改动签名（行多态已就位）。
 
 ## 5. 当前状态
 
@@ -118,7 +156,6 @@ own/move 不引入新 effect 标签：克隆是纯函数语义，捕获义务完
 - [x] 语法解析（上下文关键字 own/move，`fn own(a, b) ...`）
 - [x] own 影子克隆脱糖（解析期块重写 + prelude 内部 clone 解析，无需 import）
 - [x] 诊断（非 Clone → E2001；未出现名字静默跳过）
-- [x] 测试（CaptureClauses 四门全过：own 克隆/默认移动对照/混合/非 Clone）
-- [ ] `ref(x)` 借用捕获（需闭包逃逸分析 + 借用检查扩展）
-- [ ] 捕获义务进闭包类型 effect 行
-- [ ] 字段路径捕获 `own(foo.{a, b})`
+- [x] 测试（v1 四门 + v2 字段路径五门全过）
+- [x] 字段路径捕获 `own(p.a)` / `own(p.{a, b})` / 深路径 / `move(p.field)`（v2）
+- [ ] `ref(x)` 借用捕获 + `borrow` 内建 effect 行（§4.2 设计定稿，待实现）
