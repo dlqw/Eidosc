@@ -142,6 +142,8 @@ public sealed partial class MirBuilder
 
     private void EmitStore(MirPlace target, MirOperand value, SourceSpan span)
     {
+        ValidateStoreThroughReferenceDeref(target, span);
+
         if (value is MirPlace { Kind: PlaceKind.Local } sourcePlace)
         {
             PropagateKnownListLength(target, sourcePlace);
@@ -160,6 +162,77 @@ public sealed partial class MirBuilder
             Value = storeValue,
             Span = span
         });
+    }
+
+    /// <summary>
+    /// 经解引用位的写入把关（capture-clauses/dense-memory 通道）：
+    /// (1) 目标位链穿过共享借用（Ref）的解引用基——共享借用只读，写字拒绝；
+    /// (2) 解引用目标是聚合（TyCon 装载）类型的整对象重绑存储——后端以
+    /// 对象指针传 MRef，重绑需写槽位，当前把指针写进负载（损坏），改为明确
+    /// 诊断：经引用的记录写请逐字段进行（(*p).m = v）。
+    /// </summary>
+    private void ValidateStoreThroughReferenceDeref(MirPlace target, SourceSpan span)
+    {
+        var current = target;
+        while (current is { Kind: PlaceKind.Field or PlaceKind.Index or PlaceKind.Deref })
+        {
+            if (current.Kind == PlaceKind.Deref)
+            {
+                if (current.Base is MirPlace { Kind: PlaceKind.Local } basePlace)
+                {
+                    var baseType = ResolveLocalType(basePlace.Local);
+                    if (IsSharedReferenceType(baseType))
+                    {
+                        Diagnostics.Add(Diagnostic.Diagnostic.Error(
+                            "cannot write through a shared borrow (Ref); use MRef for writable borrows",
+                            "E1102")
+                            .WithLabel(span, "write through shared borrow"));
+                    }
+                }
+
+                if (ReferenceEquals(current, target) &&
+                    IsAggregateRecordType(current.TypeId is { IsValid: true } ? current.TypeId : target.TypeId))
+                {
+                    // 仅整对象重绑存储（目标位本身是解引用）拒绝；字段写
+                    // ((*p).m = v，目标位是 Field/Deref 链）是支持通道。
+                    Diagnostics.Add(Diagnostic.Diagnostic.Error(
+                        "whole-object assignment through a reference deref is not supported for record types; write fields individually (e.g. (*p).m = value)",
+                        "E1103")
+                            .WithLabel(span, "field-wise writes required through references"));
+                }
+
+                return;
+            }
+
+            current = current.Base as MirPlace;
+        }
+    }
+
+    private bool IsSharedReferenceType(TypeId typeId)
+    {
+        return typeId.IsValid &&
+               ((_typeDescriptorsById.TryGetValue(typeId.Value, out var descriptor) &&
+                 descriptor is TypeDescriptor.Ref) ||
+                (_dynamicTypeKeysById.TryGetValue(typeId.Value, out var typeKey) &&
+                 TypeKeyParsing.TryParseTypeDescriptor(typeKey, out descriptor) &&
+                 descriptor is TypeDescriptor.Ref));
+    }
+
+    private bool IsAggregateRecordType(TypeId typeId)
+    {
+        if (!typeId.IsValid)
+        {
+            return false;
+        }
+
+        if (_typeDescriptorsById.TryGetValue(typeId.Value, out var descriptor) ||
+            (_dynamicTypeKeysById.TryGetValue(typeId.Value, out var typeKey) &&
+             TypeKeyParsing.TryParseTypeDescriptor(typeKey, out descriptor)))
+        {
+            return descriptor is TypeDescriptor.TyCon;
+        }
+
+        return false;
     }
 
     private bool CanContinueCurrentBlock()

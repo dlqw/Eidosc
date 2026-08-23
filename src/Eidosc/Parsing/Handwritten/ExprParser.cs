@@ -2478,12 +2478,28 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
             offset++;
         }
 
-        if (!TokenKind.IsAnyIdentifier(ctx.Peek(offset)))
+        // 括号包裹的解引用头（(*p).x = v / (*p).x[i] = v）：跳过括号对后
+        // 继续按标识符位扫描——显式解引用的成员写是借用写（MRef 臂的通道）。
+        var parenthesizedDeref = false;
+        if (string.Equals(ctx.GetText(ctx.Peek(offset)), "(", StringComparison.Ordinal) &&
+            string.Equals(ctx.GetText(ctx.Peek(offset + 1)), "*", StringComparison.Ordinal) &&
+            TokenKind.IsAnyIdentifier(ctx.Peek(offset + 2)) &&
+            string.Equals(ctx.GetText(ctx.Peek(offset + 3)), ")", StringComparison.Ordinal))
         {
-            return false;
+            isComplexPlace = true;
+            parenthesizedDeref = true;
+            offset += 4;
         }
 
-        offset++;
+        if (!parenthesizedDeref)
+        {
+            if (!TokenKind.IsAnyIdentifier(ctx.Peek(offset)))
+            {
+                return false;
+            }
+
+            offset++;
+        }
         while (offset < 256)
         {
             var text = ctx.GetText(ctx.Peek(offset));

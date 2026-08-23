@@ -396,6 +396,12 @@ public sealed partial class MirToLlvmConverter
 
         var baseValue = basePlace.Kind switch
         {
+            // 经解引用位的 inline 聚合（derive(Copy) 记录等 by-value struct）：
+            // 解引用基的指针即存储地址——先整结构 load 再建临时 alloca 会让
+            // 经 MRef 的字段写落进临时（写丢失，MRef 臂缺陷的根因）。
+            PlaceKind.Deref when basePlace.Base is MirPlace derefBase &&
+                LowerStorageTypeIdOrReport(basePlace.TypeId, "deref aggregate base") is LlvmStructType or LlvmArrayType =>
+                CoerceToPointer(ConvertPlace(derefBase)),
             PlaceKind.Local or PlaceKind.Deref => ConvertPlace(basePlace),
             _ => MaterializePlaceValue(basePlace, basePlace.TypeId, tempPrefix)
         };

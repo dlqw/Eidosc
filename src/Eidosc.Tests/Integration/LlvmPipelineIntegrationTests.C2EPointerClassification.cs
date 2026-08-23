@@ -233,4 +233,109 @@ public partial class LlvmPipelineIntegrationTests
         Assert.Equal(referenceExit, execution.ExitCode);
         Assert.Equal(46, execution.ExitCode);
     }
+
+    /// <summary>
+    /// MRef 臂（dense-memory Phase 1 可写臂）：非 const R* 值记录参数在成员读写
+    /// 不逃逸时提升为 MRef[R]——签名、成员写（(*p).m = v 经解引用位的字段写，
+    /// E1103 使整对象重绑不可达）、&amp;局部 → mref 局部 适配，全程不经 Ffi。
+    /// </summary>
+    [Fact]
+    [Trait(TestCategories.Category, TestCategories.Native)]
+    public void C2E_PointerClassification_MRefWritableArm_ParityWithClang()
+    {
+        if (!ToolExists("clang"))
+        {
+            return;
+        }
+
+        const string cSource = """
+            struct Point { int x; int y; };
+
+            int bump_x(struct Point* p)
+            {
+                p->x = p->x + 1;
+                return p->x;
+            }
+
+            int scale_both(struct Point* p, int k)
+            {
+                p->x = p->x * k;
+                p->y = p->y * k;
+                return p->x + p->y;
+            }
+
+            int forward_bump(struct Point* p) { return bump_x(p); }
+
+            int compute(void)
+            {
+                struct Point pt = { 3, 4 };
+                int a = bump_x(&pt);
+                int b = scale_both(&pt, 10);
+                int c = forward_bump(&pt);
+                return a * 100000 + b * 10 + c;
+            }
+            """;
+
+        var referenceExit = RunCReference(cSource, "int compute(void);\nint main(void) { return compute(); }\n");
+        var translated = TranslateC2E(cSource);
+        Assert.Contains("bump_x :: MRef[Point] -> Int", translated, StringComparison.Ordinal);
+        Assert.Contains("scale_both :: MRef[Point] -> Int -> Int", translated, StringComparison.Ordinal);
+        Assert.Contains("forward_bump :: MRef[Point] -> Int", translated, StringComparison.Ordinal);
+        Assert.Contains("(*p).x = (*p).x + 1", translated, StringComparison.Ordinal);
+        Assert.Contains("(*p).y = (*p).y * k", translated, StringComparison.Ordinal);
+        Assert.Contains("bump_x(mref pt)", translated, StringComparison.Ordinal);
+        Assert.Contains("scale_both(mref pt, 10)", translated, StringComparison.Ordinal);
+        Assert.Contains("bump_x(p)", translated, StringComparison.Ordinal);
+        Assert.DoesNotContain("import std.Ffi", translated, StringComparison.Ordinal);
+
+        var eidosSource = translated + """
+
+            main :: Unit -> Int
+            {
+                _ => compute()
+            }
+            """;
+
+        var execution = CompileAndRunSourceAtNative(
+            eidosSource,
+            "c2e_mref_arm_native.eidos",
+            "c2e_mref_arm_native");
+
+        Assert.Equal(referenceExit, execution.ExitCode);
+        // bump_x: (3+1)=4 → a=4；scale_both(10)：(4*10)+(4*10)=80 → b=80；
+        // forward_bump: (40+1)=41 → c=41。4*100000 + 80*10 + 41 = 400841。
+        Assert.Equal(400841, execution.ExitCode);
+    }
+
+    /// <summary>
+    /// MRef 臂降级：整对象解引用写（*p = R{...}）不可经借用投影（E1103），
+    /// 保持 RawPtr 地板。
+    /// </summary>
+    [Fact]
+    public void C2E_PointerClassification_WholeObjectWriteStaysRawPtr()
+    {
+        Assert.True(ClangNative.TryLoad(out var loadError, out var api), loadError);
+        var dir = Path.Combine(Path.GetTempPath(), $"c2e_mrefdemote_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cPath = Path.Combine(dir, "input.c");
+            File.WriteAllText(cPath, """
+                struct Point { int x; int y; };
+                int replace_all(struct Point* p, int v)
+                {
+                    *p = (struct Point){ v, v };
+                    return p->x + p->y;
+                }
+                """);
+            var result = new CBodyTranslator(api!).Translate(cPath);
+            // 整对象解引用写不可经借用投影（E1103 通道外）——不得提升为 MRef
+            //（复合字面量本身不受支持时函数留在跳过列表，同样不产生 MRef 签名）。
+            Assert.DoesNotContain("MRef[Point]", result.Source, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 }
