@@ -8,6 +8,17 @@ namespace Eidosc.Tests.Unit.Bindgen;
 public sealed class BindingPackageGeneratorTests
 {
     [Fact]
+    public void ModuleNaming_DerivesFlatModuleNameFromLibrary()
+    {
+        Assert.Equal("Raylib", BindingModuleNaming.GetModuleName("raylib"));
+        Assert.Equal("Sdl2", BindingModuleNaming.GetModuleName("sdl2"));
+        Assert.Equal("MyLib", BindingModuleNaming.GetModuleName("my_lib"));
+        Assert.Equal("MyLib", BindingModuleNaming.GetModuleName("my-lib"));
+        Assert.Equal("Native", BindingModuleNaming.GetModuleName(null));
+        Assert.Equal("src/raylib.eidos", BindingModuleNaming.GetEntryPath("raylib"));
+    }
+
+    [Fact]
     public void Initialize_CreatesBindingPackageSkeleton()
     {
         using var workspace = TestTempWorkspace.Create("eidosc_bindgen");
@@ -40,6 +51,7 @@ public sealed class BindingPackageGeneratorTests
         Assert.Contains("headers = [\"../demo.h\"]", spec, StringComparison.Ordinal);
         Assert.Contains("includePaths = [\"../include\"]", spec, StringComparison.Ordinal);
         Assert.Contains("nativeSources = [\"../native/demo.c\"]", spec, StringComparison.Ordinal);
+        Assert.DoesNotContain("[[modules]]", spec, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -48,10 +60,10 @@ public sealed class BindingPackageGeneratorTests
         using var workspace = TestTempWorkspace.Create("eidosc_bindgen");
         var tempDir = workspace.Root;
         File.WriteAllText(Path.Combine(tempDir, "demo.h"), """
-                typedef struct DemoPoint { int x; int y; } DemoPoint;
-                typedef enum DemoMode { DEMO_A = 1, DEMO_B = 2 } DemoMode;
-                void demo_init(int width, int height);
-                int demo_key_down(int key);
+                typedef struct Point { int x; int y; } Point;
+                typedef enum Mode { MODE_A = 1, MODE_B = 2 } Mode;
+                void app_init(int width, int height);
+                int key_down(int key);
                 """);
         File.WriteAllText(Path.Combine(tempDir, BindingPackageGenerator.SpecFileName), """
                 package = "dev.eidos.demo"
@@ -64,12 +76,12 @@ public sealed class BindingPackageGeneratorTests
 
                 [[wrappers]]
                 module = "window"
-                raw = "demo_init"
+                raw = "app_init"
                 name = "init"
 
                 [[wrappers]]
                 module = "input"
-                raw = "demo_key_down"
+                raw = "key_down"
                 name = "key_down"
                 """);
 
@@ -82,11 +94,13 @@ public sealed class BindingPackageGeneratorTests
         Assert.Null(manifest.Ffi.Libraries);
         Assert.Contains("""nativeSources = ["native/demo.c"]""", File.ReadAllText(Path.Combine(tempDir, EidosProjectConfigurationLoader.DefaultFileName)));
 
-        var rawPath = Path.Combine(tempDir, "src", "raw.eidos");
+        var rawPath = Path.Combine(tempDir, "src", "demo.eidos");
         var raw = File.ReadAllText(rawPath);
-        Assert.Contains("""@[extern(c, name: "demo_init")]""", raw, StringComparison.Ordinal);
-        Assert.Contains("""export demo_init :: Int32 -> Int32 -> Unit need ffi;""", raw, StringComparison.Ordinal);
-        Assert.Contains("export demo_a :: Int = 1;", raw, StringComparison.Ordinal);
+        Assert.Contains("Demo :: module {", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("Raw :: module", raw, StringComparison.Ordinal);
+        Assert.Contains("""@[extern(c, name: "app_init")]""", raw, StringComparison.Ordinal);
+        Assert.Contains("""export app_init :: Int32 -> Int32 -> Unit need ffi;""", raw, StringComparison.Ordinal);
+        Assert.Contains("export mode_a :: Int = 1;", raw, StringComparison.Ordinal);
         Assert.Contains("@[repr(c)]", raw, StringComparison.Ordinal);
         Assert.DoesNotContain("link \"demo\"", raw, StringComparison.Ordinal);
 
@@ -94,7 +108,7 @@ public sealed class BindingPackageGeneratorTests
         var wrapper = File.ReadAllText(wrapperPath);
         Assert.Contains("Window :: module", wrapper, StringComparison.Ordinal);
         Assert.Contains("export init :: Int32 -> Int32 -> Unit", wrapper, StringComparison.Ordinal);
-        Assert.Contains("Raw.demo_init(arg0, arg1)", wrapper, StringComparison.Ordinal);
+        Assert.Contains("Demo.app_init(arg0, arg1)", wrapper, StringComparison.Ordinal);
         AssertGeneratedSourcePassesDenyStyle(rawPath);
         AssertGeneratedSourcePassesDenyStyle(wrapperPath);
     }
@@ -122,8 +136,8 @@ public sealed class BindingPackageGeneratorTests
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var wrapper = File.ReadAllText(Path.Combine(tempDir, "src", "window.eidos"));
         Assert.Contains("export should_close :: Unit -> Int", wrapper, StringComparison.Ordinal);
-        Assert.Contains("_ => Raw.demo_should_close()", wrapper, StringComparison.Ordinal);
-        Assert.DoesNotContain("Raw.demo_should_close(())", wrapper, StringComparison.Ordinal);
+        Assert.Contains("_ => Demo.demo_should_close()", wrapper, StringComparison.Ordinal);
+        Assert.DoesNotContain("Demo.demo_should_close(())", wrapper, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -141,7 +155,7 @@ public sealed class BindingPackageGeneratorTests
         var result = new BindingPackageGenerator().Generate(new BindingPackageGenerateOptions(tempDir, Check: false, NoShim: true));
 
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
-        var raw = File.ReadAllText(Path.Combine(tempDir, "src", "raw.eidos"));
+        var raw = File.ReadAllText(Path.Combine(tempDir, "src", "ssl.eidos"));
         Assert.Contains("@[extern(c, name: \"SSL_CTX_new\")]", raw, StringComparison.Ordinal);
         Assert.Contains("export ssl_ctx_new :: Unit -> Unit need ffi;", raw, StringComparison.Ordinal);
         Assert.DoesNotContain("SSL_CTX_new ::", raw, StringComparison.Ordinal);

@@ -95,14 +95,7 @@ public sealed class BindingPackageGenerator
             LinkerFlags = linkerFlags.ToArray(),
             ParseMode = parseMode,
             ClangDefines = clangDefines?.ToArray(),
-            ClangArgs = clangArgs?.ToArray(),
-            Modules =
-            [
-                new BindingModuleRule
-                {
-                    Name = "raw"
-                }
-            ]
+            ClangArgs = clangArgs?.ToArray()
         };
 
         var specPath = Path.Combine(packageDirectory, SpecFileName);
@@ -125,7 +118,7 @@ public sealed class BindingPackageGenerator
         {
             new(Path.Combine(packageDirectory, EidosProjectConfigurationLoader.DefaultFileName),
                 GenerateManifest(spec, noShim ? null : CreateShimPathIfNeeded(ir))),
-            new(Path.Combine(packageDirectory, "src", "raw.eidos"), rawResult.Source)
+            new(Path.Combine(packageDirectory, BindingModuleNaming.GetEntryPath(spec.Library)), rawResult.Source)
         };
 
         foreach (var wrapper in wrappers)
@@ -214,7 +207,7 @@ public sealed class BindingPackageGenerator
                 new EidosProjectTargetManifestDocument
                 {
                     Name = "lib",
-                    Entry = "src/raw.eidos",
+                    Entry = BindingModuleNaming.GetEntryPath(spec.Library),
                     Kind = "library"
                 }
             ],
