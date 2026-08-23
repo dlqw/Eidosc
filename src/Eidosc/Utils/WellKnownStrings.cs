@@ -166,6 +166,11 @@ public static class WellKnownStrings
     {
         public const string FFI = "ffi";
         public const string IO = "io";
+
+        /// <summary>闭包借用捕获（capture-clauses §4.2）：ref(x) 闭包类型携带的
+        /// 内建 effect 标签——借用闭包只能经开放 effect 行流动，逃逸进封闭行
+        /// （模块绑定/闭签名参数/返回类型）在合一处拒绝。</summary>
+        public const string BORROW = "borrow";
     }
 
     /// <summary>

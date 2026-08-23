@@ -1423,7 +1423,10 @@ public sealed partial class TypeInferer
 
         if (expectedFunctionType != null)
         {
-            return _substitution.Apply(expectedFunctionType);
+            var applied = _substitution.Apply(expectedFunctionType);
+            return lambda.RefCaptureNames.Count > 0 && applied is TyFun appliedFun
+                ? AddBorrowEffectToChain(appliedFun)
+                : applied;
         }
 
         Type lambdaType = _substitution.Apply(resultType);
@@ -1436,7 +1439,56 @@ public sealed partial class TypeInferer
             };
         }
 
-        return lambdaType;
+        // ref 借用捕获（capture-clauses §4.2）：闭包类型携带内建 borrow 标签——
+        // 调用点经 effect 行感染调用方，封闭行位置（模块绑定/闭签名参数/返回
+        /// 类型）在 UnifyEffectRow 处拒绝逃逸。
+        return lambda.RefCaptureNames.Count > 0 && lambdaType is TyFun freshFun
+            ? AddBorrowEffectToChain(freshFun)
+            : lambdaType;
+    }
+
+    /// <summary>内建 borrow effect 标签（名字键控，与 ffi/io 同族）。</summary>
+    private static readonly EffectTag BorrowEffectTag = new()
+    {
+        Name = WellKnownStrings.BuiltinAbilities.BORROW
+    };
+
+    /// <summary>把 borrow 并入链上每一级箭头的 effect 行（期望类型路径同样并入，
+    /// 保证组合子行参 E 与 {borrow} 合一后感染传播）。</summary>
+    private static TyFun AddBorrowEffectToChain(TyFun function)
+    {
+        var chain = new List<TyFun>();
+        var current = function;
+        while (current != null)
+        {
+            chain.Add(current);
+            current = current.Result as TyFun;
+        }
+
+        TyFun rebuilt = chain[^1] with
+        {
+            Effects = AddBorrowEffect(chain[^1].Effects)
+        };
+        for (var i = chain.Count - 2; i >= 0; i--)
+        {
+            rebuilt = chain[i] with
+            {
+                Result = rebuilt,
+                Effects = AddBorrowEffect(chain[i].Effects)
+            };
+        }
+
+        return rebuilt;
+    }
+
+    private static EffectRow AddBorrowEffect(EffectRow? row)
+    {
+        // 只保留具体标签并加入 borrow，丢弃行变量：期望路径的行参 E 需在调用方
+        // 经 Bind(E, {标签+borrow}) 实例化（E = E + borrow 不可满足）。
+        var tags = row != null && !row.IsPure
+            ? row.Effects.Add(BorrowEffectTag)
+            : [BorrowEffectTag];
+        return new EffectRow(tags);
     }
 
     private Type GetExpectedLambdaResultType(TyFun expectedFunctionType, int consumedParameterCount)

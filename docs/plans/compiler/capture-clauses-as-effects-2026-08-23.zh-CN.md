@@ -113,7 +113,7 @@ own/move 不引入新 effect 标签：克隆是纯函数语义，捕获义务完
 闭包体内匹配的成员链（MethodCallExpr 链）改指新绑定。`move(p.field)` 即常规
 字段读取 let——RC 载荷字段为保留共享，不引入新语义（实测无 E1001 部分移动）。
 
-### 4.2 `ref(x)` 借用捕获与捕获 effect 行（设计定稿，待实现）
+### 4.2 `ref(x)` 借用捕获与捕获 effect 行（已落地 2026-08-23 v3）
 
 **为什么不能简单做**：`ref(x)` 的价值在于把闭包传给组合子（map/filter/spawn），
 而这意味着闭包值逃逸出创建表达式。健全性要求类型系统知道「这个闭包持有借用」。
@@ -144,7 +144,35 @@ ref 是运行期真实effect（borrow 标签 + OCap 授权 + 类型感染）。�
 EffectTag 注册 + TypeInferer 感染 + 捕获参数化 + BorrowChecker provenance，
 估计 2-3 个专注工作日。
 
-### 4.3 与 stdlib 的联动（待 ref 落地后）
+
+### 4.2.1 §4.2 落地记录（2026-08-23 v3）
+
+- **语法**：`fn ref(x) (p) => body`（`ref` 是关键字——与 ref/mref 前缀运算符同源；
+  子句循环对关键字与上下文标识符分别判定）。可与 own/move 混用。
+- **机制（MIR 捕获参数化，非脱糖）**：借用捕获物化为合成闭包函数的捕获参
+  `Ref[T]`（名 `_refcap_x`，符号置空），创建调用实参为重新类型化的捕获位
+  （place-as-reference，借用句柄入载荷，Ref 句柄 Copy——不移动原值）；
+  函数体首插入 `let x = *_refcap_x` 入口解引用绑定（同符号同名 HirVal 遮蔽，
+  读取发生在调用期）。局部 ref 绑定（`r := ref x`）在当前 codegen 损坏，
+  故不能走影子-ref 脱糖——参数位 Ref 是完好的通道（`f(ref x)` 一直工作）。
+- **类型（borrow 内建 effect）**：`InferLambda` 给 lambda 类型链各级并入
+  `{borrow}`（丢弃期望行的行变量——`E = E + borrow` 不可满足；E 在调用方经
+  `Bind(E, {标签+borrow})` 实例化，组合子自然感染）。
+- **授权（环境能力）**：`EffectAuthorizationChecker` 在函数能力压栈处并入
+  borrow（任何函数体内可创建/调用借用闭包）；义务侧经 effect 行感染传播。
+- **逃逸拒绝（经行合一）**：`UnifyFun` 合一 effect 行——借用闭包进入封闭行
+  位置（返回类型/闭签名参数/模块绑定）即 `{}` vs `{borrow}` 类型错误，
+  无法离开创建函数。
+- **已知边界（v1 未解）**：闭包载荷借用的活跃性未接入 BorrowChecker——
+  借用存活期间移动被捕获值是未定义行为（实测不崩溃但无诊断；既有
+  「消费即结束借用」语义与载荷借用冲突，需要新的 provenance 种类）。
+  类型层逃逸拒绝已防住主要风险（闭包不越出创建函数 ⇒ 被借用值的存活域
+  覆盖闭包的存活域，除了「创建函数内部提前移动」这一种形态）。
+- **测试门**（六门全过）：非 Clone 类型借用（83 对拍，own 需 Clone 而 ref 不
+  需要）、行多态组合子感染（10）、`Seq.map` 承接借用闭包（70）、封闭行返回
+  逃逸拒绝、封闭签名参数逃逸拒绝、own+ref 混用（82）。
+
+### 4.3 与 stdlib 的联动（已随 v3 验证）
 
 `map/filter` 的闭包参已有 `E: effects` 行参——ref 闭包传入即自然要求
 `map need borrow` 实例化，组合子无需改动签名（行多态已就位）。
@@ -158,4 +186,5 @@ EffectTag 注册 + TypeInferer 感染 + 捕获参数化 + BorrowChecker provenan
 - [x] 诊断（非 Clone → E2001；未出现名字静默跳过）
 - [x] 测试（v1 四门 + v2 字段路径五门全过）
 - [x] 字段路径捕获 `own(p.a)` / `own(p.{a, b})` / 深路径 / `move(p.field)`（v2）
-- [ ] `ref(x)` 借用捕获 + `borrow` 内建 effect 行（§4.2 设计定稿，待实现）
+- [x] `ref(x)` 借用捕获 + `borrow` 内建 effect 行（v3 落地，含六门测试；见下方落地记录）
+- [ ] 闭包载荷借用的 BorrowChecker 活跃性登记（v3 已知边界，见落地记录）

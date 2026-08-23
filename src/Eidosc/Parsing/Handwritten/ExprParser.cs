@@ -1248,9 +1248,22 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         var ownNames = new List<string>();
         var ownPaths = new List<List<string>>();
         var movePaths = new List<List<string>>();
-        while (TokenKind.IsAnyIdentifier(ctx.Current) &&
-               ctx.GetText() is "own" or "move" &&
-               ctx.CheckPeek(1, "("))
+        var refNames = new List<string>();
+
+        // ref 是关键字（ref/mref 前缀运算符），own/move 是上下文标识符。
+        bool IsCaptureClauseStart()
+        {
+            if (ctx.Check("ref"))
+            {
+                return ctx.CheckPeek(1, "(");
+            }
+
+            return TokenKind.IsAnyIdentifier(ctx.Current) &&
+                ctx.GetText() is "own" or "move" &&
+                ctx.CheckPeek(1, "(");
+        }
+
+        while (IsCaptureClauseStart())
         {
             var mode = ctx.GetText();
             ctx.Advance();
@@ -1267,6 +1280,13 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
 
                     var baseName = ctx.GetText();
                     ctx.Advance();
+                    if (mode == "ref")
+                    {
+                        // ref(x)：整值借用捕获——名字列表，无字段路径形态。
+                        refNames.Add(baseName);
+                        goto clauseItemDone;
+                    }
+
                     var segments = new List<string> { baseName };
                     if (ctx.Match("."))
                     {
@@ -1311,6 +1331,8 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
                     {
                         ownNames.Add(baseName);
                     }
+
+                clauseItemDone:;
                 }
                 while (ctx.Match(","));
             }
@@ -1342,6 +1364,11 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         var body = ParseExpr();
         lambda.SetBody(body);
         lambda.SetSpan(ctx.SpanFrom(startToken));
+        foreach (var refName in refNames)
+        {
+            lambda.AddRefCaptureName(refName);
+        }
+
         var hasClauses = ownNames.Count > 0 || ownPaths.Count > 0 || movePaths.Count > 0;
         return hasClauses ? DesugarCaptureClauses(lambda, ownNames, ownPaths, movePaths, lambda.Span) : lambda;
     }

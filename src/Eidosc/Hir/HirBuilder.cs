@@ -2550,6 +2550,15 @@ public sealed partial class HirBuilder
         }
 
         var captures = CollectLambdaCaptures(lambda);
+        if (lambda.RefCaptureNames.Count > 0)
+        {
+            var refNames = new HashSet<string>(lambda.RefCaptureNames, StringComparer.Ordinal);
+            captures = captures
+                .Select(capture => refNames.Contains(capture.Name)
+                    ? capture with { IsRefBorrow = true }
+                    : capture)
+                .ToList();
+        }
 
         var hirLambda = new HirLambda
         {
@@ -2557,7 +2566,8 @@ public sealed partial class HirBuilder
             Span = lambda.Span,
             TypeId = GetTypeId(lambda),
             Parameters = parameters,
-            Captures = captures
+            Captures = captures,
+            RefCaptureNames = [.. lambda.RefCaptureNames]
         };
 
         return hirLambda;

@@ -115,11 +115,25 @@ public sealed partial class MirBuilder
         var captureArguments = new List<MirOperand>(lambda.Captures.Count);
         RecursiveClosureBindingContext? recursiveBinding = null;
 
+        var refCaptureBindings = new List<(HirParam Parameter, HirCapture Capture, TypeId ValueTypeId)>();
         foreach (var capture in lambda.Captures)
         {
             if (TryMatchRecursiveClosureSelfCapture(capture, out var matchedBinding))
             {
                 recursiveBinding ??= matchedBinding;
+                continue;
+            }
+
+            if (capture.IsRefBorrow)
+            {
+                if (!TryCreateRefBorrowCaptureBinding(capture, lambda.Span, out var refParameter, out var refArgument, out var valueTypeId))
+                {
+                    return null;
+                }
+
+                captureParameters.Add(refParameter);
+                captureArguments.Add(refArgument);
+                refCaptureBindings.Add((refParameter, capture, valueTypeId));
                 continue;
             }
 
@@ -137,6 +151,14 @@ public sealed partial class MirBuilder
             Parameters = [.. captureParameters, .. lambda.Parameters],
             Captures = []
         };
+
+        if (refCaptureBindings.Count > 0)
+        {
+            loweredLambda = loweredLambda with
+            {
+                Body = BuildRefCaptureEntryBindings(loweredLambda.Body, refCaptureBindings, lambda.Span)
+            };
+        }
 
         var recursiveContext = recursiveBinding == null
             ? null
@@ -200,6 +222,126 @@ public sealed partial class MirBuilder
         return true;
     }
 
+    private void AddCaptureResolutionDiagnostic(HirCapture capture, SourceSpan span)
+    {
+        var captureName = string.IsNullOrWhiteSpace(capture.Name) ? "<anonymous>" : capture.Name;
+        var diagnostic = Diagnostic.Diagnostic.Error(
+            DiagnosticMessages.CapturedVariableResolutionFailed(captureName),
+            "E5320");
+        if (HasSpan(span))
+        {
+            diagnostic.WithLabel(span, DiagnosticMessages.CapturedLambdaLabel);
+        }
+
+        Diagnostics.Add(diagnostic);
+    }
+
+    /// <summary>
+    /// ref 借用捕获物化（capture-clauses §4.2）：捕获参数类型为 Ref[T]
+    ///（名字 _refcap_x，符号置空避免与体重绑定碰撞），创建调用实参为
+    /// 重新类型化为 Ref[T] 的捕获位（place-as-reference，借用句柄入载荷）。
+    /// </summary>
+    private bool TryCreateRefBorrowCaptureBinding(
+        HirCapture capture,
+        SourceSpan span,
+        out HirParam parameter,
+        out MirOperand argument,
+        out TypeId valueTypeId)
+    {
+        parameter = default!;
+        argument = default!;
+        valueTypeId = TypeId.None;
+
+        if (!TryResolveCaptureOperand(capture, span, out var captureOperand))
+        {
+            AddCaptureResolutionDiagnostic(capture, span);
+            return false;
+        }
+
+        valueTypeId = captureOperand.TypeId.IsValid
+            ? captureOperand.TypeId
+            : ResolveCaptureTypeId(capture);
+        if (!valueTypeId.IsValid)
+        {
+            AddCaptureResolutionDiagnostic(capture, span);
+            return false;
+        }
+
+        var refTypeId = GetOrCreateDynamicTypeId(new TypeDescriptor.Ref(valueTypeId));
+        parameter = new HirParam
+        {
+            Name = "_refcap_" + capture.Name,
+            TypeId = refTypeId,
+        };
+        var refPlace = captureOperand is MirPlace place
+            ? place with { TypeId = refTypeId }
+            : captureOperand;
+        argument = PrepareClosureCaptureArgument(refPlace, refTypeId, span);
+        return true;
+    }
+
+    /// <summary>借用捕获的入口解引用绑定：在合成闭包函数体首插入
+    /// let x = *_refcap_x——体重绑定（同符号同名的 HirVal）遮蔽 Ref 参数，
+    /// 读取发生在调用期（闭包体内对捕获值的每次使用都经参数位加载）。</summary>
+    private static HirNode BuildRefCaptureEntryBindings(
+        HirNode body,
+        IReadOnlyList<(HirParam Parameter, HirCapture Capture, TypeId ValueTypeId)> bindings,
+        SourceSpan span)
+    {
+        var statements = new List<HirStatement>(bindings.Count);
+        foreach (var (parameter, capture, valueTypeId) in bindings)
+        {
+            statements.Add(new HirDeclStatement
+            {
+                Span = span,
+                Declaration = new HirVal
+                {
+                    Name = capture.Name,
+                    SymbolId = capture.SymbolId,
+                    Span = span,
+                    IsModuleLevel = false,
+                    Pattern = new HirVarPattern
+                    {
+                        Name = capture.Name,
+                        SymbolId = capture.SymbolId,
+                        Span = span,
+                        TypeId = valueTypeId
+                    },
+                    TypeId = valueTypeId,
+                    Initializer = new HirUnaryOp
+                    {
+                        Operator = Hir.UnaryOp.Deref,
+                        Operand = new HirVar
+                        {
+                            Name = parameter.Name,
+                            SymbolId = parameter.SymbolId,
+                            Span = span,
+                            TypeId = parameter.TypeId
+                        },
+                        Span = span,
+                        TypeId = valueTypeId
+                    }
+                }
+            });
+        }
+
+        if (body is HirBlock existingBlock)
+        {
+            return existingBlock with
+            {
+                Statements = [.. statements, .. existingBlock.Statements]
+            };
+        }
+
+        return new HirBlock
+        {
+            Statements = statements,
+            Result = body,
+            Span = span,
+            TypeId = body.TypeId
+        };
+    }
+
     private bool TryCreateClosureCaptureBinding(
         HirCapture capture,
         SourceSpan span,
@@ -211,16 +353,7 @@ public sealed partial class MirBuilder
 
         if (!TryResolveCaptureOperand(capture, span, out var captureOperand))
         {
-            var captureName = string.IsNullOrWhiteSpace(capture.Name) ? "<anonymous>" : capture.Name;
-            var diagnostic = Diagnostic.Diagnostic.Error(
-                DiagnosticMessages.CapturedVariableResolutionFailed(captureName),
-                "E5320");
-            if (HasSpan(span))
-            {
-                diagnostic.WithLabel(span, DiagnosticMessages.CapturedLambdaLabel);
-            }
-
-            Diagnostics.Add(diagnostic);
+            AddCaptureResolutionDiagnostic(capture, span);
             return false;
         }
 
@@ -603,6 +736,13 @@ public sealed partial class MirBuilder
             return false;
         }
 
+        // ref 借用捕获闭包（capture-clauses §4.2）不参与递归组预声明：借用载荷
+        // 不支持自引用组形态，走常规 ConvertCapturedLambda 参数化路径。
+        if (declaration is HirVal { Initializer: HirLambda groupRefLambda } && groupRefLambda.RefCaptureNames.Count > 0)
+        {
+            return false;
+        }
+
         if (declaration is HirVal { Initializer: HirLambda lambda } val &&
             TryGetSimplePatternBinding(val.Pattern, out var binding))
         {
@@ -618,6 +758,11 @@ public sealed partial class MirBuilder
 
         if (declaration is HirVarDecl { Initializer: HirLambda lambdaInitializer } varDecl)
         {
+            if (lambdaInitializer.RefCaptureNames.Count > 0)
+            {
+                return false;
+            }
+
             return TryAddRecursiveClosureGroupBinding(
                 bindings,
                 varDecl.Name,
