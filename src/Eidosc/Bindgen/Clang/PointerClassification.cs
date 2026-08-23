@@ -20,16 +20,23 @@ internal sealed partial class CBodyTranslator
         DerefOperand,
         AddressOfOperand,
         WriteTarget,
+
+        /// <summary>整对象解引用写目标（*p = R{...}）——直接抵达参数根即逃逸
+        ///（聚合整对象重绑经引用不支持，见 E1103；成员写经 MemberRefExpr 链
+        /// 传播 WriteTarget，是 MRef 臂的允许形态）。</summary>
+        WholeWriteTarget,
     }
 
-    /// <summary>候选函数的可提升参数事实（函数名 → 参数序号 → 记录 Eidos 名）。</summary>
+    /// <summary>候选函数的可提升参数事实（函数名 → 参数序号 → (记录名, 借用种类)）。</summary>
     private sealed class PointerClassificationFacts
     {
-        public Dictionary<string, Dictionary<int, string>> RefParams { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Dictionary<int, (string Record, PointerKind Kind)>> BorrowParams { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, List<string>> ParameterNames { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, HashSet<string>> LocalNames { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, Dictionary<string, int>> AddressTakenCounts { get; } = new(StringComparer.Ordinal);
 
         public List<(string Caller, string Callee, int ArgIndex, ClangCursor Arg)> CallEdges { get; } = [];
     }
@@ -62,18 +69,81 @@ internal sealed partial class CBodyTranslator
         while (true)
         {
             var demoted = false;
-            foreach (var (caller, callee, argIndex, arg) in facts.CallEdges)
+
+            // 盒化风险（每轮按当前分类态重算）：值记录局部的任一 &x 流向
+            // 非借用分类位（RawPtr 被调方 / 外部调用——后者体现为计数残差）
+            // 都会触发盒化重译，使后续 mref 适配失效——该局部的 MRef 适配降级。
+            var boxRiskLocals = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (var grouping in facts.CallEdges.GroupBy(static edge => edge.Caller))
             {
-                if (!facts.RefParams.TryGetValue(callee, out var calleeParams) ||
-                    !calleeParams.TryGetValue(argIndex, out var record))
+                var caller = grouping.Key;
+                if (!facts.AddressTakenCounts.TryGetValue(caller, out var counts))
                 {
                     continue;
                 }
 
-                if (!IsAdaptableRefArgument(arg, caller, record, facts))
+                var adaptedUses = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var (_, callee, argIndex, arg) in grouping)
                 {
-                    calleeParams.Remove(argIndex);
-                    demoted = true;
+                    if (!facts.BorrowParams.TryGetValue(callee, out var calleeParams) ||
+                        !calleeParams.ContainsKey(argIndex))
+                    {
+                        continue;
+                    }
+
+                    if (UnwrapSingleChildExpr(arg) is { } unwrapped &&
+                        unwrapped.Kind == ClangCursorKind2.UnaryOperator &&
+                        Tokenize(unwrapped).FirstOrDefault(static token => token.Kind == ClangTokenKind.Punctuation).Spelling == "&" &&
+                        Children(unwrapped) is { Count: 1 } operandList &&
+                        UnwrapSingleChildExpr(operandList[0]) is { Kind: ClangCursorKind2.DeclRefExpr } taken)
+                    {
+                        var takenName = _api.GetString(_api.GetCursorSpelling(taken));
+                        adaptedUses[takenName] = adaptedUses.GetValueOrDefault(takenName) + 1;
+                    }
+                }
+
+                var risky = new HashSet<string>(
+                    counts.Where(static pair => pair.Value > 0)
+                        .Where(pair => pair.Value - adaptedUses.GetValueOrDefault(pair.Key) > 0)
+                        .Select(static pair => pair.Key),
+                    StringComparer.Ordinal);
+                if (risky.Count > 0)
+                {
+                    boxRiskLocals[caller] = risky;
+                }
+            }
+
+            foreach (var (caller, callee, argIndex, arg) in facts.CallEdges)
+            {
+                if (facts.BorrowParams.TryGetValue(callee, out var calleeParams) &&
+                    calleeParams.TryGetValue(argIndex, out var borrow))
+                {
+                    if (!IsAdaptableBorrowArgument(arg, caller, borrow.Record, borrow.Kind, facts, boxRiskLocals))
+                    {
+                        calleeParams.Remove(argIndex);
+                        demoted = true;
+                    }
+
+                    continue;
+                }
+
+                // 反向约束：转发（裸参数引用）到未分类（RawPtr 地板）的被调位——
+                // 借用绑定无法以原形态传给 RawPtr 参数，调用方参数随之降级。
+                var forwardedSpelling = UnwrapSingleChildExpr(arg) is { Kind: ClangCursorKind2.DeclRefExpr } forwarded
+                    ? _api.GetString(_api.GetCursorSpelling(forwarded))
+                    : null;
+                if (forwardedSpelling != null &&
+                    facts.BorrowParams.TryGetValue(caller, out var callerParams) &&
+                    facts.ParameterNames.TryGetValue(caller, out var callerParamNames))
+                {
+                    for (var i = 0; i < callerParamNames.Count; i++)
+                    {
+                        if (callerParamNames[i] == forwardedSpelling &&
+                            callerParams.Remove(i))
+                        {
+                            demoted = true;
+                        }
+                    }
                 }
             }
 
@@ -83,7 +153,7 @@ internal sealed partial class CBodyTranslator
             }
         }
 
-        foreach (var (name, indices) in facts.RefParams)
+        foreach (var (name, indices) in facts.BorrowParams)
         {
             if (!state.FunctionParameters.TryGetValue(name, out var mappings))
             {
@@ -91,15 +161,18 @@ internal sealed partial class CBodyTranslator
             }
 
             var rewritten = new List<CTypeMapping>(mappings);
-            foreach (var (index, record) in indices)
+            foreach (var (index, borrow) in indices)
             {
                 if (index < rewritten.Count)
                 {
                     rewritten[index] = rewritten[index] with
                     {
-                        EidosType = $"Ref[{record}]",
-                        PointerKind = PointerKind.Ref,
+                        EidosType = borrow.Kind == PointerKind.MRef ? $"MRef[{borrow.Record}]" : $"Ref[{borrow.Record}]",
+                        PointerKind = borrow.Kind,
                     };
+                    // 签名引用记录类型：标记已用（仅经指针使用的记录否则不发射声明，
+                    // 落成 Undefined identifier）。
+                    _usedRecords.Add(borrow.Record);
                 }
             }
 
@@ -119,7 +192,7 @@ internal sealed partial class CBodyTranslator
     {
         var children = Children(function);
         var body = children.FirstOrDefault(static c => c.Kind == ClangCursorKind2.CompoundStmt);
-        var candidateParams = new Dictionary<string, string>(StringComparer.Ordinal); // 参数名 → 记录名
+        var candidateParams = new Dictionary<string, (string Record, bool IsConst)>(StringComparer.Ordinal); // 参数名 → (记录名, const 性)
         var paramNamesByIndex = new List<string>();
         foreach (var child in children)
         {
@@ -130,9 +203,9 @@ internal sealed partial class CBodyTranslator
 
             var paramName = _api.GetString(_api.GetCursorSpelling(child));
             paramNamesByIndex.Add(paramName);
-            if (TryGetConstValueRecordPointee(child, out var record))
+            if (TryGetValueRecordPointee(child, out var record, out var isConst))
             {
-                candidateParams[paramName] = record;
+                candidateParams[paramName] = (record, isConst);
             }
         }
 
@@ -149,33 +222,49 @@ internal sealed partial class CBodyTranslator
         var escaped = new HashSet<string>(StringComparer.Ordinal);
         var scan = new PointerUseScan(name, candidateParams, locals, escaped, defined);
         ScanPointerUses(body, PointerScanRole.Value, scan);
-        var byIndex = new Dictionary<int, string>();
+        var byIndex = new Dictionary<int, (string Record, PointerKind Kind)>();
         for (var i = 0; i < paramNamesByIndex.Count; i++)
         {
-            if (candidateParams.TryGetValue(paramNamesByIndex[i], out var record) &&
-                !escaped.Contains(paramNamesByIndex[i]))
+            if (!candidateParams.TryGetValue(paramNamesByIndex[i], out var candidate) ||
+                escaped.Contains(paramNamesByIndex[i]))
             {
-                byIndex[i] = record;
+                continue;
+            }
+
+            // 分类（dense-memory 规则）：const 只读 → Ref；非 const（读/成员写）
+            // → MRef；const 且被成员写（cast 去 const）保持 RawPtr 地板。
+            if (candidate.IsConst)
+            {
+                if (!scan.MemberWritten.Contains(paramNamesByIndex[i]))
+                {
+                    byIndex[i] = (candidate.Record, PointerKind.Ref);
+                }
+            }
+            else
+            {
+                byIndex[i] = (candidate.Record, PointerKind.MRef);
             }
         }
 
         // 调用约束边无条件登记：无候选参数的调用方同样约束被调方（NULL/全局/表达式降级）。
         facts.CallEdges.AddRange(scan.Edges);
+        facts.AddressTakenCounts[name] = scan.AddressTakenCounts;
         if (byIndex.Count == 0)
         {
             return;
         }
 
-        facts.RefParams[name] = byIndex;
+        facts.BorrowParams[name] = byIndex;
     }
 
     /// <summary>
-    /// 形参是 <c>const R*</c> 且 R 为可映射值记录：给出记录 Eidos 名。
-    /// const 判定用按书写的 pointee（canonical 会抹除限定）。
+    /// 形参是 <c>R*</c> 且 R 为可映射值记录：给出记录 Eidos 名与 const 性
+    ///（const 判定用按书写的 pointee——canonical 会抹除限定）。
     /// </summary>
-    private bool TryGetConstValueRecordPointee(ClangCursor paramCursor, out string recordEidosName)
+    private bool TryGetValueRecordPointee(ClangCursor paramCursor, out string recordEidosName, out bool isConst)
     {
         recordEidosName = string.Empty;
+        isConst = false;
         var cursorType = _api.GetCursorType(paramCursor);
         var canonical = _api.GetCanonicalType(cursorType);
         if ((ClangTypeKind)canonical.Kind != ClangTypeKind.Pointer)
@@ -184,21 +273,29 @@ internal sealed partial class CBodyTranslator
         }
 
         var pointeeAsWritten = _api.GetPointeeType(cursorType);
-        if (pointeeAsWritten.Kind == 0 || _api.IsConstQualifiedType(pointeeAsWritten) == 0)
+        if (pointeeAsWritten.Kind == 0)
         {
             return false;
         }
 
+        isConst = _api.IsConstQualifiedType(pointeeAsWritten) != 0;
         return TryResolveMappableRecord(
             _api.GetCanonicalType(_api.GetPointeeType(canonical)),
             out recordEidosName);
     }
 
-    /// <summary>记录 clang 类型 → 统一命名的可映射值记录（不可映射/匿名返回 false）。</summary>
+    /// <summary>记录 clang 类型 → 统一命名的可映射值记录（不可映射/匿名/联合返回
+    /// false——联合的字段别名语义必须经 C 侧 accessor，值投影会丢失 punning）。</summary>
     private bool TryResolveMappableRecord(ClangType canonicalRecord, out string recordEidosName)
     {
         recordEidosName = string.Empty;
-        var recordName = RecordNameFromSpelling(_api.GetString(_api.GetTypeSpelling(canonicalRecord)));
+        var spelling = _api.GetString(_api.GetTypeSpelling(canonicalRecord));
+        if (spelling.StartsWith("union", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var recordName = RecordNameFromSpelling(spelling);
         if (recordName.Length == 0)
         {
             return false;
@@ -216,20 +313,27 @@ internal sealed partial class CBodyTranslator
     /// <summary>单函数扫描累积状态（候选参数、逃逸集、局部名、定义名集、调用约束边）。</summary>
     private sealed class PointerUseScan(
         string functionName,
-        Dictionary<string, string> candidateParams,
+        Dictionary<string, (string Record, bool IsConst)> candidateParams,
         HashSet<string> locals,
         HashSet<string> escaped,
         IReadOnlySet<string> definedNames)
     {
         public string FunctionName { get; } = functionName;
 
-        public Dictionary<string, string> CandidateParams { get; } = candidateParams;
+        public Dictionary<string, (string Record, bool IsConst)> CandidateParams { get; } = candidateParams;
 
         public HashSet<string> Locals { get; } = locals;
 
         public HashSet<string> Escaped { get; } = escaped;
 
         public IReadOnlySet<string> DefinedNames { get; } = definedNames;
+
+        /// <summary>经成员链写入的候选参数（p->m = v 的根）——MRef 臂的成员写白名单。</summary>
+        public HashSet<string> MemberWritten { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>局部被取址次数（&x 任意形态）：值记录局部多次取址意味着可能
+        /// 触发盒化重译（&x 传 RawPtr 被调方）——盒化后绑定变地址，mref 适配失效。</summary>
+        public Dictionary<string, int> AddressTakenCounts { get; } = new(StringComparer.Ordinal);
 
         public List<(string Caller, string Callee, int ArgIndex, ClangCursor Arg)> Edges { get; } = [];
     }
@@ -259,6 +363,13 @@ internal sealed partial class CBodyTranslator
                 if (scan.CandidateParams.ContainsKey(spelling) &&
                     role is not (PointerScanRole.MemberBase or PointerScanRole.DerefOperand))
                 {
+                    if (role == PointerScanRole.WriteTarget)
+                    {
+                        // 经成员链的写目标根（p->m = v）：MRef 臂的白名单形态。
+                        scan.MemberWritten.Add(spelling);
+                        return;
+                    }
+
                     scan.Escaped.Add(spelling);
                 }
 
@@ -307,11 +418,24 @@ internal sealed partial class CBodyTranslator
                 if (op == "&")
                 {
                     nextRole = PointerScanRole.AddressOfOperand;
+
+                    // 记录局部取址次数（盒化风险判定用）。
+                    var addressOperand = UnwrapSingleChildExpr(operands[0]);
+                    if (addressOperand.Kind == ClangCursorKind2.DeclRefExpr)
+                    {
+                        var addressName = _api.GetString(_api.GetCursorSpelling(addressOperand));
+                        scan.AddressTakenCounts[addressName] = scan.AddressTakenCounts.GetValueOrDefault(addressName) + 1;
+                    }
+                }
+                else if (op == "*" && role == PointerScanRole.WriteTarget)
+                {
+                    // *p = v：整对象解引用写——操作数按整写目标扫描（根上参数引用逃逸）。
+                    nextRole = PointerScanRole.WholeWriteTarget;
                 }
                 else if (op == "*")
                 {
-                    // *p 读：值位降为解引用操作数（裸参数引用放行）；*p = v 的写目标保持。
-                    nextRole = role is PointerScanRole.WriteTarget or PointerScanRole.AddressOfOperand
+                    // *p 读：值位降为解引用操作数（裸参数引用放行）；取址角色保持。
+                    nextRole = role is PointerScanRole.AddressOfOperand
                         ? role
                         : PointerScanRole.DerefOperand;
                 }
@@ -361,6 +485,32 @@ internal sealed partial class CBodyTranslator
                     ? _api.GetString(_api.GetCursorSpelling(callee))
                     : string.Empty;
                 var internalCallee = calleeName.Length > 0 && scan.DefinedNames.Contains(calleeName);
+
+                // 被调表达式本身要扫描：函数指针成员调用（h->op(...)）的候选基成员链
+                // 标记逃逸——经借用投影的 Cfn 成员直呼无翻译通道，保持 RawPtr 地板。
+                if (callee.Kind == ClangCursorKind2.MemberRefExpr)
+                {
+                    var calleeChainRoot = callee;
+                    while (calleeChainRoot.Kind == ClangCursorKind2.MemberRefExpr)
+                    {
+                        var chainOperands = Children(calleeChainRoot);
+                        if (chainOperands.Count != 1)
+                        {
+                            break;
+                        }
+
+                        calleeChainRoot = UnwrapSingleChildExpr(chainOperands[0]);
+                    }
+
+                    if (calleeChainRoot.Kind == ClangCursorKind2.DeclRefExpr)
+                    {
+                        var rootSpelling = _api.GetString(_api.GetCursorSpelling(calleeChainRoot));
+                        if (scan.CandidateParams.ContainsKey(rootSpelling))
+                        {
+                            scan.Escaped.Add(rootSpelling);
+                        }
+                    }
+                }
                 for (var i = 1; i < operands.Count; i++)
                 {
                     var unwrapped = UnwrapSingleChildExpr(operands[i]);
@@ -398,25 +548,31 @@ internal sealed partial class CBodyTranslator
         }
     }
 
-    /// <summary>调用实参的借用适配判定（不动点阶段）：&amp;局部（同记录）、已分类参数转发。</summary>
-    private bool IsAdaptableRefArgument(
+    /// <summary>
+    /// 调用实参的借用适配判定（不动点阶段）：&amp;局部（同记录；MRef 仅限局部——
+    /// 值记录参数绑定不可变，mref 需可变位）、同种类同记录已分类参数转发。
+    /// </summary>
+    private bool IsAdaptableBorrowArgument(
         ClangCursor argument,
         string caller,
         string record,
-        PointerClassificationFacts facts)
+        PointerKind kind,
+        PointerClassificationFacts facts,
+        IReadOnlyDictionary<string, HashSet<string>> boxRiskLocals)
     {
         var unwrapped = UnwrapSingleChildExpr(argument);
         if (unwrapped.Kind == ClangCursorKind2.DeclRefExpr)
         {
             var spelling = _api.GetString(_api.GetCursorSpelling(unwrapped));
-            if (facts.RefParams.TryGetValue(caller, out var callerParams) &&
+            if (facts.BorrowParams.TryGetValue(caller, out var callerParams) &&
                 facts.ParameterNames.TryGetValue(caller, out var callerParamNames))
             {
                 for (var i = 0; i < callerParamNames.Count; i++)
                 {
                     if (callerParamNames[i] == spelling &&
-                        callerParams.TryGetValue(i, out var forwardedRecord) &&
-                        forwardedRecord == record)
+                        callerParams.TryGetValue(i, out var forwarded) &&
+                        forwarded.Record == record &&
+                        forwarded.Kind == kind)
                     {
                         return true;
                     }
@@ -442,12 +598,34 @@ internal sealed partial class CBodyTranslator
             }
 
             var spelling = _api.GetString(_api.GetCursorSpelling(operand));
-            return facts.LocalNames.TryGetValue(caller, out var callerLocals) &&
-                callerLocals.Contains(spelling) &&
-                TryResolveMappableRecord(
+            if (!facts.LocalNames.TryGetValue(caller, out var callerLocals) ||
+                !callerLocals.Contains(spelling) ||
+                !TryResolveMappableRecord(
                     _api.GetCanonicalType(_api.GetCursorType(operand)),
-                    out var operandRecord) &&
-                operandRecord == record;
+                    out var operandRecord) ||
+                operandRecord != record)
+            {
+                return false;
+            }
+
+            // MRef 调用方需可变位：值记录参数绑定不可变，仅限（C2E 一律 mut 的）局部。
+            if (kind == PointerKind.MRef &&
+                facts.ParameterNames.TryGetValue(caller, out var callerParams2) &&
+                callerParams2.Contains(spelling))
+            {
+                return false;
+            }
+
+            // 盒化风险：任一 &x 流向非借用位（触发盒化重译，绑定改持地址后
+            // mref 适配失效）——该局部的 MRef 适配降级。
+            if (kind == PointerKind.MRef &&
+                boxRiskLocals.TryGetValue(caller, out var risky) &&
+                risky.Contains(spelling))
+            {
+                return false;
+            }
+
+            return true;
         }
 
         return false;
@@ -482,12 +660,12 @@ internal sealed partial class CBodyTranslator
         FunctionContext context)
     {
         var headName = _api.GetString(_api.GetCursorSpelling(head));
-        if (!context.VarTypes.TryGetValue(headName, out var mapping) || !mapping.IsRefBorrow)
+        if (!context.VarTypes.TryGetValue(headName, out var mapping) || !mapping.IsBorrow)
         {
             return null;
         }
 
-        var recordName = mapping.RefBorrowRecord!;
+        var recordName = mapping.RecordName!;
         var projection = new StringBuilder($"(*{EidosRefName(headName, context)})");
         foreach (var member in members)
         {
@@ -513,8 +691,23 @@ internal sealed partial class CBodyTranslator
     }
 
     /// <summary>
-    /// 调用点的 Ref 借用实参适配：&amp;局部（同记录值记录）→ <c>ref 局部</c>；
-    /// 同记录已分类参数（转发）原样传递。与预扫描的 IsAdaptableRefArgument 同规则。
+    /// 借用参数头的成员写（p-&gt;m1.m2 = v，MRef 臂）：发射 <c>(*p).m1.m2 = v</c>
+    /// 经解引用位的字段写。成员链与读路径同规则（每级可投影），不可投影返回 null
+    /// 由调用方回退 accessor 路径。
+    /// </summary>
+    private string? TryFormatRefBorrowMemberWrite(
+        ClangCursor head,
+        List<string> members,
+        string assigned,
+        FunctionContext context)
+    {
+        var projection = TryFormatRefBorrowMemberRead(head, members, context);
+        return projection == null ? null : $"{projection} = {assigned}";
+    }
+
+    /// <summary>
+    /// 调用点的借用实参适配：&amp;局部（同记录值记录）→ <c>ref/mref 局部</c>；
+    /// 同种类同记录已分类参数（转发）原样传递。
     /// </summary>
     private bool TryAdaptRefBorrowArgument(
         ClangCursor argument,
@@ -542,9 +735,18 @@ internal sealed partial class CBodyTranslator
             var operandName = _api.GetString(_api.GetCursorSpelling(operand));
             if (context.VarTypes.TryGetValue(operandName, out var operandMapping) &&
                 IsValueRecord(operandMapping) &&
-                operandMapping.RecordName == parameter.RefBorrowRecord)
+                operandMapping.RecordName == parameter.RecordName)
             {
-                adapted = $"ref {EidosRefName(operandName, context)}";
+                // MRef 调用方需可变位：C2E 值记录局部一律 mut（参数绑定不可变，
+                // 预扫描的适配性判定已排除——此处保守复核）。
+                if (parameter.PointerKind == PointerKind.MRef &&
+                    context.ParameterNames.Contains(operandName))
+                {
+                    return false;
+                }
+
+                var prefix = parameter.PointerKind == PointerKind.MRef ? "mref" : "ref";
+                adapted = $"{prefix} {EidosRefName(operandName, context)}";
                 return true;
             }
 
@@ -555,8 +757,9 @@ internal sealed partial class CBodyTranslator
         {
             var operandName = _api.GetString(_api.GetCursorSpelling(unwrapped));
             if (context.VarTypes.TryGetValue(operandName, out var operandMapping) &&
-                operandMapping.IsRefBorrow &&
-                operandMapping.RefBorrowRecord == parameter.RefBorrowRecord)
+                operandMapping.IsBorrow &&
+                operandMapping.PointerKind == parameter.PointerKind &&
+                operandMapping.RecordName == parameter.RecordName)
             {
                 adapted = EidosRefName(operandName, context);
                 return true;

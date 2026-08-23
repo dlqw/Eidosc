@@ -4497,13 +4497,13 @@ internal sealed partial class CBodyTranslator
                 derefOperand = inner[0];
             }
 
-            // Ref 借用参数的整对象读（*p，p 为 const R* 提升的 Ref[R]）：
+            // 借用参数的整对象读（*p，Ref[R]/MRef[R] 提升皆同）：
             // 借用地直接解引用读值——RawPtr 地板对记录点位的整读本就不支持，此处是纯增益。
             if (derefOperand.Kind == ClangCursorKind2.DeclRefExpr)
             {
                 var refBorrowName = _api.GetString(_api.GetCursorSpelling(derefOperand));
                 if (context.VarTypes.TryGetValue(refBorrowName, out var refBorrowMapping) &&
-                    refBorrowMapping.IsRefBorrow)
+                    refBorrowMapping.IsBorrow)
                 {
                     return $"(*{EidosRefName(refBorrowName, context)})";
                 }
@@ -4642,8 +4642,8 @@ internal sealed partial class CBodyTranslator
             var pathHeadCanonical = _api.GetCanonicalType(_api.GetCursorType(pathHead));
             if ((ClangTypeKind)pathHeadCanonical.Kind == ClangTypeKind.Pointer)
             {
-                // Ref 借用参数头（const R* 已提升为 Ref[R]）：成员读直接投影 (*p).a.b，
-                // 不经 accessor shim / Ffi。仅值可投影成员链（标量/嵌套记录字段）。
+                // 借用参数头（const R* → Ref[R] / R* → MRef[R]）：成员读直接投影
+                // (*p).a.b，不经 accessor shim / Ffi。仅值可投影成员链（标量/嵌套记录字段）。
                 if (pathHead.Kind == ClangCursorKind2.DeclRefExpr &&
                     TryFormatRefBorrowMemberRead(pathHead, pathMembers, context) is { } refBorrowRead)
                 {
@@ -5323,6 +5323,14 @@ internal sealed partial class CBodyTranslator
 
             var (opaqueFinalAddress, opaqueRootRecord, opaqueMemberPath, opaqueFinalType) = opaqueChained.Value;
             return FormatOpaqueMemberStore(opaqueFinalAddress, members, opaqueMemberPath, opaqueFinalType, assigned, opaqueRootRecord, state);
+        }
+
+        // 头 1.6：借用参数头（R* → MRef[R]，指针分类的可写臂）——成员写直接投影
+        // (*p).m1.m2 = v（经解引用位的字段写；聚合整对象重绑不经此路）。
+        if (head.Kind == ClangCursorKind2.DeclRefExpr &&
+            TryFormatRefBorrowMemberWrite(head, members, assigned, context) is { } borrowWrite)
+        {
+            return borrowWrite;
         }
 
         // 头 2：指向记录的指针表达式（p / (T*)q / 链式基）或记录元素下标（pts[i]，
@@ -6094,16 +6102,16 @@ internal sealed partial class CBodyTranslator
     /// <summary>调用实参翻译：指针参数位置的整数字面量按 NULL/句柄语义转换。</summary>
     private string? TranslateCallArgument(ClangCursor argument, CTypeMapping? parameter, FunctionContext context, TranslationState state)
     {
-        // Ref 借用参数（const R* 提升为 Ref[R]）的实参适配：&局部 → ref 局部、
-        // 同记录已分类参数转发；其余形态（NULL/全局/表达式）不可适配，调用方回退。
-        if (parameter is { IsRefBorrow: true })
+        // 借用参数（const R* → Ref[R] / R* → MRef[R]）的实参适配：&局部 → ref/mref
+        // 局部、同种类同记录已分类参数转发；其余形态（NULL/全局/表达式）不可适配。
+        if (parameter is { IsBorrow: true })
         {
             if (TryAdaptRefBorrowArgument(argument, parameter, context, out var adapted))
             {
                 return adapted;
             }
 
-            SkipReason = $"argument for Ref parameter of record '{parameter.RefBorrowRecord}' cannot be borrowed";
+            SkipReason = $"argument for {parameter.EidosType} parameter cannot be borrowed";
             return null;
         }
 
@@ -7001,6 +7009,9 @@ internal sealed partial class CBodyTranslator
 
         /// <summary>Ref[R] 内的记录名（未提升或无记录返回 null）。</summary>
         public string? RefBorrowRecord => IsRefBorrow ? RecordName : null;
+
+        /// <summary>任一种类的借用提升（Ref 或 MRef）——成员读/整读共用通道。</summary>
+        public bool IsBorrow => PointerKind is PointerKind.Ref or PointerKind.MRef && RecordName != null;
     }
 
     private CTypeMapping? MapType(ClangType type, bool allowArrays = false)
