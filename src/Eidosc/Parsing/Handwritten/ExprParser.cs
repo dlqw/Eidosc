@@ -1241,10 +1241,13 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         var startToken = ctx.Current;
         ctx.Expect("fn");
 
-        // 捕获子句（capture clauses as effects 提案）：fn own(a, b) ... / fn move(p) ...
-        // own 名单中实际被闭包捕获（自由出现）的名字在解析期脱糖为块内影子克隆 let；
-        // move 是默认移动捕获的显式自文档形态（无代码差异）。
+        // 捕获子句（capture clauses as effects 提案）：fn own(a, p.b, q.{c, d}) ... / fn move(x) ...
+        // own：整值名字在解析期脱糖为块内影子克隆 let；字段路径捕获克隆出的字段值并
+        // 重写闭包体内的成员链。move：整值名是默认移动捕获的显式自文档（无代码差异）；
+        // 字段路径则是部分移动（字段移出，属既有 partial-move 语义的显式化）。
         var ownNames = new List<string>();
+        var ownPaths = new List<List<string>>();
+        var movePaths = new List<List<string>>();
         while (TokenKind.IsAnyIdentifier(ctx.Current) &&
                ctx.GetText() is "own" or "move" &&
                ctx.CheckPeek(1, "("))
@@ -1262,12 +1265,52 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
                         break;
                     }
 
-                    if (mode == "own")
-                    {
-                        ownNames.Add(ctx.GetText());
-                    }
-
+                    var baseName = ctx.GetText();
                     ctx.Advance();
+                    var segments = new List<string> { baseName };
+                    if (ctx.Match("."))
+                    {
+                        if (ctx.Match("{"))
+                        {
+                            // 批量字段访问：p.{a, b, c}
+                            do
+                            {
+                                if (!TokenKind.IsAnyIdentifier(ctx.Current))
+                                {
+                                    ctx.Error(DiagnosticMessages.ParserUnexpectedToken(ctx.GetText()));
+                                    break;
+                                }
+
+                                var bulkPath = new List<string>(segments);
+                                bulkPath.Add(ctx.GetText());
+                                (mode == "own" ? ownPaths : movePaths).Add(bulkPath);
+                                ctx.Advance();
+                            }
+                            while (ctx.Match(","));
+                            ctx.Expect("}");
+                        }
+                        else
+                        {
+                            do
+                            {
+                                if (!TokenKind.IsAnyIdentifier(ctx.Current))
+                                {
+                                    ctx.Error(DiagnosticMessages.ParserUnexpectedToken(ctx.GetText()));
+                                    break;
+                                }
+
+                                segments.Add(ctx.GetText());
+                                ctx.Advance();
+                            }
+                            while (ctx.Match("."));
+
+                            (mode == "own" ? ownPaths : movePaths).Add(segments);
+                        }
+                    }
+                    else if (mode == "own")
+                    {
+                        ownNames.Add(baseName);
+                    }
                 }
                 while (ctx.Match(","));
             }
@@ -1299,17 +1342,24 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         var body = ParseExpr();
         lambda.SetBody(body);
         lambda.SetSpan(ctx.SpanFrom(startToken));
-        return ownNames.Count > 0 ? DesugarOwnCaptureClauses(lambda, ownNames, lambda.Span) : lambda;
+        var hasClauses = ownNames.Count > 0 || ownPaths.Count > 0 || movePaths.Count > 0;
+        return hasClauses ? DesugarCaptureClauses(lambda, ownNames, ownPaths, movePaths, lambda.Span) : lambda;
     }
 
     /// <summary>
-    /// own 捕获子句脱糖：<c>fn own(a) (x) => body</c> 变换为块表达式
-    /// <c>{ let a = &lt;prelude TraitInvoke.clone_value&gt;(ref a); fn (x) => body }</c>。
-    /// 影子绑定使闭包捕获克隆值（创建期物化、载荷自有），原值仅在被借用的一瞬
-    /// 参与（Ref 句柄 Copy），外层继续持有所有权——与用户手写的克隆前置仪式等价。
-    /// 仅对自由出现于闭包体的名字生成克隆（遮蔽/未用者跳过）。
+    /// 捕获子句脱糖。整值 own：<c>fn own(a) (x) => body</c> → 块
+    /// <c>{ let a = &lt;clone_value&gt;(ref a); fn (x) => body }</c>——影子绑定使闭包
+    /// 捕获克隆值，外层继续持有所有权。字段路径（own 与 move）：
+    /// <c>fn own(p.heavy) ... / fn move(p.slot) ...</c> → 生成
+    /// <c>let __cap_p_heavy = &lt;clone(ref p.heavy)&gt; / p.heavy</c>，并把闭包体内
+    /// 匹配的成员链（MethodCallExpr 链）重写为该新名。仅对实际出现的路径生成绑定。
     /// </summary>
-    private BlockExpr DesugarOwnCaptureClauses(LambdaExpr lambda, List<string> ownNames, Utils.SourceSpan span)
+    private BlockExpr DesugarCaptureClauses(
+        LambdaExpr lambda,
+        List<string> ownNames,
+        List<List<string>> ownPaths,
+        List<List<string>> movePaths,
+        Utils.SourceSpan span)
     {
         var freeVariables = new Eidosc.Mir.Closure.FreeVariableAnalyzer().Analyze(lambda);
         var block = new BlockExpr();
@@ -1330,29 +1380,32 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
             borrow.SetOperand(identifier);
             borrow.SetSpan(span);
 
-            var clonePath = new PathExpr();
-            clonePath.SetSpan(span);
-            clonePath.SetModulePath(["TraitInvoke"]);
-            clonePath.SetName("clone_value");
-            clonePath.IsPreludeInternalPath = true;
+            block.AddStatement(BuildCaptureLet(
+                BuildPreludeCloneCall(borrow, span),
+                name,
+                span));
+        }
 
-            var cloneCall = new CallExpr();
-            cloneCall.SetSpan(span);
-            cloneCall.SetFunction(clonePath);
-            cloneCall.AddPositionalArg(borrow);
+        foreach (var (path, isOwn) in ownPaths.Select(static p => (p, true)).Concat(movePaths.Select(static p => (p, false))))
+        {
+            var freshName = "_cap_" + string.Join("_", path);
+            var rewritten = RewriteMemberChainReferences(lambda.Body, path, freshName, span);
+            if (rewritten == 0)
+            {
+                continue;
+            }
 
-            var shadowPattern = new Eidosc.Ast.Patterns.VarPattern();
-            shadowPattern.SetName(name);
-            shadowPattern.SetSpan(span);
+            EidosAstNode value = BuildMemberPathExpression(path, span);
+            if (isOwn)
+            {
+                var borrow = new UnaryExpr();
+                borrow.SetOperator(UnaryOp.Ref);
+                borrow.SetOperand(value);
+                borrow.SetSpan(span);
+                value = BuildPreludeCloneCall(borrow, span);
+            }
 
-            var shadowLet = new Eidosc.Ast.Declarations.LetDecl();
-            shadowLet.SetSpan(span);
-            shadowLet.SetPattern(shadowPattern);
-            shadowLet.SetMutable(false);
-            shadowLet.SetValue(cloneCall);
-            shadowLet.SetTypeAnnotation(null);
-            shadowLet.SetAttributes([]);
-            block.AddStatement(shadowLet);
+            block.AddStatement(BuildCaptureLet(value, freshName, span));
         }
 
         // 与 ParseBlock 一致：尾表达式同时进 Statements 与 ResultExpression
@@ -1360,6 +1413,148 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         block.AddStatement(lambda);
         block.SetResultExpression(lambda);
         return block;
+    }
+
+    private CallExpr BuildPreludeCloneCall(EidosAstNode borrowed, Utils.SourceSpan span)
+    {
+        var clonePath = new PathExpr();
+        clonePath.SetSpan(span);
+        clonePath.SetModulePath(["TraitInvoke"]);
+        clonePath.SetName("clone_value");
+        clonePath.IsPreludeInternalPath = true;
+
+        var cloneCall = new CallExpr();
+        cloneCall.SetSpan(span);
+        cloneCall.SetFunction(clonePath);
+        cloneCall.AddPositionalArg(borrowed);
+        return cloneCall;
+    }
+
+    private static Eidosc.Ast.Declarations.LetDecl BuildCaptureLet(EidosAstNode value, string name, Utils.SourceSpan span)
+    {
+        var pattern = new Eidosc.Ast.Patterns.VarPattern();
+        pattern.SetName(name);
+        pattern.SetSpan(span);
+
+        var let = new Eidosc.Ast.Declarations.LetDecl();
+        let.SetSpan(span);
+        let.SetPattern(pattern);
+        let.SetMutable(false);
+        let.SetValue(value);
+        let.SetTypeAnnotation(null);
+        let.SetAttributes([]);
+        return let;
+    }
+
+    /// <summary>成员路径表达式（p.a.b → MethodCallExpr 链，基为 IdentifierExpr）。</summary>
+    private static EidosAstNode BuildMemberPathExpression(List<string> path, Utils.SourceSpan span)
+    {
+        var baseIdentifier = new IdentifierExpr();
+        baseIdentifier.SetName(path[0]);
+        baseIdentifier.SetSpan(span);
+        EidosAstNode current = baseIdentifier;
+        for (var i = 1; i < path.Count; i++)
+        {
+            var access = new MethodCallExpr();
+            access.SetSpan(span);
+            access.SetReceiver(current);
+            access.SetMethodName(path[i]);
+            current = access;
+        }
+
+        return current;
+    }
+
+    /// <summary>
+    /// 把闭包体内匹配 <c>path</c> 的成员链（MethodCallExpr 链根为基名 Identifier）
+    /// 就地重写为 <c>freshName</c> 标识符，返回替换处数。经反射遍历 AST 子属性
+    ///（含 Pattern 子树），匹配节点在父槽位替换。
+    /// </summary>
+    private static int RewriteMemberChainReferences(EidosAstNode? node, List<string> path, string freshName, Utils.SourceSpan span)
+    {
+        if (node == null)
+        {
+            return 0;
+        }
+
+        var replaced = 0;
+        foreach (var property in node.GetType().GetProperties(ReflectionChildFlags))
+        {
+            if (property.GetIndexParameters().Length > 0)
+            {
+                continue;
+            }
+
+            var value = property.GetValue(node);
+            switch (value)
+            {
+                case EidosAstNode child:
+                    if (MatchesMemberChain(child, path))
+                    {
+                        property.SetValue(node, MakeFreshIdentifier(freshName, span));
+                        replaced++;
+                    }
+                    else
+                    {
+                        replaced += RewriteMemberChainReferences(child, path, freshName, span);
+                    }
+
+                    break;
+                case System.Collections.IList list:
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] is EidosAstNode element)
+                        {
+                            if (MatchesMemberChain(element, path))
+                            {
+                                list[i] = MakeFreshIdentifier(freshName, span);
+                                replaced++;
+                            }
+                            else
+                            {
+                                replaced += RewriteMemberChainReferences(element, path, freshName, span);
+                            }
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        return replaced;
+    }
+
+    private static readonly System.Reflection.BindingFlags ReflectionChildFlags =
+        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+
+    private static IdentifierExpr MakeFreshIdentifier(string name, Utils.SourceSpan span)
+    {
+        var identifier = new IdentifierExpr();
+        identifier.SetName(name);
+        identifier.SetSpan(span);
+        return identifier;
+    }
+
+    /// <summary>节点是否为 path 形状的成员链（MethodCallExpr 链，根为基名标识符）。</summary>
+    private static bool MatchesMemberChain(EidosAstNode? node, List<string> path)
+    {
+        if (node is not MethodCallExpr methodCall || path.Count < 2)
+        {
+            return false;
+        }
+
+        var current = (EidosAstNode?)methodCall;
+        for (var i = path.Count - 1; i >= 1; i--)
+        {
+            if (current is not MethodCallExpr link || link.MethodName != path[i])
+            {
+                return false;
+            }
+
+            current = link.Receiver;
+        }
+
+        return current is IdentifierExpr { Name: var baseName } && baseName == path[0];
     }
 
     private EidosAstNode ParseIfLetExpr()
