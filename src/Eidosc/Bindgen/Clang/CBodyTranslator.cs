@@ -574,6 +574,7 @@ internal sealed partial class CBodyTranslator
         if (onlyFunctions == null)
         {
             ApplyPointerClassification(functions, systemHeaderFunctions, defined, state);
+            ApplyBufferPromotion(functions, systemHeaderFunctions, defined);
         }
         var bodies = new List<(string Name, string Text)>();
         var banned = new HashSet<string>(StringComparer.Ordinal);
@@ -839,6 +840,13 @@ internal sealed partial class CBodyTranslator
         if (state.NeedsFfiImport)
         {
             sb.AppendLine("import std.Ffi");
+            sb.AppendLine();
+        }
+
+        // 提升缓冲（dense-memory Phase 2）的写侧原语模块。
+        if (state.NeedsRuntimeArrayImport)
+        {
+            sb.AppendLine("import std.RuntimeArray");
             sb.AppendLine();
         }
 
@@ -1612,6 +1620,13 @@ internal sealed partial class CBodyTranslator
         var paramTypes = new List<string>();
         var paramNames = new List<string>();
         var context = new FunctionContext { FunctionName = _api.GetString(_api.GetCursorSpelling(function)) };
+        if (_bufferPromotions.Promoted.TryGetValue(context.FunctionName, out var promotedLocals))
+        {
+            foreach (var (promotedName, promotedBuffer) in promotedLocals)
+            {
+                context.PromotedBuffers[promotedName] = promotedBuffer;
+            }
+        }
         var classifiedParameters = state.FunctionParameters.TryGetValue(context.FunctionName, out var classifiedList)
             ? classifiedList
             : null;
@@ -3093,6 +3108,24 @@ internal sealed partial class CBodyTranslator
                         continue;
                     }
 
+                    // malloc 标量缓冲提升（dense-memory Phase 2）：白名单封闭生命周期的
+                    // T* buf = malloc(n * sizeof(T)) 以 Seq[T] 承载——读 = 核心下标
+                    //（非消耗），写 = RuntimeArray.set(mref buf)，free 翻译期消除。
+                    if (!isArrayLocal && context.PromotedBuffers.TryGetValue(varName, out var promotedBuffer))
+                    {
+                        var capacityText = TranslateExpression(promotedBuffer.CountExpr, context, state);
+                        if (capacityText == null)
+                        {
+                            return null;
+                        }
+
+                        state.MarkRuntimeArrayImport();
+                        context.VarTypes[varName] = new CTypeMapping($"Seq[{promotedBuffer.ElementEidosType}]", null, null, null);
+                        lines.Add(
+                            $"mut {EidosRefName(varName, context)} := RuntimeArray.with_capacity[{promotedBuffer.ElementEidosType}]({capacityText});");
+                        continue;
+                    }
+
                     var varType = MapType(declarationType, allowArrays: isArrayLocal);
                     if (varType == null)
                     {
@@ -3514,11 +3547,17 @@ internal sealed partial class CBodyTranslator
             return null;
         }
 
-        // 指针复合赋值（p += n / p -= n）：与普通二元运算同去往字节偏移。
+        // 指针复合赋值（p += n / p -= n）：与普通二元运算同去往字节偏移（元素数缩放同 p + n）。
         if (baseOp is "+" or "-" && IsPointerTyped(operands[0]) && !IsPointerTyped(operands[1]))
         {
             state.MarkFfiImport();
-            var signedOffset = baseOp == "-" ? $"-({value})" : value;
+            var compoundPointee = _api.GetCanonicalType(
+                _api.GetPointeeType(_api.GetCanonicalType(_api.GetCursorType(operands[0]))));
+            var compoundElementSize = Math.Max(1L, _api.TypeGetSizeOf(compoundPointee));
+            var compoundScaled = compoundElementSize == 1
+                ? value
+                : $"({value}) * {compoundElementSize}";
+            var signedOffset = baseOp == "-" ? $"-({compoundScaled})" : compoundScaled;
             return TryFormatStorageAssignment(
                 operands[0], $"Ffi.offset_bytes({current})({signedOffset})", context, state) is { } pointerCombined
                 ? pointerCombined
@@ -3938,8 +3977,16 @@ internal sealed partial class CBodyTranslator
                     }
 
                     state.MarkFfiImport();
-                    // p - n 取负偏移；n + p 只有加法形态（C 里 n - p 非法）。
-                    var signedOffset = op == "-" ? $"-({offset})" : offset;
+                    // C 指针算术按被指元素数缩放（p + n 前进 n * sizeof(*p) 字节；
+                    // char* 元素宽 1 时保持原样）。p - n 取负偏移；n + p 只有加法
+                    // 形态（C 里 n - p 非法）。
+                    var arithmeticPointee = _api.GetCanonicalType(
+                        _api.GetPointeeType(_api.GetCanonicalType(_api.GetCursorType(pointerCursor))));
+                    var arithmeticElementSize = Math.Max(1L, _api.TypeGetSizeOf(arithmeticPointee));
+                    var scaledOffset = arithmeticElementSize == 1
+                        ? offset
+                        : $"({offset}) * {arithmeticElementSize}";
+                    var signedOffset = op == "-" ? $"-({scaledOffset})" : scaledOffset;
                     return $"Ffi.offset_bytes({pointer})({signedOffset})";
                 }
 
@@ -4148,6 +4195,17 @@ internal sealed partial class CBodyTranslator
     /// <summary>下标读取：按元素 clang 类型分派 load；数组元素（多维内层）按 C 退化语义返回地址本身。</summary>
     private string? TranslateSubscriptValue(ClangCursor subscript, FunctionContext context, TranslationState state)
     {
+        // 提升缓冲读取：核心下标（Seq 非消耗读，可重复使用）。
+        var readOperands = Children(subscript);
+        if (readOperands.Count == 2 &&
+            UnwrapPromotedBufferRef(readOperands[0], context.PromotedBuffers) is { } readBufferName)
+        {
+            var readIndex = TranslateExpression(readOperands[1], context, state);
+            return readIndex == null
+                ? null
+                : $"{EidosRefName(readBufferName, context)}[{readIndex}]";
+        }
+
         var address = TranslateSubscriptAddress(subscript, context, state);
         return address == null
             ? null
@@ -5726,9 +5784,8 @@ internal sealed partial class CBodyTranslator
         // a[i] = v → 元素地址 store（复合赋值/自增语句位共用同一写回）。
         if (target.Kind == ClangCursorKind2.ArraySubscriptExpr)
         {
-            var address = TranslateSubscriptAddress(target, context, state);
             var assigned = TranslateExpression(value, context, state);
-            if (address == null || assigned == null)
+            if (assigned == null)
             {
                 return null;
             }
@@ -5739,6 +5796,20 @@ internal sealed partial class CBodyTranslator
             assigned = CoercePointerLiteralTarget(value, assigned, elementEidosType, state);
             assigned = CoerceBoolToIntValue(value, assigned, elementEidosType);
             assigned = CoerceIntToBoolValue(value, assigned, elementEidosType);
+
+            // 提升缓冲：RuntimeArray.set(mref buf)(i)(v)（容量界内原地 store）。
+            var promotedStore = TryFormatPromotedBufferElementStore(target, assigned, context, state);
+            if (promotedStore != null)
+            {
+                return promotedStore;
+            }
+
+            var address = TranslateSubscriptAddress(target, context, state);
+            if (address == null)
+            {
+                return null;
+            }
+
             return FormatElementStore(elementCanonical, address, assigned, state);
         }
 
@@ -5862,6 +5933,13 @@ internal sealed partial class CBodyTranslator
         // a[i] += v / a[i]++ 语句位：读取-合并后的值写回元素地址（值文本已就绪，不再矫正）。
         if (target.Kind == ClangCursorKind2.ArraySubscriptExpr)
         {
+            // 提升缓冲：RuntimeArray.set(mref buf)(i)(v)（容量界内原地 store）。
+            var promotedCompound = TryFormatPromotedBufferElementStore(target, valueText, context, state);
+            if (promotedCompound != null)
+            {
+                return promotedCompound;
+            }
+
             var address = TranslateSubscriptAddress(target, context, state);
             return address == null
                 ? null
@@ -6495,6 +6573,15 @@ internal sealed partial class CBodyTranslator
 
     private string? TranslateExternalCall(string callee, IEnumerable<ClangCursor> arguments, FunctionContext context, TranslationState state)
     {
+        // 提升缓冲的 free(buf)：生命周期由 Seq 引用计数接管，翻译期消除——
+        // 必须先于 extern 调用的 need ffi 标记（该形态不再触 Ffi）。
+        var eliminationArguments = arguments as IList<ClangCursor> ?? arguments.ToList();
+        if (callee == "free" && eliminationArguments.Count == 1 &&
+            UnwrapPromotedBufferRef(eliminationArguments[0], context.PromotedBuffers) != null)
+        {
+            return "()";
+        }
+
         // 跨 TU 清单命中：该函数在其它 TU 已翻译为同模块函数——直呼并按清单签名矫正实参。
         if (_crossTuFunctions != null &&
             state.DeclaredFunctions.TryGetValue(callee, out var manifestDeclaration) &&
@@ -7390,6 +7477,9 @@ internal sealed partial class CBodyTranslator
 
         /// <summary>被取址的值记录局部（&msg 供输出参数写回）：升级为 calloc 存储盒重译。</summary>
         public HashSet<string> BoxedRecords { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>malloc 标量缓冲提升（dense-memory Phase 2）：局部名 → Seq[T] 承载事实。</summary>
+        public Dictionary<string, PromotedBuffer> PromotedBuffers { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed class TranslationState(
@@ -7417,6 +7507,7 @@ internal sealed partial class CBodyTranslator
         public Dictionary<string, StructArgExtern> StructArgExterns { get; } = new(StringComparer.Ordinal);
         public bool NeedsFfiImport { get; private set; }
         public bool NeedsIntToFloat { get; set; }
+        public bool NeedsRuntimeArrayImport { get; private set; }
 
         // Mark 计数（而非仅置位）供按函数快照：bool 是文件级粘性的，
         // 只有首次触碰会改变，后续函数无法据 bool 差异判定自身使用。
@@ -7426,6 +7517,11 @@ internal sealed partial class CBodyTranslator
         {
             NeedsFfiImport = true;
             FfiImportTicks++;
+        }
+
+        public void MarkRuntimeArrayImport()
+        {
+            NeedsRuntimeArrayImport = true;
         }
 
         /// <summary>当前正在翻译的函数名（内部调用边登记用）。</summary>
