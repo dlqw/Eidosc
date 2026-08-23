@@ -497,6 +497,12 @@ public sealed record HirCapture
     /// 是否是可变捕获
     /// </summary>
     public bool IsMutable { get; init; }
+
+    /// <summary>
+    /// ref 借用捕获（capture-clauses §4.2）：捕获经 Ref[T] 参数化物化
+    ///（闭包载荷持有借用句柄），lambda 类型携带内建 borrow effect。
+    /// </summary>
+    public bool IsRefBorrow { get; init; }
 }
 
 /// <summary>
@@ -551,6 +557,11 @@ public sealed record HirLambda : HirNode
     /// 捕获列表
     /// </summary>
     public List<HirCapture> Captures { get; init; } = [];
+
+    /// <summary>
+    /// ref 借用捕获的名字（§4.2）：捕获参数化为 Ref[T]，类型携带 borrow 标签。
+    /// </summary>
+    public List<string> RefCaptureNames { get; init; } = [];
 
     public override string ToString() => $"Lambda({Parameters.Count} params)";
 }

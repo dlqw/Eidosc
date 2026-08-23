@@ -22,6 +22,15 @@ public record LambdaExpr : Expression
     /// </summary>
     public EidosAstNode? Body { get; private set; }
 
+    /// <summary>
+    /// ref 借用捕获子句的名字（capture-clauses §4.2）：这些捕获经 Ref[T] 参数化
+    /// 物化（闭包载荷持有借用句柄），lambda 类型携带内建 borrow effect。
+    /// 解析期填充，类型推断与 MIR 捕获参数化共用。
+    /// </summary>
+    public List<string> RefCaptureNames { get; } = [];
+
+    internal void AddRefCaptureName(string name) => RefCaptureNames.Add(name);
+
     public override void BuildFromCst(AstContext context, ConcreteSyntaxNode node)
     {
         Span = node.Span;

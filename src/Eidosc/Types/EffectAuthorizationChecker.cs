@@ -155,6 +155,12 @@ public sealed class EffectAuthorizationChecker
         {
             declaredCapabilities = declaredCapabilities.Union(CreateEntryPointCapabilities());
         }
+
+        // capture-clauses §4.2：borrow 是环境能力——任何函数体内都可创建/调用
+        // 借用闭包（借用有效性由借用检查器按闭包活跃区间保障）；borrow 的义务
+        // 侧经 effect 行感染传播，逃逸进封闭行（模块绑定/闭签名/返回类型）在
+        // UnifyEffectRow 处被拒绝。
+        declaredCapabilities = declaredCapabilities.Union(BorrowCapabilityRow);
         _capabilityStack.Push(declaredCapabilities);
         _functionStack.Push(func);
 
@@ -1075,6 +1081,10 @@ public sealed class EffectAuthorizationChecker
             abilities.Add(ResolveEffectTag(name));
         return new EffectRow(abilities);
     }
+
+    /// <summary>内建 borrow 能力行（capture-clauses §4.2，环境授予）。</summary>
+    private static readonly EffectRow BorrowCapabilityRow = new(
+        [new EffectTag { Name = WellKnownStrings.BuiltinAbilities.BORROW }]);
 
     private EffectRow CreateEntryPointCapabilities()
     {
