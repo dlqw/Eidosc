@@ -2,6 +2,15 @@ using System.Text;
 
 namespace Eidosc.Bindgen.Clang;
 
+/// <summary>指针分类（dense-memory 计划 Phase 1）：外部 ABI 与不可分析用途保持
+/// <c>RawPtr</c> 地板；只读不逃逸的 <c>const R*</c> 值记录参数提升为 <c>Ref[R]</c> 借用。</summary>
+internal enum PointerKind
+{
+    RawPtr,
+    Ref,
+    MRef,
+}
+
 /// <summary>
 /// C2E 源到源翻译（M7 切片 + 特性矩阵扩展）：把 C 函数体翻译为 Eidos 函数。
 /// 支持子集：int/float 标量算术与比较、一元 -/!/~/取址（&amp;a[i]、&amp;数组局部）、局部变量
@@ -15,7 +24,7 @@ namespace Eidosc.Bindgen.Clang;
 /// 其余构造（局部取址 &amp;x、switch/goto/三目、复合赋值表达式值位、表达式位自增自减、
 /// 跨类型混合算术、按值传递的聚合）不支持——所在函数跳过并注释。
 /// </summary>
-internal sealed class CBodyTranslator
+internal sealed partial class CBodyTranslator
 {
     private readonly ClangApi _api;
     private ClangSession? _session;
@@ -559,6 +568,13 @@ internal sealed class CBodyTranslator
         _translatableCandidates.UnionWith(
             onlyFunctions ??
             defined.Where(name => name != "main" && !systemHeaderFunctions.Contains(name)));
+
+        // 指针分类（dense-memory Phase 1）：整 TU 模式下对 const R* 值记录参数做
+        // 只读不逃逸的 Ref[R] 提升；onlyFunctions 打包入口是对外边界，保持 RawPtr 地板。
+        if (onlyFunctions == null)
+        {
+            ApplyPointerClassification(functions, systemHeaderFunctions, defined, state);
+        }
         var bodies = new List<(string Name, string Text)>();
         var banned = new HashSet<string>(StringComparer.Ordinal);
         var lastSkipReasons = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1591,10 +1607,15 @@ internal sealed class CBodyTranslator
         var children = Children(function);
         var body = children.FirstOrDefault(static c => c.Kind == ClangCursorKind2.CompoundStmt);
 
-        // 参数类型：标量或指针（RawPtr），其余不支持。
+        // 参数类型：标量或指针（RawPtr），其余不支持。指针分类已把可提升参数改写为
+        // Ref[R]（state.FunctionParameters 为签名/调用点共用的权威事实），这里直接取用。
         var paramTypes = new List<string>();
         var paramNames = new List<string>();
         var context = new FunctionContext { FunctionName = _api.GetString(_api.GetCursorSpelling(function)) };
+        var classifiedParameters = state.FunctionParameters.TryGetValue(context.FunctionName, out var classifiedList)
+            ? classifiedList
+            : null;
+        var parameterOrdinal = 0;
         foreach (var child in children)
         {
             if ((ClangCursorKind)child.Kind != ClangCursorKind.ParmDecl)
@@ -1603,6 +1624,13 @@ internal sealed class CBodyTranslator
             }
 
             var mapping = MapType(_api.GetCursorType(child));
+            if (mapping != null &&
+                parameterOrdinal < classifiedParameters?.Count &&
+                classifiedParameters[parameterOrdinal].PointerKind != PointerKind.RawPtr)
+            {
+                mapping = classifiedParameters[parameterOrdinal];
+            }
+
             if (mapping == null)
             {
                 SkipReason = $"parameter '{_api.GetString(_api.GetCursorSpelling(child))}' has unsupported type";
@@ -1618,6 +1646,8 @@ internal sealed class CBodyTranslator
             {
                 context.RenamedLocals[paramName] = SanitizeIdent(paramName);
             }
+
+            parameterOrdinal++;
         }
 
         var returnMapping = MapType(_api.GetCursorResultType(function));
@@ -4467,6 +4497,18 @@ internal sealed class CBodyTranslator
                 derefOperand = inner[0];
             }
 
+            // Ref 借用参数的整对象读（*p，p 为 const R* 提升的 Ref[R]）：
+            // 借用地直接解引用读值——RawPtr 地板对记录点位的整读本就不支持，此处是纯增益。
+            if (derefOperand.Kind == ClangCursorKind2.DeclRefExpr)
+            {
+                var refBorrowName = _api.GetString(_api.GetCursorSpelling(derefOperand));
+                if (context.VarTypes.TryGetValue(refBorrowName, out var refBorrowMapping) &&
+                    refBorrowMapping.IsRefBorrow)
+                {
+                    return $"(*{EidosRefName(refBorrowName, context)})";
+                }
+            }
+
             // *a[i]：下标表达式先装载指针值，再按该指针的 pointee 定元素（双重间接）。
             if (derefOperand.Kind == ClangCursorKind2.ArraySubscriptExpr)
             {
@@ -4600,6 +4642,14 @@ internal sealed class CBodyTranslator
             var pathHeadCanonical = _api.GetCanonicalType(_api.GetCursorType(pathHead));
             if ((ClangTypeKind)pathHeadCanonical.Kind == ClangTypeKind.Pointer)
             {
+                // Ref 借用参数头（const R* 已提升为 Ref[R]）：成员读直接投影 (*p).a.b，
+                // 不经 accessor shim / Ffi。仅值可投影成员链（标量/嵌套记录字段）。
+                if (pathHead.Kind == ClangCursorKind2.DeclRefExpr &&
+                    TryFormatRefBorrowMemberRead(pathHead, pathMembers, context) is { } refBorrowRead)
+                {
+                    return refBorrowRead;
+                }
+
                 var pathPointee = _api.GetCanonicalType(_api.GetPointeeType(pathHeadCanonical));
                 if ((ClangTypeKind)pathPointee.Kind == ClangTypeKind.Record)
                 {
@@ -6044,6 +6094,19 @@ internal sealed class CBodyTranslator
     /// <summary>调用实参翻译：指针参数位置的整数字面量按 NULL/句柄语义转换。</summary>
     private string? TranslateCallArgument(ClangCursor argument, CTypeMapping? parameter, FunctionContext context, TranslationState state)
     {
+        // Ref 借用参数（const R* 提升为 Ref[R]）的实参适配：&局部 → ref 局部、
+        // 同记录已分类参数转发；其余形态（NULL/全局/表达式）不可适配，调用方回退。
+        if (parameter is { IsRefBorrow: true })
+        {
+            if (TryAdaptRefBorrowArgument(argument, parameter, context, out var adapted))
+            {
+                return adapted;
+            }
+
+            SkipReason = $"argument for Ref parameter of record '{parameter.RefBorrowRecord}' cannot be borrowed";
+            return null;
+        }
+
         if (IsPointerLikeEidosType(parameter?.EidosType))
         {
             switch (ClassifyPointerLiteral(argument))
@@ -6439,9 +6502,30 @@ internal sealed class CBodyTranslator
                 for (var i = 0; i < manifestArguments.Count; i++)
                 {
                     var mapping = MapType(_api.GetArgType(manifestFunctionType, (uint)i));
-                    var manifestType = mapping?.EidosType ?? manifest.ParameterTypes[i];
+                    // 清单的借用签名（Ref[R]，被调方 TU 经指针分类提升）优先于本地
+                    // RawPtr 视图；其余类型以本地映射为准（float ABI 等矫正依赖它）。
+                    var manifestType = manifest.ParameterTypes[i];
+                    if (mapping != null && !manifestType.StartsWith("Ref[", StringComparison.Ordinal))
+                    {
+                        manifestType = mapping.EidosType;
+                    }
+
+                    var manifestPointerKind = manifestType.StartsWith("Ref[", StringComparison.Ordinal)
+                        ? PointerKind.Ref
+                        : PointerKind.RawPtr;
+                    var manifestRecordName = mapping?.RecordName;
+                    if (manifestPointerKind == PointerKind.Ref && manifestRecordName == null)
+                    {
+                        manifestRecordName = manifestType["Ref[".Length..^1];
+                    }
+
                     var translated = TranslateCallArgument(manifestArguments[i],
-                        new CTypeMapping(manifestType, mapping?.ElementEidosType, mapping?.RecordSpelling, mapping?.RecordName),
+                        new CTypeMapping(
+                            manifestType,
+                            mapping?.ElementEidosType,
+                            mapping?.RecordSpelling,
+                            manifestRecordName,
+                            PointerKind: manifestPointerKind),
                         context,
                         state);
                     if (translated == null)
@@ -6909,7 +6993,15 @@ internal sealed class CBodyTranslator
         string? RecordSpelling,
         string? RecordName,
         bool IsFunctionPointer = false,
-        string? FunctionPointerSignatureSpelling = null);
+        string? FunctionPointerSignatureSpelling = null,
+        PointerKind PointerKind = PointerKind.RawPtr)
+    {
+        /// <summary>经指针分类提升的只读借用参数（Ref[R]，R 为可映射值记录）。</summary>
+        public bool IsRefBorrow => PointerKind == PointerKind.Ref && RecordName != null;
+
+        /// <summary>Ref[R] 内的记录名（未提升或无记录返回 null）。</summary>
+        public string? RefBorrowRecord => IsRefBorrow ? RecordName : null;
+    }
 
     private CTypeMapping? MapType(ClangType type, bool allowArrays = false)
     {
