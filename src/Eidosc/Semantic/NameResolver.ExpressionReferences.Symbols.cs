@@ -116,6 +116,15 @@ public sealed partial class NameResolver
 
     private void ResolvePathReference(PathExpr path)
     {
+        // 编译器合成的 prelude 内部助手路径（capture-clause own 脱糖的 clone_value）：
+        // prelude 内部模块不在用户可见查找范围内，经注册表解析并附加 SyntaxIdentity
+        // 后走常规的 attached-symbol 分支（与 derive 生成的内部调用同型）。
+        if (path.IsPreludeInternalPath && path.AttachedSyntaxIdentity == null)
+        {
+            ResolvePreludeInternalPath(path);
+            return;
+        }
+
         if (TryUseAttachedSyntaxSymbol(path, out var attachedSymbol))
         {
             path.SetIsTypePath(IsTypeNamespaceSymbol(attachedSymbol.Id));
@@ -207,6 +216,43 @@ public sealed partial class NameResolver
         {
             ResolveTypeReferences(typeArg);
         }
+    }
+
+    /// <summary>
+    /// 解析编译器合成的 prelude 内部助手路径（capture-clause own 脱糖）：
+    /// 按 prelude 注册表查模块与函数，附加 SyntaxIdentity 后重入常规路径解析。
+    /// 与 derive 生成的内部调用（MakePreludeInternalValue）同一解析通道。
+    /// </summary>
+    private void ResolvePreludeInternalPath(PathExpr path)
+    {
+        var modulePath = path.ModulePath.Count > 0 ? path.ModulePath : ["TraitInvoke"];
+        var moduleId = _symbolTable.Modules.LookupModuleByPath(
+            PreludeCoreImageRegistry.PackageAlias,
+            modulePath);
+        var function = moduleId is { IsValid: true }
+            ? _symbolTable.Modules.GetModuleMembers(moduleId.Value)
+                .Select(_symbolTable.GetSymbol)
+                .OfType<FuncSymbol>()
+                .FirstOrDefault(symbol => string.Equals(symbol.Name, path.Name, StringComparison.Ordinal))
+            : null;
+        if (function == null)
+        {
+            AddPathResolutionError(
+                path.Span,
+                path.Path,
+                DiagnosticMessages.CannotResolvePath(string.Join(
+                    WellKnownStrings.Separators.Path,
+                    path.Path)));
+            return;
+        }
+
+        path.AttachSyntaxIdentity(new SyntaxIdentity(
+            SyntaxIdentityKind.Identifier,
+            MetaComptimeIntrinsics.CreateStableIdentity(function, _symbolTable),
+            function.Id,
+            function.TypeId,
+            "function"));
+        ResolvePathReference(path);
     }
 
     private bool TryUseAttachedSyntaxSymbol(EidosAstNode node, out Symbol symbol)
