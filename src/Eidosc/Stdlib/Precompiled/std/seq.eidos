@@ -651,4 +651,59 @@ Seq :: module {
             }
         }
     }
+
+    // ── Bulk memory-like operations ──────────────────────────────
+
+    /// Copy `count` elements from `source[sourceStart..sourceStart+count]`
+    /// into `target[targetStart..targetStart+count]`. Equivalent to a typed `memcpy`.
+    /// Source is borrowed (Ref handle is Copy): the caller keeps ownership afterwards.
+    export copy_into[T: Traits.Clone] :: MRef[Seq[T]] -> Int -> Ref[Seq[T]] -> Int -> Int -> Unit
+    {
+        target => targetStart => source => sourceStart => count => {
+            mut i := 0;
+            loop {
+                if i >= count then { break }
+                else {
+                    RuntimeArray.set_raw(target)(targetStart + i)(TraitInvoke.clone_value(ref source[sourceStart + i]))(0);
+                    i = i + 1;
+                    ()
+                }
+            }
+        }
+    }
+
+    /// Return a new `Seq[T]` containing `count` elements copied from `source[start..]`.
+    /// Source is borrowed (Ref handle is Copy): the caller keeps ownership afterwards.
+    export copy_range[T: Traits.Clone] :: Ref[Seq[T]] -> Int -> Int -> Seq[T]
+    {
+        source => start => count => {
+            mut result := RuntimeArray.with_capacity[T](count);
+            mut i := 0;
+            loop {
+                if i >= count then { break }
+                else {
+                    result := RuntimeArray.push(result)(TraitInvoke.clone_value(ref source[start + i]));
+                    i = i + 1;
+                    ()
+                }
+            }
+            result
+        }
+    }
+
+    /// Fill `target` with `count` copies of `value`, starting at `start`.
+    export fill[T: Traits.Clone] :: MRef[Seq[T]] -> Int -> Int -> T -> Unit
+    {
+        target => start => count => value => {
+            mut i := 0;
+            loop {
+                if i >= count then { break }
+                else {
+                    RuntimeArray.set_raw(target)(start + i)(TraitInvoke.clone_value(ref value))(0);
+                    i = i + 1;
+                    ()
+                }
+            }
+        }
+    }
 }

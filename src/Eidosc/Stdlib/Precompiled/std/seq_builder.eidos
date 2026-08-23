@@ -144,4 +144,34 @@ SeqBuilder :: module {
     {
         SeqBuilder(buf) => Seq.clone(ref buf)
     }
+
+    // Resize to `newLen`, appending `fill` clones when growing. Shrinking drops
+    // the tail elements via a truncated buffer; it is the builder equivalent of `realloc`.
+    export resize[T: Traits.Clone] :: SeqBuilder[T] -> Int -> T -> SeqBuilder[T]
+    {
+        builder => newLen => fill => {
+            len := SeqBuilder.len(ref builder);
+            if newLen == len then { builder }
+            else {
+                if newLen < len then {
+                    match builder {
+                        SeqBuilder(buf) => SeqBuilder(RuntimeArray.take(buf)(newLen))
+                    }
+                }
+                else {
+                    mut result := builder;
+                    mut i := len;
+                    loop {
+                        if i >= newLen then { break }
+                        else {
+                            result := SeqBuilder.push(result)(TraitInvoke.clone_value(ref fill));
+                            i = i + 1;
+                            ()
+                        }
+                    }
+                    result
+                }
+            }
+        }
+    }
 }
