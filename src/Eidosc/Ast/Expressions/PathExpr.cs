@@ -80,6 +80,10 @@ public record PathExpr : Expression
     /// <summary>
     /// 是否是类型路径
     /// </summary>
+    /// <summary>编译器合成的 prelude 内部助手路径（capture-clause own 脱糖）：
+    /// 命名器经 prelude 注册表解析并附加 SyntaxIdentity，不经用户可见的模块查找。</summary>
+    internal bool IsPreludeInternalPath { get; set; }
+
     public bool IsTypePath { get; private set; }
 
     /// <summary>

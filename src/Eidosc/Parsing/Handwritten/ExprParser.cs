@@ -1241,6 +1241,40 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         var startToken = ctx.Current;
         ctx.Expect("fn");
 
+        // 捕获子句（capture clauses as effects 提案）：fn own(a, b) ... / fn move(p) ...
+        // own 名单中实际被闭包捕获（自由出现）的名字在解析期脱糖为块内影子克隆 let；
+        // move 是默认移动捕获的显式自文档形态（无代码差异）。
+        var ownNames = new List<string>();
+        while (TokenKind.IsAnyIdentifier(ctx.Current) &&
+               ctx.GetText() is "own" or "move" &&
+               ctx.CheckPeek(1, "("))
+        {
+            var mode = ctx.GetText();
+            ctx.Advance();
+            ctx.Expect("(");
+            if (!ctx.Check(")"))
+            {
+                do
+                {
+                    if (!TokenKind.IsAnyIdentifier(ctx.Current))
+                    {
+                        ctx.Error(DiagnosticMessages.ParserUnexpectedToken(ctx.GetText()));
+                        break;
+                    }
+
+                    if (mode == "own")
+                    {
+                        ownNames.Add(ctx.GetText());
+                    }
+
+                    ctx.Advance();
+                }
+                while (ctx.Match(","));
+            }
+
+            ctx.Expect(")");
+        }
+
         var lambda = new LambdaExpr();
         lambda.SetSpan(ctx.SpanFrom(startToken));
 
@@ -1265,7 +1299,67 @@ public sealed partial class ExprParser(ParserContext ctx, PatternParser patternP
         var body = ParseExpr();
         lambda.SetBody(body);
         lambda.SetSpan(ctx.SpanFrom(startToken));
-        return lambda;
+        return ownNames.Count > 0 ? DesugarOwnCaptureClauses(lambda, ownNames, lambda.Span) : lambda;
+    }
+
+    /// <summary>
+    /// own 捕获子句脱糖：<c>fn own(a) (x) => body</c> 变换为块表达式
+    /// <c>{ let a = &lt;prelude TraitInvoke.clone_value&gt;(ref a); fn (x) => body }</c>。
+    /// 影子绑定使闭包捕获克隆值（创建期物化、载荷自有），原值仅在被借用的一瞬
+    /// 参与（Ref 句柄 Copy），外层继续持有所有权——与用户手写的克隆前置仪式等价。
+    /// 仅对自由出现于闭包体的名字生成克隆（遮蔽/未用者跳过）。
+    /// </summary>
+    private BlockExpr DesugarOwnCaptureClauses(LambdaExpr lambda, List<string> ownNames, Utils.SourceSpan span)
+    {
+        var freeVariables = new Eidosc.Mir.Closure.FreeVariableAnalyzer().Analyze(lambda);
+        var block = new BlockExpr();
+        block.SetSpan(span);
+        foreach (var name in ownNames)
+        {
+            if (!freeVariables.Contains(name))
+            {
+                continue;
+            }
+
+            var identifier = new IdentifierExpr();
+            identifier.SetName(name);
+            identifier.SetSpan(span);
+
+            var borrow = new UnaryExpr();
+            borrow.SetOperator(UnaryOp.Ref);
+            borrow.SetOperand(identifier);
+            borrow.SetSpan(span);
+
+            var clonePath = new PathExpr();
+            clonePath.SetSpan(span);
+            clonePath.SetModulePath(["TraitInvoke"]);
+            clonePath.SetName("clone_value");
+            clonePath.IsPreludeInternalPath = true;
+
+            var cloneCall = new CallExpr();
+            cloneCall.SetSpan(span);
+            cloneCall.SetFunction(clonePath);
+            cloneCall.AddPositionalArg(borrow);
+
+            var shadowPattern = new Eidosc.Ast.Patterns.VarPattern();
+            shadowPattern.SetName(name);
+            shadowPattern.SetSpan(span);
+
+            var shadowLet = new Eidosc.Ast.Declarations.LetDecl();
+            shadowLet.SetSpan(span);
+            shadowLet.SetPattern(shadowPattern);
+            shadowLet.SetMutable(false);
+            shadowLet.SetValue(cloneCall);
+            shadowLet.SetTypeAnnotation(null);
+            shadowLet.SetAttributes([]);
+            block.AddStatement(shadowLet);
+        }
+
+        // 与 ParseBlock 一致：尾表达式同时进 Statements 与 ResultExpression
+        //（ResolveBlockReferences 只遍历 Statements）。
+        block.AddStatement(lambda);
+        block.SetResultExpression(lambda);
+        return block;
     }
 
     private EidosAstNode ParseIfLetExpr()
