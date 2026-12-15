@@ -11,6 +11,58 @@ pub(crate) struct Profile {
     pub stored: Vec<(Ty, bool)>,
 }
 
+// A recursive edge can change the type at which a constructor is applied.
+// Until that constructor is known, checking f(a) once cannot establish
+// equality of f(f(a)), nor can we assume that f stores its argument.
+pub(super) fn open_recursion(w: &World, root: &Ty, at: usize) -> Result<bool> {
+    if root.vars().is_empty() || abstract_type(w, root, &mut vec![]).is_some() {
+        return Ok(false);
+    }
+    let mut pending = vec![root.clone()];
+    let mut visited = BTreeSet::new();
+    while let Some(t) = pending.pop() {
+        if !visited.insert(t.clone()) {
+            continue;
+        }
+        if t.root() == root.root() && t != *root {
+            // A constant substitution (or permutation of arguments) can
+            // still be enumerated. Only growth needs deferred evidence.
+            let args = root.parts().1;
+            if t.parts()
+                .1
+                .iter()
+                .any(|arg| !args.contains(arg) && args.iter().any(|old| arg.contains(old)))
+            {
+                return Ok(true);
+            }
+        }
+        if !t.within_resolution_budget() {
+            return Err(Error::new(
+                "E303",
+                at,
+                format!("unbounded structural equality for {root}"),
+            ));
+        }
+        if let Ty::Tuple(fields) = t {
+            pending.extend(fields);
+        } else if t.root() == "Array" {
+            pending.push(t.parts().1[0].clone());
+        } else if w.data.contains_key(t.root()) {
+            if t != *root
+                && w.data[t.root()].recursive
+                && let Some(p) = profile(w, &t)
+            {
+                pending.extend(p.stored.into_iter().map(|(arg, _)| arg));
+                continue;
+            }
+            for (_, fields) in crate::representation::variants(&w.layouts(), &t, at)? {
+                pending.extend(fields);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Keep constructor structure, but give every argument of kind Type its
 /// own local index. Nest(Result(Text),i32) thus has two independent slots.
 /// A variable in constructor position still requires ordinary inference.

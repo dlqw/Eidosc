@@ -29,10 +29,12 @@ impl World {
     /// instantiated field types, including applications of higher-kinded
     /// parameters. Phantom parameters have no bearing on the result.
     pub(crate) fn comparison(&self, class: &str, ty: &Ty, at: usize) -> Result<Vec<Bound>> {
-        let mut pending = vec![(class, ty.clone())];
+        // Check shallow payloads before following a changing recursive edge.
+        // Otherwise a non-comparable field can be hidden behind the depth limit.
+        let mut pending = std::collections::VecDeque::from([(class, ty.clone())]);
         let mut seen = BTreeSet::new();
         let mut bounds = vec![];
-        while let Some((kind, t)) = pending.pop() {
+        while let Some((kind, t)) = pending.pop_front() {
             if !t.within_resolution_budget() {
                 return Err(Error::new(
                     "E303",
@@ -64,12 +66,18 @@ impl World {
                     ));
                 }
                 "Mask" | "NodeId" => {}
-                "Array" => pending.push((FIELD, t.parts().1[0].clone())),
+                "Array" => pending.push_back((FIELD, t.parts().1[0].clone())),
                 name if self.data.contains_key(name) => {
                     if self.data[name].recursive
                         && let Some(profile) = parameters::profile(self, &t)
                     {
                         pending.extend(profile.stored.into_iter().map(|(arg, _)| (FIELD, arg)));
+                        continue;
+                    }
+                    if self.data[name].recursive && parameters::open_recursion(self, &t, at)? {
+                        // Retain one obligation on the whole declaration. Selection
+                        // of a concrete constructor will rerun the profile above.
+                        bounds.push((FIELD.into(), t));
                         continue;
                     }
                     let variants = crate::representation::variants(&self.layouts(), &t, at)?;
@@ -179,6 +187,11 @@ impl World {
                 && let Some(edges) = self.template_edges(&t)
             {
                 children = edges;
+            } else if active.is_none()
+                && self.data.get(t.root()).is_some_and(|d| d.recursive)
+                && parameters::open_recursion(self, &t, at)?
+            {
+                return Ok(true);
             } else if self.data.contains_key(t.root()) {
                 for (tag, (_, fields)) in crate::representation::variants(&self.layouts(), &t, at)?
                     .into_iter()

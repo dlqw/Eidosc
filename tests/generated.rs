@@ -64,6 +64,8 @@ fn mutate_complete_programs() {
         include_str!("../examples/arrays.eidos"),
         include_str!("fixtures/array_effects.eidos"),
         include_str!("fixtures/effect_union.eidos"),
+        include_str!("fixtures/open_recursion.eidos"),
+        include_str!("../examples/parsers.eidos"),
     ];
     let tokens = [
         "",

@@ -13,6 +13,16 @@
 @export pub next :: i8 -> i8 { (x) => x + 1 }
 @export pub flip :: bool -> bool { (b) => b == false }
 
+@export pub spill :: i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> Mixed -> Pair -> i32 -> Mixed {
+    (a,b,c,d,e,f,Mixed(Pair(x,y),n),Pair(u,v),k) =>
+        Mixed(Pair(x+u,y+v),n+a+b+c+d+e+f+k),
+}
+
+extern "C" round_spill: i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> Mixed -> Pair -> i32 ->{FFI} Mixed;
+@export pub checkSpill :: Mixed ->{FFI} Mixed {
+    (xs) => unsafe { round_spill(1,2,3,4,5,6,xs,Pair(0.25,0.5),7) },
+}
+
 extern "C" original: () ->{FFI} Record;
 extern "C" verify: Record ->{FFI} i32;
 main :: () => unsafe { verify(adjust(original())) };

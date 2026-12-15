@@ -201,7 +201,8 @@ fn operation(
                     } else {
                         comparison::ORDER
                     };
-                    w.comparison(class, a, at)
+                    let operand = specialization.map_or_else(|| a.clone(), |s| s.resolve(a));
+                    w.comparison(class, &operand, at)
                         .map_err(|e| invalid(at, e.message))?;
                     Ty::name("bool")
                 };

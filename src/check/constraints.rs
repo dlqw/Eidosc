@@ -126,7 +126,13 @@ impl Resolver<'_> {
             self.bounds.push(key.clone());
         } else if comparison::sealed(name) {
             for (class, ty) in self.world.comparison(name, target, self.at)? {
-                self.require(class, ty)?;
+                if class == *name && ty == *target {
+                    // A changing recursive application of an unknown constructor
+                    // is a premise, just like an abstract field.
+                    self.bounds.push(key.clone());
+                } else {
+                    self.require(class, ty)?;
+                }
             }
         } else if !builtin(name, target) {
             let prerequisites = self

@@ -707,6 +707,39 @@ fn macro_cache_tracks_reachable_helpers_and_keeps_the_last_successful_snapshot()
 }
 
 #[test]
+fn staged_recursion_and_indirect_callbacks_invalidate_cached_macro_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stage.eidos");
+    let mut session = Session::default();
+    let src = r#"
+        left :: (x) => x + 1;
+        right :: (x) => x + 2;
+        applyAt :: match {
+            (0, index, xs, x) => (get(xs, index) orelse left)(x),
+            (n, index, xs, x) => applyAt(n-1, index, xs, x),
+        }
+        answer :: macro Syntax(Expr) -> Syntax(Expr) {
+            (_) => Syntax.integer(applyAt(4, 1, [left, right], 40))
+        }
+        main :: () => @answer(0);
+    "#;
+    for (text, expected) in [
+        (src.to_owned(), "42"),
+        (src.replace("x + 2", "x + 3"), "43"),
+        (src.replace("4, 1", "4, 2"), "41"),
+        (src.replace("x + 1", "x + 9").replace("4, 1", "4, 0"), "49"),
+    ] {
+        fs::write(&file, &text).unwrap();
+        let p = Project::open(&file).unwrap();
+        let cached = session.analyze(&p).unwrap();
+        let clean = p.analyze().unwrap();
+        assert_eq!(cached.ir(), clean.ir());
+        assert_eq!(cached.expanded(), clean.expanded());
+        assert_eq!(cached.interpret("main").unwrap().trim(), expected);
+    }
+}
+
+#[test]
 fn macro_cache_distinguishes_used_and_unrelated_instance_bodies() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = Session::default();
@@ -1182,6 +1215,80 @@ fn cached_partial_calls_keep_disjunctive_effect_bounds() {
             assert!(session.stats().reused_functions > 0);
         }
     }
+}
+
+#[test]
+fn transitive_registry_pins_isolate_updates_and_invalidate_cached_callers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "Eidos.toml",
+        &manifest(
+            "app",
+            "registry='vendor'\n[dependencies]\nLib={package='lib',version='^1'}",
+        ),
+    );
+    write(root, "lib.eidos", "main :: () => Lib.value();");
+    let lib = root.join("vendor/lib/1.2.3");
+    write(
+        &lib,
+        "Eidos.toml",
+        &manifest(
+            "lib",
+            "registry='ignored'\n[dependencies]\nUtil={package='util',version='^1'}",
+        ),
+    );
+    write(
+        &lib,
+        "lib.eidos",
+        "pub value :: () -> i32 { () => Util.value()+1 }",
+    );
+    let release = |version: &str, source: &str| {
+        let path = root.join("vendor/util").join(version);
+        write(
+            &path,
+            "Eidos.toml",
+            &manifest("util", "").replace("1.2.3", version),
+        );
+        write(&path, "lib.eidos", source);
+    };
+    release("1.2.3", "pub value :: () -> i32 { () => 41 }");
+    let mut session = Session::default();
+    let original = load(root);
+    let lock = original.write_lock().unwrap();
+    let saved = fs::read(&lock).unwrap();
+    let verify = |session: &mut Session, p: &Project, expected: &str| {
+        let cached = session.analyze(p).unwrap().interpret("main").unwrap();
+        assert_eq!(cached, expected);
+        assert_eq!(cached, p.analyze().unwrap().interpret("main").unwrap());
+    };
+    verify(&mut session, &original, "42\n");
+    release("1.3.0", "pub value :: () -> i32 { () => 99 }");
+    verify(&mut session, &load(root), "42\n");
+    assert!(session.stats().reused_analysis);
+    fs::remove_file(root.join("vendor/util/1.2.3/Eidos.toml")).unwrap();
+    assert!(
+        Project::open(root)
+            .err()
+            .unwrap()
+            .contains("Lib.Util: missing util 1.2.3")
+    );
+    assert_eq!(fs::read(&lock).unwrap(), saved);
+    let updated = Project::for_update(root).unwrap();
+    assert!(updated.verify_lock().is_err());
+    verify(&mut session, &updated, "100\n");
+    assert!(!session.stats().reused_analysis);
+    updated.write_lock().unwrap();
+    load(root).verify_lock().unwrap();
+    release("1.3.0", "pub value :: () -> bool { () => true }");
+    let incompatible = load(root);
+    assert!(incompatible.verify_lock().is_err());
+    let cold = rejection(&incompatible);
+    let error = session.analyze(&incompatible).err().unwrap();
+    assert_eq!(cold, incompatible.render(&error));
+    verify(&mut session, &updated, "100\n");
+    assert!(session.stats().reused_analysis);
 }
 
 #[test]

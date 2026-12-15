@@ -95,6 +95,62 @@ fn exit() -> Value {
 }
 
 #[test]
+fn registry_dependency_overlays_refresh_callers_and_restore_on_close() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = root.join("vendor/lib/1.0.0");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(root.join("Eidos.toml"), "[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\nregistry='vendor'\n[dependencies]\nLib={package='lib',version='^1'}").unwrap();
+    fs::write(
+        package.join("Eidos.toml"),
+        "[package]\nname='lib'\nversion='1.0.0'\nentry='lib.eidos'",
+    )
+    .unwrap();
+    let source = "main :: () -> i32 { () => Lib.value() }";
+    let lib = "pub value :: () -> i32 { () => 42 }";
+    let file = root.join("main.eidos");
+    let dependency = package.join("lib.eidos");
+    fs::write(&file, source).unwrap();
+    fs::write(&dependency, lib).unwrap();
+    let main = url::Url::from_file_path(file).unwrap().to_string();
+    let other = url::Url::from_file_path(&dependency).unwrap().to_string();
+    let col = source.find("value").unwrap();
+    let replies = run(vec![
+        init(),
+        open(&main, source),
+        open(&other, lib),
+        request(1, "definition", &main, col),
+        rpc(
+            -1,
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":other,"version":2},"contentChanges":[{"text":"pub value :: () -> bool { () => false }"}]}),
+        ),
+        rpc(
+            -1,
+            "textDocument/didClose",
+            json!({"textDocument":{"uri":other}}),
+        ),
+        request(2, "hover", &main, col),
+        stop(),
+        exit(),
+    ]);
+    assert_eq!(response(&replies, 1)["uri"], other);
+    let messages = replies
+        .iter()
+        .map(|v| &v["params"])
+        .filter(|p| p["uri"] == main)
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 3, "{replies:?}");
+    assert_eq!(messages[1]["diagnostics"][0]["code"], "E202");
+    assert_eq!(messages[2]["diagnostics"], json!([]));
+    assert_eq!(
+        response(&replies, 2)["contents"]["value"],
+        "Lib.value :: () -> i32"
+    );
+    assert_eq!(fs::read_to_string(dependency).unwrap(), lib);
+}
+
+#[test]
 fn workspace_handles_unicode_overlays_and_cross_module_navigation() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("测试 space");

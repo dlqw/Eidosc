@@ -7,6 +7,27 @@ struct BindingStart {
     obligations: usize,
 }
 
+// Grouping is a property of a call, not of arbitrary tuple unification.
+fn argument_hint(f: &Expr, width: usize, tuple: bool) -> String {
+    let name = match &f.node {
+        Node::Var(n) if !n.contains('#') => n.as_str(),
+        _ => "f",
+    };
+    let fields = match width {
+        2 => "x, y".to_owned(),
+        3 => "x, y, z".to_owned(),
+        _ => (1..=width)
+            .map(|i| format!("x{i}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    if tuple {
+        format!("use {name}(({fields})) for one tuple")
+    } else {
+        format!("use {name}({fields}) for separate arguments")
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn expr(&mut self, e: &mut Expr, scope: &Scope) -> Result<Ty> {
         self.expr_in(e, scope, None, None)
@@ -299,6 +320,7 @@ impl Checker<'_> {
                 t = self.open_result(f, t);
                 i = 0;
             }
+            let count = args.len();
             let x = &mut args[i];
             let start = self.numbers.len();
             let hint = match &t {
@@ -336,7 +358,51 @@ impl Checker<'_> {
                 if matches!(input, Ty::Fn(..)) && matches!(actual, Ty::Var(_)) {
                     before_inference.get_or_insert_with(|| self.fixed_variables(scope));
                 }
-                rows.accept(&mut self.w.solver, &input, &actual, x.at)?;
+                // Numeric literals are normally defaulted after the whole group.
+                // A literal can never be a tuple. Report the grouping while the
+                // callee and argument positions are still available.
+                if i == 0
+                    && let Ty::Tuple(fields) = &input
+                    && fields.len() >= 2
+                    && matches!(x.node, Node::Lit(_))
+                {
+                    let hint = argument_hint(f, fields.len(), true);
+                    if count > 1 && !matches!(out, Ty::Fn(..) | Ty::Var(_) | Ty::Forall(..)) {
+                        return Err(Error::new(
+                            "E201",
+                            args[1].at,
+                            format!("cannot apply another argument to {out} ({hint})"),
+                        ));
+                    }
+                    return Err(Error::new(
+                        "E202",
+                        x.at,
+                        format!("expected {input}, found a literal ({hint})"),
+                    ));
+                }
+                rows.accept(&mut self.w.solver, &input, &actual, x.at)
+                    .map_err(|mut err| {
+                        if i == 0 && err.code == "E202" {
+                            let hint = match (&input, &actual) {
+                                (Ty::Tuple(_), Ty::Tuple(_)) => None,
+                                (Ty::Tuple(fields), _) if fields.len() >= 2 => {
+                                    Some(argument_hint(f, fields.len(), true))
+                                }
+                                (_, Ty::Tuple(fields))
+                                    if fields.len() >= 2
+                                        && count == 1
+                                        && t.split(fields.len()).0.len() == fields.len() =>
+                                {
+                                    Some(argument_hint(f, fields.len(), false))
+                                }
+                                _ => None,
+                            };
+                            if let Some(hint) = hint {
+                                err.message.push_str(&format!(" ({hint})"));
+                            }
+                        }
+                        err
+                    })?;
             }
             self.effects.push(eff);
             t = out;

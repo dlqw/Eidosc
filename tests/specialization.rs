@@ -66,6 +66,40 @@ fn execute(mut unit: LlvmUnit, expected: &str, count: bool) {
 }
 
 #[test]
+fn indirect_callbacks_drop_shared_captures_on_failed_guards_and_early_returns() {
+    let src = r#"
+        project :: (xs,position) => fn(fallback) { get(xs,position) orelse fallback };
+        attempt :: (actions,index,extra) {
+            f := get(actions,index)?;
+            item := f(Nil);
+            match {
+                (Cons(x,tail)) if (x>0) => {
+                    n := extra?;
+                    Some(Cons(x+n,tail))
+                },
+                (_) => None,
+            }(item)
+        }
+        main :: () {
+            tail := Cons(7,Nil);
+            values := [Cons(2,tail), Cons(0,tail)];
+            left := project(values,0);
+            right := project(values,1);
+            calls := [left,right,left];
+            (attempt(calls,3,Some(1)),attempt(calls,1,Some(1)),
+             attempt(calls,0,None),attempt(calls,2,Some(40)),left(Nil),values)
+        }
+    "#;
+    let expected = "(None, None, None, Some(Cons(42, Cons(7, Nil))), Cons(2, Cons(7, Nil)), [Cons(2, Cons(7, Nil)), Cons(0, Cons(7, Nil))])";
+    assert_eq!(eidosc::interpret(src, "main").unwrap().trim(), expected);
+    let program = CheckedProgram::analyze(src).unwrap();
+    reference_backend(&program, expected);
+    for budget in [0, 4096] {
+        balanced(unit(&program, budget), expected);
+    }
+}
+
+#[test]
 fn equal_layouts_share_code_but_select_their_own_protocol_entries() {
     let program = CheckedProgram::analyze(
         r#"
@@ -1308,6 +1342,56 @@ fn recursive_function_fields_follow_captures_and_quantified_results() {
         for budget in [0, 4096] {
             balanced(unit(&p, budget), expected);
         }
+    }
+}
+
+#[test]
+fn parser_combinators_backtrack_and_release_captured_tokens() {
+    let checks = r#"
+        stuck :: Array(i32) -> usize -> Option((i32,usize)) { (_,i) => Some((3,i)) }
+        past :: Array(i32) -> usize -> Option((i32,usize)) { (_,_) => Some((3,9)) }
+        back :: Array(i32) -> usize -> Option((i32,usize)) { (_,_) => Some((3,0)) }
+        main :: () {
+            input := [7,7,8];
+            sevens := Parser.many(Parser.token(7));
+            (Parser.run(sevens,input,0),Parser.parseAll(sevens,[]),
+             Parser.parseAll(sevens,input),Parser.run(stuck,input,4),
+             Parser.many(stuck,input,0),Parser.many(past,input,0),
+             Parser.many(back,input,1),Parser.run(back,input,1),Parser.run(past,input,0))
+        }
+    "#;
+    for (src, expected) in [
+        (
+            include_str!("../examples/parsers.eidos"),
+            r#"(Some(["b", "c"]), None, Some(42), None)"#,
+        ),
+        (
+            checks,
+            "(Some(([7, 7], 2)), Some([]), None, None, None, None, None, None, None)",
+        ),
+    ] {
+        let p = CheckedProgram::analyze(src).unwrap();
+        assert_eq!(p.interpret("main").unwrap().trim(), expected);
+        reference_backend(&p, expected);
+        for budget in [0, 4096] {
+            balanced(unit(&p, budget), expected);
+        }
+    }
+    let long = "main :: () => match { (Some(xs)) => len(xs), (None) => 0 }(Parser.parseAll(Parser.many(Parser.satisfy(x=>x>=0)),range(0,100000)));";
+    balanced(
+        unit(&CheckedProgram::analyze(long).unwrap(), 4096),
+        "100000",
+    );
+}
+
+#[test]
+fn changing_recursive_arguments_survive_cross_module_partial_application() {
+    let p = CheckedProgram::analyze(include_str!("fixtures/open_recursion.eidos")).unwrap();
+    let expected = "(true, false, false, false)";
+    assert_eq!(p.interpret("main").unwrap().trim(), expected);
+    reference_backend(&p, expected);
+    for budget in [0, 4096] {
+        balanced(unit(&p, budget), expected);
     }
 }
 

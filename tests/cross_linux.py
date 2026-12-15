@@ -7,6 +7,9 @@ from tempfile import TemporaryDirectory
 
 
 CASES = {
+    "tests/fixtures/stack_usage": "1",
+    "examples/parsers": '(Some(["b", "c"]), None, Some(42), None)',
+    "tests/fixtures/open_recursion": "(true, false, false, false)",
     "tests/fixtures/higher_order": "42\n2\n3\n(42, Some(42), None, Some(42), None, (Ok(42), 2), (Err(9), 3))",
     "examples/derived_functions": "7\n1\n9\n0\n(Some(40), None, 42, Some(10))",
     "tests/fixtures/open_fields": "((42, true), (false, [40, 2]), (42, true))",
@@ -99,13 +102,54 @@ def verify(image, folder):
         raise AssertionError(f"{actual!r} != {expected!r}")
 
 
+def verify_threads(compiler, image, folder):
+    """Link instrumented Linux objects against the Rust image's matching TSan runtime."""
+    cases = ("examples/parallel", "tests/fixtures/republish",
+             "tests/fixtures/shared_tree", "examples/updates")
+    objects = []
+    for case in cases:
+        obj = Path(case).name + ".o"
+        subprocess.run(
+            [compiler, "emit", case + ".eidos", "--target", "x86_64-unknown-linux-gnu",
+             "--entry", "main", "--emit", "obj", "--sanitize", "thread", "-o", folder / obj],
+            check=True,
+        )
+        objects.append(obj)
+    script = """
+        test "$(uname -m)" = x86_64
+        rt=$(find /usr/local/rustup -path '*/x86_64-unknown-linux-gnu/lib/librustc-stable_rt.tsan.a' -print -quit)
+        test -f "$rt"
+        for obj in "$@"; do
+            echo "checking $obj" >&2
+            gcc -no-pie -o /tmp/test "$obj" -Wl,--whole-archive "$rt" -Wl,--no-whole-archive -lpthread -ldl -lm -lrt
+            TSAN_OPTIONS=halt_on_error=1 /tmp/test
+        done
+    """
+    run = subprocess.run(
+        ["docker", "run", "--rm", "--pull=never", "--network", "none", "--read-only",
+         "--tmpfs", "/tmp:exec", "-v", f"{folder.resolve()}:/case:ro", "-w", "/case",
+         image, "sh", "-ec", script, "check", *objects], stdout=subprocess.PIPE, check=True,
+    )
+    expected = "".join(CASES[key] + "\n" for key in cases)
+    actual = run.stdout.decode("utf-8")
+    if actual != expected:
+        raise AssertionError(f"{actual!r} != {expected!r}")
+    print(f"x86_64 Linux ThreadSanitizer: {len(cases)} passed")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("compiler", type=Path)
     cli.add_argument("--image", default="rust:1.83-bookworm")
     cli.add_argument("--out", type=Path, default=Path("target"))
+    cli.add_argument("--tsan", action="store_true",
+                     help="run the x86_64 Linux ThreadSanitizer suite instead of the musl suite")
     args = cli.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
+    if args.tsan:
+        with TemporaryDirectory(dir=args.out) as tmp:
+            verify_threads(args.compiler.resolve(), args.image, Path(tmp))
+        return
     for arch in ("x86_64", "aarch64"):
         with TemporaryDirectory(dir=args.out) as tmp:
             for source in CASES:

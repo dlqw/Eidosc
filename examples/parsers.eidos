@@ -1,0 +1,13 @@
+main :: () {
+    ab := Parser.pair(Parser.token("a"), Parser.token("b"));
+    ac := Parser.pair(Parser.token("a"), Parser.token("c"));
+    second := match { ((_, x)) => x };
+    items := Parser.many(Parser.map(second, Parser.choice(ab, ac)));
+    twice := Parser.bind(Parser.satisfy(x => x > 0), Parser.token);
+    (
+        Parser.parseAll(items, ["a", "b", "a", "c"]),
+        Parser.parseAll(items, ["a"]),
+        Parser.parseAll(twice, [42, 42]),
+        Parser.parseAll(twice, [42, 7])
+    )
+}

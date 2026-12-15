@@ -1,6 +1,58 @@
 use eidosc::{check, signature};
 
 #[test]
+fn invalid_application_syntax_explains_the_replacement() {
+    for (src, code, hints) in [
+        ("main :: () => add 1 2;", "E001", &["f(x, y)"][..]),
+        (
+            "bad :: match { | (true) => 1 | (false) => 2 }",
+            "E002",
+            &["(pattern) =>", "comma"],
+        ),
+        (
+            "bad :: fn(a,b) -> c { (x,y) => x }",
+            "E003",
+            &["A -> B -> C", "(A, B) -> C"],
+        ),
+        (
+            "bad :: (x:a,y:b) -> c { (x,y) => x }",
+            "E003",
+            &["A -> B -> C", "(A, B) -> C"],
+        ),
+    ] {
+        let error = check(src).unwrap_err();
+        assert_eq!(error.code, code);
+        for hint in hints {
+            assert!(error.message.contains(hint), "{error}");
+        }
+    }
+}
+
+#[test]
+fn argument_grouping_hints_follow_the_declared_arrows() {
+    let defs = "
+        add :: i32 -> i32 -> i32 { (x,y) => x+y }
+        sumPair :: (i32,i32) -> i32 { ((x,y)) => x+y }
+        triple :: (i32,i32,i32) -> i32 { ((x,y,z)) => x+y+z }
+    ";
+    for (call, code, fix) in [
+        ("add((1,2))", "E202", "add(x, y)"),
+        ("sumPair(1,2)", "E201", "sumPair((x, y))"),
+        ("sumPair(1)", "E202", "sumPair((x, y))"),
+        ("sumPair(true)", "E202", "sumPair((x, y))"),
+        ("triple(1,2,3)", "E201", "triple((x, y, z))"),
+    ] {
+        let error = check(&format!("{defs} main :: () => {call};")).unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(error.message.contains(fix), "{call}: {error}");
+    }
+    for call in ["sumPair((1,2),3)", "add(1,2,3)", "sumPair((true,2))"] {
+        let error = check(&format!("{defs} main :: () => {call};")).unwrap_err();
+        assert!(!error.message.contains("use "), "{call}: {error}");
+    }
+}
+
+#[test]
 fn allocation_errors_include_the_reachable_path() {
     let source = "
         build :: match { (0) => [42], (x) => build(x-1) }
@@ -122,6 +174,13 @@ fn private_regions() {
         let s = format!("main :: () => buildArray(b => {{ {body} push(b,1) }});");
         assert_eq!(check(&s).unwrap_err().code, "E402", "{s}")
     }
+    let pack = "
+        P :: protocol(a: Type) { val: a -> i32; }
+        impl P(Builder(i32)) { val :: (_) => 42; }
+        main :: () => buildArray(b => { _ := @pack(P,b); push(b,1) });";
+    let err = check(pack).unwrap_err();
+    assert_eq!(err.code, "E402");
+    assert_eq!(err.at, pack.find("b); push").unwrap());
 }
 #[test]
 fn warning_does_not_hide_type() {

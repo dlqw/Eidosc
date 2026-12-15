@@ -748,6 +748,16 @@ fn mutual_data_recursion_uses_a_single_iterative_release_queue() {
     assert_eq!(run(&deep, Some(200000)), "42\n");
 }
 #[test]
+fn list_walk_and_release_keep_the_same_stack_span_at_a_million_nodes() {
+    observe_runtime(
+        include_str!("fixtures/stack_usage.eidos"),
+        "tests/fixtures/stack_usage.c",
+        "main",
+        |ir| ir,
+    );
+}
+
+#[test]
 fn deep_release_uses_a_work_list() {
     let src =
         "build :: i32 -> List(i32) -> List(i32) { (0,xs) => xs, (n,xs) => build(n-1,Cons(n,xs)) }
@@ -835,6 +845,64 @@ fn invalid_target_is_a_diagnostic() {
         "E620"
     );
 }
+#[test]
+fn shared_and_unique_vector_inputs_match_independent_scalar_results() {
+    for width in [1usize, 3, 4, 8, 16] {
+        let mut calls = vec![];
+        let mut results = vec![];
+        for n in [0, 1, width - 1, width, width + 1, 2 * width + 1] {
+            let input = (1..=n).collect::<Vec<_>>();
+            let vector = if n >= width {
+                (1..=width).map(|x| 3 * x + 7).collect::<Vec<_>>()
+            } else {
+                vec![7; width]
+            };
+            calls.push(format!(
+                "(compute(range(1,{})),shared(range(1,{})))",
+                n + 1,
+                n + 1
+            ));
+            results.push(format!("({vector:?}, ({vector:?}, {input:?}))"));
+        }
+        let src = format!(
+            "
+            compute :: Array(i32) -> Array(i32) {{
+                (xs) => {{
+                    v: Simd(i32,{width}) = load(xs,0) orelse splat(0);
+                    lanes(v*splat(3)+splat(7))
+                }}
+            }}
+            shared :: (xs) => (compute(xs),xs);
+            main :: () => ({});",
+            calls.join(",")
+        );
+        let expected = format!("({})\n", results.join(", "));
+        assert_eq!(eidosc::interpret(&src, "main").unwrap(), expected);
+        assert_eq!(run(&src, None), expected);
+    }
+}
+
+#[test]
+fn cache_never_reuses_an_object_from_another_architecture() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cfg = build(dir.path().join("out.o"), Emit::Object);
+    let p = CheckedProgram::analyze("pub inc :: i32 -> i32 { (x) => x+1 }").unwrap();
+    for hit in [false, true] {
+        for (target, machine) in [
+            ("x86_64-unknown-linux-musl", 62u16),
+            ("aarch64-unknown-linux-musl", 183),
+        ] {
+            let unit = p.compile_llvm(None, Some(target)).unwrap();
+            assert_eq!(cfg.write_llvm_cached(&unit, &cache).unwrap(), hit);
+            let bytes = fs::read(&cfg.output).unwrap();
+            assert_eq!(&bytes[..4], b"\x7fELF");
+            assert_eq!(u16::from_le_bytes([bytes[18], bytes[19]]), machine);
+        }
+    }
+    assert_eq!(fs::read_dir(cache).unwrap().count(), 2);
+}
+
 #[test]
 fn array_access_checks_width_before_computing_an_address() {
     for width in [1, 3, 4, 8] {

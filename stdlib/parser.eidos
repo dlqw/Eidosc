@@ -1,0 +1,74 @@
+Parser :: module {
+    pub satisfy :: (t -> bool) -> Array(t) -> usize -> Option((t, usize)) {
+        (accept, input, pos) => {
+            token := Array.get(input, pos)?;
+            match {
+                (true) => Some((token, pos + 1)),
+                (false) => None,
+            }(accept(token))
+        },
+    }
+
+    pub token :: t -> Array(t) -> usize -> Option((t, usize)) where Equatable(t) {
+        (expected, input, pos) => satisfy(x => x == expected, input, pos),
+    }
+
+    pub run :: (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> usize -> Option((a, usize)) {
+        (parse, input, pos) if (pos <= Array.size(input)) => match {
+            (Some((value, next))) if (pos <= next && next <= Array.size(input)) => Some((value, next)),
+            (_) => None,
+        }(parse(input, pos)),
+        (_, _, _) => None,
+    }
+
+    pub parseAll :: (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> Option(a) {
+        (parse, input) => match {
+            (Some((value, next))) if (next == Array.size(input)) => Some(value),
+            (_) => None,
+        }(run(parse, input, 0)),
+    }
+
+    pub map :: (a -> b) -> (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> usize -> Option((b, usize)) {
+        (transform, parse, input, pos) => {
+            (value, next) := run(parse, input, pos)?;
+            Some((transform(value), next))
+        },
+    }
+
+    pub pair :: (Array(t) -> usize -> Option((a, usize))) -> (Array(t) -> usize -> Option((b, usize))) -> Array(t) -> usize -> Option(((a, b), usize)) {
+        (left, right, input, pos) => {
+            (x, middle) := run(left, input, pos)?;
+            (y, next) := run(right, input, middle)?;
+            Some(((x, y), next))
+        },
+    }
+
+    pub bind :: (Array(t) -> usize -> Option((a, usize))) -> (a -> Array(t) -> usize -> Option((b, usize))) -> Array(t) -> usize -> Option((b, usize)) {
+        (parse, choose, input, pos) => {
+            (value, next) := run(parse, input, pos)?;
+            run(choose(value), input, next)
+        },
+    }
+
+    pub choice :: (Array(t) -> usize -> Option((a, usize))) -> (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> usize -> Option((a, usize)) {
+        (left, right, input, pos) => match {
+            (Some(value)) => Some(value),
+            (None) => run(right, input, pos),
+        }(run(left, input, pos)),
+    }
+
+    @tailrec
+    repeat :: (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> usize -> Array(a) -> Option((Array(a), usize)) {
+        (parse, input, pos, values) => match {
+            (None) => Some((values, pos)),
+            (Some((item, next))) if (pos < next && next <= Array.size(input)) =>
+                repeat(parse, input, next, Array.append(values, item)),
+            (_) => None,
+        }(parse(input, pos)),
+    }
+
+    pub many :: (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> usize -> Option((Array(a), usize)) {
+        (parse, input, pos) if (pos <= Array.size(input)) => repeat(parse, input, pos, []),
+        (_, _, _) => None,
+    }
+}

@@ -229,6 +229,10 @@ impl World {
         for (path, source) in [
             ("stdlib/array.eidos", include_str!("../stdlib/array.eidos")),
             ("stdlib/list.eidos", include_str!("../stdlib/list.eidos")),
+            (
+                "stdlib/parser.eidos",
+                include_str!("../stdlib/parser.eidos"),
+            ),
             ("stdlib/text.eidos", include_str!("../stdlib/text.eidos")),
         ] {
             for mut f in crate::parse::parse(source)?.functions {

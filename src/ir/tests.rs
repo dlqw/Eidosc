@@ -11,6 +11,26 @@ fn rejected(source: &str, edit: impl FnOnce(&mut FunctionIr)) {
 }
 
 #[test]
+fn equality_rechecks_the_concrete_operand_after_specialization() {
+    let CheckedProgram(w, m) = CheckedProgram::analyze("same :: (x,y) => x == y;").unwrap();
+    let body = &m.bodies["same"];
+    let param = &body.types[body.blocks[0].params[0]];
+    for (concrete, valid) in [
+        (Ty::name("i32"), true),
+        (Ty::unit().arrow(Ty::pure(), Ty::unit()), false),
+        (
+            Ty::name("Simd").app(Ty::name("i32")).app(Ty::name("4")),
+            false,
+        ),
+    ] {
+        let mut solver = w.solver.isolated();
+        solver.unify(param, &concrete, 0).unwrap();
+        let checked = verify::verify_in(body, &w, &m, Some(&solver));
+        assert_eq!(checked.is_ok(), valid, "{concrete}: {checked:?}");
+    }
+}
+
+#[test]
 fn transfer_proof_detects_double_moves_and_leaks() {
     let twice = "main :: () { x := Cons(1,Nil); (x,x) }";
     rejected(twice, |f| {

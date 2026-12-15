@@ -155,9 +155,9 @@ impl<'a> Parser<'a> {
         } else {
             let found = self.peek();
             let hint = if self.peek() == "|" {
-                "use (pattern) => value, without a leading bar"
+                "use (pattern) => value and separate branches with commas, without a leading bar"
             } else {
-                "calls require parentheses"
+                "calls require parentheses, e.g. f(x, y)"
             };
             self.err(
                 if found == "|" { "E002" } else { "E001" },
@@ -265,7 +265,10 @@ impl<'a> Parser<'a> {
                 Ty::Tuple(xs)
             }
         } else if self.peek() == "fn" {
-            return self.err("E003", "function types use arrows, not fn(...)");
+            return self.err(
+                "E003",
+                "replace fn(...) with A -> B -> C for two inputs or (A, B) -> C for a pair",
+            );
         } else if self.eat("dyn") {
             Ty::name("dyn").app(Ty::name(self.type_path()?))
         } else if self.peek().starts_with(|c: char| c.is_ascii_digit()) {

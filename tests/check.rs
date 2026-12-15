@@ -454,6 +454,41 @@ fn nested_higher_kinds_check_stored_parameters_of_partial_constructors() {
 }
 
 #[test]
+fn recursive_constructor_constraints_are_discharged_at_each_use() {
+    let decl = "
+        Nest :: union(f,a) { End, Step(f(a),Nest(f,f(a))) }
+        Ignore :: union(a) { Ignored }
+        Bad :: union(a) { Bad(a -> a) }
+        same :: Nest(f,a) -> bool where Equatable(Nest(f,a)) { (v) => v == v }
+    ";
+    ok(&format!(
+        "{decl} good :: Nest(Ignore,i32 -> i32) -> bool {{ (v) => same(v) }}"
+    ));
+    for args in ["Bad,i32", "Option,i32 -> i32", "Result(i32 -> i32),bool"] {
+        bad(
+            &format!("{decl} bad :: Nest({args}) -> bool {{ (v) => same(v) }}"),
+            "E202",
+        );
+    }
+    bad(
+        &format!(
+            "{decl} weaker :: Nest(f,a) -> bool where StructuralEq(f(a)) {{ (v) => same(v) }}"
+        ),
+        "E303",
+    );
+    bad(
+        &format!(
+            "{decl} @noalloc unchecked :: Nest(f,a) -> bool where Equatable(Nest(f,a)) {{ (v) => same(v) }}"
+        ),
+        "E601",
+    );
+    ok("Tree :: union(f,a) { End, Branch(f(a),Tree(f,a)) }
+        good :: Tree(f,a) -> bool where StructuralEq(f(a)) { (v) => v == v }");
+    ok("Fixed :: union(f,a) { End, Branch(f(a),Fixed(f,i32)) }
+        good :: Fixed(f,a) -> bool where StructuralEq(f(a)), StructuralEq(f(i32)) { (v) => v == v }");
+}
+
+#[test]
 fn array_visitors_preserve_the_effects_of_callbacks() {
     for call in [
         "Array.find(x=>trace(x)>0, xs)",

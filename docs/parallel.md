@@ -60,3 +60,9 @@ cargo run --locked --bin eidosc -- run examples/parallel.eidos --sanitize thread
 ```
 
 编译器会为生成的 LLVM 函数添加 `sanitize_thread` 属性。因为预编译的运行时目标文件已经单独生成，所以这一步不会为其中的文件读写和文本格式化代码添加检查。使用者需要分开运行线程检查和[地址检查](control-flow.md)。这些测试仍然不能证明所有线程交错下的内存安全。
+
+如果开发机已经安装了 Clang、Python 和 Docker，并且本地已有 `rust:1.83-bookworm` 镜像，那么我们也可以通过[跨平台测试脚本](../tests/cross_linux.py)在 x86_64 Linux 容器中运行线程检查。脚本会在容器中使用镜像自带的 ThreadSanitizer 运行时链接程序，并且会同时核对四个程序的输出和退出状态。
+
+```powershell
+python tests/cross_linux.py target/debug/eidosc.exe --tsan
+```

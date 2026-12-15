@@ -209,6 +209,90 @@ fn independent_effect_rows_merge_without_equating_the_callbacks() {
 }
 
 #[test]
+fn direct_and_passed_functions_agree_on_grouping_and_effect_order() {
+    agrees(
+        r#"
+        add :: i32 -> i32 -> i32 { (x,y) => x+y }
+        answer :: () => 42;
+        zipWith :: (a -> b -> c) -> List(a) -> List(b) -> List(c) {
+            (_,Nil,_) => Nil,
+            (_,Cons(_,_),Nil) => Nil,
+            (f,Cons(x,xs),Cons(y,ys)) => Cons(f(x,y),zipWith(f,xs,ys)),
+        }
+        pairSum :: i32 -> i32 ->{IO} i32 { (x,y) => trace(x+y) }
+        stage :: i32 ->{IO} i32 -> i32 { (x) => add(trace(x)) }
+        invoke :: (f) => f(trace(2),trace(3));
+        main :: () {
+            saved := answer;
+            (saved(),answer(),answer(()),zipWith(add,Cons(1,Nil),Cons(2,Nil)),
+             pairSum(trace(2),trace(3)),stage(trace(2),trace(3)),
+             invoke(pairSum),invoke(stage))
+        }
+        "#,
+        "2\n3\n5\n2\n2\n3\n2\n3\n5\n2\n2\n3\n(42, 42, 42, Cons(3, Nil), 5, 5, 5, 5)",
+    );
+}
+
+#[test]
+fn chained_sugar_and_explicit_bindings_keep_the_same_trace() {
+    agrees(
+        r#"
+        add :: (x,y) => x+y;
+        measure :: (x) => ((x-1,x+1),0);
+        step :: () { _ := trace(9); add(1) }
+        example :: () {
+            ((lo,hi),_) := measure(trace(2));
+            [lo,hi].map(x=>x*2).map(step())
+        }
+        expanded :: () {
+            unpack := match {
+                (((lo,hi),_)) => {
+                    input := [lo,hi];
+                    doubled := map(fn(x) { x*2 }, input);
+                    map(step(),doubled)
+                },
+            };
+            unpack(measure(trace(2)))
+        }
+        main :: () => (example(),expanded());
+        "#,
+        "2\n9\n2\n9\n([3, 7], [3, 7])",
+    );
+}
+
+#[test]
+fn partial_argument_groups_do_not_start_any_of_the_three_bodies() {
+    agrees(
+        r#"
+        short :: (x,y) => trace(x+y);
+        block :: (x,y) { trace(x+y) }
+        branch :: match { (x,y) => trace(x+y) }
+        main :: () {
+            a := short(trace(1));
+            b := block(trace(2));
+            c := branch(trace(3));
+            _ := trace(0);
+            (a(10),b(20),c(30),a(40))
+        }
+        "#,
+        "1\n2\n3\n0\n11\n22\n33\n41\n(11, 22, 33, 41)",
+    )
+}
+
+#[test]
+fn parser_combinators_preserve_results_at_compile_time() {
+    agrees(
+        r#"
+        decode :: (xs) => Parser.parseAll(Parser.many(Parser.token(3)),xs);
+        main :: () => (@eval(decode([3,3])),decode([3,3]),@eval(decode([3,4])),decode([3,4]));
+        "#,
+        "(Some([3, 3]), Some([3, 3]), None, None)",
+    );
+    let impure = "main :: () => Parser.parseAll(Parser.satisfy(x=>trace(x)>0),[3]);";
+    assert_eq!(eidosc::check(impure).unwrap_err().code, "E304");
+}
+
+#[test]
 fn chains_evaluate_receiver_first() {
     agrees(
         "read :: () { _ := trace(1); [40] } step :: () { _ := trace(2); x => x + 2 } main :: () => read().map(step());",

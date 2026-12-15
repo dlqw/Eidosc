@@ -357,14 +357,7 @@ impl Solver {
                     "E202"
                 },
                 at,
-                format!(
-                    "expected {a}, found {b}{}",
-                    if matches!(a, Ty::Tuple(_)) || matches!(b, Ty::Tuple(_)) {
-                        " (use f((x, y)) for a tuple, f(x, y) for two inputs)"
-                    } else {
-                        ""
-                    }
-                ),
+                format!("expected {a}, found {b}"),
             )),
         }
     }
