@@ -4,7 +4,7 @@ pub(super) fn infer(
     world: &World,
     signature: &Ty,
     at: usize,
-    obligations: impl IntoIterator<Item = Bound>,
+    obligations: impl IntoIterator<Item = Obligation>,
     declared: Vec<Bound>,
     explicit: bool,
     trace: Option<&mut cache::Trace>,
@@ -21,8 +21,17 @@ pub(super) fn infer(
         resolver.require(name, world.solver.resolve(&ty))?;
     }
     let allowed = resolver.bounds.len();
-    for (name, ty) in obligations {
-        resolver.require(name, world.solver.resolve(&ty))?;
+    for obligation in obligations {
+        let (name, ty) = obligation.bound;
+        resolver
+            .require(name, world.solver.resolve(&ty))
+            .map_err(|mut err| {
+                if let Some((site, origin)) = obligation.source {
+                    err.at = site;
+                    return err.traced(&origin);
+                }
+                err
+            })?;
     }
     let parameters = signature.vars();
     let implied = resolver
@@ -198,7 +207,7 @@ impl World {
             self,
             target,
             at,
-            [(class.to_owned(), target.clone())],
+            [(class.to_owned(), target.clone()).into()],
             Vec::new(),
             false,
             None,
@@ -239,7 +248,15 @@ impl World {
                 ),
             ));
         }
-        infer(self, &expected, head.at, extra, premises, true, None)?;
+        infer(
+            self,
+            &expected,
+            head.at,
+            extra.into_iter().map(Obligation::from),
+            premises,
+            true,
+            None,
+        )?;
         Ok(())
     }
 }

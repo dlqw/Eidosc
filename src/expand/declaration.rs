@@ -68,16 +68,64 @@ pub(super) fn field(v: &Value, at: usize) -> Result<Ty> {
     }
 }
 
+pub(super) enum Generated {
+    Methods(Instance),
+    Functions(Vec<Function>),
+}
+
+fn projections(d: &Data, xs: &Value, generated: &mut Budget) -> Result<Generated> {
+    let at = d.head.at;
+    let [(_, types)] = d.variants.as_slice() else {
+        return Err(Error::new(
+            "E501",
+            at,
+            "accessors require a single constructor",
+        ));
+    };
+    let target = Ty::applied(&d.head.path(), d.params.iter().map(Ty::name));
+    let mut functions = vec![];
+    for entry in items(xs, at)? {
+        let (Value::Int(index), Value::Syntax(body)) = pair(entry, at)? else {
+            return Err(invalid(at));
+        };
+        let i = *index as usize;
+        let ty = types.get(i).ok_or_else(|| invalid(at))?;
+        let at = d.field_positions[0][i];
+        let Node::Lambda(arms) = &body.node else {
+            return Err(invalid(at));
+        };
+        generated.tree(body, at)?;
+        functions.push(Function {
+            head: Header {
+                at,
+                name: format!("{}.{}", d.head.name, d.field_name(0, i)),
+                module: d.head.module.clone(),
+                public: d.head.public && !d.opaque,
+                ..Header::default()
+            },
+            sig: Some(target.clone().arrow(Ty::pure(), ty.clone())),
+            requires: vec![],
+            body: Body::Arms(arms.clone()),
+        });
+    }
+    Ok(Generated::Functions(functions))
+}
+
 pub(super) fn decode(
     w: &World,
     d: &Data,
     output: &Value,
     generated: &mut Budget,
-) -> Result<Instance> {
+) -> Result<Generated> {
     let at = d.head.at;
     let Value::Tag(tag, fields) = output else {
         return Err(invalid(at));
     };
+    if tag == "#reflection.Projections"
+        && let [entries] = &fields[..]
+    {
+        return projections(d, entries, generated);
+    }
     let [class, bounds, methods] = &fields[..] else {
         return Err(invalid(at));
     };
@@ -132,12 +180,12 @@ pub(super) fn decode(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Instance {
+    Ok(Generated::Methods(Instance {
         module: d.head.module.clone(),
         at,
         class: proto.head.path(),
         target: Ty::applied(&d.head.path(), params.iter().map(Ty::name)),
         requires: requires.into_iter().collect(),
         methods,
-    })
+    }))
 }

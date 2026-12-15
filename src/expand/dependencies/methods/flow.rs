@@ -27,18 +27,27 @@ impl Arguments<'_> {
         }
     }
 
-    fn literal_index(&self) -> Option<usize> {
-        if let Self::Source([_, index, ..]) = self
-            && let Node::Lit(s) = &index.node
-        {
-            s.parse().ok()
-        } else {
-            None
+    fn index(&self, flow: &Flow<'_>) -> Field {
+        if let Self::Source([_, index, ..]) = self {
+            match flow.index(index) {
+                Index::Literal(i) => return Field::Element(Some(i)),
+                Index::Parameter(p) => return Field::Indexed(p),
+                Index::Unknown => {}
+            }
         }
+        Field::Element(None)
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum Index {
+    Literal(usize),
+    Parameter(Place),
+    #[default]
+    Unknown,
+}
 struct Local {
+    index: Index,
     name: String,
     place: Place,
     callee: Option<Callable>,
@@ -126,11 +135,41 @@ impl<'a> Flow<'a> {
         Use::pack(class, ty)
     }
 
+    fn index(&self, expr: &Expr) -> Index {
+        // Typed expansions preserve argument evaluation via nested lets.
+        let mut bindings = Vec::new();
+        let mut value = expr;
+        while let Node::Let(Pat::Bind(name), _, init, body) = &value.node {
+            bindings.push((name, init.as_ref()));
+            value = body;
+        }
+        while let Node::Var(n) = &value.node {
+            if let Some((_, init)) =
+                std::iter::from_fn(|| bindings.pop()).find(|(name, _)| *name == n)
+            {
+                value = init;
+            } else {
+                return self
+                    .locals
+                    .iter()
+                    .rev()
+                    .find(|l| &l.name == n)
+                    .map(|l| l.index)
+                    .unwrap_or_default();
+            }
+        }
+        match &value.node {
+            Node::Lit(s) => s.parse().map(Index::Literal).unwrap_or_default(),
+            _ => Index::Unknown,
+        }
+    }
+
     fn bind(&mut self, p: &Pat, place: Place, callee: Option<Callable>) {
         match p {
             Pat::Bind(name) if name != "_" => self.locals.push(Local {
                 name: name.clone(),
                 place,
+                index: Index::Parameter(place),
                 callee,
             }),
             Pat::Tag(_, fields) | Pat::Tuple(fields) => {
@@ -231,7 +270,11 @@ impl<'a> Flow<'a> {
         if let Some(f) = self.function(callee).cloned() {
             if f.inputs.len() == count {
                 let binding = self.binding(&f.signature, signature);
-                return self.graph.invoke(&f, dest, owner, binding);
+                let indices = match args {
+                    Arguments::Source(xs) => xs.iter().map(|x| self.index(x)).collect(),
+                    Arguments::Callback(_) => vec![],
+                };
+                return self.graph.invoke(&f, dest, owner, binding, indices);
             }
             self.graph.copy(f.output, ESCAPE);
             return vec![];
@@ -262,7 +305,7 @@ impl<'a> Flow<'a> {
             "filter" | "fold" => self.array_loop(name, dest),
             "get" | "Array.get" | "#graph.atIndex" => {
                 let input = self.graph.place();
-                let item = self.graph.read(input, Field::Element(args.literal_index()));
+                let item = self.graph.read(input, args.index(self));
                 let payload = self
                     .graph
                     .wrap(Field::Product(Some("Some".into()), 0), dest);
@@ -273,9 +316,7 @@ impl<'a> Flow<'a> {
                 let result = self
                     .graph
                     .wrap(Field::Product(Some("Some".into()), 0), dest);
-                let item = self
-                    .graph
-                    .wrap(Field::Element(args.literal_index()), result);
+                let item = self.graph.wrap(args.index(self), result);
                 vec![result, self.graph.place(), item]
             }
             "Array.append" | "#graph.append" => {
@@ -307,7 +348,13 @@ impl<'a> Flow<'a> {
                     let place = self.graph.place();
                     let callee = self.value(owner, init, place);
                     let start = self.locals.len();
+                    let index = self.index(init);
                     self.bind(p, place, callee);
+                    if let Pat::Bind(_) = p
+                        && self.locals.len() > start
+                    {
+                        self.locals[start].index = index;
+                    }
                     let result = self.value(owner, body, dest);
                     self.locals.truncate(start);
                     return result;

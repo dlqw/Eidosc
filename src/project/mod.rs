@@ -4,6 +4,7 @@ mod format;
 pub mod lsp;
 mod manifest;
 mod registry;
+mod remote;
 mod session;
 use crate::{CheckedProgram, Error, Result, ast::Program, parse};
 use manifest::{Dependency, Lock, Locked, Manifest};
@@ -51,13 +52,16 @@ impl Project {
         Self::open_with(input.as_ref(), &Overlays::new())
     }
     fn open_with(input: &Path, overlays: &Overlays) -> Load<Self> {
-        Self::resolve(input, overlays, false)
+        Self::resolve(input, overlays, false, false)
     }
     /// Resolve the newest compatible releases, without changing the lock file.
     pub fn for_update(input: impl AsRef<Path>) -> Load<Self> {
-        Self::resolve(input.as_ref(), &Overlays::new(), true)
+        Self::resolve(input.as_ref(), &Overlays::new(), true, false)
     }
-    fn resolve(input: &Path, overlays: &Overlays, update: bool) -> Load<Self> {
+    pub fn offline(input: impl AsRef<Path>, update: bool) -> Load<Self> {
+        Self::resolve(input.as_ref(), &Overlays::new(), update, true)
+    }
+    fn resolve(input: &Path, overlays: &Overlays, update: bool, offline: bool) -> Load<Self> {
         let path = if input.is_dir() {
             input.join("Eidos.toml")
         } else {
@@ -76,7 +80,7 @@ impl Project {
         };
         if path.file_name().is_some_and(|n| n == "Eidos.toml") {
             p.manifest = Some(path.clone());
-            let mut resolver = registry::Resolver::new(&path, overlays, update);
+            let mut resolver = registry::Resolver::new(&path, overlays, update, offline);
             p.fingerprint = p.package(&path, "", None, &mut resolver)?;
         } else {
             let mut hasher = blake3::Hasher::new();
@@ -248,8 +252,14 @@ impl Project {
                 ));
             }
         } else {
-            resolver.configure(root, &manifest.package);
+            resolver.configure(root, &manifest.package)?;
         }
+        let empty = Overlays::new();
+        let overlays = if resolver.sources.contains_key(module.trim_end_matches('.')) {
+            &empty
+        } else {
+            overlays
+        };
         let mut h = blake3::Hasher::new();
         hash(&mut h, &text);
         let mut resources = BTreeMap::new();
@@ -297,6 +307,7 @@ impl Project {
                 package: manifest.package.name,
                 version: manifest.package.version,
                 checksum: checksum.to_hex().to_string(),
+                source: resolver.sources.get(module.trim_end_matches('.')).cloned(),
             });
         }
         Ok(checksum)

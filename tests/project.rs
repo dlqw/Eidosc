@@ -1343,3 +1343,76 @@ fn registry_resolution_preserves_compatible_pins_until_explicit_update() {
             .contains("does not match registry directory")
     );
 }
+#[test]
+fn staged_indices_follow_call_context_and_unknown_choices_keep_all_possible_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("indexed.eidos");
+    let source = r#"
+        Metric :: protocol(a: Type) { first: a -> i32; second: a -> i32; }
+        impl Metric(i32) { first :: (v) => v+1; second :: (_) => 7; }
+        impl Metric(bool) { first :: (_) => 8; second :: (_) => 2; }
+        pick :: (xs,i) => get(xs,i) orelse @pack(Metric,0);
+        relay :: (xs,i) => pick(xs,i);
+        choose :: macro Typed(i32) -> Typed(i32) { (i) => quote { $i } }
+        answer :: macro Syntax(Expr) -> Syntax(Expr) {
+            (_) => {
+                idx := @choose(0);
+                Syntax.integer(first(relay([@pack(Metric,41),@pack(Metric,true)],idx)))
+            }
+        }
+        main :: () => (@answer(0),first(true));
+    "#;
+    let mut session = Session::default();
+    for (index, b, expected, hit) in [
+        ("0", 8, 42, false),
+        ("0", 9, 42, true),
+        ("1", 9, 9, false),
+        ("1", 5, 5, false),
+        ("1-1", 5, 42, false),
+        ("1-1", 6, 42, false),
+    ] {
+        fs::write(
+            &file,
+            source
+                .replace("@choose(0)", &format!("@choose({index})"))
+                .replace("=> 8", &format!("=> {b}")),
+        )
+        .unwrap();
+        let p = Project::open(&file).unwrap();
+        let clean = p.analyze().unwrap();
+        let cached = session.analyze(&p).unwrap();
+        assert_eq!(clean.ir(), cached.ir());
+        assert_eq!(clean.expanded(), cached.expanded());
+        assert_eq!(
+            cached.interpret("main").unwrap().trim(),
+            format!("({expected}, {b})")
+        );
+        assert_eq!(session.stats().reused_macro_stage, hit, "{index} {b}");
+    }
+}
+
+#[test]
+fn cached_projections_and_instances_restore_and_invalidate_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("derive.eidos");
+    let mut session = Session::default();
+    for (name, n, hit) in [
+        ("x", 41, false),
+        ("x", 42, true),
+        ("y", 43, false),
+        ("y", 44, true),
+    ] {
+        let src = format!(
+            "@derive(Accessors, Serialize) Point :: union(a) {{ Point({name}:a) }} main :: () => (Point.{name}(Point({n})),serialize(Point({n})));"
+        );
+        fs::write(&file, src).unwrap();
+        let p = Project::open(&file).unwrap();
+        let program = session.analyze(&p).unwrap();
+        assert_eq!(program.ir(), p.analyze().unwrap().ir());
+        assert_eq!(
+            program.interpret("main").unwrap().trim(),
+            format!(r#"({n}, "{{\"Point\":{{\"{name}\":{n}}}}}")"#)
+        );
+        assert_eq!(session.stats().reused_derivations, if hit { 2 } else { 0 });
+    }
+}

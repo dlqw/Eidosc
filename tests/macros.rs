@@ -825,3 +825,41 @@ fn constant_replacement_accounts_for_shared_copy_work_only_after_bounds_check() 
     let invalid = src.replace("xs,0,2", "xs,60000,2");
     assert_eq!(interpret(&invalid, "main").unwrap().trim(), "60000");
 }
+
+#[test]
+fn projections_and_serializers_respect_representation_and_blame_fields() {
+    let source = r#"Lib :: module {
+        @derive(Accessors)
+        pub Key :: opaque union { Key(secret: i32) }
+        pub read :: Key -> i32 { (x) => Key.secret(x) }
+        pub key :: () -> Key { () => Key(42) }
+    } main :: () => Lib.read(Lib.key());"#;
+    assert_eq!(interpret(source, "main").unwrap().trim(), "42");
+    let hidden = source.replace("Lib.read(", "Lib.Key.secret(");
+    assert_eq!(check(&hidden).unwrap_err().code, "E401");
+    for (source, code, at) in [
+        (
+            "@derive(Accessors) Both :: union { Yes, No }",
+            "E501",
+            "Both",
+        ),
+        ("Row :: union { Row(x: i32, x: bool) }", "E001", "x: bool"),
+        ("Row :: union { Row(i32, field0: bool) }", "E001", "field0"),
+        (
+            "@derive(Serialize) Row :: union { Row(x: i32, action: i32 -> i32) }",
+            "E501",
+            "action",
+        ),
+        (
+            "Other :: union { Other } @derive(Serialize) Row :: union { Row(x: i32, item: Other) }",
+            "E303",
+            "item",
+        ),
+    ] {
+        let e = check(source).unwrap_err();
+        assert_eq!((e.code, e.at), (code, source.find(at).unwrap()), "{e:?}");
+        if code == "E303" {
+            assert!(e.render("test", source).contains("@Serialize"));
+        }
+    }
+}

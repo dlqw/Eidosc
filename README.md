@@ -4,7 +4,7 @@ Eidos 是一门采用严格求值的系统级函数式语言。当前的 `eidosc
 
 [独立 LLVM 后端的使用说明](docs/control-flow.md)已经给出了直接生成原生程序的步骤和当前的适用范围。
 
-[项目教程](docs/projects.md)已经说明了如何构建包含本地依赖和资源的多文件项目。[宏编写教程](docs/macros.md)已经展示了标准库与用户代码如何使用同一套反射和声明接口。[函数字段的示例](examples/derived_functions.eidos)已经演示了派生的 `map` 怎样保留回调的执行时机。
+[项目教程](docs/projects.md)已经说明了如何构建包含本地依赖、远程依赖和资源的多文件项目。[宏编写教程](docs/macros.md)已经展示了标准库与用户代码如何使用同一套反射和声明接口。[函数字段的示例](examples/derived_functions.eidos)已经演示了派生的 `map` 怎样保留回调的执行时机。
 
 [外部回调教程](docs/callbacks.md)已经说明了 C 代码如何使用已经登记的闭包。[文件读写教程](docs/files.md)已经说明了程序怎样在回调返回时关闭文件。[编辑器和原生调试教程](docs/projects.md#如何在编辑器中使用-eidos)已经给出了格式化、语言服务器和调试构建的使用方法。
 

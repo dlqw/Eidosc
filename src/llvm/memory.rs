@@ -310,7 +310,15 @@ impl emit::Function<'_> {
     }
     pub(super) fn edge(&mut self, b: &mut Backend<'_>, e: &Edge, label: &str) -> Result<()> {
         writeln!(self.code, "{label}:").unwrap();
+        if self.scope.is_some() {
+            for operand in &e.args {
+                if let Operand::Take(r) = operand {
+                    self.debug_end(*r);
+                }
+            }
+        }
         for &r in &e.drops {
+            self.debug_end(r);
             self.rc(b, r, false)?
         }
         for (&arg, param) in e.args.iter().zip(&self.body.blocks[e.target].params) {

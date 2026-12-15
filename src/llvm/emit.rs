@@ -8,6 +8,8 @@ pub(super) struct Function<'a> {
     pub transfers: transfer::Transfers,
     pub scope: Option<usize>,
     pub locations: Vec<(usize, usize)>,
+    pub debug_starts: Map<(Label, usize), Vec<debug::Variable>>,
+    pub debug_values: Map<Reg, Vec<(usize, usize)>>,
     pub debug_storage: Vec<(usize, Reg)>,
     pub adapters: Adapters,
     pub tables: poly::Tables,
@@ -101,6 +103,7 @@ fn incoming(f: &FunctionIr) -> Map<Reg, Vec<String>> {
 }
 impl Function<'_> {
     pub fn emit(&mut self, b: &mut Backend<'_>, key: Option<&str>) -> Result<()> {
+        self.prepare_debug(b)?;
         let mut joins = incoming(self.body);
         let mut recurrences = Set::new();
         if self.dictionary.is_some() {
@@ -145,7 +148,7 @@ impl Function<'_> {
                 self.rc(b, r, false)?
             }
             for (pos, i) in block.code.iter().enumerate() {
-                self.debug_bindings(b, id, pos)?;
+                self.debug_bindings(id, pos);
                 if self.scope.is_some() {
                     self.locations.push((self.code.len(), i.at))
                 }
@@ -166,9 +169,23 @@ impl Function<'_> {
                     continue 'blocks;
                 }
                 self.instruction(b, i, tail)?;
+                if self.scope.is_some() {
+                    for operand in &i.args {
+                        if let Operand::Take(r) = operand {
+                            self.debug_end(*r);
+                        }
+                    }
+                    if let Op::Construct {
+                        reuse: Some(Operand::Take(r)),
+                        ..
+                    } = i.op
+                    {
+                        self.debug_end(r);
+                    }
+                }
                 self.after(b, i)?;
             }
-            self.debug_bindings(b, id, block.code.len())?;
+            self.debug_bindings(id, block.code.len());
             self.terminate(b, id, &block.end)?;
         }
         self.code.push_str("}\n");
@@ -221,6 +238,7 @@ impl Function<'_> {
                     }
                 };
                 if matches!(x, Operand::Take(_)) {
+                    self.debug_end(r);
                     self.rc(b, r, false)?
                 }
                 writeln!(self.code, "  br i1 {cond}, label %yes{id}, label %no{id}").unwrap();

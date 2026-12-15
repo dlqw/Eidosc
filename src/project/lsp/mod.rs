@@ -200,6 +200,12 @@ impl Workspace {
         if checked.is_none() && method == "textDocument/signatureHelp" {
             return symbols::recover_signature(&p, &id, params, self);
         }
+        if checked.is_none()
+            && !matches!(method, "textDocument/rename" | "textDocument/prepareRename")
+        {
+            // The temporary program must never enter the session or authorize edits.
+            return symbols::recovered_query(&p, self, method, params, &id);
+        }
         symbols::Symbols::new(&p, checked.as_deref(), self).query(method, params, &id)
     }
 }

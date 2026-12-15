@@ -4,13 +4,18 @@ use super::*;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct Obligation {
-    bound: Bound,
+    pub(super) bound: Bound,
+    pub(super) source: Option<(usize, OriginTrace)>,
     slot: Option<Bound>,
 }
 
 impl From<Bound> for Obligation {
     fn from(bound: Bound) -> Self {
-        Self { bound, slot: None }
+        Self {
+            bound,
+            slot: None,
+            source: None,
+        }
     }
 }
 
@@ -19,6 +24,7 @@ impl Obligation {
         Self {
             bound,
             slot: Some(slot.clone()),
+            source: None,
         }
     }
 
@@ -27,6 +33,7 @@ impl Obligation {
         Self {
             bound: apply(&self.bound),
             slot: self.slot.as_ref().map(apply),
+            source: self.source.clone(),
         }
     }
 
@@ -45,12 +52,21 @@ impl Obligation {
 #[derive(Default)]
 pub(super) struct Requirements {
     pub all: Set<Bound>,
+    sources: Map<Bound, (usize, OriginTrace)>,
     groups: Map<Option<Bound>, Set<Bound>>,
 }
 
 impl Requirements {
     pub fn collect(solver: &Solver, obligations: Vec<Obligation>) -> Self {
         let mut result = Self::default();
+        for obligation in &obligations {
+            if let Some(site) = &obligation.source {
+                result
+                    .sources
+                    .entry(obligation.bound.clone())
+                    .or_insert_with(|| site.clone());
+            }
+        }
         if obligations.iter().all(|o| o.slot.is_none()) {
             result.all.extend(obligations.into_iter().map(|o| o.bound));
             return result;
@@ -74,16 +90,32 @@ impl Requirements {
         result
     }
 
+    pub fn located(&self) -> impl Iterator<Item = Obligation> {
+        self.all.iter().map(|bound| Obligation {
+            bound: bound.clone(),
+            slot: None,
+            source: self.sources.get(bound).cloned(),
+        })
+    }
     pub fn evidence(&self, w: &World, ty: &Ty, at: usize) -> Result<Vec<Obligation>> {
         let mut out = vec![];
         if self.groups.keys().all(Option::is_none) {
             return Ok(out);
         }
         for (slot, terms) in &self.groups {
-            let bounds = constraints::infer(w, ty, at, terms.iter().cloned(), vec![], false, None)?;
+            let bounds = constraints::infer(
+                w,
+                ty,
+                at,
+                terms.iter().cloned().map(Obligation::from),
+                vec![],
+                false,
+                None,
+            )?;
             out.extend(bounds.into_iter().map(|bound| Obligation {
                 bound,
                 slot: slot.clone(),
+                source: None,
             }));
         }
         Ok(out)

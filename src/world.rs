@@ -106,6 +106,11 @@ pub struct World {
     pub solver: Solver,
 }
 impl Data {
+    pub(crate) fn field_name(&self, variant: usize, index: usize) -> String {
+        self.field_names[variant][index]
+            .clone()
+            .unwrap_or_else(|| format!("field{index}"))
+    }
     pub(crate) fn stores_schemes(&self) -> bool {
         self.variants
             .iter()

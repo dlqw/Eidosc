@@ -522,6 +522,8 @@ impl Backend<'_> {
             transfers: transfer::Transfers::default(),
             scope,
             locations: vec![],
+            debug_starts: Map::new(),
+            debug_values: Map::new(),
             debug_storage: vec![],
             adapters,
             tables,

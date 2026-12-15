@@ -63,7 +63,13 @@ impl Metadata {
         } else if let Ty::Tuple(fields) = t {
             self.fields(w, &t.to_string(), fields, at)?
         } else if let Some(fields) = layout::record(w, t) {
-            self.fields(w, &t.to_string(), fields, at)?
+            self.named_fields(
+                w,
+                &t.to_string(),
+                fields,
+                at,
+                &w.data[t.root()].field_names[0],
+            )?
         } else if w.data.contains_key(t.root()) {
             self.variants(w, t, at)?
         } else {
@@ -97,18 +103,40 @@ impl Metadata {
         fields: &[Ty],
         at: usize,
     ) -> Result<Description> {
+        self.named_fields(w, name, fields, at, &[])
+    }
+
+    fn named_fields(
+        &mut self,
+        w: &LayoutContext<'_>,
+        name: &str,
+        fields: &[Ty],
+        at: usize,
+        names: &[Option<String>],
+    ) -> Result<Description> {
         let fields = fields
             .iter()
             .enumerate()
-            .map(|(i, t)| Ok((format!("_{i}"), self.describe(w, t, at)?)))
+            .map(|(i, t)| {
+                Ok((
+                    names
+                        .get(i)
+                        .and_then(Clone::clone)
+                        .unwrap_or_else(|| format!("_{i}")),
+                    self.describe(w, t, at)?,
+                ))
+            })
             .collect::<Result<_>>()?;
         Ok(self.product(name, fields))
     }
 
     fn variants(&mut self, w: &LayoutContext<'_>, t: &Ty, at: usize) -> Result<Description> {
         let mut fields = vec![("tag".into(), self.describe(w, &Ty::name("i32"), at)?)];
-        for (name, types) in layout::variants(w, t, at)? {
-            let payload = self.fields(w, &format!("{t}.{name}"), &types, at)?;
+        for ((name, types), names) in layout::variants(w, t, at)?
+            .into_iter()
+            .zip(&w.data[t.root()].field_names)
+        {
+            let payload = self.named_fields(w, &format!("{t}.{name}"), &types, at, names)?;
             if payload.bits != 0 {
                 fields.push((name, payload));
             }

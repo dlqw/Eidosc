@@ -151,7 +151,7 @@ impl Definition {
             w,
             &ty,
             at,
-            requirements.all.iter().cloned(),
+            requirements.located(),
             symbol.bounds.clone(),
             f.sig.is_some(),
             trace.as_deref_mut(),

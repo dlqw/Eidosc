@@ -34,6 +34,22 @@ impl Host<'_> {
                     self.generated,
                 );
             }
+            ("Syntax.fieldName", [site]) => {
+                let (data, variant, index) = self.field_site(site)?;
+                let name = data.field_name(variant, index);
+                self.generated.spelling(name.len(), self.at)?;
+                return Ok(Value::Text(name.into()));
+            }
+            ("Syntax.atField", [site, Value::Syntax(expr)]) => {
+                let at = self.position(site)?;
+                self.generated.tree(expr, self.at)?;
+                let mut x = expr.as_ref().clone();
+                x.at = at;
+                if let Node::Call(f, _) = &mut x.node {
+                    f.at = at;
+                }
+                return Ok(Value::Syntax(Arc::new(x)));
+            }
             ("Syntax.failField", [site, Value::Text(message)]) => {
                 return Err(Error::new("E501", self.position(site)?, message.as_ref()));
             }
@@ -48,6 +64,10 @@ impl Host<'_> {
         Ok(Value::Syntax(Arc::new(expr)))
     }
     fn position(&self, site: &Value) -> Result<usize> {
+        let (data, variant, index) = self.field_site(site)?;
+        Ok(data.field_positions[variant][index])
+    }
+    fn field_site(&self, site: &Value) -> Result<(&Data, usize, usize)> {
         let (constructor, index) = pair(site, self.at)?;
         let invalid = || Error::new("E501", self.at, "expected a reflected field position");
         let (Value::Syntax(ctor), Value::Int(i)) = (constructor, index) else {
@@ -69,10 +89,11 @@ impl Host<'_> {
             .iter()
             .position(|(n, _)| n == tag)
             .ok_or_else(invalid)?;
+        let index = *i as usize;
         data.field_positions[variant]
-            .get(*i as usize)
-            .copied()
-            .ok_or_else(invalid)
+            .get(index)
+            .ok_or_else(invalid)?;
+        Ok((data, variant, index))
     }
     fn expressions(&mut self, values: &Value) -> Result<Vec<Expr>> {
         items(values, self.at)?

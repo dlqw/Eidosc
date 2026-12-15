@@ -16,6 +16,8 @@ struct Snapshot {
     // Cloning restores both the hygiene counter and the consumed node budget.
     expander: Expander,
     instances: Vec<Instance>,
+    functions: Vec<Function>,
+    derivations: usize,
 }
 
 struct Inputs {
@@ -123,17 +125,24 @@ pub(super) fn prepare(
         && snapshot.inputs.matches(p)
     {
         cache.hit = true;
-        cache.derivations = snapshot.instances.len();
+        cache.derivations = snapshot.derivations;
+        p.functions.extend_from_slice(&snapshot.functions);
         p.instances.extend_from_slice(&snapshot.instances);
         return Ok(snapshot.expander.clone());
     }
     let (mut expander, plan) = Expander::compile(p, declarations)?;
     let inputs = cache.as_ref().map(|_| Inputs::capture(p, &plan));
     let start = p.instances.len();
+    let functions = p.functions.len();
+    let mut derivations = 0;
     for d in declarations.data.values() {
         if let Some(attrs) = d.head.attrs.get("derive") {
             for name in attrs {
-                p.instances.push(expander.derive(declarations, d, name)?);
+                match expander.derive(declarations, d, name)? {
+                    declaration::Generated::Methods(instance) => p.instances.push(instance),
+                    declaration::Generated::Functions(items) => p.functions.extend(items),
+                }
+                derivations += 1;
             }
         }
     }
@@ -142,6 +151,8 @@ pub(super) fn prepare(
             inputs,
             expander: expander.clone(),
             instances: p.instances[start..].to_vec(),
+            functions: p.functions[functions..].to_vec(),
+            derivations,
         }));
     }
     Ok(expander)

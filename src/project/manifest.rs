@@ -42,6 +42,8 @@ pub(super) struct Locked {
     pub package: String,
     pub version: String,
     pub checksum: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl Lock {

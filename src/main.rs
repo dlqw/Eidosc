@@ -6,9 +6,11 @@ use std::{
 };
 const HELP: &str =
     "eidosc check|expand|type|ir|interpret|run|build|emit|deps|lock FILE_OR_PROJECT [options] [-- args...]
+eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]
 eidosc fmt FILE_OR_PROJECT [--check|--stdout]
 eidosc lsp
-  --locked            verify local package versions and content digests
+  --offline           use cached registry data only
+  --locked            verify package versions and content digests
   --cache-dir DIR     reuse verified LLVM objects in DIR
   --no-cache          disable object caching
   --cache-stats       report LLVM cache hits and misses
@@ -81,6 +83,7 @@ fn execute() -> Result<ExitCode, String> {
     if !matches!(
         action.as_str(),
         "build"
+            | "package"
             | "fmt"
             | "expand"
             | "interpret"
@@ -95,11 +98,33 @@ fn execute() -> Result<ExitCode, String> {
         return Err(HELP.into());
     }
     let input = args.next().ok_or(HELP)?;
-    let project = if action == "lock" {
+    let mut args = args.collect::<Vec<_>>();
+    let offline = args
+        .iter()
+        .take_while(|s| s.as_str() != "--")
+        .position(|s| s == "--offline");
+    if let Some(i) = offline {
+        args.remove(i);
+    }
+    let mut args = args.into_iter();
+    let project = if offline.is_some() {
+        Project::offline(&input, action == "lock")?
+    } else if action == "lock" {
         Project::for_update(&input)?
     } else {
         Project::open(&input)?
     };
+    if action == "package" {
+        let (Some(flag), Some(dir), None) = (args.next(), args.next(), args.next()) else {
+            return Err(HELP.into());
+        };
+        if flag != "-o" {
+            return Err(HELP.into());
+        }
+        project.analyze().map_err(|e| project.render(&e))?;
+        println!("{}", project.package_to(dir)?.display());
+        return Ok(ExitCode::SUCCESS);
+    }
     if action == "fmt" {
         return format_project(project, args.collect());
     }

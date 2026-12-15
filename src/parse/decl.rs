@@ -145,6 +145,7 @@ impl Parser<'_> {
         };
         self.expect("{")?;
         let mut field_positions = vec![];
+        let mut field_names = vec![];
         let variants = self.list("}", |p| {
             let at = p.at();
             let n = p.id()?;
@@ -153,15 +154,43 @@ impl Parser<'_> {
                 return p.err("E001", "constructors start with uppercase letters");
             }
             let mut positions = vec![];
+            let mut names = vec![];
+            let mut seen = std::collections::BTreeSet::new();
             let fields = if p.eat("(") {
                 p.list(")", |p| {
                     positions.push(p.at());
+                    let name = if p.next() == ":" {
+                        let name = p.id()?;
+                        if upper(&name) || !identifier(&name) {
+                            return Err(Error::new(
+                                "E001",
+                                *positions.last().unwrap(),
+                                "invalid or duplicate field name",
+                            ));
+                        }
+                        p.expect(":")?;
+                        Some(name)
+                    } else {
+                        None
+                    };
+                    if !seen.insert(
+                        name.clone()
+                            .unwrap_or_else(|| format!("field{}", names.len())),
+                    ) {
+                        return Err(Error::new(
+                            "E001",
+                            *positions.last().unwrap(),
+                            "duplicate field name",
+                        ));
+                    }
+                    names.push(name);
                     p.ty()
                 })?
             } else {
                 vec![]
             };
             field_positions.push(positions);
+            field_names.push(names);
             Ok((n, fields))
         })?;
         if variants.is_empty() {
@@ -173,6 +202,7 @@ impl Parser<'_> {
             opaque,
             params,
             variants,
+            field_names,
             field_positions,
         });
         Ok(())

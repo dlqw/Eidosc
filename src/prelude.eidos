@@ -43,3 +43,47 @@ impl Functor(List) {
         (f, xs) => List.reverse(List.mapReverse(f, xs)),
     }
 }
+
+Serialize :: protocol(a: Type) { serialize: a -> Text; }
+impl Serialize(i8) { serialize :: (x) => show(x); }
+impl Serialize(i16) { serialize :: (x) => show(x); }
+impl Serialize(i32) { serialize :: (x) => show(x); }
+impl Serialize(i64) { serialize :: (x) => show(x); }
+impl Serialize(isize) { serialize :: (x) => show(x); }
+impl Serialize(u8) { serialize :: (x) => show(x); }
+impl Serialize(u16) { serialize :: (x) => show(x); }
+impl Serialize(u32) { serialize :: (x) => show(x); }
+impl Serialize(u64) { serialize :: (x) => show(x); }
+impl Serialize(usize) { serialize :: (x) => show(x); }
+impl Serialize(bool) { serialize :: (x) => show(x); }
+impl Serialize(f32) {
+    serialize :: match {
+        (x) if (x - x == 0.0) => show(x),
+        (_) => "null",
+    }
+}
+impl Serialize(f64) {
+    serialize :: match {
+        (x) if (x - x == 0.0) => show(x),
+        (_) => "null",
+    }
+}
+impl Serialize(Text) { serialize :: (x) => Text.jsonString(x); }
+impl Serialize(Array(a)) where Serialize(a) {
+    serialize :: (xs) => Text.concat(["[", Text.join(",", xs.map(x => serialize(x))), "]"]);
+}
+impl Serialize(List(a)) where Serialize(a) {
+    serialize :: (xs) => serialize(List.toArray(xs));
+}
+impl Serialize(Option(a)) where Serialize(a) {
+    serialize :: match {
+        (None) => "null",
+        (Some(x)) => serialize(x),
+    }
+}
+impl Serialize(Result(e, a)) where Serialize(e), Serialize(a) {
+    serialize :: match {
+        (Err(e)) => Text.concat(["{\"Err\":", serialize(e), "}"]),
+        (Ok(x)) => Text.concat(["{\"Ok\":", serialize(x), "}"]),
+    }
+}

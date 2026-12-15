@@ -17,6 +17,7 @@ pub(super) enum Sink {
 pub(super) enum Field {
     Product(Option<String>, usize),
     Element(Option<usize>),
+    Indexed(Place),
 }
 
 impl Field {
@@ -52,19 +53,42 @@ pub(super) struct Path {
 }
 
 impl Path {
-    // On recursive growth we must conservatively include indirect uses.
-    // A mismatched field or return address, however, is an impossible path.
-    fn follow(mut self, source: Place, step: &Step, dest: Place) -> Option<(Place, Self)> {
+    // Only substitute arguments on this value's actual call path. Arrays
+    // created inside a callee may not have entered via a call edge.
+    fn resolve(&self, field: &Field, graph: &Graph) -> Field {
+        let Field::Indexed(mut param) = *field else {
+            return field.clone();
+        };
+        for call in self.calls.iter().rev() {
+            if let Some(index) = graph.indices[call.site].get(&param) {
+                match index {
+                    Index::Literal(i) => return Field::Element(Some(*i)),
+                    Index::Parameter(p) => param = *p,
+                    Index::Unknown => break,
+                }
+            }
+        }
+        Field::Element(None)
+    }
+
+    // Recursive growth may escape. Mismatched fields cannot.
+    fn follow(
+        mut self,
+        graph: &Graph,
+        source: Place,
+        step: &Step,
+        dest: Place,
+    ) -> Option<(Place, Self)> {
         match step {
             Step::Copy => {}
             Step::Wrap(field) => {
                 if self.fields.iter().any(|(p, _)| *p == source) {
                     return Some((ESCAPE, Self::default()));
                 }
-                self.fields.push((source, field.clone()));
+                self.fields.push((source, self.resolve(field, graph)));
             }
             Step::Read(field) => {
-                if !field.matches(&self.fields.pop()?.1) {
+                if !self.resolve(field, graph).matches(&self.fields.pop()?.1) {
                     return None;
                 }
             }
@@ -95,6 +119,7 @@ pub(super) struct Graph {
     edges: Vec<Vec<(Step, Place)>>,
     sinks: BTreeMap<Place, Sink>,
     sites: Vec<(String, Subst)>,
+    indices: Vec<BTreeMap<Place, Index>>,
 }
 
 impl Graph {
@@ -103,6 +128,7 @@ impl Graph {
             edges: vec![vec![]],
             sinks: BTreeMap::from([(ESCAPE, Sink::Escape)]),
             sites: vec![],
+            indices: vec![],
         }
     }
 
@@ -145,12 +171,15 @@ impl Graph {
         dest: Place,
         caller: &str,
         binding: Subst,
+        indices: Vec<Index>,
     ) -> Vec<Place> {
         let call = Call {
             output: function.output,
             site: self.sites.len(),
         };
         self.sites.push((caller.into(), binding));
+        self.indices
+            .push(function.inputs.iter().copied().zip(indices).collect());
         self.edges[function.output].push((Step::Leave(call), dest));
         function
             .inputs
@@ -197,7 +226,7 @@ impl Graph {
                 pending.extend(
                     self.edges[place]
                         .iter()
-                        .filter_map(|(step, next)| path.clone().follow(place, step, *next)),
+                        .filter_map(|(step, next)| path.clone().follow(self, place, step, *next)),
                 );
             }
         }

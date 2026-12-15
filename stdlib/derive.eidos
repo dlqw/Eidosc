@@ -106,6 +106,60 @@ Derive :: module {
         },
     }
 
+    slots :: List(FieldType) -> List(Syntax(Expr)) {
+        (Nil) => Nil,
+        (Cons(_, rest)) => Cons(Syntax.fresh(), slots(rest)),
+    }
+
+    pub accessors :: Syntax(Expr) -> List(Syntax(Expr)) -> i32 -> List((i32, Syntax(Expr))) {
+        (_, Nil, _) => Nil,
+        (pattern, Cons(x, rest), i) => {
+            body := Syntax.cases(Cons((Cons(pattern, Nil), x), Nil));
+            Cons((i, body), accessors(pattern, rest, i + 1))
+        },
+    }
+
+    pub projections :: Syntax(Expr) -> List(FieldType) -> Projections(Syntax(Expr)) {
+        (ctor, fields) => {
+            xs := slots(fields);
+            Projections(accessors(Syntax.call(ctor, xs), xs, 0))
+        },
+    }
+
+    value :: (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> Syntax(Expr) {
+        (site, FunctionType(_, _, _), _) => Syntax.failField(site, "cannot serialize a function field"),
+        (site, QuantifiedType(_, _), _) => Syntax.failField(site, "cannot serialize a quantified field"),
+        (site, _, x) => Syntax.atField(site, quote { serialize($x) }),
+    }
+
+    entries :: Syntax(Expr) -> List(FieldType) -> i32 -> (List(Syntax(Expr)), Syntax(Expr)) {
+        (_, Nil, _) => (Nil, Syntax.text("")),
+        (ctor, Cons(ty, rest), i) => {
+            x := Syntax.fresh();
+            site := (ctor, i);
+            key := Syntax.text(Text.concat([@when(i == 0, "", ","), "\"", Syntax.fieldName(site), "\":"]));
+            part := value(site, ty, x);
+            (xs, tail) := entries(ctor, rest, i + 1);
+            (Cons(x, xs), quote { Text.concat([$key, $part, $tail]) })
+        },
+    }
+
+    pub serializers :: List(Variant(Syntax(Expr))) -> List((List(Syntax(Expr)), Syntax(Expr))) {
+        (Nil) => Nil,
+        (Cons(Constructor(name, ctor, types), rest)) => {
+            (xs, fields) := entries(ctor, types, 0);
+            prefix := Syntax.text(Text.concat(["{\"", name, "\":{"]));
+            body := quote { Text.concat([$prefix, $fields, "}}"]) };
+            Cons((Cons(Syntax.call(ctor, xs), Nil), body), serializers(rest))
+        },
+    }
+
+    pub bounds :: List((Text, ParameterKind)) -> List((Text, FieldType)) {
+        (Nil) => Nil,
+        (Cons((p, ValueKind), rest)) => Cons(("Serialize", NamedType(p)), bounds(rest)),
+        (Cons(_, rest)) => bounds(rest),
+    }
+
     pub functor :: List((Text, ParameterKind)) -> List((Text, ParameterKind)) ->
                    List(Variant(Syntax(Expr))) -> Implementation(Syntax(Expr)) {
         (Nil, _, _) => Syntax.failDeclaration("Functor requires a type parameter"),
@@ -120,4 +174,15 @@ Derive :: module {
 
 pub Functor :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
     (Declaration(_, params, variants)) => Derive.functor(params, params, variants),
+}
+pub Accessors :: macro Declaration(Syntax(Expr)) -> Projections(Syntax(Expr)) {
+    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) => Derive.projections(ctor, fields),
+    (_) => Projections(Nil),
+}
+
+pub Serialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (Declaration(_, params, variants)) => {
+        method := Syntax.cases(Derive.serializers(variants));
+        Implementation("Serialize", Derive.bounds(params), Cons(("serialize", method), Nil))
+    },
 }

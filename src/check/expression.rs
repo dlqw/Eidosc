@@ -96,7 +96,16 @@ impl Checker<'_> {
         }
         let at = e.at;
         let ty = match &mut e.node {
-            Node::Var(n) => self.lookup(n, scope, at, pending)?,
+            Node::Var(n) => {
+                let start = self.obligations.len();
+                let ty = self.lookup(n, scope, at, pending)?;
+                if e.expansion.is_some() {
+                    for obligation in &mut self.obligations[start..] {
+                        obligation.source = Some((at, e.expansion.clone()));
+                    }
+                }
+                ty
+            }
             Node::Lit(x) => self.literal(x, at),
             Node::Vector(_) => unreachable!("vector constants are materialized after checking"),
             Node::Tuple(xs) => self.tuple(xs, scope, hint)?,

@@ -1063,3 +1063,24 @@ fn dynamic_protocol_methods_require_closed_receiver_effects() {
         "7\n7",
     );
 }
+
+#[test]
+fn derived_accessors_and_json_agree_in_all_execution_modes() {
+    agrees(
+        r#"
+        @derive(Accessors, Serialize)
+        Row :: union(a) { Row(label: Text, items: Array(a)) }
+        @derive(Serialize)
+        Tree :: union { Leaf(i32), Node(Tree,Tree) }
+        make :: () => Row("海\n\"\\\0", [Node(Leaf(1), Leaf(2))]);
+        main :: () {
+            value := make();
+            expected := "{\"Row\":{\"label\":\"海\\u000a\\\"\\\\\\u0000\",\"items\":[{\"Node\":{\"field0\":{\"Leaf\":{\"field0\":1}},\"field1\":{\"Leaf\":{\"field0\":2}}}}]}}";
+            (Row.label(value) == "海\n\"\\\0", len(Row.items(value)),
+              serialize(value) == expected, @eval(serialize(make())) == expected,
+              serialize([true,false]) == "[true,false]",serialize(1.25) == "1.25")
+        }
+    "#,
+        "(true, 1, true, true, true, true)",
+    );
+}

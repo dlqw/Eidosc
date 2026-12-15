@@ -238,6 +238,13 @@ impl Stage {
             Ty::name("List").app(meta("Variant").app(s.clone())),
             0,
         )?;
+        self.operation("Syntax.fieldName", vec![site.clone()], Ty::name("Text"), 0)?;
+        self.operation(
+            "Syntax.atField",
+            vec![site.clone(), s.clone()],
+            s.clone(),
+            0,
+        )?;
         self.operation("Syntax.failField", vec![site, Ty::name("Text")], s, 0)
     }
     fn install(&mut self, mut f: Function) -> Result<()> {
@@ -274,6 +281,9 @@ impl Stage {
         let at = f.head.at;
         let expected = Ty::fun(arms[0].args.iter().map(|_| syntax("Expr")), syntax("Expr"));
         let group = Ty::fun([syntax("Tokens")].into_iter(), syntax("Expr"));
+        let projections = meta("Declaration")
+            .app(syntax("Expr"))
+            .arrow(Ty::pure(), meta("Projections").app(syntax("Expr")));
         let declaration = meta("Declaration")
             .app(syntax("Expr"))
             .arrow(Ty::pure(), meta("Implementation").app(syntax("Expr")));
@@ -287,7 +297,8 @@ impl Stage {
         } else if let Some(ty) = &mut f.sig {
             *ty = self.qualify(ty, &f.head, true);
         }
-        let derive = arms[0].args.len() == 1 && f.sig.as_ref() == Some(&declaration);
+        let derive = arms[0].args.len() == 1
+            && (f.sig.as_ref() == Some(&declaration) || f.sig.as_ref() == Some(&projections));
         if !(f.sig.as_ref() == Some(&expected)
             || arms[0].args.len() == 1 && f.sig.as_ref() == Some(&group)
             || derive)

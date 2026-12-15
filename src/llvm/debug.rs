@@ -154,13 +154,31 @@ impl Metadata {
         out
     }
 }
+pub(super) struct Variable {
+    reg: Reg,
+    local: usize,
+    loc: usize,
+}
+
 impl emit::Function<'_> {
-    pub(super) fn debug_bindings(
-        &mut self,
-        b: &mut Backend<'_>,
-        block: Label,
-        pos: usize,
-    ) -> Result<()> {
+    // SSA registers have a last use on each outgoing path. End every
+    // source alias before reclamation, including paths that only drop it.
+    pub(super) fn debug_end(&mut self, reg: Reg) {
+        if let Some(locals) = self.debug_values.get(&reg) {
+            for &(local, loc) in locals {
+                writeln!(
+                    self.code,
+                    "  #dbg_value({} poison, !{local}, !DIExpression(), !{loc})",
+                    self.repr[reg]
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    // Allocate IDs before emitting blocks. A join can precede either
+    // predecessor in the printed module, even though it executes later.
+    pub(super) fn prepare_debug(&mut self, b: &mut Backend<'_>) -> Result<()> {
         let Some(scope) = self.scope else {
             return Ok(());
         };
@@ -168,32 +186,46 @@ impl emit::Function<'_> {
         if debug.optimized {
             return Ok(());
         }
-        let Some(bindings) = self.body.bindings.get(&(block, pos)) else {
-            return Ok(());
+        for (&point, bindings) in &self.body.bindings {
+            for DebugBinding { name, reg: r, at } in bindings {
+                if self
+                    .dictionary
+                    .as_ref()
+                    .is_some_and(|dict| dict.forwarded == Some(*r))
+                    || self.callbacks.contains_key(r)
+                    || self.adapters.slots.contains_key(r)
+                {
+                    continue;
+                }
+                let description = debug.describe(b.world, &self.types[*r], *at)?;
+                if description.bits == 0 {
+                    continue;
+                }
+                let ty = description.id;
+                let (file, line, _) = debug.position(*at);
+                let local=debug.node(format!(r#"distinct !DILocalVariable(name: "{}", scope: !{scope}, file: !{file}, line: {line}, type: !{ty})"#,escaped(name)));
+                let loc = debug.location(scope, *at);
+                self.debug_values.entry(*r).or_default().push((local, loc));
+                self.debug_starts.entry(point).or_default().push(Variable {
+                    reg: *r,
+                    local,
+                    loc,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn debug_bindings(&mut self, block: Label, pos: usize) {
+        let Some(bindings) = self.debug_starts.get(&(block, pos)) else {
+            return;
         };
-        for DebugBinding { name, reg: r, at } in bindings {
-            if self
-                .dictionary
-                .as_ref()
-                .is_some_and(|dict| dict.forwarded == Some(*r))
-                || self.callbacks.contains_key(r)
-                || self.adapters.slots.contains_key(r)
-            {
-                continue;
-            }
-            let description = debug.describe(b.world, &self.types[*r], *at)?;
-            if description.bits == 0 {
-                continue;
-            }
-            let ty = description.id;
-            let (file, line, _) = debug.position(*at);
-            let local=debug.node(format!(r#"!DILocalVariable(name: "{}", scope: !{scope}, file: !{file}, line: {line}, type: !{ty})"#,escaped(name)));
-            let loc = debug.location(scope, *at);
+        for Variable { reg: r, local, loc } in bindings {
             if self.repr[*r].starts_with(['{', '<']) {
                 // Keep a non-owning debug copy in one fixed stack slot per
                 // binding. Never allocate inside a recursive loop.
-                self.debug_storage.push((local, *r));
-                writeln!(self.code, "  store {} %r{r}, ptr %local.{local}\n  #dbg_declare(ptr %local.{local}, !{local}, !DIExpression(), !{loc})",self.repr[*r]).unwrap();
+                self.debug_storage.push((*local, *r));
+                writeln!(self.code, "  store {} %r{r}, ptr %local.{local}\n  #dbg_value(ptr %local.{local}, !{local}, !DIExpression(DW_OP_deref), !{loc})",self.repr[*r]).unwrap();
                 continue;
             }
             writeln!(
@@ -203,7 +235,6 @@ impl emit::Function<'_> {
             )
             .unwrap();
         }
-        Ok(())
     }
 }
 

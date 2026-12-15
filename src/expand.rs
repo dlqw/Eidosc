@@ -13,10 +13,17 @@ mod stage;
 pub(crate) use hygiene::Expander;
 
 pub fn expand(
-    mut p: Program,
+    p: Program,
     cache: Option<&mut Cache>,
     inference: Option<&mut crate::check::Cache>,
 ) -> Result<World> {
+    let (world, mut expander) = prepare(p, cache)?;
+    world.check_with(Some(&mut expander), inference)
+}
+
+// Editor queries can still inspect hygienic bindings when an unfinished
+// identifier prevents inference. Never publish this intermediate world.
+pub(crate) fn prepare(mut p: Program, cache: Option<&mut Cache>) -> Result<(World, Expander)> {
     let mut standard = parse::parse(include_str!("prelude.eidos"))?;
     let source = Some(("src/prelude.eidos", include_str!("prelude.eidos")));
     for mut d in standard.data {
@@ -69,7 +76,5 @@ pub fn expand(
             p.functions.push(f);
         }
     }
-    declarations
-        .define(p, standard.instances)?
-        .check_with(Some(&mut expander), inference)
+    Ok((declarations.define(p, standard.instances)?, expander))
 }

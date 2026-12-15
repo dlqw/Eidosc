@@ -17,6 +17,11 @@ pub(super) struct Budget {
 }
 
 impl Budget {
+    #[cfg(test)]
+    pub fn charged(&self, name: &str) -> usize {
+        self.costs.get(name).copied().unwrap_or_default()
+    }
+
     pub fn enter(&mut self, origin: &OriginTrace) {
         let mut names = Vec::new();
         let mut site = origin.as_deref();

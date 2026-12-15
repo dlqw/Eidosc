@@ -79,6 +79,22 @@ impl<'a> Symbols<'a> {
             Some(program) => &program.0.names,
             None => signature::prelude(),
         };
+        if let Some(program) = checked {
+            for (path, f) in &program.0.functions {
+                if f.head.source.is_none() && f.head.name.contains('.') && !path.starts_with('#') {
+                    globals.insert(
+                        path.clone(),
+                        Symbol {
+                            name: path.clone(),
+                            kind: 12,
+                            visible: f.head.public,
+                            definition: Some(f.head.at),
+                            detail: program.signature(path).ok(),
+                        },
+                    );
+                }
+            }
+        }
         for (name, s) in names {
             if s.module.is_empty() && !name.contains('#') && !globals.contains_key(name) {
                 globals.insert(
@@ -94,21 +110,7 @@ impl<'a> Symbols<'a> {
             }
         }
         if let Some(CheckedProgram(world, _)) = checked {
-            for f in world
-                .functions
-                .values()
-                .chain(world.instances.iter().flat_map(|i| &i.methods))
-            {
-                if f.head.source.is_none()
-                    && let Body::Arms(arms) = &f.body
-                {
-                    for arm in arms {
-                        for expr in arm.guard.iter().chain([&arm.body]) {
-                            bindings.collect(expr, &files[&p.locate(f.head.at).base]);
-                        }
-                    }
-                }
-            }
+            collect_bindings(p, world, &files, &mut bindings);
         }
         Self {
             project: p,
@@ -195,7 +197,7 @@ impl<'a> Symbols<'a> {
         if !self.reachable(module, def) {
             return None;
         }
-        if !def.visible && key.contains('.') && !local_name(module, &key) {
+        if !def.visible && key.contains('.') && !self.local(module, def) {
             return None;
         }
         Some(Symbol {
@@ -222,6 +224,13 @@ impl<'a> Symbols<'a> {
             }
         }
         out
+    }
+    fn local(&self, module: &str, def: &Symbol) -> bool {
+        local_name(module, &def.name)
+            || self
+                .checked
+                .and_then(|p| p.0.functions.get(&def.name))
+                .is_some_and(|f| f.head.module == module && f.head.source.is_none())
     }
     fn reachable(&self, module: &str, def: &Symbol) -> bool {
         def.definition.is_none()
@@ -254,7 +263,7 @@ impl<'a> Symbols<'a> {
                 continue;
             }
             let relative = def.name.strip_prefix(module).unwrap_or(&def.name);
-            if !def.visible && !local_name(module, &def.name) && def.name.contains('.') {
+            if !def.visible && !self.local(module, def) && def.name.contains('.') {
                 continue;
             }
             if let Some(rest) = relative.strip_prefix(qualifier) {
@@ -280,6 +289,19 @@ impl<'a> Symbols<'a> {
             for local in &self.files[&file.base].locals {
                 if local.scope.contains(&at) {
                     add(&local.name, 6, None)
+                }
+            }
+            let words = &self.files[&file.base].words;
+            let i = words.partition_point(|(pos, _)| *pos <= at);
+            if let Some((pos, word)) = words[..i].last()
+                && at <= pos + word.len()
+                && let Some(locals) = self.bindings.visible.get(pos)
+            {
+                for site in locals {
+                    if let Ok(i) = words.binary_search_by_key(site, |w| w.0) {
+                        let detail = self.bindings.types.get(site).map(ToString::to_string);
+                        add(&words[i].1, 6, detail.as_deref());
+                    }
                 }
             }
         }
@@ -357,4 +379,51 @@ impl<'a> Symbols<'a> {
 fn local_name(module: &str, key: &str) -> bool {
     key.strip_prefix(module)
         .is_some_and(|name| !name.contains('.'))
+}
+
+fn collect_bindings(
+    p: &Project,
+    world: &crate::world::World,
+    files: &BTreeMap<usize, Index>,
+    bindings: &mut bindings::Bindings,
+) {
+    for f in world
+        .functions
+        .values()
+        .chain(world.instances.iter().flat_map(|i| &i.methods))
+    {
+        if f.head.source.is_none()
+            && let Body::Arms(arms) = &f.body
+        {
+            for arm in arms {
+                for expr in arm.guard.iter().chain([&arm.body]) {
+                    bindings.collect(expr, &files[&p.locate(f.head.at).base]);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn recovered_query(
+    p: &Project,
+    workspace: &Workspace,
+    method: &str,
+    params: &Value,
+    id: &Path,
+) -> Load<Value> {
+    let mut fallback = Symbols::new(p, None, workspace);
+    let parsed = p.parse_files(|f| Ok(crate::parse::index::partial(&f.text, &f.module, f.base).1));
+    if let Ok((world, mut expander)) =
+        parsed.and_then(|parsed| crate::expand::prepare(parsed, None))
+    {
+        collect_bindings(p, &world, &fallback.files, &mut fallback.bindings);
+        if let Ok(world) = world.check_with(Some(&mut expander), None)
+            && let Ok(ir) = crate::ir::Module::lower(&world)
+        {
+            let checked = CheckedProgram(world, ir);
+            return Symbols::indexed(p, Some(&checked), workspace, fallback.files)
+                .query(method, params, id);
+        }
+    }
+    fallback.query(method, params, id)
 }

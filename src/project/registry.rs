@@ -1,5 +1,5 @@
 //! Resolve one package per qualified module path. Only the root project
-//! chooses the local registry. Dependencies cannot redirect lookups to a
+//! chooses the local or remote registry. Dependencies cannot redirect lookups to a
 //! different registry by changing their own manifests.
 use super::*;
 use semver::{Version, VersionReq};
@@ -8,25 +8,39 @@ pub(super) struct Resolver<'a> {
     pub overlays: &'a Overlays,
     pub stack: Vec<PathBuf>,
     registry: Option<PathBuf>,
+    remote: Option<remote::Registry>,
+    pub sources: BTreeMap<String, String>,
+    offline: bool,
     lock: Option<PathBuf>,
     pins: BTreeMap<String, Locked>,
     versions: BTreeMap<String, BTreeSet<Version>>,
 }
 
 impl<'a> Resolver<'a> {
-    pub fn new(root: &Path, overlays: &'a Overlays, update: bool) -> Self {
+    pub fn new(root: &Path, overlays: &'a Overlays, update: bool, offline: bool) -> Self {
         Self {
             overlays,
             stack: vec![],
             registry: None,
+            remote: None,
+            sources: BTreeMap::new(),
+            offline,
             lock: (!update).then(|| root.with_file_name("Eidos.lock")),
             pins: BTreeMap::new(),
             versions: BTreeMap::new(),
         }
     }
 
-    pub fn configure(&mut self, root: &Path, package: &manifest::Package) {
-        self.registry = package.registry.as_ref().map(|p| root.join(p));
+    pub fn configure(&mut self, root: &Path, package: &manifest::Package) -> Load<()> {
+        if let Some(registry) = &package.registry {
+            let path = registry.to_string_lossy();
+            if path.contains("://") {
+                self.remote = Some(remote::Registry::new(root, &path, self.offline)?);
+            } else {
+                self.registry = Some(root.join(registry));
+            }
+        }
+        Ok(())
     }
 
     fn read_pins(&mut self) -> Load<()> {
@@ -82,13 +96,20 @@ impl<'a> Resolver<'a> {
             .ok_or_else(|| {
                 format!("{module}: a registry dependency requires a valid package name")
             })?;
+        let requirement = dep.requirement(module)?;
+        self.read_pins()?;
+        let pinned = self.pinned(module, name, &requirement)?;
+        if let Some(remote) = &mut self.remote {
+            let pin = pinned.map(|version| (version, self.pins[module].source.as_deref()));
+            let (path, source) = remote.resolve(name, &requirement, pin)?;
+            self.sources.insert(module.into(), source);
+            return Ok(path);
+        }
         let registry = self.registry.as_ref().ok_or_else(|| {
             format!("{module}: specify a path or set package.registry in the root manifest")
         })?;
         let directory = registry.join(name);
-        let requirement = dep.requirement(module)?;
-        self.read_pins()?;
-        let version = if let Some(pin) = self.pinned(module, name, &requirement)? {
+        let version = if let Some(pin) = pinned {
             // Never silently substitute a newer release for a missing pin.
             pin
         } else {

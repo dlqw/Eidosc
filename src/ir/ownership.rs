@@ -119,7 +119,15 @@ pub(super) fn schedule(f: &mut FunctionIr, w: &World, allow_reuse: bool) -> Resu
         if let Some(matches) = &matches {
             reuse::assign(&mut b.code, &f.types, w, &matches[id], &live);
         }
-        for inst in b.code.iter_mut().rev() {
+        // A binding after the last use must not resurrect a released value
+        // in debug info. Reuse the same path-sensitive set as ownership.
+        let mut retain_live = |pos, live: &Live| {
+            if let Some(vars) = f.bindings.get_mut(&(id, pos)) {
+                vars.retain(|v| live.contains(&v.reg));
+            }
+        };
+        retain_live(b.code.len(), &live);
+        for (pos, inst) in b.code.iter_mut().enumerate().rev() {
             inst.unused = !live.remove(&inst.dst);
             if let Op::Construct { reuse: Some(r), .. } = &mut inst.op {
                 consume(&mut live, r)
@@ -127,6 +135,7 @@ pub(super) fn schedule(f: &mut FunctionIr, w: &World, allow_reuse: bool) -> Resu
             for arg in inst.args.iter_mut().rev() {
                 consume(&mut live, arg)
             }
+            retain_live(pos, &live);
         }
         for &p in &b.params {
             if !live.remove(&p) {

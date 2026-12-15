@@ -387,3 +387,73 @@ fn memory_report_is_independent_of_program_output_and_object_cache() {
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("--memory-report requires"));
 }
+
+#[test]
+fn debug_locations_end_at_last_use_and_at_branch_specific_drops() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("ranges.eidos");
+    std::fs::write(
+        &file,
+        r#"
+        @repr(C)
+        pub Point :: union { Point(horizontal:i32, vertical:i32) }
+        pub choose :: bool -> Text -> Point -> i32 {
+            (flag,text,point) => match {
+                (Point(a,b)) => {
+                    pair := (a,b);
+                    (x,y) := pair;
+                    unused := Text.concat([text,"!"]);
+                    match {
+                        (true) => x + len(Text.bytes(text)),
+                        (false) => y,
+                    }(flag)
+                },
+            }(point),
+        }
+        main :: () => choose(true,"a",Point(41,3));
+    "#,
+    )
+    .unwrap();
+    let p = Project::open(&file).unwrap();
+    let ir = p
+        .analyze()
+        .unwrap()
+        .compile_llvm_debug(Some("main"), None, &p)
+        .unwrap()
+        .source;
+    let id = |name: &str| {
+        ir.lines()
+            .find(|line| line.contains(&format!("!DILocalVariable(name: \"{name}\"")))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+    };
+    let text = id("text");
+    let pair = id("pair");
+    assert!(
+        ir.matches(&format!("#dbg_value(ptr poison, {text},"))
+            .count()
+            >= 2
+    );
+    assert!(ir.contains(&format!("poison, {pair},")));
+    assert!(ir.contains("!DIExpression(DW_OP_deref)"));
+    assert!(!ir.contains("!DILocalVariable(name: \"unused\""));
+    assert!(ir.contains("DW_TAG_member, name: \"horizontal\""));
+    let obj = tmp.path().join("ranges.o");
+    run(
+        COMPILER,
+        &[
+            "build",
+            file.to_str().unwrap(),
+            "-g",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "--emit",
+            "obj",
+            "-o",
+        ],
+        &obj,
+    );
+    assert!(run("llvm-dwarfdump", &["--verify"], &obj).contains("No errors"));
+}

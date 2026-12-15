@@ -1019,3 +1019,84 @@ fn unfinished_local_application_uses_the_binding_in_the_active_buffer() {
         assert_eq!(help["signatures"][0]["label"], "step :: i32 -> i32 -> i32");
     }
 }
+#[test]
+fn incomplete_macro_groups_keep_expanded_bindings_but_cannot_authorize_renames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = url::Url::from_file_path(tmp.path().join("partial.eidos"))
+        .unwrap()
+        .to_string();
+    for src in [
+        "main :: () { x := 1; @collect{ x <- [x]; x <- range(x,3); x",
+        "main :: () { x := 1; @collect{ x <- [x]; x <- range(x,3); x } }\nbroken :: (",
+    ] {
+        let x = src.match_indices('x').map(|(i, _)| i).collect::<Vec<_>>();
+        let replies = run(vec![
+            init(),
+            open(&url, src),
+            request(1, "definition", &url, x[5]),
+            request(2, "definition", &url, x[4]),
+            request(3, "references", &url, x[1]),
+            request(4, "hover", &url, x[5]),
+            request(5, "prepareRename", &url, x[5]),
+            request(6, "completion", &url, x[5] + 1),
+            stop(),
+            exit(),
+        ]);
+        assert_eq!(
+            response(&replies, 1)["range"]["start"]["character"],
+            x[3],
+            "{replies:?}"
+        );
+        assert_eq!(response(&replies, 2)["range"]["start"]["character"], x[1]);
+        assert_eq!(response(&replies, 3).as_array().unwrap().len(), 2);
+        assert_eq!(response(&replies, 4)["contents"]["value"], "x :: i32");
+        assert!(response(&replies, 5).is_null());
+        assert!(
+            response(&replies, 6)
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["label"] == "x" && v["detail"] == "i32")
+        );
+    }
+}
+
+#[test]
+fn macro_completion_survives_an_unresolved_prefix_and_derived_names_lead_to_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let uri = url::Url::from_file_path(tmp.path().join("names.eidos"))
+        .unwrap()
+        .to_string();
+    let src = "main :: () { @collect{ item <- [1]; item + it";
+    let replies = run(vec![
+        init(),
+        open(&uri, src),
+        request(1, "completion", &uri, src.len()),
+        request(2, "definition", &uri, src.rfind("item").unwrap()),
+        stop(),
+        exit(),
+    ]);
+    assert!(
+        response(&replies, 1)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "item")
+    );
+    assert_eq!(
+        response(&replies, 2)["range"]["start"]["character"],
+        src.find("item").unwrap()
+    );
+    let src = "@derive(Accessors) Point :: union { Point(left: i32) } main :: () => Point.left(Point(42));";
+    let replies = run(vec![
+        init(),
+        open(&uri, src),
+        request(3, "definition", &uri, src.rfind("left").unwrap()),
+        stop(),
+        exit(),
+    ]);
+    assert_eq!(
+        response(&replies, 3)["range"]["start"]["character"],
+        src.find("left").unwrap()
+    );
+}

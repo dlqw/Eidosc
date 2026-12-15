@@ -94,7 +94,14 @@ impl<'a> Schedule<'a> {
         let mut next = Expander::new(self.sources.program, self.declarations, stage?.finish()?)?;
         if let Some(previous) = candidate {
             next.bindings = previous.bindings;
-            next.generated = previous.generated;
+            // Stage::compile rechecks every earlier typed body from its
+            // prepared syntax. Charge that work once, in the final pass.
+            // Syntax expansions in prepare() persist across all layers.
+            next.generated = if level + 1 == plan.layers.len() {
+                previous.generated
+            } else {
+                std::mem::take(&mut self.earlier.as_mut().unwrap().generated)
+            };
         }
         self.earlier = Some(next);
         Ok(None)
@@ -131,4 +138,30 @@ impl<'a> Schedule<'a> {
         result.compile_only = std::mem::take(&mut plan.compile_only);
         Ok((result, plan))
     }
+}
+
+#[test]
+fn typed_expansion_is_charged_once_across_later_stages() {
+    let cost = |extra: &str| {
+        let mut p = parse::parse(include_str!("../../prelude.eidos")).unwrap();
+        p.instances.clear();
+        let user = parse::parse(&format!(
+            r#"
+            choose :: macro Typed(i32) -> Typed(i32) {{ (x) => quote {{ $x + 1 }} }}
+            first :: macro Syntax(Expr) -> Syntax(Expr) {{ (_) => Syntax.integer(@choose(40)) }}
+            {extra}
+        "#
+        ))
+        .unwrap();
+        p.functions.extend(user.functions);
+        let decl = World::declarations(&p).unwrap();
+        let (compiler, _) = Expander::compile(&p, &decl).unwrap();
+        compiler.generated.charged("@choose")
+    };
+    let base = cost("");
+    assert!(base > 0);
+    assert_eq!(
+        base,
+        cost("second :: macro Syntax(Expr) -> Syntax(Expr) { (_) => Syntax.integer(@first(0)) }")
+    );
 }

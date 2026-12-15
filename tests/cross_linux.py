@@ -1,12 +1,26 @@
 """Build Linux executables from Eidos archives and verify them in Docker."""
 
 import argparse
+import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
 
+def serialized_packet():
+    tree = {"Branch": {"field0": {"Leaf": {"value": 41}}, "field1": {"Leaf": {"value": 42}}}}
+    label = 'a"b\n海'
+    packet = {"Packet": {"label": label, "payload": tree}}
+
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("\\n", "\\u000a")
+
+    values = [label, encode(tree), encode(packet)]
+    return "(" + ", ".join(json.dumps(v, ensure_ascii=False) for v in values) + ")"
+
+
 CASES = {
+    "examples/serialization": serialized_packet(),
     "tests/fixtures/stack_usage": "1",
     "examples/parsers": '(Some(["b", "c"]), None, Some(42), None)',
     "tests/fixtures/open_recursion": "(true, false, false, false)",

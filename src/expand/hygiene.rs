@@ -112,7 +112,7 @@ impl Expander {
         declarations: &World,
         d: &Data,
         name: &str,
-    ) -> Result<Instance> {
+    ) -> Result<declaration::Generated> {
         let caller = &d.head.module;
         let at = d.head.at;
         let key = crate::world::resolve_path(caller, name, |k| self.stage.derives.contains_key(k));
@@ -399,7 +399,7 @@ impl SyntaxHost for Host<'_> {
             }
             (
                 "Syntax.fresh" | "Syntax.tuple" | "Syntax.call" | "Syntax.cases"
-                | "Syntax.variants" | "Syntax.failField",
+                | "Syntax.variants" | "Syntax.failField" | "Syntax.fieldName" | "Syntax.atField",
                 _,
             ) => return self.build(op, args),
             ("Syntax.typeOf", [Value::Syntax(x)]) => {

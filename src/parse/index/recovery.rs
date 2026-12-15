@@ -86,6 +86,11 @@ pub(super) fn scopes<'a>(source: &str, tokens: &mut Vec<Token<'a>>, errors: &mut
         }
         let header = matches!(token.text, "pub" | "extern" | "impl")
             || tokens.get(i + 1).is_some_and(|next| next.text == "::");
+        if token.text.is_empty() {
+            while !state.stack.is_empty() {
+                state.insert(token.at, "end of file");
+            }
+        }
         if first && header {
             while let Some(top) = state.stack.last() {
                 let starts = unmatched.get_mut(top.close).unwrap();

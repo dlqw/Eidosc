@@ -187,6 +187,7 @@ pub struct Data {
     pub opaque: bool,
     pub params: Vec<String>,
     pub variants: Vec<(String, Vec<Ty>)>,
+    pub field_names: Vec<Vec<Option<String>>>,
     pub field_positions: Vec<Vec<usize>>,
 }
 #[derive(Clone, Debug, PartialEq)]

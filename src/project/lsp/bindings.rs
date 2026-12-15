@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub(super) struct Bindings {
     pub types: BTreeMap<usize, Ty>,
     pub definitions: BTreeMap<usize, usize>,
+    pub visible: BTreeMap<usize, Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -44,9 +45,22 @@ impl Bindings {
     }
     fn node<'a>(&mut self, e: &'a Expr, file: &Index, scope: &mut Scope<'a>) {
         let saved = scope.0.len();
+        if saved != 0 && e.expansion.is_none() {
+            let mut seen = std::collections::BTreeSet::new();
+            let sites = scope
+                .0
+                .iter()
+                .rev()
+                .filter(|(name, _)| seen.insert(*name))
+                .filter_map(|(_, at)| *at)
+                .collect();
+            self.visible.insert(e.at, sites);
+        }
         match &e.node {
             Node::Var(n) if e.expansion.is_none() && !n.starts_with("#argument") => {
-                self.types.insert(e.at, e.ty.clone());
+                if e.ty != Ty::Hole {
+                    self.types.insert(e.at, e.ty.clone());
+                }
                 if let Some(at) = scope.lookup(n) {
                     self.definitions.insert(e.at, at);
                 }
@@ -55,13 +69,14 @@ impl Bindings {
                 for arm in arms {
                     if e.expansion.is_some()
                         && let [Pat::Bind(n)] = arm.args.as_slice()
-                        && let Ty::Fn(arg, _, _) = &e.ty
                         && let Ok(i) = file.words.binary_search_by_key(&e.at, |w| w.0)
                         && file.words[i].1 == n.strip_prefix("#local:").unwrap_or(n)
                         && n != "_"
                     {
                         self.definitions.insert(e.at, e.at);
-                        self.types.insert(e.at, arg.as_ref().clone());
+                        if let Ty::Fn(arg, _, _) = &e.ty {
+                            self.types.insert(e.at, arg.as_ref().clone());
+                        }
                         scope.0.push((n, Some(e.at)));
                     } else if saved != 0 {
                         for p in &arm.args {
