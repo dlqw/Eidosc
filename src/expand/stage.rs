@@ -29,6 +29,34 @@ pub(super) fn syntax(kind: &str) -> Ty {
     meta("Syntax").app(meta(kind))
 }
 
+#[test]
+fn reference_covers_standard_and_macro_signatures() {
+    let checked = crate::CheckedProgram::analyze(
+        "main :: () => Callback.withRegistered(x => x, k => Callback.invoke(k,7));",
+    )
+    .unwrap();
+    let mut stage = Stage::default();
+    stage.syntax_api().unwrap();
+    let mut signatures = Vec::new();
+    for (name, symbol) in checked.0.names.iter().chain(&stage.world.names) {
+        if !name.contains('#') && (symbol.public || matches!(symbol.origin, Origin::Method)) {
+            signatures.push(format!(
+                "{name} :: {}",
+                symbol.signature().replace("#reflection.", "")
+            ));
+        }
+    }
+    signatures.push("Syntax.resource :: Text -> Text".into());
+    signatures.sort();
+    let mut published: Vec<_> = include_str!("../../docs/api.md")
+        .lines()
+        .filter(|line| line.contains(" :: "))
+        .map(str::to_owned)
+        .collect();
+    published.sort();
+    assert_eq!(published, signatures, "{}", signatures.join("\n"));
+}
+
 impl Stage {
     pub fn required(p: &Program) -> bool {
         if p.data.iter().any(|d| d.head.has("derive"))

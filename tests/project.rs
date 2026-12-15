@@ -1,6 +1,59 @@
 use eidosc::{Project, Session};
 use std::{fs, path::Path, process::Command};
 
+#[test]
+fn inventory_reconciles_unicode_rows_and_only_commits_successful_transactions() {
+    let project = load(Path::new("examples/inventory"));
+    project.verify_lock().unwrap();
+    let program = project.analyze().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("input.txt");
+    let report = temp.path().join("output.json");
+    let args = [
+        source.to_string_lossy().into_owned(),
+        report.to_string_lossy().into_owned(),
+    ];
+    let run = || program.interpret_with_args("main", &args).unwrap();
+    fs::write(&report, "preserve").unwrap();
+    assert!(run().contains("cannot open input"));
+    fs::write(&source, [255]).unwrap();
+    assert!(run().contains("cannot read UTF-8"));
+    assert_eq!(fs::read_to_string(&report).unwrap(), "preserve");
+    let input =
+        "a|梨|2147483647\r\nb|梨|1\r\n\r\nb|梨|-1\na|梨|-3\nc|apple|-1\nd|apple|0\ne|apple|4\nbad";
+    fs::write(&source, input).unwrap();
+    assert!(run().contains("saved"));
+    let expected = serde_json::json!({"Report.Summary": {
+        "accepted": 3,
+        "stock": [
+            {"Report.Balance":{"item":"apple", "quantity":4}},
+            {"Report.Balance":{"item":"梨", "quantity":2147483646}}
+        ],
+        "rejected": [
+            {"Report.Issue":{"line":2,"reason":"quantity overflow"}},
+            {"Report.Issue":{"line":5,"reason":"duplicate id"}},
+            {"Report.Issue":{"line":6,"reason":"insufficient stock"}},
+            {"Report.Issue":{"line":7,"reason":"zero quantity"}},
+            {"Report.Issue":{"line":9,"reason":"expected three fields"}}
+        ]
+    }});
+    let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(read(), expected);
+    fs::write(&report, "").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_eidosc"))
+        .args(["run", "examples/inventory", "--locked", "--no-cache", "--"])
+        .args(&args)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(read(), expected);
+    assert_eq!(fs::read_to_string(&source).unwrap(), input);
+}
+
 fn write(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();

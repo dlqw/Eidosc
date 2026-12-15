@@ -233,6 +233,10 @@ impl World {
         w.builtins(&p)?;
         for (path, source) in [
             ("stdlib/array.eidos", include_str!("../stdlib/array.eidos")),
+            (
+                "stdlib/containers.eidos",
+                include_str!("../stdlib/containers.eidos"),
+            ),
             ("stdlib/list.eidos", include_str!("../stdlib/list.eidos")),
             (
                 "stdlib/parser.eidos",

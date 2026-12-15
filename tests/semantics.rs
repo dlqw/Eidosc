@@ -2,6 +2,86 @@ use eidosc::{Build, CheckedProgram, Emit};
 use std::process::Command;
 
 #[test]
+fn numeric_mapping_preserves_aliases_and_non_vector_tails() {
+    agrees(
+        r#"
+        transform :: Array(i32) -> Array(i32) {
+            (xs) => xs.map(x => x * 2 + 1),
+        }
+        main :: () {
+            original := range(0,11);
+            shared := transform(original);
+            unique := transform(range(0,11));
+            (original, shared, unique == shared, transform([]), transform([42]))
+        }
+        "#,
+        "([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21], true, [], [85])",
+    );
+}
+
+#[test]
+fn persistent_containers_agree_at_compile_time_and_runtime() {
+    let src = include_str!("fixtures/containers.eidos").replace(
+        "main :: () => sample();",
+        "main :: () => (sample(), @eval(sample()));",
+    );
+    let expected =
+        "([(1, 3), (2, 6), (3, 9), (5, 15), (6, 18)], Some(12), None, [2, 3, 4], true, [2, 3, 4])";
+    agrees(&src, &format!("({expected}, {expected})"));
+    agrees(
+        r#"
+        test :: Queue.Queue(i32) -> (usize, Array(i32), bool) {
+            (q) => (Queue.size(q), Queue.toArray(q), Queue.dequeue(q) == None),
+        }
+        main :: () {
+            s := Set.insert(Set.empty(), "海");
+            t := Set.remove(s, "海");
+            m := Dict.insert(Dict.empty(), 1.0, "a");
+            n := Dict.insert(m, 0.0 / 0.0, "b");
+            (test(Queue.empty()), Set.size(s), Set.contains(t, "海"), Set.size(t), Dict.size(n), Dict.get(n, 1.0))
+        }
+        "#,
+        r#"((0, [], true), 1, false, 0, 1, Some("a"))"#,
+    );
+}
+
+#[test]
+fn ordered_map_matches_a_btree_after_mixed_updates_and_deletions() {
+    let mut model = std::collections::BTreeMap::new();
+    let mut steps = vec![];
+    let mut seed = 32_u32;
+    for i in 0..500 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let key = (seed >> 16) % 79;
+        if seed.is_multiple_of(3) {
+            model.remove(&key);
+            steps.push(format!("({key},None)"));
+        } else {
+            model.insert(key, i);
+            steps.push(format!("({key},Some({i}))"));
+        }
+    }
+    let pairs: Vec<_> = model.into_iter().collect();
+    agrees(
+        &format!(
+            r#"
+        apply :: Dict.Map(i32,i32) -> (i32,Option(i32)) -> Dict.Map(i32,i32) {{
+            (m,(k,None)) => Dict.remove(m,k),
+            (m,(k,Some(v))) => Dict.insert(m,k,v),
+        }}
+        main :: () {{
+            tree := fold(apply, Dict.empty(), [{}]);
+            cleared := fold(Dict.remove, tree, range(0,79));
+            (Dict.size(tree), Dict.entries(tree), Dict.size(cleared), Dict.entries(cleared))
+        }}
+        "#,
+            steps.join(",")
+        ),
+        &format!("({}, {pairs:?}, 0, [])", pairs.len()),
+    );
+}
+
+#[test]
 fn checked_and_saturating_operations_preserve_width_and_signedness() {
     let mut definitions = String::new();
     let mut calls = vec![];

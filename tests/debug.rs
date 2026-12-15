@@ -202,6 +202,25 @@ fn debug_records_compose_with_sanitizer_and_tail_calls() {
 const LOOPS: &str = "tests/fixtures/vector_report.eidos";
 
 #[test]
+fn numeric_maps_load_and_store_the_same_slot_only_on_the_unique_path() {
+    let program =
+        eidosc::CheckedProgram::analyze(include_str!("fixtures/vector_report.eidos")).unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let ir = program.compile_llvm(None, Some(target)).unwrap().source;
+        let (_, body) = ir
+            .split_once("br i1 %unique, label %inplace.test, label %start")
+            .unwrap();
+        let (unique, shared) = body.split_once("ret ptr %xs").unwrap();
+        assert!(unique.contains("load float, ptr %slot"));
+        assert!(unique.contains("store float %updated, ptr %slot"));
+        assert!(!unique.contains("@array.new"));
+        let (copy, _) = shared.split_once("ret ptr %result").unwrap();
+        assert!(copy.contains("@array.new"));
+        assert!(copy.contains("@array.consumed(ptr %xs, i1 false)"));
+    }
+}
+
+#[test]
 fn optimized_loop_remarks_preserve_positions_without_debug_storage() {
     let dir = tempfile::tempdir().unwrap();
     for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {

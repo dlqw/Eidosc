@@ -67,6 +67,8 @@ impl Settings {
             .then(|| Linux::detect(self))
             .transpose()?;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks");
+        let metadata_path = self.dir.join("metadata.json");
+        let mut metadata: Value = serde_json::from_slice(&fs::read(&metadata_path)?)?;
         for file in [
             "timing.h",
             "vectors.c",
@@ -75,7 +77,13 @@ impl Settings {
             "array_access.ll",
         ] {
             fs::copy(root.join(file), self.dir.join(file))?;
+            metadata["inputs"][file] = json!(
+                blake3::hash(&fs::read(self.dir.join(file))?)
+                    .to_hex()
+                    .to_string()
+            );
         }
+        fs::write(metadata_path, serde_json::to_vec_pretty(&metadata)?)?;
         let mut raw = fs::File::create(self.dir.join("vectors.tsv"))?;
         writeln!(raw, "mode\telements\tsample\titerations\tticks\tfrequency")?;
         let mut report = String::from(

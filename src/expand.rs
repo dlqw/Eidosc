@@ -28,7 +28,7 @@ pub(crate) fn prepare(mut p: Program, cache: Option<&mut Cache>) -> Result<(Worl
     let source = Some(("src/prelude.eidos", include_str!("prelude.eidos")));
     for mut d in standard.data {
         d.head.source = source;
-        if !p.data.iter().any(|x| x.head.path() == d.head.name) {
+        if !d.head.module.is_empty() || !p.data.iter().any(|x| x.head.path() == d.head.name) {
             p.data.push(d)
         }
     }

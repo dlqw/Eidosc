@@ -20,6 +20,7 @@ def serialized_packet():
 
 
 CASES = {
+    "tests/fixtures/containers": "([(1, 3), (2, 6), (3, 9), (5, 15), (6, 18)], Some(12), None, [2, 3, 4], true, [2, 3, 4])",
     "examples/serialization": serialized_packet(),
     "tests/fixtures/stack_usage": "1",
     "examples/parsers": '(Some(["b", "c"]), None, Some(42), None)',

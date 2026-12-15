@@ -17,29 +17,65 @@ struct Input {
 }
 
 impl Input {
-    fn array(a: &str, alloc: &str, reuse: bool) -> Self {
-        Self {
-            parameters: "ptr %xs",
-            open: format!(
-                r#"  %len = getelementptr %header, ptr %xs, i64 1
+    const ARRAY_HEADER: &str = r#"  %len = getelementptr %header, ptr %xs, i64 1
   %n = load i64, ptr %len, align 1
   %data = getelementptr i64, ptr %len, i64 1
   %rc = call i64 @rc.count(ptr %xs)
   %unique = icmp eq i64 %rc, 1
-  %inplace = and i1 %unique, {reuse}
+"#;
+
+    // With a single destination phi, LLVM versions the loop on the distance
+    // between input and output. Equal addresses then take the scalar fallback.
+    // Give the optimizer a loop with one address for both load and store.
+    fn numeric_map(a: &str, alloc: &str, prefix: &str) -> Self {
+        Self {
+            parameters: "ptr %xs",
+            open: format!(
+                r#"{}  br i1 %unique, label %inplace.test, label %start
+inplace.test:
+  %index = phi i64 [ 0, %entry ], [ %inc, %inplace.body ]
+  %complete = icmp eq i64 %index, %n
+  br i1 %complete, label %inplace.done, label %inplace.body
+inplace.body:
+  %slot = getelementptr {a}, ptr %data, i64 %index
+  %item = load {a}, ptr %slot, align 1
+  %updated = call {a} {prefix}{a} %item)
+  store {a} %updated, ptr %slot, align 1
+  %inc = add i64 %index, 1
+  br label %inplace.test
+inplace.done:
+  ret ptr %xs
+start:
+  %result = call ptr @{alloc}(i64 %n)
+"#,
+                Self::ARRAY_HEADER
+            ),
+            read: Self::read_element(a),
+            close: "  call void @array.consumed(ptr %xs, i1 false)\n",
+        }
+    }
+
+    fn read_element(a: &str) -> String {
+        format!(
+            "  %addr = getelementptr {a}, ptr %data, i64 %i\n  %value = load {a}, ptr %addr, align 1\n"
+        )
+    }
+
+    fn array(a: &str, alloc: &str, reuse: bool) -> Self {
+        Self {
+            parameters: "ptr %xs",
+            open: format!(
+                r#"{}  %inplace = and i1 %unique, {reuse}
   br i1 %inplace, label %start, label %copy
 copy:
   %new = call ptr @{alloc}(i64 %n)
   br label %start
 start:
   %result = phi ptr [ %xs, %entry ], [ %new, %copy ]
-"#
+"#,
+                Self::ARRAY_HEADER
             ),
-            read: format!(
-                r#"  %addr = getelementptr {a}, ptr %data, i64 %i
-  %value = load {a}, ptr %addr, align 1
-"#
-            ),
+            read: Self::read_element(a),
             close: r#"  br i1 %inplace, label %finish, label %consume
 consume:
   call void @array.consumed(ptr %xs, i1 %unique)
@@ -119,6 +155,14 @@ advance:
             close,
         } = if range {
             Input::range(&alloc)
+        } else if !filter
+            && source == &out
+            && (matches!(input.root(), "f32" | "f64")
+                || crate::numeric::Integer::of(input).is_some())
+            && duplicate.is_empty()
+            && release.is_empty()
+        {
+            Input::numeric_map(&a, &alloc, prefix)
         } else {
             Input::array(&a, &alloc, source == &out)
         };

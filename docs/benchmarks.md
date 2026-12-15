@@ -8,6 +8,26 @@
 cargo run --release --locked --example compare -- target/benchmarks 1048576 5 31
 ```
 
+## 我们将怎样在独立的 Linux 主机上复测
+
+我们会在目标机器上直接构建并且运行三个实验。机器需要安装 Rust、Clang、GHC、Python 3、本机链接器和 `llvm-objdump`。如果系统只提供带版本号的 LLVM 命令，那么我们会先将 LLVM 的工具目录加入 `PATH`。我们将为每次复测建立独立的目录，避免把不同批次的样本混在一起。
+
+```sh
+set -eu
+mkdir -p target/benchmarks
+out=$(mktemp -d target/benchmarks/native.XXXXXXXX)
+cargo build --locked --release --example compare
+bench=target/release/examples/compare
+"$bench" "$out" 1048576 5 31
+"$bench" budget "$out" 32 5 31
+"$bench" builds "$out" 32 5 31
+python3 benchmarks/verify.py "$out" "$(uname -m)"
+```
+
+[校验脚本](../benchmarks/verify.py)会检查主机与工具链记录、计时样本的编号、内存计数和反汇编文件。脚本会从原始记录重新计算 99 组耗时的中位数和第 95 百分位数。每次标准实验会产生 3,069 条计时样本和 4 组链表计数。对于 AArch64 主机，[基准程序](../benchmarks/compare.rs)会在系统没有提供型号名称时读取处理器的厂商编号、部件编号和修订版本。
+
+因为目标三元组和内核报告的架构都不能单独证明程序正在实机上运行，所以测试人员还需要核对主机的硬件来源，并且记录虚拟化环境和并发负载。[容器实验](../benchmarks/vectors/linux.rs)会单独记录客户机信息，校验脚本会拒绝把这类记录计入原生实验。
+
 ## 我们怎样核对每次测量
 
 [计时器](../benchmarks/timing.h)在 Windows 上会读取性能计数器，在其他受支持的平台上会读取单调时钟。每个计时用例都会先执行校验，然后预热，最后才会记录样本。因为整数计算有时会在一个计时器刻度内完成，所以[整数测试驱动程序](../benchmarks/harness.c)会在校验和预热期间逐次加倍每批的调用次数，直到耗时达到 50 微秒或每批已经包含 65,536 次调用。正式测量会固定每批的调用次数。程序会把每次调用的结果存入数组，随后才会结束计时。读者可以通过 `driver.asm` 检查循环中的调用和写入指令。测试会在计时区间外检查每次调用的结果。只要任何一次校验失败，程序就会报告错误并且退出。
@@ -35,6 +55,8 @@ cargo run --release --locked --example compare -- target/benchmarks 1048576 5 31
 [数组函数](../benchmarks/adjust.eidos)在标量组中会关闭循环向量化和基本块向量化，在自动组中会保留 LLVM 的默认优化。[显式向量组](../benchmarks/affine.eidos)会把完整的四元素分组交给 `affine4`，并且在另一个数组中调用 `adjust` 处理剩余元素。计时范围包含了第二次调用的开销。三个版本都会在计时前生成独占数组，并且禁止乘加融合。测试专用的[内存访问函数](../benchmarks/array_access.ll)只会在数组计算开始前和结束后访问缓冲区。公开的 C 接口仍然禁止直接传递托管数组。
 
 我们会先比较长度为一至三的数组，再比较同一组四的倍数及其后续三个长度。报告中的 `tail_elements` 表示长度除以四的余数。自动向量化循环实际处理的尾部还取决于目标指令和循环展开次数，所以读者需要结合 `vector_scalar.asm`、`vector_auto.asm` 和 `vector_explicit.asm` 检查每个循环。相邻长度的计时差也会受到缓存和系统调度的影响。
+
+我们还会跟踪独占数组实际执行的分支。此前，[数组映射器](../src/llvm/array/transform.rs)会在同一个循环中处理独占和共享的输入。因为 LLVM 会对输入与输出地址做距离检查，所以两者相等时，独占数组可能会跳过向量循环。现在，元素类型不变且捕获值无需引用计数操作的整数与浮点数映射已经有了单独的原地循环。[回归测试](../tests/debug.rs)会检查这条路径是否在同一个地址读写元素，并且会检查共享路径是否仍然分配了新数组。
 
 `metadata.json` 已经记录了主机、编译器版本、输入文件摘要、主要编译参数和目标文件大小。实验目录还会保留输入副本、目标文件与反汇编结果。因为不同工具链默认选择的指令集和运行时开销可能存在差异，所以单台机器上的结果不能确定其他平台上的性能排名。
 

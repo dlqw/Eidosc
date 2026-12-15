@@ -2,6 +2,21 @@ Option :: union(a) { None, Some(a) }
 Result :: union(e, a) { Err(e), Ok(a) }
 List :: union(a) { Nil, Cons(a, List(a)) }
 
+Queue :: module {
+    pub Queue :: opaque union(a) { Parts(List(a), List(a), usize) }
+}
+
+Dict :: module {
+    pub Map :: opaque union(k, v) {
+        Empty,
+        Node(k, v, Map(k, v), Map(k, v), usize, usize),
+    }
+}
+
+Set :: module {
+    pub Set :: opaque union(a) { Keys(Dict.Map(a, ())) }
+}
+
 Functor :: protocol(f: Type -> Type) {
     map: (a -> b) -> f(a) -> f(b);
 }

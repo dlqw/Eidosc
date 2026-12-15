@@ -45,6 +45,46 @@ struct Settings {
     warm: usize,
     count: usize,
 }
+
+// Arm Linux often reports numeric MIDR fields instead of a model name.
+fn linux_cpu(info: &str) -> Option<String> {
+    let mut fields = Vec::new();
+    for line in info.lines().take_while(|line| !line.trim().is_empty()) {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !value.trim().is_empty()
+            && matches!(
+                key.trim(),
+                "model name"
+                    | "CPU implementer"
+                    | "CPU architecture"
+                    | "CPU variant"
+                    | "CPU part"
+                    | "CPU revision"
+                    | "Hardware"
+                    | "Model"
+            )
+        {
+            fields.push(format!("{} {}", key.trim(), value.trim()));
+        }
+    }
+    (!fields.is_empty()).then(|| fields.join(", "))
+}
+
+#[test]
+fn linux_cpu_identifies_the_first_core_without_exposing_serial_numbers() {
+    assert_eq!(
+        linux_cpu("processor: 0\nmodel name\t: Xeon\n\nprocessor: 1\nmodel name: other").unwrap(),
+        "model name Xeon"
+    );
+    assert_eq!(
+        linux_cpu("CPU implementer : 0x41\nCPU part: 0xd0c\nSerial: private").unwrap(),
+        "CPU implementer 0x41, CPU part 0xd0c"
+    );
+    assert!(linux_cpu("processor: 0\nFeatures: fp asimd").is_none());
+}
+
 impl Settings {
     fn parse() -> Result<Self> {
         let mut args = env::args().skip(1).peekable();
@@ -109,28 +149,30 @@ impl Settings {
     fn identity(&self) -> Result<Value> {
         let cpu = env::var("PROCESSOR_IDENTIFIER")
             .ok()
-            .or_else(|| {
-                fs::read_to_string("/proc/cpuinfo")
-                    .ok()?
-                    .lines()
-                    .find(|s| s.starts_with("model name"))
-                    .map(str::to_owned)
-            })
+            .or_else(|| linux_cpu(&fs::read_to_string("/proc/cpuinfo").ok()?))
             .or_else(|| {
                 self.tool("sysctl", &["-n", "machdep.cpu.brand_string"])
                     .ok()
             })
             .ok_or("unidentified CPU")?;
         let clang = env::var("CLANG").unwrap_or_else(|_| "clang".into());
-        Ok(
-            json!({"cpu":cpu,"host":env!("EIDOS_HOST_TARGET"),"os":env::consts::OS,
+        let mut metadata = json!({"cpu":cpu,"host":env!("EIDOS_HOST_TARGET"),"os":env::consts::OS,
             "toolchains":{"eidosc":env!("CARGO_PKG_VERSION"),"clang":self.tool(&clang,&["--version"])?,
              "rust":self.tool("rustc",&["-vV"])?,
              "llvm-objdump":self.tool("llvm-objdump",&["--version"])?},
             "warmups":self.warm,"validation_runs":1,"samples":self.count,
             "integer_model":"32-bit wrapping","percentile":"nearest rank",
-            "eidos_flags":["-O3","-ffp-contract=off"],"target_cpu":"compiler default"}),
-        )
+            "eidos_flags":["-O3","-ffp-contract=off"],"target_cpu":"compiler default"});
+        if cfg!(target_os = "linux") {
+            metadata["kernel"] = json!(self.tool("uname", &["-smr"])?.trim());
+            metadata["cpu_affinity"] = json!(
+                fs::read_to_string("/proc/self/status")?
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+                    .map(str::trim)
+            );
+        }
+        Ok(metadata)
     }
     fn compile(&self) -> Result<()> {
         let mut metadata = self.identity()?;

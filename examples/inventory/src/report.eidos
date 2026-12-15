@@ -1,0 +1,19 @@
+@derive(Serialize)
+pub Balance :: union { Balance(item: Text, quantity: i32) }
+
+@derive(Serialize)
+pub Issue :: union { Issue(line: usize, reason: Text) }
+
+@derive(Serialize)
+pub Summary :: union { Summary(accepted: usize, stock: Array(Balance), rejected: Array(Issue)), }
+
+pub render :: usize -> Dict.Map(Text, i32) -> Queue.Queue(Issue) -> Text {
+    (count, stock, issues) => {
+        balances := Dict.foldLeft(
+            fn(rows, name, n) { Array.append(rows, Balance(name, n)) },
+            [],
+            stock
+        );
+        serialize(Summary(count, balances, Queue.toArray(issues)))
+    },
+}
