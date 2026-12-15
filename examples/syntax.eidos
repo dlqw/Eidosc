@@ -1,0 +1,20 @@
+duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
+    (x) if (Syntax.isLiteral(x)) => quote { ($x, $x) },
+    (x) => quote { saved := $x; (saved, saved) },
+}
+
+pair :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (tokens) => match {
+        (None) => Syntax.error(tokens, "expected two expressions separated by a semicolon"),
+        (Some((left, right))) => {
+            a := Syntax.parse(left);
+            b := Syntax.parse(right);
+            quote { ($a, $b) }
+        },
+    }(Syntax.split(tokens, ";")),
+}
+
+main :: () {
+    saved := 7;
+    @pair{ @duplicate(trace(saved)); @do{ n <- Some(saved); Some(n + 1) } }
+}

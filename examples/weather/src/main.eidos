@@ -1,0 +1,4 @@
+main :: () {
+    samples := Station.readings();
+    (@Units.caption("daily"), map(Units.celsius, samples))
+}

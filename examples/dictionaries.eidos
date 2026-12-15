@@ -1,0 +1,30 @@
+Reading :: protocol(a: Type) {
+    amount: a -> i32;
+    unit: a -> Text;
+}
+
+impl Reading(i32) {
+    amount :: (n) => n;
+    unit :: (_) => "ms";
+}
+
+Display :: protocol(a: Type) {
+    render: a -> Text;
+}
+
+impl Display(dyn Reading) {
+    render :: (r) => Text.concat([show(amount(r)), unit(r)]);
+}
+
+reading :: (value) => @pack(Reading, value);
+
+@noalloc
+preserve :: dyn Reading -> dyn Reading {
+    (r) => @pack(Reading, r),
+}
+
+main :: () {
+    r := preserve(reading(42));
+    display := @pack(Display, r);
+    (render(r), render(display), @eval(amount(reading(42))))
+}

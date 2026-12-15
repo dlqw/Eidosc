@@ -1,0 +1,7 @@
+pub adjust :: f32 -> f32 -> Array(f32) -> Array(f32) {
+    (gain, bias, xs) => xs.map(x => gain * x + bias),
+}
+pub sum :: Array(f32) -> f32 {
+    (xs) => fold(fn(x,y){x+y},0.0,xs),
+}
+main :: () => sum(adjust(2.0,1.0,[1.0,2.0,3.0]));

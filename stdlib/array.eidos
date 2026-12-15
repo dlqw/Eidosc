@@ -1,0 +1,69 @@
+Array :: module {
+    pub modify :: (a ->{e} a) -> usize -> Array(a) ->{e} Option(Array(a)) {
+        (edit, index, xs) => {
+            item := Array.get(xs, index)?;
+            Array.replace(xs, index, edit(item))
+        },
+    }
+
+    @tailrec
+    tryFoldFrom :: (s -> a ->{e} Result(err, s)) -> s -> Array(a) -> usize ->{e} Result(err, s) {
+        (step, state, xs, i) => match {
+            (None) => Ok(state),
+            (Some(item)) => {
+                next := step(state, item)?;
+                tryFoldFrom(step, next, xs, i + 1)
+            },
+        }(Array.get(xs, i)),
+    }
+
+    pub tryFold :: (s -> a ->{e} Result(err, s)) -> s -> Array(a) ->{e} Result(err, s) {
+        (step, state, xs) => tryFoldFrom(step, state, xs, 0),
+    }
+
+    @tailrec
+    tryMapFrom :: (a ->{e} Result(err, b)) -> Array(a) -> usize -> Array(b) ->{e} Result(err, Array(b)) {
+        (f, xs, i, out) => match {
+            (None) => Ok(out),
+            (Some(item)) => {
+                value := f(item)?;
+                tryMapFrom(f, xs, i + 1, Array.append(out, value))
+            },
+        }(Array.get(xs, i)),
+    }
+
+    pub tryMap :: (a ->{e} Result(err, b)) -> Array(a) ->{e} Result(err, Array(b)) {
+        (f, xs) => tryMapFrom(f, xs, 0, []),
+    }
+
+    @tailrec
+    findFrom :: (a ->{e} bool) -> Array(a) -> usize ->{e} Option(a) {
+        (p, xs, i) => match {
+            (None) => None,
+            (Some(x)) => match {
+                (true) => Some(x),
+                (false) => findFrom(p, xs, i + 1),
+            }(p(x)),
+        }(Array.get(xs, i)),
+    }
+
+    pub find :: (a ->{e} bool) -> Array(a) ->{e} Option(a) {
+        (p, xs) => findFrom(p, xs, 0),
+    }
+
+    @tailrec
+    partition :: (a -> bool) -> Array(a) -> usize -> usize -> usize {
+        (_, _, lo, hi) if (lo == hi) => lo,
+        (p, xs, lo, hi) => {
+            mid := lo + (hi - lo) / 2;
+            match {
+                (Some(x)) if (p(x)) => partition(p, xs, mid + 1, hi),
+                (_) => partition(p, xs, lo, mid),
+            }(Array.get(xs, mid))
+        },
+    }
+
+    pub partitionPoint :: (a -> bool) -> Array(a) -> usize {
+        (p, xs) => partition(p, xs, 0, Array.size(xs)),
+    }
+}

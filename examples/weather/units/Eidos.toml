@@ -1,0 +1,7 @@
+[package]
+name = "units"
+version = "1.0.0"
+entry = "temperatures.eidos"
+
+[resources]
+label = "unit.txt"

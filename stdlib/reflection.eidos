@@ -1,0 +1,19 @@
+// These declarations are available to compile-time code. The constructor
+// handle is syntax, never a string that can be reinterpreted as authority.
+pub Declaration :: union(s) {
+    Declaration(Text, List((Text, ParameterKind)), List(Variant(s)))
+}
+pub ParameterKind :: union {
+    ValueKind, RowKind, NaturalKind, ArrowKind(ParameterKind, ParameterKind)
+}
+pub Variant :: union(s) { Constructor(Text, s, List(FieldType)) }
+pub Implementation :: union(s) {
+    Implementation(Text, List((Text, FieldType)), List((Text, s)))
+}
+pub FieldType :: union {
+    NamedType(Text),
+    AppliedType(FieldType, FieldType),
+    TupleType(List(FieldType)),
+    FunctionType(FieldType, FieldType, FieldType),
+    QuantifiedType(List(Text), FieldType)
+}

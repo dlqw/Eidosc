@@ -1,0 +1,86 @@
+add :: i32 -> i32 -> i32 {
+    (x, y) => x + y,
+}
+
+twice :: (f, x) => f(f(x));
+
+@export
+@noalloc
+pub increment :: i32 -> i32 {
+    (x) => twice(add(1), x),
+}
+
+@export
+@noalloc
+pub direct :: i32 -> i32 {
+    (x) => x + 1 + 1,
+}
+
+@tailrec
+cycle :: i32 -> i32 -> i32 {
+    (0, seed) => seed,
+    (n, seed) => cycle(n - 1, increment(seed) * 1664525 + 1013904223),
+}
+
+@export
+pub repeatTwice :: i32 -> i32 -> i32 {
+    (n, seed) => cycle(n, seed),
+}
+
+calibrate :: (offset, xs) => xs.map(add(offset));
+
+@export
+pub readings :: i32 -> i32 -> i32 {
+    (n, seed) => fold(add, 0, calibrate(seed, range(0, n))),
+}
+
+@tailrec
+@noalloc
+localCycle :: i32 -> i32 -> i32 {
+    (0, seed) => seed,
+    (n, seed) => {
+        step := fn(a, b) { a * b + n };
+        update := step(seed);
+        localCycle(n - 1, update(seed) + update(3))
+    },
+}
+
+@export
+@noalloc
+pub repeatLocal :: i32 -> i32 -> i32 {
+    (n, seed) => localCycle(n, seed),
+}
+
+@noalloc
+@export
+pub withAlias :: i32 -> i32 -> i32 {
+    (k, x) => {
+        f := add(k);
+        twice(f, x)
+    }
+}
+
+@noalloc
+@export
+pub withCapture :: i32 -> i32 -> i32 {
+    (k, x) => {
+        f := y => y + k;
+        twice(f, x)
+    }
+}
+
+@noalloc
+@export
+pub directOffset :: i32 -> i32 -> i32 { (k, x) => x + k + k }
+
+@export
+@noalloc
+pub readingsDirect :: i32 -> i32 -> i32 {
+    (n, seed) => fold(fn(acc, i) { acc + (i + seed) }, 0, range(0, n)),
+}
+
+@export
+@noalloc
+pub rangeChecksum :: i32 -> i32 -> i32 {
+    (n, seed) => fold(fn(acc, i) { acc * 31 + i }, seed, range(0, n)),
+}

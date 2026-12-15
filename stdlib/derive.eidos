@@ -1,0 +1,123 @@
+// A context carries the varying parameter, the declared parameters, the
+// mapping function, structural recursion path and variance of this position.
+Derive :: module {
+    append :: List(a) -> List(a) -> List(a) {
+        (Nil, ys) => ys,
+        (Cons(x, xs), ys) => Cons(x, append(xs, ys)),
+    }
+
+    member :: Text -> List(Text) -> bool {
+        (_, Nil) => false,
+        (name, Cons(x, xs)) => name == x || member(name, xs),
+    }
+
+    contains :: Text -> FieldType -> bool {
+        (p, NamedType(n)) => n == p,
+        (p, AppliedType(f, x)) => contains(p, f) || contains(p, x),
+        (p, FunctionType(a, e, b)) => contains(p, a) || contains(p, e) || contains(p, b),
+        (p, TupleType(items)) => anyField(p, items),
+        (p, QuantifiedType(vars, t)) => member(p, vars) == false && contains(p, t),
+    }
+
+    anyField :: Text -> List(FieldType) -> bool {
+        (_, Nil) => false,
+        (p, Cons(x, xs)) => contains(p, x) || anyField(p, xs),
+    }
+
+    root :: FieldType -> Text {
+        (AppliedType(f, _)) => root(f),
+        (NamedType(n)) => n,
+        (_) => "",
+    }
+
+    requirement :: FieldType -> List((Text, ParameterKind)) -> List((Text, FieldType)) {
+        (_, Nil) => Nil,
+        (head, Cons((n, _), _)) if (root(head) == n) => Cons(("Functor", head), Nil),
+        (head, Cons(_, rest)) => requirement(head, rest),
+    }
+
+    // The returned expression is a unary function. Its requirements travel
+    // with it so the enclosing instance can declare its exact prerequisites.
+    action :: (Text, List((Text, ParameterKind)), Syntax(Expr), List(Text), bool) ->
+              (Syntax(Expr), i32) -> FieldType -> (Syntax(Expr), List((Text, FieldType))) {
+        ((p, _, f, _, true), _, NamedType(n)) if (p == n) => (f, Nil),
+        ((p, _, _, _, false), site, NamedType(n)) if (p == n) =>
+            (Syntax.failField(site, "cannot map a type parameter in a negative position"), Nil),
+        // Each input reverses the direction of the conversion. Keep the
+        // original application under the lambda so its effects are delayed.
+        ((p, params, f, active, forward), site, FunctionType(input, effect, output)) if (contains(p, effect) == false) => {
+            original := Syntax.fresh();
+            arg := Syntax.fresh();
+            (value, before) := project((p, params, f, active, forward == false), site, input, arg);
+            call := Syntax.apply(original, value);
+            (result, after) := project((p, params, f, active, forward), site, output, call);
+            wrapper := Syntax.lambda(original, Syntax.lambda(arg, result));
+            (wrapper, append(before, after))
+        },
+        ((p, params, f, active, forward), site, AppliedType(head, arg)) if (contains(p, head) == false) => {
+            (inner, needs) := action((p, params, f, active, forward), site, arg);
+            (quote { map($inner) }, append(requirement(head, params), needs))
+        },
+        (ctx, site, TupleType(types)) => {
+            (before, after, needs) := fields(ctx, site, types, false);
+            args := Cons(Syntax.tuple(before), Nil);
+            (Syntax.cases(Cons((args, Syntax.tuple(after)), Nil)), needs)
+        },
+        ((p, params, f, active, forward), site, t) if (root(t) != "" && member(root(t), active) == false) => {
+            next := (p, params, f, Cons(root(t), active), forward);
+            (arms, needs) := cases(next, Syntax.variants(site, t), Nil);
+            (Syntax.cases(arms), needs)
+        },
+        (_, site, _) => (Syntax.failField(site, "cannot map this field covariantly"), Nil),
+    }
+
+    project :: (Text, List((Text, ParameterKind)), Syntax(Expr), List(Text), bool) ->
+               (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> (Syntax(Expr), List((Text, FieldType))) {
+        ((p, _, _, _, _), _, ty, x) if (contains(p, ty) == false) => (x, Nil),
+        (ctx, site, ty, x) => {
+            (g, needs) := action(ctx, site, ty);
+            (Syntax.apply(g, x), needs)
+        },
+    }
+
+    fields :: (Text, List((Text, ParameterKind)), Syntax(Expr), List(Text), bool) ->
+              (Syntax(Expr), i32) -> List(FieldType) -> bool ->
+              (List(Syntax(Expr)), List(Syntax(Expr)), List((Text, FieldType))) {
+        (_, _, Nil, _) => (Nil, Nil, Nil),
+        (ctx, (ctor, i), Cons(ty, rest), advance) => {
+            x := Syntax.fresh();
+            (y, needs) := project(ctx, (ctor, i), ty, x);
+            next := @when(advance, i + 1, i);
+            (before, after, more) := fields(ctx, (ctor, next), rest, advance);
+            (Cons(x, before), Cons(y, after), append(needs, more))
+        },
+    }
+
+    cases :: (Text, List((Text, ParameterKind)), Syntax(Expr), List(Text), bool) ->
+             List(Variant(Syntax(Expr))) -> List(Syntax(Expr)) ->
+             (List((List(Syntax(Expr)), Syntax(Expr))), List((Text, FieldType))) {
+        (_, Nil, _) => (Nil, Nil),
+        (ctx, Cons(Constructor(_, ctor, types), rest), prefix) => {
+            (before, after, needs) := fields(ctx, (ctor, 0), types, true);
+            args := append(prefix, Cons(Syntax.call(ctor, before), Nil));
+            body := Syntax.call(ctor, after);
+            (arms, more) := cases(ctx, rest, prefix);
+            (Cons((args, body), arms), append(needs, more))
+        },
+    }
+
+    pub functor :: List((Text, ParameterKind)) -> List((Text, ParameterKind)) ->
+                   List(Variant(Syntax(Expr))) -> Implementation(Syntax(Expr)) {
+        (Nil, _, _) => Syntax.failDeclaration("Functor requires a type parameter"),
+        (Cons((p, _), Nil), params, variants) => {
+            f := Syntax.fresh();
+            (arms, needs) := cases((p, params, f, Nil, true), variants, Cons(f, Nil));
+            Implementation("Functor", needs, Cons(("map", Syntax.cases(arms)), Nil))
+        },
+        (Cons(_, rest), params, variants) => functor(rest, params, variants),
+    }
+}
+
+pub Functor :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (Declaration(_, params, variants)) => Derive.functor(params, params, variants),
+}

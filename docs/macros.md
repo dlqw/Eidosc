@@ -1,0 +1,193 @@
+# 如何编写表达式宏和局部语法
+
+编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先运行[示例程序](../examples/syntax.eidos)，再检查其中的绑定和求值顺序。
+
+```powershell
+cargo run --locked -- expand examples/syntax.eidos
+cargo run --locked -- interpret examples/syntax.eidos
+cargo run --locked -- run examples/syntax.eidos
+```
+
+解释器和原生程序都会输出两行。
+
+```console
+7
+((7, 7), Some(8))
+```
+
+## 宏怎样调用普通函数
+
+我们接下来会先查看[分阶段求值的示例](../examples/staged.eidos)，再分别运行解释器和原生程序。
+
+```powershell
+cargo run --locked -- expand examples/staged.eidos
+cargo run --locked -- interpret examples/staged.eidos
+cargo run --locked -- run examples/staged.eidos
+```
+
+编译器会先检查 `addOne` 和 `adjust`。因为 `fixed` 的函数体调用了 `@adjust(scale(20))`，所以编译器会把这次调用展开成 `scale(20) + 1`，并且会检查展开后引用的 `scale`。接下来，编译器在展开 `@fixed(trace(1))` 时会算出偏移量 `41`。程序运行时会先记录一次 `1`，再输出 `(42, 6)`。其中的 `6` 来自运行时对 `scale(3)` 的调用。
+
+普通的纯函数可以同时供宏和运行时程序调用。上例中的 `addOne` 使用了编译期的语法对象，所以编译器只会在编译期保留这个函数。至于 `quote` 内的自由名称，编译器会在模板被展开之后检查实际生成的引用。带类型的宏如果在检查函数体时引入了新引用，编译器也会把这些依赖加入检查范围。
+
+普通函数之间可以相互递归。但是如果编译器在检查宏 `m` 时需要调用 `helper`，而检查 `helper` 又要求先展开 `@m`，那么编译器会在展开位置报告 `E502`，并且会列出 `m -> helper -> m` 这条路径。
+
+## 编译器怎样执行宏和协议方法
+
+[编译期求值器](../src/eval/execute.rs)现在会执行经过验证的中间表示。宏调用、`@eval` 和解释运行的程序会共用同一套参数传递和分派规则。编译器仍然会限制编译期的效果和计算量。
+
+[协议测试](../tests/macros.rs)为 `Measure(i32)` 和 `Measure(bool)` 分别定义了方法。假设一个宏通过泛型函数调用了 `measure(41)`，而布尔实例在自己的方法体中使用了这个宏。因为泛型函数的实参已经确定为 `i32`，所以编译器会检查整数实例，并且允许布尔实例随后使用该宏。如果整数实例也需要先展开该宏，编译器就会报告依赖环。如果同一个协议提供了多个方法，[依赖分析器](../src/expand/dependencies/methods.rs)会把调用处的类型实参代入辅助函数，并且分别追踪每个方法。假设宏对整数调用了 `first`，又对布尔值调用了 `second`，那么整数实例的 `second` 仍然可以使用该宏。[增量编译测试](../tests/project.rs)已经核对了修改不同方法后可以复用的检查结果。
+
+至于动态分派，[接收者分析器](../src/expand/dependencies/methods/flow.rs)会沿局部绑定、构造器字段和元组字段追踪 `@pack` 产生的值。[依赖图](../src/expand/dependencies/methods/flow/graph.rs)会把形参和返回值对应到同一次调用，并且会在泛型函数返回动态对象时应用该次调用的类型参数。因此，宏可以在两处调用同一个封装函数，并且分别使用不同的方法。
+
+```text
+wrap :: (x) => @pack(Metric, x);
+apply :: (f, x) => f(x);
+answer :: macro Syntax(Expr) -> Syntax(Expr) {
+    (_) => Syntax.integer(apply(first, wrap(40)) + apply(second, wrap(true)))
+}
+```
+
+在上例中，[回调分析器](../src/expand/dependencies/methods/flow/callbacks.rs)会把 `apply` 内部的两次间接调用分别对应到 `first` 和 `second`。对于数组，分析器会区分数组字面量中各个元素的位置，并且会检查映射、筛选和折叠所调用的函数。因为筛选可能改变元素的位置，所以分析器会在筛选后考虑每个可能保留的元素。对于未知下标、无法确定的回调或持续增加嵌套层数的递归调用，分析器仍然可能引入额外的依赖。
+
+[标准库的自举测试](../src/expand/hygiene/schedule/bootstrap.rs)会先从语言内核和基础声明开始编译[语法宏](../stdlib/syntax.eidos)与[派生器](../stdlib/derive.eidos)。派生器在计算下一个字段的位置时会使用 `@when`。随后，测试会用第一轮生成的宏重新展开原始文件，并且会比较两轮生成的函数体、类型签名和中间表示。我们可以在仓库根目录运行下面的命令来复现检查。
+
+```powershell
+cargo test --locked --lib checked_library_rebuilds_its_own_sources
+cargo test --locked --test macros --test project
+```
+
+## 用户类型和反射接口同名时会发生什么
+
+在[反射示例](../examples/reflection.eidos)中，用户已经为 `Reading` 声明了一个名为 `Constructor` 的构造器。宏在匹配反射结果时会使用 `Reflection.Constructor`，而普通函数仍然会使用用户声明的类型和构造器。标准库的派生器也会保留自己引用的反射声明。
+
+```powershell
+cargo run --locked -- run examples/reflection.eidos
+```
+
+程序会输出 `(Constructor(42), 7, Raw(Expr(5)), Declaration)`。其中的 `42` 来自派生的 `map`。宏先通过反射取得了 `Reading` 的第一个构造器，并且生成了 `Constructor(41)`。随后，运行时程序会把构造器中的值增加一。
+
+## 如何避免重复求值
+
+```text
+duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
+    (x) if (Syntax.isLiteral(x)) => quote { ($x, $x) },
+    (x) => quote { saved := $x; (saved, saved) },
+}
+```
+
+[编译期求值器](../src/eval/mod.rs)会把尚未求值的表达式交给宏。因为 `trace(saved)` 是一次函数调用，所以宏会选择第二个分支。运行时，程序会先求出这次调用的结果，再把结果放到元组的两个位置。至于字面量，宏会直接生成两个副本。
+
+[宏展开器](../src/expand/hygiene.rs)会为模板引入的每个局部绑定分配独立的标识，并且会在定义模块中解析自由名称。插入的 `$x` 会保留调用方的作用域。因此，示例中的两个 `saved` 会分别指向模板的局部绑定和调用方的局部绑定。
+
+## 如何扩展局部语法
+
+[解析器](../src/parse/tokens.rs)会检查 `@name{...}` 中的分隔符是否配对，并且会保留词法单元的源码位置。宏会通过 `Syntax(Tokens)` 接收这段输入，并且必须返回 `Syntax(Expr)`。下表列出了[示例](../examples/syntax.eidos)和[标准库](../stdlib/syntax.eidos)可以使用的操作。
+
+| 操作 | 编译期求值器将会执行的工作 |
+| --- | --- |
+| `Syntax.split(input, separator)` | 求值器会在最外层第一次出现指定词法单元的位置分割输入。匹配成功时，求值器会返回 `Some((left, right))`。否则，求值器会返回 `None`。 |
+| `Syntax.isEmpty(input)` | 求值器会检查词法树中是否还有词法单元。 |
+| `Syntax.parse(input)` | 解析器会读取一个完整的表达式，并且会拒绝剩余的词法单元。 |
+| `Syntax.error(input, message)` | 编译器会在输入的起始位置报告 `E502`。 |
+| `Syntax.isLiteral(x)` 和 `Syntax.isIdentifier(x)` | 求值器会检查表达式的语法类别，并且会返回布尔值。 |
+| `Syntax.apply(f, x)` | 求值器会构造一次函数调用，并且会保留两个表达式的来源。 |
+| `Syntax.lambda(name, body)` | 求值器会使用传入的标识符为匿名函数引入一个参数。 |
+
+因为 `@pair` 只会在最外层分割输入，所以 `@do` 内部的分号会被保留。随后，[标准库中的顺序绑定宏](../stdlib/syntax.eidos)会收集绑定行，再从最后一行开始构造 `bind` 调用。运行时，具体的协议实现会决定是否执行后续计算。
+
+## 如何用管道和数组推导式处理数据
+
+我们接下来会先查看[数组推导式示例](../examples/comprehensions.eidos)的展开结果，再运行这个程序。
+
+```powershell
+cargo run --locked -- expand examples/comprehensions.eidos
+cargo run --locked -- run examples/comprehensions.eidos
+```
+
+程序将会依次输出三个结果。
+
+```console
+1
+2
+[(2, 1), (3, 1), (3, 2)]
+```
+
+| 示例中的语法 | [标准库宏](../stdlib/syntax.eidos)生成的程序将会怎样执行 |
+| --- | --- |
+| `@pipe{ trace(1) \| offset(trace(saved)) }` | 程序会先保存 `trace(1)` 的结果，再计算 `offset(trace(saved))`，随后会把保存的值传给这个函数。每个竖线后面的表达式都将接收前一步的结果。 |
+| `@collect{ x <- xs; y <- range(0, x); if y > 0; (x, y) }` | 外层的 `fold` 会按顺序读取 `xs`。内层的 `fold` 会为每个 `x` 遍历从零开始且小于 `x` 的整数。因为区间只在这里使用，所以[融合分析器](../src/ir/fusion.rs)会省去内层的输入数组。因为条件要求 `y` 大于零，所以程序只会对符合条件的元素计算最后一个表达式，并且会通过 `Array.append` 把结果追加到数组中。 |
+| `@when(len(pairs) > 0, pairs, trace([]))` | 程序会求值一次条件，并且会通过匿名函数中的模式匹配选择一个分支。因为数组中已经有三个元素了，所以程序会跳过 `trace([])`。 |
+
+当其他代码还在使用原数组时，[原生后端](../src/llvm/update.rs)会为追加结果复制数组。至于独占的数组，后端会复用它的缓冲区，并且会在容量不足时扩容。
+
+`fold` 和 `filter` 会按照数组的下标顺序执行回调。类型检查器会把回调的效果计入接收数组的那次调用。因为推导式会生成普通的匿名函数，所以推导式中的回调也会遵守相同的效果规则。至于分支或循环体内的 `?`，它将从最近的匿名函数返回。我们可以用 `expand` 查看这些函数的边界。
+
+## 如何为联合类型生成协议实例
+
+我们接下来会运行[声明宏示例](../examples/derive.eidos)。程序中的 `@derive(autoLabel, Functor)` 会为同一个类型生成两个实例。
+
+```powershell
+cargo run --locked -- expand examples/derive.eidos
+cargo run --locked -- run examples/derive.eidos
+```
+
+程序将会打印下面的结果。
+
+```console
+("Packet(Text, i32)", Packet("data", 42))
+```
+
+[声明接口](../stdlib/reflection.eidos)会把限定类型名、参数名及其种类、构造器与字段类型传给宏。宏会返回 `Implementation` 值，其中包含协议名、实例所需的前提和各个方法的语法树。[编译器](../src/expand/declaration.rs)会根据协议的种类确定实例的目标类型，并且会像检查手写实例一样检查生成的方法。
+
+示例中的 `autoLabel` 会为完整的 `Packet(a, b)` 类型生成 `label`。至于[标准库的函子派生器](../stdlib/derive.eidos)，因为 `Functor` 需要一个还能接收一个参数的类型构造器，所以编译器会为 `Packet(a)` 注册实例。映射函数只会转换第二个字段。
+
+[函数字段示例](../examples/derived_functions.eidos)已经给出了两种可以派生的函数类型。`Query(f, a)` 中的函数会接收一个整数，并且会返回 `f(a)`。因此，派生器会让新函数先调用原函数，再对返回值调用 `map`。因为原函数的调用仍然位于新函数的函数体中，所以构造 `scaled` 时程序不会执行输入输出。示例会先打印 `7`，然后才会依次打印查询的下标 `1`、`9` 和 `0`。
+
+至于 `Visit(a)` 中的 `(a -> i32) -> i32`，调用方会提供一个处理元素的函数。假设映射函数 `g` 会把 `a` 转换为 `b`，而调用方提供的 `k` 会接收 `b`，那么派生器会把 `x => k(g(x))` 交给原函数。因为每进入一次函数的参数位置，转换的方向就会反转一次，所以这里的两次反转仍然允许使用 `g`。如果字段的类型是 `a -> i32`，那么转换就会需要一个从 `b` 到 `a` 的函数。[派生器](../stdlib/derive.eidos)会在该字段处报告 `E501`。
+
+| 编译期操作 | 编译器将会提供的行为 |
+| --- | --- |
+| `Syntax.reflect(name)` | 编译器会解析类型名，并且会返回与声明宏相同的声明信息。 |
+| `Syntax.variants(site, ty)` | 编译器会把实参代入字段类型，再返回可见的构造器。 |
+| `Syntax.fresh()` | 编译器会分配一个新的局部标识符。 |
+| `Syntax.call(f, args)` 和 `Syntax.tuple(items)` | 编译器会从表达式列表构造调用或元组。对于没有字段的构造器，派生器会传入空列表，编译器会直接保留构造器。 |
+| `Syntax.cases(arms)` | 编译器会从参数模式列表和分支表达式构造匿名函数，并且会检查各分支的参数数量。 |
+| `Syntax.failField(site, message)` 和 `Syntax.failDeclaration(message)` | 编译器会在字段或声明的位置报告 `E501`。字段位置由构造器的语法对象和从零开始的字段序号共同指定。 |
+
+因为不透明类型只会公开类型名和种类，所以调用方在定义模块之外通过 `Syntax.reflect` 读取其构造器时，编译器会报告 `E401`。构造器模式和直接构造也会接受相同的[权限检查](../src/world.rs)。
+
+## 带类型的宏如何接收实参
+
+[标准库](../stdlib/syntax.eidos)已经通过 `Typed(a) -> Typed(i32)` 声明了 `lanesOf`。当调用方传入 `Simd(f32, 8)` 类型的表达式时，[检查器](../src/check/typed.rs)会先约束输入和输出类型，再把实参的值绑定到一个新的局部变量。宏会通过 `Syntax.typeOf` 查询该变量的类型，并且会通过 `Syntax.integer` 生成整数 `8`。
+
+因为每个实参都已经有了独立的绑定，所以运行时会按照源码顺序求值一次。即使宏没有引用该变量，程序也会保留实参的效果。如果输入类型依赖尚未生成的表达式，检查器会报告 `E502`。
+
+## 编译器会检查哪些限制
+
+[编译期环境](../src/expand/stage.rs)会分别检查宏函数和普通程序。宏无法直接读取任意文件，也无法通过生成 `unsafe` 块获得调用方未授予的权限。编译器会在调用方的模块中重新检查生成的表达式，并且会在展开失败时报告相关的宏定义位置。
+
+如果宏超出了预算，编译器会在调用处报告 `E503`，并且会列出宏的定义位置。[宏测试](../tests/macros.rs)已经覆盖了交替调用带类型宏和普通宏的情况。[项目测试](../tests/project.rs)还会比较全量构建和增量构建的诊断。
+
+| 预算 | 编译器将会怎样统计消耗 |
+| --- | --- |
+| 宏展开的深度 | [展开器](../src/expand/hygiene.rs)会允许最多 48 层嵌套调用。带类型的宏会沿用已有的展开深度。 |
+| 编译期求值的步数 | 每次宏调用将会获得 100000 步，并且求值的嵌套深度不能超过 96 层。[求值器](../src/eval/profile.rs)会按调用和中间表示的指令计数，并且会按元素数量统计区间生成和共享数组的复制开销。求值器还会统计结构比较访问的值对、文本比较中较短一方的字节数以及显示结果和读取内容的字节数。相互尾调用会复用执行栈帧。诊断会显示消耗步数最多的调用路径，其中连续的尾调用只会保留入口和当前执行的函数。 |
+| 生成的语法节点数 | 每次编译将会共享 200000 个节点的预算。[计数器](../src/expand/budget.rs)会在复制语法树之前核对剩余数量，并且会按宏的展开路径累计消耗。因为不同的调用可能共用同一条展开路径，所以消耗最多的路径与触发报错的路径可能不同。 |
+
+[展开器](../src/expand/budget.rs)还会单独统计生成的名称和字面量所占的字节数。每次编译最多可以生成 25600000 字节的这类文本。因为多次插入同一份语法时需要复制文本，所以每次插入都会消耗预算。
+
+[`@eval` 的常量转换器](../src/eval/constants.rs)会在求值后检查展开的结果。每个结果最多可以包含 100000 个值和 100000 字节的文本，并且嵌套深度不能超过 256 层。即使多个字段在求值时共享同一个值，转换器也会逐次统计展开后的大小。
+
+## 如何检查按值传递的次数
+
+下面的宏会把一个整数使用两次。[类型检查器](../src/check/typed.rs)会先推断实参的类型，再把实参绑定到一个新的局部变量。因为两次插入都会引用同一个变量，所以程序只会执行一次 `trace(21)`。随后，类型检查器会核对展开结果与声明的返回类型。
+
+```eidos
+twice :: macro Typed(i32) -> Typed(i32) {
+    (x) => quote { $x + $x }
+}
+
+main :: () => @twice(trace(21));
+```
+
+如果实参的类型必须等到宏展开之后才能确定，编译器就会报告 `E502`。至于声明宏，调用方已经可以在 `@derive` 中使用模块限定名。[跨模块测试](../tests/macros.rs)还检查了引号内的协议方法是否会在定义宏的模块中解析。

@@ -1,0 +1,9 @@
+sum :: Array(i32) -> i32 {
+    (xs) => fold(fn(a, b) { a + b }, 0, xs),
+}
+
+main :: () {
+    xs := range(0, 10000);
+    (total, shifted) := Parallel.join(fn() { sum(xs) }, fn() { sum(xs.map(x => x + 1)) });
+    (total, shifted, get(xs, 0))
+}

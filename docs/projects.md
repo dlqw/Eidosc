@@ -1,0 +1,128 @@
+# 如何构建多文件项目
+
+我们接下来会在仓库根目录运行[温度换算项目](../examples/weather/Eidos.toml)。这个项目已经包含了一个入口文件、一个独立的模块和一个本地依赖包。
+
+```powershell
+cargo build --release --locked
+$compiler = ".\target\release\eidosc.exe"
+& $compiler deps examples/weather
+& $compiler check examples/weather --locked
+& $compiler interpret examples/weather --locked
+& $compiler run examples/weather --locked --cache-stats
+& $compiler run examples/weather --locked --cache-stats
+```
+
+解释器和原生程序都会输出以下结果。编译器会把缓存统计写入标准错误流，所以程序的标准输出会保持不变。
+
+```console
+(("daily", "°C"), [0, 10, 20, 30])
+```
+
+## 编译器如何找到模块
+
+[项目加载器](../src/project/mod.rs)会接受源文件、项目目录或者 `Eidos.toml` 的路径。传入单个源文件时，编译器会按原有方式处理该文件。传入项目目录时，编译器会读取目录中的清单，并且会相对于清单所在的目录解析文件路径。
+
+```toml
+[package]
+name = "weather"
+version = "0.1.0"
+entry = "src/main.eidos"
+
+[modules]
+Station = "src/station.eidos"
+
+[dependencies]
+Units = { path = "units", package = "units", version = "^1.0" }
+```
+
+[入口文件](../examples/weather/src/main.eidos)会通过 `Station.readings()` 调用[测站模块](../examples/weather/src/station.eidos)的公开函数。至于 `Units.celsius`，加载器会先在[依赖包的清单](../examples/weather/units/Eidos.toml)中检查包名和版本，再把[依赖包的入口](../examples/weather/units/temperatures.eidos)绑定到 `Units`。模块与依赖的名称都必须以大写字母开头。因为每个文件会被单独解析，所以跨文件的宏错误会分别指出调用位置和定义位置。
+
+## 如何管理依赖版本和资源
+
+当前的包管理器已经支持本地路径依赖，并且会递归检查版本范围和依赖环。我们在确认依赖变更之后可以执行下面的命令。编译器会先检查项目，再原子地替换[锁文件](../examples/weather/Eidos.lock)。
+
+```powershell
+& $compiler lock examples/weather
+& $compiler build examples/weather --locked -o target/weather.exe
+```
+
+锁文件会记录每个依赖的模块路径、包名、版本和内容摘要。因为摘要包含清单、源文件、已声明的资源和下游依赖的摘要，所以即使包的版本号没有变化，`--locked` 也会拒绝内容已经变化的依赖。开发者在不同平台之间交换项目时，需要保留参与计算的文件字节，包括换行符。
+
+[温度换算包](../examples/weather/units/Eidos.toml)已经在 `[resources]` 中把 `label` 绑定到了一个 UTF-8 文本文件。该包的宏会通过 `Syntax.resource("label")` 读取文本，再通过 `Syntax.text` 构造文本字面量。编译器会按照宏定义所在包的清单解析资源名称。调用包即使声明了同名资源，也无法替换该值。[跨包测试](../tests/project.rs)已经验证了两种情况。模板直接生成的资源引用会使用模板定义所在包的清单。通过插值传入的引用会保留原表达式所在包的资源权限。宏请求未声明的资源时，编译器会报告 `E502`。
+
+## 编译器会复用哪些结果
+
+| 使用位置 | 编译器会复用的结果 | 编译器会重新执行的工作 |
+| --- | --- | --- |
+| [Rust 库的编译会话](../src/project/session.rs) | 当项目内容完全相同时，`Session::analyze` 会返回已经检查的程序。编辑某个文件之后，会话会复用内容和模块名都没有变化的文件的语法树。如果前一个文件的长度跨过了 64 KiB 的对齐边界，[位置转换器](../src/parse/relocate.rs)会在私有副本中更新声明、字段、表达式和宏参数的位置。 | 当宏定义、宏依赖的函数体和协议方法体、可见名称、包的作用域、资源、数据类型、协议声明和实例签名保持一致时，会话会复用[已经检查的宏及其派生结果](../src/expand/cache.rs)。编译器仍然会展开表达式宏，随后会检查函数并且验证中间表示。只有这些检查全部成功之后，会话才会更新缓存。 |
+| [函数的类型检查](../src/check/cache.rs) | 编译器会把同一次推断中同时检查的函数保存在一起。因为组内的函数可能互相递归，所以其中一个函数的逻辑发生变化时，整组都会重新接受检查。 | 如果声明和表达式只改变了位置，[位置映射器](../src/check/cache/positions.rs)会先更新旧语法树的位置，再与新语法树逐项比较。[环境检查器](../src/check/cache/environment.rs)会核对函数组所依赖的协议、实例前提和被引用的签名。新增或删除的函数与方法也会使使用同名标识符的函数组重新接受检查。只有这些依赖、语法树和展开来源都保持一致时，编译器才会恢复这组函数的类型、约束和警告。带类型的宏仍然会重新执行。编译器随后会重新执行常量求值、内联与所有权检查。 |
+| [LLVM 构建过程](../src/llvm/cache.rs) | 项目默认会在 `target/eidos-cache` 中保存目标文件或汇编。缓存键会包含生成的 LLVM IR、编译器版本和 Clang 解析出的目标及编译选项。 | 编译器会检查缓存内容的摘要。生成可执行文件时，链接器会重新读取运行时和外部链接输入。编译器也会重新验证显式的 SIMD 约束。 |
+
+`--cache-dir DIR` 会指定缓存目录，`--no-cache` 会禁用原生目标文件缓存。[项目测试](../tests/project.rs)会比较缓存命中前后的结果，并且会检查损坏的缓存、链接失败和资源变更。
+
+## 如何在编辑器中使用 Eidos
+
+我们接下来会先预览[气象站模块](../examples/weather/src/station.eidos)的排版，再检查整个示例项目。因为第三条命令会改写本地源文件，所以我们可以先在项目副本里试用该命令。
+
+```powershell
+& $compiler fmt examples/weather/src/station.eidos --stdout
+& $compiler fmt examples/weather --check
+& $compiler fmt examples/weather
+```
+
+[格式化工具](../src/parse/format.rs)会先解析源码，再调整缩进、空格和换行。工具会逐个核对词法单元和注释，并且会重新解析输出。`--stdout` 会输出指定文件或项目入口的格式化结果。`--check` 会列出需要改动的路径，并且会在存在差异时返回非零退出码。项目格式化会处理入口文件和清单列出的本地模块，依赖包的文件会保持原样。
+
+编辑器可以通过标准输入和输出启动 `eidosc lsp`。我们会把文件扩展名设置为 `.eidos`，并且把语言标识符设置为 `eidos`。[语言服务器](../src/project/lsp/mod.rs)已经实现了[语言服务器协议](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/specification.md)中的下列功能。
+
+| 编辑操作 | 服务器会怎样处理 |
+| --- | --- |
+| 打开和修改文件 | 服务器会按 UTF-16 的位置应用修改，并且会用内存里的文档覆盖磁盘上的同名文件。服务器会忽略过期的文档版本。 |
+| 检查项目 | 服务器会查找上级目录中最近的 `Eidos.toml`，并且会把没有列入项目的文件作为单文件程序检查。服务器会把诊断发送给对应的文件。 |
+| 查询名称 | 服务器会提供文档符号、补全、悬停提示、定义跳转和引用查询。类型与同名构造器的引用会分别列出。 |
+| 调用签名 | 服务器会按照[调用签名的规范](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/signatureHelp.md)标出当前参数。编辑器可以在输入左圆括号或逗号后请求提示，并且可以在输入右圆括号后重新查询外层调用。 |
+| 重命名 | 当项目通过检查后，服务器会按照[重命名规范](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/rename.md)提供名称范围和跨文件修改建议。服务器会使用编辑器中尚未保存的内容，并且会把实际修改留给编辑器。 |
+| 格式化和关闭文件 | 服务器会向编辑器返回文本修改建议。关闭文件后，服务器会移除内存中的副本，并且会重新检查仍然打开的项目。 |
+
+对于 `add(1, 2)` 和 `add(1)(2)`，当光标位于 `2` 前面时，[签名提示](../src/project/lsp/symbols/signature.rs)都会标出第二个参数。因为方法调用会在显式实参之后加上接收者，所以 `x.add(2)(3)` 中的 `3` 会对应第三个参数。至于包含元组、数组或其他调用的实参，内部的逗号不会改变外层参数的位置。
+
+如果当前文件还没有写完，那么语言服务器会另外检查已经解析成功的声明。例如，当程序已经通过 `step := add(3);` 绑定了一个局部函数，并且开发者刚刚输入了 `step(1,` 时，服务器会尝试根据当前文档里的局部绑定推断第二个参数的类型。[编辑器测试](../tests/lsp.rs)已经覆盖了局部函数和顶层函数同名的情况。
+
+如果检查失败了，服务器仍然可以使用当前文档中的显式签名。因为这次检查只会服务于当前的提示请求，所以服务器会保留原来的错误诊断，并且不会把临时结果用于构建和重命名。如果程序还没有提供足够的信息来确定局部函数的类型，那么编辑器可能无法显示该函数的签名。
+
+目前，服务器会同步检查项目。[编辑器的语法索引](../src/parse/index.rs)会在遇到非法字符、无效字符串或错误声明后尝试定位同一模块中的下一条声明。服务器已经可以同时报告多处错误，并且可以在部分出错的文件中跳转到后面的声明。当圆括号、方括号和大括号发生错配时，[恢复逻辑](../src/parse/index/recovery.rs)会尝试在声明边界补齐缺失的分隔符。因为未完成的输入可能有多种解释，所以编辑器有时仍然无法定位后续名称。严格编译不会使用这些修复。
+
+当项目通过了检查后，[语言服务器](../src/project/lsp/bindings.rs)会根据宏展开后的匿名函数定位由 `Syntax.lambda` 引入的源码绑定。例如，`@collect{ x <- [x]; x }` 的数组表达式会引用外层的 `x`，最后的表达式则会引用推导式的参数。仅由模板生成的临时变量没有对应的源码标识符，所以服务器不会为它们提供跳转位置。[协议测试](../tests/lsp.rs)已经覆盖了包含中文路径、表情符号和局部同名变量的示例。
+
+## 包之间怎样解析名称
+
+依赖包会先查找当前模块和上级模块中的声明。编译器已经禁止依赖包访问调用包的声明，也已经禁止源文件通过同名内联模块重新打开其他文件的模块。标准库提供的类型和协议仍然可以直接使用。我们可以在[项目测试](../tests/project.rs)中查看通过函数、构造器、类型、协议和宏访问其他包的反例。
+
+## 如何调试原生程序
+
+我们接下来会先用 `-g` 编译示例项目，再检查生成的调试信息。[调试信息生成器](../src/llvm/debug.rs)会把 Eidos 的函数名、源码行列、变量和复合类型的字段布局写入 [LLVM 的调试元数据](https://llvm.org/docs/LangRef.html#disubprogram)。调试构建会关闭 LLVM 优化，并且会保留帧指针。常规构建仍然会使用 `-O3`。
+
+```powershell
+& $compiler build examples/weather --locked -g -o target/weather.exe
+llvm-readobj --coff-debug-directory target/weather.exe
+llvm-pdbutil dump -symbols -l -modi=0 target/weather.pdb
+```
+
+在 Windows MSVC 目标上，链接器会生成与可执行文件同名的 PDB 文件。我们可以在支持 PDB 的调试器里打开程序，再在[温度转换函数](../examples/weather/units/temperatures.eidos#L4)中设置断点。调试符号会保留形参 `fahrenheit` 的名称和寄存器位置。[复合类型的调试信息](../src/llvm/debug/types.rs)已经覆盖了元组、记录、向量和带标签的联合类型。记录和元组的字段会按顺序显示为 `_0`、`_1` 等名称。数组的 `length` 字段会记录元素个数，`data` 字段会指向元素存储区域的起点。调试器查看非空链表时，可以沿 `payload` 和 `Cons` 字段访问首项与尾部指针。调试构建会为内联复合值保留固定的栈空间，并且不会为调试副本增加引用计数。调试器在原值的生命周期结束后仍然可能无法显示该值。部分宏生成的名称和多态函数的适配参数仍然缺少调试信息。
+
+至于 Linux 目标，我们可以通过下面的命令核对 DWARF 信息。[自动化测试](../tests/debug.rs)已经检查了 x86_64 和 AArch64 目标文件中的函数、文件名和变量位置。
+
+```powershell
+& $compiler build examples/weather -g --emit obj --target aarch64-unknown-linux-gnu -o target/weather.o
+llvm-dwarfdump --verify target/weather.o
+llvm-dwarfdump --debug-info --debug-line target/weather.o
+```
+
+## 哪个包可以实现协议
+
+[实例检查器](../src/world/instances.rs)已经会根据声明所属的包检查每个实例。声明协议的包或者声明最外层名义类型的包可以添加实现。假设依赖包 `Lib` 声明了协议 `Key` 和类型 `Item`，当前项目就可以为自己的类型 `Local` 实现 `Lib.Key`，也可以为 `Lib.Item` 实现自己的协议。但是当前项目无法为 `Lib.Item` 实现 `Lib.Key`，也无法通过 `Array(Local)` 取得数组类型的所有权。
+
+编译器还会分析实例所需的其他约束。如果一组实例能够递归地互相依赖，那么每个递归前提都需要具有更小的类型结构。类型变量在前提中出现的次数也不能超过它在实例目标中出现的次数。因为替换类型变量可能会放大重复的部分，所以检查器会同时核对这两个条件。
+
+[重命名检查器](../src/project/lsp/symbols/rename.rs)会先在内存中应用建议的修改，再检查修改后的项目。随后，检查器会按源文件和词法单元的顺序核对声明与引用的对应关系。即使修改后的项目仍然符合类型要求，只要原来的名称指向了另一个声明，检查器就会拒绝这次修改。内置函数、依赖包中的声明、外部函数和显式导出的函数都不会被列为可直接改名的目标。
+
+如果客户端支持带版本的[工作区修改](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/types/workspaceEdit.md)，服务器就会在 `documentChanges` 中附上已打开文档的版本号。其他客户端会收到按文档地址分组的 `changes`。多个模块共用一个文件时，语言服务器会先核对各个模块所需的修改是否一致。如果修改一致，服务器就只会发送一组修改，否则服务器会拒绝这次重命名。[协议测试](../tests/lsp.rs)已经覆盖了中文路径、文档中的表情符号、宏引入的变量、同名构造器和类型，以及协议方法的实现。

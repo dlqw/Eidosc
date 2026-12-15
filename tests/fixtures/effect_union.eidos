@@ -1,0 +1,38 @@
+applyAll :: (i32 ->{..a, ..b} i32) -> (i32 ->{a} i32) -> (i32 ->{b} i32) -> i32 ->{..b, ..a} i32 {
+    (last, first, second, x) => last(second(first(x))),
+}
+
+inc :: (x) => x + 1;
+offset :: i32 ->{FFI} i32 { (x) => x + 2 }
+
+route :: (i32 ->{..a, ..b} i32) -> ((i32 ->{a} i32) -> i32) -> ((i32 ->{b} i32) -> i32) -> i32 ->{..a, ..b} i32 {
+    (f, _, _, x) => f(x),
+}
+
+pureInput :: (i32 -> i32) -> i32 { (f) => f(2) }
+ioInput :: (i32 ->{IO} i32) -> i32 { (_) => 0 }
+
+prefix :: () => route(trace);
+
+choose :: match {
+    (true) => route(trace),
+    (false) => route(inc),
+}
+
+relay :: (g, x) => g(pureInput, ioInput, x);
+
+main :: () {
+    logged := route(trace);
+    next := logged(pureInput);
+    (
+        applyAll(trace, inc, offset, 39),
+        applyAll(trace)(offset)(inc)(40),
+        next(ioInput, 44),
+        logged(ioInput, pureInput, 45),
+        prefix((), pureInput, ioInput, 46),
+        relay(logged, 47),
+        relay(choose(false), 48),
+        choose(true, ioInput, pureInput, 49),
+        relay(route(trace), 50)
+    )
+}

@@ -1,0 +1,8 @@
+pub withRegistered :: (a ->{e} b) -> (Callback(a ->{e} b) ->{g} r) ->{FFI, ..g} Option(r) {
+    (callback, body) => {
+        token := Callback.register(callback)?;
+        value := body(token);
+        _ := Callback.unregister(token);
+        Some(value)
+    },
+}

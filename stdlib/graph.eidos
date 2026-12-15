@@ -1,0 +1,82 @@
+empty :: () -> Graph(a) {
+    () => wrap((emptyArray(), Nil)),
+}
+
+insert :: Graph(a) -> a -> (Graph(a), NodeId) {
+    (graph, value) => allocate(unpack(graph), value),
+}
+
+allocate :: match {
+    ((slots, Nil), value) => {
+        id := key((size(slots), 0));
+        updated := append(slots, (0, Some(value), emptyArray()));
+        (wrap((updated, Nil)), id)
+    },
+    ((slots, Cons(id, rest)), value) => {
+        (i, version) := parts(id);
+        updated := replace(slots, i, (version, Some(value), emptyArray()));
+        (wrap((updated, rest)), id)
+    },
+}
+
+find :: (graph, id) => {
+    (slots, _) := unpack(graph);
+    (i, version) := parts(id);
+    validate(atIndex(slots, i), version)
+};
+
+validate :: match {
+    (Some((v, Some(x), edges)), version) if (v == version) => Some((x, edges)),
+    (_, _) => None,
+}
+
+present :: match {
+    (Some(_)) => true,
+    (None) => false,
+}
+
+get :: Graph(a) -> NodeId -> Option(a) {
+    (graph, id) => {
+        (value, _) := find(graph, id)?;
+        Some(value)
+    },
+}
+
+remove :: Graph(a) -> NodeId -> Graph(a) {
+    (graph, id) if (present(find(graph, id))) => {
+        (slots, free) := unpack(graph);
+        (i, version) := parts(id);
+        updated := replace(slots, i, (version, None, emptyArray()));
+        wrap((updated, recycle(i, version, free)))
+    },
+    (graph, _) => graph,
+}
+
+recycle :: usize -> u64 -> List(NodeId) -> List(NodeId) {
+    (_, 18446744073709551615, free) => free,
+    (i, version, free) => Cons(key((i, version + 1)), free),
+}
+
+connect :: Graph(a) -> NodeId -> NodeId -> Graph(a) {
+    (graph, from, to) if (present(find(graph, to))) => link(graph, from, to, find(graph, from)),
+    (graph, _, _) => graph,
+}
+
+link :: match {
+    (graph, from, to, Some((value, edges))) if (fold(fn(found, x) { found || x == to }, false, edges) == false) => {
+        (slots, free) := unpack(graph);
+        (i, version) := parts(from);
+        updated := replace(slots, i, (version, Some(value), append(edges, to)));
+        wrap((updated, free))
+    },
+    (graph, _, _, _) => graph,
+}
+
+neighbors :: Graph(a) -> NodeId -> Array(NodeId) {
+    (graph, id) => outgoing(graph, find(graph, id)),
+}
+
+outgoing :: match {
+    (_, None) => emptyArray(),
+    (graph, Some((_, edges))) => filter(id => present(find(graph, id)), edges),
+}

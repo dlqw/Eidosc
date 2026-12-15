@@ -1,0 +1,49 @@
+# 协议方法的约束
+
+[读数示例](../examples/constraints.eidos)已经定义了 `Reading` 协议。程序可以检查某个样本是否已经就绪，也可以根据它的权重计算总数。因为只有计算总数时才需要权重，所以作者把 `Metric` 约束写在了 `total` 的签名中。
+
+```text
+Reading :: protocol(t: Type) {
+    total: t -> i32 where Metric(t);
+    ready: t -> bool;
+}
+
+impl Reading(Sample(a)) {
+    total :: (x) => weight(x) * 2;
+    ready :: (_) => true;
+}
+```
+
+我们接下来会先在仓库根目录构建编译器，再分别解释执行和原生运行这个示例。
+
+```powershell
+cargo build --release --locked
+.\target\release\eidosc.exe interpret examples/constraints.eidos
+.\target\release\eidosc.exe run examples/constraints.eidos
+```
+
+两个命令都会输出 `(42, 24, 42, 6, true, 42, 2.5)`。至于前五个结果，程序会按下表中的方式选择实例。
+
+| 表达式 | 检查器将会核对哪些条件 |
+| --- | --- |
+| `forward(packed)` | 因为 `packed` 已经封装了 `Sample(21)` 和所有方法，所以编译器会在封装处检查 `Metric(Sample(i32))`。随后，`forward` 和 `read` 会通过动态对象调用 `total`。 |
+| `forward(Sample(12))` | 编译器会选用 `Reading(Sample(a))`，并且会根据 `Metric(Sample(a))` 的前提继续查找 `Metric(i32)`。 |
+| `method(wrap(packed))` | 因为传入的值已经具有 `dyn Reading` 类型，所以再次封装会沿用原有的方法表。 |
+| `method(Sample(3))` | 局部绑定 `method` 已经保留了 `total` 的约束。编译器会根据这次调用的实参选择静态实例。 |
+| `ready(Sample(true))` | 编译器只会检查 `Reading(Sample(bool))`。因为程序没有调用 `total`，所以它无需提供 `Metric(bool)`。 |
+
+如果我们把最后一项改成 `ready(wrap(Sample(true)))`，检查器就会报告 `E303`。因为接收动态对象的其他函数也可以调用 `total`，所以封装时必须能为每个方法找到所需的实例。反过来，如果转发函数自己还要调用 `weight(packed)`，那么它就需要单独的 `Metric(dyn Reading)` 实例。原来的方法表只会提供 `Reading` 声明的方法。
+
+## 方法如何引入自己的类型参数
+
+示例的最后两个结果来自同一个局部函数 `twice`。程序已经通过 `adjust(true)` 固定了布尔参数，但是第二个参数的类型仍然可以变化。
+
+```text
+Offset :: protocol(t: Type) {
+    adjust: t -> a -> a where Num(a);
+}
+```
+
+[实例检查器](../src/world/methods.rs)会分别处理协议参数、方法参数和实例参数的作用域。实现可以用 `x` 代替签名中的类型变量 `a`，但是实现不能把它固定为 `i32`，也不能要求调用方提供协议没有声明且无法推导出的条件。因为类型变量必须能从参数或结果中确定，所以仅在方法约束中出现的变量也会触发 `E303`。
+
+[类型检查测试](../tests/check.rs)已经覆盖了高阶类型构造器、嵌套量化和模块可见性。[编译期测试](../tests/macros.rs)已经核对了宏展开和常量求值时的错误。[原生测试](../tests/specialization.rs)还会分别使用两种特化预算，并且会核对运行结果和内存分配与释放的次数。

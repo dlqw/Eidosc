@@ -1,0 +1,9 @@
+@export
+pub total :: i32 -> i32 {
+    (x) => fold(fn(a,b){a+b}, 0, Array.append([x], 2)),
+}
+
+@export
+pub quotient :: i32 -> i32 -> i32 {
+    (x, y) => x / y,
+}

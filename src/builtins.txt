@@ -1,0 +1,62 @@
+trace: a ->{IO} a
+print: a ->{IO} ()
+println: a ->{IO} ()
+args: () ->{IO} Array(Text)
+Callback.register: (a ->{e} b) ->{FFI} Option(Callback(a ->{e} b))
+Callback.invoke: Callback(a ->{e} b) -> a ->{FFI, ..e} Option(b)
+Callback.unregister: Callback(a ->{e} b) ->{FFI} bool
+Parallel.join: (() -> a) -> (() -> b) -> (a, b)
+File.withRead: Text -> (File.Reader ->{e} a) ->{IO, ..e} Option(a)
+File.withWrite: Text -> (File.Writer ->{e} a) ->{IO, ..e} Option(a)
+File.readText: File.Reader ->{IO} Option(Text)
+File.writeText: File.Writer -> Text ->{IO} bool
+File.readBytes: File.Reader -> i32 ->{IO} Option(Array(u8))
+File.writeBytes: File.Writer -> Array(u8) ->{IO} bool
+File.foldBytes: File.Reader -> i32 -> (a -> Array(u8) ->{e} a) -> a ->{IO, ..e} Option(a)
+len: Array(a) -> i32
+Array.size: Array(a) -> usize
+Array.get: Array(a) -> usize -> Option(a)
+Array.append: Array(a) -> a -> Array(a)
+Array.replace: Array(a) -> usize -> a -> Option(Array(a))
+get: Array(a) -> i32 -> Option(a)
+range: i32 -> i32 -> Array(i32)
+fold: (a -> b ->{e} a) -> a -> Array(b) ->{e} a
+#map.range: (i32 -> a) -> i32 -> i32 -> Array(a)
+#filter.range: (i32 ->{e} bool) -> i32 -> i32 ->{e} Array(i32)
+#fold.range: (a -> i32 ->{e} a) -> a -> i32 -> i32 ->{e} a
+filter: (a ->{e} bool) -> Array(a) ->{e} Array(a)
+splat: a -> Simd(a, n)
+select: Mask(n) -> Simd(a, n) -> Simd(a, n) -> Simd(a, n)
+load: Array(a) -> usize -> Option(Simd(a, n))
+lanes: Simd(a, n) -> Array(a)
+Text.bytes: Text -> Array(u8)
+Text.fromBytes: Array(u8) -> Option(Text)
+Text.byteLength: Text -> usize
+Text.scalarCount: Text -> usize
+Text.slice: Text -> usize -> usize -> Option(Text)
+Text.startsWith: Text -> Text -> bool
+Text.endsWith: Text -> Text -> bool
+Text.contains: Text -> Text -> bool
+Text.join: Text -> Array(Text) -> Text
+Text.split: Text -> Text -> Array(Text)
+Text.lines: Text -> Array(Text)
+Text.trim: Text -> Text
+parseInt: Text -> Option(i32)
+show: a -> Text
+buildArray: (Builder(a) ->{Build} ()) -> Array(a)
+push: Builder(a) -> a ->{Build} ()
+Graph.empty: () -> Graph(a)
+Graph.insert: Graph(a) -> a -> (Graph(a), NodeId)
+Graph.get: Graph(a) -> NodeId -> Option(a)
+Graph.remove: Graph(a) -> NodeId -> Graph(a)
+Graph.connect: Graph(a) -> NodeId -> NodeId -> Graph(a)
+Graph.neighbors: Graph(a) -> NodeId -> Array(NodeId)
+#graph.wrap: (Array((u64, Option(a), Array(NodeId))), List(NodeId)) -> Graph(a)
+#graph.unpack: Graph(a) -> (Array((u64, Option(a), Array(NodeId))), List(NodeId))
+#graph.key: (usize, u64) -> NodeId
+#graph.parts: NodeId -> (usize, u64)
+#graph.emptyArray: () -> Array(a)
+#graph.size: Array(a) -> usize
+#graph.atIndex: Array(a) -> usize -> Option(a)
+#graph.replace: Array(a) -> usize -> a -> Array(a)
+#graph.append: Array(a) -> a -> Array(a)

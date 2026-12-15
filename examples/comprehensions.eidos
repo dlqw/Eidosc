@@ -1,0 +1,13 @@
+offset :: (n, value) => n + value;
+
+main :: () {
+    saved := 2;
+    limit := @pipe{ trace(1) | offset(trace(saved)) };
+    pairs := @collect{
+        x <- range(1, limit + 1);
+        y <- range(0, x);
+        if y > 0;
+        (x, y)
+    };
+    @when(len(pairs) > 0, pairs, trace([]))
+}

@@ -1,0 +1,45 @@
+Option :: union(a) { None, Some(a) }
+Result :: union(e, a) { Err(e), Ok(a) }
+List :: union(a) { Nil, Cons(a, List(a)) }
+
+Functor :: protocol(f: Type -> Type) {
+    map: (a -> b) -> f(a) -> f(b);
+}
+
+Bind :: protocol(f: Type -> Type) {
+    bind: f(a) -> (a -> f(b)) -> f(b);
+}
+
+impl Bind(Option) {
+    bind :: match {
+        (None, _) => None,
+        (Some(x), f) => f(x),
+    }
+}
+
+impl Bind(Result(e)) {
+    bind :: match {
+        (Err(e), _) => Err(e),
+        (Ok(x), f) => f(x),
+    }
+}
+
+impl Functor(Option) {
+    map :: match {
+        (_, None) => None,
+        (f, Some(x)) => Some(f(x)),
+    }
+}
+
+impl Functor(Result(e)) {
+    map :: match {
+        (_, Err(e)) => Err(e),
+        (f, Ok(x)) => Ok(f(x)),
+    }
+}
+
+impl Functor(List) {
+    map :: match {
+        (f, xs) => List.reverse(List.mapReverse(f, xs)),
+    }
+}

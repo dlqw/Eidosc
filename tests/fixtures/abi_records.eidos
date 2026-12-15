@@ -1,0 +1,18 @@
+@repr(C) pub Triple :: union { Triple(u8,u8,u8) }
+@repr(C) pub Pair :: union { Pair(f32,f32) }
+@repr(C) pub Mixed :: union { Mixed(Pair,i32) }
+@repr(C) pub ThreeD :: union { ThreeD(f64,f64,f64) }
+@repr(C) pub Record :: union { Record(Mixed,ThreeD,Triple) }
+
+@export pub cycle :: Triple -> Triple { (Triple(x,y,z)) => Triple(y,z,x) }
+@export pub pair :: Mixed -> Mixed { (Mixed(Pair(x,y),n)) => Mixed(Pair(y,x),n) }
+@export pub reverse :: ThreeD -> ThreeD { (ThreeD(x,y,z)) => ThreeD(z,y,x) }
+@export pub adjust :: Record -> Record {
+    (Record(p,d,v)) => Record(pair(p), reverse(d), cycle(v)),
+}
+@export pub next :: i8 -> i8 { (x) => x + 1 }
+@export pub flip :: bool -> bool { (b) => b == false }
+
+extern "C" original: () ->{FFI} Record;
+extern "C" verify: Record ->{FFI} i32;
+main :: () => unsafe { verify(adjust(original())) };

@@ -1,0 +1,25 @@
+check :: i32 ->{IO} Result(i32, Array(i32)) {
+    (n) => match {
+        (0) => Err(0),
+        (x) => Ok([x, x]),
+    }(trace(n)),
+}
+
+step :: i32 -> i32 ->{IO} Result(i32, i32) {
+    (total, n) => match {
+        (0) => Err(total),
+        (x) => Ok(total + x),
+    }(trace(n)),
+}
+
+main :: () {
+    xs := [1, 2, 0, 9];
+    (
+        Array.tryMap(check, xs),
+        Array.tryFold(step, 10, xs),
+        Array.find(x => trace(x) > 1, xs),
+        Array.tryMap(check, []),
+        Array.tryFold(step, 10, []),
+        Array.find(x => trace(x) > 0, [])
+    )
+}

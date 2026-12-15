@@ -1,0 +1,17 @@
+nonnegative :: i32 -> Result(i32, i32) {
+    (x) if (x < 0) => Err(x),
+    (x) => Ok(x),
+}
+
+main :: () {
+    values := [1, 2, 2, 4, 7];
+    first := Array.partitionPoint(x => x < 2, values);
+    past := Array.partitionPoint(x => x <= 2, values);
+    (
+        (first, past),
+        Array.get(values, past),
+        Array.find(x => x > 4, values),
+        Array.tryMap(nonnegative, [1, -2, -3]),
+        Array.tryMap(nonnegative, values)
+    )
+}

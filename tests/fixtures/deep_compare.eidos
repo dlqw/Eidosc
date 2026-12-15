@@ -1,0 +1,12 @@
+Tree :: union { Leaf(i32), Branch(Array(Option(Tree)), (Tree, Text)) }
+
+grow :: i32 -> Tree -> Tree {
+    (0,t) => t,
+    (n,t) => grow(n-1,Branch([Some(t),None],(Leaf(0),"x"))),
+}
+
+main :: () {
+    left := grow(16384,Leaf(42));
+    right := grow(16384,Leaf(42));
+    (left == right, show(left) == show(right), left != grow(16384,Leaf(43)))
+}

@@ -1,0 +1,57 @@
+Sample :: union(a) { Sample(a), }
+
+Metric :: protocol(a: Type) {
+    weight: a -> i32;
+}
+
+impl Metric(i32) {
+    weight :: (n) => n;
+}
+
+impl Metric(Sample(a)) where Metric(a) {
+    weight :: match {
+        (Sample(x)) => weight(x),
+    }
+}
+
+Reading :: protocol(t: Type) {
+    total: t -> i32 where Metric(t);
+    ready: t -> bool;
+}
+
+impl Reading(Sample(a)) {
+    total :: (x) => weight(x) * 2;
+    ready :: (_) => true;
+}
+
+Offset :: protocol(t: Type) {
+    adjust: t -> a -> a where Num(a);
+}
+
+impl Offset(bool) {
+    adjust :: bool -> x -> x where Num(x) {
+        (true, x) => x + x,
+        (false, x) => x,
+    }
+}
+
+read :: (value) => total(value);
+
+forward :: (value) => read(value);
+
+wrap :: (value) => @pack(Reading, value);
+
+main :: () {
+    packed := wrap(Sample(21));
+    method := total;
+    twice := adjust(true);
+    (
+        forward(packed),
+        forward(Sample(12)),
+        method(wrap(packed)),
+        method(Sample(3)),
+        ready(Sample(true)),
+        twice(21),
+        twice(1.25)
+    )
+}

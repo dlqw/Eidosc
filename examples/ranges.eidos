@@ -1,0 +1,14 @@
+@noalloc
+total :: i32 -> i32 -> i32 -> i32 {
+    (lo, hi, offset) => {
+        step := fn(acc, i) { acc + i + offset };
+        fold(step, 0, range(lo, hi))
+    },
+}
+
+main :: () {
+    backwards := fold(fn(xs, i) { Cons(i, xs) }, Nil, range(-1, 2));
+    rows := range(-1, 2).map(i => [i, i * i]);
+    positive := filter(i => i > 0, range(-2, 3));
+    (total(-3, 3, 2), total(5, 2, 10), backwards, rows, positive)
+}

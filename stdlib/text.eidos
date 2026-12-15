@@ -1,0 +1,14 @@
+Text :: module {
+    @noalloc
+    pub isEmpty :: Text -> bool {
+        (s) => Text.byteLength(s) == 0,
+    }
+
+    pub concat :: Array(Text) -> Text {
+        (parts) => Text.join("", parts),
+    }
+
+    pub replace :: Text -> Text -> Text -> Text {
+        (pattern, replacement, s) => Text.join(replacement, Text.split(pattern, s)),
+    }
+}

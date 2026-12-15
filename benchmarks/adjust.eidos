@@ -1,0 +1,7 @@
+pub adjust :: f32 -> f32 -> Array(f32) -> Array(f32) {
+    (gain, bias, xs) => xs.map(x => gain * x + bias),
+}
+
+pub zeros :: i32 -> Array(f32) {
+    (n) => range(0, n).map(x => 0.0),
+}

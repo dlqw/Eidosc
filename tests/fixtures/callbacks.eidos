@@ -1,0 +1,63 @@
+@repr(C)
+pub Status :: union { Status(bool, i32) }
+
+extern "C" save_token: Callback(i32 ->{FFI} i32) ->{FFI} bool;
+extern "C" checkpoint: i32 ->{FFI} i32;
+extern "C" arm_failure: () ->{FFI} ();
+extern "C" verify_callbacks: () ->{FFI} i32;
+
+save :: Option(Callback(i32 ->{FFI} i32)) ->{FFI} bool {
+    (None) => false,
+    (Some(token)) => unsafe { save_token(token) },
+}
+
+@export
+pub install :: i32 ->{FFI} bool {
+    (base) => {
+        values := [base, base + 1];
+        save(Callback.register(fn(x) {
+            offset := unsafe { checkpoint(x) };
+            offset + (get(values, 1) orelse 0)
+        }))
+    },
+}
+
+@export
+pub reject :: i32 ->{FFI} bool {
+    (n) => {
+        values := [n];
+        f := fn(x) { unsafe { checkpoint(x) } + (get(values, 0) orelse 0) };
+        _ := unsafe { arm_failure() };
+        save(Callback.register(f))
+    },
+}
+
+status :: Option(i32) -> Status {
+    (None) => Status(false, 0),
+    (Some(v)) => Status(true, v),
+}
+
+@export
+pub dispatch :: Callback(i32 ->{FFI} i32) -> i32 ->{FFI} Status {
+    (token, x) => status(Callback.invoke(token, x)),
+}
+
+@export
+pub forget :: Callback(i32 ->{FFI} i32) ->{FFI} bool {
+    (token) => Callback.unregister(token),
+}
+
+@export
+pub wrongEffect :: Callback(i32 -> i32) ->{FFI} bool {
+    (token) => Callback.unregister(token),
+}
+
+@export
+pub wrongType :: Callback(i64 ->{FFI} i64) ->{FFI} bool {
+    (token) => {
+        value := Callback.invoke(token, 1);
+        value != None
+    },
+}
+
+main :: () => unsafe { verify_callbacks() };

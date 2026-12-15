@@ -1,0 +1,50 @@
+List :: module {
+    @tailrec
+    reverseInto :: List(a) -> List(a) -> List(a) {
+        (Nil, out) => out,
+        (Cons(x, xs), out) => reverseInto(xs, Cons(x, out)),
+    }
+
+    pub reverse :: List(a) -> List(a) {
+        (xs) => reverseInto(xs, Nil),
+    }
+
+    @tailrec
+    mapInto :: (a ->{e} b) -> List(a) -> List(b) ->{e} List(b) {
+        (_, Nil, out) => out,
+        (f, Cons(x, xs), out) => mapInto(f, xs, Cons(f(x), out)),
+    }
+
+    pub mapReverse :: (a ->{e} b) -> List(a) ->{e} List(b) {
+        (f, xs) => mapInto(f, xs, Nil),
+    }
+
+    @tailrec
+    pub foldLeft :: (s -> a ->{e} s) -> s -> List(a) ->{e} s {
+        (_, state, Nil) => state,
+        (f, state, Cons(x, xs)) => foldLeft(f, f(state, x), xs),
+    }
+
+    @tailrec
+    pub find :: (a ->{e} bool) -> List(a) ->{e} Option(a) {
+        (_, Nil) => None,
+        (p, Cons(x, xs)) => match {
+            (true) => Some(x),
+            (false) => find(p, xs),
+        }(p(x)),
+    }
+
+    pub fromArray :: Array(a) -> List(a) {
+        (xs) => reverse(fold(fn(out, x) { Cons(x, out) }, Nil, xs)),
+    }
+
+    @tailrec
+    appendInto :: List(a) -> Array(a) -> Array(a) {
+        (Nil, out) => out,
+        (Cons(x, xs), out) => appendInto(xs, Array.append(out, x)),
+    }
+
+    pub toArray :: List(a) -> Array(a) {
+        (xs) => appendInto(xs, []),
+    }
+}

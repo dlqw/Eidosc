@@ -1,0 +1,30 @@
+identity :: (x) => x;
+
+inspect :: (forall a. a -> a) -> i32 -> b ->{IO} b {
+    (f, tag, value) => {
+        _ := trace(tag);
+        f(value)
+    },
+}
+
+readPair :: (forall b. (forall a. a -> a) -> i32 -> b ->{IO} b) ->{IO} (i32, bool) {
+    (visit) => {
+        withIdentity := visit(identity);
+        read := withIdentity(7);
+        _ := trace(0);
+        (read(42), read(true))
+    },
+}
+
+@noalloc
+totals :: Array(i32) -> Array(i32) -> (i32, i32) {
+    (bias, xs) => {
+        step := fn(acc, x) { acc + x + len(bias) };
+        (fold(step, 0, xs), fold(step, 1, xs))
+    },
+}
+
+main :: () {
+    reader := readPair;
+    (reader(inspect), totals([9], [1, 2, 3]))
+}
