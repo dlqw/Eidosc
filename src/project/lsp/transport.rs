@@ -1,5 +1,6 @@
 use super::*;
 use std::io::{self, BufRead, Read, Write};
+use std::sync::{Mutex, mpsc::sync_channel};
 
 const LIMIT: usize = 64 * 1024 * 1024;
 
@@ -52,11 +53,66 @@ enum State {
     Stopped,
 }
 
-pub fn serve(mut input: impl BufRead, mut out: impl Write) -> io::Result<bool> {
+// Read frames independently of type checking. One worker owns the session
+// and writer so diagnostics and queries always refer to the same snapshot.
+// Bound the backlog and let cancellation bypass the analysis queue.
+type Pending = Mutex<BTreeMap<String, bool>>;
+
+pub fn serve(mut input: impl BufRead, out: impl Write + Send) -> io::Result<bool> {
+    let pending = Pending::default();
+    std::thread::scope(|scope| {
+        let (tx, rx) = sync_channel(16);
+        let worker = std::thread::Builder::new()
+            .name("eidos-lsp".into())
+            .spawn_scoped(scope, || process(rx, out, &pending))?;
+        let read = (|| -> io::Result<()> {
+            while let Some(body) = read_message(&mut input)? {
+                let msg = serde_json::from_slice::<Value>(&body).ok();
+                let mut exit = false;
+                if let Some(msg) = &msg
+                    && msg["jsonrpc"] == "2.0"
+                {
+                    if let Some(id) = msg.get("id") {
+                        if msg["method"].as_str().is_some_and(supports) {
+                            pending.lock().unwrap().insert(id.to_string(), false);
+                        }
+                    } else if msg["method"] == "$/cancelRequest" {
+                        if let Some(flag) = pending
+                            .lock()
+                            .unwrap()
+                            .get_mut(&msg["params"]["id"].to_string())
+                        {
+                            *flag = true;
+                        }
+                        continue;
+                    } else {
+                        exit = msg["method"] == "exit";
+                    }
+                }
+                if tx.send(msg).is_err() || exit {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        drop(tx);
+        let result = worker
+            .join()
+            .map_err(|_| io::Error::other("LSP analysis worker failed"))?;
+        read?;
+        result
+    })
+}
+
+fn process(
+    messages: impl IntoIterator<Item = Option<Value>>,
+    mut out: impl Write,
+    pending: &Pending,
+) -> io::Result<bool> {
     let mut state = State::New;
     let mut workspace = Workspace::default();
-    while let Some(body) = read_message(&mut input)? {
-        let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
+    for message in messages {
+        let Some(msg) = message else {
             send(&mut out, error(&Value::Null, -32700, "Parse error"))?;
             continue;
         };
@@ -84,6 +140,12 @@ pub fn serve(mut input: impl BufRead, mut out: impl Write) -> io::Result<bool> {
             }
             continue;
         }
+        let key = id.to_string();
+        if supports(method) && pending.lock().unwrap().get(&key) == Some(&true) {
+            pending.lock().unwrap().remove(&key);
+            send(&mut out, error(id, -32800, "Request cancelled"))?;
+            continue;
+        }
         let result = match (&state, method) {
             (State::New, "initialize") => {
                 state = State::Running;
@@ -104,6 +166,10 @@ pub fn serve(mut input: impl BufRead, mut out: impl Write) -> io::Result<bool> {
             (_, m) if supports(m) => workspace.query(m, &msg["params"]).map_err(|e| (-32602, e)),
             _ => Err((-32601, "Method not found".into())),
         };
+        if supports(method) && pending.lock().unwrap().remove(&key) == Some(true) {
+            send(&mut out, error(id, -32800, "Request cancelled"))?;
+            continue;
+        }
         send(
             &mut out,
             match result {
@@ -113,4 +179,30 @@ pub fn serve(mut input: impl BufRead, mut out: impl Write) -> io::Result<bool> {
         )?;
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_queries_do_not_enter_the_project_loader() {
+        let pending = Pending::default();
+        pending.lock().unwrap().insert("2".to_owned(), true);
+        let requests = [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}),
+            json!({"jsonrpc":"2.0","method":"exit"}),
+        ];
+        let mut bytes = vec![];
+        assert!(process(requests.map(Some), &mut bytes, &pending).unwrap());
+        let mut input = bytes.as_slice();
+        read_message(&mut input).unwrap().unwrap();
+        let reply: Value =
+            serde_json::from_slice(&read_message(&mut input).unwrap().unwrap()).unwrap();
+        assert_eq!(reply["id"], 2);
+        assert_eq!(reply["error"]["code"], -32800);
+        assert!(pending.lock().unwrap().is_empty());
+    }
 }

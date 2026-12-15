@@ -663,10 +663,17 @@ fn constants_reify_only_the_active_variant_and_nested_fields() {
             pub make :: i32 -> Tree(Option(i32)) {
                 (n) => Fork(Some(n),Fork(None,End))
             }
+            pub inspect :: Tree(Option(i32)) -> Option(i32) {
+                (Fork(Some(n),Fork(None,End))) => Some(n),
+                (_) => None
+            }
         }
-        main :: () => @eval((M.make(7), [parseInt("1"), parseInt("bad")]));
+        main :: () {
+            (tree, values) := @eval((M.make(7), [parseInt("1"), parseInt("bad")]));
+            (tree, M.inspect(tree), values)
+        }
     "#;
-    agrees(s, "(Fork(Some(7), Fork(None, End)), [Some(1), None])");
+    agrees(s, "(<opaque>, Some(7), [Some(1), None])");
     let p = CheckedProgram::analyze(s).unwrap();
     assert!(!p.ir().contains("call @M.make"));
 }
@@ -1162,5 +1169,108 @@ fn derived_accessors_and_json_agree_in_all_execution_modes() {
         }
     "#,
         "(true, 1, true, true, true, true)",
+    );
+}
+
+#[test]
+fn opaque_values_are_hidden_even_in_nested_results_and_traces() {
+    agrees(
+        r#"
+        Port :: module {
+            pub Port :: opaque union { Port(u16) }
+            pub create :: () -> Port { () => Port(80) }
+        }
+        main :: () {
+            p := trace(Port.create());
+            (Some(p), show([p]), show(Set.insert(Set.empty(), 4)), @eval(show(Port.create())))
+        }
+    "#,
+        "<opaque>\n(Some(<opaque>), \"[<opaque>]\", \"<opaque>\", \"<opaque>\")",
+    );
+}
+
+#[test]
+fn logical_container_equality_ignores_shape_and_preserves_values() {
+    agrees(
+        r#"
+        sample :: () {
+            a := fold(Set.insert, Set.empty(), [1,2,3,4]);
+            b := fold(Set.insert, Set.empty(), [4,3,2,1]);
+            m := fold(fn(t,k) { Dict.insert(t,k,k) }, Dict.empty(), [1,2,3,4]);
+            n := fold(fn(t,k) { Dict.insert(t,k,k) }, Dict.empty(), [4,3,2,1]);
+            q := fold(Queue.enqueue, Queue.empty(), [1,2,3]);
+            r := match {
+                (None) => Queue.empty(),
+                (Some((_, rest))) => Queue.enqueue(rest,3),
+            }(Queue.dequeue(fold(Queue.enqueue, Queue.empty(), [0,1,2])));
+            (a == b, m == n, q == r, [Some(q)] == [Some(r)], Set.insert(Set.remove(a,2),2) == b,
+             m != Dict.insert(n,2,0), a != Set.remove(b,1), q != fold(Queue.enqueue,Queue.empty(),[1,3,2]))
+        }
+        main :: () => (sample(), @eval(sample()));
+    "#,
+        &format!(
+            "({0}, {0})",
+            "(true, true, true, true, true, true, true, true)"
+        ),
+    );
+}
+
+#[test]
+fn scoped_callback_tokens_cannot_be_stored_captured_or_returned() {
+    for body in ["k", "Some(k)", "x => Callback.invokeScoped(k,x)", "show(k)"] {
+        let src = format!("main :: () => Callback.withScoped(x => x+1, k => {body});");
+        assert_eq!(eidosc::check(&src).unwrap_err().code, "E402", "{src}");
+    }
+    agrees(
+        r#"
+        main :: () => Callback.withScoped(x => x+1, k => {
+            v := Callback.invokeScoped(k,41)?;
+            Callback.withScoped(x => x+v, inner => Callback.invokeScoped(inner,0))
+        });
+    "#,
+        "Some(Some(Some(42)))",
+    );
+}
+
+#[test]
+fn recursive_constraints_preserve_nested_quantified_effects() {
+    let defs = r#"
+        run :: (forall a. a ->{e} a) -> i32 -> List(i32) ->{e} bool {
+            (_,0,xs) => xs == Nil,
+            (f,n,xs) => step(f,n,xs)
+        }
+        step :: (forall b. b ->{e} b) -> i32 -> List(i32) ->{e} bool {
+            (f,n,xs) => {
+                _ := f(n);
+                _ := f(xs == Nil);
+                run(f,n-1,xs)
+            }
+        }
+    "#;
+    for call in ["run(trace,2,Nil)", "run(trace)(2,Nil)", "run(trace,2)(Nil)"] {
+        agrees(
+            &format!("{defs} main :: () => {call};"),
+            "2\ntrue\n1\ntrue\ntrue",
+        );
+        let bad = format!("{defs} main :: () -> bool {{ () => {call} }}");
+        let error = eidosc::check(&bad).unwrap_err();
+        assert_eq!(error.code, "E304");
+        assert!(error.at >= defs.len());
+    }
+}
+
+#[test]
+fn container_equality_handles_empty_large_and_nonreflexive_values() {
+    agrees(
+        r#"
+        main :: () {
+            q := fold(Queue.enqueue, Queue.empty(), range(0,256));
+            m := fold(fn(tree,x) { Dict.insert(tree,x,x) }, Dict.empty(),range(0,128));
+            nan := Queue.enqueue(Queue.empty(),0.0/0.0);
+            (q == q, m != Dict.insert(m,0,7), m != Dict.empty(), q != Queue.empty(),
+             nan == nan, [m] == [m], [q] == [q])
+        }
+    "#,
+        "(true, true, true, true, false, true, true)",
     );
 }

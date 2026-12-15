@@ -1553,3 +1553,48 @@ fn indexed_replacement_handles_partial_application_publication_and_evaluation_or
         }
     }
 }
+
+#[test]
+fn cross_module_ranked_indirect_calls_preserve_both_layouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, source: &str| std::fs::write(dir.path().join(path), source).unwrap();
+    write(
+        "Eidos.toml",
+        "[package]\nname='ranked'\nversion='1.0.0'\nentry='main.eidos'\n[modules]\nLib='lib.eidos'\n",
+    );
+    write(
+        "lib.eidos",
+        r#"
+        pub left :: (forall a. a -> a) -> (Array(i32),Option(bool)) {
+            (f) => (f([1,2]), Some(f(true)))
+        }
+        pub right :: (forall a. a -> a) -> (Array(i32),Option(bool)) {
+            (f) => ([f(3),4],f(Some(false)))
+        }
+    "#,
+    );
+    write(
+        "main.eidos",
+        r#"
+        choose :: bool -> (forall a. a -> a) -> (Array(i32),Option(bool)) {
+            (true) => Lib.left,
+            (false) => Lib.right,
+        }
+        main :: () => (choose(true,x => x),choose(false,x => x));
+    "#,
+    );
+    let program = Project::open(dir.path()).unwrap().analyze().unwrap();
+    let expected = "(([1, 2], Some(true)), ([3, 4], Some(false)))";
+    assert_eq!(program.interpret("main").unwrap().trim(), expected);
+    reference_backend(&program, expected);
+    for budget in [0, 4096] {
+        let start = std::time::Instant::now();
+        let llvm = unit(&program, budget);
+        eprintln!(
+            "budget={budget} llvm_bytes={} compile_us={}",
+            llvm.source.len(),
+            start.elapsed().as_micros()
+        );
+        balanced(llvm, expected);
+    }
+}

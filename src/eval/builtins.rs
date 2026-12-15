@@ -133,9 +133,11 @@ impl Machine<'_> {
                 optional(Some(self.apply(f, arg.clone(), at, t.parts().1[0])?))
             }
             ("Parallel.join", [a, b]) => return self.join(a, b, t, at),
-            ("File.withRead" | "File.withWrite", [Text(path), callback]) => {
+            ("File.withRead" | "File.withWrite" | "File.withCreate", [Text(path), callback]) => {
                 let file = if n == "File.withRead" {
                     std::fs::File::open(path.as_ref())
+                } else if n == "File.withCreate" {
+                    std::fs::File::create_new(path.as_ref())
                 } else {
                     std::fs::File::create(path.as_ref())
                 };
@@ -183,7 +185,8 @@ impl Machine<'_> {
                     .collect(),
             )),
             ("trace" | "print" | "println", [v]) => {
-                self.output.push_str(&v.to_string());
+                self.output
+                    .push_str(&display::Public(v, self.world).to_string());
                 if n != "print" {
                     self.output.push('\n')
                 }

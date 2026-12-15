@@ -85,7 +85,8 @@ pub fn interpret(w: &World, module: &Module, entry: &str, arguments: &[String]) 
     m.arguments = arguments;
     let value = entry_value(&mut m, module, entry)?;
     if module.bodies[entry].result != Ty::unit() {
-        m.output.push_str(&format!("{value}\n"))
+        m.output
+            .push_str(&format!("{}\n", display::Public(&value, m.world)))
     }
     Ok(m.output)
 }

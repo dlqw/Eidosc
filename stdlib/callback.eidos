@@ -6,3 +6,11 @@ pub withRegistered :: (a ->{e} b) -> (Callback(a ->{e} b) ->{g} r) ->{FFI, ..g} 
         Some(value)
     },
 }
+
+pub withScoped :: (a ->{e} b) -> (Scoped(a ->{e} b) ->{g} r) ->{FFI, ..g} Option(r) {
+    (callback, body) => withRegistered(callback, token => body(Scoped(token))),
+}
+
+pub invokeScoped :: Scoped(a ->{e} b) -> a ->{FFI, ..e} Option(b) {
+    (Scoped(token), x) => Callback.invoke(token, x),
+}

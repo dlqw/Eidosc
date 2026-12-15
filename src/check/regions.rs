@@ -7,19 +7,22 @@ enum Capability {
     Builder,
     Reader,
     Writer,
+    Callback,
 }
 
 impl Capability {
     fn open(name: &str) -> Option<Self> {
         match name {
+            "Callback.withScoped" => Some(Self::Callback),
             "buildArray" => Some(Self::Builder),
             "File.withRead" => Some(Self::Reader),
-            "File.withWrite" => Some(Self::Writer),
+            "File.withWrite" | "File.withCreate" => Some(Self::Writer),
             _ => None,
         }
     }
     fn action(name: &str) -> Option<(Self, usize)> {
         match name {
+            "Callback.invokeScoped" => Some((Self::Callback, 1)),
             "push" => Some((Self::Builder, 1)),
             "File.readText" => Some((Self::Reader, 0)),
             "File.readBytes" => Some((Self::Reader, 1)),
@@ -109,7 +112,10 @@ impl<'a> Regions<'a> {
             Node::Var(n)
                 if Capability::action(n).is_some()
                     || Capability::open(n).is_some()
-                    || matches!(e.ty.root(), "Builder" | "File.Reader" | "File.Writer") =>
+                    || matches!(
+                        e.ty.root(),
+                        "Callback.Scoped" | "Builder" | "File.Reader" | "File.Writer"
+                    ) =>
             {
                 Err(invalid(e.at))
             }

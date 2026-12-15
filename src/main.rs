@@ -70,7 +70,7 @@ fn execute() -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     if action == "lsp" && args.next().is_none() {
-        return eidosc::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock())
+        return eidosc::lsp::serve(std::io::stdin().lock(), std::io::stdout())
             .map(|ok| {
                 if ok {
                     ExitCode::SUCCESS

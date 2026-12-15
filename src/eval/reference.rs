@@ -17,7 +17,8 @@ pub(super) fn reference(world: &World, entry: &str) -> Result<String> {
         &t,
     ))?;
     if t != Ty::unit() {
-        m.output.push_str(&format!("{value}\n"))
+        m.output
+            .push_str(&format!("{}\n", display::Public(&value, m.world)))
     }
     Ok(m.output)
 }

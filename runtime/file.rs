@@ -27,11 +27,11 @@ type Unit = c_char;
 /// The path is a readable UTF-8 byte slice. Each non-null result must be
 /// closed exactly once after the last read or write.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn eidos_rt_open(data: *const u8, len: usize, write: u32) -> *mut c_void {
+pub unsafe extern "C" fn eidos_rt_open(data: *const u8, len: usize, mode: u32) -> *mut c_void {
     let null = core::ptr::null_mut();
     // SAFETY: the compiler lends the path until this function returns.
     let bytes = unsafe { core::slice::from_raw_parts(data, len) };
-    if bytes.contains(&0) {
+    if mode > 2 || bytes.contains(&0) {
         return null;
     }
     let Ok(text) = core::str::from_utf8(bytes) else {
@@ -61,8 +61,9 @@ pub unsafe extern "C" fn eidos_rt_open(data: *const u8, len: usize, write: u32) 
             }
             dest.write(0);
             let mode = [
-                if write == 0 { b'r' as u16 } else { b'w' as u16 },
+                if mode == 0 { b'r' as u16 } else { b'w' as u16 },
                 b'b' as u16,
+                if mode == 2 { b'x' as u16 } else { 0 },
                 0,
             ];
             _wfopen(path, mode.as_ptr())
@@ -71,7 +72,7 @@ pub unsafe extern "C" fn eidos_rt_open(data: *const u8, len: usize, write: u32) 
         let result = {
             path.copy_from_nonoverlapping(text.as_ptr().cast(), len);
             path.add(len).write(0);
-            fopen(path, if write == 0 { c"rb" } else { c"wb" }.as_ptr())
+            fopen(path, match mode { 0 => c"rb", 1 => c"wb", _ => c"wbx" }.as_ptr())
         };
         free(path.cast());
         result

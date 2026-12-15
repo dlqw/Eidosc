@@ -25,6 +25,10 @@ pub fn expand(
 // identifier prevents inference. Never publish this intermediate world.
 pub(crate) fn prepare(mut p: Program, cache: Option<&mut Cache>) -> Result<(World, Expander)> {
     let mut standard = parse::parse(include_str!("prelude.eidos"))?;
+    // Reject attempts to reopen an embedded module before user macros
+    // can inspect its private representation.
+    p.check_library_modules(&standard)?;
+    p.check_library_modules(crate::world::library()?)?;
     let source = Some(("src/prelude.eidos", include_str!("prelude.eidos")));
     for mut d in standard.data {
         d.head.source = source;

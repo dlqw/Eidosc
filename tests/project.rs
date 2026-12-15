@@ -22,6 +22,21 @@ fn inventory_reconciles_unicode_rows_and_only_commits_successful_transactions() 
     let input =
         "a|梨|2147483647\r\nb|梨|1\r\n\r\nb|梨|-1\na|梨|-3\nc|apple|-1\nd|apple|0\ne|apple|4\nbad";
     fs::write(&source, input).unwrap();
+    assert!(run().contains("cannot create new output"));
+    assert_eq!(fs::read_to_string(&report).unwrap(), "preserve");
+    fs::remove_file(&report).unwrap();
+    let link = temp.path().join("alias");
+    fs::hard_link(&source, &link).unwrap();
+    for alias in [temp.path().join(".").join("input.txt"), link] {
+        let output = program
+            .interpret_with_args(
+                "main",
+                &[args[0].clone(), alias.to_string_lossy().into_owned()],
+            )
+            .unwrap();
+        assert!(output.contains("cannot create new output"), "{output}");
+        assert_eq!(fs::read_to_string(&source).unwrap(), input);
+    }
     assert!(run().contains("saved"));
     let expected = serde_json::json!({"Report.Summary": {
         "accepted": 3,
@@ -39,7 +54,7 @@ fn inventory_reconciles_unicode_rows_and_only_commits_successful_transactions() 
     }});
     let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(read(), expected);
-    fs::write(&report, "").unwrap();
+    fs::remove_file(&report).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_eidosc"))
         .args(["run", "examples/inventory", "--locked", "--no-cache", "--"])
         .args(&args)
@@ -68,6 +83,33 @@ fn load(dir: &Path) -> Project {
 fn rejection(project: &Project) -> String {
     let e = project.analyze().err().expect("expected failure");
     project.render(&e)
+}
+
+#[test]
+fn embedded_modules_cannot_be_reopened_by_the_manifest_or_inline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "Eidos.toml",
+        &manifest("app", "[modules]\nQueue='queue.eidos'"),
+    );
+    write(root, "lib.eidos", "main :: () => Queue.bogus();");
+    write(
+        root,
+        "queue.eidos",
+        "pub bogus :: () -> Queue(i32) { () => Parts(Nil,Nil,42) }",
+    );
+    assert!(rejection(&load(root)).contains("E401"));
+    for source in [
+        "Queue :: module { pub bogus :: () -> Queue(i32) { () => Parts(Nil,Nil,42) } }",
+        "Text :: module { bogus :: () => hexDigit(10); }",
+        "Dict :: module { bogus :: () => Node(1,7,Empty,Empty,1,42); }",
+        "Set :: module { leak :: match { (Keys(m)) => m } }",
+        "Queue :: module { inspect :: macro Syntax(Expr) -> Syntax(Expr) { (ty) => Syntax.reflect(ty) } }",
+    ] {
+        assert_eq!(eidosc::check(source).unwrap_err().code, "E401", "{source}");
+    }
 }
 
 #[test]
@@ -1467,5 +1509,76 @@ fn cached_projections_and_instances_restore_and_invalidate_together() {
             format!(r#"({n}, "{{\"Point\":{{\"{name}\":{n}}}}}")"#)
         );
         assert_eq!(session.stats().reused_derivations, if hit { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn incremental_type_macro_and_instance_edits_agree_with_clean_debug_builds() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(
+        root,
+        "Eidos.toml",
+        &manifest("app", "[modules]\nLib='lib2.eidos'"),
+    );
+    let mut session = Session::default();
+    for (kind, offset, arg) in [
+        ("i32", 1, 41),
+        ("i32", 3, 41),
+        ("i64", 3, 41),
+        ("i64", 3, 50),
+        ("i32", 1, 41),
+    ] {
+        write(
+            root,
+            "lib2.eidos",
+            &format!(
+                r#"
+            Box :: union {{ Box({kind}) }}
+            Score :: protocol(a:Type) {{ score: a -> {kind}; }}
+            impl Score(Box) {{ score :: match {{ (Box(x)) => x+{offset} }} }}
+            pub answer :: {kind} -> {kind} {{ (x) => score(Box(x)) }}
+            pub apply :: (forall a. a -> a) -> ({kind},bool) {{
+                (transform) => (transform(answer({arg})),transform(true))
+            }}
+        "#
+            ),
+        );
+        write(
+            root,
+            "lib.eidos",
+            &format!(
+                r#"
+            local :: macro Syntax(Expr) -> Syntax(Expr) {{
+                (x) => quote {{ {{ saved_value := $x; saved_value }} }}
+            }}
+            main :: () => (Lib.apply(x => x), @local(Lib.answer({arg})));
+        "#
+            ),
+        );
+        let p = load(root);
+        let cached = session.analyze(&p).unwrap();
+        let clean = p.analyze().unwrap();
+        assert_eq!(cached.ir(), clean.ir());
+        assert_eq!(cached.expanded(), clean.expanded());
+        assert_eq!(
+            cached.interpret("main").unwrap(),
+            format!("(({0}, true), {0})\n", arg + offset)
+        );
+        let debug = |program: &eidosc::CheckedProgram| {
+            program
+                .compile_llvm_debug(Some("main"), None, &p)
+                .unwrap()
+                .source
+        };
+        let ir = debug(&cached);
+        assert_eq!(ir, debug(&clean));
+        for name in ["transform", "saved_value"] {
+            assert!(
+                ir.contains(&format!("!DILocalVariable(name: \"{name}\"")),
+                "{name}"
+            );
+        }
+        assert!(!ir.contains("!DILocalVariable(name: \"#macro"));
     }
 }

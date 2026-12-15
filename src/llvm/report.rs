@@ -107,7 +107,7 @@ impl Trace {
             | "push" | "File.readText" | "File.readBytes" | "Callback.register" => {
                 self.record(i.dst, "may allocate", n)
             }
-            "File.withRead" | "File.withWrite" => {
+            "File.withRead" | "File.withWrite" | "File.withCreate" => {
                 self.record(i.dst, "may allocate", format_args!("{n} path and stream"))
             }
             _ => {}

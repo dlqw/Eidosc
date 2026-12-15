@@ -348,3 +348,61 @@ fn read_failure_releases_owned_chunks_state_and_captures_before_close() {
     // the state with realloc, so there is no fifth malloc.
     assert_eq!(counts, ["1 1 1", "4 4"]);
 }
+
+#[test]
+fn exclusive_create_never_follows_existing_links_or_runs_a_failed_callback() {
+    let src = r#"main :: () {
+        path := get(args(),0) orelse "";
+        File.withCreate(path, file => trace(File.writeText(file,"new")))
+    }"#;
+    let program = CheckedProgram::analyze(src).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let rust = config(dir, "rust");
+    rust.write(&program.compile(Some("main")).unwrap()).unwrap();
+    let llvm = observe(dir, &program);
+    let input = dir.join("original");
+    fs::write(&input, "original").unwrap();
+    let hard = dir.join("hard");
+    fs::hard_link(&input, &hard).unwrap();
+    let mut aliases = vec![hard, dir.join(".").join("original")];
+    let link = dir.join("symbolic");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&input, &link).unwrap();
+    #[cfg(windows)]
+    let _ = std::os::windows::fs::symlink_file(&input, &link);
+    if link.exists() {
+        aliases.push(link);
+    }
+    for path in aliases.into_iter().chain([dir.join("new")]) {
+        let exists = path.exists();
+        let expected = if exists {
+            "None\n"
+        } else {
+            "true\nSome(true)\n"
+        };
+        let args = [path.to_string_lossy().into_owned()];
+        for build in [None, Some(&rust), Some(&llvm)] {
+            let output = match build {
+                None => program.interpret_with_args("main", &args).unwrap(),
+                Some(cfg) => run(
+                    cfg,
+                    &args,
+                    std::ptr::eq(cfg, &llvm).then_some(if exists { "1 0 0" } else { "1 1 1" }),
+                ),
+            };
+            assert_eq!(output, expected);
+            assert_eq!(fs::read(&input).unwrap(), b"original");
+            if !exists {
+                assert_eq!(fs::read(&path).unwrap(), b"new");
+                fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+    assert_eq!(
+        check(r#"main :: () => File.withCreate("x", file => file);"#)
+            .unwrap_err()
+            .code,
+        "E402"
+    );
+}

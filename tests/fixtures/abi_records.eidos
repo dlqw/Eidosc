@@ -23,6 +23,12 @@ extern "C" round_spill: i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> Mixed -> Pair 
     (xs) => unsafe { round_spill(1,2,3,4,5,6,xs,Pair(0.25,0.5),7) },
 }
 
+@repr(C) pub Batch :: union { Batch(Triple,Record,Mixed,Record) }
+extern "C" reorder_batch: Batch ->{FFI} Batch;
+@export pub reorder :: Batch ->{FFI} Batch {
+    (Batch(rgb,a,p,b)) => unsafe { reorder_batch(Batch(cycle(rgb),b,pair(p),a)) },
+}
+
 extern "C" original: () ->{FFI} Record;
 extern "C" verify: Record ->{FFI} i32;
 main :: () => unsafe { verify(adjust(original())) };

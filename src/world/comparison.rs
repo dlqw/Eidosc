@@ -169,6 +169,11 @@ impl World {
             if graph.contains_key(&t) || scalar(&t) {
                 continue;
             }
+            // Comparing logical entries needs temporary storage independent
+            // of whether an individual list can be traversed in tail position.
+            if matches!(t.root(), "Queue.Queue" | "Dict.Map") {
+                return Ok(true);
+            }
             t.check_instantiation("equality", at)?;
             if matches!(t.parts().0, Ty::Var(_)) {
                 if bounds.iter().any(|(class, x)| {

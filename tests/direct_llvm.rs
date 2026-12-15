@@ -806,6 +806,32 @@ fn simd_object_and_cross_target_assembly() {
     }
 }
 #[test]
+fn simd_reuses_only_identical_arithmetic_on_the_same_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "@requireSimd pub twice :: Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) {
+        (x,y) => (x*y)+(x*y) }";
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let compile = |s: &str| {
+            CheckedProgram::analyze(s)
+                .unwrap()
+                .compile_llvm(None, Some(target))
+                .unwrap()
+        };
+        let common = compile(source);
+        let explicit = compile(&source.replace("(x*y)+(x*y)", "{ v := x*y; v+v }"));
+        let mut distinct = compile(&source.replace("(x*y)+(x*y)", "(x*y)+(y*y)"));
+        distinct.source = common.source.clone();
+        for kind in [Emit::Assembly, Emit::Object] {
+            let cfg = build(dir.path().join("out"), kind);
+            cfg.write_llvm(&common).unwrap();
+            cfg.write_llvm(&explicit).unwrap();
+            let err = cfg.write_llvm(&distinct).unwrap_err();
+            assert!(err.contains("Mul(F32) 1/2"), "{err}");
+        }
+    }
+}
+
+#[test]
 fn simd_return_paths_are_checked_in_assembly_objects_and_cache_hits() {
     let source = "@requireSimd pub choose :: bool -> Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) {
         (true,x,y) => x*y, (false,x,y) => x+y }";
@@ -2272,5 +2298,30 @@ fn early_element_transfer_requires_matching_indices_and_no_intervening_observer(
         );
         let expected = eidosc::interpret(&source, "main").unwrap();
         assert_eq!(run(&source, None), expected, "{action}");
+    }
+}
+
+#[test]
+fn noalloc_requires_a_single_proven_target_across_joins() {
+    let source = r#"
+        inc :: i32 -> i32 { (x) => x+1 }
+        alloc :: i32 -> i32 { (x) => get([x],0) orelse 0 }
+        @noalloc pub useIt :: bool -> i32 -> i32 {
+            (b,n) => {
+                f := match { (true) => inc, (false) => inc }(b);
+                f(n)
+            }
+        }
+        main :: () => (useIt(true,41),useIt(false,1));
+    "#;
+    assert_eq!(run(source, Some(0)), "(42, 2)\n");
+    for bad in [
+        source.replace("(false) => inc", "(false) => alloc"),
+        source.replace("=> inc", "=> alloc"),
+        "@noalloc pub invoke :: (i32 -> i32) -> i32 -> i32 { (f,n) => f(n) }".into(),
+        "@noalloc pub same :: Queue.Queue(i32) -> Queue.Queue(i32) -> bool { (x,y) => x == y }"
+            .into(),
+    ] {
+        assert_eq!(eidosc::check(&bad).unwrap_err().code, "E601", "{bad}");
     }
 }

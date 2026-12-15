@@ -305,6 +305,7 @@ impl Module {
                 expr.at,
             )?;
         }
+        local_calls::resolve_returns(w, &mut module);
         for body in module.bodies.values_mut() {
             if !module.constant {
                 fusion::ranges(body);

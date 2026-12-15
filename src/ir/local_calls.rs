@@ -160,6 +160,71 @@ impl<'a> Uses<'a> {
     }
 }
 
+// A lifted match returns a function on each successful arm. Preserve
+// evaluation of the selector, including its effects. Only rewrite the
+// subsequent apply if every arm returns the same capture-free function.
+fn returned_target<'a>(w: &World, body: &'a FunctionIr) -> Option<&'a Callee> {
+    let mut target: Option<&Callee> = None;
+    for b in &body.blocks {
+        let End::Return(value) = b.end else { continue };
+        let i = b.code.iter().find(|i| i.dst == value.reg())?;
+        let Op::Partial(c) = &i.op else { return None };
+        let symbol = w.names.get(&c.name)?;
+        if !i.args.is_empty()
+            || !matches!(c.evidence, Evidence::Ordinary)
+            || !matches!(symbol.origin, Origin::Function)
+            || symbol.arity != 1
+            || c.signature != body.result
+            || c.signature.quantified()
+            || !c.signature.vars().is_empty()
+            || target.is_some_and(|prev| prev.name != c.name)
+        {
+            return None;
+        }
+        target = Some(c);
+    }
+    target
+}
+
+pub(super) fn resolve_returns(w: &World, module: &mut Module) {
+    let targets = module
+        .bodies
+        .iter()
+        .filter_map(|(name, f)| {
+            if !matches!(f.result, Ty::Fn(..)) {
+                return None;
+            }
+            returned_target(w, f).map(|c| (name.clone(), c.clone()))
+        })
+        .collect::<Map<_, _>>();
+    if targets.is_empty() {
+        return;
+    }
+    for body in module.bodies.values_mut() {
+        let mut known = Map::new();
+        for i in body.blocks.iter().flat_map(|b| &b.code) {
+            let key = match &i.op {
+                Op::Invoke(name) => name.as_str(),
+                Op::Direct(c) if matches!(c.evidence, Evidence::Ordinary) => &c.name,
+                _ => continue,
+            };
+            if let Some(c) = targets.get(key)
+                && c.signature == body.types[i.dst]
+            {
+                known.insert(i.dst, c);
+            }
+        }
+        for i in body.blocks.iter_mut().flat_map(|b| &mut b.code) {
+            if matches!(i.op, Op::Apply)
+                && let Some(&c) = known.get(&i.args[0].reg())
+            {
+                i.op = Op::Direct(c.clone());
+                i.args.remove(0);
+            }
+        }
+    }
+}
+
 pub(super) fn eliminate(
     w: &World,
     module: &Module,

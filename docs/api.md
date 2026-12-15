@@ -2,7 +2,11 @@
 
 [编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
 
-[基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。
+[基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 `E401`。
+
+运算符 `==` 和 `!=` 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的链表划分都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 `NaN` 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 `@noalloc` 会拒绝这些比较。
+
+当程序使用 `show`、`trace`、`print`、`println` 或直接返回结果时，每个不透明值都会显示为 `<opaque>`。如果程序需要展示业务内容，定义模块可以通过公开函数返回可见的数据。
 
 ## 协议与序列化
 
@@ -135,13 +139,16 @@ splat :: a -> Simd(a, b)
 [文件接口](files.md)会在回调结束后关闭句柄。读取失败时程序会得到 `None`，写入失败时程序会得到 `false`。[并行接口](parallel.md)会按参数顺序返回两个纯回调的结果。[外部回调](callbacks.md)会通过句柄登记和注销，`withRegistered` 会在用户回调返回后注销句柄。
 
 ```text
+Callback.invokeScoped :: Callback.Scoped(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
 Callback.invoke :: Callback(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
 Callback.register :: (a ->{e0} b) ->{FFI} Option(Callback(a ->{e0} b))
 Callback.unregister :: Callback(a ->{e0} b) ->{FFI} bool
+Callback.withScoped :: (a ->{e0} b) -> (Callback.Scoped(a ->{e0} b) ->{e3} c) ->{FFI, ..e3} Option(c)
 Callback.withRegistered :: (a ->{e0} b) -> (Callback(a ->{e0} b) ->{e3} c) ->{FFI, ..e3} Option(c)
 File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
 File.readBytes :: File.Reader -> i32 ->{IO} Option(Array(u8))
 File.readText :: File.Reader ->{IO} Option(Text)
+File.withCreate :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
 File.withRead :: Text -> (File.Reader ->{e0} a) ->{IO, ..e0} Option(a)
 File.withWrite :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
 File.writeBytes :: File.Writer -> Array(u8) ->{IO} bool

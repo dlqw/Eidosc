@@ -2,6 +2,10 @@ Option :: union(a) { None, Some(a) }
 Result :: union(e, a) { Err(e), Ok(a) }
 List :: union(a) { Nil, Cons(a, List(a)) }
 
+Callback :: module {
+    pub Scoped :: opaque union(f) { Scoped(Callback(f)) }
+}
+
 Queue :: module {
     pub Queue :: opaque union(a) { Parts(List(a), List(a), usize) }
 }

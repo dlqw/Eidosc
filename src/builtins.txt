@@ -8,6 +8,7 @@ Callback.unregister: Callback(a ->{e} b) ->{FFI} bool
 Parallel.join: (() -> a) -> (() -> b) -> (a, b)
 File.withRead: Text -> (File.Reader ->{e} a) ->{IO, ..e} Option(a)
 File.withWrite: Text -> (File.Writer ->{e} a) ->{IO, ..e} Option(a)
+File.withCreate: Text -> (File.Writer ->{e} a) ->{IO, ..e} Option(a)
 File.readText: File.Reader ->{IO} Option(Text)
 File.writeText: File.Writer -> Text ->{IO} bool
 File.readBytes: File.Reader -> i32 ->{IO} Option(Array(u8))

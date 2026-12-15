@@ -34,6 +34,16 @@ impl Backend<'_> {
             return Ok(key);
         }
         let repr = layout::ty(self.world, t, at)?;
+        if self.world.data.get(t.root()).is_some_and(|d| d.opaque) {
+            writeln!(
+                self.output,
+                "define internal void @{key}(ptr %sink, {repr} %x) {{"
+            )
+            .unwrap();
+            text(&mut self.output, "<opaque>");
+            self.output.push_str("  ret void\n}\n");
+            return Ok(key);
+        }
         if t.root() == "dyn" || memory::managed(self.world, t) {
             self.iterative_display(&key, t, at)?;
             return Ok(key);

@@ -368,7 +368,7 @@ fn malformed_json_and_unsupported_methods_do_not_break_framing() {
     assert_eq!(output[0]["error"]["code"], -32700);
     assert_eq!(output[1]["error"]["code"], -32002);
     assert_eq!(output[3]["error"]["code"], -32601);
-    assert!(!eidosc::lsp::serve(frame(&exit().to_string()).as_bytes(), &mut vec![]).unwrap());
+    assert!(!eidosc::lsp::serve(frame(&exit().to_string()).as_bytes(), vec![]).unwrap());
 }
 
 fn checked_position(version: &str, pos: &Value) -> (usize, usize) {
@@ -1099,4 +1099,27 @@ fn macro_completion_survives_an_unresolved_prefix_and_derived_names_lead_to_fiel
         response(&replies, 3)["range"]["start"]["character"],
         src.find("left").unwrap()
     );
+}
+
+#[test]
+fn incomplete_body_before_an_attribute_preserves_the_following_definition() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("input.eidos");
+    let uri = url::Url::from_file_path(&file).unwrap().to_string();
+    let source =
+        "unfinished :: () {\n    x := 1;\n@noalloc\nanswer :: () => 42;\nmain :: () => answer();";
+    fs::write(&file, source).unwrap();
+    let replies = run(vec![
+        init(),
+        open(&uri, source),
+        rpc(
+            1,
+            "textDocument/definition",
+            json!({"textDocument":{"uri":uri},"position":{"line":4,"character":15}}),
+        ),
+        stop(),
+        exit(),
+    ]);
+    assert_eq!(response(&replies, 1)["range"]["start"]["line"], 3);
+    assert!(eidosc::check(source).is_err());
 }

@@ -9,12 +9,13 @@ impl Backend<'_> {
             runtime_ir!(self, "equality/work.ll");
         }
         let step = self.eq_step(t, at)?;
+        let repr = layout::ty(self.world, t, at)?;
         writeln!(
             out,
-            r#"  %left = alloca ptr
-  %right = alloca ptr
-  store ptr %a, ptr %left
-  store ptr %b, ptr %right
+            r#"  %left = alloca {repr}
+  %right = alloca {repr}
+  store {repr} %a, ptr %left
+  store {repr} %b, ptr %right
   %same = call i1 @eq.run(ptr @{step}, ptr %left, ptr %right)
   ret i1 %same"#
         )
@@ -22,7 +23,7 @@ impl Backend<'_> {
         Ok(())
     }
 
-    fn eq_step(&mut self, t: &Ty, at: usize) -> Result<String> {
+    pub(super) fn eq_step(&mut self, t: &Ty, at: usize) -> Result<String> {
         t.check_instantiation("equality", at)?;
         let key = format!("eq.step.{}", self.memory_id(t));
         if !self.symbols.insert(key.clone()) {
@@ -31,7 +32,9 @@ impl Backend<'_> {
         let mut out =
             format!("define internal i1 @{key}(ptr %work, ptr %a, ptr %b, i64 %index) {{\n");
         crate::recurse(|| {
-            if t.root() == "Array" {
+            if matches!(t.root(), "Queue.Queue" | "Dict.Map") {
+                self.container_step(&mut out, &key, t, at)
+            } else if t.root() == "Array" {
                 self.eq_array_step(&mut out, &key, array::element(t, at)?, at)
             } else if let Ty::Tuple(fields) = t {
                 let repr = layout::ty(self.world, t, at)?;

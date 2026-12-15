@@ -56,7 +56,9 @@ impl Backend<'_> {
         if t.root() == "Array" {
             return self.array_step(out, key, t, at);
         }
-        if t.root() == "dyn" {
+        if self.world.data.get(t.root()).is_some_and(|d| d.opaque) {
+            text(out, "<opaque>");
+        } else if t.root() == "dyn" {
             let index = self.world.dynamic(t.parts().1[0].root(), at)?.methods.len();
             writeln!(
                 out,

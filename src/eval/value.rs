@@ -106,6 +106,51 @@ fn integer(n: i128, t: &Ty) -> Value {
     };
     Value::Int(v)
 }
+// Borrow only logical entries. The work list in equal handles nested
+// containers and floating-point leaves just like any other product.
+fn entries<'a>(root: &'a Value, machine: &mut Machine<'_>, at: usize) -> Flow<Vec<&'a Value>> {
+    use Value::Tag;
+    let mut items = Vec::new();
+    if let Tag(tag, parts) = root
+        && tag == "Queue.Parts"
+    {
+        for (side, list) in parts[..2].iter().enumerate() {
+            let start = items.len();
+            let mut node = list;
+            while let Tag(n, xs) = node
+                && n == "Cons"
+            {
+                if machine.constant {
+                    machine.step_budget(at, 1)?;
+                }
+                items.push(&xs[0]);
+                node = &xs[1];
+            }
+            if side == 1 {
+                items[start..].reverse();
+            }
+        }
+    } else {
+        let mut stack = Vec::new();
+        let mut node = root;
+        loop {
+            while let Tag(n, xs) = node
+                && n == "Dict.Node"
+            {
+                if machine.constant {
+                    machine.step_budget(at, 1)?;
+                }
+                stack.push(xs);
+                node = &xs[2];
+            }
+            let Some(xs) = stack.pop() else { break };
+            items.extend([&xs[0], &xs[1]]);
+            node = &xs[3];
+        }
+    }
+    Ok(items)
+}
+
 fn equal(a: &Value, b: &Value, machine: &mut Machine<'_>, at: usize) -> Flow<bool> {
     use Value::*;
     // Store remaining siblings only. A long list spine uses constant space.
@@ -126,6 +171,17 @@ fn equal(a: &Value, b: &Value, machine: &mut Machine<'_>, at: usize) -> Flow<boo
             (Id(x), Id(y)) if x == y => continue,
             (Product(x), Product(y)) | (Vector(x), Vector(y)) => (x, y),
             (Array(x), Array(y)) => (x, y),
+            (Tag(n, _), Tag(m, _))
+                if n == m && matches!(n.as_str(), "Queue.Parts" | "Dict.Node") =>
+            {
+                let left = entries(a, machine, at)?;
+                let right = entries(b, machine, at)?;
+                if left.len() != right.len() {
+                    return Ok(false);
+                }
+                pending.extend(left.into_iter().zip(right).rev());
+                continue;
+            }
             (Tag(n, x), Tag(m, y)) if n == m => (x, y),
             _ => return Ok(false),
         };

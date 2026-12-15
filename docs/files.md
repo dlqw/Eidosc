@@ -16,6 +16,7 @@ cargo build --locked --release
 | `File.readBytes(file, count)` | 程序会从当前位置读取至多 `count` 个字节。成功时，程序会返回 `Some(bytes)`。如果长度为负数或者读取失败，程序就会返回 `None`。 |
 | `File.writeBytes(file, bytes)` | 程序会把 `Array(u8)` 的内容原样写入文件，并且会在刷新成功后返回 `true`。 |
 | `File.foldBytes(file, size, step, initial)` | 程序会依次把累积值和非空数据块交给 `step`，并且会在文件末尾返回 `Some` 包含的最终累积值。如果块大小不为正数或者读取失败，程序就会返回 `None`。 |
+| `File.withCreate(path, file => body)` | 程序会独占创建新文件。如果路径已经存在或创建失败，程序就会跳过回调并且返回 `None`。 |
 | `File.withWrite(path, file => body)` | 程序会创建新文件。如果指定路径已经有文件，程序会在调用回调之前清空文件内容。打开失败时，程序会跳过回调并且返回 `None`。 |
 | `File.writeText(file, text)` | 程序会按 UTF-8 写入文本并且刷新输出缓冲区。写入或刷新失败时，程序会返回 `false`。 |
 

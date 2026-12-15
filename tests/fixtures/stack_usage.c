@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+extern int32_t ed_evenStep(int32_t n, int32_t total);
 extern int32_t ed_traverse(int32_t n);
 
 // Sample actual machine frames rather than assuming that a tail marker
@@ -47,6 +48,11 @@ static uintptr_t span(Range r) {
 }
 
 int32_t check_stack(void) {
+    if (ed_evenStep(1024, 0) != 1024 || traversal.calls != 1024) return 0;
+    uintptr_t baseline = span(traversal);
+    traversal = (Range){0};
+    if (ed_evenStep(1000001, 0) != 1000001 || traversal.calls != 1000001 ||
+        span(traversal) > baseline) return 0;
     if (!exercise(1024)) return 0;
     Range build = allocation, walk = traversal, drop = release;
     return exercise(1000000) && span(allocation) <= span(build) &&

@@ -94,6 +94,24 @@ pub struct Program {
     pub protocols: Vec<Protocol>,
     pub instances: Vec<Instance>,
 }
+impl Program {
+    pub(crate) fn check_library_modules(&self, library: &Program) -> Result<()> {
+        for name in library.modules.keys() {
+            if let Some(&at) = self.modules.get(name) {
+                return Err(Error::new(
+                    "E401",
+                    at,
+                    format!(
+                        "module {} belongs to the standard library",
+                        name.trim_end_matches('.')
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct PackageScope {
     roots: std::collections::BTreeSet<String>,

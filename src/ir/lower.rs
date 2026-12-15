@@ -194,6 +194,13 @@ impl Builder<'_> {
             Pat::Bind(n) => {
                 if n != "_" {
                     let source = n.strip_prefix("#local:").unwrap_or(n);
+                    // Hygiene prefixes disambiguate bindings during expansion.
+                    // Show the author's name, preserving underscores in it.
+                    let source = source
+                        .strip_prefix("#macro")
+                        .and_then(|suffix| suffix.split_once('_'))
+                        .filter(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+                        .map_or(source, |(_, name)| name);
                     if !self.inlining && !source.starts_with('#') {
                         let position = (self.current, self.body.blocks[self.current].code.len());
                         self.body

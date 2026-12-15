@@ -31,10 +31,14 @@ impl Backend<'_> {
             "File.readText" | "File.readBytes" => {
                 self.read_file(&key, result, name == "File.readText", at)?
             }
-            "File.withRead" | "File.withWrite" => self.file_scope(
+            "File.withRead" | "File.withWrite" | "File.withCreate" => self.file_scope(
                 &key,
                 &OptionLayout::new(self.world, result, at)?,
-                name == "File.withWrite",
+                match name {
+                    "File.withRead" => 0,
+                    "File.withWrite" => 1,
+                    _ => 2,
+                },
             ),
             _ => return Err(unsupported(at, name)),
         }
@@ -157,7 +161,7 @@ failure:
         .unwrap();
         Ok(key)
     }
-    fn file_scope(&mut self, key: &str, out: &OptionLayout, write: bool) {
+    fn file_scope(&mut self, key: &str, out: &OptionLayout, mode: u8) {
         writeln!(
             self.output,
             r#"define internal {} @{key}(ptr %path, {{ptr,ptr}} %callback) {{
@@ -181,7 +185,7 @@ failure:
 {}
 }}"#,
             out.repr,
-            u8::from(write),
+            mode,
             out.payload,
             out.success(),
             out.failure()

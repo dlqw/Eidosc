@@ -9,13 +9,39 @@ enum Part<'a> {
     Sequence(&'a [Value], &'static str),
 }
 
+pub(super) struct Public<'a>(pub &'a Value, pub &'a World);
+
+impl fmt::Display for Public<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.render(f, Some(self.1))
+    }
+}
+
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.render(f, None)
+    }
+}
+
+impl Value {
+    fn render(&self, f: &mut fmt::Formatter<'_>, world: Option<&World>) -> fmt::Result {
         use Part::*;
         let mut work = vec![Item(self)];
         while let Some(part) = work.pop() {
             match part {
-                Item(value) => value.write_part(f, &mut work)?,
+                Item(value) => {
+                    if let (Some(w), Value::Tag(tag, _)) = (world, value)
+                        && let Some(Symbol {
+                            origin: Origin::Constructor(root),
+                            ..
+                        }) = w.names.get(tag)
+                        && w.data.get(root).is_some_and(|d| d.opaque)
+                    {
+                        f.write_str("<opaque>")?;
+                    } else {
+                        value.write_part(f, &mut work)?;
+                    }
+                }
                 Sequence([], end) => f.write_str(end)?,
                 Sequence([item, rest @ ..], end) => {
                     f.write_str(", ")?;
@@ -90,6 +116,7 @@ impl Write for Limited {
 
 impl Machine<'_> {
     pub(super) fn show(&mut self, v: &Value, at: usize) -> Flow<Value> {
+        let v = Public(v, self.world);
         if !self.constant {
             return Ok(Value::Text(v.to_string().into()));
         }

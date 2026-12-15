@@ -105,6 +105,39 @@ pub struct World {
     pub warnings: Vec<Error>,
     pub solver: Solver,
 }
+// Embedded modules may share private data declarations with the prelude.
+// Keep their source identity when copying functions into each compilation.
+pub(crate) fn library() -> Result<&'static Program> {
+    static LIBRARY: std::sync::OnceLock<Result<Program>> = std::sync::OnceLock::new();
+    LIBRARY
+        .get_or_init(|| {
+            let mut library = Program::default();
+            for (path, source) in [
+                ("stdlib/array.eidos", include_str!("../stdlib/array.eidos")),
+                (
+                    "stdlib/containers.eidos",
+                    include_str!("../stdlib/containers.eidos"),
+                ),
+                ("stdlib/list.eidos", include_str!("../stdlib/list.eidos")),
+                (
+                    "stdlib/parser.eidos",
+                    include_str!("../stdlib/parser.eidos"),
+                ),
+                ("stdlib/text.eidos", include_str!("../stdlib/text.eidos")),
+            ] {
+                let unit = crate::parse::parse(source)?;
+                library.modules.extend(unit.modules);
+                for mut f in unit.functions {
+                    f.head.source = Some((path, source));
+                    library.functions.push(f);
+                }
+            }
+            Ok(library)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 impl Data {
     pub(crate) fn field_name(&self, variant: usize, index: usize) -> String {
         self.field_names[variant][index]
@@ -231,23 +264,8 @@ impl World {
             }
         }
         w.builtins(&p)?;
-        for (path, source) in [
-            ("stdlib/array.eidos", include_str!("../stdlib/array.eidos")),
-            (
-                "stdlib/containers.eidos",
-                include_str!("../stdlib/containers.eidos"),
-            ),
-            ("stdlib/list.eidos", include_str!("../stdlib/list.eidos")),
-            (
-                "stdlib/parser.eidos",
-                include_str!("../stdlib/parser.eidos"),
-            ),
-            ("stdlib/text.eidos", include_str!("../stdlib/text.eidos")),
-        ] {
-            for mut f in crate::parse::parse(source)?.functions {
-                f.head.source = Some((path, source));
-                w.insert_function(f.head.path(), f)?;
-            }
+        for f in &library()?.functions {
+            w.insert_function(f.head.path(), f.clone())?;
         }
         for inst in p.instances {
             w.insert_instance(inst)?;

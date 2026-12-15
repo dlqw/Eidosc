@@ -193,7 +193,6 @@ impl emit::Function<'_> {
                     .as_ref()
                     .is_some_and(|dict| dict.forwarded == Some(*r))
                     || self.callbacks.contains_key(r)
-                    || self.adapters.slots.contains_key(r)
                 {
                     continue;
                 }

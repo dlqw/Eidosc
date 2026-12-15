@@ -84,7 +84,17 @@ pub(super) fn scopes<'a>(source: &str, tokens: &mut Vec<Token<'a>>, errors: &mut
         if first {
             column = gap.rsplit(['\r', '\n']).next().unwrap().len();
         }
+        // Attributes begin at the same indentation as the declaration.
+        // Waiting until its name would discard the attribute and can leave
+        // the next function inside the preceding incomplete body.
         let header = matches!(token.text, "pub" | "extern" | "impl")
+            || token.text == "@"
+                && tokens.get(i + 1).is_some_and(|t| {
+                    matches!(
+                        t.text,
+                        "derive" | "repr" | "export" | "tailrec" | "noalloc" | "requireSimd"
+                    )
+                })
             || tokens.get(i + 1).is_some_and(|next| next.text == "::");
         if token.text.is_empty() {
             while !state.stack.is_empty() {

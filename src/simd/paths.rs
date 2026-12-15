@@ -8,8 +8,29 @@ type Profile = BTreeMap<Operation, usize>;
 pub(super) type Profiles = BTreeSet<Profile>;
 const MAX_STATES: usize = 131_072;
 
+// SSA names are unique within a body. Keep the first result of each
+// pure expression and forward its identity through block arguments. A
+// sibling branch must never inherit a value computed on another path.
+#[derive(Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+struct SourcePath<'a> {
+    profile: Profile,
+    values: BTreeMap<usize, usize>,
+    expressions: BTreeMap<(&'a str, &'a crate::types::Ty, Vec<usize>), usize>,
+}
+impl SourcePath<'_> {
+    fn value(&self, reg: usize) -> usize {
+        self.values.get(&reg).copied().unwrap_or(reg)
+    }
+    fn follow(mut self, f: &FunctionIr, edge: &crate::ir::Edge) -> (usize, Self) {
+        for (&dst, arg) in f.blocks[edge.target].params.iter().zip(&edge.args) {
+            self.values.insert(dst, self.value(arg.reg()));
+        }
+        (edge.target, self)
+    }
+}
+
 pub(super) fn required(w: &World, f: &FunctionIr) -> Result<Profiles, String> {
-    let mut work = vec![(0, Profile::new())];
+    let mut work = vec![(0, SourcePath::default())];
     let mut seen = BTreeSet::new();
     let mut exits = Profiles::new();
     while let Some((index, mut path)) = work.pop() {
@@ -27,18 +48,27 @@ pub(super) fn required(w: &World, f: &FunctionIr) -> Result<Profiles, String> {
                 _ => continue,
             };
             if let Some(op) = Operation::arithmetic(name, &f.types[i.dst]) {
-                *path.entry(op).or_default() += 1;
+                let args = i.args.iter().map(|a| path.value(a.reg())).collect();
+                let first = *path
+                    .expressions
+                    .entry((name, &f.types[i.dst], args))
+                    .or_insert(i.dst);
+                if first == i.dst {
+                    *path.profile.entry(op).or_default() += 1;
+                } else {
+                    path.values.insert(i.dst, first);
+                }
             }
         }
         match &b.end {
             End::Fail => (),
             End::Return(_) => {
-                exits.insert(path);
+                exits.insert(path.profile);
             }
-            End::Jump(to) => work.push((to.target, path)),
+            End::Jump(to) => work.push(path.follow(f, to)),
             End::Branch(_, _, yes, no) => {
-                work.push((yes.target, path.clone()));
-                work.push((no.target, path));
+                work.push(path.clone().follow(f, yes));
+                work.push(path.follow(f, no));
             }
             End::Unset => return Err("unterminated SIMD source block".into()),
         }

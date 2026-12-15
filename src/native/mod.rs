@@ -368,7 +368,68 @@ impl Native<'_> {
         let d = &self.w.data[t.root()];
         let recursive = d.recursive;
         let key = crate::representation::physical(self.w, t, &self.layouts);
-        let custom_debug = d.stores_schemes();
+        let custom_debug = !d.opaque && d.stores_schemes();
+        let logical = self.w.equatable(t)
+            && match t.root() {
+                "Queue.Queue" => {
+                    // Make the Cons variant available even for empty queues.
+                    let list = FieldLayout::new(d, t).fields(self.w, &d.variants[0].1)[0].clone();
+                    let (cons, _) = self.variant(&list, "Cons");
+                    writeln!(
+                        self.out,
+                        r#"impl PartialEq for {name} {{
+                    fn eq(&self, other: &Self) -> bool {{
+                        let (Self::Parts(a,b,n), Self::Parts(c,d,m)) = (self, other);
+                        if n != m {{ return false }}
+                        macro_rules! items {{ ($front:expr,$back:expr) => {{{{
+                            let mut items = Vec::new();
+                            for (side,list) in [$front, $back].into_iter().enumerate() {{
+                                let start = items.len();
+                                let mut node = &**list;
+                                while let {cons}(v,next) = node {{
+                                    items.push(v);
+                                    node = &**next;
+                                }}
+                                if side == 1 {{ items[start..].reverse(); }}
+                            }}
+                            items
+                        }}}} }}
+                        items!(a,b) == items!(c,d)
+                    }}
+                }}"#
+                    )
+                    .unwrap();
+                    true
+                }
+                "Dict.Map" if self.node_tags.contains(&key, 1) => {
+                    writeln!(
+                        self.out,
+                        r#"impl PartialEq for {name} {{
+                    fn eq(&self, other: &Self) -> bool {{
+                        macro_rules! entries {{ ($root:expr) => {{{{
+                            let mut items = Vec::new();
+                            let mut stack = Vec::new();
+                            let mut node = $root;
+                            loop {{
+                                while let Self::Node(k,v,l,r,_,_) = node {{
+                                    stack.push((k,v,&**r));
+                                    node = &**l;
+                                }}
+                                let Some((k,v,r)) = stack.pop() else {{ break }};
+                                items.push((k,v));
+                                node = r;
+                            }}
+                            items
+                        }}}} }}
+                        entries!(self) == entries!(other)
+                    }}
+                }}"#
+                    )
+                    .unwrap();
+                    true
+                }
+                _ => false,
+            };
         let mut debug = String::new();
         let mut variants = vec![];
         let mut drain = String::new();
@@ -410,15 +471,20 @@ impl Native<'_> {
             let ty = join(fs.iter().map(|x| self.rust_ty(x)));
             writeln!(
                 self.out,
-                "#[repr(C)] #[derive(Clone,Copy,Debug,PartialEq)] pub struct {name}({ty});"
+                "#[repr(C)] #[derive(Clone,Copy{},PartialEq)] pub struct {name}({ty});",
+                if d.opaque { "" } else { ",Debug" }
             )
             .unwrap()
         } else {
             writeln!(
                 self.out,
                 "#[derive(Clone{}{})] pub enum {name}{{{}}}",
-                if custom_debug { "" } else { ",Debug" },
-                if self.w.equatable(t) {
+                if custom_debug || d.opaque {
+                    ""
+                } else {
+                    ",Debug"
+                },
+                if !logical && self.w.equatable(t) {
                     ",PartialEq"
                 } else {
                     ""
@@ -427,7 +493,9 @@ impl Native<'_> {
             )
             .unwrap()
         }
-        if custom_debug {
+        if d.opaque {
+            writeln!(self.out, r#"impl std::fmt::Debug for {name} {{ fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {{f.write_str("<opaque>")}} }}"#).unwrap();
+        } else if custom_debug {
             writeln!(self.out, "impl std::fmt::Debug for {name} {{ fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {{match self {{{debug}}}}} }}").unwrap();
         }
         if recursive {

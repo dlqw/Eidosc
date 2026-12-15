@@ -105,6 +105,11 @@ impl Project {
             .collect::<BTreeSet<_>>();
         for file in &self.files {
             let mut unit = parse(file)?;
+            // Include manifest-assigned modules in the same ownership check
+            // as explicit module declarations.
+            if !file.module.is_empty() {
+                program.modules.insert(file.module.clone(), file.base);
+            }
             for (name, at) in unit.modules {
                 if reserved.contains(name.as_str())
                     || program.modules.insert(name.clone(), at).is_some()

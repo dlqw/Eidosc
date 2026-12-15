@@ -32,7 +32,18 @@ extern int8_t ed_next(int8_t);
 Record original(void) {
     return (Record){{{1.25f, 2.5f}, 42}, {1.0, 2.0, 3.0}, {1, 2, 3}};
 }
+typedef struct { Triple color; Record first; Mixed point; Record last; } Batch;
+_Static_assert(offsetof(Batch, first) == 8 && offsetof(Batch, last) == 72 &&
+               sizeof(Batch) == 120, "nested ABI layout");
+extern Batch ed_reorder(Batch);
+Batch reorder_batch(Batch x) {
+    x.last.vector.y += x.first.vector.x;
+    return x;
+}
 int32_t verify(Record changed) {
+    Batch b = ed_reorder((Batch){{4,5,6}, original(), changed.place, changed});
+    if (b.color.x != 5 || b.first.vector.x != 3.0 || b.last.vector.y != 5.0 ||
+        b.point.start.x != 1.25f || b.last.rgb.z != 3) return 0;
     Record v = ed_adjust(changed);
     Triple rgb = ed_cycle(v.rgb);
     Mixed m = ed_pair(v.place);

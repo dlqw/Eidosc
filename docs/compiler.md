@@ -50,7 +50,7 @@ Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
 
 [向量示例](../examples/simd.eidos)中的 `affine4` 会对四个单精度浮点数分别进行乘法和加法。我们已经在本机生成的 LLVM IR 中看到了 `fmul <4 x float>` 和 `fadd <4 x float>`，并且在 `ed_affine4` 的汇编中找到了 `mulps` 和 `addps`。`--native` 会启用当前处理器支持的指令集。其他机器可能无法运行这种构建产物。
 
-`--scalar` 会关闭 LLVM 的循环向量化和基本块向量化。因为示例要求使用 SIMD，所以运行 `& $compiler run examples/simd.eidos --scalar` 时，编译器将会报告 `E602`。独立后端遇到 `@requireSimd` 时，会调用 `llvm-objdump` 检查实际生成或者从缓存恢复的目标文件。用户可以用环境变量 `LLVM_OBJDUMP` 指定工具路径。输出汇编时，编译器会直接检查生成的汇编。`check` 和 `--emit rust` 都不会执行汇编检查。
+`--scalar` 会关闭 LLVM 的循环向量化和基本块向量化。因为示例要求使用 SIMD，所以运行 `& $compiler run examples/simd.eidos --scalar` 时，编译器将会报告 `E602`。独立后端遇到 `@requireSimd` 时，会调用 `llvm-objdump` 检查实际生成或者从缓存恢复的目标文件。用户可以用环境变量 `LLVM_OBJDUMP` 指定工具路径。输出汇编时，编译器会直接检查生成的汇编。如果同一条返回路径上多次出现运算符、类型和有序操作数都相同的向量表达式，检查器就会将这些表达式计为一次计算。其他路径仍会独立接受检查。`check` 和 `--emit rust` 都不会执行汇编检查。
 
 [路径检查器](../src/simd/paths.rs)会先从带类型的中间表示中统计每条正常返回路径上的向量运算、元素类型和次数，再沿着目标函数中的跳转和顺序执行路径检查实际指令。每条机器代码的返回路径都必须满足至少一组源码要求，并且每组要求都必须有对应的返回路径。因为优化器可能把两个分支都改成无条件计算，所以同一条机器路径可以满足多组要求。检查器不会将互斥分支中的指令相加，也不会计入无条件跳转跳过的指令。
 

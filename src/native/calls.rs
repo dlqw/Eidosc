@@ -153,9 +153,11 @@ impl Native<'_> {
                 "{{let left={x};let right={};parallel::join(move ||left.call(()),move ||right.call(()))}}",
                 xs[1]
             ),
-            "File.withRead" | "File.withWrite" => {
+            "File.withRead" | "File.withWrite" | "File.withCreate" => {
                 let action = if n == "File.withRead" {
                     "open"
+                } else if n == "File.withCreate" {
+                    "create_new"
                 } else {
                     "create"
                 };

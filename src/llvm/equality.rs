@@ -1,6 +1,7 @@
 //! Structural equality borrows operands and compares only active fields.
 //! Never use address equality: even a shared object can contain a NaN.
 use super::*;
+mod containers;
 mod walk;
 
 impl Backend<'_> {
@@ -46,6 +47,7 @@ impl Backend<'_> {
             _ if let Some(fields) = layout::record(self.world, t) => {
                 self.eq_fields(&mut code, &repr, None, fields, at)?
             }
+            "Queue.Queue" => self.iterative_equality(&mut code, t, at)?,
             _ if memory::managed(self.world, t)
                 && self
                     .world

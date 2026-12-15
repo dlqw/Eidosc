@@ -16,6 +16,8 @@ main :: () => Callback.withRegistered(x => x + 1, token => Callback.invoke(token
 
 | 操作 | 结果和效果 |
 | --- | --- |
+| `Callback.withScoped(f, token => body)` | 程序会在登记成功后执行一次回调，并且会在回调正常返回或通过 `?` 提前返回时注销句柄。登记失败时，程序会跳过回调并且返回 `None`。 |
+| `Callback.invokeScoped(token, arg)` | 程序只能在定义句柄的回调或其嵌套作用域中直接调用这个函数。编译器会拒绝保存、返回或通过普通闭包捕获该句柄，并且会报告 `E402`。 |
 | `Callback.register(f)` | 登记成功后会返回 `Some(token)`。原生登记表无法分配条目或者编号已经用尽时，操作会返回 `None`。这个操作会产生 `FFI` 效果。 |
 | `Callback.invoke(token, arg)` | 如果句柄和签名有效，运行时就会调用闭包并且返回 `Some(value)`。否则，运行时会释放已经求值的参数并且返回 `None`。类型检查器会保留 `FFI` 和闭包自身的效果。 |
 | `Callback.unregister(token)` | 成功注销会返回 `true`。重复注销、未知句柄或者签名不匹配都会返回 `false`。这个操作会产生 `FFI` 效果。 |

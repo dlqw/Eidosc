@@ -56,7 +56,7 @@ impl Expander {
                 })
         };
         let graph = quoted("Graph.");
-        let callbacks = quoted("Callback.withRegistered");
+        let callbacks = quoted("Callback.with") || quoted("Callback.invokeScoped");
         for (key, signature) in &mut stage.typed {
             let head = &stage.entries[key];
             *signature =
@@ -204,7 +204,7 @@ impl Expander {
         if matches!(&e.node,Node::Var(n) if n.trim_start_matches("::").starts_with("Graph.")) {
             self.graph = true;
         }
-        if matches!(&e.node,Node::Var(n) if n.trim_start_matches("::") == "Callback.withRegistered")
+        if matches!(&e.node,Node::Var(n) if matches!(n.trim_start_matches("::"), "Callback.withRegistered" | "Callback.withScoped" | "Callback.invokeScoped"))
         {
             self.callbacks = true;
         }

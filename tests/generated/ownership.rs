@@ -261,3 +261,47 @@ fn republishing_worker_results_keeps_closures_and_dynamic_receivers_live() {
         assert_eq!(run(&program, engine).unwrap(), oracle, "{engine:?}");
     }
 }
+
+#[test]
+fn nested_shared_graphs_survive_scoped_callback_success_and_early_exit() {
+    let mut rng = Seed::new();
+    let mut cases = vec![];
+    let mut expected = vec![];
+    for _ in 0..32 {
+        let xs = (0..rng.next(10)).map(|_| rng.next(100)).collect::<Vec<_>>();
+        let i = rng.next(12);
+        let j = rng.next(5);
+        cases.push(format!("({xs:?},{i},{j})"));
+        let captured = if j < 3 { xs.get(i) } else { None };
+        let result = captured.map_or("None".into(), |n| format!("Some({n})"));
+        expected.push(format!("(Some({result}), {xs:?})"));
+    }
+    let program = CheckedProgram::analyze(&format!(
+        r#"
+        exercise :: (Array(i32), i32, i32) ->{{FFI}} (Option(Option(i32)),Array(i32)) {{
+            ((xs,i,j)) => {{
+                shared := [xs,xs];
+                graph := [shared,shared,shared];
+                value := Callback.withScoped(k => get(graph,k), token => {{
+                    row := Callback.invokeScoped(token,j)??;
+                    list := get(row,1)?;
+                    get(list,i)
+                }});
+                (value,xs)
+            }}
+        }}
+        main :: () => fold(fn(out,item) {{ Array.append(out,exercise(item)) }},[],[{}]);
+    "#,
+        cases.join(",")
+    ))
+    .unwrap();
+    let oracle = format!("[{}]\n", expected.join(", "));
+    for engine in [
+        Engine::Interpreter,
+        Engine::Llvm(0),
+        Engine::Llvm(4096),
+        Engine::Rust,
+    ] {
+        assert_eq!(run(&program, engine).unwrap(), oracle, "{engine:?}");
+    }
+}
