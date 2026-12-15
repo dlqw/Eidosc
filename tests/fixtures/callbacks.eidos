@@ -5,6 +5,32 @@ extern "C" save_token: Callback(i32 ->{FFI} i32) ->{FFI} bool;
 extern "C" checkpoint: i32 ->{FFI} i32;
 extern "C" arm_failure: () ->{FFI} ();
 extern "C" verify_callbacks: () ->{FFI} i32;
+extern "C" start_scoped: Callback(i32 ->{FFI} i32) ->{FFI} bool;
+
+reader :: (values, index) => fn() { get(get(values, index) orelse [], 0) orelse 0 };
+
+// Return closures from both workers, then retain the shared child through
+// several aliases in a callback invoked by a foreign thread.
+prepare :: (base) {
+    child := [base + 1];
+    values := [child, child];
+    (f, g) := Parallel.join(fn() { reader(values, 0) }, fn() { reader(values, 1) });
+    choices := [f, g, f];
+    fn(x) {
+        offset := unsafe { checkpoint(x) };
+        read := get(choices, 1) orelse f;
+        offset + read()
+    }
+}
+
+@export
+pub scoped :: i32 ->{FFI} bool {
+    (base) => Callback.withRegistered(prepare(base), token => {
+        _ := unsafe { start_scoped(token) };
+        missing := get([base], 1)?;
+        Some(missing)
+    }) == Some(None),
+}
 
 save :: Option(Callback(i32 ->{FFI} i32)) ->{FFI} bool {
     (None) => false,
@@ -13,13 +39,7 @@ save :: Option(Callback(i32 ->{FFI} i32)) ->{FFI} bool {
 
 @export
 pub install :: i32 ->{FFI} bool {
-    (base) => {
-        values := [base, base + 1];
-        save(Callback.register(fn(x) {
-            offset := unsafe { checkpoint(x) };
-            offset + (get(values, 1) orelse 0)
-        }))
-    },
+    (base) => save(Callback.register(prepare(base))),
 }
 
 @export

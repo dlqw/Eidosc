@@ -83,7 +83,7 @@ impl Native<'_> {
                 self.w,
                 &mut self.layouts,
                 &from,
-                self.rank.slots(&parameter),
+                &self.rank.slots(&parameter),
                 i.at,
             )?;
         }
@@ -131,14 +131,14 @@ impl Native<'_> {
             return Ok(tuple(
                 slots
                     .iter()
-                    .map(|t| select(entries, t))
+                    .map(|t| select(&entries, t))
                     .collect::<Result<Vec<_>>>()?,
             ));
         }
         let entry = crate::representation::entry(self.w, ty, &self.layouts);
         self.rank
             .require(source, std::slice::from_ref(&entry), at)?;
-        select(self.rank.slots(source), &entry)
+        select(&self.rank.slots(source), &entry)
     }
 
     pub(super) fn call_args(&mut self, ty: &Ty, args: &[Expr], env: &Env) -> Result<Vec<String>> {
@@ -252,7 +252,7 @@ impl Native<'_> {
         if t.alpha_equivalent(&x.ty) {
             return self.expr(x, env);
         }
-        let slots = self.rank.slots(t).to_vec();
+        let slots = self.rank.slots(t);
         if let Node::Var(n) = &x.node
             && let Some(source @ Ty::Forall(..)) = env.schemes.get(n)
         {

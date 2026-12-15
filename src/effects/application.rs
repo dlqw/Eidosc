@@ -13,12 +13,64 @@ struct Inclusion {
 pub(crate) struct Application(Vec<Inclusion>);
 
 impl Application {
+    pub fn accept_scheme(
+        &mut self,
+        s: &mut Solver,
+        expected: &Ty,
+        actual: &Ty,
+        fixed: BTreeSet<Ty>,
+        at: usize,
+    ) -> Result<()> {
+        let mut deferred = Vec::new();
+        s.check_scheme(
+            expected,
+            actual,
+            fixed,
+            at,
+            |probe, required, supplied, at| {
+                let mut inside = Self::default();
+                inside.accept(probe, required, supplied, at)?;
+                for edge in inside.0 {
+                    let allowed = probe.resolve(&edge.allowed);
+                    let supplied = probe.resolve(&edge.supplied);
+                    // A row bound by this forall cannot be exported to the
+                    // surrounding application. Free rows, on the other hand,
+                    // must include the demands of all arguments together.
+                    let rigid = |row: &Ty| {
+                        Effects::from_term(row)
+                            .tails
+                            .iter()
+                            .any(|t| !matches!(t, Ty::Var(_)))
+                    };
+                    if allowed.vars().is_empty() || rigid(&allowed) || rigid(&supplied) {
+                        probe.include_effects(&allowed, &supplied, edge.at)?;
+                    } else {
+                        deferred.push(Inclusion {
+                            allowed,
+                            supplied,
+                            at: edge.at,
+                        });
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        self.0.extend(deferred);
+        Ok(())
+    }
+
     pub fn accept(&mut self, s: &mut Solver, expected: &Ty, actual: &Ty, at: usize) -> Result<()> {
         let (expected, actual) = (s.resolve(expected), s.resolve(actual));
         if expected == actual {
             return Ok(());
         }
         match (&expected, &actual) {
+            // The arguments of higher-order callbacks are compared in
+            // reverse order below. At a nested binder we still need arrow
+            // inclusion, not the equality used for invariant data fields.
+            (Ty::Forall(..), Ty::Forall(..)) => {
+                self.accept_scheme(s, &expected, &actual, actual.vars(), at)
+            }
             (Ty::Fn(..), Ty::Var(_)) => {
                 // An unannotated callback owns its own row. Equating it
                 // with the caller's allowed row would force it to perform

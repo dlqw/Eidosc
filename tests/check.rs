@@ -345,6 +345,75 @@ fn method_constraints_respect_kinds_visibility_and_distinct_parameter_scopes() {
 }
 
 #[test]
+fn quantified_callback_effects_follow_subset_and_union_for_every_io_ffi_pair() {
+    // Index bits encode independent effects. Derive the expected subset
+    // and union without using the compiler's effect-row operations.
+    let rows = ["", "{IO}", "{FFI}", "{IO,FFI}"];
+    for (a, left) in rows.iter().enumerate() {
+        for (b, right) in rows.iter().enumerate() {
+            let definitions = format!("
+                first :: t ->{left} t {{ (x) => x }}
+                second :: t ->{right} t {{ (x) => x }}
+                consume :: (forall b. b ->{right} b) ->{{IO,FFI}} (i32,bool) {{
+                    (f) => (f(42),f(true))
+                }}
+                accept :: ((forall a. a ->{left} a) ->{{IO,FFI}} (i32,bool)) ->{{IO,FFI}} (i32,bool) {{
+                    (consumer) => consumer(x=>x)
+                }}
+                both :: (forall a. a ->{{e}} a) -> (forall b. b ->{{e}} b) ->{{e}} (i32,bool) {{
+                    (f,g) => (f(42),g(true))
+                }}");
+            for call in ["consume(first)", "accept(consume)"] {
+                let source = format!("{definitions} main :: () => {call};");
+                if a & b == a {
+                    ok(&source);
+                } else {
+                    bad(&source, "E303");
+                }
+            }
+            let bound = |row: &str, call: &str| {
+                format!("{definitions} main :: () ->{row} (i32,bool) {{ () => {call} }}")
+            };
+            for call in ["both(first,second)", "both(first)(second)"] {
+                ok(&bound(rows[a | b], call));
+                if a | b != a {
+                    bad(&bound(left, call), "E304");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_quantifiers_preserve_variance_and_reject_escaping_witnesses() {
+    let source = include_str!("fixtures/ranked_effects.eidos")
+        .split("main ::")
+        .next()
+        .unwrap();
+    for call in [
+        "loggedUse(reader)",
+        "loggedUse(choose(true))",
+        "loggedUse(choose(false))",
+    ] {
+        bad(&format!("{source} main :: () => {call};"), "E303");
+    }
+    let reversed = source
+        .replace("b -> b", "b ->{IO} b")
+        .replace("x ->{IO} x", "x -> x");
+    bad(&format!("{reversed} main :: () => pass(run);"), "E303");
+    for body in ["id(42)", "Some(value)", "id([value])"] {
+        bad(
+            &format!("{source} main :: () => run(fn(id,value){{{body}}});"),
+            "E303",
+        );
+    }
+    bad(
+        &format!("{source} main :: () -> i32 {{ () => pureUse(logger) }}"),
+        "E304",
+    );
+}
+
+#[test]
 fn contextual_quantifiers_preserve_effect_and_escape_checks() {
     let consume = "go :: ((forall a. a->a) -> (i32,bool)) -> (i32,bool) { (k) => k(x=>x) }";
     bad(

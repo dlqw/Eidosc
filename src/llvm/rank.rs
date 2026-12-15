@@ -99,7 +99,7 @@ impl Pass {
             let available = self.indirect.slots(&from);
             if required.iter().any(|t| available.binary_search(t).is_err()) {
                 let next = self.fields.get_or_insert_with(|| self.indirect.clone());
-                next.require(&from, required, at)?;
+                next.require(&from, &required, at)?;
                 ready = false;
             }
         }
@@ -108,7 +108,7 @@ impl Pass {
 
     pub fn input(&self, t: &Ty) -> Ty {
         if matches!(t, Ty::Forall(..)) {
-            Ty::adapter_table(self.indirect.slots(t).to_vec())
+            Ty::adapter_table(self.indirect.slots(t))
         } else {
             t.clone()
         }
@@ -203,7 +203,7 @@ impl Bridge {
             params.push(format!("{repr} %r{k}"));
             let (ty, value) = if matches!(t, Ty::Forall(..)) {
                 let needed = self.entries(&b.rank, k)?.to_vec();
-                let from = b.rank.indirect.slots(t).to_vec();
+                let from = b.rank.indirect.slots(t);
                 let ty = layout::ty(b.world, &Ty::adapter_table(needed.clone()), self.at)?;
                 let table = poly::TableValue {
                     slots: &from,

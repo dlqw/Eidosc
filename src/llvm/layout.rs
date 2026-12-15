@@ -109,10 +109,10 @@ impl Frame {
         let outputs = outputs
             .as_deref()
             .or_else(|| tables.result(&result_ty))
+            .map(<[Ty]>::to_vec)
             .or_else(|| {
                 matches!(result_ty, Ty::Forall(..)).then(|| b.rank.indirect.slots(&result_ty))
-            })
-            .map(<[Ty]>::to_vec);
+            });
         let adapters = Adapters::infer(
             b.world,
             b.module,

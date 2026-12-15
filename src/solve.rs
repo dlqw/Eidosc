@@ -202,13 +202,13 @@ impl Solver {
     ) -> Result<()> {
         self.check_scheme(expected, actual, fixed, at, Self::accept)
     }
-    fn check_scheme(
+    pub(crate) fn check_scheme(
         &mut self,
         expected: &Ty,
         actual: &Ty,
         mut fixed: BTreeSet<Ty>,
         at: usize,
-        compare: fn(&mut Solver, &Ty, &Ty, usize) -> Result<()>,
+        compare: impl FnOnce(&mut Solver, &Ty, &Ty, usize) -> Result<()>,
     ) -> Result<()> {
         let expected = self.resolve(expected);
         let actual = self.resolve(actual);

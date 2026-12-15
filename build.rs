@@ -9,12 +9,16 @@ use std::{
     process::Command,
 };
 
+#[path = "runtime/noalloc.rs"]
+mod noalloc;
+
 fn main() {
     let host = env::var("TARGET").unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=runtime/format.rs");
     println!("cargo:rerun-if-changed=runtime/file.rs");
     println!("cargo:rerun-if-changed=runtime/text.rs");
+    println!("cargo:rerun-if-changed=runtime/noalloc.rs");
     println!("cargo:rustc-env=EIDOS_HOST_TARGET={host}");
     println!("cargo:rerun-if-env-changed=EIDOS_RUNTIME_TARGETS");
     println!("cargo:rerun-if-env-changed=EIDOS_RUNTIME_SYSROOT");
@@ -54,6 +58,12 @@ fn main() {
     }
     index.push(']');
     fs::write(out.join("runtime_index.rs"), index).unwrap();
+    // All bundled targets must have passed the same check.
+    fs::write(
+        out.join("runtime_noalloc.rs"),
+        format!("&{:?}", noalloc::ROOTS),
+    )
+    .unwrap();
 }
 
 fn compile(target: &str, out: &Path, sysroot: Option<&Path>) {
@@ -72,7 +82,7 @@ fn compile(target: &str, out: &Path, sysroot: Option<&Path>) {
             "--edition=2024",
             "--crate-name=eidos_format",
             "--crate-type=staticlib",
-            "--emit=obj,link",
+            "--emit=obj,link,llvm-ir",
             "-Cpanic=abort",
             "-Clto=fat",
             "-Ccodegen-units=1",
@@ -87,4 +97,7 @@ fn compile(target: &str, out: &Path, sysroot: Option<&Path>) {
         .status()
         .expect("cannot build Eidos formatting runtime");
     assert!(status.success(), "Eidos runtime build failed for {target}");
+    let ir = fs::read_to_string(out.join("eidos_format.ll")).unwrap();
+    noalloc::verify(&ir, noalloc::ROOTS)
+        .unwrap_or_else(|path| panic!("unverified runtime allocation on {target}: {path}"));
 }

@@ -66,6 +66,18 @@ fn execute(mut unit: LlvmUnit, expected: &str, count: bool) {
 }
 
 #[test]
+fn quantified_effect_variance_preserves_the_indirect_calling_convention() {
+    let source = include_str!("fixtures/ranked_effects.eidos");
+    let expected = "true\n42\n(11, 42, 42, 11, 42, ([42], Some(true)))";
+    let program = CheckedProgram::analyze(source).unwrap();
+    assert_eq!(program.interpret("main").unwrap().trim(), expected);
+    reference_backend(&program, expected);
+    for budget in [0, 4096] {
+        balanced(unit(&program, budget), expected);
+    }
+}
+
+#[test]
 fn indirect_callbacks_drop_shared_captures_on_failed_guards_and_early_returns() {
     let src = r#"
         project :: (xs,position) => fn(fallback) { get(xs,position) orelse fallback };

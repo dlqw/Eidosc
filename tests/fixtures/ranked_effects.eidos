@@ -1,0 +1,28 @@
+pureUse :: ((forall a. a -> a) ->{IO} i32) ->{IO} i32 {
+    (consume) => consume(x => x),
+}
+
+loggedUse :: ((forall a. a ->{IO} a) ->{IO} i32) ->{IO} i32 {
+    (consume) => consume(trace),
+}
+
+reader :: (forall x. x -> x) -> i32 { (f) => f(11) }
+logger :: (forall y. y ->{IO} y) ->{IO} i32 {
+    (f) => { _ := f(true); f(42) },
+}
+
+choose :: bool -> (forall t. t -> t) ->{IO} i32 {
+    (true) => reader,
+    (false) => logger,
+}
+
+run :: (forall f,a. (forall b. b -> b) -> f(a) ->{IO} f(a)) ->{IO} (Array(i32), Option(bool)) {
+    (k) => (k(x => x, [42]), k(x => x, Some(true))),
+}
+
+pass :: ((forall g,t. (forall x. x ->{IO} x) -> g(t) ->{IO} g(t)) ->{IO} (Array(i32), Option(bool))) ->{IO} (Array(i32), Option(bool)) {
+    (task) => task(fn(id, value) { id(value) }),
+}
+
+main :: () => (pureUse(reader), loggedUse(logger), pureUse(logger),
+               pureUse(choose(true)), pureUse(choose(false)), pass(run));

@@ -15,6 +15,7 @@
 
 typedef struct { bool ok; int32_t result; } Status;
 extern bool ed_install(int32_t);
+extern bool ed_scoped(int32_t);
 extern bool ed_reject(int32_t);
 extern Status ed_dispatch(uint64_t, int32_t);
 extern bool ed_forget(uint64_t);
@@ -87,6 +88,25 @@ THREAD_FN(worker) {
     return 0;
 }
 
+static Thread pending;
+bool start_scoped(uint64_t token) {
+    saved = token;
+    atomic_store(&phase, 0);
+    pending = start(worker);
+    while (!atomic_load(&phase)) YIELD();
+    if (atomic_load(&phase) != 1) abort();
+    return true;
+}
+
+static bool run_scoped(int32_t n) {
+    if (!ed_scoped(n)) abort();
+    // The token has expired, but the worker still needs its private edge.
+    bool gone = !ed_dispatch(saved, 7).ok && !ed_forget(saved);
+    atomic_store(&phase, 2);
+    join(pending);
+    return gone && answer.ok && answer.result == n && allocations == releases;
+}
+
 static bool run_concurrent(int32_t n) {
     if (!ed_install(n)) return false;
     atomic_store(&phase, 0);
@@ -149,6 +169,9 @@ int32_t verify_callbacks(void) {
         CHECK(s.ok && s.result == k+10 && ed_forget(ids[k]));
         CHECK(!ed_dispatch(ids[k], 7).ok);
     }
-    for (int n=0; n<64; ++n) CHECK(run_concurrent(n));
+    for (int n=0; n<64; ++n) {
+        CHECK(run_concurrent(n));
+        CHECK(run_scoped(n));
+    }
     return allocations == releases;
 }

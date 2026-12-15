@@ -38,6 +38,14 @@ fn combine(
     if a == b {
         return Ok(a);
     }
+    if matches!((&a, &b), (Ty::Forall(..), Ty::Forall(..))) {
+        if compatible(&a, &b) {
+            return Ok(if upper { a } else { b });
+        }
+        if compatible(&b, &a) {
+            return Ok(if upper { b } else { a });
+        }
+    }
     if let (Ty::Fn(x, e, r), Ty::Fn(y, d, t)) = (&a, &b) {
         let input = combine(s, x, y, !upper, fixed, at)?;
         let output = combine(s, r, t, upper, fixed, at)?;

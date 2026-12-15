@@ -30,25 +30,55 @@ impl Indirect {
     // containing this field. Number them by first occurrence, preserving
     // equality between repeated parameters and separate forall scopes.
     fn key(scheme: &Ty) -> Ty {
+        // Arrow effects constrain calls, but are not part of the calling
+        // convention. A consumer passed contravariantly and its caller
+        // must agree on the number and order of table entries.
         let mut free = Map::new();
-        scheme.canonical_binders().transform(&mut |ty| {
-            if let Ty::Var(id) = ty {
-                let next = free.len() as u32;
-                Some(Ty::Var(*free.entry(*id).or_insert(next)))
-            } else {
-                None
-            }
-        })
+        Self::arrows(scheme, scheme, false)
+            .canonical_binders()
+            .transform(&mut |ty| {
+                if let Ty::Var(id) = ty {
+                    let next = free.len() as u32;
+                    Some(Ty::Var(*free.entry(*id).or_insert(next)))
+                } else {
+                    None
+                }
+            })
     }
 
     pub fn has_open_schemes(&self) -> bool {
         self.open
     }
 
-    pub fn slots(&self, quantified: &Ty) -> &[Ty] {
+    // Change only arrows present in the scheme, never a function supplied
+    // as a type argument. Retain variable rows and their instantiations.
+    fn arrows(pattern: &Ty, ty: &Ty, restore: bool) -> Ty {
+        match (pattern, ty) {
+            (Ty::Fn(x, row, z), Ty::Fn(a, effect, b)) => {
+                let term = if matches!(&**row, Ty::Name(n) if n.starts_with('!') && !crate::solve::generic(n))
+                {
+                    if restore { *row.clone() } else { Ty::pure() }
+                } else {
+                    *effect.clone()
+                };
+                Self::arrows(x, a, restore).arrow(term, Self::arrows(z, b, restore))
+            }
+            (Ty::Forall(_, p), Ty::Forall(names, body)) => {
+                Ty::Forall(names.clone(), Box::new(Self::arrows(p, body, restore)))
+            }
+            _ => ty.clone(),
+        }
+    }
+    pub fn slots(&self, quantified: &Ty) -> Vec<Ty> {
+        let Ty::Forall(_, pattern) = quantified else {
+            return vec![];
+        };
         self.tables
             .get(&Self::key(quantified))
-            .map_or(&[], Vec::as_slice)
+            .into_iter()
+            .flatten()
+            .map(|ty| Self::arrows(pattern, ty, true))
+            .collect()
     }
     /// A quantified data field has a printable value even if no projection
     /// instantiates it. Pick a closed representation using the entry rules.
@@ -70,6 +100,13 @@ impl Indirect {
             return Ok(());
         }
         let key = Self::key(quantified);
+        let Ty::Forall(_, pattern) = quantified else {
+            return Err(unsupported(at, "expected an indirect quantified argument"));
+        };
+        let entries = entries
+            .iter()
+            .map(|ty| Self::arrows(pattern, ty, false))
+            .collect::<Vec<_>>();
         if self
             .tables
             .get(&key)
@@ -81,7 +118,7 @@ impl Indirect {
         let target = std::sync::Arc::make_mut(&mut self.tables)
             .entry(key)
             .or_default();
-        for t in entries {
+        for t in &entries {
             t.check_instantiation("indirect quantified argument", at)?;
             if !t.vars().is_empty() {
                 return Err(unsupported(
@@ -220,7 +257,7 @@ impl<'a> Demands<'a> {
             .or_default()
             .extend(slots.iter().cloned());
         if frame == 0 {
-            self.indirect.insert((i.dst, index, None), slots.to_vec());
+            self.indirect.insert((i.dst, index, None), slots);
         }
     }
 
@@ -257,7 +294,7 @@ impl<'a> Demands<'a> {
                 self.uses
                     .entry((frame, i.dst))
                     .or_default()
-                    .extend(b.indirect.slots(&scheme).iter().cloned());
+                    .extend(b.indirect.slots(&scheme));
             }
             match &i.op {
                 Op::Construct { .. } | Op::Tuple
@@ -446,8 +483,9 @@ impl Adapters {
             ..Default::default()
         };
         let result = solver.resolve(&body.result);
-        let outputs =
-            outputs.or_else(|| matches!(result, Ty::Forall(..)).then(|| indirect.slots(&result)));
+        let fallback = (outputs.is_none() && matches!(result, Ty::Forall(..)))
+            .then(|| indirect.slots(&result));
+        let outputs = outputs.or(fallback.as_deref());
         if let Some(outputs) = outputs {
             for block in &body.blocks {
                 if let End::Return(v) = block.end {

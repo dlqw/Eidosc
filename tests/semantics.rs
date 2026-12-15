@@ -209,6 +209,34 @@ fn independent_effect_rows_merge_without_equating_the_callbacks() {
 }
 
 #[test]
+fn quantified_callbacks_share_effects_across_argument_groups() {
+    let source = r#"
+        use :: (forall a. a ->{e} a) -> (forall b. b ->{e} b) ->{e} (i32, bool) {
+            (f,g) => (f(42),g(true))
+        }
+        three :: (forall f,a. (forall b. b ->{e} b) -> f(a) ->{e} f(a)) ->
+            (forall c. c ->{e} c) ->{e} (Array(i32),Option(bool)) {
+            (k,f) => (k(f,[42]),k(f,Some(true)))
+        }
+    "#;
+    agrees(
+        &format!(
+            "{source} main :: () {{
+        a := use(x=>x);
+        b := use(trace);
+        (use(x=>x,trace),use(trace,x=>x),a(trace),b(x=>x),use(x=>x)(trace),
+            three(fn(id,x){{id(x)}})(trace))
+    }}"
+        ),
+        "true\n42\ntrue\n42\ntrue\n[42]\nSome(true)\n((42, true), (42, true), (42, true), (42, true), (42, true), ([42], Some(true)))",
+    );
+    for call in ["use(x=>x,trace)", "use(trace,x=>x)", "use(x=>x)(trace)"] {
+        let bad = format!("{source} main :: () -> (i32,bool) {{ () => {call} }}");
+        assert_eq!(eidosc::check(&bad).unwrap_err().code, "E304");
+    }
+}
+
+#[test]
 fn direct_and_passed_functions_agree_on_grouping_and_effect_order() {
     agrees(
         r#"

@@ -1,9 +1,8 @@
 use crate::{
-    ast::{Arm, Expr, Node},
     types::Ty,
     world::{Origin, World},
 };
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Op {
@@ -196,50 +195,22 @@ pub(crate) fn disassemble(path: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+mod paths;
+use paths::Profiles;
+
 pub(crate) struct Requirement {
     pub symbol: String,
-    operations: BTreeSet<Operation>,
+    paths: Result<Profiles, String>,
 }
 
 impl Requirement {
     pub(crate) fn from_ir(w: &World, symbol: String, body: &crate::ir::FunctionIr) -> Self {
-        let operations = body
-            .blocks
-            .iter()
-            .flat_map(|b| &b.code)
-            .filter_map(|i| match &i.op {
-                crate::ir::Op::Binary(op) => Operation::arithmetic(op, &body.types[i.dst]),
-                crate::ir::Op::Direct(c) if matches!(w.names[&c.name].origin, Origin::Builtin) => {
-                    Operation::arithmetic(&c.name, &body.types[i.dst])
-                }
-                _ => None,
-            })
-            .collect();
-        Self { symbol, operations }
-    }
-    pub fn new(w: &World, symbol: String, arms: &[Arm]) -> Self {
-        fn collect(w: &World, e: &Expr, ops: &mut BTreeSet<Operation>) {
-            if let Node::Op(op, _, _) = &e.node {
-                ops.extend(Operation::arithmetic(op, &e.ty));
-            }
-            if let Node::Call(f, _) = &e.node
-                && let Node::Var(name) = &f.node
-                && w.names
-                    .get(name)
-                    .is_some_and(|s| matches!(s.origin, Origin::Builtin))
-            {
-                ops.extend(Operation::arithmetic(name, &e.ty));
-            }
-            for child in e.children() {
-                collect(w, child, ops)
-            }
+        Self {
+            symbol,
+            paths: paths::required(w, body),
         }
-        let mut operations = BTreeSet::new();
-        for expr in arms.iter().flat_map(|a| a.guard.iter().chain([&a.body])) {
-            collect(w, expr, &mut operations);
-        }
-        Self { symbol, operations }
     }
+
     pub fn verify(&self, assembly: &str) -> Result<(), String> {
         let mut lines = assembly.lines().map(str::trim);
         if !lines.any(|line| {
@@ -249,28 +220,14 @@ impl Requirement {
         }) {
             return Err("symbol absent from listing".into());
         }
-        let found: BTreeSet<_> = lines
-            .take_while(|line| {
-                !line.starts_with(".seh_endproc")
-                    && !line.starts_with(".cfi_endproc")
-                    && !line.starts_with(".globl")
-                    && !line.starts_with(".section")
-                    && symbol(line).is_none()
-            })
-            .filter_map(Operation::instruction)
-            .collect();
-        let missing = self
-            .operations
-            .difference(&found)
-            .map(|Operation(op, ty)| format!("{op:?}({ty:?})"))
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            Err(format!("missing {}", missing.join(", ")))
-        } else if found.is_empty() {
-            Err("no vector arithmetic".into())
-        } else {
-            Ok(())
-        }
+        let body = lines.take_while(|line| {
+            !line.starts_with(".seh_endproc")
+                && !line.starts_with(".cfi_endproc")
+                && !line.starts_with(".globl")
+                && !line.starts_with(".section")
+                && symbol(line).is_none()
+        });
+        paths::verify(self.paths.as_ref().map_err(Clone::clone)?, body)
     }
 }
 
@@ -281,11 +238,12 @@ mod tests {
     fn checks_all_operations_within_one_symbol() {
         let req = Requirement {
             symbol: "ed_f".into(),
-            operations: [
-                Operation(Op::Add, Element::F32),
-                Operation(Op::Mul, Element::F32),
+            paths: Ok([[
+                (Operation(Op::Add, Element::F32), 1),
+                (Operation(Op::Mul, Element::F32), 1),
             ]
-            .into(),
+            .into()]
+            .into()),
         };
         for listing in [
             "other_ed_f:\nmulps\naddps",
@@ -304,17 +262,56 @@ mod tests {
             "0000 <_ed_f>:\n  ac: fmul.4s v0, v1, v2\n  b0: fadd.4s v0, v0, v1",
             "0000 <ed_f>:\n0: vmulps\n5: vaddps",
         ] {
-            req.verify(listing).unwrap();
+            req.verify(&format!("{listing}\nret")).unwrap();
         }
     }
+    #[test]
+    fn checks_each_return_instead_of_pooling_sibling_or_dead_instructions() {
+        let mul = Operation(Op::Mul, Element::F32);
+        let add = Operation(Op::Add, Element::F32);
+        let req = Requirement {
+            symbol: "ed_f".into(),
+            paths: Ok([[(mul, 1), (add, 1)].into()].into()),
+        };
+        for body in [
+            "jne .Lf\nmulps\nretq\n.Lf:\naddps\nretq",
+            "jmp .Lend\nmulps\n.Lend:\naddps\nretq",
+            "mulps\naddps\njmp *%rax",
+            "mulps\naddps\nb.ne .Loutside\nret",
+            "0: cbz w0, 0xc <ed_f+0xc>\n4: fmul v0.4s, v2.4s\n8: fadd v0.4s, v1.4s\nc: ret",
+            "0: je 0x8 <ed_f+0x8>\n2: mulps\n4: addps\n6: retq\n8: mulss\na: addss\nc: retq",
+        ] {
+            assert!(req.verify(&format!("ed_f:\n{body}")).is_err(), "{body}");
+        }
+        for body in [
+            "mulps\n.Lloop:\naddps\njne .Lloop\naddss\nretq",
+            "0: cbnz w0, 0xc\n4: fmul v0.4s, v1.4s\n8: b 0x10\nc: fmul v2.4s, v3.4s\n10: fadd v0.4s, v1.4s\n14: ret",
+            "0: je 0x6\n2: mulps\n4: jmp 0x8\n6: mulps\n8: addps\na: retq",
+        ] {
+            req.verify(&format!("ed_f:\n{body}")).unwrap();
+        }
+        let alternatives = Requirement {
+            symbol: "ed_f".into(),
+            paths: Ok([[(mul, 1)].into(), [(add, 2)].into()].into()),
+        };
+        alternatives
+            .verify("ed_f:\njne .Lother\nmulps\nret\n.Lother:\naddps\naddps\nret")
+            .unwrap();
+        assert!(
+            alternatives
+                .verify("ed_f:\njne .Lother\nmulps\nret\n.Lother:\naddps\nret")
+                .is_err()
+        );
+    }
+
     #[test]
     fn integer_lanes_are_not_interchangeable() {
         let req = Requirement {
             symbol: "ed_i".into(),
-            operations: [Operation(Op::Add, Element::I16)].into(),
+            paths: Ok([[(Operation(Op::Add, Element::I16), 1)].into()].into()),
         };
-        req.verify("ed_i:\nvpaddw").unwrap();
-        req.verify("ed_i:\nadd v3.8h, v4.8h, v0.8h").unwrap();
+        req.verify("ed_i:\nvpaddw\nret").unwrap();
+        req.verify("ed_i:\nadd v3.8h, v4.8h, v0.8h\nret").unwrap();
         for name in [
             "paddd",
             "paddsw",
@@ -322,7 +319,7 @@ mod tests {
             "fadd v3.4s, v2.4s, v0.4s",
         ] {
             assert!(
-                req.verify(&format!("ed_i:\n{name}"))
+                req.verify(&format!("ed_i:\n{name}\nret"))
                     .unwrap_err()
                     .contains("I16")
             );

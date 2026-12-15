@@ -23,18 +23,32 @@ define internal void @parallel.release() {
 }
 
 define internal ptr @parallel.start(ptr %worker, ptr %ctx, ptr %root) {
+entry:
   %limit = call i32 @parallel.capacity()
-  %running = atomicrmw add ptr @parallel.active, i32 1 monotonic
+  %initial = load atomic i32, ptr @parallel.active monotonic, align 4
+  br label %test
+test:
+  %running = phi i32 [ %initial, %entry ], [ %prior, %reserve ]
   %available = icmp ult i32 %running, %limit
-  br i1 %available, label %start, label %local
+  br i1 %available, label %reserve, label %local
+reserve:
+  ; Only successful reservations count. Contending callers that fall
+  ; back to local execution must never transiently exceed the limit.
+  %next = add i32 %running, 1
+  %pair = cmpxchg ptr @parallel.active, i32 %running, i32 %next monotonic monotonic
+  %prior = extractvalue {i32, i1} %pair, 0
+  %reserved = extractvalue {i32, i1} %pair, 1
+  br i1 %reserved, label %start, label %test
 start:
   call void @rc.publish(ptr %root)
   %thread = call ptr @parallel.launch(ptr %worker, ptr %ctx)
   %ok = icmp ne ptr %thread, null
-  br i1 %ok, label %done, label %local
+  br i1 %ok, label %done, label %failed
 done:
   ret ptr %thread
-local:
+failed:
   call void @parallel.release()
+  br label %local
+local:
   ret ptr null
 }

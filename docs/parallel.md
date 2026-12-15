@@ -31,7 +31,7 @@ $compiler = ".\target\release\eidosc.exe"
 
 因为两个函数的执行顺序可能发生变化，所以类型检查器会拒绝带有可观察效果的回调。例如，回调直接调用 `trace` 时，编译器会报告 `E304`。[作用域检查器](../src/check/regions.rs)也会阻止普通闭包捕获数组构建器和文件句柄。至于编译期求值，[解释器](../src/eval/parallel.rs)会依次执行两个回调，并且会从同一份求值预算中扣除它们的开销。
 
-[原生调度代码](../src/llvm/parallel_budget.ll)会根据系统报告的处理器数量限制同时借出的工作线程名额。因为嵌套调用可能已经占用了所有名额，所以运行时在名额用尽或者线程创建失败时会在当前线程依次执行两个回调。Windows 实现会在等待完成后关闭线程句柄。[POSIX 实现](../src/llvm/parallel_posix.ll)会调用 `pthread_join` 回收工作线程。
+[原生调度代码](../src/llvm/parallel_budget.ll)会根据系统报告的处理器数量限制同时借出的工作线程名额。运行时会用原子比较交换操作申请名额。只有申请成功的线程才会增加计数，启动失败后运行时会立即归还这一名额。因为嵌套调用可能已经占用了所有名额，所以运行时在名额用尽或者线程创建失败时会在当前线程依次执行两个回调。Windows 实现会在等待完成后关闭线程句柄。[POSIX 实现](../src/llvm/parallel_posix.ll)会调用 `pthread_join` 回收工作线程。
 
 ## 共享对象会怎样被释放
 
@@ -61,7 +61,7 @@ cargo run --locked --bin eidosc -- run examples/parallel.eidos --sanitize thread
 
 编译器会为生成的 LLVM 函数添加 `sanitize_thread` 属性。因为预编译的运行时目标文件已经单独生成，所以这一步不会为其中的文件读写和文本格式化代码添加检查。使用者需要分开运行线程检查和[地址检查](control-flow.md)。这些测试仍然不能证明所有线程交错下的内存安全。
 
-如果开发机已经安装了 Clang、Python 和 Docker，并且本地已有 `rust:1.83-bookworm` 镜像，那么我们也可以通过[跨平台测试脚本](../tests/cross_linux.py)在 x86_64 Linux 容器中运行线程检查。脚本会在容器中使用镜像自带的 ThreadSanitizer 运行时链接程序，并且会同时核对四个程序的输出和退出状态。
+如果开发机已经安装了 Clang、Python 和 Docker，并且本地已有 `rust:1.83-bookworm` 镜像，那么我们也可以通过[跨平台测试脚本](../tests/cross_linux.py)在 x86_64 Linux 容器中运行线程检查。脚本会在容器中使用镜像自带的 ThreadSanitizer 运行时链接程序，并且会同时核对五个程序的输出和退出状态。[外部回调测试](../tests/fixtures/callbacks.c)还会为参与调用的 C 程序启用线程检查。
 
 ```powershell
 python tests/cross_linux.py target/debug/eidosc.exe --tsan

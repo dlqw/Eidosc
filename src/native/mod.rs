@@ -259,15 +259,18 @@ impl Native<'_> {
             "#[inline] "
         };
         if f.head.has("requireSimd") {
-            self.simd
-                .push(crate::simd::Requirement::new(self.w, name.clone(), &arms))
+            self.simd.push(crate::simd::Requirement::from_ir(
+                self.w,
+                name.clone(),
+                &self.ir.bodies[n],
+            ))
         }
         writeln!(self.out, "{attrs}fn {name}({args})->{ret}{{{body}}}").unwrap();
         Ok(())
     }
     fn rust_ty(&mut self, t: &Ty) -> String {
         if matches!(t, Ty::Forall(..)) {
-            let slots = self.rank.slots(t).to_vec();
+            let slots = self.rank.slots(t);
             return tuple(slots.iter().map(|entry| self.rust_ty(entry)));
         }
         if let Some(entries) = t.adapter_fields() {

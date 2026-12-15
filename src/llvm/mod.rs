@@ -29,6 +29,7 @@ mod host;
 mod layout;
 mod location;
 mod memory;
+mod noalloc;
 mod parallel;
 mod partial;
 mod poly;
@@ -344,6 +345,7 @@ impl<'a> Backend<'a> {
             self.writer()
         }
         self.host_services(writer)?;
+        self.verify_noalloc()?;
         if let Some(debug) = self.debug {
             self.output.push_str(&debug.finish());
         }

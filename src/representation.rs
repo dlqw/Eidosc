@@ -68,7 +68,7 @@ pub(crate) fn physical(w: &LayoutContext<'_>, ty: &Ty, entries: &Entries) -> Ty 
                     .iter()
                     .map(|field| {
                         if matches!(field, Ty::Forall(..)) {
-                            Ty::adapter_table(rank.slots(field).to_vec())
+                            Ty::adapter_table(rank.slots(field))
                         } else {
                             physical(w, field, entries)
                         }
@@ -218,7 +218,7 @@ impl FieldLayout {
                 if matches!(field, Ty::Forall(..))
                     && let Some(rank) = &w.field_layouts
                 {
-                    return Ty::adapter_table(rank.slots(&field).to_vec());
+                    return Ty::adapter_table(rank.slots(&field));
                 }
                 if let Some(entries) = &self.entries {
                     physical(w, &field, entries)

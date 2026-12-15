@@ -88,6 +88,19 @@ fn observed_threads(source: &str, fixture: &str, entry: &str) {
 }
 
 #[test]
+fn nested_file_scopes_close_once_in_reverse_order_and_release_captures() {
+    observe_runtime(
+        include_str!("fixtures/scope_lifetime.eidos"),
+        "tests/fixtures/scope_lifetime.c",
+        "main",
+        |ir| {
+            ir.replace("@eidos_rt_open(", "@observed_open(")
+                .replace("@eidos_rt_close(", "@observed_close(")
+        },
+    );
+}
+
+#[test]
 fn nested_joins_release_worker_permits_and_owners_on_launch_failure() {
     observe_runtime(
         include_str!("fixtures/nested.eidos"),
@@ -792,6 +805,31 @@ fn simd_object_and_cross_target_assembly() {
         assert!(cfg.write_llvm(&unit).unwrap_err().contains("E602"));
     }
 }
+#[test]
+fn simd_return_paths_are_checked_in_assembly_objects_and_cache_hits() {
+    let source = "@requireSimd pub choose :: bool -> Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) {
+        (true,x,y) => x*y, (false,x,y) => x+y }";
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let program = CheckedProgram::analyze(source).unwrap();
+        let unit = program.compile_llvm(None, Some(target)).unwrap();
+        let mixed = CheckedProgram::analyze(&source.replace("x+y", "x"))
+            .unwrap()
+            .compile_llvm(None, Some(target))
+            .unwrap();
+        for kind in [Emit::Assembly, Emit::Object] {
+            let cfg = build(dir.path().join("out"), kind);
+            assert!(!cfg.write_llvm_cached(&unit, &cache).unwrap());
+            assert!(cfg.write_llvm_cached(&unit, &cache).unwrap());
+            let prior = fs::read(&cfg.output).unwrap();
+            let err = cfg.write_llvm_cached(&mixed, &cache).unwrap_err();
+            assert!(err.contains("E602") && err.contains("return path"), "{err}");
+            assert_eq!(fs::read(&cfg.output).unwrap(), prior);
+        }
+    }
+}
+
 #[test]
 fn simd_checks_the_cached_object_and_preserves_prior_output_on_failure() {
     let source = "@requireSimd pub affine :: f32 -> f32 -> Simd(f32,4) -> Simd(f32,4) {

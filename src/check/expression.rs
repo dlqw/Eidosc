@@ -217,11 +217,12 @@ impl Checker<'_> {
     ) -> Result<()> {
         self.default_numbers(start)?;
         let fixed = self.fixed_variables(scope);
-        self.verify_scheme(scheme, actual, fixed, at)
+        self.w.solver.check_argument(scheme, actual, fixed, at)?;
+        self.record_scheme(scheme, actual);
+        Ok(())
     }
 
-    fn verify_scheme(&mut self, scheme: &Ty, actual: &Ty, fixed: Set<Ty>, at: usize) -> Result<()> {
-        self.w.solver.check_argument(scheme, actual, fixed, at)?;
+    fn record_scheme(&mut self, scheme: &Ty, actual: &Ty) {
         let vars = self.w.solver.resolve(actual).vars();
         // A declared binder supplies the missing context of an empty
         // literal, but free variables of its enclosing type do not.
@@ -230,7 +231,6 @@ impl Checker<'_> {
             .explicit
             .extend(vars.difference(&free).cloned());
         self.quantified.extend(vars);
-        Ok(())
     }
 
     fn lambda(
@@ -350,7 +350,8 @@ impl Checker<'_> {
                 let mut fixed = self.fixed_variables(scope);
                 fixed.extend(self.w.solver.resolve(&out).vars());
                 fixed.extend(self.w.solver.resolve(&eff).vars());
-                self.verify_scheme(&input, &actual, fixed, x.at)?;
+                rows.accept_scheme(&mut self.w.solver, &input, &actual, fixed, x.at)?;
+                self.record_scheme(&input, &actual);
             } else {
                 // An unknown callback may acquire the callee's row
                 // variables in contravariant positions. They are still

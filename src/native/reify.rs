@@ -148,7 +148,7 @@ impl Plan {
         } else if matches!(a, Ty::Var(_)) {
             "match *x {}".into()
         } else if matches!((a, z), (Ty::Forall(..), Ty::Forall(..))) {
-            let slots = n.rank.slots(z).to_vec();
+            let slots = n.rank.slots(z);
             n.rank.require(a, &slots, at)?;
             let source = n.rank.slots(a);
             tuple(slots.iter().map(|ty| {

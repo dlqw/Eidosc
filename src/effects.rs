@@ -19,7 +19,11 @@ impl Effects {
         match t {
             // Quantified row names and rigid witnesses are tails, never
             // labels. Keep them intact through normalization and escape checks.
-            Ty::Name(s) if crate::solve::generic(s) || s.starts_with("#rigid") => {
+            Ty::Name(s)
+                if crate::solve::generic(s)
+                    || s.starts_with("#rigid")
+                    || s.starts_with("#bound.") =>
+            {
                 self.tails.insert(t.clone());
             }
             Ty::Name(s) => self.labels.extend(
@@ -150,7 +154,12 @@ impl Solver {
     pub fn accept(&mut self, expected: &Ty, actual: &Ty, at: usize) -> Result<()> {
         let (expected, actual) = (self.resolve(expected), self.resolve(actual));
         if matches!(expected, Ty::Forall(..)) {
-            return self.check_argument(&expected, &actual, BTreeSet::new(), at);
+            let fixed = if matches!(actual, Ty::Forall(..)) {
+                actual.vars()
+            } else {
+                BTreeSet::new()
+            };
+            return self.check_argument(&expected, &actual, fixed, at);
         }
         if let (Ty::Fn(x, e, r), Ty::Fn(y, d, s)) = (&expected, &actual) {
             self.accept(y, x, at)?;
@@ -214,14 +223,22 @@ impl Solver {
 /// Verify a completed coercion without introducing new substitutions.
 /// Only arrows admit effect subtyping, with contravariant inputs.
 pub(crate) fn compatible(expected: &Ty, actual: &Ty) -> bool {
-    if expected.alpha_equivalent(actual) {
+    if expected.quantified() || actual.quantified() {
+        return aligned(&expected.canonical_binders(), &actual.canonical_binders());
+    }
+    aligned(expected, actual)
+}
+
+// Align all binders once. Restarting the numbering at each nested forall
+// could identify a shadowed name with an enclosing binder.
+fn aligned(expected: &Ty, actual: &Ty) -> bool {
+    if expected == actual {
         return true;
     }
     match (expected, actual) {
+        (Ty::Forall(a, x), Ty::Forall(b, y)) => a == b && aligned(x, y),
         (Ty::Fn(x, e, r), Ty::Fn(y, d, t)) => {
-            compatible(y, x)
-                && Effects::from_term(d).subset(&Effects::from_term(e))
-                && compatible(r, t)
+            aligned(y, x) && Effects::from_term(d).subset(&Effects::from_term(e)) && aligned(r, t)
         }
         _ => false,
     }

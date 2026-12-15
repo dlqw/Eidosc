@@ -10,6 +10,7 @@ CASES = {
     "tests/fixtures/stack_usage": "1",
     "examples/parsers": '(Some(["b", "c"]), None, Some(42), None)',
     "tests/fixtures/open_recursion": "(true, false, false, false)",
+    "tests/fixtures/ranked_effects": "true\n42\n(11, 42, 42, 11, 42, ([42], Some(true)))",
     "tests/fixtures/higher_order": "42\n2\n3\n(42, Some(42), None, Some(42), None, (Ok(42), 2), (Err(9), 3))",
     "examples/derived_functions": "7\n1\n9\n0\n(Some(40), None, 42, Some(10))",
     "tests/fixtures/open_fields": "((42, true), (false, [40, 2]), (42, true))",
@@ -105,7 +106,7 @@ def verify(image, folder):
 def verify_threads(compiler, image, folder):
     """Link instrumented Linux objects against the Rust image's matching TSan runtime."""
     cases = ("examples/parallel", "tests/fixtures/republish",
-             "tests/fixtures/shared_tree", "examples/updates")
+             "tests/fixtures/shared_tree", "examples/updates", "tests/fixtures/callbacks")
     objects = []
     for case in cases:
         obj = Path(case).name + ".o"
@@ -115,13 +116,22 @@ def verify_threads(compiler, image, folder):
             check=True,
         )
         objects.append(obj)
+        host = Path(case + ".c")
+        if host.is_file():
+            (folder / host.name).write_bytes(host.read_bytes())
     script = """
         test "$(uname -m)" = x86_64
         rt=$(find /usr/local/rustup -path '*/x86_64-unknown-linux-gnu/lib/librustc-stable_rt.tsan.a' -print -quit)
         test -f "$rt"
         for obj in "$@"; do
             echo "checking $obj" >&2
-            gcc -no-pie -o /tmp/test "$obj" -Wl,--whole-archive "$rt" -Wl,--no-whole-archive -lpthread -ldl -lm -lrt
+            host=${obj%.o}.c
+            extra=
+            if test -f "$host"; then
+                gcc -std=c11 -O1 -fsanitize=thread -c "$host" -o /tmp/host.o
+                extra=/tmp/host.o
+            fi
+            gcc -no-pie -o /tmp/test "$obj" $extra -Wl,--whole-archive "$rt" -Wl,--no-whole-archive -lpthread -ldl -lm -lrt
             TSAN_OPTIONS=halt_on_error=1 /tmp/test
         done
     """

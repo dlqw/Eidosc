@@ -61,7 +61,7 @@ impl Tables {
         if let Ty::Forall(..) = ty
             && let Some(layouts) = &w.field_layouts
         {
-            Ty::adapter_table(layouts.slots(ty).to_vec())
+            Ty::adapter_table(layouts.slots(ty))
         } else {
             self.physical(w, ty)
         }
