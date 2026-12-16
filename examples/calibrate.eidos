@@ -1,0 +1,8 @@
+add :: (x, y) => x + y;
+
+calibrate :: (offset, xs) => xs.map(add(offset));
+
+main :: () {
+    adjust := calibrate(2);
+    (adjust(Some(40)), adjust([40, 41, 42]))
+}

@@ -1,0 +1,13 @@
+@derive(Functor)
+Track :: union(a) { Track(i32 -> a) }
+
+sample :: match {
+    (Track(at), t) => at(t),
+}
+
+main :: () {
+    x := Track(t => t * t);
+    y := x.map(n => 100 - n);
+    path := range(0, 4);
+    (path.map(sample(x)), path.map(sample(y)))
+}

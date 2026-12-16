@@ -1,0 +1,284 @@
+{
+  "name": "eidos-ide",
+  "displayName": "Eidos IDE",
+  "icon": "media/eidos.png",
+  "publisher": "dlqw",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
+  "engines": {
+    "vscode": "^1.120.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Formatters",
+    "Visualization"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/extension.ts --bundle --platform=node --external:vscode --outfile=dist/extension.js --minify",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "package": "node package.cjs",
+    "prepackage": "npm run build",
+    "format": "prettier --write src media test package.cjs --single-quote --no-semi --tab-width 4 --print-width 110"
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.120.0",
+    "@vscode/vsce": "3.9.2",
+    "esbuild": "0.28.2",
+    "jsdom": "26.1.0",
+    "prettier": "3.9.8",
+    "typescript": "5.9.3",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.3.2"
+  },
+  "activationEvents": [
+    "onLanguage:eidos"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "eidos",
+        "aliases": [
+          "Eidos",
+          "eidos"
+        ],
+        "extensions": [
+          ".eidos"
+        ],
+        "icon": {
+          "light": "./media/eidos-light.svg",
+          "dark": "./media/eidos-dark.svg"
+        },
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "eidos",
+        "scopeName": "source.eidos",
+        "path": "./eidos.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "eidos",
+        "path": "./snippets.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "eidos.tree",
+        "category": "Eidos",
+        "title": "Explore Syntax Tree",
+        "icon": "$(type-hierarchy)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.generate",
+        "category": "Eidos",
+        "title": "Generate Code…",
+        "icon": "$(wand)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.fix",
+        "category": "Eidos",
+        "title": "Fix All Safe Syntax Errors",
+        "icon": "$(lightbulb)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.interpret",
+        "category": "Eidos",
+        "title": "Interpret Program",
+        "icon": "$(play)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.check",
+        "category": "Eidos",
+        "title": "Check Project",
+        "icon": "$(check)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.build",
+        "category": "Eidos",
+        "title": "Build Native Program",
+        "icon": "$(tools)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.expand",
+        "category": "Eidos",
+        "title": "Show Macro Expansion",
+        "icon": "$(symbol-misc)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.ir",
+        "category": "Eidos",
+        "title": "Inspect Intermediate Representation",
+        "icon": "$(code)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
+        "command": "eidos.restart",
+        "category": "Eidos",
+        "title": "Restart Language Server",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "eidos.logs",
+        "category": "Eidos",
+        "title": "Show Language Server Output",
+        "icon": "$(output)"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "eidos.tools",
+        "label": "Eidos"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "eidos.tree",
+          "when": "editorLangId == eidos && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "eidos.generate",
+          "when": "editorLangId == eidos && resourceScheme == file",
+          "group": "navigation@2"
+        },
+        {
+          "command": "eidos.interpret",
+          "when": "editorLangId == eidos && resourceScheme == file",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "eidos.tools",
+          "when": "editorLangId == eidos && resourceScheme == file",
+          "group": "1_modification"
+        }
+      ],
+      "eidos.tools": [
+        {
+          "command": "eidos.tree",
+          "group": "0@0"
+        },
+        {
+          "command": "eidos.generate",
+          "group": "0@1"
+        },
+        {
+          "command": "eidos.fix",
+          "group": "0@2"
+        },
+        {
+          "command": "eidos.interpret",
+          "group": "1@3"
+        },
+        {
+          "command": "eidos.check",
+          "group": "1@4"
+        },
+        {
+          "command": "eidos.build",
+          "group": "1@5"
+        },
+        {
+          "command": "eidos.expand",
+          "group": "2@6"
+        },
+        {
+          "command": "eidos.ir",
+          "group": "2@7"
+        },
+        {
+          "command": "eidos.restart",
+          "group": "2@8"
+        },
+        {
+          "command": "eidos.logs",
+          "group": "3@9"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "eidos.tree",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.generate",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.fix",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.interpret",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.check",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.build",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.expand",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.ir",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Eidos",
+      "properties": {
+        "eidos.compilerPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to eidosc. Uses the bundled compiler by default, then tries PATH in development."
+        },
+        "eidos.inlayHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inferred signatures on unannotated functions."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[eidos]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4,
+        "editor.semanticHighlighting.enabled": true
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "inventory"
+version = "0.1.0"
+entry = "src/main.eidos"
+
+[modules]
+Ledger = "src/ledger.eidos"
+Report = "src/report.eidos"
+
+[dependencies]
+Movement = { path = "movement", package = "movement", version = "^1.0" }

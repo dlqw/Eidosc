@@ -1,0 +1,6 @@
+parse :: (tokens) => Parser.tryParseAll(Parser.tryMany(
+    Parser.tryPair(Parser.tryToken("a"), Parser.label("b or c",
+        Parser.tryChoice(Parser.tryToken("b"), Parser.tryToken("c"))))
+), tokens);
+
+main :: () => (parse(["a", "b", "a", "c"]), parse(["a", "b", "a", "d"]));

@@ -1,0 +1,23 @@
+extern "C" verify_scopes: () ->{FFI} i32;
+
+nested :: (input, output, values, index) =>
+    File.withRead(input, reader => File.withWrite(output, writer => {
+        xs := get(values, index)?;
+        Some(xs)
+    }));
+
+@export
+pub exercise :: () ->{IO} bool {
+    () => {
+        item := [42];
+        values := [item, item];
+        outer := nested("x", "w", values, 0);
+        inner := nested("r", "x", values, 0);
+        early := nested("r", "w", values, 2);
+        saved := nested("r", "w", values, 1);
+        outer == None && inner == Some(None) &&
+            early == Some(Some(None)) && saved == Some(Some(Some(item)))
+    },
+}
+
+main :: () => unsafe { verify_scopes() };

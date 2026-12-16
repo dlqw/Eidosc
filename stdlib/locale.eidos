@@ -1,0 +1,43 @@
+Locale :: module {
+    pub version :: () -> Text { () => "49.0.0" }
+
+    pub named :: Text -> Option(Locale) {
+        (tag) => match {
+            (0) => None,
+            (id) => Some(Profile(id)),
+        }(resolve(tag)),
+    }
+
+    pub name :: Locale -> Text { (Profile(id)) => render(2, id, "") }
+    pub decimal :: Locale -> Decimal.Decimal -> Text {
+        (Profile(id), n) => render(0, id, Decimal.toText(n)),
+    }
+    pub bigInt :: Locale -> BigInt.BigInt -> Text {
+        (Profile(id), n) => render(0, id, BigInt.toText(n)),
+    }
+    pub integer :: Locale -> a -> Text where ScalarInteger(a) {
+        (locale, n) => bigInt(locale, BigInt.fromInt(n)),
+    }
+    pub shortDate :: Locale -> Calendar.Date -> Text {
+        (Profile(id), date) => {
+            (y, m, d) := Calendar.parts(date);
+            render(1, id, show(y * 10000 + m * 100 + d))
+        },
+    }
+
+    plural :: u32 -> Category {
+        (1) => Zero,
+        (2) => One,
+        (3) => Two,
+        (4) => Few,
+        (5) => Many,
+        (_) => Other,
+    }
+
+    pub cardinal :: Locale -> Decimal.Decimal -> Category {
+        (Profile(id), n) => plural(category(0, id, Decimal.toText(n))),
+    }
+    pub ordinal :: Locale -> Decimal.Decimal -> Category {
+        (Profile(id), n) => plural(category(1, id, Decimal.toText(n))),
+    }
+}

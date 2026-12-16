@@ -1,0 +1,167 @@
+Encoding :: module {
+    // RFC 4648. The URL-safe alphabet uses unpadded output and input.
+    parameters :: Alphabet -> (usize, usize, Array(u8)) {
+        (Base16) => (4, 1, Text.bytes("0123456789ABCDEF")),
+        (Base32) => (5, 8, Text.bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")),
+        (Base64) => (6, 4, Text.bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")),
+        (Base64Url) => (6, 1, Text.bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")),
+    }
+    byte :: u32 -> u8 { (x) => Int.wrapCast(x) }
+    widen :: u8 -> u32 { (x) => Int.wrapCast(x) }
+    index :: u32 -> usize { (x) => Int.wrapCast(x) }
+    symbol :: Array(u8) -> u32 -> u8 {
+        (alphabet, n) => Array.get(alphabet, index(n) % Array.size(alphabet)) orelse 0,
+    }
+
+    @tailrec
+    pad :: usize -> Array(u8) -> Text {
+        (group, out) if (Array.size(out) % group != 0) => pad(group, Array.append(out, 61)),
+        (_, out) => Text.fromBytes(out) orelse "",
+    }
+
+    // Only the low 'bits' bits are pending. Older bits disappear when the
+    // next group is masked or the wrapping shift discards them.
+    @tailrec
+    pack :: (usize, usize, Array(u8)) -> Array(u8) -> usize -> u32 -> usize -> Array(u8) -> Text {
+        ((width, group, chars), xs, i, acc, bits, out) if (bits >= width) => {
+            digit := symbol(chars, Int.shiftRight(acc, bits - width));
+            pack((width, group, chars), xs, i, acc, bits - width, Array.append(out, digit))
+        },
+        (config, xs, i, acc, bits, out) => {
+            (width, group, chars) := config;
+            match {
+                (Some(c)) => pack(config, xs, i + 1, Int.shiftLeft(acc, 8) + widen(c), bits + 8, out),
+                (None) if (bits == 0) => pad(group, out),
+                (None) => pad(group, Array.append(out, symbol(chars, Int.shiftLeft(acc, width - bits)))),
+            }(Array.get(xs, i))
+        },
+    }
+
+    pub encode :: Alphabet -> Array(u8) -> Text {
+        (alphabet, xs) => pack(parameters(alphabet), xs, 0, 0, 0, []),
+    }
+
+    hex :: u8 -> usize -> Result(Error, u32) {
+        (c, _) if (c >= 48 && c <= 57) => Ok(widen(c - 48)),
+        (c, _) if (c >= 65 && c <= 70) => Ok(widen(c - 55)),
+        (c, _) if (c >= 97 && c <= 102) => Ok(widen(c - 87)),
+        (_, i) => Err(At(i, InvalidCharacter)),
+    }
+    digit :: Alphabet -> u8 -> usize -> Result(Error, u32) {
+        (Base16, c, i) => hex(c, i),
+        (_, c, _) if (c >= 65 && c <= 90) => Ok(widen(c - 65)),
+        (Base32, c, _) if (c >= 50 && c <= 55) => Ok(widen(c - 24)),
+        (Base32, _, i) => Err(At(i, InvalidCharacter)),
+        (_, c, _) if (c >= 97 && c <= 122) => Ok(widen(c - 71)),
+        (_, c, _) if (c >= 48 && c <= 57) => Ok(widen(c + 4)),
+        (Base64, 43, _) => Ok(62),
+        (Base64, 47, _) => Ok(63),
+        (Base64Url, 45, _) => Ok(62),
+        (Base64Url, 95, _) => Ok(63),
+        (_, _, i) => Err(At(i, InvalidCharacter)),
+    }
+
+    @tailrec
+    padding :: Array(u8) -> usize -> usize -> Result(Error, ()) {
+        (xs, i, end) if (i == end && i == Array.size(xs)) => Ok(()),
+        (_, i, end) if (i == end) => Err(At(i, InvalidPadding)),
+        (xs, i, end) if (Array.get(xs, i) == Some(61)) => padding(xs, i + 1, end),
+        (_, i, _) => Err(At(i, InvalidPadding)),
+    }
+
+    finish :: Array(u8) -> usize -> usize -> usize -> u32 -> usize -> Array(u8) -> Result(Error, Array(u8)) {
+        (_, i, width, _, _, bits, _) if (bits >= width) => Err(At(i, InvalidLength)),
+        (_, i, _, _, acc, bits, _) if (Int.bitAnd(acc, Int.shiftLeft(1, bits) - 1) != 0) => Err(At(i - 1, NonZeroPadBits)),
+        (xs, i, _, group, _, _, out) => {
+            missing := (group - i % group) % group;
+            _ := padding(xs, i, i + missing)?;
+            Ok(out)
+        },
+    }
+
+    @tailrec
+    unpack :: (Alphabet, usize, usize) -> Array(u8) -> usize -> u32 -> usize -> Array(u8) -> Result(Error, Array(u8)) {
+        (config, xs, i, acc, bits, out) if (bits >= 8) =>
+            unpack(config, xs, i, acc, bits - 8, Array.append(out, byte(Int.shiftRight(acc, bits - 8)))),
+        (config, xs, i, acc, bits, out) => {
+            (alphabet, width, group) := config;
+            match {
+                (None) => finish(xs, i, width, group, acc, bits, out),
+                (Some(61)) => finish(xs, i, width, group, acc, bits, out),
+                (Some(c)) => match {
+                    (Err(e)) => Err(e),
+                    (Ok(n)) => unpack(config, xs, i + 1, Int.shiftLeft(acc, width) + n, bits + width, out),
+                }(digit(alphabet, c, i)),
+            }(Array.get(xs, i))
+        },
+    }
+
+    pub decode :: Alphabet -> Text -> Result(Error, Array(u8)) {
+        (alphabet, text) => {
+            (width, group, _) := parameters(alphabet);
+            unpack((alphabet, width, group), Text.bytes(text), 0, 0, 0, [])
+        },
+    }
+
+    // Encode a single URI component. '+' is a literal byte, never a space.
+    unreserved :: u8 -> bool {
+        (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+               c == 45 || c == 46 || c == 95 || c == 126,
+    }
+    nibble :: u8 -> u8 { (x) if (x < 10) => x + 48, (x) => x + 55 }
+    percent :: Array(u8) -> u8 -> Array(u8) {
+        (out, c) if (unreserved(c)) => Array.append(out, c),
+        (out, c) => Array.append(Array.append(Array.append(out, 37), nibble(c / 16)), nibble(c % 16)),
+    }
+    pub percentEncode :: Array(u8) -> Text {
+        (xs) => Text.fromBytes(Array.foldLeft(percent, [], xs)) orelse "",
+    }
+    escaped :: Array(u8) -> usize -> Result(Error, u8) {
+        (xs, i) if (i + 2 >= Array.size(xs)) => Err(At(i, InvalidLength)),
+        (xs, i) => {
+            a := hex(Array.get(xs, i + 1) orelse 0, i + 1)?;
+            b := hex(Array.get(xs, i + 2) orelse 0, i + 2)?;
+            Ok(byte(a * 16 + b))
+        },
+    }
+    @tailrec
+    unescape :: Array(u8) -> usize -> Array(u8) -> Result(Error, Array(u8)) {
+        (xs, i, out) => match {
+            (None) => Ok(out),
+            (Some(37)) => match {
+                (Ok(c)) => unescape(xs, i + 3, Array.append(out, c)),
+                (Err(e)) => Err(e),
+            }(escaped(xs, i)),
+            (Some(c)) => unescape(xs, i + 1, Array.append(out, c)),
+        }(Array.get(xs, i)),
+    }
+    pub percentDecode :: Text -> Result(Error, Array(u8)) {
+        (text) => unescape(Text.bytes(text), 0, []),
+    }
+
+    units :: bool -> Array(u8) -> u16 -> Array(u8) {
+        (true, out, c) => Array.append(Array.append(out, Int.wrapCast(c / 256)), Int.wrapCast(c)),
+        (false, out, c) => Array.append(Array.append(out, Int.wrapCast(c)), Int.wrapCast(c / 256)),
+    }
+    pub utf16BE :: Text -> Array(u8) { (s) => Array.foldLeft(units(true), [], Unicode.toUtf16(s)) }
+    pub utf16LE :: Text -> Array(u8) { (s) => Array.foldLeft(units(false), [], Unicode.toUtf16(s)) }
+    unit :: bool -> u8 -> u8 -> u16 {
+        (true, hi, lo) => Int.wrapCast(widen(hi) * 256 + widen(lo)),
+        (false, lo, hi) => Int.wrapCast(widen(hi) * 256 + widen(lo)),
+    }
+    @tailrec
+    readUnits :: bool -> Array(u8) -> usize -> Array(u16) -> Result(Error, Text) {
+        (_, xs, i, out) if (i == Array.size(xs)) => match {
+            (Ok(text)) => Ok(text),
+            (Err(Unicode.UnpairedSurrogate(j))) => Err(At(j * 2, InvalidSurrogate)),
+            (Err(_)) => Err(At(i, InvalidSurrogate)),
+        }(Unicode.fromUtf16(out)),
+        (_, xs, i, _) if (i + 1 == Array.size(xs)) => Err(At(i, InvalidLength)),
+        (big, xs, i, out) => {
+            c := unit(big, Array.get(xs, i) orelse 0, Array.get(xs, i + 1) orelse 0);
+            readUnits(big, xs, i + 2, Array.append(out, c))
+        },
+    }
+    pub fromUtf16BE :: Array(u8) -> Result(Error, Text) { (xs) => readUnits(true, xs, 0, []) }
+    pub fromUtf16LE :: Array(u8) -> Result(Error, Text) { (xs) => readUnits(false, xs, 0, []) }
+}

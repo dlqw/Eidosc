@@ -1,0 +1,17 @@
+width :: Array(Array(i32)) -> Array(i32) -> i32 -> i32 {
+    (xs, fallback, i) => len(get(xs, i) orelse fallback),
+}
+
+replace :: Array(Array(i32)) -> i32 -> Array(i32) {
+    (xs, i) => Array.append(get(xs, i) orelse [], i),
+}
+
+main :: () {
+    xs := [[40, 2], [7]];
+    fallback := [0];
+    w := width(xs, fallback, 0);
+    _ := get(xs, -1);
+    first := get(xs, 0);
+    (a, b) := Parallel.join(fn() { replace(xs, 0) }, fn() { replace(xs, 1) });
+    (w, a, b, first, xs, fallback)
+}

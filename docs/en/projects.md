@@ -1,0 +1,169 @@
+# Projects and dependencies
+
+The [weather project](../../examples/weather/Eidos.toml) has an entry file, a separate module and a local dependency. Run the following commands in PowerShell from the repository root.
+
+```powershell
+cargo build --release --locked
+$compiler = ".\target\release\eidosc.exe"
+& $compiler deps examples/weather
+& $compiler check examples/weather --locked
+& $compiler interpret examples/weather --locked
+& $compiler run examples/weather --locked --cache-stats
+& $compiler run examples/weather --locked --cache-stats
+```
+
+Both execution paths print the same result. Cache statistics go to standard error.
+
+```console
+(("daily", "°C"), [0, 10, 20, 30])
+```
+
+## Module lookup
+
+The [loader](../../src/project/mod.rs) accepts a source file, a project directory or a path to `Eidos.toml`. A source file is a standalone program. For a project, paths are relative to the manifest directory.
+
+```toml
+[package]
+name = "weather"
+version = "0.1.0"
+entry = "src/main.eidos"
+
+[modules]
+Station = "src/station.eidos"
+
+[dependencies]
+Units = { path = "units", package = "units", version = "^1.0" }
+```
+
+The [entry file](../../examples/weather/src/main.eidos) calls `Station.readings()` from the [station module](../../examples/weather/src/station.eidos). For `Units.celsius`, the loader checks the package name and version in the [dependency manifest](../../examples/weather/units/Eidos.toml) before binding its [entry file](../../examples/weather/units/temperatures.eidos) to `Units`. Module and dependency aliases begin with a capital letter. Each file parses independently, so macro errors can identify both the call and its definition.
+
+## Versions and resources
+
+The package manager recursively checks version requirements and rejects dependency cycles. After reviewing changes, use `lock` to check the project and atomically replace [Eidos.lock](../../examples/weather/Eidos.lock).
+
+```powershell
+& $compiler lock examples/weather
+& $compiler build examples/weather --locked -o target/weather.exe
+```
+
+The lockfile records the module path, package name, version and content digest of each dependency. The digest covers the manifest, sources, declared resources and downstream digests. `--locked` rejects modified dependencies even if the version number stays the same. Preserve file bytes, including line endings, across platforms.
+
+To share a local registry, add `registry = "vendor"` to the root `[package]` and `Lib = { package = "lib", version = "^1" }` to `[dependencies]`. The [resolver](../../src/project/registry.rs) searches version directories such as `vendor/lib/1.2.3/Eidos.toml`. Transitive dependencies use the root registry.
+
+Ordinary builds prefer a compatible locked version. If it is missing, the diagnostic identifies the package, version and path. Run `eidosc lock` when you want the newest compatible release.
+
+The [units package](../../examples/weather/units/Eidos.toml) declares a UTF-8 resource called `label` in `[resources]`. Its macro reads `Syntax.resource("label")` and builds a literal with `Syntax.text`. Names resolve in the defining package. An interpolated expression retains its original package's permissions. Undeclared resources produce `E502`.
+
+## Package registries
+
+Package the units library locally, then serve the generated registry on the loopback address.
+
+```powershell
+& $compiler package examples/weather/units -o target/registry
+python -m http.server 8765 --bind 127.0.0.1 --directory target/registry
+```
+
+In another terminal, make a copy of the weather project. Keep the entry and module settings, set the registry URL in `[package]` and remove the path from the dependency.
+
+```toml
+[package]
+name = "weather"
+version = "0.1.0"
+entry = "src/main.eidos"
+registry = "http://127.0.0.1:8765"
+
+[modules]
+Station = "src/station.eidos"
+
+[dependencies]
+Units = { package = "units", version = "^1.0" }
+```
+
+In the copy, run `eidosc lock .`. After a successful check, shut down the server and run `eidosc run . --locked --offline` to use the cached package.
+
+| Stage | [Registry behavior](../../src/project/remote.rs) |
+| --- | --- |
+| Packaging | Check the project and write a UTF-8 JSON object mapping relative paths to the manifest, sources and resources. Write the package before atomically replacing the version index. |
+| Hosting | Serve `units/1.0.0.json` and `units/index.json` from the same HTTPS site. The index maps versions to hexadecimal BLAKE3 digests of the raw package bytes. Limits are 1 MiB per index and 32 MiB per package. HTTP is allowed only on loopback. The client rejects redirects. |
+| First fetch | The root specifies the registry. The client trusts its first index and checks names, versions and digests. Remote packages can use only registry dependencies. Absolute paths, parent traversal and undeclared files are invalid. |
+| Locked builds | The lockfile stores the origin, package digest and dependency tree digest. The compiler rechecks cached files. Use `--locked` to enforce the whole tree. |
+| Offline builds | `--offline` disables network access and uses verified versions under `target/eidos-registry`. Without a pinned version the resolver consults the cached index. Missing or inconsistent data fails the build. |
+
+## Incremental builds
+
+| Layer | Reused work | Checks on reuse |
+| --- | --- | --- |
+| [Compiler session](../../src/project/session.rs) | `Session::analyze` returns the checked program for identical input. Unchanged source and module names permit syntax tree reuse. Crossing a 64 KiB boundary requires [position relocation](../../src/parse/relocate.rs). | [Macro and derive results](../../src/expand/cache.rs) depend on visible names, resources, package scope, types, protocols, instances and the bodies used by macros. Expression expansion and IR verification still run. Only successful checks update the cache. |
+| [Type checking](../../src/check/cache.rs) | Mutually inferred functions form a group. A change in one body invalidates the group. | The checker compares syntax, expansion origins, method and protocol dependencies and referenced signatures after relocating positions. Typed macros, constant evaluation, inlining and ownership checks run again. |
+| [LLVM](../../src/llvm/cache.rs) | `target/eidos-cache` stores objects or assembly by IR, compiler version and resolved Clang target and flags. | The compiler verifies digests and explicit SIMD contracts. The linker reads runtime and external inputs again. |
+
+Pass `--cache-dir DIR` to choose the cache location or `--no-cache` to disable the native object cache. [Project tests](../../tests/project.rs) cover cache hits, invalidation and damaged entries.
+
+## Editor integration
+
+Preview formatting for the station module and check the entire project. The last command writes changes, so try it on the copy first.
+
+```powershell
+& $compiler fmt examples/weather/src/station.eidos --stdout
+& $compiler fmt examples/weather --check
+& $compiler fmt examples/weather
+```
+
+The [formatter](../../src/parse/format.rs) checks tokens and comments and reparses its output. `--stdout` prints one file or the project entry. `--check` lists differing paths and exits with a nonzero status on differences. Formatting a project affects the entry and local modules only.
+
+Start `eidosc lsp` over standard input and output. Use `eidos` for the language ID and `.eidos` for the extension.
+
+| Operation | Language server behavior |
+| --- | --- |
+| Editing | Apply UTF-16 positions, prefer unsaved buffers and ignore stale versions. |
+| Checking | Find the closest ancestor manifest. Check files outside its module list independently. Route diagnostics to each source file. |
+| Navigation | Return symbols, completions, hover text, definitions and references. A type and a constructor with the same name have separate references. |
+| Signature help | Show the active parameter at the cursor, including in partially applied calls. |
+| Rename | Check edits in memory before returning a workspace edit. |
+| Format and close | Return text edits for formatting. On close, remove the in-memory copy and recheck open projects. |
+
+[Signature help](../../src/project/lsp/symbols/signature.rs) highlights the second parameter before `2` in both `add(1, 2)` and `add(1)(2)`.
+
+For incomplete calls the server tries checking the declarations that parsed successfully. A binding such as `step := add(3);` can still supply a signature while editing `step(1,`.
+
+If checking fails, explicit signatures remain available. Temporary results do not replace diagnostics or affect builds or renames. Missing type information can leave a call without a hint.
+
+A worker handles checks in document version order. The input thread continues accepting messages and `$/cancelRequest`. The server skips cancelled work or discards its result.
+
+The [editor index](../../src/parse/index/recovery.rs) recovers from missing closing delimiters at the end of a file and expands complete declarations without suppressing the original diagnostics.
+
+For macro bindings, the [server](../../src/project/lsp/bindings.rs) traces the expanded function introduced by `Syntax.lambda` back to the source name, including bindings in `@collect`.
+
+## Package boundaries
+
+A dependency searches its own module and parent modules. It cannot use declarations from the calling package. An inline module cannot reopen a module defined in another file. Standard types and protocols remain available.
+
+## Native debugging
+
+Build with `-g` to include function names, source coordinates, local variables and field layouts. The [debug metadata generator](../../src/llvm/debug.rs) records them in LLVM IR.
+
+```powershell
+& $compiler build examples/weather --locked -g -o target/weather.exe
+llvm-readobj --coff-debug-directory target/weather.exe
+llvm-pdbutil dump -symbols -l -modi=0 target/weather.pdb
+```
+
+For Windows MSVC targets, open the executable and its matching PDB in a compatible debugger. Try setting a breakpoint in the [conversion function](../../examples/weather/units/temperatures.eidos).
+
+On Linux targets, inspect the DWARF information. The [debug tests](../../tests/debug.rs) check functions, filenames and variable locations on x86_64 and AArch64.
+
+```powershell
+& $compiler build examples/weather -g --emit obj --target aarch64-unknown-linux-gnu -o target/weather.o
+llvm-dwarfdump --verify target/weather.o
+llvm-dwarfdump --debug-info --debug-line target/weather.o
+```
+
+## Protocol ownership
+
+An [instance](../../src/world/instances.rs) must live in the package defining the protocol or the outermost nominal type. Importing both from a dependency does not confer ownership.
+
+Recursive instance prerequisites must decrease structurally. A type variable cannot appear more often in a prerequisite than in the instance head. Otherwise substitution could make a recursive requirement grow.
+
+The [rename checker](../../src/project/lsp/symbols/rename.rs) rechecks the project in memory and compares declaration and reference identities in source order. It rejects changes that silently redirect a reference, even if the project still type-checks. Built-ins, dependencies, foreign functions and explicit exports are excluded.
+
+Clients supporting versioned workspace edits receive `documentChanges`. Others receive `changes` grouped by URI. When multiple modules share a file, their edits must agree. [LSP tests](../../tests/lsp.rs) cover Unicode paths, emoji, generated bindings, constructors and protocol methods.

@@ -1,0 +1,11 @@
+@noalloc
+@requireSimd
+brighten :: Simd(u8, 4) -> Simd(u8, 4) {
+    (pixel) => saturatingAdd(pixel, splat(24)),
+}
+
+main :: () {
+    rgba := [42, 136, 240, 255];
+    color := load(rgba, 0) orelse splat(0);
+    lanes(brighten(color))
+}

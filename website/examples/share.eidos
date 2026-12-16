@@ -1,0 +1,11 @@
+total :: (xs) => xs.fold(fn(a, b) { a + b }, 0);
+double :: (x) => x * 2;
+
+main :: () {
+    xs := [1, 2, 3];
+    (a, b) := Parallel.join(
+        fn() { total(xs) },
+        fn() { total(xs.map(double)) }
+    );
+    (a, b, xs)
+}

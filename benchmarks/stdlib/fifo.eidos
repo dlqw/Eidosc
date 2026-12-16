@@ -1,0 +1,10 @@
+@tailrec
+build :: i32 -> List(i32) -> List(i32) {
+    (0, xs) => xs,
+    (n, xs) => build(n - 1, Cons(n, xs)),
+}
+
+@export
+pub fifo :: i32 -> i32 {
+    (n) => List.foldLeft(fn(s, x) { s * 31 + x }, 0, List.reverse(build(n, Nil))),
+}

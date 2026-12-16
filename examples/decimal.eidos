@@ -1,0 +1,9 @@
+third :: Text -> Result(Decimal.Error, Text) {
+    (digits) => {
+        value := Decimal.parse(digits)?;
+        result := Decimal.divide(value, Decimal.fromInt(3), 2, Decimal.HalfEven)?;
+        Ok(Decimal.toText(result))
+    },
+}
+
+main :: () => (third("10.00"), third("-0.02"), third("1.2.3"));

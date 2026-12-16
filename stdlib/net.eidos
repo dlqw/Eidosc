@@ -1,0 +1,101 @@
+Net :: module {
+    reason :: i32 -> Reason {
+        (1) => InvalidAddress,
+        (2) => OpenFailed,
+        (3) => BindFailed,
+        (4) => ListenFailed,
+        (5) => ConnectFailed,
+        (6) => AcceptFailed,
+        (7) => Timeout,
+        (8) => ClockFailed,
+        (9) => ReadFailed,
+        (10) => WriteFailed,
+        (11) => EndOfStream,
+        (12) => InvalidSize,
+        (13) => LocalAddressFailed,
+        (14) => CloseFailed,
+        (_) => WaitFailed,
+    }
+
+    number :: (i32, usize, Text, Array(u8)) -> Result(Error, usize) {
+        ((0, n, _, _)) => Ok(n),
+        ((code, n, _, _)) => Err(Failed(reason(code), n)),
+    }
+
+    finish :: usize -> Result(Error, a) ->{IO} Result(Error, a) {
+        (handle, result) => {
+            closed := number(request(9, handle, "", 0, 0, 0, []));
+            match {
+                (Err(err), _) => Err(err),
+                (Ok(_), Err(err)) => Err(err),
+                (Ok(value), Ok(_)) => Ok(value),
+            }(result, closed)
+        },
+    }
+
+    pub withTcp :: Text -> u16 -> u32 -> (Stream ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+        (host, port, ms, body) => {
+            handle := number(request(0, 0, host, port, ms, 0, []))?;
+            finish(handle, body(Tcp(handle)))
+        },
+    }
+
+    pub withListener :: Text -> u16 -> (Listener ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+        (host, port, body) => {
+            handle := number(request(1, 0, host, port, 0, 0, []))?;
+            finish(handle, body(Server(handle)))
+        },
+    }
+
+    pub withUdp :: Text -> u16 -> (Socket ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+        (host, port, body) => {
+            handle := number(request(2, 0, host, port, 0, 0, []))?;
+            finish(handle, body(Udp(handle)))
+        },
+    }
+
+    pub withAccepted :: Listener -> u32 -> (Stream ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+        (Server(fd), ms, body) => {
+            handle := number(request(3, fd, "", 0, ms, 0, []))?;
+            finish(handle, body(Tcp(handle)))
+        },
+    }
+
+    local :: usize ->{IO} Result(Error, u16) {
+        (fd) => {
+            port := number(request(4, fd, "", 0, 0, 0, []))?;
+            Ok(Int.wrapCast(port))
+        },
+    }
+
+    pub port :: Listener ->{IO} Result(Error, u16) { (Server(fd)) => local(fd) }
+    pub udpPort :: Socket ->{IO} Result(Error, u16) { (Udp(fd)) => local(fd) }
+
+    pub writeAll :: Stream -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+        (Tcp(fd), data, ms) => {
+            _ := number(request(5, fd, "", 0, ms, 0, data))?;
+            Ok(())
+        },
+    }
+
+    pub read :: Stream -> usize -> u32 ->{IO} Result(Error, Array(u8)) {
+        (Tcp(fd), limit, ms) => match {
+            ((0, _, _, data)) => Ok(data),
+            ((code, _, _, _)) => Err(Failed(reason(code), 0)),
+        }(request(6, fd, "", 0, ms, limit, [])),
+    }
+
+    pub sendTo :: Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+        (Udp(fd), host, port, data, ms) => {
+            _ := number(request(7, fd, host, port, ms, 0, data))?;
+            Ok(())
+        },
+    }
+
+    pub receiveFrom :: Socket -> u32 ->{IO} Result(Error, Packet) {
+        (Udp(fd), ms) => match {
+            ((0, port, host, data)) => Ok(Datagram(host, Int.wrapCast(port), data)),
+            ((code, _, _, _)) => Err(Failed(reason(code), 0)),
+        }(request(8, fd, "", 0, ms, 0, [])),
+    }
+}

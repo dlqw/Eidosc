@@ -1,0 +1,16 @@
+main :: () {
+    dir := "/tmp/eidos-host-check";
+    file := "/tmp/eidos-host-check/天气.txt";
+    _ := Directory.create(dir)?;
+    stored := File.tryWithCreate(file, out => File.tryWriteText(out, "雪"));
+    names := Directory.list(dir)?;
+    read := File.readAllText(file);
+    inherited := File.tryWithRead(file, handle => Ok(Process.run("/bin/sh", [
+        "-c", "for fd in /proc/self/fd/*; do if [ \"$(readlink \"$fd\")\" = '/tmp/eidos-host-check/天气.txt' ]; then exit 1; fi; done; exit 0"
+    ])));
+    _ := File.remove(file)?;
+    _ := Directory.removeEmpty(dir)?;
+    child := Process.run("/bin/true", ["", "a b", "雪"])?;
+    profile := Env.lookup("EIDOS_HOST_TEST")?;
+    Ok((stored, names, read, inherited, child, profile, Option.isSome(Clock.monotonicNanos()), Option.isSome(Random.fromSystem())))
+}

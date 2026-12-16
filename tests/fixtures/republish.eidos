@@ -1,0 +1,30 @@
+Series :: protocol(t: Type) {
+    appendValue: t -> i32 -> Array(i32);
+}
+
+impl Series(Array(i32)) {
+    appendValue :: (xs, x) => Array.append(xs, x);
+}
+
+stage :: Array(i32) -> i32 -> (dyn Series, i32 -> Array(i32)) {
+    (xs, k) => {
+        updated := Array.append(xs, k);
+        series := @pack(Series, updated);
+        (series, x => appendValue(series, x + k))
+    },
+}
+
+exercise :: match {
+    ((xs, k, n, first, second)) => {
+        ((a, f), (b, g)) := Parallel.join(fn() { stage(xs, k) }, fn() { stage(xs, n) });
+        callbacks := [f, g, f];
+        apply := i => (get(callbacks, i) orelse g)(i);
+        (left, right) := Parallel.join(
+            fn() { (map(apply, first), appendValue(b, k)) },
+            fn() { (map(apply, second), appendValue(a, n)) }
+        );
+        (left, right, xs, f(n), g(k))
+    },
+}
+
+main :: () => exercise(([40, 2], 1, 2, [0, 1], [2, 3]));

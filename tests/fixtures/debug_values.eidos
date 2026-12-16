@@ -1,0 +1,31 @@
+@repr(C)
+pub Packet :: union { Packet(u8, u64, i16) }
+
+pub project :: (u8, Simd(f32, 3), u16) -> u16 {
+    (record) => {
+        (_, vector, code) := record;
+        code
+    },
+}
+
+pub narrow :: (u7, u24, i65, u257, u8) -> u8 {
+    (record) => {
+        (_, _, _, _, last) := record;
+        last
+    },
+}
+
+first :: List(i32) -> i32 {
+    (Nil) => 0,
+    (Cons(x, _)) => x,
+}
+
+pub inspect :: Packet -> Array(i32) -> List(i32) -> Option(i32) {
+    (packet, xs, values) => {
+        pair := (packet, get(xs, first(values)));
+        (copy, result) := pair;
+        result
+    },
+}
+
+main :: () => inspect(Packet(1, 42, 3), [2, 7], Cons(1, Nil));

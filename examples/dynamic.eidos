@@ -1,0 +1,17 @@
+Display :: protocol(a: Type) {
+    display: a -> Text;
+}
+
+impl Display(i32) {
+    display :: (x) => show(x);
+}
+
+impl Display(bool) {
+    display :: (x) => show(x);
+}
+
+render :: Array(dyn Display) -> Array(Text) {
+    (xs) => xs.map(display),
+}
+
+main :: () => render([@pack(Display, 42), @pack(Display, true)]);

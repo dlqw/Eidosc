@@ -1,0 +1,12 @@
+offset :: (x) => x - 32;
+
+pub celsius :: i32 -> i32 {
+    (fahrenheit) => offset(fahrenheit) * 5 / 9,
+}
+
+pub caption :: macro Syntax(Expr) -> Syntax(Expr) {
+    (period) => {
+        unit := Syntax.text(Syntax.resource("label"));
+        quote { ($period, $unit) }
+    },
+}

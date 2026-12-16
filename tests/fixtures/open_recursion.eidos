@@ -1,0 +1,25 @@
+Trees :: module {
+    pub Nest :: union(f, a) {
+        Empty,
+        More(f(a), Nest(f, f(a))),
+    }
+
+    pub same :: Nest(f, a) -> Nest(f, a) -> bool where Equatable(Nest(f, a)) {
+        (left, right) => left == right,
+    }
+}
+
+test :: (xs, ys) => Trees.same(xs, ys);
+
+main :: () {
+    xs := Trees.More([1], Trees.More([[2]], Trees.Empty));
+    ys := Trees.More(Some(1), Trees.More(Some(Some(2)), Trees.Empty));
+    zs := Trees.More(Ok(1), Trees.More(Ok(Err("left")), Trees.Empty));
+    check := test(xs);
+    (
+        check(xs),
+        test(ys, Trees.More(Some(1), Trees.More(Some(None), Trees.Empty))),
+        test(zs, Trees.More(Ok(1), Trees.More(Ok(Err("right")), Trees.Empty))),
+        check(Trees.More([1], Trees.More([[3]], Trees.Empty)))
+    )
+}

@@ -1,0 +1,133 @@
+Unicode :: module {
+    pub normalize :: Form -> Text -> Text {
+        (NFD, text) => transform(0, text),
+        (NFC, text) => transform(1, text),
+        (NFKD, text) => transform(2, text),
+        (NFKC, text) => transform(3, text),
+    }
+    pub caseFold :: Text -> Text { (text) => transform(4, text) }
+    pub toLower :: Text -> Text { (text) => transform(5, text) }
+    pub toUpper :: Text -> Text { (text) => transform(6, text) }
+
+    pub isScalar :: u32 -> bool {
+        (c) => c <= 1114111 && (c < 55296 || c > 57343),
+    }
+
+    byte :: u32 -> u8 { (x) => Int.wrapCast(x) }
+    wide :: u8 -> u32 { (x) => Int.wrapCast(x) }
+    widen :: u16 -> u32 { (x) => Int.wrapCast(x) }
+    trail :: u32 -> u8 { (x) => byte(128 + x % 64) }
+
+    encode :: Array(u8) -> u32 -> Array(u8) {
+        (out, c) if (c < 128) => Array.append(out, byte(c)),
+        (out, c) if (c < 2048) => Array.append(Array.append(out, byte(192 + c / 64)), trail(c)),
+        (out, c) if (c < 65536) => {
+            head := Array.append(out, byte(224 + c / 4096));
+            Array.append(Array.append(head, trail(c / 64)), trail(c))
+        },
+        (out, c) => {
+            head := Array.append(out, byte(240 + c / 262144));
+            prefix := Array.append(head, trail(c / 4096));
+            Array.append(Array.append(prefix, trail(c / 64)), trail(c))
+        },
+    }
+
+    pub appendScalar :: Array(u8) -> u32 -> Option(Array(u8)) {
+        (out, c) if (isScalar(c)) => Some(encode(out, c)),
+        (_, _) => None,
+    }
+
+    @tailrec
+    encodeAll :: Array(u32) -> usize -> Array(u8) -> Result(Error, Text) {
+        (xs, i, out) => match {
+            (Some(c)) if (isScalar(c)) => encodeAll(xs, i + 1, encode(out, c)),
+            (Some(c)) => Err(InvalidScalar(i, c)),
+            (None) => Ok(Text.fromBytes(out) orelse ""),
+        }(Array.get(xs, i)),
+    }
+
+    pub fromScalars :: Array(u32) -> Result(Error, Text) {
+        (xs) => encodeAll(xs, 0, []),
+    }
+
+    pub fromScalar :: u32 -> Result(Error, Text) {
+        (c) => fromScalars([c]),
+    }
+
+    // Text is valid UTF-8. A continuation byte at the start is a bad index.
+    tail :: Array(u8) -> usize -> u32 {
+        (xs, i) => wide(Array.get(xs, i) orelse 128) - 128,
+    }
+    read :: Array(u8) -> usize -> u8 -> (u32, usize) {
+        (_, i, b) if (b < 128) => (wide(b), i + 1),
+        (xs, i, b) if (b < 224) => ((wide(b) - 192) * 64 + tail(xs, i + 1), i + 2),
+        (xs, i, b) if (b < 240) => ((wide(b) - 224) * 4096 + tail(xs, i + 1) * 64 + tail(xs, i + 2), i + 3),
+        (xs, i, b) => ((wide(b) - 240) * 262144 + tail(xs, i + 1) * 4096 + tail(xs, i + 2) * 64 + tail(xs, i + 3), i + 4),
+    }
+
+    pub decodeAt :: Text -> usize -> Result(Error, (u32, usize)) {
+        (text, i) => {
+            xs := Text.bytes(text);
+            match {
+                (Some(b)) if (b >= 128 && b < 192) => Err(InvalidBoundary(i)),
+                (Some(b)) => Ok(read(xs, i, b)),
+                (None) if (i == Array.size(xs)) => Err(EndOfInput(i)),
+                (None) => Err(InvalidBoundary(i)),
+            }(Array.get(xs, i))
+        },
+    }
+
+    @tailrec
+    walk :: (s -> u32 ->{e} s) -> s -> Array(u8) -> usize ->{e} s {
+        (f, state, xs, i) => match {
+            (None) => state,
+            (Some(b)) => {
+                (c, next) := read(xs, i, b);
+                walk(f, f(state, c), xs, next)
+            },
+        }(Array.get(xs, i)),
+    }
+
+    pub foldScalars :: (s -> u32 ->{e} s) -> s -> Text ->{e} s {
+        (f, state, text) => walk(f, state, Text.bytes(text), 0),
+    }
+
+    pub scalars :: Text -> Array(u32) {
+        (text) => foldScalars(Array.append, [], text),
+    }
+
+    addUnits :: Array(u16) -> u32 -> Array(u16) {
+        (out, c) if (c < 65536) => Array.append(out, Int.wrapCast(c)),
+        (out, c) => {
+            v := c - 65536;
+            first := Array.append(out, Int.wrapCast(55296 + v / 1024));
+            Array.append(first, Int.wrapCast(56320 + v % 1024))
+        },
+    }
+
+    pub toUtf16 :: Text -> Array(u16) {
+        (text) => foldScalars(addUnits, [], text),
+    }
+
+    pub surrogatePair :: u16 -> u16 -> Option(u32) {
+        (hi, lo) if (hi >= 55296 && hi < 56320 && lo >= 56320 && lo < 57344) =>
+            Some(65536 + (widen(hi) - 55296) * 1024 + widen(lo) - 56320),
+        (_, _) => None,
+    }
+
+    @tailrec
+    fromUnits :: Array(u16) -> usize -> Array(u8) -> Result(Error, Text) {
+        (units, i, out) => match {
+            (None) => Ok(Text.fromBytes(out) orelse ""),
+            (Some(u)) if (u < 55296 || u >= 57344) => fromUnits(units, i + 1, encode(out, widen(u))),
+            (Some(u)) => match {
+                (None) => Err(UnpairedSurrogate(i)),
+                (Some(c)) => fromUnits(units, i + 2, encode(out, c)),
+            }(surrogatePair(u, Array.get(units, i + 1) orelse 0)),
+        }(Array.get(units, i)),
+    }
+
+    pub fromUtf16 :: Array(u16) -> Result(Error, Text) {
+        (units) => fromUnits(units, 0, []),
+    }
+}

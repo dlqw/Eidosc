@@ -1,0 +1,27 @@
+@derive(Functor)
+Query :: union(f, a) {
+    Query(i32 ->{IO} f(a)),
+}
+
+@derive(Functor)
+Visit :: union(a) {
+    Visit((a -> i32) -> i32),
+}
+
+lookup :: match {
+    (Query(read), index) => read(index),
+}
+
+visit :: match {
+    (Visit(run), action) => run(action),
+}
+
+main :: () {
+    offsets := [10, 20, 30];
+    query := Query(i => get(offsets, trace(i)));
+    scaled := map(x => x * 2, query);
+    each := Visit(f => f(12) + f(28));
+    shifted := map(x => x + 1, each);
+    _ := trace(7);
+    (lookup(scaled, 1), lookup(scaled, 9), visit(shifted, x => x), lookup(query, 0))
+}

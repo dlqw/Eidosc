@@ -1,0 +1,40 @@
+pair :: t -> (forall a. a -> (a, t)) {
+    (value) => x => (x, value),
+}
+
+forward :: (forall a. a -> a) -> (forall b. b -> b) {
+    (f) => x => f(x),
+}
+
+consume :: (i32 -> (forall a. a -> a)) -> (i32, bool) {
+    (make) => {
+        copy := make(1);
+        (copy(42), copy(false))
+    },
+}
+
+empty :: () -> (forall a. Array(a)) {
+    () => [],
+}
+
+both :: () -> (forall a. (Option(a), a -> a)) {
+    () => (None, x => x),
+}
+
+main :: () {
+    f := pair([40, 2]);
+    missing := empty();
+    values := both();
+    (fallback, g) := values;
+    copy := forward(x => x);
+    (
+        f(copy(42)),
+        f(copy(true)),
+        consume(n => x => x),
+        g(fallback orelse 42),
+        g(fallback orelse true),
+        get(missing, 0) orelse 2,
+        get(missing, 0) orelse false,
+        pair(42, true)
+    )
+}

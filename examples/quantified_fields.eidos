@@ -1,0 +1,31 @@
+Steps :: union { Stop, Step((forall a. a -> a), Steps), }
+
+Box :: union(t) { Box(t, (forall t. t -> t), (forall item. Option(item))), }
+
+advance :: Steps -> i32 -> i32 {
+    (Stop, n) => n,
+    (Step(next, rest), n) => advance(rest, next(n + 1)),
+}
+
+read :: Box(i32) -> (i32, bool) {
+    (Box(n, copy, empty)) => (copy(empty orelse n), copy(empty orelse true)),
+}
+
+link :: Array(i32) -> Steps -> Steps {
+    (data, rest) => Step(
+        x => {
+            _ := len(data);
+            x
+        },
+        rest
+    ),
+}
+
+main :: () {
+    copy: (forall a. a -> a) = x => x;
+    empty: (forall x. Option(x)) = None;
+    data := [40, 2];
+    value := Box(42, copy, empty);
+    path := link(data, Step(copy, Stop));
+    (read(value), advance(path, 40), copy(data), value, path)
+}

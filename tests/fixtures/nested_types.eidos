@@ -1,0 +1,18 @@
+Nest :: union(a) { Stop, Next(a, Nest((a, a))), }
+
+History :: union(a) { Start, Earlier(History(Option(a)), a), }
+
+same :: (x, y) => x == y;
+
+main :: () {
+    values := Next([1], Next(([2], [3]), Stop));
+    history := Earlier(Earlier(Earlier(Start, Some(None)), Some(20)), 22);
+    (
+        values,
+        history,
+        same(values, Next([1], Next(([2], [3]), Stop))),
+        values == Next([1], Next(([2], [4]), Stop)),
+        history == Earlier(Earlier(Earlier(Start, Some(None)), Some(20)), 22),
+        history != Earlier(Earlier(Earlier(Start, None), Some(20)), 22)
+    )
+}

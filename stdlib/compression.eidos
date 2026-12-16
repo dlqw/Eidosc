@@ -1,0 +1,28 @@
+Compression :: module {
+    mode :: Format -> i32 {
+        (Deflate) => 0,
+        (Zlib) => 1,
+        (Gzip) => 2,
+    }
+
+    result :: (i32, usize, Array(u8)) -> Result(Error, Array(u8)) {
+        ((0, _, out)) => Ok(out),
+        ((1, i, _)) => Err(At(i, Truncated)),
+        ((2, i, _)) => Err(At(i, InvalidHeader)),
+        ((3, i, _)) => Err(At(i, UnsupportedDictionary)),
+        ((4, i, _)) => Err(At(i, InvalidBlock)),
+        ((5, i, _)) => Err(At(i, InvalidTree)),
+        ((6, i, _)) => Err(At(i, InvalidDistance)),
+        ((7, i, _)) => Err(At(i, OutputLimit)),
+        ((8, i, _)) => Err(At(i, ChecksumMismatch)),
+        ((_, i, _)) => Err(At(i, TrailingInput)),
+    }
+
+    pub compress :: Format -> Array(u8) -> Result(Error, Array(u8)) {
+        (format, input) => result(run(mode(format), Int.maxValue(), input)),
+    }
+
+    pub decompress :: Format -> usize -> Array(u8) -> Result(Error, Array(u8)) {
+        (format, limit, input) => result(run(mode(format) + 3, limit, input)),
+    }
+}

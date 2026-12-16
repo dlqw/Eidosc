@@ -1,0 +1,897 @@
+# Eidos 1.0.0 的标准库接口
+
+[编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
+
+[基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 `E401`。
+
+运算符 `==` 和 `!=` 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的链表划分都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 `NaN` 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 `@noalloc` 会拒绝这些比较。
+
+当程序使用 `show`、`trace`、`print`、`println` 或直接返回结果时，每个不透明值都会显示为 `<opaque>`。如果程序需要展示业务内容，定义模块可以通过公开函数返回可见的数据。
+
+## 协议与序列化
+
+[协议方法](protocols.md)会根据接收者选择实例。`map` 会转换容器内的值，`bind` 会把成功的结果传给下一步。`serialize` 会生成 JSON 文本。[标准实例](../src/prelude.eidos)会把非有限浮点数和 `None` 编码成 `null`。
+
+```text
+bind :: a(b) -> (b -> a(c)) -> a(c) where Bind(a)
+map :: (a -> b) -> f(a) -> f(b) where Functor(f)
+serialize :: a -> Text where Serialize(a)
+mapEffect :: (a ->{e0} b) -> c(a) ->{e0} c(b) where Traverse(c)
+```
+
+[通用遍历示例](../examples/traverse.eidos)会让 `mapEffect` 依次访问数组、链表、可选值和结果。回调的效果会被保留在遍历函数的返回箭头中。原有 `Functor` 的 `map` 仍然要求纯回调。
+
+## Unicode 与 JSON
+
+[文本转换和解码说明](json.md)已经列出了字节偏移、错误路径、数值精度和派生规则。`Json.decode` 会根据预期的结果类型选择相应的 `Deserialize` 实例。
+
+```text
+Json.At :: usize -> List(Json.Segment) -> Json.Reason -> Json.Error
+Json.Boolean :: Json.Kind
+Json.DepthLimit :: Json.Reason
+Json.DuplicateKey :: Text -> Json.Reason
+Json.Expected :: Text -> Json.Reason
+Json.Field :: Text -> Json.Segment
+Json.Index :: usize -> Json.Segment
+Json.IntegerError :: Int.ParseError -> Json.Reason
+Json.InvalidEscape :: Json.Reason
+Json.InvalidNumber :: Json.Reason
+Json.InvalidUnicode :: Json.Reason
+Json.MissingField :: Text -> Json.Reason
+Json.Null :: Json.Kind
+Json.Number :: Json.Kind
+Json.Object :: Json.Kind
+Json.OutOfRange :: Json.Reason
+Json.Sequence :: Json.Kind
+Json.String :: Json.Kind
+Json.TrailingInput :: Json.Reason
+Json.TypeMismatch :: Text -> Json.Reason
+Json.UnknownField :: Text -> Json.Reason
+Json.UnknownVariant :: Text -> Json.Reason
+Json.asArray :: Json.Value -> Result(Json.Error, Array(Json.Value))
+Json.asBool :: Json.Value -> Result(Json.Error, bool)
+Json.asDecimalWithLimit :: i32 -> Json.Value -> Result(Json.Error, Decimal.Decimal)
+Json.asF32 :: Json.Value -> Result(Json.Error, f32)
+Json.asF64 :: Json.Value -> Result(Json.Error, f64)
+Json.asNumber :: Json.Value -> Result(Json.Error, Text)
+Json.asText :: Json.Value -> Result(Json.Error, Text)
+Json.bigInteger :: Json.Value -> Result(Json.Error, BigInt.BigInt)
+Json.decode :: Text -> Result(Json.Error, a) where Deserialize(a)
+Json.decodeArray :: Json.Value -> Result(Json.Error, Array(a)) where Deserialize(a)
+Json.decodeField :: Text -> Json.Value -> Result(Json.Error, a) where Deserialize(a)
+Json.decodeRecord :: Json.Value -> List(Text) -> (Json.Value -> Result(Json.Error, a)) -> Result(Json.Error, a)
+Json.decodeTagged :: Json.Value -> (Text -> usize -> Json.Value -> Result(Json.Error, a)) -> Result(Json.Error, a)
+Json.entries :: Json.Value -> Result(Json.Error, Array((Text, usize, Json.Value)))
+Json.field :: Text -> Json.Value -> Result(Json.Error, Json.Value)
+Json.integer :: Json.Value -> Result(Json.Error, a) where ScalarInteger(a)
+Json.kind :: Json.Value -> Json.Kind
+Json.offset :: Json.Error -> usize
+Json.parse :: Text -> Result(Json.Error, Json.Value)
+Json.parseWithDepth :: usize -> Text -> Result(Json.Error, Json.Value)
+Json.path :: Json.Error -> Array(Json.Segment)
+Json.position :: Json.Value -> usize
+Json.prepend :: Json.Segment -> Json.Error -> Json.Error
+Json.reason :: Json.Error -> Json.Reason
+Json.render :: Json.Value -> Text
+Unicode.EndOfInput :: usize -> Unicode.Error
+Unicode.InvalidBoundary :: usize -> Unicode.Error
+Unicode.InvalidScalar :: usize -> u32 -> Unicode.Error
+Unicode.NFC :: Unicode.Form
+Unicode.NFD :: Unicode.Form
+Unicode.NFKC :: Unicode.Form
+Unicode.NFKD :: Unicode.Form
+Unicode.UnpairedSurrogate :: usize -> Unicode.Error
+Unicode.appendScalar :: Array(u8) -> u32 -> Option(Array(u8))
+Unicode.caseFold :: Text -> Text
+Unicode.decodeAt :: Text -> usize -> Result(Unicode.Error, (u32, usize))
+Unicode.foldScalars :: (a -> u32 ->{e1} a) -> a -> Text ->{e1} a
+Unicode.fromScalar :: u32 -> Result(Unicode.Error, Text)
+Unicode.fromScalars :: Array(u32) -> Result(Unicode.Error, Text)
+Unicode.fromUtf16 :: Array(u16) -> Result(Unicode.Error, Text)
+Unicode.graphemes :: Text -> Array(Text)
+Unicode.isScalar :: u32 -> bool
+Unicode.normalize :: Unicode.Form -> Text -> Text
+Unicode.scalars :: Text -> Array(u32)
+Unicode.surrogatePair :: u16 -> u16 -> Option(u32)
+Unicode.toLower :: Text -> Text
+Unicode.toUpper :: Text -> Text
+Unicode.toUtf16 :: Text -> Array(u16)
+deserialize :: Json.Value -> Result(Json.Error, a) where Deserialize(a)
+```
+
+## 可选值与结果
+
+[可选值和结果模块](../stdlib/option_result.eidos)会把转换函数或备用值放在容器参数之前。`map` 会在成功时转换值，而 `andThen` 会在成功时调用已经返回容器的函数。`Result.mapError` 只会处理错误。`zip` 和 `zipWith` 遇到两个错误时会保留左侧的错误。因为函数的实参会被提前求值，所以需要按条件运行的备用计算应当通过 `unwrapOrElse` 或 `orElse` 传入回调。
+
+`Option.toResult` 会为 `None` 提供错误值，而 `Result.toOption` 会舍弃错误内容。两个模块中的 `transpose` 会交换嵌套的可选值和结果类型，并保留错误内容。函数体中的 [问号运算符](../design/sugar.md)仍然会在遇到 `None` 或 `Err` 时提前返回。
+
+```text
+Option.andThen :: (a ->{e0} Option(b)) -> Option(a) ->{e0} Option(b)
+Option.filter :: (a ->{e0} bool) -> Option(a) ->{e0} Option(a)
+Option.flatten :: Option(Option(a)) -> Option(a)
+Option.isNone :: Option(a) -> bool
+Option.isSome :: Option(a) -> bool
+Option.map :: (a ->{e0} b) -> Option(a) ->{e0} Option(b)
+Option.orElse :: (() ->{e0} Option(a)) -> Option(a) ->{e0} Option(a)
+Option.toResult :: a -> Option(b) -> Result(a, b)
+Option.toResultElse :: (() ->{e0} a) -> Option(b) ->{e0} Result(a, b)
+Option.transpose :: Option(Result(a, b)) -> Result(a, Option(b))
+Option.unwrapOr :: a -> Option(a) -> a
+Option.unwrapOrElse :: (() ->{e0} a) -> Option(a) ->{e0} a
+Option.zip :: Option(a) -> Option(b) -> Option((a, b))
+Option.zipWith :: (a -> b ->{e1} c) -> Option(a) -> Option(b) ->{e1} Option(c)
+Result.andThen :: (a ->{e0} Result(b, c)) -> Result(b, a) ->{e0} Result(b, c)
+Result.error :: Result(a, b) -> Option(a)
+Result.flatten :: Result(a, Result(a, b)) -> Result(a, b)
+Result.isErr :: Result(a, b) -> bool
+Result.isOk :: Result(a, b) -> bool
+Result.map :: (a ->{e0} b) -> Result(c, a) ->{e0} Result(c, b)
+Result.mapError :: (a ->{e0} b) -> Result(a, c) ->{e0} Result(b, c)
+Result.orElse :: (a ->{e0} Result(b, c)) -> Result(a, c) ->{e0} Result(b, c)
+Result.toOption :: Result(a, b) -> Option(b)
+Result.transpose :: Result(a, Option(b)) -> Option(Result(a, b))
+Result.unwrapOr :: a -> Result(b, a) -> a
+Result.unwrapOrElse :: (a ->{e0} b) -> Result(a, b) ->{e0} b
+Result.zip :: Result(a, b) -> Result(a, c) -> Result(a, (b, c))
+Result.zipWith :: (a -> b ->{e1} c) -> Result(d, a) -> Result(d, b) ->{e1} Result(d, c)
+```
+
+## 命令行与文本
+
+`args` 会按顺序返回程序的参数。`print` 和 `println` 会分别写出显示文本和带换行的显示文本。`trace` 还会返回原值。`show` 会生成显示文本，`parseInt` 会在转换失败时返回 `None`。至于[文本操作](text.md)，`slice` 会使用左闭右开的字节区间，`fromBytes` 会验证 UTF-8，`jsonString` 会加上引号并且转义控制字符。查找和拆分函数都会先接收模式，再接收原文。
+
+```text
+Text.byteLength :: Text -> usize
+Text.bytes :: Text -> Array(u8)
+Text.concat :: Array(Text) -> Text
+Text.contains :: Text -> Text -> bool
+Text.endsWith :: Text -> Text -> bool
+Text.fromBytes :: Array(u8) -> Option(Text)
+Text.isEmpty :: Text -> bool
+Text.join :: Text -> Array(Text) -> Text
+Text.jsonString :: Text -> Text
+Text.lines :: Text -> Array(Text)
+Text.replace :: Text -> Text -> Text -> Text
+Text.scalarCount :: Text -> usize
+Text.slice :: Text -> usize -> usize -> Option(Text)
+Text.split :: Text -> Text -> Array(Text)
+Text.startsWith :: Text -> Text -> bool
+Text.trim :: Text -> Text
+args :: () ->{IO} Array(Text)
+parseInt :: Text -> Option(i32)
+print :: a ->{IO} ()
+println :: a ->{IO} ()
+show :: a -> Text
+trace :: a ->{IO} a
+```
+
+## 数组与链表
+
+[数组](arrays.md)和[链表](lists.md)会按照输入顺序查找元素。`foldLeft` 会从左向右处理输入，而 `foldRight` 会从右向左处理输入。`mapReverse` 会反向存放映射结果。`get` 和 `Array.get` 在下标越界时都会返回 `None`。`range` 会排除右端点。`Array.modify` 会先检查下标，`tryFold` 和 `tryMap` 遇到第一个错误时都会停止。`partitionPoint` 会要求满足条件的元素集中在前缀。`buildArray` 会把 `push` 的效果限制在构建回调中。
+
+```text
+Array.all :: (a ->{e0} bool) -> Array(a) ->{e0} bool
+Array.any :: (a ->{e0} bool) -> Array(a) ->{e0} bool
+Array.append :: Array(a) -> a -> Array(a)
+Array.binarySearch :: a -> Array(a) -> Option(usize) where Ordered(a)
+Array.distinct :: Array(a) -> Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a)
+Array.drop :: usize -> Array(a) -> Array(a)
+Array.dropWhile :: (a ->{e0} bool) -> Array(a) ->{e0} Array(a)
+Array.filterMap :: (a ->{e0} Option(b)) -> Array(a) ->{e0} Array(b)
+Array.find :: (a ->{e0} bool) -> Array(a) ->{e0} Option(a)
+Array.flatMap :: (a ->{e0} Array(b)) -> Array(a) ->{e0} Array(b)
+Array.foldLeft :: (a -> b ->{e1} a) -> a -> Array(b) ->{e1} a
+Array.foldRight :: (a -> b ->{e1} b) -> b -> Array(a) ->{e1} b
+Array.get :: Array(a) -> usize -> Option(a)
+Array.groupBy :: (a ->{e0} b) -> Array(a) ->{e0} Array((b, Array(a))) where Ordered(b)
+Array.isEmpty :: Array(a) -> bool
+Array.lowerBound :: a -> Array(a) -> usize where Ordered(a)
+Array.mapIndexed :: (usize -> a ->{e0} b) -> Array(a) ->{e0} Array(b)
+Array.modify :: (a ->{e0} a) -> usize -> Array(a) ->{e0} Option(Array(a))
+Array.partition :: (a ->{e0} bool) -> Array(a) ->{e0} (Array(a), Array(a))
+Array.partitionPoint :: (a -> bool) -> Array(a) -> usize
+Array.replace :: Array(a) -> usize -> a -> Option(Array(a))
+Array.reverse :: Array(a) -> Array(a)
+Array.scanLeft :: (a -> b ->{e1} a) -> a -> Array(b) ->{e1} Array(a)
+Array.scanRight :: (a -> b ->{e1} b) -> b -> Array(a) ->{e1} Array(b)
+Array.size :: Array(a) -> usize
+Array.sort :: Array(a) -> Array(a) where Ordered(a)
+Array.sortBy :: (a ->{e0} b) -> Array(a) ->{e0} Array(a) where Ordered(b)
+Array.span :: (a ->{e0} bool) -> Array(a) ->{e0} (Array(a), Array(a))
+Array.take :: usize -> Array(a) -> Array(a)
+Array.takeWhile :: (a ->{e0} bool) -> Array(a) ->{e0} Array(a)
+Array.tryFold :: (a -> b ->{e1} Result(c, a)) -> a -> Array(b) ->{e1} Result(c, a)
+Array.tryMap :: (a ->{e0} Result(b, c)) -> Array(a) ->{e0} Result(b, Array(c))
+Array.unzip :: Array((a, b)) -> (Array(a), Array(b))
+Array.upperBound :: a -> Array(a) -> usize where Ordered(a)
+Array.zip :: Array(a) -> Array(b) -> Array((a, b))
+Array.zipWith :: (a -> b ->{e1} c) -> Array(a) -> Array(b) ->{e1} Array(c)
+List.all :: (a ->{e0} bool) -> List(a) ->{e0} bool
+List.any :: (a ->{e0} bool) -> List(a) ->{e0} bool
+List.drop :: usize -> List(a) -> List(a)
+List.dropWhile :: (a ->{e0} bool) -> List(a) ->{e0} List(a)
+List.filterMap :: (a ->{e0} Option(b)) -> List(a) ->{e0} List(b)
+List.find :: (a ->{e0} bool) -> List(a) ->{e0} Option(a)
+List.flatMap :: (a ->{e0} List(b)) -> List(a) ->{e0} List(b)
+List.foldLeft :: (a -> b ->{e1} a) -> a -> List(b) ->{e1} a
+List.foldRight :: (a -> b ->{e1} b) -> b -> List(a) ->{e1} b
+List.fromArray :: Array(a) -> List(a)
+List.get :: List(a) -> usize -> Option(a)
+List.groupBy :: (a ->{e0} b) -> List(a) ->{e0} List((b, List(a))) where Ordered(b)
+List.isEmpty :: List(a) -> bool
+List.mapIndexed :: (usize -> a ->{e0} b) -> List(a) ->{e0} List(b)
+List.mapReverse :: (a ->{e0} b) -> List(a) ->{e0} List(b)
+List.partition :: (a ->{e0} bool) -> List(a) ->{e0} (List(a), List(a))
+List.reverse :: List(a) -> List(a)
+List.scanLeft :: (a -> b ->{e1} a) -> a -> List(b) ->{e1} List(a)
+List.scanRight :: (a -> b ->{e1} b) -> b -> List(a) ->{e1} List(b)
+List.size :: List(a) -> usize
+List.sort :: List(a) -> List(a) where Ordered(a)
+List.sortBy :: (a ->{e0} b) -> List(a) ->{e0} List(a) where Ordered(b)
+List.span :: (a ->{e0} bool) -> List(a) ->{e0} (List(a), List(a))
+List.take :: usize -> List(a) -> List(a)
+List.takeWhile :: (a ->{e0} bool) -> List(a) ->{e0} List(a)
+List.toArray :: List(a) -> Array(a)
+List.unzip :: List((a, b)) -> (List(a), List(b))
+List.zip :: List(a) -> List(b) -> List((a, b))
+List.zipWith :: (a -> b ->{e1} c) -> List(a) -> List(b) ->{e1} List(c)
+buildArray :: (Builder(a) ->{Build} ()) -> Array(a)
+filter :: (a ->{e0} bool) -> Array(a) ->{e0} Array(a)
+fold :: (a -> b ->{e1} a) -> a -> Array(b) ->{e1} a
+get :: Array(a) -> i32 -> Option(a)
+len :: Array(a) -> i32
+push :: Builder(a) -> a ->{Build} ()
+range :: i32 -> i32 -> Array(i32)
+```
+
+## 队列、映射与集合
+
+[队列](../stdlib/containers.eidos)会按先进先出的顺序返回元素。`dequeue` 会同时返回队首和剩余队列，空队列会返回 `None`。沿着同一个版本连续入队和出队时，每次操作的均摊时间为常数。重复从同一旧版本出队可能会多次反转同一条链表。
+
+[映射与集合](../stdlib/containers.eidos)已经采用了 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 `Err(InvalidKey)`。编译器会为可能遇到非数的旧插入接口给出 `W104` 警告。`entries`、`foldLeft` 和集合的 `toArray` 都会按键的升序访问元素。队列、有序映射和集合的 `size` 都会直接读取计数。
+
+```text
+Dict.InvalidKey :: Dict.KeyError
+Dict.contains :: Dict.Map(a, b) -> a -> bool where Ordered(a)
+Dict.difference :: Dict.Map(a, b) -> Dict.Map(a, c) -> Dict.Map(a, b) where Ordered(a)
+Dict.empty :: () -> Dict.Map(a, b)
+Dict.entries :: Dict.Map(a, b) -> Array((a, b))
+Dict.filter :: (a -> b ->{e1} bool) -> Dict.Map(a, b) ->{e1} Dict.Map(a, b) where Ordered(a)
+Dict.foldLeft :: (a -> b -> c ->{e2} a) -> a -> Dict.Map(b, c) ->{e2} a
+Dict.fromArray :: Array((a, b)) -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.get :: Dict.Map(a, b) -> a -> Option(b) where Ordered(a)
+Dict.insert :: Dict.Map(a, b) -> a -> b -> Dict.Map(a, b) where Ordered(a)
+Dict.intersection :: Dict.Map(a, b) -> Dict.Map(a, c) -> Dict.Map(a, b) where Ordered(a)
+Dict.isEmpty :: Dict.Map(a, b) -> bool
+Dict.keys :: Dict.Map(a, b) -> Array(a)
+Dict.mapValues :: (a -> b ->{e1} c) -> Dict.Map(a, b) ->{e1} Dict.Map(a, c)
+Dict.remove :: Dict.Map(a, b) -> a -> Dict.Map(a, b) where Ordered(a)
+Dict.size :: Dict.Map(a, b) -> usize
+Dict.tryGet :: Dict.Map(a, b) -> a -> Result(Dict.KeyError, Option(b)) where Ordered(a)
+Dict.tryInsert :: Dict.Map(a, b) -> a -> b -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryRemove :: Dict.Map(a, b) -> a -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.unionWith :: (a -> a ->{e1} a) -> Dict.Map(b, a) -> Dict.Map(b, a) ->{e1} Dict.Map(b, a) where Ordered(b)
+Dict.unite :: Dict.Map(a, b) -> Dict.Map(a, b) -> Dict.Map(a, b) where Ordered(a)
+Dict.values :: Dict.Map(a, b) -> Array(b)
+Queue.dequeue :: Queue.Queue(a) -> Option((a, Queue.Queue(a)))
+Queue.empty :: () -> Queue.Queue(a)
+Queue.enqueue :: Queue.Queue(a) -> a -> Queue.Queue(a)
+Queue.foldLeft :: (a -> b ->{e1} a) -> a -> Queue.Queue(b) ->{e1} a
+Queue.fromArray :: Array(a) -> Queue.Queue(a)
+Queue.isEmpty :: Queue.Queue(a) -> bool
+Queue.map :: (a ->{e0} b) -> Queue.Queue(a) ->{e0} Queue.Queue(b)
+Queue.peek :: Queue.Queue(a) -> Option(a)
+Queue.size :: Queue.Queue(a) -> usize
+Queue.toArray :: Queue.Queue(a) -> Array(a)
+Set.contains :: Set.Set(a) -> a -> bool where Ordered(a)
+Set.difference :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
+Set.empty :: () -> Set.Set(a)
+Set.foldLeft :: (a -> b ->{e1} a) -> a -> Set.Set(b) ->{e1} a
+Set.fromArray :: Array(a) -> Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
+Set.insert :: Set.Set(a) -> a -> Set.Set(a) where Ordered(a)
+Set.intersection :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
+Set.isEmpty :: Set.Set(a) -> bool
+Set.isSubset :: Set.Set(a) -> Set.Set(a) -> bool where Ordered(a)
+Set.remove :: Set.Set(a) -> a -> Set.Set(a) where Ordered(a)
+Set.size :: Set.Set(a) -> usize
+Set.symmetricDifference :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
+Set.toArray :: Set.Set(a) -> Array(a)
+Set.tryContains :: Set.Set(a) -> a -> Result(Dict.KeyError, bool) where Ordered(a)
+Set.tryInsert :: Set.Set(a) -> a -> Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
+Set.tryRemove :: Set.Set(a) -> a -> Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
+Set.unite :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
+```
+
+## 哈希映射与哈希集合
+
+[哈希容器](../stdlib/hash.eidos)已经支持内置的哈希函数和自定义的纯哈希函数。程序可以通过 [容器教程](containers.md)了解键相等时的约束、哈希冲突和非法键的处理方式。
+
+```text
+Hash.bytes :: Array(u8) -> u64
+Hash.integer :: a -> u64 where ScalarInteger(a)
+HashMap.contains :: HashMap.Map(a, b) -> a -> bool where Equatable(a)
+HashMap.difference :: HashMap.Map(a, b) -> HashMap.Map(a, c) -> HashMap.Map(a, b) where Equatable(a)
+HashMap.empty :: () -> HashMap.Map(a, b) where Hashable(a)
+HashMap.entries :: HashMap.Map(a, b) -> Array((a, b))
+HashMap.equal :: HashMap.Map(a, b) -> HashMap.Map(a, b) -> bool where Equatable(a), Equatable(b)
+HashMap.filter :: (a -> b ->{e1} bool) -> HashMap.Map(a, b) ->{e1} HashMap.Map(a, b) where Equatable(a)
+HashMap.foldLeft :: (a -> b -> c ->{e2} a) -> a -> HashMap.Map(b, c) ->{e2} a
+HashMap.fromArray :: Array((a, b)) -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a), Hashable(a)
+HashMap.get :: HashMap.Map(a, b) -> a -> Option(b) where Equatable(a)
+HashMap.intersection :: HashMap.Map(a, b) -> HashMap.Map(a, c) -> HashMap.Map(a, b) where Equatable(a)
+HashMap.isEmpty :: HashMap.Map(a, b) -> bool
+HashMap.size :: HashMap.Map(a, b) -> usize
+HashMap.tryGet :: HashMap.Map(a, b) -> a -> Result(Dict.KeyError, Option(b)) where Equatable(a)
+HashMap.tryInsert :: HashMap.Map(a, b) -> a -> b -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryRemove :: HashMap.Map(a, b) -> a -> Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.unite :: HashMap.Map(a, b) -> HashMap.Map(a, b) -> HashMap.Map(a, b) where Equatable(a)
+HashMap.withHasher :: (a -> u64) -> HashMap.Map(a, b)
+HashSet.contains :: HashSet.Set(a) -> a -> bool where Equatable(a)
+HashSet.difference :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
+HashSet.empty :: () -> HashSet.Set(a) where Hashable(a)
+HashSet.equal :: HashSet.Set(a) -> HashSet.Set(a) -> bool where Equatable(a)
+HashSet.fromArray :: Array(a) -> Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
+HashSet.intersection :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
+HashSet.isEmpty :: HashSet.Set(a) -> bool
+HashSet.isSubset :: HashSet.Set(a) -> HashSet.Set(a) -> bool where Equatable(a)
+HashSet.size :: HashSet.Set(a) -> usize
+HashSet.symmetricDifference :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
+HashSet.toArray :: HashSet.Set(a) -> Array(a)
+HashSet.tryContains :: HashSet.Set(a) -> a -> Result(Dict.KeyError, bool) where Equatable(a)
+HashSet.tryInsert :: HashSet.Set(a) -> a -> Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a)
+HashSet.tryRemove :: HashSet.Set(a) -> a -> Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a)
+HashSet.unite :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
+HashSet.withHasher :: (a -> u64) -> HashSet.Set(a)
+hash :: a -> u64 where Hashable(a)
+```
+
+## 图与节点
+
+[图示例](../examples/graph.eidos)已经演示了节点删除和槽位复用。`insert` 会返回新图和节点标识。`connect` 会建立单向边，并且忽略重复的边和失效的标识。`neighbors` 会过滤已删除的目标。调用者应当在同一张图的版本之间使用节点标识。`nodes` 会按槽位顺序返回当前有效的节点，`edges` 会保留每个节点的出边顺序。`size` 会扫描槽位并统计有效节点。`update` 和 `disconnect` 都会检查节点的版本，`transpose` 会保留节点标识并且反转所有有效边。
+
+```text
+Graph.connect :: Graph(a) -> NodeId -> NodeId -> Graph(a)
+Graph.contains :: Graph(a) -> NodeId -> bool
+Graph.disconnect :: Graph(a) -> NodeId -> NodeId -> Graph(a)
+Graph.edges :: Graph(a) -> Array((NodeId, NodeId))
+Graph.empty :: () -> Graph(a)
+Graph.foldLeft :: (a -> NodeId -> b ->{e1} a) -> a -> Graph(b) ->{e1} a
+Graph.get :: Graph(a) -> NodeId -> Option(a)
+Graph.hasEdge :: Graph(a) -> NodeId -> NodeId -> bool
+Graph.insert :: Graph(a) -> a -> (Graph(a), NodeId)
+Graph.neighbors :: Graph(a) -> NodeId -> Array(NodeId)
+Graph.nodes :: Graph(a) -> Array(NodeId)
+Graph.remove :: Graph(a) -> NodeId -> Graph(a)
+Graph.size :: Graph(a) -> usize
+Graph.transpose :: Graph(a) -> Graph(a)
+Graph.update :: Graph(a) -> NodeId -> a -> Graph(a)
+```
+
+## 运行时任意精度整数
+
+[BigInt 模块](../stdlib/bigint.eidos)已经提供了可以随数值增长的有符号整数类型 `BigInt.BigInt`。调用者可以使用 `BigInt.parse` 读取十进制文本，也可以使用 `BigInt.fromInt` 从定宽整数精确转换。`BigInt.divRem` 会返回向零取整的商和与被除数同号或为零的余数。除数等于零时，函数会返回 `Err(BigInt.DivisionByZero)`。[任意精度示例](../examples/bigint.eidos)已经展示了乘法、除余和序列化。
+
+```text
+BigInt.DivisionByZero :: BigInt.DivisionError
+BigInt.abs :: BigInt.BigInt -> BigInt.BigInt
+BigInt.add :: BigInt.BigInt -> BigInt.BigInt -> BigInt.BigInt
+BigInt.checkedCast :: BigInt.BigInt -> Option(a) where ScalarInteger(a)
+BigInt.compare :: BigInt.BigInt -> BigInt.BigInt -> i32
+BigInt.divRem :: BigInt.BigInt -> BigInt.BigInt -> Result(BigInt.DivisionError, (BigInt.BigInt, BigInt.BigInt))
+BigInt.divide :: BigInt.BigInt -> BigInt.BigInt -> Result(BigInt.DivisionError, BigInt.BigInt)
+BigInt.fromInt :: a -> BigInt.BigInt where ScalarInteger(a)
+BigInt.isNegative :: BigInt.BigInt -> bool
+BigInt.isZero :: BigInt.BigInt -> bool
+BigInt.multiply :: BigInt.BigInt -> BigInt.BigInt -> BigInt.BigInt
+BigInt.negate :: BigInt.BigInt -> BigInt.BigInt
+BigInt.parse :: Text -> Result(Int.ParseError, BigInt.BigInt)
+BigInt.remainder :: BigInt.BigInt -> BigInt.BigInt -> Result(BigInt.DivisionError, BigInt.BigInt)
+BigInt.saturatingCast :: BigInt.BigInt -> a where ScalarInteger(a)
+BigInt.subtract :: BigInt.BigInt -> BigInt.BigInt -> BigInt.BigInt
+BigInt.timesPowerOfTen :: BigInt.BigInt -> usize -> BigInt.BigInt
+BigInt.toText :: BigInt.BigInt -> Text
+BigInt.wrapCast :: BigInt.BigInt -> a where ScalarInteger(a)
+BigInt.zero :: () -> BigInt.BigInt
+```
+
+## 任意精度十进制数
+
+[Decimal 模块](../stdlib/decimal.eidos)会分别保存整数系数和小数位数。加法和减法会保留两个输入中较多的小数位数。乘法会将两个输入的小数位数相加。程序员可以通过 `Decimal.divide` 和 `Decimal.rescale` 指定小数位数，也可以通过 `Decimal.roundSignificant` 指定有效数字的位数。[数值教程](arithmetic.md)已经说明了舍入规则和错误类型。
+
+```text
+Decimal.AwayFromZero :: Decimal.Rounding
+Decimal.Ceiling :: Decimal.Rounding
+Decimal.DivisionByZero :: Decimal.Error
+Decimal.EmptyInput :: Decimal.Error
+Decimal.Exact :: Decimal.Rounding
+Decimal.Floor :: Decimal.Rounding
+Decimal.HalfDown :: Decimal.Rounding
+Decimal.HalfEven :: Decimal.Rounding
+Decimal.HalfUp :: Decimal.Rounding
+Decimal.Inexact :: Decimal.Error
+Decimal.InvalidDigit :: usize -> Decimal.Error
+Decimal.Overflow :: Decimal.Error
+Decimal.ScaleOverflow :: Decimal.Error
+Decimal.TowardZero :: Decimal.Rounding
+Decimal.ZeroPrecision :: Decimal.Error
+Decimal.abs :: Decimal.Decimal -> Decimal.Decimal
+Decimal.add :: Decimal.Decimal -> Decimal.Decimal -> Decimal.Decimal
+Decimal.coefficient :: Decimal.Decimal -> BigInt.BigInt
+Decimal.compare :: Decimal.Decimal -> Decimal.Decimal -> i32
+Decimal.divide :: Decimal.Decimal -> Decimal.Decimal -> usize -> Decimal.Rounding -> Result(Decimal.Error, Decimal.Decimal)
+Decimal.fromBigInt :: BigInt.BigInt -> Decimal.Decimal
+Decimal.fromInt :: a -> Decimal.Decimal where ScalarInteger(a)
+Decimal.multiply :: Decimal.Decimal -> Decimal.Decimal -> Result(Decimal.Error, Decimal.Decimal)
+Decimal.negate :: Decimal.Decimal -> Decimal.Decimal
+Decimal.parse :: Text -> Result(Decimal.Error, Decimal.Decimal)
+Decimal.rescale :: Decimal.Decimal -> usize -> Decimal.Rounding -> Result(Decimal.Error, Decimal.Decimal)
+Decimal.roundSignificant :: Decimal.Decimal -> usize -> Decimal.Rounding -> Result(Decimal.Error, Decimal.Decimal)
+Decimal.scale :: Decimal.Decimal -> usize
+Decimal.scaleByPowerOfTen :: Decimal.Decimal -> i32 -> Result(Decimal.Error, Decimal.Decimal)
+Decimal.subtract :: Decimal.Decimal -> Decimal.Decimal -> Decimal.Decimal
+Decimal.toBigInt :: Decimal.Decimal -> Decimal.Rounding -> Result(Decimal.Error, BigInt.BigInt)
+Decimal.toInt :: Decimal.Decimal -> Decimal.Rounding -> Result(Decimal.Error, a) where ScalarInteger(a)
+Decimal.toText :: Decimal.Decimal -> Text
+```
+
+## 数值和向量
+
+[整数转换示例](../examples/integer_bytes.eidos)已经展示了 `Int.parse`、字节序转换和三种缩窄方式。程序员可以通过 `ScalarInteger(a)` 限定标量整数。编译器会根据返回类型推断目标位宽和符号。`Int.parse` 会在失败时返回 `Err`，其中的 `Int.ParseError` 会区分空输入、非法数字、溢出和无符号整数的负号。[数值教程](arithmetic.md)已经说明了错误位置与填充位的规则。
+
+[整数检查函数](arithmetic.md)会在溢出时返回 `None`，饱和函数会把结果限制在整数范围内。`fma` 会对乘加结果做一次舍入。[向量示例](../examples/simd.eidos)已经演示了广播、逐通道选择和转换。`load` 会在剩余元素不足时返回 `None`。
+
+```text
+Ord.clamp :: a -> a -> a -> Option(a) where Ordered(a)
+Ord.max :: a -> a -> a where Ordered(a)
+Ord.min :: a -> a -> a where Ordered(a)
+Int.EmptyInput :: Int.ParseError
+Int.InvalidDigit :: usize -> Int.ParseError
+Int.NegativeUnsigned :: Int.ParseError
+Int.Overflow :: usize -> Int.ParseError
+Int.bitAnd :: a -> a -> a where ScalarInteger(a)
+Int.bitNot :: a -> a where ScalarInteger(a)
+Int.bitOr :: a -> a -> a where ScalarInteger(a)
+Int.bitXor :: a -> a -> a where ScalarInteger(a)
+Int.checkedAbs :: a -> Option(a) where ScalarInteger(a)
+Int.checkedCast :: a -> Option(b) where ScalarInteger(a), ScalarInteger(b)
+Int.checkedPow :: a -> usize -> Option(a) where ScalarInteger(a)
+Int.fromBytesBE :: Array(u8) -> Option(a) where ScalarInteger(a)
+Int.fromBytesLE :: Array(u8) -> Option(a) where ScalarInteger(a)
+Int.gcd :: a -> a -> Option(a) where ScalarInteger(a)
+Int.lcm :: a -> a -> Option(a) where ScalarInteger(a)
+Int.maxValue :: () -> a where ScalarInteger(a)
+Int.minValue :: () -> a where ScalarInteger(a)
+Int.parse :: Text -> Result(Int.ParseError, a) where ScalarInteger(a)
+Int.pow :: a -> usize -> a where ScalarInteger(a)
+Int.saturatingCast :: a -> b where ScalarInteger(a), ScalarInteger(b)
+Int.shiftLeft :: a -> usize -> a where ScalarInteger(a)
+Int.shiftRight :: a -> usize -> a where ScalarInteger(a)
+Int.sqrt :: a -> Option(a) where ScalarInteger(a)
+Int.toBytesBE :: a -> Array(u8) where ScalarInteger(a)
+Int.toBytesLE :: a -> Array(u8) where ScalarInteger(a)
+Int.width :: a -> usize where ScalarInteger(a)
+Int.wrapCast :: a -> b where ScalarInteger(a), ScalarInteger(b)
+checkedAdd :: a -> a -> Option(a) where Integer(a)
+checkedMul :: a -> a -> Option(a) where Integer(a)
+checkedSub :: a -> a -> Option(a) where Integer(a)
+fma :: a -> a -> a -> a where Floating(a)
+lanes :: Simd(a, b) -> Array(a)
+load :: Array(a) -> usize -> Option(Simd(a, b))
+saturatingAdd :: a -> a -> a where Integer(a)
+saturatingMul :: a -> a -> a where Integer(a)
+saturatingSub :: a -> a -> a where Integer(a)
+select :: Mask(a) -> Simd(b, a) -> Simd(b, a) -> Simd(b, a)
+splat :: a -> Simd(a, b)
+```
+
+## 日期、时间和时区
+
+[时间教程](time.md)已经说明了时间戳和时区偏移量的单位，以及日期范围和时钟的使用方法。
+
+```text
+Calendar.InvalidDate :: Calendar.Error
+Calendar.InvalidOffset :: Calendar.Error
+Calendar.InvalidTime :: Calendar.Error
+Calendar.InvalidTransition :: usize -> Calendar.Error
+Calendar.OutOfRange :: Calendar.Error
+Calendar.addDays :: Calendar.Date -> i32 -> Result(Calendar.Error, Calendar.Date)
+Calendar.date :: i32 -> i32 -> i32 -> Result(Calendar.Error, Calendar.Date)
+Calendar.datePart :: Calendar.DateTime -> Calendar.Date
+Calendar.dateTime :: Calendar.Date -> i32 -> i32 -> i32 -> i32 -> i32 -> Result(Calendar.Error, Calendar.DateTime)
+Calendar.dayOfYear :: Calendar.Date -> i32
+Calendar.daysBetween :: Calendar.Date -> Calendar.Date -> i32
+Calendar.daysInMonth :: i32 -> i32 -> Result(Calendar.Error, i32)
+Calendar.fromUnixMillis :: i64 -> i32 -> Result(Calendar.Error, Calendar.DateTime)
+Calendar.isLeapYear :: i32 -> bool
+Calendar.parts :: Calendar.Date -> (i32, i32, i32)
+Calendar.timeParts :: Calendar.DateTime -> (i32, i32, i32, i32, i32)
+Calendar.toUnixMillis :: Calendar.DateTime -> i64
+Calendar.weekday :: Calendar.Date -> i32
+Clock.monotonicNanos :: () ->{IO} Option(u64)
+Clock.unixMillis :: () ->{IO} Option(i64)
+TimeZone.at :: TimeZone.Zone -> i64 -> Result(Calendar.Error, Calendar.DateTime)
+TimeZone.fixed :: i32 -> Result(Calendar.Error, TimeZone.Zone)
+TimeZone.fromTransitions :: i32 -> Array((i64, i32)) -> Result(Calendar.Error, TimeZone.Zone)
+TimeZone.named :: Text -> Option(TimeZone.Zone)
+TimeZone.offsetAt :: TimeZone.Zone -> i64 -> i32
+TimeZone.utc :: () -> TimeZone.Zone
+TimeZone.version :: () -> Text
+```
+
+## 随机数
+
+[随机数模块](../stdlib/random.eidos)会显式传递生成器的状态。程序可以使用固定种子复现实验，也可以通过 `Random.fromSystem` 从宿主系统读取种子。
+
+```text
+Random.below :: u64 -> Random.State -> Option((u64, Random.State))
+Random.choose :: Array(a) -> Random.State -> Option((a, Random.State))
+Random.fromSystem :: () ->{IO} Option(Random.State)
+Random.nextBool :: Random.State -> (bool, Random.State)
+Random.nextU64 :: Random.State -> (u64, Random.State)
+Random.seed :: u64 -> Random.State
+Random.shuffle :: Array(a) -> Random.State -> (Array(a), Random.State)
+Random.systemSeed :: () ->{IO} Option(u64)
+```
+
+## 环境变量、目录和进程
+
+[系统接口](system.md)会通过 `System.Error` 报告无效输入、权限、路径和编码错误。`Env.lookup` 会把缺少变量和空字符串分别表示为 `Ok(None)` 和 `Ok(Some(""))`。
+
+```text
+Directory.create :: Text ->{IO} Result(System.Error, ())
+Directory.current :: () ->{IO} Result(System.Error, Text)
+Directory.list :: Text ->{IO} Result(System.Error, Array(Text))
+Directory.removeEmpty :: Text ->{IO} Result(System.Error, ())
+Env.get :: Text ->{IO} Result(System.Error, Text)
+Env.lookup :: Text ->{IO} Result(System.Error, Option(Text))
+Process.Exited :: u32 -> Process.Exit
+Process.Signaled :: i32 -> Process.Exit
+Process.run :: Text -> Array(Text) ->{IO} Result(System.Error, Process.Exit)
+System.AlreadyExists :: System.Error
+System.InvalidArgument :: System.Error
+System.InvalidEncoding :: System.Error
+System.InvalidName :: System.Error
+System.InvalidPath :: System.Error
+System.NotDirectory :: System.Error
+System.NotEmpty :: System.Error
+System.NotFound :: System.Error
+System.Other :: System.Error
+System.PermissionDenied :: System.Error
+System.Unavailable :: System.Error
+```
+
+## 路径
+
+[路径模块](../stdlib/path.eidos)会根据显式传入的路径规则处理字符串。程序可以在编译期使用这些纯函数。[文件教程](files.md)已经说明了盘符、共享目录和相对路径的处理规则。
+
+```text
+Path.DevicePath :: Path.Error
+Path.InvalidPath :: Path.Error
+Path.InvalidShare :: Path.Error
+Path.Posix :: Path.Style
+Path.Windows :: Path.Style
+Path.extension :: Path.Style -> Text -> Result(Path.Error, Option(Text))
+Path.fileName :: Path.Style -> Text -> Result(Path.Error, Option(Text))
+Path.isAbsolute :: Path.Style -> Text -> Result(Path.Error, bool)
+Path.join :: Path.Style -> Text -> Text -> Result(Path.Error, Text)
+Path.normalize :: Path.Style -> Text -> Result(Path.Error, Text)
+Path.parent :: Path.Style -> Text -> Result(Path.Error, Option(Text))
+Path.separator :: Path.Style -> Text
+```
+
+## 文件、并行计算与外部回调
+
+[文件接口](files.md)会在回调结束后关闭句柄。读取失败时程序会得到 `None`，写入失败时程序会得到 `false`。[并行接口](parallel.md)会按参数顺序返回两个纯回调的结果。[外部回调](callbacks.md)会通过句柄登记和注销，`withRegistered` 会在用户回调返回后注销句柄。
+
+```text
+Callback.invokeScoped :: Callback.Scoped(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
+Callback.invoke :: Callback(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
+Callback.register :: (a ->{e0} b) ->{FFI} Option(Callback(a ->{e0} b))
+Callback.unregister :: Callback(a ->{e0} b) ->{FFI} bool
+Callback.withScoped :: (a ->{e0} b) -> (Callback.Scoped(a ->{e0} b) ->{e3} c) ->{FFI, ..e3} Option(c)
+Callback.withRegistered :: (a ->{e0} b) -> (Callback(a ->{e0} b) ->{e3} c) ->{FFI, ..e3} Option(c)
+File.AlreadyExists :: File.Error
+File.CloseFailed :: File.Error
+File.InvalidCount :: File.Error
+File.InvalidPath :: File.Error
+File.InvalidUtf8 :: usize -> File.Error
+File.NotFound :: File.Error
+File.OpenFailed :: File.Error
+File.PermissionDenied :: File.Error
+File.ReadFailed :: File.Error
+File.WriteFailed :: File.Error
+File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
+File.readAllBytes :: Text ->{IO} Result(File.Error, Array(u8))
+File.readAllText :: Text ->{IO} Result(File.Error, Text)
+File.readBytes :: File.Reader -> i32 ->{IO} Option(Array(u8))
+File.readText :: File.Reader ->{IO} Option(Text)
+File.remove :: Text ->{IO} Result(System.Error, ())
+File.tryFoldBytes :: File.Reader -> usize -> (a -> Array(u8) ->{e1} Result(File.Error, a)) -> a ->{IO, ..e1} Result(File.Error, a)
+File.tryReadBytes :: File.Reader -> usize ->{IO} Result(File.Error, Array(u8))
+File.tryReadText :: File.Reader ->{IO} Result(File.Error, Text)
+File.tryWithCreate :: Text -> (File.Writer ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
+File.tryWithRead :: Text -> (File.Reader ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
+File.tryWithWrite :: Text -> (File.Writer ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
+File.tryWriteBytes :: File.Writer -> Array(u8) ->{IO} Result(File.Error, ())
+File.tryWriteText :: File.Writer -> Text ->{IO} Result(File.Error, ())
+File.withCreate :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
+File.withRead :: Text -> (File.Reader ->{e0} a) ->{IO, ..e0} Option(a)
+File.withWrite :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
+File.writeAllBytes :: Text -> Array(u8) ->{IO} Result(File.Error, ())
+File.writeAllText :: Text -> Text ->{IO} Result(File.Error, ())
+File.writeBytes :: File.Writer -> Array(u8) ->{IO} bool
+File.writeText :: File.Writer -> Text ->{IO} bool
+Parallel.join :: (() -> a) -> (() -> b) -> (a, b)
+```
+
+## 网络通信
+
+`Net.withTcp` 和 `Net.withListener` 会分别建立 TCP 连接和监听套接字。`Net.withAccepted` 会在监听套接字上接收连接。`Net.withUdp` 会创建 UDP 套接字。调用者需要传入数字形式的 IPv4 或 IPv6 地址。端口号为零时，系统会为监听套接字和 UDP 套接字分配端口号。程序可以通过 `Net.port` 或 `Net.udpPort` 获取实际的端口号。
+
+连接、接收和发送接口都会按照毫秒计算超时。`Net.read` 每次最多会返回 65536 个字节，连接正常关闭时会返回 `EndOfStream`。`Net.writeAll` 会持续发送数据，直到全部字节发送完毕或发生错误。`Net.Failed` 会报告失败原因和本次操作已经发送的字节数。`Net.receiveFrom` 会返回来源地址、端口和完整的数据报。
+
+```text
+Net.AcceptFailed :: Net.Reason
+Net.BindFailed :: Net.Reason
+Net.ClockFailed :: Net.Reason
+Net.CloseFailed :: Net.Reason
+Net.ConnectFailed :: Net.Reason
+Net.Datagram :: Text -> u16 -> Array(u8) -> Net.Packet
+Net.EndOfStream :: Net.Reason
+Net.Failed :: Net.Reason -> usize -> Net.Error
+Net.InvalidAddress :: Net.Reason
+Net.InvalidSize :: Net.Reason
+Net.ListenFailed :: Net.Reason
+Net.LocalAddressFailed :: Net.Reason
+Net.OpenFailed :: Net.Reason
+Net.ReadFailed :: Net.Reason
+Net.Timeout :: Net.Reason
+Net.WaitFailed :: Net.Reason
+Net.WriteFailed :: Net.Reason
+Net.port :: Net.Listener ->{IO} Result(Net.Error, u16)
+Net.read :: Net.Stream -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
+Net.receiveFrom :: Net.Socket -> u32 ->{IO} Result(Net.Error, Net.Packet)
+Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+Net.udpPort :: Net.Socket ->{IO} Result(Net.Error, u16)
+Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withUdp :: Text -> u16 -> (Net.Socket ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+```
+
+[异步数据报示例](../examples/async_datagram.eidos)会通过通道传递端口号，再用 UDP 传输经过 gzip 压缩和 Base64 编码的字节。[网络示例](../examples/network.eidos)会在本机先创建监听套接字，再建立连接并交换二进制数据。套接字的生命周期会在对应的回调返回时结束。开发者可以嵌套使用这些回调，但是不能把套接字保存到普通闭包中。关闭失败时，如果回调已经返回了错误，程序就会保留原来的错误。否则程序会报告 `CloseFailed`。当前接口不解析域名，也不提供加密传输。Windows 的 MSVC 目标文件已经包含了 Winsock 导入库的链接指令。使用 MinGW 在外部链接静态库时，调用者需要为链接器添加 `-lws2_32`。
+
+## 异步任务和通道
+
+`Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
+
+`Async.withChannel` 会创建指定容量的先进先出通道。容量为零时，程序会返回 `InvalidCapacity`。`Async.close` 会拒绝后续发送，但是接收方仍然可以取出通道中的数据。作用域结束时，程序会清空通道并且释放剩余数据。`Async.await`、`Async.send` 和 `Async.receive` 的最后一个参数会决定等待方式。[并发示例](../examples/async_tasks.eidos)演示了任务与通道的组合。
+
+```text
+Async.Cancelled :: Async.Error
+Async.ClockFailed :: Async.Error
+Async.Closed :: Async.Error
+Async.ForMillis :: u64 -> Async.Wait
+Async.ForTask :: Async.Token -> u64 -> Async.Wait
+Async.Forever :: Async.Wait
+Async.InvalidCapacity :: Async.Error
+Async.NoWait :: Async.Wait
+Async.SpawnFailed :: Async.Error
+Async.Timeout :: Async.Error
+Async.UntilCancelled :: Async.Token -> Async.Wait
+Async.WouldBlock :: Async.Error
+Async.await :: Async.Task(a) -> Async.Wait ->{IO} Result(Async.Error, a)
+Async.cancel :: Async.Task(a) ->{IO} bool
+Async.cancelled :: Async.Token ->{IO} bool
+Async.close :: Async.Channel(a) ->{IO} bool
+Async.receive :: Async.Channel(a) -> Async.Wait ->{IO} Result(Async.Error, a)
+Async.runFor :: u64 -> (Async.Token ->{IO} a) ->{IO} Result(Async.Error, a)
+Async.send :: Async.Channel(a) -> a -> Async.Wait ->{IO} Result(Async.Error, ())
+Async.withChannel :: usize -> (Async.Channel(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+Async.withTask :: (Async.Token ->{IO} a) -> (Async.Task(a) ->{IO} b) ->{IO} Result(Async.Error, b)
+```
+
+## 地区格式和复数规则
+
+`Locale.named` 会查询 [Unicode CLDR 49](https://github.com/unicode-org/cldr-json/tree/49.0.0) 的地区数据。查询会忽略英文字母的大小写，并且会把下划线当作连字符。当前版本已经收录了 657 个地区标识。加上默认文字和地区的别名，查询共能识别 1758 种名称。`Locale.name` 会返回数据表中的标识。例如，`en-US` 会对应 `en`。未收录的名称会返回 `None`。程序不会读取主机的默认地区设置。
+
+`Locale.integer`、`Locale.bigInt` 和 `Locale.decimal` 会按照当地的分组规则、数字字符、负号和小数点显示数字。十进制格式化会保留原来的小数位数。调用者可以先用 `Decimal.rescale` 指定舍入方式。`Locale.shortDate` 会使用当地的公历短日期格式。因为部分地区只显示年份的末两位，所以程序在交换日期时应当使用完整的年份。
+
+`Locale.cardinal` 和 `Locale.ordinal` 会按照 [Unicode 的复数规则](https://unicode.org/reports/tr35/tr35-79/tr35-numbers.html#Language_Plural_Rules)分别返回基数和序数的类别。调用者可以根据类别选择译文。例如，英语基数 `1` 的类别是 `One`，但是 `1.0` 的类别是 `Other`。[地区示例](../examples/locale.eidos)已经演示了数值、日期和序数类别的用法。
+
+```text
+Locale.Few :: Locale.Category
+Locale.Many :: Locale.Category
+Locale.One :: Locale.Category
+Locale.Other :: Locale.Category
+Locale.Two :: Locale.Category
+Locale.Zero :: Locale.Category
+Locale.bigInt :: Locale.Locale -> BigInt.BigInt -> Text
+Locale.cardinal :: Locale.Locale -> Decimal.Decimal -> Locale.Category
+Locale.decimal :: Locale.Locale -> Decimal.Decimal -> Text
+Locale.integer :: Locale.Locale -> a -> Text where ScalarInteger(a)
+Locale.name :: Locale.Locale -> Text
+Locale.named :: Text -> Option(Locale.Locale)
+Locale.ordinal :: Locale.Locale -> Decimal.Decimal -> Locale.Category
+Locale.shortDate :: Locale.Locale -> Calendar.Date -> Text
+Locale.version :: () -> Text
+```
+
+[数据生成程序](../runtime/generate_locales.py)会在读取 [CLDR 49 数据包](https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0)之前核对 SHA-256 摘要。[对照程序](../tests/locale/verify.py)已经使用原始数据和复数样例验证了 24515 项结果。我们可以先把数据包保存到 `target/cldr-49.zip`，再执行以下命令。
+
+```powershell
+python -B runtime/generate_locales.py target/cldr-49.zip
+rustc --edition 2024 -O tests/locale/verify.rs -o target/verify-locales.exe
+python -B tests/locale/verify.py target/cldr-49.zip target/verify-locales.exe
+```
+
+## 压缩和解压
+
+`Compression.compress` 已经支持了 [DEFLATE](https://www.rfc-editor.org/rfc/rfc1951)、[zlib](https://www.rfc-editor.org/rfc/rfc1950) 和 [gzip](https://www.rfc-editor.org/rfc/rfc1952)。编码器会在固定霍夫曼编码和未压缩块之间选择较短的结果，并且会把 gzip 的修改时间写为零。解码器还会读取动态霍夫曼编码。当前接口会一次性接收完整的字节数组。
+
+`Compression.decompress` 的第二个参数规定了解压后的最大字节数。解码器会先检查数据结构和总长度，再分配输出空间并校验内容。多个连续的 gzip 成员会共用一个上限，但是每个成员都会使用独立的历史窗口和校验值。原始 DEFLATE 数据没有校验和。解码器会拒绝带有预设字典的 zlib 数据和多余的尾部数据。
+
+`Compression.At` 会记录解码器发现错误时的输入字节位置和原因。位置会从零开始计算。输入提前结束时，位置会等于输入的总长度。校验失败时，位置会指向对应的校验字段。[压缩示例](../examples/compression.eidos)已经演示了三个格式的往返验证。
+
+```text
+Compression.At :: usize -> Compression.Reason -> Compression.Error
+Compression.ChecksumMismatch :: Compression.Reason
+Compression.Deflate :: Compression.Format
+Compression.Gzip :: Compression.Format
+Compression.InvalidBlock :: Compression.Reason
+Compression.InvalidDistance :: Compression.Reason
+Compression.InvalidHeader :: Compression.Reason
+Compression.InvalidTree :: Compression.Reason
+Compression.OutputLimit :: Compression.Reason
+Compression.TrailingInput :: Compression.Reason
+Compression.Truncated :: Compression.Reason
+Compression.UnsupportedDictionary :: Compression.Reason
+Compression.Zlib :: Compression.Format
+Compression.compress :: Compression.Format -> Array(u8) -> Result(Compression.Error, Array(u8))
+Compression.decompress :: Compression.Format -> usize -> Array(u8) -> Result(Compression.Error, Array(u8))
+```
+
+[独立验证程序](../tests/compression/verify.py)已经用 Python 的 zlib 1.3.1 核对了 2927 项结果。我们可以在项目根目录中先编译[测试程序](../tests/compression/verify.rs)，再运行以下命令验证两种实现之间的数据交换。
+
+```powershell
+rustc --edition 2024 -O tests/compression/verify.rs -o target/verify-codec.exe
+python -B tests/compression/verify.py target/verify-codec.exe
+```
+
+## 常用编码转换
+
+[编码示例](../examples/encoding.eidos)已经展示了二进制数据、URI 组件和 UTF-16 字节序的转换。[编码模块](../stdlib/encoding.eidos)会按照 [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648)的规则生成大写的 Base16、带填充的 Base32 和 Base64，以及省略填充的 Base64Url。解码器会接受小写十六进制数字，但是会拒绝非法字符、错误长度、不规范的填充和非零的剩余位。
+
+`Encoding.percentEncode` 会保留 [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-2.3)中规定的非保留字符。`Encoding.percentDecode` 会把加号当成普通字节。UTF-16 接口会按照调用者选择的字节序转换数据，并且会保留输入中的字节顺序标记。错误位置会从输入的第零个字节开始计算。
+
+```text
+Encoding.At :: usize -> Encoding.Reason -> Encoding.Error
+Encoding.Base16 :: Encoding.Alphabet
+Encoding.Base32 :: Encoding.Alphabet
+Encoding.Base64 :: Encoding.Alphabet
+Encoding.Base64Url :: Encoding.Alphabet
+Encoding.InvalidCharacter :: Encoding.Reason
+Encoding.InvalidLength :: Encoding.Reason
+Encoding.InvalidPadding :: Encoding.Reason
+Encoding.InvalidSurrogate :: Encoding.Reason
+Encoding.NonZeroPadBits :: Encoding.Reason
+Encoding.decode :: Encoding.Alphabet -> Text -> Result(Encoding.Error, Array(u8))
+Encoding.encode :: Encoding.Alphabet -> Array(u8) -> Text
+Encoding.fromUtf16BE :: Array(u8) -> Result(Encoding.Error, Text)
+Encoding.fromUtf16LE :: Array(u8) -> Result(Encoding.Error, Text)
+Encoding.percentDecode :: Text -> Result(Encoding.Error, Array(u8))
+Encoding.percentEncode :: Array(u8) -> Text
+Encoding.utf16BE :: Text -> Array(u8)
+Encoding.utf16LE :: Text -> Array(u8)
+```
+
+## 正则表达式
+
+[正则表达式示例](../examples/regex.eidos)已经演示了模式编译、查找和替换。`Regex.find` 会优先选择起始位置最靠前的匹配。多个结果从相同位置开始时，函数会选择最长的结果。返回值会使用左闭右开的 UTF-8 字节范围。`Regex.matches` 会要求匹配整个输入，`Regex.isMatch` 会检查输入中是否存在匹配。`Regex.findAll` 在空匹配后会前进一个 Unicode 标量，并且会保留末尾的空匹配。
+
+[模式编译器](../stdlib/regex.eidos)已经支持了分组、选择、点号、字符类、否定类、范围、首尾锚点、单词边界和重复次数。`*`、`+`、`?`、`{n}`、`{n,}` 和 `{n,m}` 会作用于前一个原子或分组。点号会排除换行符 U+000A。`\d`、`\w` 和 `\s` 会使用 ASCII 分类，转义的大写形式会表示相应的补集。普通字符和范围会按 Unicode 标量匹配。分组不会捕获文本。当前语法没有提供反向引用、环视和惰性量词。模式中显式指定的重复次数和编译后的指令数各自被限制在 65535 以内，结束指令会被单独计算。
+
+`Regex.split` 会保留空片段。`Regex.replaceAll` 会按字面量替换匹配内容。`Regex.replaceWith` 会按输入顺序调用转换函数，并且会保留函数的效果。编译失败时，`Regex.At` 会报告模式中的字节偏移量及原因。
+
+```text
+Regex.At :: usize -> Regex.Reason -> Regex.Error
+Regex.EmptyClass :: Regex.Reason
+Regex.InvalidBoundary :: Regex.Reason
+Regex.InvalidEscape :: Regex.Reason
+Regex.InvalidRange :: Regex.Reason
+Regex.InvalidRepeat :: Regex.Reason
+Regex.MissingOperand :: Regex.Reason
+Regex.TooLarge :: Regex.Reason
+Regex.UnclosedClass :: Regex.Reason
+Regex.UnclosedGroup :: Regex.Reason
+Regex.UnexpectedClose :: Regex.Reason
+Regex.compile :: Text -> Result(Regex.Error, Regex.Regex)
+Regex.find :: Regex.Regex -> Text -> Option((usize, usize))
+Regex.findAll :: Regex.Regex -> Text -> Array((usize, usize))
+Regex.isMatch :: Regex.Regex -> Text -> bool
+Regex.matches :: Regex.Regex -> Text -> bool
+Regex.replaceAll :: Regex.Regex -> Text -> Text -> Text
+Regex.replaceWith :: Regex.Regex -> (Text ->{e0} Text) -> Text ->{e0} Text
+Regex.split :: Regex.Regex -> Text -> Array(Text)
+```
+
+## 解析组合子
+
+[结构化解析器](../stdlib/parser.eidos)已经增加了可选项、至少一次的重复、固定次数的重复、分隔列表、成对定界符、字面量、向前查看和输入结束检查。`tryOptional` 和 `trySepBy` 只会在当前位置发生普通的匹配失败时接受空输入。分隔符后面缺少元素时，解析器会返回元素的错误位置。`tryLookAhead` 会在成功后保留原来的位置。`tryMany1` 和 `trySepBy1` 会对没有前进的重复步骤返回 `NoProgress`。因为 `tryCount` 的次数已经确定，所以它允许重复执行不消耗输入的解析器。
+
+[解析器](parsers.md)会返回解析结果和下一个下标。`satisfy` 会检查一个元素，`token` 会匹配指定值。`pair` 会依次执行两个解析器，`choice` 会在失败时回到原下标。`map` 会转换结果，`bind` 会根据结果选择后续解析器。`run` 会检查位置，`many` 会拒绝没有前进的成功结果，`parseAll` 会拒绝剩余输入。
+
+```text
+Parser.At :: usize -> Parser.Reason -> Parser.Error
+Parser.EndOfInput :: Parser.Reason
+Parser.Expected :: Text -> Parser.Reason
+Parser.InvalidCursor :: usize -> Parser.Reason
+Parser.InvalidPosition :: Parser.Reason
+Parser.NoProgress :: Parser.Reason
+Parser.TrailingInput :: Parser.Reason
+Parser.UnexpectedToken :: Parser.Reason
+Parser.bind :: (Array(a) -> usize -> Option((b, usize))) -> (b -> Array(a) -> usize -> Option((c, usize))) -> Array(a) -> usize -> Option((c, usize))
+Parser.choice :: (Array(a) -> usize -> Option((b, usize))) -> (Array(a) -> usize -> Option((b, usize))) -> Array(a) -> usize -> Option((b, usize))
+Parser.fromOption :: Text -> (Array(a) -> usize -> Option((b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (b, usize))
+Parser.label :: Text -> (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (b, usize))
+Parser.many :: (Array(a) -> usize -> Option((b, usize))) -> Array(a) -> usize -> Option((Array(b), usize))
+Parser.map :: (a -> b) -> (Array(c) -> usize -> Option((a, usize))) -> Array(c) -> usize -> Option((b, usize))
+Parser.pair :: (Array(a) -> usize -> Option((b, usize))) -> (Array(a) -> usize -> Option((c, usize))) -> Array(a) -> usize -> Option(((b, c), usize))
+Parser.parseAll :: (Array(a) -> usize -> Option((b, usize))) -> Array(a) -> Option(b)
+Parser.run :: (Array(a) -> usize -> Option((b, usize))) -> Array(a) -> usize -> Option((b, usize))
+Parser.satisfy :: (a -> bool) -> Array(a) -> usize -> Option((a, usize))
+Parser.token :: a -> Array(a) -> usize -> Option((a, usize)) where Equatable(a)
+Parser.tryBetween :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> (Array(a) -> usize -> Result(Parser.Error, (c, usize))) -> (Array(a) -> usize -> Result(Parser.Error, (d, usize))) -> Array(a) -> usize -> Result(Parser.Error, (c, usize))
+Parser.tryBind :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> (b -> Array(a) -> usize -> Result(Parser.Error, (c, usize))) -> Array(a) -> usize -> Result(Parser.Error, (c, usize))
+Parser.tryChoice :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (b, usize))
+Parser.tryCount :: usize -> (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (Array(b), usize))
+Parser.tryEnd :: Array(a) -> usize -> Result(Parser.Error, ((), usize))
+Parser.tryLiteral :: Array(a) -> Array(a) -> usize -> Result(Parser.Error, (Array(a), usize)) where Equatable(a)
+Parser.tryLookAhead :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (b, usize))
+Parser.tryMany :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (Array(b), usize))
+Parser.tryMany1 :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (Array(b), usize))
+Parser.tryMap :: (a -> b) -> (Array(c) -> usize -> Result(Parser.Error, (a, usize))) -> Array(c) -> usize -> Result(Parser.Error, (b, usize))
+Parser.tryOptional :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (Option(b), usize))
+Parser.tryPair :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> (Array(a) -> usize -> Result(Parser.Error, (c, usize))) -> Array(a) -> usize -> Result(Parser.Error, ((b, c), usize))
+Parser.tryParseAll :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> Result(Parser.Error, b)
+Parser.tryRun :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> Array(a) -> usize -> Result(Parser.Error, (b, usize))
+Parser.trySatisfy :: (a -> bool) -> Array(a) -> usize -> Result(Parser.Error, (a, usize))
+Parser.trySepBy :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> (Array(a) -> usize -> Result(Parser.Error, (c, usize))) -> Array(a) -> usize -> Result(Parser.Error, (Array(b), usize))
+Parser.trySepBy1 :: (Array(a) -> usize -> Result(Parser.Error, (b, usize))) -> (Array(a) -> usize -> Result(Parser.Error, (c, usize))) -> Array(a) -> usize -> Result(Parser.Error, (Array(b), usize))
+Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) where Equatable(a)
+```
+
+## 编译期语法和反射
+
+[宏接口](macros.md)会在编译期间处理语法树。`isLiteral`、`isIdentifier` 和 `isEmpty` 会检查输入。`split` 会在最外层切分词法树，`parse` 会把词法树转换为表达式。`fresh` 会产生独立的名称。`integer`、`text`、`tuple`、`lambda`、`apply`、`call` 和 `cases` 会构造对应的语法节点。`resource` 会读取清单中声明的文本资源。
+
+`reflect`、`variants`、`typeOf` 和 `fieldName` 会使用[反射数据类型](../stdlib/reflection.eidos)描述声明、构造器与字段。`atField` 会把生成的表达式定位到字段。`error`、`fail`、`failDeclaration` 和 `failField` 会分别报告词法树、表达式、声明和字段的错误。
+
+```text
+Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.call :: Syntax(Expr) -> List(Syntax(Expr)) -> Syntax(Expr)
+Syntax.cases :: List((List(Syntax(Expr)), Syntax(Expr))) -> Syntax(Expr)
+Syntax.error :: Syntax(Tokens) -> Text -> Syntax(Expr)
+Syntax.fail :: Text -> Syntax(Expr)
+Syntax.failDeclaration :: Text -> Implementation(Syntax(Expr))
+Syntax.failField :: (Syntax(Expr), i32) -> Text -> Syntax(Expr)
+Syntax.fieldName :: (Syntax(Expr), i32) -> Text
+Syntax.fresh :: () -> Syntax(Expr)
+Syntax.integer :: i32 -> Syntax(Expr)
+Syntax.isEmpty :: Syntax(Tokens) -> bool
+Syntax.isIdentifier :: Syntax(Expr) -> bool
+Syntax.isLiteral :: Syntax(Expr) -> bool
+Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
+Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))
+Syntax.resource :: Text -> Text
+Syntax.split :: Syntax(Tokens) -> Text -> Option((Syntax(Tokens), Syntax(Tokens)))
+Syntax.text :: Text -> Syntax(Expr)
+Syntax.tuple :: List(Syntax(Expr)) -> Syntax(Expr)
+Syntax.typeOf :: Syntax(Expr) -> FieldType
+Syntax.variants :: (Syntax(Expr), i32) -> FieldType -> List(Variant(Syntax(Expr)))
+```
+
+[标准语法宏](../stdlib/syntax.eidos)已经提供了顺序绑定 `@do`、管道 `@pipe`、短路选择 `@when`、数组推导 `@collect` 和向量宽度查询 `@lanesOf`。[声明宏](../stdlib/derive.eidos)会通过 `@derive` 派生 `Functor`、`Accessors`、`Serialize` 和 `Deserialize`。[编译器](macros.md)还会处理常量求值 `@eval`、类型名称查询 `@typeName` 和动态协议封装 `@pack`。

@@ -1,0 +1,21 @@
+@noalloc
+cast :: a -> Option(b) where ScalarInteger(a),
+ScalarInteger(b) { (x) => Int.checkedCast(x) }
+
+twice :: a -> a where ScalarInteger(a) { (x) => Int.shiftLeft(x, 1) }
+
+test :: i9 -> (i9, Option(u8), i9, Array(u8), i9, i9) {
+    (x) => {
+        flipped := Int.bitXor(x);
+        (
+            twice(x),
+            cast(x),
+            flipped(-1),
+            Int.toBytesBE(x),
+            Int.shiftRight(x, 1),
+            Int.shiftLeft(x, 9)
+        )
+    }
+}
+
+main :: () => (test(-9), @eval(test(123)));

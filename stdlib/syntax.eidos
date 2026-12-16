@@ -1,0 +1,111 @@
+// Collect the lines in reverse source order, then wrap the result one
+// binding at a time. Both traversals use ordinary tail calls.
+Syntax :: module {
+    line :: Syntax(Tokens) -> Syntax(Expr) -> Syntax(Expr) {
+        (tokens, body) => match {
+            (None) => Syntax.error(tokens, "expected name <- expression"),
+            (Some((name, rhs))) => {
+                value := Syntax.parse(rhs);
+                next := Syntax.lambda(Syntax.parse(name), body);
+                quote { bind($value, $next) }
+            },
+        }(Syntax.split(tokens, "<-")),
+    }
+
+    wrap :: List(Syntax(Tokens)) -> Syntax(Expr) -> Syntax(Expr) {
+        (Nil, body) => body,
+        (Cons(tokens, tail), body) => wrap(tail, line(tokens, body)),
+    }
+
+    collect :: Syntax(Tokens) -> Option((Syntax(Tokens), Syntax(Tokens))) -> List(Syntax(Tokens)) -> Syntax(Expr) {
+        (input, None, lines) => wrap(lines, Syntax.parse(input)),
+        (_, Some((first, rest)), lines) => collect(rest, Syntax.split(rest, ";"), Cons(first, lines)),
+    }
+
+    // A stage expression can have effects of its own. Save the previous
+    // result before evaluating the next function or its partial arguments.
+    stage :: Syntax(Expr) -> Syntax(Tokens) -> Syntax(Expr) {
+        (value, tokens) => {
+            step := Syntax.parse(tokens);
+            quote { saved := $value; $step(saved) }
+        },
+    }
+
+    pub pipeline :: Syntax(Expr) -> Syntax(Tokens) -> Syntax(Expr) {
+        (value, rest) => match {
+            (None) => stage(value, rest),
+            (Some((next, tail))) => pipeline(stage(value, next), tail),
+        }(Syntax.split(rest, "|")),
+    }
+
+    // Nested generators thread the same immutable output through each fold.
+    // Only an explicit identifier from the token tree may bind user code.
+    generator :: Syntax(Tokens) -> Syntax(Tokens) -> Syntax(Tokens) -> Syntax(Expr) -> Syntax(Expr) {
+        (name, source, rest, output) => {
+            values := Syntax.parse(source);
+            acc := Syntax.fresh();
+            item := Syntax.fresh();
+            project := Syntax.lambda(Syntax.parse(name), comprehension(rest, acc));
+            args := Cons(acc, Cons(item, Nil));
+            step := Syntax.cases(Cons((args, Syntax.apply(project, item)), Nil));
+            quote { fold($step, $output, $values) }
+        },
+    }
+
+    clause :: Syntax(Tokens) -> Syntax(Tokens) -> Syntax(Expr) -> Syntax(Expr) {
+        (line, rest, output) => match {
+            (Some((name, source))) => generator(name, source, rest, output),
+            (None) => match {
+                (Some((prefix, test))) if (Syntax.isEmpty(prefix)) => {
+                    condition := Syntax.parse(test);
+                    body := comprehension(rest, output);
+                    quote { match { (true) => $body, (false) => $output }($condition) }
+                },
+                (_) => Syntax.error(line, "expected name <- array or if condition"),
+            }(Syntax.split(line, "if")),
+        }(Syntax.split(line, "<-")),
+    }
+
+    pub comprehension :: Syntax(Tokens) -> Syntax(Expr) -> Syntax(Expr) {
+        (input, output) => match {
+            (Some((line, rest))) => clause(line, rest, output),
+            (None) => {
+                item := Syntax.parse(input);
+                quote { Array.append($output, $item) }
+            },
+        }(Syntax.split(input, ";")),
+    }
+
+    pub sequence :: Syntax(Tokens) -> Syntax(Expr) {
+        (input) => collect(input, Syntax.split(input, ";"), Nil),
+    }
+}
+
+pub do :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => Syntax.sequence(input),
+}
+
+pub pipe :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => match {
+        (Some((first, rest))) => Syntax.pipeline(Syntax.parse(first), rest),
+        (None) => Syntax.parse(input),
+    }(Syntax.split(input, "|")),
+}
+
+pub when :: macro Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+    (test, yes, no) => quote { match { (true) => $yes, (false) => $no }($test) },
+}
+
+pub collect :: macro Syntax(Tokens) -> Syntax(Expr) {
+    (input) => Syntax.comprehension(input, quote { [] }),
+}
+
+pub lanesOf :: macro Typed(a) -> Typed(i32) {
+    (value) => match {
+        (AppliedType(AppliedType(NamedType("Simd"), _), NamedType(n))) => match {
+            (Some(width)) => Syntax.integer(width),
+            (None) => Syntax.fail("expected a constant vector width"),
+        }(parseInt(n)),
+        (_) => Syntax.fail("expected a Simd value"),
+    }(Syntax.typeOf(value)),
+}

@@ -1,0 +1,14 @@
+sample :: () {
+    text := "á🇸🇬👩‍💻한";
+    (Unicode.normalize(Unicode.NFC, text) == "á🇸🇬👩‍💻한",
+     Unicode.normalize(Unicode.NFKD, "ﬁÅ") == "fiÅ",
+     Unicode.normalize(Unicode.NFD, "한") == "한",
+     Unicode.normalize(Unicode.NFKC, "①㍻") == "1平成",
+     Unicode.toLower("ΟΣ ἈΣΑ İ") == "ος ἀσα i̇",
+     Unicode.toUpper("Straße") == "STRASSE",
+     Unicode.caseFold("ẞΣς") == "ssσσ",
+     Unicode.graphemes(text) == ["á","🇸🇬","👩‍💻","한"],
+     Unicode.graphemes("") == [], Unicode.caseFold("") == "")
+}
+
+main :: () => (sample(), @eval(sample()));

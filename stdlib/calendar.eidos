@@ -1,0 +1,190 @@
+Calendar :: module {
+    pub isLeapYear :: i32 -> bool {
+        (y) => y % 4 == 0 && (y % 100 != 0 || y % 400 == 0),
+    }
+
+    days :: i32 -> i32 -> i32 {
+        (y, 2) if (isLeapYear(y)) => 29,
+        (_, 2) => 28,
+        (_, m) if (m == 4 || m == 6 || m == 9 || m == 11) => 30,
+        (_, _) => 31,
+    }
+
+    pub daysInMonth :: i32 -> i32 -> Result(Error, i32) {
+        (y, m) if (1 <= y && y <= 9999 && 1 <= m && m <= 12) => Ok(days(y, m)),
+        (_, _) => Err(InvalidDate),
+    }
+
+    pub date :: i32 -> i32 -> i32 -> Result(Error, Date) {
+        (y, m, d) => {
+            limit := daysInMonth(y, m)?;
+            match {
+                (true) => Ok(Ymd(y, m, d)),
+                (false) => Err(InvalidDate),
+            }(1 <= d && d <= limit)
+        },
+    }
+
+    pub parts :: Date -> (i32, i32, i32) {
+        (Ymd(y, m, d)) => (y, m, d),
+    }
+
+    beforeYear :: i32 -> i32 {
+        (y) => {
+            n := y - 1;
+            n * 365 + n / 4 - n / 100 + n / 400
+        },
+    }
+
+    @tailrec
+    ordinal :: i32 -> i32 -> i32 -> i32 {
+        (_, 1, d) => d,
+        (y, m, d) => ordinal(y, m - 1, d + days(y, m - 1)),
+    }
+
+    pub dayOfYear :: Date -> i32 {
+        (Ymd(y, m, d)) => ordinal(y, m, d),
+    }
+
+    dayIndex :: Date -> i32 {
+        (Ymd(y, m, d)) => beforeYear(y) + ordinal(y, m, d) - 1,
+    }
+
+    pub weekday :: Date -> i32 {
+        (day) => dayIndex(day) % 7 + 1,
+    }
+
+    pub daysBetween :: Date -> Date -> i32 {
+        (start, finish) => dayIndex(finish) - dayIndex(start),
+    }
+
+    @tailrec
+    yearOf :: i32 -> i32 -> i32 -> i32 {
+        (_, lo, hi) if (hi - lo == 1) => lo,
+        (index, lo, hi) => {
+            mid := (lo + hi) / 2;
+            match {
+                (true) => yearOf(index, mid, hi),
+                (false) => yearOf(index, lo, mid),
+            }(beforeYear(mid) <= index)
+        },
+    }
+
+    @tailrec
+    fromOrdinal :: i32 -> i32 -> i32 -> Date {
+        (y, m, d) if (d <= days(y, m)) => Ymd(y, m, d),
+        (y, m, d) => fromOrdinal(y, m + 1, d - days(y, m)),
+    }
+
+    fromIndex :: i32 -> Date {
+        (index) => {
+            y := yearOf(index, 1, 10000);
+            fromOrdinal(y, 1, index - beforeYear(y) + 1)
+        },
+    }
+
+    pub addDays :: Date -> i32 -> Result(Error, Date) {
+        (day, n) => match {
+            (Some(i)) if (i >= 0 && i < beforeYear(10000)) => Ok(fromIndex(i)),
+            (_) => Err(OutOfRange),
+        }(checkedAdd(dayIndex(day), n)),
+    }
+
+    pub dateTime :: Date -> i32 -> i32 -> i32 -> i32 -> i32 -> Result(Error, DateTime) {
+        (_, _, _, _, _, offset) if (offset <= -86400 || offset >= 86400) => Err(InvalidOffset),
+        (day, h, m, s, ms, offset) if (0 <= h && h < 24 && 0 <= m && m < 60 && 0 <= s && s < 60 && 0 <= ms && ms < 1000) =>
+            Ok(Local(day, h, m, s, ms, offset)),
+        (_, _, _, _, _, _) => Err(InvalidTime),
+    }
+
+    pub datePart :: DateTime -> Date {
+        (Local(day, _, _, _, _, _)) => day,
+    }
+
+    pub timeParts :: DateTime -> (i32, i32, i32, i32, i32) {
+        (Local(_, h, m, s, ms, offset)) => (h, m, s, ms, offset),
+    }
+
+    widen :: i32 -> i64 { (x) => Int.wrapCast(x) }
+    narrow :: i64 -> i32 { (x) => Int.wrapCast(x) }
+
+    pub toUnixMillis :: DateTime -> i64 {
+        (Local(day, h, m, s, ms, offset)) => widen(dayIndex(day) - beforeYear(1970)) * 86400000
+            + widen(((h * 60 + m) * 60 + s - offset) * 1000 + ms),
+    }
+
+    pub fromUnixMillis :: i64 -> i32 -> Result(Error, DateTime) {
+        (_, offset) if (offset <= -86400 || offset >= 86400) => Err(InvalidOffset),
+        (stamp, offset) => {
+            shift := widen(beforeYear(1970)) * 86400000 + widen(offset) * 1000;
+            match {
+                (Some(local)) if (local >= 0 && local < widen(beforeYear(10000)) * 86400000) => {
+                    day := fromIndex(narrow(local / 86400000));
+                    ms := narrow(local % 86400000);
+                    Ok(Local(day, ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000, offset))
+                },
+                (_) => Err(OutOfRange),
+            }(checkedAdd(stamp, shift))
+        },
+    }
+}
+
+TimeZone :: module {
+    valid :: i32 -> bool {
+        (seconds) => -86400 < seconds && seconds < 86400,
+    }
+
+    pub fixed :: i32 -> Result(Calendar.Error, Zone) {
+        (seconds) if (valid(seconds)) => Ok(Rules(seconds, [])),
+        (_) => Err(Calendar.InvalidOffset),
+    }
+
+    pub version :: () -> Text { () => "2026f" }
+
+    pub named :: Text -> Option(Zone) {
+        (name) => match {
+            (0) => None,
+            (handle) => Some(Named(handle)),
+        }(resolve(name)),
+    }
+
+    pub utc :: () -> Zone { () => Rules(0, []) }
+
+    @tailrec
+    checkRules :: Array((i64, i32)) -> usize -> Option(i64) -> Result(Calendar.Error, ()) {
+        (xs, i, prior) => match {
+            (None) => Ok(()),
+            (Some((_, offset))) if (valid(offset) == false) => Err(Calendar.InvalidTransition(i)),
+            (Some((stamp, _))) => match {
+                (Some(t)) if (t >= stamp) => Err(Calendar.InvalidTransition(i)),
+                (_) => checkRules(xs, i + 1, Some(stamp)),
+            }(prior),
+        }(Array.get(xs, i)),
+    }
+
+    pub fromTransitions :: i32 -> Array((i64, i32)) -> Result(Calendar.Error, Zone) {
+        (initial, changes) if (valid(initial)) => {
+            _ := checkRules(changes, 0, None)?;
+            Ok(Rules(initial, changes))
+        },
+        (_, _) => Err(Calendar.InvalidOffset),
+    }
+
+    pub offsetAt :: Zone -> i64 -> i32 {
+        (Named(handle), stamp) => namedOffset(handle, stamp),
+        (Rules(initial, changes), stamp) => {
+            end := Array.partitionPoint(match { ((at, _)) => at <= stamp, }, changes);
+            match {
+                (0) => initial,
+                (_) => match {
+                    (Some((_, offset))) => offset,
+                    (None) => initial,
+                }(Array.get(changes, end - 1)),
+            }(end)
+        },
+    }
+
+    pub at :: Zone -> i64 -> Result(Calendar.Error, Calendar.DateTime) {
+        (zone, stamp) => Calendar.fromUnixMillis(stamp, offsetAt(zone, stamp)),
+    }
+}

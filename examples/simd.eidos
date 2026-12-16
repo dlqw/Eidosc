@@ -1,0 +1,15 @@
+@noalloc
+@requireSimd
+pub affine4 :: f32 -> f32 -> Simd(f32, 4) -> Simd(f32, 4) {
+    (gain, bias, v) => splat(gain) * v + splat(bias),
+}
+
+pub adjust :: f32 -> f32 -> Array(f32) -> Array(f32) {
+    (gain, bias, xs) => xs.map(x => gain * x + bias),
+}
+
+main :: () {
+    xs := [1.0, 2.0, 3.0, 4.0, 5.0];
+    v := load(xs, 0) orelse splat(0.0);
+    (lanes(affine4(2.0, 1.0, v)), adjust(2.0, 1.0, xs))
+}

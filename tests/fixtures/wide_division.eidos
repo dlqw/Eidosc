@@ -1,0 +1,19 @@
+wide :: i65535 -> (bool, Option(i7), bool, Option(i7)) {
+    (x) => {
+        half := Int.shiftLeft(x, 32766);
+        a := x - Int.shiftLeft(x, 65533);
+        b := half + x;
+        q := a / b;
+        r := a % b;
+        (q == Int.shiftLeft(x - half, 1), Int.checkedCast(r), q * b + r == a, Int.checkedCast(b / a))
+    }
+}
+
+run :: () {
+    match {
+        (Ok(x)) => wide(x),
+        (Err(_)) => (false, None, false, None),
+    }(Int.parse("1"))
+}
+
+main :: () => (run(), @eval(run()));

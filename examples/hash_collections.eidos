@@ -1,0 +1,13 @@
+frequencies :: Array(Text) -> Result(Dict.KeyError, HashMap.Map(Text, usize)) {
+    (words) => Array.tryFold(fn(counts, word) {
+        old := HashMap.get(counts, word) orelse 0;
+        HashMap.tryInsert(counts, word, old + 1)
+    }, HashMap.empty(), words),
+}
+
+main :: () {
+    counts := frequencies(["tea", "water", "tea"])?;
+    original := HashMap.get(counts, "tea");
+    updated := HashMap.tryInsert(counts, "tea", 3)?;
+    Ok((original, HashMap.get(updated, "tea"), HashMap.size(updated)))
+}

@@ -1,0 +1,22 @@
+Stages :: union(a) { Done, Step(a -> a, Stages((a, a))), }
+
+swap :: match { ((x, y)) => (y, x), }
+
+make :: () -> (forall a. Stages(a)) {
+    () => Step(x => x, Step(swap, Step(swap, Done))),
+}
+
+run :: match {
+    (Step(f, Step(g, Step(h, _))), (x, y)) => h((g((f(x), y)), (x, y))),
+    (_, pair) => (pair, pair),
+}
+
+main :: () {
+    stages := make();
+    alias := stages;
+    apply := pair => {
+        local := alias;
+        run(local, pair)
+    };
+    (apply((40, 2)), apply((true, false)), run(stages, ([1], [2, 3])))
+}

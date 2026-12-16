@@ -1,0 +1,39 @@
+mode :: Text -> Decimal.Rounding {
+    ("zero") => Decimal.TowardZero,
+    ("away") => Decimal.AwayFromZero,
+    ("floor") => Decimal.Floor,
+    ("ceil") => Decimal.Ceiling,
+    ("up") => Decimal.HalfUp,
+    ("down") => Decimal.HalfDown,
+    ("even") => Decimal.HalfEven,
+    (_) => Decimal.Exact,
+}
+
+calculate :: Array(Text) -> Result(Decimal.Error, Text) {
+    (fields) => {
+        left := Decimal.parse(Array.get(fields, 0) orelse "")?;
+        right := Decimal.parse(Array.get(fields, 1) orelse "")?;
+        places := Result.unwrapOr(0, Int.parse(Array.get(fields, 2) orelse "0"));
+        rule := mode(Array.get(fields, 3) orelse "");
+        quotient := Decimal.divide(left, right, places, rule)?;
+        Ok(Decimal.toText(quotient))
+    },
+}
+
+run :: Text -> Text {
+    (s) => match {
+        (Ok(answer)) => answer,
+        (Err(Decimal.DivisionByZero)) => "zero",
+        (Err(Decimal.Inexact)) => "inexact",
+        (Err(_)) => "unexpected",
+    }(calculate(Text.split("|",s))),
+}
+
+main :: () {
+    cases := Text.lines(Result.unwrapOr("", File.readAllText(get(args(), 0) orelse "")));
+    start := Clock.monotonicNanos() orelse 0;
+    result := cases.map(run);
+    stop := Clock.monotonicNanos() orelse 0;
+    _ := println(Text.join("|",result));
+    println(stop - start)
+}

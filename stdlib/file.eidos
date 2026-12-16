@@ -1,0 +1,17 @@
+File :: module {
+    pub readAllText :: Text ->{IO} Result(Error, Text) {
+        (path) => File.tryWithRead(path, file => File.tryReadText(file)),
+    }
+
+    pub readAllBytes :: Text ->{IO} Result(Error, Array(u8)) {
+        (path) => File.tryWithRead(path, file => File.tryReadBytes(file, Int.shiftRight(Int.maxValue(), 1))),
+    }
+
+    pub writeAllText :: Text -> Text ->{IO} Result(Error, ()) {
+        (path, text) => File.tryWithWrite(path, file => File.tryWriteText(file, text)),
+    }
+
+    pub writeAllBytes :: Text -> Array(u8) ->{IO} Result(Error, ()) {
+        (path, bytes) => File.tryWithWrite(path, file => File.tryWriteBytes(file, bytes)),
+    }
+}

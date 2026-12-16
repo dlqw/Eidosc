@@ -1,0 +1,23 @@
+loadReport :: Text ->{IO} Result(Text, Text) {
+    (path) => match {
+        (None) => Err("cannot open input"),
+        (Some(None)) => Err("cannot read UTF-8"),
+        (Some(Some(text))) => Ok(Ledger.reconcile(text)),
+    }(File.withRead(path, file => File.readText(file))),
+}
+
+deliver :: Text -> Option(Text) -> Result(Text, Text) ->{IO} () {
+    (_, _, Err(reason)) => println(reason),
+    (_, None, Ok(report)) => println(report),
+    (source, Some(path), _) if (source == path) => println("output must differ from input"),
+    (_, Some(path), Ok(report)) => match {
+        (Some(true)) => println("saved"),
+        (None) => println("cannot create new output"),
+        (Some(false)) => println("write failed"),
+    }(File.withCreate(path, file => File.writeText(file, report))),
+}
+
+main :: () {
+    source := get(args(), 0) orelse "examples/inventory/movements.txt";
+    deliver(source, get(args(), 1), loadReport(source))
+}

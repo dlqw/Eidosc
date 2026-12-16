@@ -1,0 +1,35 @@
+Directory :: module {
+    pub list :: Text ->{IO} Result(System.Error, Array(Text)) {
+        (path) => {
+            names := readNames(path)?;
+            match {
+                ("") => Ok([]),
+                (_) => Ok(Array.sort(Text.split("\0", names))),
+            }(names)
+        },
+    }
+}
+
+Env :: module {
+    pub lookup :: Text ->{IO} Result(System.Error, Option(Text)) {
+        (name) => match {
+            (Ok(value)) => Ok(Some(value)),
+            (Err(System.NotFound)) => Ok(None),
+            (Err(reason)) => Err(reason),
+        }(Env.get(name)),
+    }
+}
+
+Process :: module {
+    pub run :: Text -> Array(Text) ->{IO} Result(System.Error, Exit) {
+        (program, arguments) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
+            Err(System.InvalidArgument),
+        (program, arguments) => {
+            code := invoke(Text.join("\0", fold(Array.append, [program], arguments)))?;
+            match {
+                (true) => Ok(Signaled(Int.wrapCast(0 - code))),
+                (false) => Ok(Exited(Int.wrapCast(code))),
+            }(code < 0)
+        },
+    }
+}

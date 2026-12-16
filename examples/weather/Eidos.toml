@@ -1,0 +1,10 @@
+[package]
+name = "weather"
+version = "0.1.0"
+entry = "src/main.eidos"
+
+[modules]
+Station = "src/station.eidos"
+
+[dependencies]
+Units = { path = "units", package = "units", version = "^1.0" }

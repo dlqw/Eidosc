@@ -1,0 +1,271 @@
+// Camera at (0, 278, -800). All scene lengths are in millimetres.
+// Screen coordinates have four units per mm at the open face of the room.
+P :: union { P(i32, i32, i32) }
+
+Surface :: union { Surface(i32, i32, i32, i32) }
+
+Vertex :: union { V(i32, i32, i32) }
+
+Triangle :: union { Tri(Vertex, Vertex, Vertex, Surface) }
+
+Hit :: union { Hit(i32, Surface, bool) }
+
+project :: P -> Vertex {
+    (P(x, y, z)) => V(x * 3200 / (z + 800), (278 - y) * 3200 / (z + 800), 90000000 / (z + 800)),
+}
+
+quad :: (s, a, b, c, d) => [
+    Tri(project(a), project(b), project(c), s),
+    Tri(project(a), project(c), project(d), s)
+];
+
+lift :: P -> i32 -> P {
+    (P(x, _, z), h) => P(x, h, z),
+}
+
+block :: (id, h, a, b, c, d, nx, nz) {
+    u := lift(a, h);
+    v := lift(b, h);
+    w := lift(c, h);
+    t := lift(d, h);
+    [
+        quad(Surface(id, 0, 100, 0), u, v, w, t),
+        quad(Surface(id, nz, 0, -nx), a, b, v, u),
+        quad(Surface(id, nx, 0, nz), b, c, w, v),
+        quad(Surface(id, -nz, 0, nx), c, d, t, w),
+        quad(Surface(id, -nx, 0, -nz), d, a, u, t)
+    ]
+}
+
+scene :: () {
+    a := P(-278, 0, 0);
+    b := P(278, 0, 0);
+    c := P(278, 0, 556);
+    d := P(-278, 0, 556);
+    u := lift(a, 556);
+    v := lift(b, 556);
+    w := lift(c, 556);
+    t := lift(d, 556);
+    room := [
+        quad(Surface(0, 0, 100, 0), a, b, c, d),
+        quad(Surface(0, 0, -100, 0), u, v, w, t),
+        quad(Surface(0, 0, 0, -100), d, c, w, t),
+        quad(Surface(1, 100, 0, 0), a, d, t, u),
+        quad(Surface(2, -100, 0, 0), b, c, w, v),
+        quad(
+            Surface(3, 0, -100, 0),
+            P(-65, 554, 207),
+            P(65, 554, 207),
+            P(65, 554, 315),
+            P(-65, 554, 315)
+        )
+    ];
+    short := block(4, 165, P(-185, 0, 141), P(-31, 0, 85), P(25, 0, 239), P(-129, 0, 295), 94, -34);
+    tall := block(5, 330, P(39, 0, 265), P(193, 0, 321), P(137, 0, 475), P(-17, 0, 419), 94, 34);
+    Array.flatMap(x => x, Array.flatMap(x => x, [room, short, tall]))
+}
+
+edge :: Vertex -> Vertex -> i32 -> i32 -> i32 {
+    (V(ax, ay, _), V(bx, by, _), x, y) => (bx - ax) * (y - ay) - (by - ay) * (x - ax),
+}
+
+product :: i32 -> i32 -> i64 {
+    (a, b) => Int.wrapCast(a) * Int.wrapCast(b),
+}
+
+depth :: Vertex -> i32 {
+    (V(_, _, z)) => z,
+}
+
+// The edge values are unnormalised barycentric weights. Interpolate 1/z,
+// retaining only the nearest fragment in each sample's depth buffer.
+cover :: i32 -> i32 -> Hit -> Triangle -> Hit {
+    (x, y, Hit(old, s, line), Tri(a, b, c, mat)) => {
+        u := edge(b, c, x, y);
+        v := edge(c, a, x, y);
+        w := edge(a, b, x, y);
+        area := u + v + w;
+        match {
+            (true) => {
+                q := product(u, depth(a)) + product(v, depth(b)) + product(w, depth(c));
+                z := inverseDepth(q, area);
+                match {
+                    (true) => Hit(z, mat, along(b, c, u) || along(c, a, v) || along(a, b, w)),
+                    (false) => Hit(old, s, line),
+                }(z > old)
+            },
+            (false) => Hit(old, s, line),
+        }(area != 0 && ((u >= 0 && v >= 0 && w >= 0) || (u <= 0 && v <= 0 && w <= 0)))
+    },
+}
+
+inverseDepth :: i64 -> i32 -> i32 {
+    (q, area) => Int.wrapCast(q / Int.wrapCast(area)),
+}
+
+along :: Vertex -> Vertex -> i32 -> bool {
+    (V(x, y, _), V(a, b, _), w) => abs(w) <= 2 * Ord.max(abs(a - x), abs(b - y)),
+}
+
+abs :: i32 -> i32 {
+    (x) if (x < 0) => -x,
+    (x) => x,
+}
+
+square :: (x) => x * x;
+
+saturate :: (x) => Ord.min(255, Ord.max(0, x));
+
+// In box coordinates, intersect the segment up to the top plane with
+// the square footprint. Its two axes and the segment normal separate misses.
+blocked :: i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> bool {
+    (_, _, _, _, _, _, h, y) if (y >= h) => false,
+    (u, v, lx, lz, nx, nz, h, y) => {
+        du := (nx * lx + nz * lz) * (h - y) / (554 - y);
+        dv := (nx * lz - nz * lx) * (h - y) / (554 - y);
+        abs(2 * u + du) <= 16400 + abs(du) && abs(2 * v + dv) <= 16400 + abs(dv) && abs(
+            (u / 10) * (dv / 10) - (v / 10) * (du / 10)
+        ) <= 82 * (abs(du) + abs(dv))
+    },
+}
+
+visibility :: i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 {
+    (_, _, y, _, _, _, _, _, _) if (y >= 330) => 64,
+    (id, x, y, z, u, v, r, s, jitter) => fold(
+        fn(n, i) {
+            lx := -65 + (i % 8 * 16 + jitter % 16) - x;
+            lz := 207 + (i / 8 * 13 + jitter / 16) - z;
+            match {
+                (true) => n,
+                (false) => n + 1,
+            }(
+                (id != 4 && blocked(u, v, lx, lz, 94, -34, 165, y)) || (
+                    id != 5 && blocked(r, s, lx, lz, 94, 34, 330, y)
+                )
+            )
+        },
+        0,
+        range(0, 64)
+    ),
+}
+
+contact :: (u, v) => Ord.max(0, 52 - Ord.max(0, Ord.max(abs(u), abs(v)) / 100 - 82));
+
+channel :: i32 -> u8 {
+    (linear) => Int.wrapCast(saturate(Int.sqrt(Ord.max(0, linear) * 255) orelse 0)),
+}
+
+shade :: i32 -> i32 -> Hit -> (u8, u8, u8) {
+    (_, _, Hit(0, _, _)) => (17, 18, 21),
+    (_, _, Hit(_, Surface(3, _, _, _), _)) => (255, 255, 249),
+    (px, py, Hit(q, Surface(id, nx, ny, nz), _)) => {
+        dist := 90000000 / q;
+        x := px * dist / 3200;
+        y := 278 - py * dist / 3200;
+        z := dist - 800;
+        u := 94 * (x + 80) - 34 * (z - 190);
+        v := 94 * (z - 190) + 34 * (x + 80);
+        r := 94 * (x - 88) + 34 * (z - 370);
+        s := 94 * (z - 370) - 34 * (x - 88);
+        dx := -x;
+        dy := 554 - y;
+        dz := 261 - z;
+        d2 := square(dx) + square(dy) + square(dz);
+        dot := Ord.max(0, nx * dx + ny * dy + nz * dz);
+        lit := visibility(id, x, y, z, u, v, r, s, abs(px * 71 + py * 43 + px * py) % 208);
+        direct := dot * 880 / (d2 + 30000) * lit / 64 * Ord.max(0, dy) / (
+            Int.sqrt(d2 + 450) orelse 1
+        );
+        floorShade := match {
+            (true) => Ord.max(contact(u, v), contact(r, s)),
+            (false) => Ord.max(0, 65 - y) / 2,
+        }(ny == 100 && id == 0);
+        corner := match {
+            (true) => Ord.max(0, abs(x) - 204) / 4,
+            (false) => 0,
+        }(nx != 100 && nx != -100);
+        back := match {
+            (true) => Ord.max(0, z - 474) / 5,
+            (false) => 0,
+        }(nz != -100);
+        glow := match {
+            (-100) => 1500000 / (18000 + d2),
+            (_) => 0,
+        }(ny);
+        base := Ord.max(6, 32 + y / 24 + glow - floorShade - corner - back);
+        red := base + direct + Ord.max(0, -x) * base / 500;
+        green := base + direct * 95 / 100 + Ord.max(0, x) * base / 650;
+        blue := base + direct * 82 / 100;
+        match {
+            (1) => (channel(red * 114 / 100), channel(green / 12), channel(blue / 19)),
+            (2) => (channel(red / 10), channel(green * 46 / 100), channel(blue / 7)),
+            (_) => (channel(red), channel(green), channel(blue)),
+        }(id)
+    },
+}
+
+Mode :: union { Light, Wire, Depth }
+
+resolve :: Mode -> i32 -> i32 -> Hit -> (u8, u8, u8) {
+    (Wire, _, _, Hit(_, _, true)) => (119, 238, 211),
+    (Wire, _, _, _) => (13, 22, 31),
+    (Depth, _, _, Hit(z, _, _)) => {
+        c := byte((z - 65500) / 185);
+        (c, c, c)
+    },
+    (Light, x, y, hit) => shade(x, y, hit),
+}
+
+byte :: i32 -> u8 {
+    (x) => Int.wrapCast(saturate(x)),
+}
+
+sample :: (mode, tris, x, y) => resolve(
+    mode,
+    x,
+    y,
+    fold(cover(x, y), Hit(0, Surface(0, 0, 0, 0), false), tris)
+);
+
+average :: u8 -> u8 -> u8 -> u8 -> u8 {
+    (a, b, c, d) => byte((widen(a) + widen(b) + widen(c) + widen(d) + 2) / 4),
+}
+
+widen :: u8 -> i32 {
+    (x) => Int.wrapCast(x),
+}
+
+row :: (mode, tris, size, j) => Array.flatMap(
+    i => {
+        x := (2 * i + 1 - size) * 1112 / size;
+        y := (2 * j + 1 - size) * 1112 / size;
+        (r, g, b) := sample(mode, tris, x - 1, y - 1);
+        (s, h, c) := sample(mode, tris, x + 1, y - 1);
+        (t, k, d) := sample(mode, tris, x - 1, y + 1);
+        (u, m, e) := sample(mode, tris, x + 1, y + 1);
+        [average(r, s, t, u), average(g, h, k, m), average(b, c, d, e)]
+    },
+    range(0, size)
+);
+
+main :: () {
+    path := get(args(), 0) orelse "cornell.ppm";
+    size := match {
+        (Some("preview")) => 160,
+        (_) => 800,
+    }(get(args(), 1));
+    mode := match {
+        (Some("wire")) => Wire,
+        (Some("depth")) => Depth,
+        (_) => Light,
+    }(get(args(), 2));
+    tris := scene();
+    header := Text.concat(["P6\n", show(size), " ", show(size), "\n255\n"]);
+    File.tryWithCreate(
+        path,
+        out => {
+            _ := File.tryWriteText(out, header)?;
+            File.tryWriteBytes(out, Array.flatMap(row(mode, tris, size), range(0, size)))
+        }
+    )
+}

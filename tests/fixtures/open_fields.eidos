@@ -1,0 +1,29 @@
+Record :: union(b) {
+    Record((forall a. (a, b) -> (b, a)), (forall a. Option((a, b))), Array(i32)),
+}
+
+make :: Array(i32) -> Record(b) {
+    (xs) => Record(
+        match {
+            ((x, y)) => {
+                _ := len(xs);
+                (y, x)
+            },
+        },
+        None,
+        xs
+    ),
+}
+
+numbers :: Record(i32) -> (i32, bool) {
+    (Record(swap, empty, _)) => swap(empty orelse (true, 42)),
+}
+
+flags :: Record(bool) -> (bool, Array(i32)) {
+    (Record(swap, empty, xs)) => swap(empty orelse (xs, false)),
+}
+
+main :: () {
+    value := make([40, 2]);
+    (numbers(value), flags(value), numbers(value))
+}

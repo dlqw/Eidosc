@@ -1,0 +1,10 @@
+[package]
+name = "tanks"
+version = "0.1.0"
+entry = "main.eidos"
+
+[dependencies]
+Tui = { path = "../../packages/game-tui", package = "game-tui", version = "^0.1" }
+
+[modules]
+Arena = "arena.eidos"

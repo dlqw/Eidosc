@@ -1,0 +1,23 @@
+Reason :: union { Offline, Timeout }
+
+@derive(Functor)
+Reading :: union(a) { Missing(Reason), Measured(a) }
+
+add :: i32 -> i32 -> i32 {
+    (x, y) => x + y,
+}
+
+calibrate :: (offset, xs) => xs.map(add(offset));
+
+recover :: match {
+    (fallback, Missing(_)) => fallback,
+    (_, Measured(x)) => x,
+}
+
+main :: () {
+    inc := add(1);
+    (lo, hi) := (1, 3);
+    values := [lo, hi].map(x => x * 2).map(inc);
+    reading := calibrate(2, Measured(40));
+    (recover(0, reading), values, calibrate(2, [40, 41, 42]))
+}

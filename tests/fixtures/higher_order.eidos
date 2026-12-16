@@ -1,0 +1,39 @@
+twice :: (f, x) {
+    first := f(x);
+    f(first)
+}
+
+offset :: (k, x) => k + x;
+
+@noalloc
+adjust :: i32 -> Option(i32) -> Option(i32) {
+    (k, value) => {
+        shift := offset(k);
+        map(shift, map(shift, value))
+    }
+}
+
+@noalloc
+nested :: i32 -> Option(i32) -> Option(i32) {
+    (k, value) => {
+        shift := offset(k);
+        map(x => twice(shift, x), value)
+    }
+}
+
+read :: (f, input) {
+    x := input?;
+    Ok(f(x))
+}
+
+use :: (delta, input) => (read(x => trace(x + delta), input), trace(delta));
+
+main :: () => (
+    twice(offset(1), 40),
+    adjust(1, Some(40)),
+    adjust(1, None),
+    nested(1, Some(40)),
+    nested(1, None),
+    use(2, Ok(40)),
+    use(3, Err(9))
+);

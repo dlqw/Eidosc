@@ -1,0 +1,51 @@
+less :: i32 -> bool { (x) => x < 3 }
+
+indexed :: usize -> i32 -> (usize, i32) { (i, x) => (i, x) }
+
+subtract :: i32 -> i32 -> i32 { (a, b) => a - b }
+
+both :: (List(i32), List(i32)) -> (Array(i32), Array(i32)) {
+    ((xs, ys)) => (List.toArray(xs), List.toArray(ys))
+}
+
+test :: Array(i32) -> Array(i32) -> usize -> Array(bool) {
+    (xs, ys, n) => {
+        a := List.fromArray(xs);
+        b := List.fromArray(ys);
+        [
+            Array.take(n, xs) == List.toArray(List.take(n, a)),
+            Array.drop(n, xs) == List.toArray(List.drop(n, a)),
+            Array.span(less, xs) == both(List.span(less, a)),
+            Array.takeWhile(less, xs) == List.toArray(List.takeWhile(less, a)),
+            Array.dropWhile(less, xs) == List.toArray(List.dropWhile(less, a)),
+            Array.zip(xs, ys) == List.toArray(List.zip(a, b)),
+            Array.zipWith(subtract, xs, ys) == List.toArray(List.zipWith(subtract, a, b)),
+            Array.unzip(Array.zip(xs, ys)) == both(List.unzip(List.zip(a, b))),
+            Array.flatMap(x => [x, x], xs) == List.toArray(
+                List.flatMap(x => Cons(x, Cons(x, Nil)), a)
+            ),
+            Array.filterMap(x => Option.filter(less, Some(x)), xs) == List.toArray(
+                List.filterMap(x => Option.filter(less, Some(x)), a)
+            ),
+            Array.mapIndexed(indexed, xs) == List.toArray(List.mapIndexed(indexed, a)),
+            Array.any(less, xs) == List.any(less, a),
+            Array.all(less, xs) == List.all(less, a),
+            Array.partition(less, xs) == both(List.partition(less, a)),
+            Array.foldLeft(subtract, 0, xs) == List.foldLeft(subtract, 0, a),
+            Array.foldRight(subtract, 0, xs) == List.foldRight(subtract, 0, a),
+            Array.scanLeft(subtract, 0, xs) == List.toArray(List.scanLeft(subtract, 0, a)),
+            Array.scanRight(subtract, 0, xs) == List.toArray(List.scanRight(subtract, 0, a)),
+            Array.sort(xs) == List.toArray(List.sort(a)),
+            Array.sortBy(x => x % 2, xs) == List.toArray(List.sortBy(x => x % 2, a)),
+            Array.groupBy(x => x % 2, xs) == List.toArray(
+                map(match { ((k, group)) => (k, List.toArray(group)) }, List.groupBy(x => x % 2, a))
+            )
+        ]
+    }
+}
+
+main :: () => (
+    test([], [], 0),
+    test([1, 2, 3, 1, 4, 0], [6, 5], 2),
+    test([3, 0], [1, 2, 3], 18446744073709551615)
+);

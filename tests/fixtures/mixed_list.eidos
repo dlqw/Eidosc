@@ -1,0 +1,17 @@
+narrow :: () -> List(i17) { () => Cons(-65536, Cons(65535, Nil)) }
+medium :: () -> List(u24) { () => Cons(16777215, Cons(404, Nil)) }
+floats :: () -> List(f32) { () => Cons(1.25, Cons(-3.5, Nil)) }
+short :: () -> List(u16) { () => Cons(65535, Nil) }
+wide :: () -> List(u33) { () => Cons(8589934591, Nil) }
+toLarge :: u24 -> u65 { (n) => Int.wrapCast(n) }
+toSmall :: u65 -> u24 { (n) => Int.wrapCast(n) }
+
+main :: () {
+    src := medium();
+    (a,b) := Parallel.join(fn() { src.map(toLarge) }, fn() { List.reverse(src) });
+    restored := a.map(toSmall);
+    q := Queue.fromArray(List.toArray(src));
+    (List.reverse(narrow()), src, List.toArray(a), b, restored == src,
+     q == Queue.enqueue(Queue.enqueue(Queue.empty(), 16777215), 404),
+     List.toArray(floats()), short(), wide())
+}

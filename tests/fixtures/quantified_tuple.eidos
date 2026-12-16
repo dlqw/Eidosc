@@ -1,0 +1,22 @@
+attach :: Array(i32) -> ((forall item. item -> item), Array(i32)) {
+    (xs) => (
+        x => {
+            _ := len(xs);
+            x
+        },
+        xs
+    ),
+}
+
+observe :: ((forall a. a -> a), Array(i32)) -> (Array(i32), bool) {
+    ((copy, xs)) => (copy(xs), copy(true)),
+}
+
+main :: () -> ((Array(i32), bool), i32, bool, ((forall t. t -> t), Array(i32))) {
+    () => {
+        pair := attach([40, 2]);
+        (f, _) := pair;
+        (fallback, n): ((forall a. Option(a)), i32) = (None, 42);
+        (observe(pair), f(fallback orelse n), f(fallback orelse false), pair)
+    },
+}

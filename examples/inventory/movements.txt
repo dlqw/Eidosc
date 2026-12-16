@@ -1,0 +1,9 @@
+S01 | 梨 | 10
+S02 | apple | 4
+S01 | 梨 | 10
+S03 | apple | -5
+S04 | apple | -2
+
+S05 | 梨 | 3
+S06 | banana | n/a
+S03 | apple | -1

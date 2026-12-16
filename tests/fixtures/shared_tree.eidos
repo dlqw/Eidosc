@@ -1,0 +1,14 @@
+Tree :: union { Empty, Leaf(Array(i32)), Branch(Array(i32), Tree, Tree), }
+
+replace :: Tree -> Tree {
+    (Branch(_, left, _)) => left,
+    (Leaf(xs)) => Branch(xs, Empty, Empty),
+    (Empty) => Leaf([0]),
+}
+
+main :: () {
+    leaf := Leaf([40, 2]);
+    root := Branch([1], leaf, leaf);
+    (a, b) := Parallel.join(fn() { replace(replace(root)) }, fn() { replace(root) });
+    (a, b, root)
+}

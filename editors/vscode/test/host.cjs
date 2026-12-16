@@ -1,0 +1,122 @@
+// Run through VS Code's --extensionTestsPath with an isolated user-data-dir.
+const vs = require('vscode')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
+const path = require('node:path')
+const execute = vs.commands.executeCommand
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+exports.run = async function () {
+    const extension = vs.extensions.getExtension('dlqw.eidos-ide')
+    assert(extension)
+    const folder = fs.mkdtempSync(path.join(process.env.TEMP || require('node:os').tmpdir(), 'eidos-host-'))
+    const file = path.join(folder, 'scratch.eidos')
+    fs.writeFileSync(file, '// 中文 🌙\r\ninc :: (x) => x + 1;\r\nmain :: () {inc(41)}')
+    try {
+        const doc = await vs.workspace.openTextDocument(file)
+        assert.equal(doc.languageId, 'eidos')
+        const editor = await vs.window.showTextDocument(doc)
+        await extension.activate()
+        const uri = doc.uri
+        const at = new vs.Position(2, 14)
+        const completion = await execute('vscode.executeCompletionItemProvider', uri, at)
+        assert(
+            completion.items.some((c) => c.label === 'inc'),
+            'completion',
+        )
+        const defs = await execute('vscode.executeDefinitionProvider', uri, at)
+        assert.equal(defs[0].range.start.line, 1)
+        const hover = await execute('vscode.executeHoverProvider', uri, at)
+        assert(hover.length)
+        const format = await execute('vscode.executeFormatDocumentProvider', uri, {
+            tabSize: 4,
+            insertSpaces: true,
+        })
+        assert(format.length)
+        let formatted = doc.getText()
+        for (const edit of format.sort((a, b) => b.range.start.compareTo(a.range.start))) {
+            formatted =
+                formatted.slice(0, doc.offsetAt(edit.range.start)) +
+                edit.newText +
+                formatted.slice(doc.offsetAt(edit.range.end))
+        }
+        assert.match(formatted, /\{\s+inc\(41\)\s+\}/)
+        const semantic = await execute('vscode.provideDocumentSemanticTokens', uri)
+        assert(semantic.data.length > 0)
+        const hints = await execute(
+            'vscode.executeInlayHintProvider',
+            uri,
+            new vs.Range(new vs.Position(0, 0), doc.lineAt(2).range.end),
+        )
+        assert(hints.length)
+        const rename = await execute('vscode.executeDocumentRenameProvider', uri, at, 'increment')
+        assert.equal(rename.get(uri).length, 2)
+        const checked = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(Error('Check task did not finish')), 15000)
+            const listener = vs.tasks.onDidEndTaskProcess((event) => {
+                if (event.execution.task.source !== 'Eidos') return
+                clearTimeout(timer)
+                listener.dispose()
+                resolve(event.exitCode)
+            })
+        })
+        await execute('eidos.check')
+        assert.equal(await checked, 0)
+        await vs.window.showTextDocument(doc)
+        await execute('eidos.tree')
+        await delay(900)
+        assert(vs.window.tabGroups.all.some((g) => g.tabs.some((t) => t.label.includes('Syntax'))))
+        await editor.edit((e) => e.delete(new vs.Range(2, 19, 2, 20)))
+        async function waitFor(predicate) {
+            for (let i = 0; i < 100; i++) {
+                if (predicate()) return
+                await delay(100)
+            }
+            assert.fail('Timed out with diagnostics ' + JSON.stringify(vs.languages.getDiagnostics(uri)))
+        }
+        await waitFor(() => vs.languages.getDiagnostics(uri).some((d) => d.source === 'eidosc'))
+        const actions = await execute(
+            'vscode.executeCodeActionProvider',
+            uri,
+            doc.lineAt(2).range,
+            'quickfix',
+        )
+        assert(
+            actions.some((a) => a.edit),
+            'quick fix',
+        )
+        await execute('eidos.fix')
+        await waitFor(() => doc.getText().endsWith('}'))
+        await waitFor(() => vs.languages.getDiagnostics(uri).length === 0)
+        await execute('eidos.restart')
+        assert((await execute('vscode.executeDefinitionProvider', uri, at)).length)
+        // Exercise VS Code's real snippet parser, including linked tab stops,
+        // then pass the default expansion through the bundled Eidos parser.
+        const root = extension.extensionPath
+        const snippets = JSON.parse(fs.readFileSync(path.join(root, 'snippets.json'), 'utf8'))
+        const exe = path.join(root, 'dist', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
+        const template = path.join(folder, 'template.eidos')
+        try {
+            for (const snippet of Object.values(snippets)) {
+                const all = new vs.Range(0, 0, doc.lineCount, 0)
+                await editor.insertSnippet(
+                    new vs.SnippetString(snippet.body.join('\n')),
+                    doc.validateRange(all),
+                )
+                let text = doc.getText()
+                if (['let', 'bind'].includes(snippet.prefix)) text = 'main :: () { ' + text + ' value }'
+                if (['fn', 'do'].includes(snippet.prefix)) text = 'main :: () { ' + text + ' }'
+                fs.writeFileSync(template, text)
+                execFileSync(exe, ['fmt', template, '--stdout'])
+            }
+        } finally {
+            if (fs.existsSync(template)) fs.unlinkSync(template)
+        }
+        console.log('Eidos extension host checks passed')
+        await execute('workbench.action.revertAndCloseActiveEditor')
+    } finally {
+        fs.unlinkSync(file)
+        fs.rmdirSync(folder)
+    }
+}

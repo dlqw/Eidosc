@@ -1,0 +1,10 @@
+@derive(Accessors, Serialize)
+Packet :: union(a) { Packet(label: Text, payload: a) }
+
+@derive(Serialize)
+Tree :: union(a) { Leaf(value: a), Branch(Tree(a), Tree(a)) }
+
+main :: () {
+    packet := Packet("a\"b\n海", Branch(Leaf(41), Leaf(42)));
+    (Packet.label(packet), serialize(Packet.payload(packet)), serialize(packet))
+}

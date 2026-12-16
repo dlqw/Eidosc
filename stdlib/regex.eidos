@@ -1,0 +1,351 @@
+Regex :: module {
+    width :: u32 -> usize {
+        (c) if (c < 128) => 1,
+        (c) if (c < 2048) => 2,
+        (c) if (c < 65536) => 3,
+        (_) => 4,
+    }
+    advance :: usize -> u32 -> usize { (i, c) => i + width(c) }
+    point :: Array(u32) -> usize -> u32 { (xs, i) => Array.get(xs, i) orelse 1114112 }
+    decimal :: u32 -> bool { (c) => c >= 48 && c <= 57 }
+    word :: u32 -> bool {
+        (c) => decimal(c) || c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122),
+    }
+    accepts :: u32 -> Item -> bool {
+        (c, Range(a, b)) => c >= a && c <= b,
+        (c, Digit(positive)) => positive == decimal(c),
+        (c, Word(positive)) => positive == word(c),
+        (c, Space(positive)) => positive == (c == 32 || (c >= 9 && c <= 13)),
+    }
+
+    escaped :: u32 -> usize -> Result(Error, Item) {
+        (100, _) => Ok(Digit(true)),
+        (68, _) => Ok(Digit(false)),
+        (119, _) => Ok(Word(true)),
+        (87, _) => Ok(Word(false)),
+        (115, _) => Ok(Space(true)),
+        (83, _) => Ok(Space(false)),
+        (110, _) => Ok(Range(10, 10)),
+        (114, _) => Ok(Range(13, 13)),
+        (116, _) => Ok(Range(9, 9)),
+        (102, _) => Ok(Range(12, 12)),
+        (118, _) => Ok(Range(11, 11)),
+        (98, _) => Ok(Range(8, 8)),
+        (c, _) if (c < 1114112 && (word(c) == false || c == 95)) => Ok(Range(c, c)),
+        (_, i) => Err(At(i, InvalidEscape)),
+    }
+    item :: Array(u32) -> usize -> Result(Error, (Item, usize)) {
+        (xs, i) => match {
+            (92) => {
+                x := escaped(point(xs, i + 1), i)?;
+                Ok((x, i + 2))
+            },
+            (1114112) => Err(At(i, UnclosedClass)),
+            (c) => Ok((Range(c, c), i + 1)),
+        }(point(xs, i)),
+    }
+    interval :: Item -> Item -> usize -> Result(Error, Item) {
+        (Range(a, _), Range(b, _), _) if (a <= b) => Ok(Range(a, b)),
+        (_, _, i) => Err(At(i, InvalidRange)),
+    }
+    member :: Array(u32) -> usize -> Result(Error, (Item, usize)) {
+        (xs, i) => {
+            (first, j) := item(xs, i)?;
+            match {
+                (45) if (point(xs, j + 1) != 93) => {
+                    (last, next) := item(xs, j + 1)?;
+                    span := interval(first, last, j)?;
+                    Ok((span, next))
+                },
+                (_) => Ok((first, j)),
+            }(point(xs, j))
+        },
+    }
+    @tailrec
+    members :: Array(u32) -> usize -> bool -> Array(Item) -> Result(Error, (Op, usize)) {
+        (xs, i, positive, out) => match {
+            (93) if (Array.size(out) == 0) => Err(At(i, EmptyClass)),
+            (93) => Ok((Class(positive, out), i + 1)),
+            (1114112) => Err(At(i, UnclosedClass)),
+            (_) => match {
+                (Err(e)) => Err(e),
+                (Ok((x, next))) => members(xs, next, positive, Array.append(out, x)),
+            }(member(xs, i)),
+        }(point(xs, i)),
+    }
+
+    atom :: Array(u32) -> usize -> Result(Error, (Op, usize)) {
+        (xs, i) => match {
+            (46) => Ok((Dot, i + 1)),
+            (94) => Ok((Begin, i + 1)),
+            (36) => Ok((End, i + 1)),
+            (91) if (point(xs, i + 1) == 94) => members(xs, i + 2, false, []),
+            (91) => members(xs, i + 1, true, []),
+            (92) if (point(xs, i + 1) == 98) => Ok((Boundary(true), i + 2)),
+            (92) if (point(xs, i + 1) == 66) => Ok((Boundary(false), i + 2)),
+            (c) if (c == 42 || c == 43 || c == 63 || c == 123 || c == 125) => Err(At(i, MissingOperand)),
+            (_) => {
+                (x, next) := item(xs, i)?;
+                Ok((Test(x), next))
+            },
+        }(point(xs, i)),
+    }
+
+    append :: Array(Op) -> Array(Op) -> Array(Op) {
+        (out, ops) => Array.foldLeft(Array.append, out, ops),
+    }
+    @tailrec
+    natural :: Array(u32) -> usize -> usize -> Result(Error, (usize, usize)) {
+        (_, i, n) if (n > 65535) => Err(At(i - 1, TooLarge)),
+        (xs, i, n) => match {
+            (c) if (decimal(c)) => natural(xs, i + 1, n * 10 + Int.wrapCast(c - 48)),
+            (_) => Ok((n, i)),
+        }(point(xs, i)),
+    }
+    count :: Array(u32) -> usize -> Result(Error, (usize, usize)) {
+        (xs, i) if (decimal(point(xs, i))) => natural(xs, i, 0),
+        (_, i) => Err(At(i, InvalidRepeat)),
+    }
+    bounds :: Array(u32) -> usize -> Result(Error, (usize, Option(usize), usize)) {
+        (xs, i) => {
+            (lo, j) := count(xs, i + 1)?;
+            match {
+                (125) => Ok((lo, Some(lo), j + 1)),
+                (44) if (point(xs, j + 1) == 125) => Ok((lo, None, j + 2)),
+                (44) => {
+                    (hi, k) := count(xs, j + 1)?;
+                    match {
+                        (125) if (lo <= hi) => Ok((lo, Some(hi), k + 1)),
+                        (_) => Err(At(k, InvalidRepeat)),
+                    }(point(xs, k))
+                },
+                (_) => Err(At(j, InvalidRepeat)),
+            }(point(xs, j))
+        },
+    }
+
+    @tailrec
+    copies :: Array(Op) -> Array(Op) -> usize -> Array(Op) {
+        (out, _, 0) => out,
+        (out, body, n) => copies(append(out, body), body, n - 1),
+    }
+    // All offsets are relative. Repeating or moving a fragment preserves
+    // its jumps, including its branches to the end of the fragment.
+    expand :: Array(Op) -> Array(Op) -> usize -> Option(usize) -> usize -> Result(Error, Array(Op)) {
+        (out, body, lo, Some(hi), i) if (Array.size(out) + hi * Array.size(body) + hi - lo > 65535) => Err(At(i, TooLarge)),
+        (out, body, lo, None, i) if (Array.size(out) + (lo + 1) * Array.size(body) + 2 > 65535) => Err(At(i, TooLarge)),
+        (out, body, lo, Some(hi), _) => {
+            prefix := copies(out, body, lo);
+            optional := append([Split(Array.size(body) + 1)], body);
+            Ok(copies(prefix, optional, hi - lo))
+        },
+        (out, body, lo, None, _) => {
+            prefix := Array.append(copies(out, body, lo), Split(Array.size(body) + 2));
+            Ok(Array.append(append(prefix, body), Cycle(Array.size(body))))
+        },
+    }
+
+    add :: Array(u32) -> usize -> Array(Op) -> Array(Op) -> Result(Error, (Array(Op), usize)) {
+        (xs, i, out, body) => match {
+            (42) => {
+                code := expand(out, body, 0, None, i)?;
+                Ok((code, i + 1))
+            },
+            (43) => Ok((Array.append(append(out, body), Cycle(Array.size(body))), i + 1)),
+            (63) => {
+                code := expand(out, body, 0, Some(1), i)?;
+                Ok((code, i + 1))
+            },
+            (123) => {
+                (lo, hi, next) := bounds(xs, i)?;
+                code := expand(out, body, lo, hi, i)?;
+                Ok((code, next))
+            },
+            (_) => Ok((append(out, body), i)),
+        }(point(xs, i)),
+    }
+
+    @tailrec
+    alternatives :: List(Array(Op)) -> Array(Op) -> usize -> Array(Op) {
+        (Nil, out, _) => out,
+        (Cons(last, Nil), out, _) => append(out, last),
+        (Cons(first, rest), out, size) => {
+            skip := Array.size(first) + 2;
+            head := append(Array.append(out, Split(skip)), first);
+            alternatives(rest, Array.append(head, Jump(size - skip + 1)), size - skip)
+        },
+    }
+    finish :: Array(Op) -> List(Array(Op)) -> Array(Op) {
+        (out, Nil) => out,
+        (out, earlier) => {
+            size := List.foldLeft(fn(n, xs) { n + Array.size(xs) + 2 }, Array.size(out), earlier);
+            alternatives(List.reverse(Cons(out, earlier)), [], size)
+        },
+    }
+    branch :: Array(u32) -> usize -> Array(Op) -> Result(Error, (Array(Op), usize)) {
+        (xs, i, out) => {
+            (op, next) := atom(xs, i)?;
+            add(xs, next, out, [op])
+        },
+    }
+
+    // The saved length includes unfinished alternatives and enclosing groups.
+    @tailrec
+    build :: Array(u32) -> usize -> Array(Op) -> List(Array(Op)) -> List(Group) -> usize -> Result(Error, Regex) {
+        (_, i, out, _, _, saved) if (saved + Array.size(out) > 65535) => Err(At(i, TooLarge)),
+        (xs, i, out, alts, groups, saved) => match {
+            (1114112) => match {
+                (Nil) => Ok(Program(Array.append(finish(out, alts), Accept))),
+                (Cons(Save(start, _, _), _)) => Err(At(start, UnclosedGroup)),
+            }(groups),
+            (124) => build(xs, i + 1, [], Cons(out, alts), groups, saved + Array.size(out) + 2),
+            (40) => {
+                next := match {
+                    (63) if (point(xs, i + 2) == 58) => i + 3,
+                    (_) => i + 1,
+                }(point(xs, i + 1));
+                build(xs, next, [], Nil, Cons(Save(i, out, alts), groups), saved + Array.size(out))
+            },
+            (41) => match {
+                (Nil) => Err(At(i, UnexpectedClose)),
+                (Cons(Save(_, prefix, prior), rest)) => {
+                    body := finish(out, alts);
+                    before := saved + Array.size(out) - Array.size(body) - Array.size(prefix);
+                    match {
+                        (Err(e)) => Err(e),
+                        (Ok((code, next))) => build(xs, next, code, prior, rest, before),
+                    }(add(xs, i + 1, prefix, body))
+                },
+            }(groups),
+            (_) => match {
+                (Err(e)) => Err(e),
+                (Ok((code, next))) => build(xs, next, code, alts, groups, saved),
+            }(branch(xs, i, out)),
+        }(point(xs, i)),
+    }
+    pub compile :: Text -> Result(Error, Regex) {
+        (pattern) => {
+            xs := Unicode.scalars(pattern);
+            match {
+                (Err(At(i, reason))) => Err(At(Array.foldLeft(advance, 0, Array.take(i, xs)), reason)),
+                (Ok(regex)) => Ok(regex),
+            }(build(xs, 0, [], Nil, Nil, 0))
+        },
+    }
+
+    consumes :: Op -> u32 -> bool {
+        (_, 1114112) => false,
+        (Dot, c) => c != 10,
+        (Test(test), c) => accepts(c, test),
+        (Class(positive, tests), c) => positive == Array.any(accepts(c), tests),
+        (_, _) => false,
+    }
+    better :: Option((usize, usize)) -> usize -> usize -> Option((usize, usize)) {
+        (Some((a, b)), i, j) if (a < i || (a == i && b > j)) => Some((a, b)),
+        (_, i, j) => Some((i, j)),
+    }
+    later :: Option((usize, usize)) -> usize -> bool {
+        (Some((a, _)), i) => i > a,
+        (_, _) => false,
+    }
+
+    // Threads arrive in order of increasing start position. A later thread
+    // at the same instruction can never improve the leftmost-longest result.
+    @tailrec
+    step :: Array(Op) -> (usize, u32, bool) -> List((usize, usize)) -> Set.Set(usize) ->
+            List((usize, usize)) -> Option((usize, usize)) -> (List((usize, usize)), Option((usize, usize))) {
+        (_, _, Nil, _, next, best) => (next, best),
+        (_, _, Cons((_, start), _), _, next, best) if (later(best, start)) => (next, best),
+        (ops, context, Cons((pc, _), rest), seen, next, best) if (Set.contains(seen, pc)) =>
+            step(ops, context, rest, seen, next, best),
+        (ops, context, Cons((pc, start), rest), seen, next, best) => {
+            (i, c, boundary) := context;
+            visited := Set.insert(seen, pc);
+            match {
+                (Accept) => step(ops, context, rest, visited, next, better(best, start, i)),
+                (Split(n)) => step(ops, context, Cons((pc + 1, start), Cons((pc + n, start), rest)), visited, next, best),
+                (Cycle(n)) => step(ops, context, Cons((pc - n, start), Cons((pc + 1, start), rest)), visited, next, best),
+                (Jump(n)) => step(ops, context, Cons((pc + n, start), rest), visited, next, best),
+                (Begin) if (i == 0) => step(ops, context, Cons((pc + 1, start), rest), visited, next, best),
+                (End) if (c == 1114112) => step(ops, context, Cons((pc + 1, start), rest), visited, next, best),
+                (Boundary(positive)) if (positive == boundary) =>
+                    step(ops, context, Cons((pc + 1, start), rest), visited, next, best),
+                (op) if (consumes(op, c)) => step(ops, context, rest, visited, Cons((pc + 1, start), next), best),
+                (_) => step(ops, context, rest, visited, next, best),
+            }(Array.get(ops, pc) orelse Accept)
+        },
+    }
+    @tailrec
+    search :: Array(Op) -> Array(u32) -> usize -> List((usize, usize)) -> Option((usize, usize)) -> Option((usize, usize)) {
+        (_, _, _, Nil, Some(hit)) => Some(hit),
+        (_, xs, i, _, best) if (i > Array.size(xs)) => best,
+        (ops, xs, i, active, best) => {
+            c := point(xs, i);
+            before := i > 0 && word(point(xs, i - 1));
+            work := List.reverse(Cons((0, i), active));
+            (next, found) := step(ops, (i, c, before != word(c)), work, Set.empty(), Nil, best);
+            search(ops, xs, i + 1, next, found)
+        },
+    }
+
+    span :: Array(usize) -> (usize, usize) -> (usize, usize) {
+        (offsets, (start, end)) => (Array.get(offsets, start) orelse 0, Array.get(offsets, end) orelse 0),
+    }
+    pub find :: Regex -> Text -> Option((usize, usize)) {
+        (Program(ops), text) => {
+            xs := Unicode.scalars(text);
+            hit := search(ops, xs, 0, Nil, None)?;
+            Some(span(Array.scanLeft(advance, 0, xs), hit))
+        },
+    }
+    pub isMatch :: Regex -> Text -> bool {
+        (Program(ops), text) => Option.isSome(search(ops, Unicode.scalars(text), 0, Nil, None)),
+    }
+    pub matches :: Regex -> Text -> bool {
+        (Program(ops), text) => {
+            xs := Unicode.scalars(text);
+            search(ops, xs, 0, Nil, None) == Some((0, Array.size(xs)))
+        },
+    }
+
+    @tailrec
+    collect :: Array(Op) -> Array(u32) -> Array(usize) -> usize -> Array((usize, usize)) -> Array((usize, usize)) {
+        (ops, xs, offsets, i, out) => match {
+            (None) => out,
+            (Some((a, b))) => {
+                next := match { (true) => b + 1, (false) => b }(a == b);
+                collect(ops, xs, offsets, next, Array.append(out, span(offsets, (a, b))))
+            },
+        }(search(ops, xs, i, Nil, None)),
+    }
+    pub findAll :: Regex -> Text -> Array((usize, usize)) {
+        (Program(ops), text) => {
+            xs := Unicode.scalars(text);
+            collect(ops, xs, Array.scanLeft(advance, 0, xs), 0, [])
+        },
+    }
+
+    pub split :: Regex -> Text -> Array(Text) {
+        (regex, text) => {
+            (end, parts) := Array.foldLeft(match {
+                ((i, out), (a, b)) => (b, Array.append(out, Text.slice(text, i, a) orelse "")),
+            }, (0, []), findAll(regex, text));
+            Array.append(parts, Text.slice(text, end, Text.byteLength(text)) orelse "")
+        },
+    }
+    pub replaceAll :: Regex -> Text -> Text -> Text {
+        (regex, replacement, text) => Text.join(replacement, split(regex, text)),
+    }
+    pub replaceWith :: Regex -> (Text ->{e} Text) -> Text ->{e} Text {
+        (regex, replace, text) => {
+            (end, parts) := Array.foldLeft(match {
+                ((i, out), (a, b)) => {
+                    prefix := Array.append(out, Text.slice(text, i, a) orelse "");
+                    value := replace(Text.slice(text, a, b) orelse "");
+                    (b, Array.append(prefix, value))
+                },
+            }, (0, []), findAll(regex, text));
+            Text.concat(Array.append(parts, Text.slice(text, end, Text.byteLength(text)) orelse ""))
+        },
+    }
+}

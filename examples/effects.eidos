@@ -1,0 +1,20 @@
+add :: (x, y) => x + y;
+
+pairSum :: i32 -> i32 ->{IO} i32 {
+    (x, y) => trace(x + y),
+}
+
+stage :: i32 ->{IO} i32 -> i32 {
+    (x) => add(trace(x)),
+}
+
+duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
+    (input) => quote { saved := $input; (saved, saved) },
+}
+
+demo :: (saved) => @duplicate(trace(saved));
+
+main :: () {
+    p := pairSum(trace(2));
+    (p(3), p(4), stage(trace(2), trace(3)), demo(7))
+}

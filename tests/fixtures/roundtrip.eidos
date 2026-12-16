@@ -1,0 +1,7 @@
+main :: () {
+    path := get(args(), 0) orelse "";
+    text := get(args(), 1) orelse "";
+    written := File.withWrite(path, file => File.writeText(file, text));
+    read := File.withRead(path, file => File.readText(file));
+    (written, read)
+}

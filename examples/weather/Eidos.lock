@@ -1,0 +1,7 @@
+format = 1
+
+[[packages]]
+module = "Units"
+package = "units"
+version = "1.0.0"
+checksum = "68707454a3c40c0e4bf1e370bf5271ecc6b003845bff021673dc8240ac94cd76"

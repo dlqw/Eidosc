@@ -1,0 +1,7 @@
+main :: () {
+    zone := TimeZone.fixed(28800)?;
+    local := TimeZone.at(zone, 0)?;
+    day := Calendar.datePart(local);
+    tomorrow := Calendar.addDays(day, 1)?;
+    Ok((Calendar.parts(day), Calendar.timeParts(local), Calendar.weekday(day), Calendar.parts(tomorrow)))
+}

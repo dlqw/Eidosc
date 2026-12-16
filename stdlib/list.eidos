@@ -1,0 +1,221 @@
+List :: module {
+    pub isEmpty :: List(a) -> bool {
+        (Nil) => true,
+        (_) => false,
+    }
+
+    pub size :: List(a) -> usize {
+        (xs) => foldLeft(fn(n, _) { n + 1 }, 0, xs),
+    }
+
+    @tailrec
+    pub get :: List(a) -> usize -> Option(a) {
+        (Nil, _) => None,
+        (Cons(x, _), 0) => Some(x),
+        (Cons(_, rest), i) => get(rest, i - 1),
+    }
+
+    @tailrec
+    reverseInto :: List(a) -> List(a) -> List(a) {
+        (Nil, out) => out,
+        (Cons(x, xs), out) => reverseInto(xs, Cons(x, out)),
+    }
+
+    pub reverse :: List(a) -> List(a) {
+        (xs) => reverseInto(xs, Nil),
+    }
+
+    @tailrec
+    mapInto :: (a ->{e} b) -> List(a) -> List(b) ->{e} List(b) {
+        (_, Nil, out) => out,
+        (f, Cons(x, xs), out) => mapInto(f, xs, Cons(f(x), out)),
+    }
+
+    pub mapReverse :: (a ->{e} b) -> List(a) ->{e} List(b) {
+        (f, xs) => mapInto(f, xs, Nil),
+    }
+
+    @tailrec
+    pub foldLeft :: (s -> a ->{e} s) -> s -> List(a) ->{e} s {
+        (_, state, Nil) => state,
+        (f, state, Cons(x, xs)) => foldLeft(f, f(state, x), xs),
+    }
+
+    @tailrec
+    pub find :: (a ->{e} bool) -> List(a) ->{e} Option(a) {
+        (_, Nil) => None,
+        (p, Cons(x, xs)) => match {
+            (true) => Some(x),
+            (false) => find(p, xs),
+        }(p(x)),
+    }
+
+    pub fromArray :: Array(a) -> List(a) {
+        (xs) => reverse(fold(fn(out, x) { Cons(x, out) }, Nil, xs)),
+    }
+
+    @tailrec
+    appendInto :: List(a) -> Array(a) -> Array(a) {
+        (Nil, out) => out,
+        (Cons(x, xs), out) => appendInto(xs, Array.append(out, x)),
+    }
+
+    pub toArray :: List(a) -> Array(a) {
+        (xs) => appendInto(xs, []),
+    }
+
+    @tailrec
+    takeInto :: usize -> List(a) -> List(a) -> List(a) {
+        (0, _, out) => reverse(out),
+        (_, Nil, out) => reverse(out),
+        (n, Cons(x, xs), out) => takeInto(n - 1, xs, Cons(x,out)),
+    }
+
+    pub take :: usize -> List(a) -> List(a) {
+        (n, xs) => takeInto(n, xs, Nil),
+    }
+
+    @tailrec
+    pub drop :: usize -> List(a) -> List(a) {
+        (0, xs) => xs,
+        (_, Nil) => Nil,
+        (n, Cons(_, xs)) => drop(n - 1, xs),
+    }
+
+    @tailrec
+    splitPrefix :: (a ->{e} bool) -> List(a) -> List(a) ->{e} (List(a),List(a)) {
+        (_, Nil, out) => (reverse(out), Nil),
+        (p, Cons(x, xs), out) => match {
+            (true) => splitPrefix(p, xs, Cons(x,out)),
+            (false) => (reverse(out), Cons(x,xs)),
+        }(p(x)),
+    }
+
+    pub span :: (a ->{e} bool) -> List(a) ->{e} (List(a),List(a)) {
+        (p, xs) => splitPrefix(p, xs, Nil),
+    }
+
+    pub takeWhile :: (a ->{e} bool) -> List(a) ->{e} List(a) {
+        (p, xs) => {
+            (front, _) := span(p,xs);
+            front
+        },
+    }
+
+    @tailrec
+    pub dropWhile :: (a ->{e} bool) -> List(a) ->{e} List(a) {
+        (_, Nil) => Nil,
+        (p, Cons(x,xs)) => match {
+            (true) => dropWhile(p,xs),
+            (false) => Cons(x,xs),
+        }(p(x)),
+    }
+
+    @tailrec
+    zipInto :: (a -> b ->{e} c) -> List(a) -> List(b) -> List(c) ->{e} List(c) {
+        (f, Cons(a,xs), Cons(b,ys), out) => zipInto(f, xs, ys, Cons(f(a,b),out)),
+        (_, _, _, out) => reverse(out),
+    }
+
+    pub zipWith :: (a -> b ->{e} c) -> List(a) -> List(b) ->{e} List(c) {
+        (f, xs, ys) => zipInto(f, xs, ys, Nil),
+    }
+
+    pub zip :: List(a) -> List(b) -> List((a,b)) {
+        (xs, ys) => zipWith(fn(a,b) { (a,b) }, xs, ys),
+    }
+
+    pub unzip :: List((a,b)) -> (List(a),List(b)) {
+        (xs) => {
+            (left,right) := foldLeft(match {
+                ((l,r),(a,b)) => (Cons(a,l),Cons(b,r)),
+            }, (Nil,Nil), xs);
+            (reverse(left),reverse(right))
+        },
+    }
+
+    pub flatMap :: (a ->{e} List(b)) -> List(a) ->{e} List(b) {
+        (f, xs) => reverse(foldLeft(fn(out,x) { reverseInto(f(x),out) }, Nil, xs)),
+    }
+
+    pub filterMap :: (a ->{e} Option(b)) -> List(a) ->{e} List(b) {
+        (f, xs) => reverse(foldLeft(fn(out,x) {
+            match {
+                (None) => out,
+                (Some(y)) => Cons(y,out),
+            }(f(x))
+        }, Nil, xs)),
+    }
+
+    @tailrec
+    indexedInto :: (usize -> a ->{e} b) -> List(a) -> usize -> List(b) ->{e} List(b) {
+        (_, Nil, _, out) => reverse(out),
+        (f, Cons(x,xs), i, out) => indexedInto(f, xs, i + 1, Cons(f(i,x),out)),
+    }
+
+    pub mapIndexed :: (usize -> a ->{e} b) -> List(a) ->{e} List(b) {
+        (f, xs) => indexedInto(f, xs, 0, Nil),
+    }
+
+    pub any :: (a ->{e} bool) -> List(a) ->{e} bool {
+        (p, xs) => Option.isSome(List.find(p, xs)),
+    }
+
+    pub all :: (a ->{e} bool) -> List(a) ->{e} bool {
+        (p, xs) => Option.isNone(List.find(x => p(x) == false, xs)),
+    }
+
+    pub partition :: (a ->{e} bool) -> List(a) ->{e} (List(a), List(a)) {
+        (p, xs) => {
+            (left,right) := foldLeft(match {
+                ((yes,no),x) => match {
+                    (true) => (Cons(x,yes),no),
+                    (false) => (yes,Cons(x,no)),
+                }(p(x)),
+            }, (Nil,Nil), xs);
+            (reverse(left),reverse(right))
+        },
+    }
+
+    pub foldRight :: (a -> s ->{e} s) -> s -> List(a) ->{e} s {
+        (step, initial, xs) => foldLeft(fn(state,x) { step(x,state) }, initial, reverse(xs)),
+    }
+
+    pub scanLeft :: (s -> a ->{e} s) -> s -> List(a) ->{e} List(s) {
+        (step, initial, xs) => {
+            (_, out) := foldLeft(match {
+                ((state, values), x) => {
+                    next := step(state, x);
+                    (next, Cons(next, values))
+                },
+            }, (initial, Cons(initial, Nil)), xs);
+            reverse(out)
+        },
+    }
+
+    pub scanRight :: (a -> s ->{e} s) -> s -> List(a) ->{e} List(s) {
+        (step, initial, xs) => {
+            (_, out) := foldRight(match {
+                (x, (state, values)) => {
+                    next := step(x, state);
+                    (next, Cons(next, values))
+                },
+            }, (initial, Cons(initial, Nil)), xs);
+            out
+        },
+    }
+
+    pub groupBy :: (a ->{e} k) -> List(a) ->{e} List((k,List(a))) where Ordered(k) {
+        (key,xs) => fromArray(map(match {
+            ((k,values)) => (k,fromArray(values)),
+        }, Array.groupBy(key, toArray(xs)))),
+    }
+
+    pub sortBy :: (a ->{e} k) -> List(a) ->{e} List(a) where Ordered(k) {
+        (key, xs) => fromArray(Array.sortBy(key, toArray(xs))),
+    }
+
+    pub sort :: List(a) -> List(a) where Ordered(a) {
+        (xs) => sortBy(x => x, xs),
+    }
+}

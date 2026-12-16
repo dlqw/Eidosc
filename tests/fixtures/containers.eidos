@@ -1,0 +1,13 @@
+sample :: () {
+    tree := fold(fn(t, x) { Dict.insert(t, x, x * 3) }, Dict.empty(), [3, 1, 2, 5, 4, 6]);
+    rest := Dict.remove(tree, 4);
+    keys := fold(Set.insert, Set.empty(), [4, 2, 3, 3]);
+    pending := fold(Queue.enqueue, Queue.empty(), [1, 2, 3]);
+    result := match {
+        (None) => [],
+        (Some((_, q))) => Queue.toArray(Queue.enqueue(q, 4)),
+    }(Queue.dequeue(pending));
+    (Dict.entries(rest), Dict.get(tree, 4), Dict.get(rest, 4), Set.toArray(keys), Set.contains(keys, 2), result)
+}
+
+main :: () => sample();

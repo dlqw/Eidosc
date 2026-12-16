@@ -1,0 +1,33 @@
+Storage :: module {
+    pub Row :: union {
+        Row(flag: i7, code: u24, count: i65, key: u128, tag: u257, data: u65535, end: u8)
+    }
+
+    pub Entry :: union { Empty, Value(Row) }
+
+    pub rows :: u65535 -> Array(Entry) {
+        (n) => [
+            Value(Row(63, 0, 1, 2, 3, n, 4)),
+            Empty,
+            Value(Row(-64, 16777215, -18446744073709551616, Int.maxValue(),
+                      Int.maxValue(), Int.shiftLeft(n, 65534), 255))
+        ]
+    }
+}
+
+check :: Storage.Entry -> bool {
+    (Storage.Value(Storage.Row(a, b, c, d, e, f, g))) =>
+        a == -64 && b == 16777215 && c == -18446744073709551616
+        && d == 340282366920938463463374607431768211455
+        && Int.shiftRight(e, 256) == 1 && Int.wrapCast(e) == g
+        && Int.shiftRight(f, 65534) == 1 && g == 255,
+    (Storage.Empty) => false,
+}
+
+run :: () {
+    rows := Storage.rows(1);
+    marks := rows.map(check);
+    (marks, Array.get(rows, 1) == Some(Storage.Empty), Array.get(rows, 0) == Array.get(rows, 2))
+}
+
+main :: () => (run(), @eval(run()));

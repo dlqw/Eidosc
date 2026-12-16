@@ -1,0 +1,32 @@
+Text :: module {
+    hexDigit :: u8 -> u8 {
+        (n) if (n < 10) => n + 48,
+        (n) => n + 87,
+    }
+
+    escapeByte :: Array(u8) -> u8 -> Array(u8) {
+        (out, c) if (c == 34 || c == 92) => Array.append(Array.append(out, 92), c),
+        (out, c) if (c < 32) => {
+            prefix := Array.append(Array.append(Array.append(Array.append(out, 92), 117), 48), 48);
+            high := c / 16;
+            Array.append(Array.append(prefix, hexDigit(high)), hexDigit(c - high * 16))
+        },
+        (out, c) => Array.append(out, c),
+    }
+
+    pub jsonString :: Text -> Text {
+        (s) => {
+            bytes := fold(escapeByte, [34], Text.bytes(s));
+            Text.fromBytes(Array.append(bytes, 34)) orelse "\"\""
+        },
+    }
+
+    @noalloc
+    pub isEmpty :: Text -> bool {
+        (s) => Text.byteLength(s) == 0,
+    }
+
+    pub concat :: Array(Text) -> Text {
+        (parts) => Text.join("", parts),
+    }
+}

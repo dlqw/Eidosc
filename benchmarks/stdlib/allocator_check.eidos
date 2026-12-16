@@ -1,0 +1,16 @@
+main :: () {
+    path := get(args(), 0) orelse "";
+    output := get(args(), 1) orelse "";
+    text := Result.unwrapOr("", File.readAllText(path));
+    bytes := Text.bytes(text);
+    values := Cons(1, Cons(2, Cons(3, Nil)));
+    Async.withTask(
+        _ => (Array.append(bytes, 33), values.map(x => x + 1)),
+        task => {
+            (result, mapped) := Async.await(task, Async.ForMillis(10000))?;
+            saved := File.tryWithCreate(output, writer => File.tryWriteBytes(writer, result));
+            Ok((Array.size(bytes), result == Array.append(bytes, 33), saved,
+                List.toArray(mapped), List.toArray(values)))
+        }
+    )
+}

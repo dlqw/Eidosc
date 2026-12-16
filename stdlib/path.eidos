@@ -1,0 +1,135 @@
+Path :: module {
+    pub separator :: Style -> Text {
+        (Windows) => "\\",
+        (Posix) => "/",
+    }
+
+    letter :: u8 -> bool {
+        (c) => (65 <= c && c <= 90) || (97 <= c && c <= 122),
+    }
+
+    // Stored in reverse order so a parent segment removes one component.
+    step :: bool -> List(Text) -> Text -> List(Text) {
+        (_, items, "") => items,
+        (_, items, ".") => items,
+        (true, Nil, "..") => Nil,
+        (_, Cons(x, rest), "..") if (x != "..") => rest,
+        (_, items, value) => Cons(value, items),
+    }
+
+    components :: Text -> bool -> Text -> Parts {
+        (volume, rooted, rest) => Components(volume, rooted, fold(step(rooted), Nil, Text.split("/", rest))),
+    }
+
+    share :: Array(Text) -> Result(Error, Parts) {
+        (xs) => match {
+            (Some(host), Some(name)) if (host != "" && name != "" && host != "." && host != ".." && name != "." && name != "..") =>
+                Ok(Components(Text.concat(["//", host, "/", name]), true, fold(step(true), Nil, Array.drop(2, xs)))),
+            (_, _) => Err(InvalidShare),
+        }(Array.get(xs, 0), Array.get(xs, 1)),
+    }
+
+    windows :: Text -> Result(Error, Parts) {
+        (s) if (Text.startsWith("//?/", s) || Text.startsWith("//./", s)) => Err(DevicePath),
+        (s) if (Text.startsWith("//", s) && Text.contains(":", s)) => Err(InvalidPath),
+        (s) if (Text.startsWith("//", s)) => share(Text.split("/", Text.slice(s, 2, Text.byteLength(s)) orelse "")),
+        (s) if (Text.slice(s, 1, 2) == Some(":")) => {
+            drive := Text.slice(s, 0, 2) orelse "";
+            rest := Text.slice(s, 2, Text.byteLength(s)) orelse "";
+            match {
+                (Some(c)) if (letter(c) && Text.contains(":", rest) == false) => Ok(components(drive, Text.startsWith("/", rest), rest)),
+                (_) => Err(InvalidPath),
+            }(Array.get(Text.bytes(drive), 0))
+        },
+        (s) if (Text.contains(":", s)) => Err(InvalidPath),
+        (s) => Ok(components("", Text.startsWith("/", s), s)),
+    }
+
+    parse :: Style -> Text -> Result(Error, Parts) {
+        (_, s) if (Text.contains("\0", s)) => Err(InvalidPath),
+        (Posix, s) => Ok(components("", Text.startsWith("/", s), s)),
+        (Windows, s) => windows(Text.replace("\\", "/", s)),
+    }
+
+    render :: Style -> Parts -> Text {
+        (style, Components(volume, rooted, items)) => {
+            body := Text.join("/", List.toArray(List.reverse(items)));
+            raw := match {
+                (true, _) => Text.concat([volume, "/", body]),
+                (false, "") => Text.concat([volume, "."]),
+                (false, _) => Text.concat([volume, body]),
+            }(rooted, body);
+            match {
+                (Windows) => Text.replace("/", "\\", raw),
+                (Posix) => raw,
+            }(style)
+        },
+    }
+
+    pub normalize :: Style -> Text -> Result(Error, Text) {
+        (style, s) => Result.map(render(style), parse(style, s)),
+    }
+
+    pub isAbsolute :: Style -> Text -> Result(Error, bool) {
+        (style, s) => {
+            parts := parse(style, s)?;
+            match {
+                (Components(volume, true, _)) => Ok(style == Posix || volume != ""),
+                (_) => Ok(false),
+            }(parts)
+        },
+    }
+
+    combine :: Parts -> Parts -> Parts {
+        (_, Components(vol, rooted, rest)) if (vol != "") => Components(vol, rooted, rest),
+        (Components(vol, _, _), Components(_, true, rest)) => Components(vol, true, rest),
+        (Components(vol, rooted, base), Components(_, _, rest)) =>
+            Components(vol, rooted, List.foldLeft(step(rooted), base, List.reverse(rest))),
+    }
+
+    pub join :: Style -> Text -> Text -> Result(Error, Text) {
+        (style, base, child) => {
+            left := parse(style, base)?;
+            right := parse(style, child)?;
+            Ok(render(style, combine(left, right)))
+        },
+    }
+
+    pub parent :: Style -> Text -> Result(Error, Option(Text)) {
+        (style, s) => {
+            parts := parse(style, s)?;
+            match {
+                (Components(_, _, Nil)) => Ok(None),
+                (Components(vol, rooted, Cons(_, rest))) => Ok(Some(render(style, Components(vol, rooted, rest)))),
+            }(parts)
+        },
+    }
+
+    pub fileName :: Style -> Text -> Result(Error, Option(Text)) {
+        (style, s) => {
+            parts := parse(style, s)?;
+            match {
+                (Components(_, _, Cons(name, _))) if (name != "..") => Ok(Some(name)),
+                (_) => Ok(None),
+            }(parts)
+        },
+    }
+
+    suffix :: Text -> Option(Text) {
+        (s) => {
+            parts := Text.split(".", s);
+            n := Array.size(parts);
+            match {
+                (true) => Array.get(parts, n - 1),
+                (false) => None,
+            }(n > 2 || (n == 2 && Text.startsWith(".", s) == false))
+        },
+    }
+
+    pub extension :: Style -> Text -> Result(Error, Option(Text)) {
+        (style, s) => {
+            name := fileName(style, s)?;
+            Ok(Option.andThen(suffix, name))
+        },
+    }
+}

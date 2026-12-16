@@ -1,0 +1,36 @@
+[package]
+name = "eidosc"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[features]
+asan-tests = []
+tsan-tests = []
+
+[[example]]
+name = "compare"
+path = "benchmarks/compare.rs"
+
+[[example]]
+name = "stdlib_allocations"
+path = "benchmarks/stdlib/allocations.rs"
+
+[dependencies]
+blake3 = "1"
+logos = "0.16"
+num-bigint = "0.4.8"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27"
+toml = "0.9"
+url = "2.5.9"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stacker = "0.1.25"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
