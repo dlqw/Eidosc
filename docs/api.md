@@ -718,12 +718,12 @@ Locale.shortDate :: Locale.Locale -> Calendar.Date -> Text
 Locale.version :: () -> Text
 ```
 
-[数据生成程序](../runtime/generate_locales.py)会在读取 [CLDR 49 数据包](https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0)之前核对 SHA-256 摘要。[对照程序](../tests/locale/verify.py)已经使用原始数据和复数样例验证了 24515 项结果。我们可以先把数据包保存到 `.codex/cldr-49.zip`，再执行以下命令。
+[数据生成程序](../runtime/generate_locales.py)会在读取 [CLDR 49 数据包](https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0)之前核对 SHA-256 摘要。[对照程序](../tests/locale/verify.py)已经使用原始数据和复数样例验证了 24515 项结果。我们可以先把数据包保存到 `target/cldr-49.zip`，再执行以下命令。
 
 ```powershell
-python -B runtime/generate_locales.py .codex/cldr-49.zip
-rustc --edition 2024 -O tests/locale/verify.rs -o .codex/verify-locales.exe
-python -B tests/locale/verify.py .codex/cldr-49.zip .codex/verify-locales.exe
+python -B runtime/generate_locales.py target/cldr-49.zip
+rustc --edition 2024 -O tests/locale/verify.rs -o target/verify-locales.exe
+python -B tests/locale/verify.py target/cldr-49.zip target/verify-locales.exe
 ```
 
 ## 压缩和解压
@@ -755,8 +755,8 @@ Compression.decompress :: Compression.Format -> usize -> Array(u8) -> Result(Com
 [独立验证程序](../tests/compression/verify.py)已经用 Python 的 zlib 1.3.1 核对了 2927 项结果。我们可以在项目根目录中先编译[测试程序](../tests/compression/verify.rs)，再运行以下命令验证两种实现之间的数据交换。
 
 ```powershell
-rustc --edition 2024 -O tests/compression/verify.rs -o .codex/verify-codec.exe
-python -B tests/compression/verify.py .codex/verify-codec.exe
+rustc --edition 2024 -O tests/compression/verify.rs -o target/verify-codec.exe
+python -B tests/compression/verify.py target/verify-codec.exe
 ```
 
 ## 常用编码转换

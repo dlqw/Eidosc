@@ -1,2 +1,4 @@
 examples/weather/** text eol=lf
 examples/inventory/** text eol=lf
+packages/game-tui/** text eol=lf
+examples/tanks/** text eol=lf

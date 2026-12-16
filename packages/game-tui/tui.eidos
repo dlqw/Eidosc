@@ -1,0 +1,241 @@
+pub Screen :: opaque union { Screen(i32, i32, Array(u24)) }
+
+pub cell :: i32 -> i32 -> i32 -> u24 {
+    (ch, fg, bg) if (ch < 32 || ch > 126) => cell(63, fg, bg),
+    (ch, fg, bg) => Int.wrapCast(ch + 256 * (Int.bitAnd(fg, 255) + 256 * Int.bitAnd(bg, 255))),
+}
+
+pub canvas :: i32 -> i32 -> (i32 -> i32 -> u24) -> Screen {
+    (w, h, _) if (w <= 0 || h <= 0 || w > 1024 || h > 1024) => Screen(0, 0, []),
+    (w, h, paint) => Screen(w, h, map(i => paint(i % w, i / w), range(0, w * h))),
+}
+
+pub put :: Screen -> i32 -> i32 -> u24 -> Screen {
+    (s, x, y, _) if (x < 0 || y < 0) => s,
+    (Screen(w, h, xs), x, y, c) if (x < w && y < h) => Screen(
+        w,
+        h,
+        Array.replace(xs, Int.wrapCast(y * w + x), c) orelse xs
+    ),
+    (s, _, _, _) => s,
+}
+
+pub label :: Screen -> i32 -> i32 -> i32 -> i32 -> Text -> Screen {
+    (s, x, y, fg, bg, text) => {
+        (out, _) := fold(
+            fn(acc, ch) {
+                (buf, at) := acc;
+                (put(buf, at, y, cell(Int.wrapCast(ch), fg, bg)), at + 1)
+            },
+            (s, x),
+            Text.bytes(text)
+        );
+        out
+    },
+}
+
+pub fill :: Screen -> i32 -> i32 -> i32 -> i32 -> u24 -> Screen {
+    (Screen(w, h, xs), x, y, width, height, c) => {
+        right := Ord.min(w, saturatingAdd(x, width));
+        bottom := Ord.min(h, saturatingAdd(y, height));
+        Screen(
+            w,
+            h,
+            Array.mapIndexed(
+                fn(index, old) {
+                    i := Int.wrapCast(index);
+                    match {
+                        (true) => c,
+                        (false) => old,
+                    }(i % w >= x && i % w < right && i / w >= y && i / w < bottom)
+                },
+                xs
+            )
+        )
+    },
+}
+
+pub plain :: Screen -> Text {
+    (Screen(w, h, xs)) => Text.join(
+        "\n",
+        map(
+            y => {
+                bytes := map(x => Int.wrapCast((get(xs, y * w + x) orelse 32) % 256), range(0, w));
+                Text.fromBytes(bytes) orelse ""
+            },
+            range(0, h)
+        )
+    ),
+}
+
+pub changes :: Screen -> Screen -> Array((i32, u24)) {
+    (Screen(w, h, old), Screen(width, height, xs)) => {
+        prev := match {
+            (true) => old,
+            (false) => [],
+        }(w == width && h == height);
+        Array.filterMap(
+            i => {
+                c := get(xs, i) orelse 32;
+                match {
+                    (Some(last)) if (last == c) => None,
+                    (_) => Some((i, c)),
+                }(get(prev, i))
+            },
+            range(0, width * height)
+        )
+    },
+}
+
+extern "C" tui_open: i32 -> i32 -> i32 ->{FFI} i32;
+
+extern "C" tui_wait: () ->{FFI} i32;
+
+extern "C" tui_key: () ->{FFI} i32;
+
+extern "C" tui_write: i32 -> i32 ->{FFI} ();
+
+extern "C" tui_flush: () ->{FFI} ();
+
+extern "C" tui_close: () ->{FFI} ();
+
+@tailrec
+readKeys :: Array(i32) ->{FFI} Array(i32) {
+    (xs) => match {
+        (0) => xs,
+        (key) => readKeys(Array.append(xs, key)),
+    }(unsafe { tui_key() }),
+}
+
+pub pressed :: Array(i32) -> i32 -> bool {
+    (keys, code) => Array.any(k => k == code, keys),
+}
+
+present :: Screen -> Screen ->{FFI} () {
+    (old, next) => {
+        _ := fold(
+            fn(acc, item) {
+                (i, c) := item;
+                unsafe { tui_write(i, Int.wrapCast(c)) }
+            },
+            (),
+            changes(old, next)
+        );
+        unsafe { tui_flush() }
+    },
+}
+
+@tailrec
+loop :: (a -> Array(i32) -> a) -> (a -> Screen) -> a -> Screen ->{FFI} () {
+    (step, view, state, old) => {
+        status := unsafe { tui_wait() };
+        keys := readKeys([]);
+        match {
+            (true) => unsafe { tui_close() },
+            (false) => {
+                next := step(state, keys);
+                frame := view(next);
+                prev := match {
+                    (1) => Screen(0, 0, []),
+                    (_) => old,
+                }(status);
+                _ := present(prev, frame);
+                loop(step, view, next, frame)
+            },
+        }(status < 0 || pressed(keys, 113) || pressed(keys, 3))
+    },
+}
+
+pub run :: i32 -> a -> (a -> Array(i32) -> a) -> (a -> Screen) ->{FFI} bool {
+    (ms, initial, step, view) => match {
+        (Screen(w, h, xs)) => match {
+            (0) => false,
+            (_) => {
+                _ := loop(step, view, initial, Screen(0, 0, []));
+                true
+            },
+        }(unsafe { tui_open(w, h, ms) }),
+    }(view(initial)),
+}
+
+pub key :: Array(i32) -> Text -> bool {
+    (_, name) if (Text.byteLength(name) != 1) => false,
+    (keys, name) => match {
+        (Some(c)) => pressed(keys, Int.wrapCast(c)),
+        (None) => false,
+    }(get(Text.bytes(name), 0)),
+}
+
+pub direction :: Array(i32) -> Option(i32) {
+    (keys) => fold(
+        match {
+            (_, 119) => Some(0),
+            (_, 100) => Some(1),
+            (_, 115) => Some(2),
+            (_, 97) => Some(3),
+            (_, k) if (k >= 256 && k <= 259) => Some(k - 256),
+            (last, _) => last,
+        },
+        None,
+        keys
+    ),
+}
+
+pub center :: Screen -> i32 -> i32 -> i32 -> Text -> Screen {
+    (Screen(w, h, xs), y, fg, bg, text) => label(
+        Screen(w, h, xs),
+        (w - Int.wrapCast(Text.byteLength(text))) / 2,
+        y,
+        fg,
+        bg,
+        text
+    ),
+}
+
+pub bar :: Screen -> i32 -> i32 -> i32 -> i32 -> i32 -> i32 -> Screen {
+    (s, x, y, size, value, fg, bg) => {
+        track := fill(s, x, y, size, 1, cell(32, 0, bg));
+        fill(track, x, y, Ord.min(size, value), 1, cell(32, 0, fg))
+    },
+}
+
+extern "C" tui_ascii: i32 ->{FFI} ();
+
+pub dump :: Screen ->{FFI} () {
+    (s) => {
+        _ := fold(fn(acc, ch) { unsafe { tui_ascii(Int.wrapCast(ch)) } }, (), Text.bytes(plain(s)));
+        unsafe { tui_ascii(10) }
+    },
+}
+
+pub replay :: a -> (a -> Array(i32) -> a) -> Array(Array(i32)) -> a {
+    (initial, step, frames) => fold(step, initial, frames),
+}
+
+pub Widget :: union {
+    Label(i32, i32, i32, i32, Text),
+    Rect(i32, i32, i32, i32, u24),
+    Bar(i32, i32, i32, i32, i32, i32),
+    Sprite(i32, i32, i32, i32, Array(Text)),
+}
+
+drawOne :: Screen -> Widget -> Screen {
+    (s, Label(x, y, fg, bg, text)) => label(s, x, y, fg, bg, text),
+    (s, Rect(x, y, w, h, c)) => fill(s, x, y, w, h, c),
+    (s, Bar(x, y, w, value, fg, bg)) => bar(s, x, y, w, value, fg, bg),
+    (s, Sprite(x, y, fg, bg, rows)) => {
+        (result, _) := fold(
+            fn(acc, row) {
+                (screen, j) := acc;
+                (label(screen, x, j, fg, bg, row), j + 1)
+            },
+            (s, y),
+            rows
+        );
+        result
+    },
+}
+
+pub draw :: Screen -> Array(Widget) -> Screen {
+    (s, widgets) => fold(drawOne, s, widgets),
+}

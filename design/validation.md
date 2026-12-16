@@ -13,10 +13,10 @@
 我们接下来可以在仓库根目录使用 PowerShell 运行以下命令。命令将会把测试程序放到 Git 已经忽略的本地目录中。
 
 ```powershell
-New-Item -ItemType Directory -Force .codex | Out-Null
+New-Item -ItemType Directory -Force target | Out-Null
 rustfmt --edition 2024 --check design/application.rs
-rustc --edition 2024 -D warnings --test design/application.rs -o .codex/application-tests.exe
-if ($LASTEXITCODE -eq 0) { & .\.codex\application-tests.exe }
+rustc --edition 2024 -D warnings --test design/application.rs -o target/application-tests.exe
+if ($LASTEXITCODE -eq 0) { & .\target\application-tests.exe }
 ```
 
 当前模型已经覆盖了函数值、部分应用、直接调用、间接调用、额外参数、错误的分组、闭包复用和两种日志顺序。对于一到六个箭头的签名，测试还会枚举合法的分组、纯计算与 `IO` 的组合以及实参数量。模型会比较直接调用和逐次应用得到的效果与剩余类型。

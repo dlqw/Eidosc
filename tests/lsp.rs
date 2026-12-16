@@ -1125,6 +1125,150 @@ fn incomplete_body_before_an_attribute_preserves_the_following_definition() {
 }
 
 #[test]
+fn editor_tree_semantics_and_repairs_use_the_live_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("editor.eidos");
+    fs::write(&file, "main :: () { 0 }").unwrap();
+    let url = url::Url::from_file_path(file).unwrap().to_string();
+    let source =
+        "// 🌙\r\nColor :: union { Red, Blue(i32) }\r\nid :: (x) => x;\r\nmain :: () { id(42) }";
+    let broken = "main :: () { x := 1 // 🌙\r\n x";
+    let range = json!({"start":{"line":0,"character":0},"end":{"line":3,"character":25}});
+    let actions = |id, only: Value| {
+        rpc(
+            id,
+            "textDocument/codeAction",
+            json!({
+                "textDocument":{"uri":url},"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":2}},
+                "context":{"diagnostics":[],"only":only}
+            }),
+        )
+    };
+    let replies = run(vec![
+        rpc(
+            0,
+            "initialize",
+            json!({"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}}),
+        ),
+        open(&url, source),
+        rpc(1, "eidos/syntaxTree", json!({"textDocument":{"uri":url}})),
+        request(2, "semanticTokens/full", &url, 0),
+        rpc(
+            3,
+            "textDocument/inlayHint",
+            json!({"textDocument":{"uri":url},"range":range}),
+        ),
+        rpc(
+            -1,
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":url,"version":2},"contentChanges":[{"text":broken}]}),
+        ),
+        actions(4, json!(["source.fixAll"])),
+        actions(5, json!(["quickfix"])),
+        rpc(6, "eidos/syntaxTree", json!({"textDocument":{"uri":url}})),
+        stop(),
+        exit(),
+    ]);
+    let tree = response(&replies, 1);
+    assert_eq!(tree["errors"], 0);
+    let nodes = tree["nodes"].as_array().unwrap();
+    let blue = nodes.iter().find(|n| n["label"] == "Blue").unwrap();
+    assert_eq!(blue["arity"], 1);
+    assert_eq!(
+        blue["start"],
+        source[..source.find("Blue").unwrap()]
+            .encode_utf16()
+            .count()
+    );
+    assert_eq!(
+        nodes[blue["parent"].as_u64().unwrap() as usize]["kind"],
+        "Union"
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n["kind"] == "Call" && n["label"] == "id")
+    );
+    let data = response(&replies, 2)["data"].as_array().unwrap();
+    assert_eq!(
+        &data[..5],
+        &[json!(1), json!(0), json!(5), json!(3), json!(1)]
+    );
+    assert!(
+        response(&replies, 3)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["position"]["line"] == 2)
+    );
+    let edit = &response(&replies, 4)[0]["edit"]["documentChanges"][0];
+    assert_eq!(edit["textDocument"]["version"], 2);
+    assert_eq!(
+        edit["edits"][0]["newText"],
+        "main :: () { x := 1; // 🌙\r\n x}"
+    );
+    assert_eq!(response(&replies, 5)[0]["kind"], "quickfix");
+    assert_eq!(response(&replies, 6)["version"], 2);
+    assert_ne!(response(&replies, 6)["errors"], 0);
+}
+
+#[test]
+fn receiver_completion_and_non_automatic_repairs_are_scoped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("editor.eidos");
+    fs::write(&file, "").unwrap();
+    let url = url::Url::from_file_path(file).unwrap().to_string();
+    let source = "main :: () { values := [1]; values.ma";
+    let actions = |id, kind: &str| {
+        rpc(
+            id,
+            "textDocument/codeAction",
+            json!({
+                "textDocument":{"uri":url},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":80}},
+                "context":{"diagnostics":[],"only":[kind]}
+            }),
+        )
+    };
+    let change = |v, text: &str| {
+        rpc(
+            -1,
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":url,"version":v},"contentChanges":[{"text":text}]}),
+        )
+    };
+    let replies = run(vec![
+        init(),
+        open(&url, source),
+        request(1, "completion", &url, source.len()),
+        change(2, "Color :: union { Red Blue }"),
+        actions(2, "quickfix"),
+        actions(3, "source.fixAll"),
+        change(3, "main := () { 1 }"),
+        actions(4, "quickfix"),
+        actions(5, "source.fixAll"),
+        stop(),
+        exit(),
+    ]);
+    assert!(
+        response(&replies, 1)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["label"] == "map" && x["kind"] == 2)
+    );
+    assert_eq!(
+        response(&replies, 2)[0]["edit"]["changes"][&url][0]["newText"],
+        ","
+    );
+    assert_eq!(response(&replies, 3), &json!([]));
+    assert_eq!(
+        response(&replies, 4)[0]["edit"]["changes"][&url][0]["newText"],
+        "::"
+    );
+    assert_eq!(response(&replies, 5), &json!([]));
+}
+
+#[test]
 fn scalar_integer_hovers_and_completions_respect_type_positions() {
     let tmp = tempfile::tempdir().unwrap();
     let url = url::Url::from_file_path(tmp.path().join("integers.eidos"))

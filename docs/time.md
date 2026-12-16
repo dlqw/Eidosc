@@ -46,12 +46,12 @@ Ok(((1970, 1, 1), (8, 0, 0, 0, 28800), 4, (1970, 1, 2)))
 
 [内置数据库](../runtime/zones_data.rs)已经采用了 [IANA 时区数据库](https://www.iana.org/time-zones)的 2026f 版。`TimeZone.version()` 会返回这个版本号。程序可以在编译期和运行时查询同一组 598 个名称与别名。数据库没有使用宿主操作系统的本地设置。历史偏移会遵循 TZif 文件中的记录，最后一次变更之后的偏移会遵循该版本的未来规则。因为各地政府仍然可能调整规则，所以这些预测会随数据库的更新而变化。
 
-[数据生成器](../runtime/generate_zones.py)会校验 [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/) 的 wheel 文件摘要，并且会把未来的切换时刻按星期分布和闰年情况编成表。生成器会对每个地区核对一个完整的 400 年公历周期。我们接下来先将 `tzdata-2026.6-py2.py3-none-any.whl` 放在 `.codex/tzdata.whl`，再使用 CPython 3.13 生成表并运行验证程序。日常构建会直接使用仓库中的表。仓库已经保留了[数据许可说明](../runtime/TZDATA-LICENSE.txt)。
+[数据生成器](../runtime/generate_zones.py)会校验 [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/) 的 wheel 文件摘要，并且会把未来的切换时刻按星期分布和闰年情况编成表。生成器会对每个地区核对一个完整的 400 年公历周期。我们接下来先将 `tzdata-2026.6-py2.py3-none-any.whl` 放在 `target/tzdata.whl`，再使用 CPython 3.13 生成表并运行验证程序。日常构建会直接使用仓库中的表。仓库已经保留了[数据许可说明](../runtime/TZDATA-LICENSE.txt)。
 
 ```powershell
-python -B runtime/generate_zones.py .codex/tzdata.whl
-rustc --edition 2024 -O tests/zones/verify.rs -o .codex/zones-check.exe
-python -B tests/zones/verify.py .codex/tzdata.whl .codex/zones-check.exe
+python -B runtime/generate_zones.py target/tzdata.whl
+rustc --edition 2024 -O tests/zones/verify.rs -o target/zones-check.exe
+python -B tests/zones/verify.py target/tzdata.whl target/zones-check.exe
 ```
 
 [验证脚本](../tests/zones/verify.py)会使用 Python 的 `zoneinfo.ZoneInfo` 读取原始文件，再与 [Rust 查询程序](../tests/zones/verify.rs)对照。当前版本已经通过了 156816 次检查。检查范围包含每个历史变更时刻及其前后一毫秒，也包含从 1800 年到 9998 年的十个抽样年份中的每个月。

@@ -7,24 +7,24 @@
 我们接下来会先编译[只使用整数的函数](../examples/freestanding/adjust.eidos)，再检查它是否引用了外部符号。以下命令会使用 Clang、LLVM 的目标文件工具和 LLD，并且会在项目根目录中运行。
 
 ```powershell
-New-Item -ItemType Directory -Force .codex | Out-Null
+New-Item -ItemType Directory -Force target | Out-Null
 cargo build --locked --release
 $target = "aarch64-none-elf"
 $compiler = ".\target\release\eidosc.exe"
-& $compiler emit examples/freestanding/adjust.eidos --emit obj --target $target -o .codex/adjust.o
-llvm-nm --undefined-only .codex/adjust.o
-llvm-objdump -d .codex/adjust.o
-ld.lld --no-undefined -e ed_adjust .codex/adjust.o -o .codex/adjust.elf
+& $compiler emit examples/freestanding/adjust.eidos --emit obj --target $target -o target/adjust.o
+llvm-nm --undefined-only target/adjust.o
+llvm-objdump -d target/adjust.o
+ld.lld --no-undefined -e ed_adjust target/adjust.o -o target/adjust.elf
 ```
 
 [自动化测试](../tests/freestanding.rs)已经在上述两个目标上检查了 `ed_adjust` 所在的目标文件。两个目标文件都没有未解析的符号。接下来我们会编译[需要动态存储的函数](../examples/freestanding/managed.eidos)，再把它与[单线程分配器](../examples/freestanding/arena.c)链接在一起。
 
 ```powershell
-& $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o .codex/managed.o
-llvm-nm --undefined-only .codex/managed.o
-clang --target=$target -ffreestanding -fno-builtin -O2 -c examples/freestanding/arena.c -o .codex/arena.o
-ld.lld --no-undefined -e ed_total .codex/managed.o .codex/arena.o -o .codex/managed.elf
-llvm-nm --undefined-only .codex/managed.elf
+& $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
+llvm-nm --undefined-only target/managed.o
+clang --target=$target -ffreestanding -fno-builtin -O2 -c examples/freestanding/arena.c -o target/arena.o
+ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
+llvm-nm --undefined-only target/managed.elf
 ```
 
 这组命令会把普通函数设为链接入口，以便检查符号解析。生成的 ELF 文件没有板级启动代码。实际系统还需要为目标设备设置内存布局、栈和启动入口。我们已经在 Windows x86_64 主机上执行了[独立的 C 宿主测试](../tests/fixtures/host.c)，但是还没有在这两个无操作系统的目标设备上启动程序。

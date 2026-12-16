@@ -111,10 +111,10 @@ cargo run --locked -- run examples/integer_widths.eidos
 Windows x86_64 主机已经通过了 131070 种整数类型的 786420 次原生调用检查。开发者可以在仓库根目录执行以下命令。检查程序会使用固定的随机种子。它会覆盖全部类型，但是只会为每个类型抽取少量输入。至于小位宽的全部输入组合，[整数测试](../tests/integers.rs)会穷举一至八位的整数。
 
 ```powershell
-New-Item -ItemType Directory -Path .codex -Force | Out-Null
-rustc --edition=2024 --crate-name=eidos_format --crate-type=cdylib -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Clto=fat -o .codex/wide-verify.dll runtime/format.rs
+New-Item -ItemType Directory -Path target -Force | Out-Null
+rustc --edition=2024 --crate-name=eidos_format --crate-type=cdylib -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Clto=fat -o target/wide-verify.dll runtime/format.rs
 if ($LASTEXITCODE) { throw "Cannot build the native runtime" }
-python -B tests/integers/verify.py .codex/wide-verify.dll
+python -B tests/integers/verify.py target/wide-verify.dll
 cargo test --locked --test integers
 ```
 

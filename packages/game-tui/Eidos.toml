@@ -1,0 +1,4 @@
+[package]
+name = "game-tui"
+version = "0.1.0"
+entry = "tui.eidos"

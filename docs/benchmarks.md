@@ -95,7 +95,7 @@ cargo run --release --locked --example compare -- budget target/benchmarks 32 5 
 我们在 Windows 上先准备基线编译器，再在仓库根目录设置环境变量 `EIDOS_BEFORE`，让它指向更新前的编译器可执行文件。下列命令会把本轮的产物保存在新的本地目录中。Koka 3.2.9、Clang 和 Python 3.10 或更高版本需要能够从命令行调用。
 
 ```powershell
-$root = Join-Path (Get-Location) ".codex/stdlib-$(Get-Date -Format yyyyMMddHHmmss)"
+$root = Join-Path (Get-Location) "target/stdlib-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory -Force $root | Out-Null
 cargo build --locked
 clang -O2 -c benchmarks/stdlib/ticks.c -o "$root/ticks.obj"
@@ -262,7 +262,7 @@ python -B benchmarks/stdlib/materialized.py --llvm "$root/materialized-llvm.exe"
 因为更新前的 Eidos 0.1.0 没有提供这套十进制接口，所以我们将用本分支原先的二分搜索算法作为基线。[基线补丁](../benchmarks/stdlib/division-baseline.patch)只会被应用到专门创建的副本中。我们会在仓库根目录执行以下命令。每次复测时，程序都会创建新的目录。
 
 ```powershell
-$copy = ".codex/division-source-$(Get-Date -Format yyyyMMddHHmmss)"
+$copy = "target/division-source-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory -Path $copy -ErrorAction Stop | Out-Null
 Copy-Item Cargo.toml,Cargo.lock,build.rs,src,stdlib,runtime,docs,benchmarks -Destination $copy -Recurse
 git apply --no-index --directory=$copy benchmarks/stdlib/division-baseline.patch
@@ -518,7 +518,7 @@ python -B benchmarks/stdlib/peak_windows.py --before "$root/before.exe" --prior 
 我们接下来会先在仓库根目录创建独立的副本，再构建两份编译器。以下命令需要 Python 3.11 或更新版本。最后一条命令还会使用本页整数与容器实验已经生成的计时对象、原版程序和 Koka 程序。
 
 ```powershell
-$copy = ".codex/wide-source-$(Get-Date -Format yyyyMMddHHmmss)"
+$copy = "target/wide-source-$(Get-Date -Format yyyyMMddHHmmss)"
 New-Item -ItemType Directory -Path $copy -ErrorAction Stop | Out-Null
 Copy-Item Cargo.toml,Cargo.lock,build.rs,src,stdlib,runtime,docs,benchmarks -Destination $copy -Recurse
 git apply --no-index --directory=$copy benchmarks/stdlib/wide-baseline.patch

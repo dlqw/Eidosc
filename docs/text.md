@@ -53,13 +53,13 @@ $compiler = ".\target\release\eidosc.exe"
 
 ## 我们将怎样复核 Unicode 数据
 
-我们接下来先把 [Unicode 17.0.0 官方数据包](https://www.unicode.org/Public/17.0.0/ucd/UCD.zip)保存在 `.codex/ucd/UCD.zip`。随后，[生成器](../runtime/generate_unicode.py)会先检查 SHA-256 摘要，再生成[查找表](../runtime/unicode_data.rs)。构建编译器时不需要下载数据。数据的授权条款已经被保存在 [Unicode 许可证](../runtime/UNICODE-LICENSE.txt)中。
+我们接下来先把 [Unicode 17.0.0 官方数据包](https://www.unicode.org/Public/17.0.0/ucd/UCD.zip)保存在 `target/ucd/UCD.zip`。随后，[生成器](../runtime/generate_unicode.py)会先检查 SHA-256 摘要，再生成[查找表](../runtime/unicode_data.rs)。构建编译器时不需要下载数据。数据的授权条款已经被保存在 [Unicode 许可证](../runtime/UNICODE-LICENSE.txt)中。
 
 ```powershell
-python -B runtime/generate_unicode.py .codex/ucd/UCD.zip
-tar.exe -xf .codex/ucd/UCD.zip -C .codex/ucd NormalizationTest.txt auxiliary/GraphemeBreakTest.txt CaseFolding.txt
-rustc --edition 2024 -O tests/unicode/verify.rs -o .codex/ucd/verify.exe
-.codex/ucd/verify.exe .codex/ucd
+python -B runtime/generate_unicode.py target/ucd/UCD.zip
+tar.exe -xf target/ucd/UCD.zip -C target/ucd NormalizationTest.txt auxiliary/GraphemeBreakTest.txt CaseFolding.txt
+rustc --edition 2024 -O tests/unicode/verify.rs -o target/ucd/verify.exe
+target/ucd/verify.exe target/ucd
 ```
 
 [独立验证程序](../tests/unicode/verify.rs)会逐项核对规范化测试文件中的五列输入和四种目标形式，并且会检查默认完整折叠映射和字素断点。Unicode 17.0.0 的这三组数据已经通过了 403031 项检查。

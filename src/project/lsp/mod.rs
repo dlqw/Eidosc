@@ -4,10 +4,12 @@ use super::*;
 use serde_json::{Value, json};
 use text::{Position, path, range, uri};
 pub use transport::serve;
+mod actions;
 mod bindings;
 mod symbols;
 mod text;
 mod transport;
+mod tree;
 
 fn decode<T: serde::de::DeserializeOwned>(value: &Value) -> Load<T> {
     serde_json::from_value(value.clone()).map_err(|e| e.to_string())
@@ -19,6 +21,10 @@ fn capabilities() -> Value {
         "signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},
         "renameProvider":{"prepareProvider":true},
         "documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},
+        "semanticTokensProvider":{"full":true,"legend":{"tokenTypes":symbols::TOKEN_TYPES,"tokenModifiers":["declaration"]}},
+        "inlayHintProvider":true,
+        "codeActionProvider":{"codeActionKinds":["quickfix","source.fixAll.eidos"]},
+        "experimental":{"eidosSyntaxTree":true},
         "documentFormattingProvider":true}})
 }
 fn supports(method: &str) -> bool {
@@ -33,6 +39,10 @@ fn supports(method: &str) -> bool {
             | "textDocument/documentSymbol"
             | "textDocument/completion"
             | "textDocument/formatting"
+            | "textDocument/codeAction"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/inlayHint"
+            | "eidos/syntaxTree"
     )
 }
 
@@ -181,6 +191,14 @@ impl Workspace {
     fn query(&mut self, method: &str, params: &Value) -> Load<Value> {
         let url: String = decode(&params["textDocument"]["uri"])?;
         let id = path(&url)?;
+        if matches!(method, "eidos/syntaxTree" | "textDocument/codeAction") {
+            let source = self.overlays.get(&id).ok_or("file not open")?;
+            let (uri, version) = &self.versions[&id];
+            if method == "eidos/syntaxTree" {
+                return Ok(tree::inspect(source, *version));
+            }
+            return actions::provide(source, uri, *version, params, self.document_changes);
+        }
         if method == "textDocument/formatting" {
             let text = self.overlays.get(&id).ok_or("file not open")?;
             return Ok(match crate::format_source(text) {

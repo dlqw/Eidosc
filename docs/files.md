@@ -34,7 +34,7 @@ cargo build --locked --release
 
 ```powershell
 .\target\release\eidosc.exe run examples/chunks.eidos -- examples/chunks.eidos
-.\target\release\eidosc.exe emit examples/chunks.eidos --emit llvm --memory-report -o .codex/chunks.ll
+.\target\release\eidosc.exe emit examples/chunks.eidos --emit llvm --memory-report -o target/chunks.ll
 ```
 
 至于单次读取，`File.readBytes` 会接收一个 `i32` 长度。零长度和已经到达文件末尾的读取都会返回 `Some([])`。负长度不会改变文件位置。如果实际读取过程中发生了错误，文件位置可能已经前移了。因为数据块可能在一个 UTF-8 字符中间结束，所以程序不能假定每个块都可以单独解码。需要完整文本的程序可以使用 `File.readText`。

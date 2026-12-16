@@ -1,6 +1,7 @@
 use super::*;
 mod rename;
 mod signature;
+mod tokens;
 use crate::{
     ast::Body,
     numeric::Integer,
@@ -8,6 +9,7 @@ use crate::{
     world::resolve_path,
 };
 pub(super) use signature::recover_signature;
+pub(super) use tokens::TOKEN_TYPES;
 
 fn integer_detail(name: &str) -> Option<String> {
     let int = Integer::named(name)?;
@@ -138,7 +140,11 @@ impl<'a> Symbols<'a> {
                         name: name.clone(),
                         visible: true,
                         definition: None,
-                        kind: 12,
+                        kind: match s.origin {
+                            crate::world::Origin::Constructor(_) => 22,
+                            crate::world::Origin::Method => 6,
+                            _ => 12,
+                        },
                         detail: Some(s.signature()),
                     },
                 );
@@ -295,6 +301,10 @@ impl<'a> Symbols<'a> {
         let (qualifier, prefix) = word
             .rsplit_once('.')
             .map_or(("", word), |(q, p)| (&word[..q.len() + 1], p));
+        // A receiver is the final argument of an ordinary unqualified call.
+        // After ')' and ']' the only remaining qualifier is the dot itself.
+        let receiver =
+            !qualifier.is_empty() && !qualifier.starts_with(|c: char| c.is_ascii_uppercase());
         let mut out = BTreeMap::new();
         let mut add = |label: &str, kind: u8, detail: Option<&str>| {
             if label.starts_with(prefix) && !label.starts_with('#') {
@@ -313,7 +323,11 @@ impl<'a> Symbols<'a> {
             if !def.visible && !self.local(module, def) && def.name.contains('.') {
                 continue;
             }
-            if let Some(rest) = relative.strip_prefix(qualifier) {
+            if receiver {
+                if matches!(def.kind, 6 | 12) && !relative.contains('.') {
+                    add(relative, 2, def.detail.as_deref());
+                }
+            } else if let Some(rest) = relative.strip_prefix(qualifier) {
                 if let Some((part, _)) = rest.split_once('.') {
                     add(part, 9, None)
                 } else {
@@ -376,6 +390,12 @@ impl<'a> Symbols<'a> {
             .find(|f| f.id == id)
             .ok_or("not in project")?;
         let index = &self.files[&file.base];
+        if method == "textDocument/semanticTokens/full" {
+            return Ok(self.tokens(file, index));
+        }
+        if method == "textDocument/inlayHint" {
+            return self.hints(file, index, params);
+        }
         if method == "textDocument/documentSymbol" {
             return Ok(Value::Array(
                 index
