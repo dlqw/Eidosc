@@ -59,3 +59,9 @@ Offset :: protocol(t: Type) {
 [递归类型示例](../tests/fixtures/open_recursion.eidos)中的 `Nest(f, a)` 会在第一层保存 `f(a)`，在第二层保存 `f(f(a))`。因为单独的 `StructuralEq(f(a))` 无法保证第二层可以比较，所以示例中的公开函数已经为整个类型声明了 `Equatable(Nest(f, a))`。
 
 [约束求解器](../src/check/constraints.rs)会保留这个条件，直到调用方确定了 `f`。随后，[比较检查器](../src/world/comparison.rs)会核对实际保存在字段中的类型。如果构造器从未保存某个类型参数，那么该参数无需支持相等性比较。如果构造器保存了函数值，那么编译器会拒绝比较。至于 `@noalloc`，仅有相等性约束仍然无法证明比较过程无需分配临时存储。
+
+## 遍历怎样保留回调效果
+
+[通用遍历示例](../examples/traverse.eidos)已经给出了 `Traverse(f)` 的泛型用法。`mapEffect` 会从左到右访问数组和链表，并且会把回调的效果传递给调用者。对于可选值和结果，函数只会在遇到 `Some` 或 `Ok` 时执行回调。因为 `Functor` 仍然会要求纯回调，所以原有的 `map` 不会自动获得输入输出效果。
+
+[可选值和结果的示例](../tests/fixtures/option_result.eidos)会通过输出记录哪些回调得到了执行。调用者需要按条件计算默认值时，可以使用 `Option.unwrapOrElse` 传入无参数函数，或者使用 `Result.unwrapOrElse` 传入处理错误值的函数。普通的 `unwrapOr` 会遵守函数实参的求值规则，因此调用前就已经计算了备用值。

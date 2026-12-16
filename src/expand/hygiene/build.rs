@@ -7,7 +7,7 @@ use declaration::{items, pair};
 impl Host<'_> {
     pub(super) fn build(&mut self, op: &str, args: &[Value]) -> Result<Value> {
         let node = match (op, args) {
-            ("Syntax.integer", [Value::Int(n)]) => Node::Lit(n.to_string()),
+            ("Syntax.integer", [Value::Int(n, _)]) => Node::Lit(n.to_string()),
             ("Syntax.text", [Value::Text(s)]) => Node::Lit(parse::encode_text(s)),
             ("Syntax.fresh", [_]) => {
                 *self.bindings += 1;
@@ -70,7 +70,7 @@ impl Host<'_> {
     fn field_site(&self, site: &Value) -> Result<(&Data, usize, usize)> {
         let (constructor, index) = pair(site, self.at)?;
         let invalid = || Error::new("E501", self.at, "expected a reflected field position");
-        let (Value::Syntax(ctor), Value::Int(i)) = (constructor, index) else {
+        let (Value::Syntax(ctor), Value::Int(i, _)) = (constructor, index) else {
             return Err(invalid());
         };
         let Node::Var(path) = &ctor.node else {

@@ -118,6 +118,28 @@ impl Backend<'_> {
                 writeln!(out,"  %lane{k} = extractelement {repr} %x, i32 {k}\n  call void @{print}(ptr %sink, {item_repr} %lane{k})").unwrap()
             }
             text(&mut out, "])");
+        } else if let Some(int) = crate::numeric::Integer::of(t)
+            && int.bits > 64
+        {
+            self.format_runtime = true;
+            self.intrinsic("eidos_rt_wide", "void", "ptr, ptr, ptr, i32");
+            let bits = int.runtime_bits();
+            let storage = int.bits.next_multiple_of(8);
+            writeln!(out, "  %buf = alloca i{storage}").unwrap();
+            if storage != int.bits {
+                writeln!(
+                    out,
+                    "  %pad = zext {repr} %x to i{storage}\n  store i{storage} %pad, ptr %buf"
+                )
+                .unwrap();
+            } else {
+                writeln!(out, "  store {repr} %x, ptr %buf").unwrap();
+            }
+            writeln!(
+                out,
+                "  call void @eidos_rt_wide(ptr %sink, ptr @write.byte, ptr %buf, i32 {bits})"
+            )
+            .unwrap();
         } else if repr.starts_with('i') {
             let signed = t.root().starts_with('i');
             let func = if signed { "signed" } else { "digits" };

@@ -1,6 +1,7 @@
 //! Managed arrays store the length after the reference-counted header.
 //! The element area follows it. Zero-sized elements still carry a length.
 use super::*;
+mod list;
 mod transform;
 pub(super) use transform::Transform;
 

@@ -91,6 +91,8 @@ impl Trace {
                 self.record(i.dst, "heap array", action);
             }
             "#fold.range" => self.record(i.dst, "fused loop", "range + fold"),
+            "Async.fork" => self.record(i.dst, "stack context", "Async.fork worker"),
+            "Async.create" => self.record(i.dst, "heap cell", "Async.Shared"),
             "Parallel.join" => self.record(i.dst, "stack context", "Parallel.join worker"),
             "filter" | "Array.append" | "Array.replace" | "#graph.replace" | "#graph.append" => {
                 let source = i.args[usize::from(n == "filter")].reg();
@@ -100,14 +102,16 @@ impl Trace {
                     format_args!("{n} %r{source} (copy if shared)"),
                 );
             }
-            "args" | "range" | "lanes" | "#graph.emptyArray" | "buildArray" => {
-                self.record(i.dst, "heap array", n)
-            }
-            "Text.join" | "Text.slice" | "Text.trim" | "Text.lines" | "Text.split" | "show"
-            | "push" | "File.readText" | "File.readBytes" | "Callback.register" => {
+            "Int.toBytesLE" | "Int.toBytesBE" | "args" | "range" | "lanes"
+            | "#graph.emptyArray" | "buildArray" => self.record(i.dst, "heap array", n),
+            "Net.request" | "Compression.run" | "Locale.render" | "Unicode.transform"
+            | "Unicode.graphemes" | "Text.join" | "Text.slice" | "Text.trim" | "Text.replace"
+            | "Text.lines" | "Text.split" | "show" | "push" | "File.tryReadText"
+            | "File.tryReadBytes" | "File.readText" | "File.readBytes" | "Callback.register" => {
                 self.record(i.dst, "may allocate", n)
             }
-            "File.withRead" | "File.withWrite" | "File.withCreate" => {
+            "File.withRead" | "File.withWrite" | "File.withCreate" | "File.tryWithRead"
+            | "File.tryWithWrite" | "File.tryWithCreate" => {
                 self.record(i.dst, "may allocate", format_args!("{n} path and stream"))
             }
             _ => {}
@@ -131,7 +135,7 @@ impl Trace {
                 };
                 self.record(dst, action, format_args!("from %r{}", i.args[0].reg()));
             }
-            Op::Direct(c) if c.name == "File.foldBytes" => {
+            Op::Direct(c) if matches!(c.name.as_str(), "File.foldBytes" | "File.tryFoldBytes") => {
                 let borrowed = fun
                     .callbacks
                     .get(&i.args[2].reg())
@@ -139,11 +143,15 @@ impl Trace {
                 self.record(
                     dst,
                     "file buffer",
-                    if borrowed {
-                        "File.foldBytes (reuse after read-only step)"
-                    } else {
-                        "File.foldBytes (transfer each chunk)"
-                    },
+                    format_args!(
+                        "{} ({})",
+                        c.name,
+                        if borrowed {
+                            "reuse after read-only step"
+                        } else {
+                            "transfer each chunk"
+                        }
+                    ),
                 );
             }
             Op::Invoke(n) => {

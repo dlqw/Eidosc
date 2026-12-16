@@ -125,7 +125,7 @@ close:
             out.push_str("  unreachable\nexit:\n");
             return Ok(());
         }
-        let repr = layout::ty(self.world, &memory::payload(self.world, t, at)?, at)?;
+        let repr = layout::payload(self.world, t, at)?;
         if managed {
             out.push_str("  %cell = load ptr, ptr %addr, align 1\n  %data = getelementptr %header, ptr %cell, i64 1\n");
         } else {

@@ -1,0 +1,10 @@
+sample :: () {
+    bytes := Text.bytes("海 +/");
+    coded := Encoding.percentEncode(bytes);
+    uri := Encoding.percentDecode(coded)?;
+    binary := Encoding.decode(Encoding.Base64, "Zm9vYmFy")?;
+    decoded := Encoding.fromUtf16LE(Encoding.utf16LE("海😀"))?;
+    Ok((coded, uri == bytes, Text.fromBytes(binary), decoded == "海😀"))
+}
+
+main :: () => (sample(), @eval(sample()));

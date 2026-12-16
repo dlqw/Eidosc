@@ -15,6 +15,72 @@ const COMPILER: &str = env!("CARGO_BIN_EXE_eidosc");
 const VALUES: &str = "tests/fixtures/debug_values.eidos";
 
 #[test]
+fn numeric_and_sequence_examples_have_verified_cross_target_debug_info() {
+    let dir = tempfile::tempdir().unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        for source in [
+            "examples/integer_bytes.eidos",
+            "tests/fixtures/max_integer.eidos",
+            "tests/fixtures/integer_layout.eidos",
+            "examples/bigint.eidos",
+            "examples/decimal.eidos",
+            "examples/sequence.eidos",
+        ] {
+            let stem = Path::new(source).file_stem().unwrap().to_str().unwrap();
+            let file = dir.path().join(format!("{target}-{stem}.o"));
+            run(
+                COMPILER,
+                &[
+                    "build", source, "--entry", "main", "-g", "--target", target, "--emit", "obj",
+                    "-o",
+                ],
+                &file,
+            );
+            let report = run("llvm-dwarfdump", &["--verify"], &file);
+            assert!(report.contains("No errors"), "{target} {source}: {report}");
+            if source.ends_with("integer_layout.eidos") {
+                let info = run("llvm-dwarfdump", &["--debug-info"], &file);
+                // The 8192-byte u65535 follows a 48-byte u257 slot.
+                // Neither the sign bit nor unused padding is a field.
+                check_record_layout(
+                    &info,
+                    "Storage.Row.Storage.Row",
+                    8304,
+                    &[0, 4, 16, 32, 48, 96, 8288],
+                );
+            }
+        }
+    }
+}
+
+fn check_record_layout(info: &str, name: &str, bytes: usize, offsets: &[u32]) {
+    let record = info
+        .split("DW_TAG_structure_type")
+        .skip(1)
+        .find(|entry| {
+            entry
+                .lines()
+                .nth(1)
+                .unwrap()
+                .contains(&format!("\"{name}\""))
+        })
+        .unwrap();
+    assert!(
+        record.contains(&format!("DW_AT_byte_size\t(0x{bytes:02x})")),
+        "{record}"
+    );
+    let positions = record
+        .lines()
+        .filter_map(|line| line.split_once("DW_AT_data_member_location"))
+        .map(|(_, s)| {
+            u32::from_str_radix(s.trim().trim_start_matches("(0x").trim_end_matches(')'), 16)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(positions, offsets, "{record}");
+}
+
+#[test]
 fn dwarf_layout_tracks_padding_vector_alignment_and_recursive_storage() {
     let dir = tempfile::tempdir().unwrap();
     for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
@@ -30,38 +96,15 @@ fn dwarf_layout_tracks_padding_vector_alignment_and_recursive_storage() {
         let info = run("llvm-dwarfdump", &["--debug-info"], &file);
         for (name, bytes, offsets) in [
             ("Packet", 24, &[0, 8, 16][..]),
+            ("(u7, u24, i65, u257, u8)", 96, &[0, 4, 16, 32, 80][..]),
             ("(Packet, Option(i32))", 32, &[0, 24][..]),
             ("(u8, Simd(f32, 3), u16)", 48, &[0, 16, 32][..]),
-            ("List(i32).storage", 48, &[0, 8, 16, 24][..]),
+            ("List(i32).Cons", 12, &[0, 4][..]),
+            ("List(i32)", 16, &[0, 4][..]),
+            ("List(i32).storage", 40, &[0, 8, 16, 24][..]),
             ("Array(i32).storage", 32, &[0, 8, 16, 24, 32][..]),
         ] {
-            let record = info
-                .split("DW_TAG_structure_type")
-                .skip(1)
-                .find(|entry| {
-                    entry
-                        .lines()
-                        .nth(1)
-                        .unwrap()
-                        .contains(&format!("\"{name}\""))
-                })
-                .unwrap();
-            assert!(
-                record.contains(&format!("DW_AT_byte_size\t(0x{bytes:02x})")),
-                "{record}"
-            );
-            let positions = record
-                .lines()
-                .filter_map(|line| line.split_once("DW_AT_data_member_location"))
-                .map(|(_, s)| {
-                    u32::from_str_radix(
-                        s.trim().trim_start_matches("(0x").trim_end_matches(')'),
-                        16,
-                    )
-                    .unwrap()
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(positions, offsets, "{record}");
+            check_record_layout(&info, name, bytes, offsets);
         }
         assert!(info.contains("List(i32).Cons") && info.contains("List(i32).storage *"));
     }

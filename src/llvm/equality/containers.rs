@@ -28,7 +28,7 @@ impl Backend<'_> {
             out.push_str("  ret i1 true\n");
             return Ok(());
         }
-        let repr = layout::ty(self.world, &memory::payload(self.world, &node, at)?, at)?;
+        let repr = layout::payload(self.world, &node, at)?;
         let root = layout::ty(self.world, t, at)?;
         if queue {
             // The front is stored forwards and the back in reverse order.

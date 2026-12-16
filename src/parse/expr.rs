@@ -9,6 +9,12 @@ impl Parser<'_> {
             if p.eat("(") {
                 return Ok(Pat::Tuple(p.list(")", Self::pat)?));
             }
+            if p.eat("-") {
+                if !p.peek().starts_with(|c: char| c.is_ascii_digit()) {
+                    return p.err("E001", "expected a negative numeric literal");
+                }
+                return Ok(Pat::Lit(format!("-{}", p.take())));
+            }
             if literal(p.peek()) {
                 return Ok(Pat::Lit(p.take().into()));
             }

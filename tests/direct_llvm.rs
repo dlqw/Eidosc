@@ -1400,9 +1400,8 @@ fn list_mapping_and_search_are_stack_bounded_and_reverse_reuses_storage() {
             List.find(x=>x>1000000,xs)
         }
     "#;
-    // The unknown callback separates projection from construction. Its
-    // reversed output, however, can be put back in order in place.
-    assert_eq!(measured(src, Some(2000000), Some(0)), "Some(1000001)\n");
+    // Unique input cells become the mapped spine without a reverse pass.
+    assert_eq!(measured(src, Some(1000000), Some(0)), "Some(1000001)\n");
 }
 
 #[test]
@@ -2324,4 +2323,172 @@ fn noalloc_requires_a_single_proven_target_across_joins() {
     ] {
         assert_eq!(eidosc::check(&bad).unwrap_err().code, "E601", "{bad}");
     }
+}
+
+#[test]
+fn text_replace_allocates_only_the_modified_output() {
+    assert_eq!(
+        run(
+            r#"main :: () => (Text.replace("x","y","aaa"), Text.replace("a","a","aaa"));"#,
+            Some(0)
+        ),
+        "(\"aaa\", \"aaa\")\n"
+    );
+    for (pattern, replacement, original, expected) in [
+        ("a", "::", "aaaaaa", "::::::::::::"),
+        ("aa", "b", "aaaaa", "bba"),
+        ("", "·", "海🌱", "·海·🌱·"),
+        ("海", "!", "a海海", "a!!"),
+        (",", "", "a,b,c", "abc"),
+    ] {
+        let source =
+            format!(r#"main :: () => Text.replace("{pattern}","{replacement}","{original}");"#);
+        assert_eq!(run(&source, Some(1)), format!("\"{expected}\"\n"));
+    }
+    assert_eq!(
+        run(
+            r#"
+        main :: () {
+            x := Text.concat(["a","b"]);
+            (Text.replace("missing", "y",x), Text.replace(x,x,x),x)
+        }
+    "#,
+            Some(2)
+        ),
+        "(\"ab\", \"ab\", \"ab\")\n"
+    );
+}
+
+#[test]
+fn forward_list_map_borrows_shared_suffix_and_reuses_unique_cells() {
+    let source = include_str!("fixtures/forward_list.eidos");
+    let unique = source.replace("(checksum(ys), checksum(xs))", "checksum(ys)");
+    for (src, cells, expected) in [
+        (source, 2097152, "(839385088, 285736960)\n"),
+        (unique.as_str(), 1048576, "839385088\n"),
+    ] {
+        let program = CheckedProgram::analyze(src).unwrap();
+        let ir = program.compile_llvm(Some("main"), None).unwrap().source;
+        assert!(ir.contains("define internal ptr @list.map."));
+        assert!(!ir.contains("List.mapInto"));
+        assert_eq!(measured(src, Some(cells), Some(0)), expected);
+    }
+}
+
+#[test]
+fn forward_list_map_keeps_managed_payloads_and_callbacks_alive() {
+    let source = include_str!("fixtures/forward_ownership.eidos");
+    let expected =
+        "1\n2\n([[1, 2], [2, 2], [3, 4, 2]], [2, 2, 3], [1, 2], [[2], [3, 4]], [5, 6])\n";
+    assert_eq!(eidosc::interpret(source, "main").unwrap(), expected);
+    assert_eq!(run(source, None), expected);
+}
+
+#[test]
+fn forward_list_map_handles_empty_and_borrowed_managed_values() {
+    let source = r#"
+        empty :: () -> List(Text) { () => Nil }
+        main :: () {
+            xs := Cons("a", Cons("海",Nil));
+            a := xs.map(Text.bytes);
+            b := xs.map(x => x);
+            c := a.map(Array.size);
+            d := empty().map(Text.byteLength);
+            (List.toArray(b), List.toArray(c), List.toArray(d))
+        }
+    "#;
+    let expected = "([\"a\", \"海\"], [1, 3], [])\n";
+    assert_eq!(eidosc::interpret(source, "main").unwrap(), expected);
+    assert_eq!(run(source, None), expected);
+}
+
+#[test]
+fn adjacent_scalar_maps_and_folds_eliminate_only_single_use_spines() {
+    let source = r#"
+        @tailrec
+        build :: i32 -> List(i32) -> List(i32) {
+            (0, xs) => xs, (n, xs) => build(n-1,Cons(n,xs)),
+        }
+        count :: List(i32) -> i32 {
+            (xs) => List.foldLeft(fn(a,x){a + x},0,xs),
+        }
+        main :: () {
+            xs := build(1000,Nil);
+            sum := count(xs.map(x=>x+1));
+            squares := List.foldLeft(fn(a,x){a+x},0,xs.map(x=>x*x));
+            (sum,squares,count(xs))
+        }
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
+    let ir = program.compile_llvm(Some("main"), None).unwrap().source;
+    assert!(ir.contains("define internal i32 @list.fold."));
+    assert!(!ir.contains("@list.map."));
+    let expected = "(501500, 333833500, 500500)\n";
+    assert_eq!(measured(source, Some(1000), Some(0)), expected);
+    assert_eq!(program.interpret("main").unwrap(), expected);
+}
+
+#[test]
+fn list_fusion_preserves_separate_effectful_passes_and_escaping_maps() {
+    let source = r#"
+        main :: () {
+            xs := Cons(1,Cons(2,Nil));
+            a := List.foldLeft(fn(s,x){trace(s+x)},10,mapEffect(x=>trace(x+1),xs));
+            ys := xs.map(x=>x+1);
+            b := List.foldLeft(fn(s,x){s+x},0,ys);
+            (a,b,List.toArray(ys))
+        }
+    "#;
+    let expected = "2\n3\n12\n15\n(15, 5, [2, 3])\n";
+    assert_eq!(run(source, None), expected);
+    assert_eq!(eidosc::interpret(source, "main").unwrap(), expected);
+}
+
+#[test]
+fn forward_mapping_does_not_change_published_or_captured_nodes() {
+    let source = include_str!("fixtures/parallel_list.eidos");
+    let expected = "([[0, 4], [1, 4], [2, 3, 4]], [[1, 5], [2, 3, 5]], [[1], [2, 3]])\n";
+    assert_eq!(run(source, None), expected);
+    assert_eq!(eidosc::interpret(source, "main").unwrap(), expected);
+}
+
+#[test]
+fn borrow_test_queue_front_without_retaining_each_node() {
+    let source = r#"
+        @tailrec
+        enqueue :: i32 -> Queue.Queue(i32) -> Queue.Queue(i32) {
+            (0, q) => q,
+            (n, q) => enqueue(n - 1, Queue.enqueue(q, n)),
+        }
+        @tailrec
+        drain :: Queue.Queue(i32) -> i32 -> i32 {
+            (q, s) => match {
+                (None) => s,
+                (Some((x, next))) => drain(next, s * 31 + x),
+            }(Queue.dequeue(q)),
+        }
+        main :: () => drain(enqueue(131072, Queue.empty()), 0);
+    "#;
+    assert_eq!(measured(source, Some(131072), Some(0)), "33488896\n");
+}
+
+#[test]
+fn borrow_test_managed_patterns_keep_the_owner_until_the_branch() {
+    let source = r#"
+        extract :: List(List(i32)) -> Option(i32) -> Option(List(i32)) {
+            (Cons(Nil, _), _) => None,
+            (Cons(xs, _), ok) => { _ := ok?; Some(xs) },
+            (_, _) => None,
+        }
+        main :: () {
+            xs := Cons(Cons(42, Nil), Nil);
+            (extract(xs, None), extract(xs, Some(1)), extract(Cons(Nil, Nil), Some(2)), xs)
+        }
+    "#;
+    // Both calls that inspect xs may borrow the root. Each must acquire
+    // the nested list before returning it or exiting through the failed ?.
+    assert_eq!(
+        measured(source, Some(3), Some(2)),
+        eidosc::interpret(source, "main").unwrap()
+    );
 }

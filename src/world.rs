@@ -118,10 +118,58 @@ pub(crate) fn library() -> Result<&'static Program> {
                     "stdlib/containers.eidos",
                     include_str!("../stdlib/containers.eidos"),
                 ),
+                (
+                    "stdlib/bigint.eidos",
+                    include_str!("../stdlib/bigint.eidos"),
+                ),
+                (
+                    "stdlib/decimal.eidos",
+                    include_str!("../stdlib/decimal.eidos"),
+                ),
+                (
+                    "stdlib/option_result.eidos",
+                    include_str!("../stdlib/option_result.eidos"),
+                ),
+                ("stdlib/file.eidos", include_str!("../stdlib/file.eidos")),
+                ("stdlib/math.eidos", include_str!("../stdlib/math.eidos")),
+                ("stdlib/hash.eidos", include_str!("../stdlib/hash.eidos")),
                 ("stdlib/list.eidos", include_str!("../stdlib/list.eidos")),
                 (
                     "stdlib/parser.eidos",
                     include_str!("../stdlib/parser.eidos"),
+                ),
+                (
+                    "stdlib/calendar.eidos",
+                    include_str!("../stdlib/calendar.eidos"),
+                ),
+                (
+                    "stdlib/random.eidos",
+                    include_str!("../stdlib/random.eidos"),
+                ),
+                (
+                    "stdlib/system.eidos",
+                    include_str!("../stdlib/system.eidos"),
+                ),
+                ("stdlib/path.eidos", include_str!("../stdlib/path.eidos")),
+                (
+                    "stdlib/encoding.eidos",
+                    include_str!("../stdlib/encoding.eidos"),
+                ),
+                (
+                    "stdlib/compression.eidos",
+                    include_str!("../stdlib/compression.eidos"),
+                ),
+                (
+                    "stdlib/locale.eidos",
+                    include_str!("../stdlib/locale.eidos"),
+                ),
+                ("stdlib/async.eidos", include_str!("../stdlib/async.eidos")),
+                ("stdlib/net.eidos", include_str!("../stdlib/net.eidos")),
+                ("stdlib/regex.eidos", include_str!("../stdlib/regex.eidos")),
+                ("stdlib/json.eidos", include_str!("../stdlib/json.eidos")),
+                (
+                    "stdlib/unicode.eidos",
+                    include_str!("../stdlib/unicode.eidos"),
                 ),
                 ("stdlib/text.eidos", include_str!("../stdlib/text.eidos")),
             ] {
@@ -589,6 +637,27 @@ impl World {
                 0,
             )?;
         }
+        for &(name, op, signature) in crate::numeric::Scalar::ALL {
+            let ty = crate::parse::parse_type(signature)?;
+            let mut bounds = vec![("#ScalarInteger".into(), Ty::name("a"))];
+            if op.cast() {
+                bounds.push(("#ScalarInteger".into(), Ty::name("b")));
+            }
+            self.register(
+                name.into(),
+                Symbol {
+                    evidence: vec![],
+                    rows: Default::default(),
+                    arity: ty.split(usize::MAX).0.len(),
+                    ty,
+                    bounds,
+                    public: true,
+                    module: String::new(),
+                    origin: Origin::Builtin,
+                },
+                0,
+            )?;
+        }
         for line in include_str!("builtins.txt")
             .lines()
             .filter(|l| !l.is_empty())
@@ -604,8 +673,39 @@ impl World {
                     ty,
                     bounds: vec![],
                     arity,
-                    module: String::new(),
-                    public: true,
+                    module: match n {
+                        "Directory.readNames" => "Directory.".into(),
+                        "Process.invoke" => "Process.".into(),
+                        "TimeZone.resolve" | "TimeZone.namedOffset" => "TimeZone.".into(),
+                        "Locale.resolve" | "Locale.render" | "Locale.category" => "Locale.".into(),
+                        "Async.create" | "Async.change" | "Async.fork" | "Async.pause" => {
+                            "Async.".into()
+                        }
+                        "Net.request" => "Net.".into(),
+                        "Compression.run" => "Compression.".into(),
+                        "Unicode.transform" => "Unicode.".into(),
+                        "Json.parseF32" | "Json.parseF64" => "Json.".into(),
+                        _ => String::new(),
+                    },
+                    public: !matches!(
+                        n,
+                        "Directory.readNames"
+                            | "Process.invoke"
+                            | "TimeZone.resolve"
+                            | "TimeZone.namedOffset"
+                            | "Locale.resolve"
+                            | "Locale.render"
+                            | "Locale.category"
+                            | "Async.create"
+                            | "Async.change"
+                            | "Async.fork"
+                            | "Async.pause"
+                            | "Net.request"
+                            | "Compression.run"
+                            | "Unicode.transform"
+                            | "Json.parseF32"
+                            | "Json.parseF64"
+                    ),
                     origin: Origin::Builtin,
                 },
                 0,

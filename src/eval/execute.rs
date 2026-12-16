@@ -86,9 +86,11 @@ pub fn interpret(w: &World, module: &Module, entry: &str, arguments: &[String]) 
     let value = entry_value(&mut m, module, entry)?;
     if module.bodies[entry].result != Ty::unit() {
         m.output
+            .lock()
+            .unwrap()
             .push_str(&format!("{}\n", display::Public(&value, m.world)))
     }
-    Ok(m.output)
+    Ok(Arc::into_inner(m.output).unwrap().into_inner().unwrap())
 }
 
 pub(super) fn entry_value<'a>(
@@ -247,6 +249,47 @@ impl Machine<'_> {
             }
         }
     }
+    // Reuse an owned prefix. After the first shared node, keep one
+    // strong reference to the suffix and borrow every node beneath it.
+    fn forward_map(&mut self, callback: Value, mut input: Value, at: usize) -> Flow<Value> {
+        use Value::{Product, Tag};
+        let mut head = Product(vec![]);
+        let mut cursor = &mut head;
+        while let Tag(name, fields) = &mut input {
+            if name != "Cons" {
+                break;
+            }
+            let Some(node) = Arc::get_mut(fields) else {
+                break;
+            };
+            self.step_budget(at, 1)?;
+            let next = std::mem::replace(&mut node.0[1], Product(vec![]));
+            let item = std::mem::replace(&mut node.0[0], Product(vec![]));
+            node.0[0] = self.apply(callback.clone(), item, at, &Ty::unit())?;
+            *cursor = input;
+            input = next;
+            let Tag(_, cell) = cursor else { unreachable!() };
+            cursor = &mut Arc::get_mut(cell).unwrap().0[1];
+        }
+        let mut current = &input;
+        while let Tag(name, node) = current {
+            if name == "Nil" {
+                *cursor = current.clone();
+                return Ok(head);
+            }
+            if name != "Cons" {
+                break;
+            }
+            self.step_budget(at, 1)?;
+            let result = self.apply(callback.clone(), node[0].clone(), at, &Ty::unit())?;
+            *cursor = Value::tag("Cons", vec![result, Product(vec![])]);
+            let Tag(_, cell) = cursor else { unreachable!() };
+            cursor = &mut Arc::get_mut(cell).unwrap().0[1];
+            current = &node[1];
+        }
+        Err(fault(at, "invalid List in map"))
+    }
+
     fn run_frame(&mut self, mut frame: Frame<'_>) -> Flow<Step> {
         let mut id = 0;
         let body = frame.body;
@@ -354,6 +397,11 @@ impl Machine<'_> {
                 }
                 value
             }
+            Op::Direct(_) if i.standard_list_map() => {
+                let list = args.pop().unwrap();
+                let callback = args.pop().unwrap();
+                self.forward_map(callback, list, at)?
+            }
             Op::Partial(c) | Op::Direct(c) => {
                 let key = match &c.evidence {
                     Evidence::Static(k) => k,
@@ -442,7 +490,10 @@ mod tests {
             });
             let tail = Value::tag("Nil", vec![]);
             let leaf = Arc::downgrade(cell(&tail));
-            let head = Value::tag("Cons", vec![Value::Int(1), tail]);
+            let head = Value::tag(
+                "Cons",
+                vec![Value::Int(1, crate::numeric::Integer::I32), tail],
+            );
             let before = Arc::as_ptr(cell(&head));
             let alias = shared.then(|| head.clone());
             let result = finish(m.invoke_code(code, vec![head], 0)).unwrap();

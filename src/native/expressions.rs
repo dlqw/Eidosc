@@ -162,7 +162,9 @@ impl Native<'_> {
                 };
                 format!("{}::{variant}", self.rust_ty(ty))
             }
-            Node::Lit(s) => format!("({s}{})", self.rust_ty(ty)),
+            Node::Lit(s) => {
+                fixed_literal(ty, s).unwrap_or_else(|| format!("({s}{})", self.rust_ty(ty)))
+            }
             Node::Var(n) => {
                 if let Some(mut origin) = env.polymorphic.get(n).cloned() {
                     let mut s = self.w.solver.clone();

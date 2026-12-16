@@ -7,16 +7,7 @@ use std::{
 };
 
 pub fn read_bytes(file: &Mutex<File>, count: i32) -> Option<Vec<u8>> {
-    let limit = u64::try_from(count).ok()?;
-    let mut bytes = Vec::new();
-    if limit != 0 {
-        let mut stream = file.lock().unwrap();
-        Read::by_ref(&mut *stream)
-            .take(limit)
-            .read_to_end(&mut bytes)
-            .ok()?;
-    }
-    Some(bytes)
+    try_read_bytes(file, usize::try_from(count).ok()?).ok()
 }
 
 pub fn write_bytes(file: &Mutex<File>, data: &[u8]) -> bool {
@@ -40,6 +31,123 @@ pub fn fold_bytes<T, E>(
         };
         if bytes.is_empty() {
             return Ok(Some(acc));
+        }
+        acc = step(acc, bytes)?;
+    }
+}
+
+use std::sync::Arc;
+
+pub enum Mode {
+    Read,
+    Write,
+    Create,
+}
+pub enum Failure {
+    InvalidPath,
+    NotFound,
+    AlreadyExists,
+    PermissionDenied,
+    OpenFailed,
+    InvalidCount,
+    ReadFailed,
+    InvalidUtf8(usize),
+    WriteFailed,
+    CloseFailed,
+}
+
+pub fn open(path: &str, mode: Mode) -> Result<Arc<Mutex<File>>, Failure> {
+    use std::io::ErrorKind;
+    if path.is_empty() || path.as_bytes().contains(&0) {
+        return Err(Failure::InvalidPath);
+    }
+    match mode {
+        Mode::Read => File::open(path),
+        Mode::Write => File::create(path),
+        Mode::Create => File::create_new(path),
+    }
+    .map(|file| Arc::new(Mutex::new(file)))
+    .map_err(|err| match err.kind() {
+        ErrorKind::NotFound => Failure::NotFound,
+        ErrorKind::AlreadyExists => Failure::AlreadyExists,
+        ErrorKind::PermissionDenied => Failure::PermissionDenied,
+        ErrorKind::InvalidInput => Failure::InvalidPath,
+        _ => Failure::OpenFailed,
+    })
+}
+
+// Scope checking prevents a second owner from surviving the callback.
+// Take ownership of the OS handle because File::drop ignores close errors.
+pub fn close(file: Arc<Mutex<File>>) -> Result<(), Failure> {
+    let file = Arc::try_unwrap(file)
+        .map_err(|_| Failure::CloseFailed)?
+        .into_inner()
+        .map_err(|_| Failure::CloseFailed)?;
+    #[cfg(windows)]
+    let closed = {
+        use std::os::windows::io::IntoRawHandle;
+        unsafe extern "system" {
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        // SAFETY: into_raw_handle transfers sole ownership to this call.
+        unsafe { CloseHandle(file.into_raw_handle()) != 0 }
+    };
+    #[cfg(unix)]
+    let closed = {
+        use std::os::unix::io::IntoRawFd;
+        unsafe extern "C" {
+            #[link_name = "close"]
+            fn close_fd(fd: i32) -> i32;
+        }
+        // SAFETY: into_raw_fd transfers sole ownership. Never retry close.
+        unsafe { close_fd(file.into_raw_fd()) == 0 }
+    };
+    #[cfg(not(any(windows, unix)))]
+    let closed = {
+        drop(file);
+        true
+    };
+    closed.then_some(()).ok_or(Failure::CloseFailed)
+}
+
+pub fn try_read_bytes(file: &Mutex<File>, count: usize) -> Result<Vec<u8>, Failure> {
+    if count > isize::MAX as usize {
+        return Err(Failure::InvalidCount);
+    }
+    let mut bytes = Vec::new();
+    if count != 0 {
+        let mut stream = file.lock().unwrap();
+        Read::by_ref(&mut *stream)
+            .take(count as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Failure::ReadFailed)?;
+    }
+    Ok(bytes)
+}
+pub fn try_read_text(file: &Mutex<File>) -> Result<String, Failure> {
+    String::from_utf8(try_read_bytes(file, isize::MAX as usize)?)
+        .map_err(|err| Failure::InvalidUtf8(err.utf8_error().valid_up_to()))
+}
+pub fn try_write_bytes(file: &Mutex<File>, bytes: &[u8]) -> Result<(), Failure> {
+    write_bytes(file, bytes)
+        .then_some(())
+        .ok_or(Failure::WriteFailed)
+}
+
+pub fn try_fold_bytes<T, E>(
+    file: &Mutex<File>,
+    size: usize,
+    mut step: impl FnMut(T, Vec<u8>) -> Result<T, E>,
+    mut acc: T,
+    error: impl Fn(Failure) -> E,
+) -> Result<T, E> {
+    if size == 0 {
+        return Err(error(Failure::InvalidCount));
+    }
+    loop {
+        let bytes = try_read_bytes(file, size).map_err(&error)?;
+        if bytes.is_empty() {
+            return Ok(acc);
         }
         acc = step(acc, bytes)?;
     }

@@ -1,22 +1,13 @@
 use super::*;
-use crate::numeric::{Integer, Numeric, Op};
+use crate::numeric::{Numeric, Op};
 use Value::*;
 
-fn compute(
-    op: Numeric,
-    ty: &Ty,
-    x: &Value,
-    y: &Value,
-    z: Option<&Value>,
-    at: usize,
-) -> Flow<Option<Value>> {
+fn compute(op: Numeric, x: &Value, y: &Value, z: Option<&Value>, at: usize) -> Flow<Option<Value>> {
     Ok(match (op, x, y, z) {
         (Numeric::Fma, Single(x), Single(y), Some(Single(z))) => Some(Single(x.mul_add(*y, *z))),
         (Numeric::Fma, Real(x), Real(y), Some(Real(z))) => Some(Real(x.mul_add(*y, *z))),
-        (Numeric::Checked(kind) | Numeric::Saturating(kind), Int(x), Int(y), None) => {
-            let (min, max) = Integer::of(ty)
-                .ok_or_else(|| fault(at, "expected integer operands"))?
-                .bounds();
+        (Numeric::Checked(kind) | Numeric::Saturating(kind), Int(x, int), Int(y, _), None) => {
+            let (min, max) = int.small_bounds();
             // A u64 product can exceed i128::MAX. Saturating at that
             // intermediate bound still preserves the final overflow decision.
             let value = match kind {
@@ -27,7 +18,20 @@ fn compute(
             if op.checked() && !(min..=max).contains(&value) {
                 None
             } else {
-                Some(Int(value.clamp(min, max)))
+                Some(Int(value.clamp(min, max), *int))
+            }
+        }
+        (Numeric::Checked(kind) | Numeric::Saturating(kind), Wide(x, int), Wide(y, _), None) => {
+            let (min, max) = int.bounds();
+            let value = match kind {
+                Op::Add => x + y,
+                Op::Sub => x - y,
+                Op::Mul => x * y,
+            };
+            if op.checked() && (value < min || value > max) {
+                None
+            } else {
+                Some(Wide(value.clamp(min, max), *int))
             }
         }
         _ => return Err(fault(at, "invalid arithmetic operands")),
@@ -36,7 +40,7 @@ fn compute(
 
 pub(super) fn evaluate(op: Numeric, args: &[Value], out: &Ty, at: usize) -> Flow<Value> {
     let t = if op.checked() { out.parts().1[0] } else { out };
-    let result = if let Some((element, width)) = t.vector_shape() {
+    let result = if let Some((_, width)) = t.vector_shape() {
         let lanes = args
             .iter()
             .map(|arg| match arg {
@@ -48,7 +52,6 @@ pub(super) fn evaluate(op: Numeric, args: &[Value], out: &Ty, at: usize) -> Flow
         for i in 0..width {
             let Some(value) = compute(
                 op,
-                &element,
                 &lanes[0][i],
                 &lanes[1][i],
                 lanes.get(2).map(|z| &z[i]),
@@ -61,7 +64,7 @@ pub(super) fn evaluate(op: Numeric, args: &[Value], out: &Ty, at: usize) -> Flow
         }
         Some(Vector(values))
     } else {
-        compute(op, t, &args[0], &args[1], args.get(2), at)?
+        compute(op, &args[0], &args[1], args.get(2), at)?
     };
     if op.checked() {
         Ok(builtins::optional(result))

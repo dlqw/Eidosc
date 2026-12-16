@@ -64,7 +64,7 @@ impl Backend<'_> {
 
     fn eq_variant_step(&mut self, out: &mut String, t: &Ty, at: usize) -> Result<()> {
         let variants = self.reachable_variants(t, at)?;
-        let repr = layout::ty(self.world, &memory::payload(self.world, t, at)?, at)?;
+        let repr = layout::payload(self.world, t, at)?;
         for s in ["a", "b"] {
             if memory::managed(self.world, t) {
                 writeln!(out,"  %{s}.cell = load ptr, ptr %{s}, align 1\n  %{s}.data = getelementptr %header, ptr %{s}.cell, i64 1").unwrap();

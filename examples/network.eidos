@@ -1,0 +1,34 @@
+tcp :: Text ->{IO} Result(Net.Error, bool) {
+    (host) => Net.withListener(host, 0, listener => {
+        port := Net.port(listener)?;
+        Net.withTcp(host, port, 5000, client => {
+            _ := Net.writeAll(client, [0, 255], 5000)?;
+            success := Net.withAccepted(listener, 5000, server => {
+                first := Net.read(server, 1, 5000)?;
+                second := Net.read(server, 1, 5000)?;
+                _ := Net.writeAll(server, [42], 5000)?;
+                Ok(first == [0] && second == [255])
+            })?;
+            reply := Net.read(client, 1, 5000)?;
+            done := Net.read(client, 1, 5000);
+            Ok(success && reply == [42] && done == Err(Net.Failed(Net.EndOfStream, 0)))
+        })
+    }),
+}
+
+udp :: Text ->{IO} Result(Net.Error, bool) {
+    (host) => Net.withUdp(host, 0, receiver => {
+        target := Net.udpPort(receiver)?;
+        Net.withUdp(host, 0, sender => {
+            port := Net.udpPort(sender)?;
+            bytes := Text.bytes("海");
+            _ := Net.sendTo(sender, host, target, bytes, 5000)?;
+            packet := Net.receiveFrom(receiver, 5000)?;
+            _ := Net.sendTo(sender, host, target, [], 5000)?;
+            empty := Net.receiveFrom(receiver, 5000)?;
+            Ok(packet == Net.Datagram(host, port, bytes) && empty == Net.Datagram(host, port, []))
+        })
+    }),
+}
+
+main :: () => (tcp("127.0.0.1"), udp("127.0.0.1"));

@@ -1,0 +1,10 @@
+main :: () {
+    xs := [3, 2, 1, 4, 1, 0];
+    (
+        Array.span(x => x > 1, xs),
+        Array.scanLeft(fn(acc, x) { acc + x }, 0, xs),
+        Array.groupBy(x => x % 2, xs),
+        Array.sortBy(x => x % 2, xs),
+        List.toArray(List.sort(List.fromArray(xs)))
+    )
+}

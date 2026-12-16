@@ -260,7 +260,8 @@ pub(crate) fn storage(w: &World, t: &Ty, at: usize) -> Result<Ty> {
     Ok(solver.resolve(&output))
 }
 pub(crate) fn managed(w: &World, t: &Ty) -> bool {
-    matches!(t.root(), "Array" | "Text") || w.data.get(t.root()).is_some_and(|d| d.recursive)
+    matches!(t.root(), "Array" | "Text" | "Async.Shared")
+        || w.data.get(t.root()).is_some_and(|d| d.recursive)
 }
 pub(crate) fn payload(w: &LayoutContext<'_>, t: &Ty, at: usize) -> Result<Ty> {
     Ok(Ty::Tuple(payload_fields(w, t, at)?))
@@ -275,7 +276,7 @@ fn payload_fields(w: &LayoutContext<'_>, t: &Ty, at: usize) -> Result<Vec<Ty>> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Layout {
-    Integer(u8),
+    Integer(u32),
     F32,
     F64,
     Pointer,
@@ -327,10 +328,8 @@ impl Layout {
             "Graph" | "NodeId" => field(&storage(w, t, at)?)?,
             "#empty" => Self::Product(vec![]),
             "bool" => Self::Integer(1),
-            "i8" | "u8" => Self::Integer(8),
-            "i16" | "u16" => Self::Integer(16),
-            "i32" | "u32" => Self::Integer(32),
-            "i64" | "u64" | "isize" | "usize" | "Callback" => Self::Integer(64),
+            "Callback" => Self::Integer(64),
+            _ if let Some(int) = crate::numeric::Integer::of(t) => Self::Integer(int.bits),
             "f32" => Self::F32,
             "f64" => Self::F64,
             "Simd" | "Mask" => {

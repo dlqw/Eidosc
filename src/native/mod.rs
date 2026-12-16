@@ -5,11 +5,29 @@ mod matching;
 mod partials;
 mod poly;
 mod reify;
+mod scalar;
 mod tuples;
 use crate::representation::FieldLayout;
 use crate::{ast::*, solve::Subst, types::Ty, world::*};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use std::fmt::Write;
+
+fn fixed(ty: &Ty) -> Option<crate::numeric::Integer> {
+    crate::numeric::Integer::of(ty).filter(|i| !matches!(i.bits, 8 | 16 | 32 | 64 | 128))
+}
+
+fn fixed_literal(ty: &Ty, literal: &str) -> Option<String> {
+    let int = fixed(ty)?;
+    let value = literal.parse::<num_bigint::BigInt>().ok()?;
+    let residue = value & ((num_bigint::BigInt::from(1) << int.bits) - 1u32);
+    let mut bytes = residue.to_bytes_le().1;
+    let count = int.bits.div_ceil(8);
+    bytes.resize(count as usize, 0);
+    Some(format!(
+        "Fixed::<{count},{},{}>({bytes:?})",
+        int.bits, int.signed
+    ))
+}
 
 fn join(xs: impl IntoIterator<Item = String>) -> String {
     xs.into_iter().collect::<Vec<_>>().join(",")
@@ -58,6 +76,11 @@ struct Native<'a> {
     out: String,
     simd: Vec<crate::simd::Requirement>,
     wide_tuples: Set<usize>,
+    net: bool,
+    locales: bool,
+    deflate: bool,
+    zones: bool,
+    unicode: bool,
     counter: usize,
 }
 impl World {
@@ -92,6 +115,11 @@ impl World {
             recursive_types: vec![],
             node_tags: Default::default(),
             wide_tuples: Set::new(),
+            net: false,
+            locales: false,
+            deflate: false,
+            zones: false,
+            unicode: false,
             counter: 0,
             simd: vec![],
             out: format!(
@@ -102,9 +130,23 @@ impl World {
                     "\n}\nmod file_io {\n",
                     include_str!("../file_io.rs"),
                     "\n}\n",
+                    "mod random {\n",
+                    include_str!("../../runtime/random.rs"),
+                    "\n}\n",
+                    "mod system {\n",
+                    include_str!("../../runtime/system.rs"),
+                    "\n}\n",
+                    "mod clock {\n",
+                    include_str!("../../runtime/clock.rs"),
+                    "\n}\n",
                     "mod graph {\n",
                     include_str!("../graph.rs"),
                     "\n}\nuse graph::{Graph,NodeId};\n",
+                    "mod integer {\n",
+                    include_str!("../../runtime/integer.rs"),
+                    "\n}\n",
+                    include_str!("fixed.rs"),
+                    "\n",
                     include_str!("runtime.rs")
                 )
             ),
@@ -159,6 +201,47 @@ impl World {
                 include_str!("../registry.rs"),
                 "\n}\n",
                 include_str!("registration.rs")
+            ));
+        }
+        if genr.net {
+            genr.out.push_str(concat!(
+                "\nmod net {\n",
+                include_str!("../../runtime/net.rs"),
+                "\n}\n"
+            ));
+        }
+        if genr.locales {
+            genr.out.push_str(concat!(
+                "\nmod locales_core {\n",
+                include_str!("../../runtime/locales_data.rs"),
+                "\n",
+                include_str!("../../runtime/locales.rs"),
+                "\n}\n"
+            ));
+        }
+        if genr.deflate {
+            genr.out.push_str(concat!(
+                "\nmod deflate {\n",
+                include_str!("../../runtime/deflate.rs"),
+                "\n}\n"
+            ));
+        }
+        if genr.zones {
+            genr.out.push_str(concat!(
+                "\nmod zones_core {\n",
+                include_str!("../../runtime/zones_data.rs"),
+                "\n",
+                include_str!("../../runtime/zones.rs"),
+                "\n}\n"
+            ));
+        }
+        if genr.unicode {
+            genr.out.push_str(concat!(
+                "\nmod unicode_core {\n",
+                include_str!("../../runtime/unicode_data.rs"),
+                "\n",
+                include_str!("../../runtime/unicode.rs"),
+                "\n}\n"
             ));
         }
         Ok((
@@ -269,6 +352,9 @@ impl Native<'_> {
         Ok(())
     }
     fn rust_ty(&mut self, t: &Ty) -> String {
+        if let Some(i) = fixed(t) {
+            return format!("Fixed<{},{},{}>", i.bits.div_ceil(8), i.bits, i.signed);
+        }
         if matches!(t, Ty::Forall(..)) {
             let slots = self.rank.slots(t);
             return tuple(slots.iter().map(|entry| self.rust_ty(entry)));
@@ -314,6 +400,7 @@ impl Native<'_> {
             "#empty" => "std::convert::Infallible".into(),
             "Text" => "String".into(),
             "File.Reader" | "File.Writer" => "Arc<std::sync::Mutex<std::fs::File>>".into(),
+            "Async.Shared" => format!("Arc<std::sync::Mutex<Option<{}>>>", self.rust_ty(xs[0])),
             "Builder" => format!("Arc<std::sync::Mutex<Vec<{}>>>", self.rust_ty(xs[0])),
             "dyn" => self.dyn_type(t),
             "Mask" => format!("Simd<bool,{}>", xs[0]),

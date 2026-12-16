@@ -34,14 +34,14 @@ impl Backend<'_> {
         let mut bad = "%zero";
         if sign == "s" {
             let scalar = layout::ty(self.world, element, at)?;
-            let bits = scalar
-                .strip_prefix('i')
-                .and_then(|x| x.parse::<u32>().ok())
-                .ok_or_else(|| unsupported(at, "expected an integer"))?;
-            let min = -(1_i128 << (bits - 1));
-            let constant =
-                |n: i128| width.map_or_else(|| n.to_string(), |_| format!("splat ({scalar} {n})"));
-            writeln!(body,"  %min = icmp eq {repr} %x, {}\n  %minus = icmp eq {repr} %y, {}\n  %overflow = and {mask} %min, %minus\n  %bad = or {mask} %zero, %overflow",constant(min),constant(-1)).unwrap();
+            let min = crate::numeric::Integer::of(element)
+                .ok_or_else(|| unsupported(at, "expected an integer"))?
+                .bounds()
+                .0;
+            let constant = |n: num_bigint::BigInt| {
+                width.map_or_else(|| n.to_string(), |_| format!("splat ({scalar} {n})"))
+            };
+            writeln!(body,"  %min = icmp eq {repr} %x, {}\n  %minus = icmp eq {repr} %y, {}\n  %overflow = and {mask} %min, %minus\n  %bad = or {mask} %zero, %overflow",constant(min),constant((-1).into())).unwrap();
             bad = "%bad";
         }
         if let Some(w) = width {

@@ -215,7 +215,12 @@ fn effects_are_rechecked_after_call_elimination() {
 
 #[test]
 fn malformed_literals_patterns_and_operations_are_rejected_before_emission() {
-    for bad in ["2147483648", "false", "2.0", "1 2", "NaN"] {
+    for bad in ["--1", "-+1", "+-1", "++1", "--0", "+1", "-"] {
+        rejected("main :: () -> i257 { () => 1 }", |body| {
+            body.blocks[0].code[0].op = Op::Literal(bad.into());
+        });
+    }
+    for bad in ["2147483648", "false", "2.0", "1 2", "NaN", "+1"] {
         rejected("main :: () => 1;", |body| {
             body.blocks[0].code[0].op = Op::Literal(bad.into());
         });

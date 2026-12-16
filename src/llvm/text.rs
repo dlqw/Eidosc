@@ -23,6 +23,38 @@ impl Backend<'_> {
             runtime_ir!(self, "text_compare.ll")
         }
     }
+    pub(super) fn parse_float(&mut self, t: &Ty, at: usize) -> Result<String> {
+        let layout = layout::OptionLayout::new(self.world, t, at)?;
+        let ty = &layout.payload;
+        let suffix = t.parts().1[0].root();
+        let key = format!("parse.{suffix}");
+        if self.symbols.insert(key.clone()) {
+            self.text_view();
+            self.format_runtime = true;
+            let rt = format!("eidos_rt_parse_{suffix}");
+            self.intrinsic(&rt, ty, "ptr, i64");
+            writeln!(
+                self.output,
+                r#"define internal {} @{key}(ptr %s) {{
+  %p = call ptr @text.data(ptr %s)
+  %n = call i64 @text.length(ptr %s)
+  %value = call {ty} @{rt}(ptr %p, i64 %n)
+  %valid = fcmp ord {ty} %value, %value
+  br i1 %valid, label %success, label %failure
+success:
+{}
+failure:
+{}
+}}"#,
+                layout.repr,
+                layout.success(),
+                layout.failure()
+            )
+            .unwrap();
+        }
+        Ok(key)
+    }
+
     pub(super) fn parse_int(&mut self, t: &Ty, at: usize) -> Result<()> {
         if !self.symbols.insert("text.parse".into()) {
             return Ok(());

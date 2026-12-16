@@ -199,7 +199,10 @@ fn allocation(
             }
             match sym.origin {
                 Origin::Function => return Ok(Some(Instance::function(key, signature))),
-                Origin::Builtin if crate::numeric::Numeric::lookup(&key).is_some() => {}
+                Origin::Builtin
+                    if crate::numeric::Numeric::lookup(&key).is_some()
+                        || crate::numeric::Scalar::lookup(&key)
+                            .is_some_and(|op| !op.allocates()) => {}
                 Origin::Builtin
                     if matches!(
                         key.as_str(),

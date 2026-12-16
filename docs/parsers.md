@@ -36,3 +36,30 @@
 ## 重复解析何时会停止
 
 如果自定义解析器报告了成功，但是返回的下标没有增加，那么 `many` 会立即返回 `None`。这一检查会阻止解析器在同一位置无限重复。越过数组末尾的成功结果也会被拒绝。[原生测试](../tests/specialization.rs)已经验证了这些边界、空数组和十万个连续元素，并且核对了分配与释放次数。[语义测试](../tests/semantics.rs)还比较了编译期和运行时的解析结果。
+
+## 解析器怎样报告错误位置
+
+[带有错误位置的示例](../examples/parser_errors.eidos)会先解析两组有效输入，再解析以 `"a", "d"` 结尾的输入。我们可以用下面的命令查看结果。
+
+```powershell
+.\target\release\eidosc.exe run examples/parser_errors.eidos
+```
+
+```console
+(Ok([("a", "b"), ("a", "c")]), Err(At(3, Expected("b or c"))))
+```
+
+因为解析器已经读过了第二组的 `"a"`，所以它会把错误定位到下标为 `3` 的 `"d"`。`Parser.At(i, reason)` 中的 `i` 会按输入数组的元素计数，并且从零开始。只有输入数组以字节为单位时，下标才表示字节偏移量。
+
+[解析器模块](../stdlib/parser.eidos)已经为原来的九个组合子提供了以 `try` 开头的版本。它们会按原来的参数顺序接收 `Array(t) -> usize -> Result(Parser.Error, (a, usize))` 类型的解析器。`Parser.fromOption(message, p)` 可以接入已有的解析器。因为 `None` 没有记录失败位置，所以这个适配器只能在调用起点报告 `Expected(message)`。
+
+| 组合子 | 解析器将怎样处理错误 |
+| --- | --- |
+| `tryToken` 和 `trySatisfy` | 解析器在末尾会报告 `EndOfInput`，遇到不匹配的元素时会报告 `UnexpectedToken`。 |
+| `tryRun` 和 `tryParseAll` | 如果起点越界，解析器会报告 `InvalidPosition`。如果自定义解析器返回了早于起点或越过末尾的成功位置或错误位置，外层解析器会在起点报告 `InvalidCursor` 并保留原下标。完整解析还会在首个未消费的元素处报告 `TrailingInput`。 |
+| `tryMap`、`tryPair` 和 `tryBind` | 组合子会保留失败位置和原因，并且会跳过失败之后的计算。 |
+| `tryChoice` | 普通匹配失败后，右侧分支会从原来的位置重新开始。两侧都失败时，组合子会报告下标较大的错误。下标相同时，组合子会保留左侧的错误。 |
+| `tryMany` | 如果本次匹配在起点失败，组合子会返回已经收集的元素。如果错误位置已经前移，组合子就会保留该错误。如果一次匹配成功后位置没有前移，组合子会报告 `NoProgress`。 |
+| `label` | 标签只会替换当前起点的普通匹配错误。组合子会保留更深位置的错误。 |
+
+`InvalidPosition`、`InvalidCursor` 和 `NoProgress` 都表示调用方或解析器违反了位置规则。选择、重复和标签组合子都会直接返回这些错误。[语义测试](../tests/semantics.rs)已经覆盖了回溯、相同位置的错误选择、无效下标和编译期求值。

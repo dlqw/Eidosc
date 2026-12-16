@@ -1,0 +1,19 @@
+small :: i32 ->{IO} bool { (x) => trace(x) < 3 }
+
+key :: i32 ->{IO} i32 { (x) => trace(x) % 2 }
+
+subtract :: i32 -> i32 ->{IO} i32 { (x, acc) => trace(x) - acc }
+
+main :: () {
+    xs := [1, 2, 3, 4];
+    ys := List.fromArray(xs);
+    (
+        Array.span(small, xs),
+        List.any(small, ys),
+        Array.all(small, xs),
+        Array.sortBy(key, xs),
+        List.toArray(List.scanRight(subtract, 0, ys)),
+        Array.groupBy(key, xs),
+        List.toArray(List.takeWhile(small, ys))
+    )
+}

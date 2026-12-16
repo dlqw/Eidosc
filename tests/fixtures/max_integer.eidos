@@ -1,0 +1,28 @@
+parse :: Text -> Result(Int.ParseError, i65535) { (s) => Int.parse(s) }
+
+check :: i65535 -> (usize, usize, Option(i7), Option(i7)) {
+    (x) => {
+        value := Int.shiftLeft(x, 65534);
+        bytes := Int.toBytesBE(value);
+        (
+            Int.width(x),
+            Array.size(bytes),
+            Int.checkedCast(Int.shiftRight(value, 65534)),
+            match {
+                (None) => None,
+                (Some(y)) => Int.checkedCast(Int.shiftRight(y, 65534))
+            }(decode(bytes))
+        )
+    }
+}
+
+decode :: Array(u8) -> Option(i65535) { (b) => Int.fromBytesBE(b) }
+
+test :: () {
+    match {
+        (Ok(x)) => check(x),
+        (Err(_)) => (0, 0, None, None)
+    }(parse("1"))
+}
+
+main :: () => (test(), @eval(test()));

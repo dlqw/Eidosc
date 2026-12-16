@@ -71,4 +71,210 @@ Parser :: module {
         (parse, input, pos) if (pos <= Array.size(input)) => repeat(parse, input, pos, []),
         (_, _, _) => None,
     }
+
+    fatal :: Reason -> bool {
+        (InvalidPosition) => true,
+        (InvalidCursor(_)) => true,
+        (NoProgress) => true,
+        (_) => false,
+    }
+
+    pub tryRun :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (a, usize)) {
+        (parse, input, pos) if (pos <= Array.size(input)) => match {
+            (Ok((value, next))) if (pos <= next && next <= Array.size(input)) => Ok((value, next)),
+            (Ok((_, next))) => Err(At(pos, InvalidCursor(next))),
+            (Err(At(i, reason))) if (pos <= i && i <= Array.size(input)) => Err(At(i, reason)),
+            (Err(At(i, _))) => Err(At(pos, InvalidCursor(i))),
+        }(parse(input, pos)),
+        (_, _, pos) => Err(At(pos, InvalidPosition)),
+    }
+
+    pub tryParseAll :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> Result(Error, a) {
+        (parse, input) => {
+            (value, next) := tryRun(parse, input, 0)?;
+            match {
+                (true) => Ok(value),
+                (false) => Err(At(next, TrailingInput)),
+            }(next == Array.size(input))
+        },
+    }
+
+    pub trySatisfy :: (t -> bool) -> Array(t) -> usize -> Result(Error, (t, usize)) {
+        (accept, input, pos) => match {
+            (Some(x)) if (accept(x)) => Ok((x, pos + 1)),
+            (Some(_)) => Err(At(pos, UnexpectedToken)),
+            (None) if (pos == Array.size(input)) => Err(At(pos, EndOfInput)),
+            (None) => Err(At(pos, InvalidPosition)),
+        }(Array.get(input, pos)),
+    }
+
+    pub tryToken :: t -> Array(t) -> usize -> Result(Error, (t, usize)) where Equatable(t) {
+        (expected, input, pos) => trySatisfy(x => x == expected, input, pos),
+    }
+
+    pub tryMap :: (a -> b) -> (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (b, usize)) {
+        (transform, parse, input, pos) => {
+            (value, next) := tryRun(parse, input, pos)?;
+            Ok((transform(value), next))
+        },
+    }
+
+    pub tryPair :: (Array(t) -> usize -> Result(Error, (a, usize))) -> (Array(t) -> usize -> Result(Error, (b, usize))) -> Array(t) -> usize -> Result(Error, ((a, b), usize)) {
+        (left, right, input, pos) => {
+            (x, middle) := tryRun(left, input, pos)?;
+            (y, next) := tryRun(right, input, middle)?;
+            Ok(((x, y), next))
+        },
+    }
+
+    pub tryBind :: (Array(t) -> usize -> Result(Error, (a, usize))) -> (a -> Array(t) -> usize -> Result(Error, (b, usize))) -> Array(t) -> usize -> Result(Error, (b, usize)) {
+        (parse, choose, input, pos) => {
+            (value, next) := tryRun(parse, input, pos)?;
+            tryRun(choose(value), input, next)
+        },
+    }
+
+    pub tryChoice :: (Array(t) -> usize -> Result(Error, (a, usize))) -> (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (a, usize)) {
+        (left, right, input, pos) => match {
+            (Ok(value)) => Ok(value),
+            (Err(At(i, reason))) if (fatal(reason)) => Err(At(i, reason)),
+            (Err(At(i, reason))) => match {
+                (Ok(value)) => Ok(value),
+                (Err(At(j, other))) if (fatal(other) || j > i) => Err(At(j, other)),
+                (_) => Err(At(i, reason)),
+            }(tryRun(right, input, pos)),
+        }(tryRun(left, input, pos)),
+    }
+
+    @tailrec
+    tryRepeat :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Array(a) -> Result(Error, (Array(a), usize)) {
+        (parse, input, pos, values) => match {
+            (Ok((item, next))) if (pos < next) => tryRepeat(parse, input, next, Array.append(values, item)),
+            (Ok(_)) => Err(At(pos, NoProgress)),
+            (Err(At(i, reason))) if (fatal(reason) || i > pos) => Err(At(i, reason)),
+            (_) => Ok((values, pos)),
+        }(tryRun(parse, input, pos)),
+    }
+
+    pub tryMany :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (Array(a), usize)) {
+        (parse, input, pos) => tryRepeat(parse, input, pos, []),
+    }
+
+    pub label :: Text -> (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (a, usize)) {
+        (message, parse, input, pos) => match {
+            (Err(At(i, reason))) if (fatal(reason) || i > pos) => Err(At(i, reason)),
+            (Err(_)) => Err(At(pos, Expected(message))),
+            (Ok(value)) => Ok(value),
+        }(tryRun(parse, input, pos)),
+    }
+
+    pub fromOption :: Text -> (Array(t) -> usize -> Option((a, usize))) -> Array(t) -> usize -> Result(Error, (a, usize)) {
+        (message, parse, input, pos) if (pos <= Array.size(input)) => match {
+            (Some((value, next))) if (pos <= next && next <= Array.size(input)) => Ok((value, next)),
+            (Some((_, next))) => Err(At(pos, InvalidCursor(next))),
+            (None) => Err(At(pos, Expected(message))),
+        }(parse(input, pos)),
+        (_, _, _, pos) => Err(At(pos, InvalidPosition)),
+    }
+
+    pub tryOptional :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (Option(a), usize)) {
+        (parse, input, pos) => match {
+            (Ok((item, next))) => Ok((Some(item), next)),
+            (Err(At(i, reason))) if (fatal(reason) || i > pos) => Err(At(i, reason)),
+            (_) => Ok((None, pos)),
+        }(tryRun(parse, input, pos)),
+    }
+
+    pub tryMany1 :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (Array(a), usize)) {
+        (parse, input, pos) => match {
+            (Ok((item, next))) if (next > pos) => tryRepeat(parse, input, next, [item]),
+            (Ok(_)) => Err(At(pos, NoProgress)),
+            (Err(e)) => Err(e),
+        }(tryRun(parse, input, pos)),
+    }
+
+    pub tryBetween :: (Array(t) -> usize -> Result(Error, (l, usize))) -> (Array(t) -> usize -> Result(Error, (a, usize))) ->
+                      (Array(t) -> usize -> Result(Error, (r, usize))) -> Array(t) -> usize -> Result(Error, (a, usize)) {
+        (left, parse, right, input, pos) => {
+            (_, first) := tryRun(left, input, pos)?;
+            (item, last) := tryRun(parse, input, first)?;
+            (_, end) := tryRun(right, input, last)?;
+            Ok((item, end))
+        },
+    }
+
+    // After consuming a separator another item is mandatory. A failed item
+    // cannot silently turn a trailing separator into a successful prefix.
+    @tailrec
+    separated :: (Array(t) -> usize -> Result(Error, (a, usize))) -> (Array(t) -> usize -> Result(Error, (b, usize))) ->
+                 Array(t) -> usize -> Array(a) -> Result(Error, (Array(a), usize)) {
+        (parse, sep, input, pos, out) => match {
+            (Err(e)) => Err(e),
+            (Ok((None, _))) => Ok((out, pos)),
+            (Ok((Some(_), after))) => match {
+                (Err(e)) => Err(e),
+                (Ok((item, next))) if (next > pos) => separated(parse, sep, input, next, Array.append(out, item)),
+                (Ok(_)) => Err(At(pos, NoProgress)),
+            }(tryRun(parse, input, after)),
+        }(tryOptional(sep, input, pos)),
+    }
+
+    pub trySepBy1 :: (Array(t) -> usize -> Result(Error, (a, usize))) -> (Array(t) -> usize -> Result(Error, (b, usize))) ->
+                     Array(t) -> usize -> Result(Error, (Array(a), usize)) {
+        (parse, sep, input, pos) => {
+            (item, next) := tryRun(parse, input, pos)?;
+            separated(parse, sep, input, next, [item])
+        },
+    }
+
+    pub trySepBy :: (Array(t) -> usize -> Result(Error, (a, usize))) -> (Array(t) -> usize -> Result(Error, (b, usize))) ->
+                    Array(t) -> usize -> Result(Error, (Array(a), usize)) {
+        (parse, sep, input, pos) => match {
+            (Ok((None, _))) => Ok(([], pos)),
+            (Ok((Some(item), next))) => separated(parse, sep, input, next, [item]),
+            (Err(e)) => Err(e),
+        }(tryOptional(parse, input, pos)),
+    }
+
+    pub tryLookAhead :: (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (a, usize)) {
+        (parse, input, pos) => {
+            (item, _) := tryRun(parse, input, pos)?;
+            Ok((item, pos))
+        },
+    }
+
+    pub tryEnd :: Array(t) -> usize -> Result(Error, ((), usize)) {
+        (input, pos) if (pos == Array.size(input)) => Ok(((), pos)),
+        (input, pos) if (pos > Array.size(input)) => Err(At(pos, InvalidPosition)),
+        (_, pos) => Err(At(pos, TrailingInput)),
+    }
+
+    @tailrec
+    counted :: usize -> (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Array(a) -> Result(Error, (Array(a), usize)) {
+        (0, _, _, pos, out) => Ok((out, pos)),
+        (n, parse, input, pos, out) => match {
+            (Err(e)) => Err(e),
+            (Ok((item, next))) => counted(n - 1, parse, input, next, Array.append(out, item)),
+        }(tryRun(parse, input, pos)),
+    }
+    pub tryCount :: usize -> (Array(t) -> usize -> Result(Error, (a, usize))) -> Array(t) -> usize -> Result(Error, (Array(a), usize)) {
+        (_, _, input, pos) if (pos > Array.size(input)) => Err(At(pos, InvalidPosition)),
+        (n, parse, input, pos) => counted(n, parse, input, pos, []),
+    }
+
+    @tailrec
+    literal :: Array(t) -> usize -> Array(t) -> usize -> Result(Error, (Array(t), usize)) where Equatable(t) {
+        (pattern, i, input, pos) => match {
+            (None) => Ok((pattern, pos)),
+            (Some(token)) => match {
+                (Err(e)) => Err(e),
+                (Ok((_, next))) => literal(pattern, i + 1, input, next),
+            }(tryToken(token, input, pos)),
+        }(Array.get(pattern, i)),
+    }
+
+    pub tryLiteral :: Array(t) -> Array(t) -> usize -> Result(Error, (Array(t), usize)) where Equatable(t) {
+        (_, input, pos) if (pos > Array.size(input)) => Err(At(pos, InvalidPosition)),
+        (pattern, input, pos) => literal(pattern, 0, input, pos),
+    }
 }

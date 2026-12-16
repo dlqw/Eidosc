@@ -93,3 +93,149 @@ finish:
         Ok(windows)
     }
 }
+
+impl Backend<'_> {
+    pub(super) fn async_operation(&mut self, op: &str, sig: &Ty, at: usize) -> Result<String> {
+        self.ensure_rc();
+        let (args, result) = sig.split(self.world.names[op].arity);
+        let name = format!("{op}.{}", self.memory_id(sig));
+        if !self.symbols.insert(name.clone()) {
+            return Ok(name);
+        }
+        if op == "Async.pause" {
+            self.format_runtime = true;
+            self.intrinsic("eidos_rt_pause", "void", "");
+            writeln!(
+                self.output,
+                r#"define internal {{}} @{name}({{}} %unit) {{
+  call void @eidos_rt_pause()
+  ret {{}} zeroinitializer
+}}"#
+            )
+            .unwrap();
+            return Ok(name);
+        }
+        if op == "Async.fork" {
+            self.async_fork(&name, &result, at)?;
+            return Ok(name);
+        }
+        if self.symbols.insert("async.publish".into()) {
+            self.output.push_str(
+                r#"define internal ptr @async.publish(ptr %edge, ptr %rest) {
+  call void @rc.publish(ptr %edge)
+  ret ptr %rest
+}
+"#,
+            );
+        }
+        let initial = op == "Async.create";
+        let item = if initial {
+            &args[0]
+        } else {
+            args[0].parts().1[0]
+        };
+        let state = layout::ty(self.world, item, at)?;
+        let storage = Ty::Tuple(vec![Ty::name("usize"), item.clone()]);
+        let repr = layout::ty(self.world, &storage, at)?;
+        let visit = self.destructor(&storage, None, at)?;
+        if initial {
+            writeln!(
+                self.output,
+                r#"define internal ptr @{name}({state} %value) {{
+  %size = ptrtoint ptr getelementptr ({{%header, {repr}}}, ptr null, i64 1) to i64
+  %cell = call ptr @rc.allocate(ptr null, i64 %size, ptr @{visit})
+  %base = getelementptr %header, ptr %cell, i64 1
+  %data = insertvalue {repr} zeroinitializer, {state} %value, 1
+  store {repr} %data, ptr %base, align 1
+  call void @rc.publish(ptr %cell)
+  ret ptr %cell
+}}"#
+            )
+            .unwrap();
+        } else {
+            let answer = layout::ty(self.world, &result, at)?;
+            let pair = format!("{{{state},{answer}}}");
+            // The caller transfers its reference to the adapter. The pure
+            // transition consumes the old state and closure exactly once.
+            // Publish new edges before unlocking: a cell marked as shared
+            // at construction is skipped by subsequent publication walks.
+            writeln!(
+                self.output,
+                r#"define internal {answer} @{name}(ptr %cell, {{ptr,ptr}} %f) {{
+entry:
+  %base = getelementptr %header, ptr %cell, i64 1
+  %slot = getelementptr {repr}, ptr %base, i32 0, i32 1
+  %code = extractvalue {{ptr,ptr}} %f, 0
+  %env = extractvalue {{ptr,ptr}} %f, 1
+  br label %lock
+lock:
+  %prior = cmpxchg ptr %base, i64 0, i64 1 acquire monotonic, align 8
+  %held = extractvalue {{i64,i1}} %prior, 1
+  br i1 %held, label %change, label %lock
+change:
+  %old = load {state}, ptr %slot, align 1
+  %both = call {pair} %code(ptr %env, {state} %old)
+  %next = extractvalue {pair} %both, 0
+  %result = extractvalue {pair} %both, 1
+  store {state} %next, ptr %slot, align 1
+  call ptr @{visit}(ptr %cell, ptr null, ptr @async.publish)
+  store atomic i64 0, ptr %base release, align 8
+  %dead = call ptr @rc.release(ptr %cell,ptr null)
+  call void @rc.drain(ptr %dead)
+  ret {answer} %result
+}}"#
+            )
+            .unwrap();
+        }
+        Ok(name)
+    }
+
+    fn async_fork(&mut self, name: &str, result: &Ty, at: usize) -> Result<()> {
+        let out = layout::OptionLayout::new(self.world, result, at)?;
+        let windows = self.emit_thread_runtime(at)?;
+        let (status, zero) = if windows {
+            ("i32", "0")
+        } else {
+            ("ptr", "null")
+        };
+        // Unlike a pure join, these branches can wait on each other. A
+        // failed launch must not silently turn into sequential execution.
+        writeln!(
+            self.output,
+            r#"define internal {status} @{name}.worker(ptr %ctx) {{
+  %worker = load {{ptr,ptr}}, ptr %ctx
+  %code = extractvalue {{ptr,ptr}} %worker, 0
+  %env = extractvalue {{ptr,ptr}} %worker, 1
+  call {{}} %code(ptr %env, {{}} zeroinitializer)
+  ret {status} {zero}
+}}
+
+define internal {} @{name}({{ptr,ptr}} %worker, {{ptr,ptr}} %body) {{
+  %ctx = alloca {{ptr,ptr}}
+  store {{ptr,ptr}} %worker, ptr %ctx
+  %root = extractvalue {{ptr,ptr}} %worker, 1
+  %env = extractvalue {{ptr,ptr}} %body, 1
+  call void @rc.publish(ptr %root)
+  %thread = call ptr @parallel.launch(ptr @{name}.worker, ptr %ctx)
+  %started = icmp ne ptr %thread, null
+  br i1 %started, label %run, label %failed
+run:
+  %code = extractvalue {{ptr,ptr}} %body, 0
+  %value = call {} %code(ptr %env, {{}} zeroinitializer)
+  call void @parallel.wait(ptr %thread)
+{}
+failed:
+  %a = call ptr @rc.release(ptr %root, ptr null)
+  %b = call ptr @rc.release(ptr %env, ptr %a)
+  call void @rc.drain(ptr %b)
+{}
+}}"#,
+            out.repr,
+            out.payload,
+            out.success(),
+            out.failure()
+        )
+        .unwrap();
+        Ok(())
+    }
+}

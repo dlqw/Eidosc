@@ -66,3 +66,25 @@ cargo run --locked --bin eidosc -- run examples/parallel.eidos --sanitize thread
 ```powershell
 python tests/cross_linux.py target/debug/eidosc.exe --tsan
 ```
+
+## 如何在任务之间传递数据
+
+[异步示例](../examples/async_tasks.eidos)会先创建容量为一的通道，再在工作线程中发送两个字节数组。调用线程会依次接收这两个数组，并且会读取任务的返回值。因为通道只能容纳一个元素，所以工作线程可能需要等到调用线程取走第一个数组才能发送第二个数组。
+
+`Async.withTask` 的第二个回调会在调用线程上执行。如果工作线程先完成，调用者就能多次读取结果。如果 `Async.cancel` 先把任务的状态从等待改成了取消，后续的 `Async.await` 就会返回 `Err(Async.Cancelled)`。只有第一次成功取消的调用才会返回 `true`。[竞争测试](../tests/fixtures/async_race.eidos)已经检查了这两种情况。
+
+离开任务作用域时，运行时会清除已经保存的结果，并且会通知尚未结束的工作线程取消任务。调用线程会等待工作线程退出，然后才会返回。离开作用域后，保留下来的任务句柄只能观察到取消状态。因为运行时不会强行终止工作线程，所以工作线程必须在长时间的计算中检查 `Async.cancelled`，并且应当给网络操作设置超时。
+
+| 调用者选择的等待方式 | 等待期间会发生什么 |
+| --- | --- |
+| `Async.NoWait` | 操作无法立即完成时，程序会返回 `WouldBlock`。 |
+| `Async.Forever` | 程序会等待结果或关闭通知。调用者需要保证其他线程能够结束等待。 |
+| `Async.ForMillis(ms)` | 程序会按照单调时钟计算等待时间，并且会在无法继续等待时返回 `Timeout`。 |
+| `Async.UntilCancelled(token)` | 程序在每次尝试操作前都会检查取消状态。 |
+| `Async.ForTask(token, ms)` | 程序会同时检查取消状态和等待时间。 |
+
+当前实现会在重试前请求系统休眠一毫秒。因为系统调度和资源清理也会花费时间，所以等待时间无法保证整个函数的返回时刻。取消检查和通道操作分别使用了独立的共享状态。如果取消请求恰好在本次检查后到达，本次操作仍有可能成功。
+
+[LLVM 后端](../src/llvm/parallel.rs)会在工作线程启动前把闭包引用的数据标记为线程共享。通道每次写入新值时也会先完成共享标记，再允许其他线程读取。解释器和 Rust 后端会使用互斥锁保护状态。因为异步任务可以互相等待，所以线程创建失败时 `Async.withTask` 会直接返回 `SpawnFailed`。`Parallel.join` 仍然可以在当前线程依次完成两项纯计算。
+
+[作用域检查器](../src/check/regions.rs)会阻止工作线程捕获文件句柄、网络套接字和数组构建器。开发者可以在工作线程内打开资源，并且可以通过通道传递已经读出的数据。

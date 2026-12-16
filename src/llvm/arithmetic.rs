@@ -28,7 +28,7 @@ impl Shape {
         self.width
             .map_or_else(|| "i1".into(), |n| format!("<{n} x i1>"))
     }
-    fn constant(&self, int: Integer, value: i128) -> String {
+    fn constant(&self, int: Integer, value: num_bigint::BigInt) -> String {
         if self.width.is_some() {
             format!("splat (i{} {value})", int.bits)
         } else {
@@ -88,6 +88,72 @@ impl Shape {
 }
 
 impl Backend<'_> {
+    /// LLVM targets do not uniformly legalize large integer division and
+    /// overflow intrinsics. Keep iN in registers and lend byte-aligned
+    /// copies to the allocation-free arithmetic runtime at these sites.
+    pub(super) fn wide_arithmetic(
+        &mut self,
+        int: Integer,
+        op: &str,
+        mode: Option<Numeric>,
+        output: &Ty,
+        at: usize,
+    ) -> Result<String> {
+        let (label, opcode) = match op {
+            "*" => ("mul", b'*'),
+            "+" => ("add", b'+'),
+            "-" => ("sub", b'-'),
+            "/" => ("div", b'/'),
+            "%" => ("rem", b'/'),
+            _ => return Err(unsupported(at, "unknown integer operation")),
+        };
+        let checked = mode.is_some_and(Numeric::checked);
+        let sat = matches!(mode, Some(Numeric::Saturating(_)));
+        let variant = if checked {
+            "checked"
+        } else if sat {
+            "sat"
+        } else {
+            "plain"
+        };
+        let bits = int.runtime_bits();
+        let name = format!("wide.{variant}.{label}.{bits}");
+        if !self.symbols.insert(name.clone()) {
+            return Ok(name);
+        }
+        self.format_runtime = true;
+        self.intrinsic("eidos_rt_fixed", "i32", "i32, i32, ptr, ptr, ptr, ptr");
+        let repr = format!("i{}", int.bits);
+        let storage = format!("i{}", int.bits.next_multiple_of(8));
+        let out = layout::ty(self.world, output, at)?;
+        let mut body = format!("define internal {out} @{name}({repr} %x, {repr} %y) {{\n");
+        for arg in ["x", "y"] {
+            writeln!(body, "  %{arg}buf = alloca {storage}").unwrap();
+            if repr == storage {
+                writeln!(body, "  store {repr} %{arg}, ptr %{arg}buf").unwrap();
+            } else {
+                writeln!(body, "  %{arg}pad = zext {repr} %{arg} to {storage}\n  store {storage} %{arg}pad, ptr %{arg}buf").unwrap();
+            }
+        }
+        let flags = u32::from(opcode) + u32::from(sat) * 256;
+        writeln!(body, "  %out = alloca {storage}\n  %rem = alloca {storage}\n  store {storage} 0, ptr %out\n  store {storage} 0, ptr %rem\n  %status = call i32 @eidos_rt_fixed(i32 {bits}, i32 {flags}, ptr %xbuf, ptr %ybuf, ptr %out, ptr %rem)\n  %overflow = icmp ne i32 %status, 0").unwrap();
+        if opcode == b'/' {
+            self.symbols.insert("host.abort".into());
+            body.push_str("  br i1 %overflow, label %error, label %ok\nerror:\n  call void @host.abort()\n  unreachable\nok:\n");
+        }
+        let src = if op == "%" { "rem" } else { "out" };
+        writeln!(body, "  %value = load {repr}, ptr %{src}").unwrap();
+        if checked {
+            Shape::new(self.world, output.parts().1[0], at)?
+                .checked(self, &mut body, output, at)?;
+            writeln!(body, "  ret {out} %result\n}}").unwrap();
+        } else {
+            writeln!(body, "  ret {out} %value\n}}").unwrap();
+        }
+        self.output.push_str(&body);
+        Ok(name)
+    }
+
     pub(super) fn intrinsic(&mut self, name: &str, out: &str, args: &str) {
         if self.symbols.insert(name.into()) {
             writeln!(self.output, "declare {out} @{name}({args})").unwrap();
@@ -113,6 +179,14 @@ impl Backend<'_> {
         };
         let int =
             Integer::of(&shape.scalar).ok_or_else(|| unsupported(at, "expected integer type"))?;
+        if int.bits > 64 {
+            let operator = match kind {
+                Arithmetic::Add => "+",
+                Arithmetic::Sub => "-",
+                Arithmetic::Mul => "*",
+            };
+            return self.wide_arithmetic(int, operator, Some(op), output, at);
+        }
         let sign = if int.signed { "s" } else { "u" };
         let suffix = shape.suffix(&format!("i{}", int.bits));
         let op = format!("{sign}{}", kind.name());

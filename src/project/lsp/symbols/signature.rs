@@ -4,13 +4,29 @@ use super::*;
 use crate::types::Ty;
 use std::{fmt::Write, sync::OnceLock};
 
-pub(super) fn prelude() -> &'static BTreeMap<String, crate::world::Symbol> {
-    static NAMES: OnceLock<BTreeMap<String, crate::world::Symbol>> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        CheckedProgram::analyze("")
+pub(super) struct Prelude {
+    pub names: BTreeMap<String, crate::world::Symbol>,
+    pub types: BTreeMap<String, String>,
+}
+
+pub(super) fn public_types(w: &crate::world::World) -> BTreeMap<String, String> {
+    w.data
+        .iter()
+        .filter(|(_, d)| d.head.source.is_some() && d.head.public && !d.head.module.is_empty())
+        .filter_map(|(path, _)| Some((path.clone(), w.kinds.get(path)?.to_string())))
+        .collect()
+}
+
+pub(super) fn prelude() -> &'static Prelude {
+    static ENTRIES: OnceLock<Prelude> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        let world = CheckedProgram::analyze("")
             .expect("checked standard library")
-            .0
-            .names
+            .0;
+        Prelude {
+            types: public_types(&world),
+            names: world.names,
+        }
     })
 }
 
@@ -114,7 +130,7 @@ impl Symbols<'_> {
                 String::new(),
             )
         } else {
-            prelude().get(&def.name)?.signature_parts()
+            prelude().names.get(&def.name)?.signature_parts()
         };
         render(
             &def.name,

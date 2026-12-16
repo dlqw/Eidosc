@@ -188,6 +188,8 @@ main :: () {
 
 开发者需要为其他字段类型提供 `Serialize` 实例。因为派生函数会输出所有字段，所以开发者在需要隐藏字段时应该手写协议实现。函数和显式量化的字段无法自动派生。遇到这类字段时，[反射接口](../src/expand/hygiene/build.rs)会把错误定位到对应的声明处。宏可以通过 `Syntax.fieldName` 读取可见的字段名，并且可以用 `Syntax.atField` 为生成的表达式指定字段位置。编译器会先验证构造器所属的类型和字段下标。
 
+[反序列化示例](../examples/json_decode.eidos)已经同时使用了 `@derive(Serialize, Deserialize)`。派生的解码器会按照字段的声明顺序构造值，并且会拒绝未知字段。泛型的值类型参数会获得 `Deserialize` 约束。[数据交换说明](json.md)已经列出了错误位置、数值范围和可选值的规则。
+
 ## 带类型的宏如何接收实参
 
 [标准库](../stdlib/syntax.eidos)已经通过 `Typed(a) -> Typed(i32)` 声明了 `lanesOf`。当调用方传入 `Simd(f32, 8)` 类型的表达式时，[检查器](../src/check/typed.rs)会先约束输入和输出类型，再把实参的值绑定到一个新的局部变量。宏会通过 `Syntax.typeOf` 查询该变量的类型，并且会通过 `Syntax.integer` 生成整数 `8`。

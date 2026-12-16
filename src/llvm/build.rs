@@ -238,6 +238,11 @@ impl Build {
                     cmd.arg("-municode");
                 }
                 cmd.args(unit.runtime(input.parent().unwrap())?);
+                if unit.format_runtime
+                    && (target.contains("windows-gnu") || target.contains("mingw"))
+                {
+                    cmd.arg("-lws2_32");
+                }
                 for link in &self.links {
                     cmd.arg(link.canonicalize().map_err(|e| e.to_string())?);
                 }

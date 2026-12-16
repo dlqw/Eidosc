@@ -1274,3 +1274,959 @@ fn container_equality_handles_empty_large_and_nonreflexive_values() {
         "(true, true, true, true, false, true, true)",
     );
 }
+
+#[test]
+fn integer_widths_across_native_backends() {
+    agrees("
+        twice :: UInt(n) -> UInt(n) { (x) => x + x }
+        next :: u24 -> u24 { (x) => x + 1 }
+        lower :: i7 -> i7 { (x) => x - 1 }
+        sample :: u257 -> (u257,u257,u257,Option(u257),u257) {
+            (x) => (x*x, x/3, x%3, checkedMul(x,x), saturatingMul(x,x))
+        }
+        f :: UInt(7) -> u7 { (x) => twice(x) }
+        main :: () => (f(100),next(16777215), lower(-64), sample(340282366920938463463374607431768211456));",
+        "(72, 0, 63, (115792089237316195423570985008687907853269984665640564039457584007913129639936, 113427455640312821154458202477256070485, 1, Some(115792089237316195423570985008687907853269984665640564039457584007913129639936), 115792089237316195423570985008687907853269984665640564039457584007913129639936))");
+}
+
+#[test]
+fn signed_wide_and_unaligned_integer_storage() {
+    agrees("
+        min :: i65 -> bool { (-18446744073709551616) => true, (_) => false }
+        signed :: i65 -> (i65,i65,i65,Option(i65),i65,bool) {
+            (x) => (x / 3, x % 3, x * 2, checkedMul(x,2), saturatingMul(x,2), min(x))
+        }
+        sum :: i1 -> i1 { (x) => x + x }
+        array :: Array((u7, i65)) -> Array((u7, i65)) {
+            (xs) => xs.map(match { ((x,y)) => (x+1, y-1) })
+        }
+        main :: () => (signed(-18446744073709551616), sum(-1), array([(127,0), (1,18446744073709551615)]));",
+        "((-6148914691236517205, -1, 0, None, -18446744073709551616, true), 0, [(0, -1), (2, 18446744073709551614)])");
+}
+
+#[test]
+fn integer_literals_at_an_abstract_width_must_fit_every_instance() {
+    agrees(
+        "
+        inc :: UInt(n) -> UInt(n) { (x) => x + 1 }
+        negative :: Int(n) -> bool { (x) => x < 0 }
+        one :: u1 -> u1 { (x) => inc(x) }
+        many :: u257 -> u257 { (x) => inc(x) }
+        test :: i65 -> bool { (x) => negative(x) }
+        main :: () => (one(1), many(41), test(-1), @eval(many(9)));",
+        "(0, 42, true, 10)",
+    );
+    assert!(eidosc::check("inc :: Int(n) -> Int(n) { (x) => x + 1 }").is_err());
+    assert!(eidosc::check("inc :: UInt(n) -> UInt(n) { (x) => x + 2 }").is_err());
+}
+
+#[test]
+fn maximum_width_wraps_and_formats_in_all_backends() {
+    let maximum = (num_bigint::BigInt::from(1) << 65535usize) - 1;
+    agrees(
+        "
+        previous :: u65535 -> u65535 { (x) => x - 1 }
+        main :: () => previous(0);",
+        &format!("{maximum}"),
+    );
+}
+
+#[test]
+fn scalar_conversion_and_endian_roundtrips() {
+    agrees(
+        include_str!("fixtures/scalars.eidos"),
+        "((1, -25, -26, 30, -62, -8, 0, -1, 7), (None, 16777087, 0, -129, -64), (None, 0, 16777215, 16777216, 63), ([86, 52, 18], [18, 52, 86], Some(1193046), Some(1193046), Some(-1), None), (-18446744073709551616, 127, 63, 0), (-18446744073709551616, 127, 63, 0))",
+    );
+}
+
+#[test]
+fn scalar_generic_casts_and_partial_application() {
+    agrees(
+        include_str!("fixtures/generic_bits.eidos"),
+        "((-18, None, 8, [1, 247], -5, 0), (246, Some(123), -124, [0, 123], 61, 0))",
+    );
+}
+
+#[test]
+fn scalar_shift_sign_padding_and_conversion_limits() {
+    agrees("
+    @noalloc
+    wide :: i257 -> usize -> (i257, i257, u7, Option(i65), u65) {
+        (x,n) => (Int.shiftLeft(x,n), Int.shiftRight(x,n), Int.wrapCast(x), Int.checkedCast(x), Int.saturatingCast(x))
+    }
+    native :: i32 -> (i32,u8,Option(u64),i64,i32,i32) {
+        (x) => (Int.bitNot(x), Int.wrapCast(x), Int.checkedCast(x), Int.wrapCast(x), Int.shiftLeft(x, 32), Int.shiftRight(x, 32))
+    }
+    narrow :: u1 -> (u1,u1,u1) {
+        (x) => (Int.shiftLeft(x,0), Int.shiftRight(x,1), Int.bitNot(x))
+    }
+    main :: () => (wide(-18446744073709551617,3), wide(-1,257), native(-3), narrow(1));",
+    "((-147573952589676412936, -2305843009213693953, 127, None, 0), (0, -1, 127, Some(-1), 0), (2, 253, None, -3, 0, -1), (1, 0, 0))");
+}
+
+#[test]
+fn scalar_decoding_validates_size_and_padding_before_use() {
+    agrees("
+    parse :: Array(u8) -> (Option(i9),Option(u9), Array(u8)) {
+        (xs) => (Int.fromBytesBE(xs), Int.fromBytesLE(xs), xs)
+    }
+    decode :: Array(u8) -> Option(i65) {
+        (xs) => Int.fromBytesLE(xs)
+    }
+    main :: () => (parse([]), parse([0]), parse([1,1]), parse([2,0]), parse([1,2]), parse([1,2,0]), decode([0,0,0,0,0,0,0,0,1]));",
+    "((None, None, []), (None, None, [0]), (Some(-255), Some(257), [1, 1]), (None, Some(2), [2, 0]), (Some(-254), None, [1, 2]), (None, None, [1, 2, 0]), Some(-18446744073709551616))");
+}
+
+#[test]
+fn scalar_cast_preserves_the_sign_across_machine_word_boundaries() {
+    agrees(
+        "
+    cast :: u128 -> (Option(i128),i128,i128,u257) {
+        (x) => (Int.checkedCast(x),Int.wrapCast(x),Int.saturatingCast(x),Int.wrapCast(x))
+    }
+    main :: () => cast(340282366920938463463374607431768211455);",
+        "(None, -1, 170141183460469231731687303715884105727, 340282366920938463463374607431768211455)",
+    );
+}
+
+#[test]
+fn scalar_decimal_result_matches_constant_evaluation() {
+    let values = "(Ok(-64), Err(Overflow(2)), Err(Overflow(2)), Err(EmptyInput), Err(InvalidDigit(1)), Err(InvalidDigit(1)), Err(NegativeUnsigned), Ok(63), Ok(340282366920938463463374607431768211456))";
+    agrees(
+        include_str!("fixtures/parse_integer.eidos"),
+        &format!("({values}, {values})"),
+    );
+}
+
+#[test]
+fn scalar_parse_error_patterns_and_preserved_input() {
+    agrees(
+        r#"
+    parse :: Text -> Result(Int.ParseError,u24) { (s) => Int.parse(s) }
+    describe :: Result(Int.ParseError,u24) -> usize {
+        (result) => match {
+            (Ok(x)) => Int.wrapCast(x),
+            (Err(Int.EmptyInput)) => 10,
+            (Err(Int.InvalidDigit(index))) => index,
+            (Err(Int.Overflow(index))) => 100 + index,
+            (Err(Int.NegativeUnsigned)) => 11
+        }(result)
+    }
+    test :: Text -> (usize,Text) { (s) => (describe(parse(s)),s) }
+    main :: () => (test("16777216"), test("12!"),test("-2"),test(""),test("+00042"));
+    "#,
+        r#"((107, "16777216"), (2, "12!"), (11, "-2"), (10, ""), (42, "+00042"))"#,
+    );
+}
+
+#[test]
+fn scalar_derived_serialization_preserves_all_decimal_digits() {
+    agrees(
+        r#"
+    @derive(Serialize)
+    Packet :: union { Packet(lo:i7, hi:Array(u257), offset:isize, count:usize) }
+    packet :: () -> Packet { () => Packet(-64,[340282366920938463463374607431768211456], -1, 1) }
+    main :: () {
+        expected := "{\"Packet\":{\"lo\":-64,\"hi\":[340282366920938463463374607431768211456],\"offset\":-1,\"count\":1}}";
+        (serialize(packet()) == expected, @eval(serialize(packet())) == expected)
+    }
+    "#,
+        "(true, true)",
+    );
+}
+
+#[test]
+fn scalar_reflection_uses_the_concrete_canonical_name() {
+    agrees(
+        r#"
+        inspect :: macro Typed(a) -> Typed(bool) {
+            (x) => match {
+                (NamedType("u257")) => quote { true },
+                (_) => quote { false }
+            }(Syntax.typeOf(x))
+        }
+        describe :: UInt(n) -> Text { (x) => @typeName(x) }
+        wide :: () -> UInt(257) { () => 42 }
+        narrow :: () -> u7 { () => 7 }
+        main :: () => (@inspect(wide()), @inspect(narrow()), describe(wide()), @eval(describe(narrow())));
+    "#,
+        r#"(true, false, "u257", "u7")"#,
+    );
+}
+
+#[test]
+fn scalar_maximum_width_shift_and_wire_representation() {
+    agrees(
+        include_str!("fixtures/max_integer.eidos"),
+        "((65535, 8192, Some(-1), Some(-1)), (65535, 8192, Some(-1), Some(-1)))",
+    );
+}
+
+#[test]
+fn mixed_integer_record_in_union_array_across_modules() {
+    agrees(
+        include_str!("fixtures/integer_layout.eidos"),
+        "(([false, false, true], true, false), ([false, false, true], true, false))",
+    );
+}
+
+#[test]
+fn scalar_maximum_width_signed_division() {
+    agrees(
+        include_str!("fixtures/wide_division.eidos"),
+        "((true, Some(-1), true, Some(0)), (true, Some(-1), true, Some(0)))",
+    );
+}
+
+#[test]
+fn scalar_integer_bytes_example_matches_documentation() {
+    agrees(
+        include_str!("../examples/integer_bytes.eidos"),
+        "([18, 52, 86], Some(1193046), (None, 86, 255))",
+    );
+}
+
+#[test]
+fn bigint_runtime_exceeds_the_largest_fixed_width() {
+    let source = format!(
+        r#"
+        main :: () {{
+            match {{
+                (Ok(x)) => {{
+                    y := BigInt.add(x,BigInt.fromInt(1));
+                    (Text.byteLength(BigInt.toText(y)), serialize(y) == "1{}",
+                     BigInt.isZero(BigInt.subtract(y,y)), BigInt.toText(x) == "{}")
+                }},
+                (Err(_)) => (0,false,false,false)
+            }}(BigInt.parse("{}"))
+        }}"#,
+        "0".repeat(20000),
+        "9".repeat(20000),
+        "9".repeat(20000)
+    );
+    agrees(&source, "(20001, true, true, true)");
+}
+
+#[test]
+fn bigint_signed_arithmetic_matches_independent_reference() {
+    use num_bigint::BigInt;
+    let mut pairs = vec![];
+    for (x, y) in [
+        (0, 0i64),
+        (0, -1),
+        (1, 0),
+        (2, 3),
+        (1_000_000_000, 1),
+        (-5, 2),
+        (i64::MIN, -1),
+        (1_000_000_000_000_000_001, -1_000_000_000_000_000_000),
+    ] {
+        pairs.push((BigInt::from(x), BigInt::from(y)));
+    }
+    // Divisors near a normalization boundary can overestimate a quotient
+    // digit by two. Also exercise prefixes shorter than the divisor.
+    let base = BigInt::from(1_000_000_000u64);
+    for leading in [1u64, 2, 499_999_999, 500_000_000, 999_999_999] {
+        let divisor = BigInt::from(leading) * &base + (&base - 1u8);
+        for offset in [-1, 0, 1] {
+            let dividend = &divisor * (&base - 1u8) + BigInt::from(offset);
+            pairs.push((dividend.clone(), divisor.clone()));
+            pairs.push((-dividend, -divisor.clone()));
+        }
+        pairs.push((divisor.clone(), &divisor * &base));
+    }
+    let mut state = 0xd52a5b0468ad0ce3u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        BigInt::from(state as i64)
+    };
+    for i in 0..24 {
+        let a = (next() << (i * 13usize)) + next();
+        let b = (next() << (i * 3usize)) + next();
+        pairs.push((a, b));
+    }
+    let mut values = Vec::new();
+    let mut expected = Vec::new();
+    for (a, b) in pairs {
+        values.push(format!("(\"{a}\",\"{b}\")"));
+        let (q, r) = if b == BigInt::from(0) {
+            ("zero".to_string(), "zero".to_string())
+        } else {
+            ((&a / &b).to_string(), (&a % &b).to_string())
+        };
+        expected.push(format!(
+            "(\"{}\", \"{}\", \"{}\", \"{q}\", \"{r}\", {})",
+            &a + &b,
+            &a - &b,
+            &a * &b,
+            a.cmp(&b) as i32
+        ));
+    }
+    let source = format!(
+        "{}\nmain :: () => map(calculate, [{}]);",
+        include_str!("fixtures/bigint_math.eidos"),
+        values.join(",")
+    );
+    agrees(&source, &format!("[{}]", expected.join(", ")));
+}
+
+#[test]
+fn bigint_casts_and_constant_evaluation_preserve_signed_minima() {
+    agrees(
+        r#"
+    test :: i65 -> (Text,Option(i65),Option(u7),u7,i7) {
+        (v) => {
+            x := BigInt.fromInt(v);
+            (BigInt.toText(x), BigInt.checkedCast(x), BigInt.checkedCast(x), BigInt.saturatingCast(x), BigInt.wrapCast(x))
+        }
+    }
+    main :: () => (test(-18446744073709551616), test(16777215), @eval(test(-3)),test(0));"#,
+        r#"(("-18446744073709551616", Some(-18446744073709551616), None, 0, 0), ("16777215", Some(16777215), None, 127, -1), ("-3", Some(-3), None, 0, -3), ("0", Some(0), Some(0), 0, 0))"#,
+    );
+}
+
+#[test]
+fn bigint_example_and_errors_are_portable() {
+    agrees(
+        include_str!("../examples/bigint.eidos"),
+        r#"Ok(("10000000000000000000200000000000000000001", Ok(("3333333333333333333400000000000000000000", "1"))))"#,
+    );
+    agrees(
+        r#"
+    main :: () {
+        x := BigInt.fromInt(-5);
+        y := BigInt.fromInt(2);
+        (map(BigInt.toText, BigInt.parse("-00000")), BigInt.parse(""), BigInt.parse("1+"), BigInt.parse("-"),
+            map(BigInt.toText, BigInt.divide(x,y)),map(BigInt.toText, BigInt.remainder(x,y)),
+            BigInt.isNegative(BigInt.negate(BigInt.zero())), BigInt.toText(BigInt.abs(x)))
+    }"#,
+        r#"(Ok("0"), Err(EmptyInput), Err(InvalidDigit(1)), Err(InvalidDigit(1)), Ok("-2"), Ok("-1"), false, "5")"#,
+    );
+    assert!(eidosc::check("main :: () => BigInt.Parts(true,[]);").is_err());
+}
+
+#[test]
+fn bigint_roundtrip_at_the_maximum_fixed_width() {
+    agrees(
+        r#"
+        high :: () -> u65535 { () => Int.maxValue() }
+        low :: () -> i65535 { () => Int.minValue() }
+        test :: a -> bool where ScalarInteger(a) {
+            (x) => match {
+                (Some(y)) => x == y,
+                (None) => false,
+            }(BigInt.checkedCast(BigInt.fromInt(x)))
+        }
+        main :: () => (test(high()), test(low()));
+    "#,
+        "(true, true)",
+    );
+}
+
+#[test]
+fn decimal_precision_and_integer_casts() {
+    agrees(
+        include_str!("fixtures/decimal_precision.eidos"),
+        r#"(Ok("-0.00012"), Ok("-12000"), Ok("1000000"), Err(ZeroPrecision), Ok(-64), Err(Overflow))"#,
+    );
+    agrees(
+        include_str!("fixtures/decimal_rounding.eidos"),
+        r#"(Ok("-2.34"), Ok("-2.36"), Ok("-0.01"), Ok("0.00"), Err(Inexact), Ok("0.666666666666667"), Ok("-66.6"), Err(DivisionByZero))"#,
+    );
+    agrees(
+        include_str!("../examples/decimal.eidos"),
+        r#"(Ok("3.33"), Ok("-0.01"), Err(InvalidDigit(3)))"#,
+    );
+}
+
+#[test]
+fn decimal_large_scales_serialization_and_errors() {
+    agrees(
+        r#"
+        test :: Text -> Text -> Result(Decimal.Error, (Text,Text,Text,Text,i32,usize,Text)) {
+            (a,b) => {
+                x := Decimal.parse(a)?;
+                y := Decimal.parse(b)?;
+                product := Decimal.multiply(x,y)?;
+                Ok((serialize(Decimal.add(x,y)), serialize(Decimal.subtract(x,y)), serialize(product),
+                    BigInt.toText(Decimal.coefficient(product)), Decimal.compare(x,y), Decimal.scale(product),
+                    serialize(Decimal.abs(Decimal.negate(x)))))
+            }
+        }
+        main :: () => (test("00010000000000000000000000000000.000", "-0.00000000000000000000000000010"),
+            @eval(test("-0.00","0.0")),Decimal.parse(""), Decimal.parse("-"), Decimal.parse("2."),
+            Decimal.parse(".1"), Decimal.parse("12海"), Decimal.parse("1..4"),
+            Decimal.rescale(Decimal.fromInt(0), Int.maxValue(), Decimal.Exact));
+    "#,
+        r#"(Ok(("9999999999999999999999999999.99999999999999999999999999990", "10000000000000000000000000000.00000000000000000000000000010", "-1.00000000000000000000000000000000", "-100000000000000000000000000000000", 1, 32, "10000000000000000000000000000.000")), Ok(("0.00", "0.00", "0.000", "0", 0, 3, "0.00")), Err(EmptyInput), Err(InvalidDigit(1)), Err(InvalidDigit(2)), Err(InvalidDigit(0)), Err(InvalidDigit(2)), Err(InvalidDigit(2)), Err(ScaleOverflow))"#,
+    );
+}
+
+#[test]
+fn decimal_rounding_modes_match_signed_rational_oracle() {
+    let cases = [
+        (-21i32, 10),
+        (-15, 10),
+        (-5, 10),
+        (0, 10),
+        (5, 10),
+        (15, 10),
+        (25, 10),
+        (9, -10),
+        (-30, -10),
+        (999, 10),
+        (13, 7),
+        (-33, -13),
+    ];
+    let mut expected = Vec::new();
+    let mut inputs = Vec::new();
+    for (n, d) in cases {
+        inputs.push(format!("({n},{d})"));
+        let q = n / d;
+        let rem = (n % d).abs();
+        let sign = n.signum() * d.signum();
+        let mut row = Vec::new();
+        for increment in [
+            false,
+            true,
+            sign < 0,
+            sign > 0,
+            rem * 2 >= d.abs(),
+            rem * 2 > d.abs(),
+            rem * 2 > d.abs() || (rem * 2 == d.abs() && q % 2 != 0),
+            false,
+        ] {
+            if row.len() == 7 && rem != 0 {
+                row.push("Err(Inexact)".to_string());
+                continue;
+            }
+            let value = if increment && rem != 0 { q + sign } else { q };
+            row.push(format!("Ok(\"{value}\")"));
+        }
+        expected.push(format!("[{}]", row.join(", ")));
+    }
+    let mut source = r#"
+        test :: (i32, i32) -> Array(Result(Decimal.Error,Text)) {
+            ((a,b)) => {
+                x := Decimal.fromInt(a);
+                y := Decimal.fromInt(b);
+                modes := [Decimal.TowardZero, Decimal.AwayFromZero, Decimal.Floor, Decimal.Ceiling,
+                          Decimal.HalfUp, Decimal.HalfDown, Decimal.HalfEven, Decimal.Exact];
+                map(mode => map(Decimal.toText,Decimal.divide(x,y,0,mode)), modes)
+            }
+        }
+        main :: () => map(test, ["#
+        .to_string();
+    source.push_str(&inputs.join(","));
+    source.push_str("]);");
+    agrees(&source, &format!("[{}]", expected.join(", ")));
+}
+
+#[test]
+fn combinators_propagate_effects_only_on_the_selected_branch() {
+    agrees(
+        include_str!("fixtures/option_result.eidos"),
+        "12\n7\n4\n\"missing\"\n7\n(0, 12, None, Some(7), Err(\"missing\"), Ok(4), Ok(4), Err(\"missing\"), 4, 7)",
+    );
+    agrees(
+        include_str!("../examples/traverse.eidos"),
+        "1\n2\n3\n4\n5\n([1, 2], Cons(3, Cons(4, Nil)), Some(5), Err(\"missing\"), [6, 7])",
+    );
+    assert!(eidosc::check("main :: () => map(trace, [1,2]);").is_err());
+    assert!(
+        eidosc::check("f :: Array(i32) -> Array(i32) { (xs) => mapEffect(trace, xs) }").is_err()
+    );
+}
+
+#[test]
+fn combinators_preserve_error_order_and_transpose_nested_shapes() {
+    agrees(
+        r#"
+        ok :: i32 -> Result(Text,i32) { (n) => Ok(n) }
+        err :: Text -> Result(Text,i32) { (s) => Err(s) }
+        none :: () -> Option(i32) { () => None }
+        data :: () => (Option.zip(Some(1), Some("x")), Option.zipWith(fn(x,y) {x+y}, Some(1),none()),
+            Result.zip(err("left"),err("right")), Result.zipWith(fn(x,y) {x+y}, ok(4), ok(5)),
+            Option.transpose(Some(err("bad"))), Result.transpose(Option.toResult("bad",Some(none()))),
+            Result.error(err("missing")), Result.toOption(err("missing")),
+            Result.flatten(Ok(ok(3))), Option.flatten(Some(Some(4))),
+            Option.isNone(none()), Option.isSome(none()), Result.isOk(ok(1)), Result.isErr(err("e")),
+            Option.unwrapOr(5,none()), Result.unwrapOr(6,err("e")));
+        main :: () => (data(),@eval(data()));
+    "#,
+        &{
+            let expected = r#"(Some((1, "x")), None, Err("left"), Ok(9), Err("bad"), None, Some("missing"), None, Ok(3), Some(4), true, false, true, true, 5, 6)"#;
+            format!("({expected}, {expected})")
+        },
+    );
+}
+
+#[test]
+fn combinators_compose_with_question_mark_and_lazy_recovery() {
+    agrees(
+        r#"
+        step :: i32 ->{IO} Option(i32) { (x) => Some(trace(x+1)) }
+        test :: Option(i32) ->{IO} Result(Text,i32) {
+            (input) => {
+                x := Option.andThen(step, Option.filter(x => trace(x)>0,input));
+                n := Option.toResultElse(fn() { trace("empty") },x)?;
+                Result.andThen(fn(y) { Ok(trace(y+1)) },Ok(n))
+            }
+        }
+        fallback :: Text ->{IO} Result(Text,i32) { (msg) => { message := trace(msg); Ok(0) } }
+        main :: () => (test(Some(1)),test(Some(0)),Result.orElse(fallback,test(None)),
+            Option.orElse(fn() { Some(trace(7)) },Some(5)));
+    "#,
+        "1\n2\n3\n0\n\"empty\"\n\"empty\"\n\"empty\"\n(Ok(3), Err(\"empty\"), Ok(0), Some(5))",
+    );
+}
+
+#[test]
+fn sequence_arrays_and_lists_agree_across_empty_and_unequal_inputs() {
+    let row = format!("[{}]", ["true"; 21].join(", "));
+    agrees(
+        include_str!("fixtures/sequence.eidos"),
+        &format!("({row}, {row}, {row})"),
+    );
+}
+
+#[test]
+fn sequence_stability_and_single_evaluation_order() {
+    agrees(
+        include_str!("../examples/sequence.eidos"),
+        "(([3, 2], [1, 4, 1, 0]), [0, 3, 5, 6, 10, 11, 11], [(1, [3, 1, 1]), (0, [2, 4, 0])], [2, 4, 0, 3, 1, 1], [0, 1, 1, 2, 3, 4])",
+    );
+    agrees(
+        include_str!("fixtures/sequence_effects.eidos"),
+        "1\n2\n3\n1\n1\n2\n3\n1\n2\n3\n4\n4\n3\n2\n1\n1\n2\n3\n4\n1\n2\n3\n(([1, 2], [3, 4]), true, false, [2, 4, 1, 3], [-2, 3, -1, 4, 0], [(1, [1, 3]), (0, [2, 4])], [1, 2])",
+    );
+}
+
+#[test]
+fn sequence_nan_keys_and_duplicate_keys_do_not_lose_inputs() {
+    agrees(
+        r#"
+        key :: i32 -> f64 {
+            (0) => 0.0/0.0,
+            (3) => 0.0/0.0,
+            (2) => -0.0,
+            (1) => 0.0,
+            (_) => -1.0,
+        }
+        test :: () {
+            xs := [0,1,2,3,4,1];
+            (Array.sortBy(key,xs),map(match { ((_,items)) => items }, Array.groupBy(key,xs)))
+        }
+        main :: () => (test(), @eval(test()));
+    "#,
+        "(([4, 1, 2, 1, 0, 3], [[0], [1, 2, 1], [3], [4]]), ([4, 1, 2, 1, 0, 3], [[0], [1, 2, 1], [3], [4]]))",
+    );
+}
+
+#[test]
+fn sequence_sort_and_group_match_a_stable_host_reference() {
+    let mut seed = 0x11f9075u32;
+    let xs = (0..193i32)
+        .map(|i| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed % 17) as i32 - 8, i)
+        })
+        .collect::<Vec<_>>();
+    let mut groups: Vec<(i32, Vec<i32>)> = vec![];
+    for &(key, index) in &xs {
+        if let Some((_, items)) = groups.iter_mut().find(|(k, _)| *k == key) {
+            items.push(index);
+        } else {
+            groups.push((key, vec![index]));
+        }
+    }
+    let mut sorted = xs.clone();
+    sorted.sort_by_key(|&(k, _)| k);
+    let source = format!(
+        r#"
+        key :: (i32,i32) -> i32 {{ ((k,_)) => k }}
+        main :: () {{
+            xs := {xs:?};
+            groups := Array.groupBy(key,xs);
+            (Array.sortBy(key,xs),map(match {{ ((k,items)) => (k,map(match {{ ((_,i)) => i }},items)) }}, groups))
+        }}
+    "#
+    );
+    agrees(&source, &format!("({sorted:?}, {groups:?})"));
+}
+
+#[test]
+fn text_replace_preserves_non_overlapping_utf8_and_argument_effects() {
+    agrees(
+        r#"
+        compare :: Text -> Text -> Text -> bool {
+            (p,r,s) => Text.replace(p,r,s) == Text.join(r,Text.split(p,s))
+        }
+        cases :: () => (compare("","",""),compare("", "0",""),compare("", "·","海🌱"),
+            compare("a", "","aaaa"),compare("\0", "🪴","a\0x\0"),compare("海","海","海"),
+            compare("aa","cc","aaa"),compare("ab","c","xx"),compare("🌱","蓝","🌱🌱海"));
+        main :: () {
+            s := Text.concat(["a","aaa","a"]);
+            f := Text.replace("aa","b");
+            (cases(), @eval(cases()), Text.replace(trace("a"),trace("b"),trace(s)), f(s), s)
+        }
+    "#,
+        "\"a\"\n\"b\"\n\"aaaaa\"\n((true, true, true, true, true, true, true, true, true), (true, true, true, true, true, true, true, true, true), \"bbbbb\", \"bba\", \"aaaaa\")",
+    );
+    let source = format!(
+        r#"main :: () => @eval(Text.replace("", "{}", "{}"));"#,
+        "a".repeat(500),
+        "b".repeat(500)
+    );
+    assert_eq!(eidosc::check(&source).unwrap_err().code, "E503");
+    assert!(
+        eidosc::check(r#"@noalloc f :: Text -> Text { (s) => Text.replace("a","b",s) }"#).is_err()
+    );
+}
+
+#[test]
+fn parser_errors_retain_farthest_position_and_labels_during_backtracking() {
+    agrees(
+        r#"
+        parse :: (xs) => Parser.tryParseAll(Parser.tryMany(Parser.tryChoice(
+            Parser.tryPair(Parser.tryToken(1),Parser.label("two",Parser.tryToken(2))),
+            Parser.tryPair(Parser.tryToken(1),Parser.label("three",Parser.tryToken(3)))
+        )),xs);
+        main :: () => (parse([1,3,1,2]),parse([1,3,1,4]),@eval(parse([1,3,1,4])),
+            parse([1]),parse([4]),Parser.tryRun(Parser.tryToken(2),[1],1),
+            Parser.tryParseAll(Parser.tryChoice(Parser.tryToken(2),Parser.tryBind(Parser.tryToken(1),x=>Parser.tryToken(x+1))),[1,4]));
+    "#,
+        "(Ok([(1, 3), (1, 2)]), Err(At(3, Expected(\"two\"))), Err(At(3, Expected(\"two\"))), Err(At(1, Expected(\"two\"))), Err(At(0, TrailingInput)), Err(At(1, EndOfInput)), Err(At(1, UnexpectedToken)))",
+    );
+}
+
+#[test]
+fn parser_invalid_cursors_are_fatal_even_inside_choice_and_repetition() {
+    agrees(
+        r#"
+        stuck :: (xs,i) => Ok((42,i));
+        past :: (xs,i) => Ok((42,Array.size(xs)+1));
+        back :: Array(i32) -> usize -> Result(Parser.Error,(i32,usize)) { (xs,i) => Ok((42,0)) }
+        bad :: Array(i32) -> usize -> Result(Parser.Error,(i32,usize)) {
+            (xs,i) => Err(Parser.At(i+7,Parser.UnexpectedToken))
+        }
+        main :: () => (
+            Parser.tryRun(Parser.tryMany(stuck),[1],0),
+            Parser.tryChoice(past,Parser.tryToken(1),[1],0),
+            Parser.tryRun(back,[1],1),
+            Parser.tryRun(bad,[1],0),
+            Parser.tryRun(Parser.tryToken(1),[1],2),
+            Parser.tryParseAll(Parser.tryMap(x=>x+2,Parser.tryBind(Parser.tryToken(2),x=>Parser.tryToken(x+1))),[2,3]),
+            Parser.tryParseAll(Parser.fromOption("legacy",Parser.token(1)),[0]));
+    "#,
+        "(Err(At(0, NoProgress)), Err(At(0, InvalidCursor(2))), Err(At(1, InvalidCursor(0))), Err(At(0, InvalidCursor(7))), Err(At(2, InvalidPosition)), Ok(5), Err(At(0, Expected(\"legacy\"))))",
+    );
+    assert_eq!(
+        eidosc::check("main :: () => Parser.tryParseAll(Parser.trySatisfy(x=>trace(x)>0),[3]);")
+            .unwrap_err()
+            .code,
+        "E304"
+    );
+}
+
+#[test]
+fn collection_checked_keys_distinguish_nan_missing_and_signed_zero() {
+    let program = CheckedProgram::analyze(
+        r#"
+        main :: () {
+            m := Dict.insert(Dict.empty(),0.0,"ok");
+            s := fold(Set.insert,Set.empty(),[1.0,2.0]);
+            t := Dict.insert(Dict.empty(),3,true);
+            (Dict.size(m),Set.size(s),Dict.size(t))
+        }
+    "#,
+    )
+    .unwrap();
+    let warnings = program.warnings();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings.iter().all(|w| w.code == "W104"));
+    assert!(warnings.iter().any(|w| w.message.contains("Set.tryInsert")));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.message.contains("Dict.tryInsert"))
+    );
+    agrees(
+        r#"
+        main :: () {
+            nan := 0.0 / 0.0;
+            m := Result.unwrapOr(Dict.empty(), Dict.fromArray([(0.0,"first"),(-0.0,"second")]));
+            s := Result.unwrapOr(Set.empty(), Set.fromArray([1.0,2.0]));
+            ((Dict.tryGet(m,0.0), Dict.tryGet(m,1.0), Dict.tryGet(m,nan), Dict.size(m)),
+             (Result.map(Dict.size,Dict.tryInsert(m,nan,"x")), Result.map(Dict.size,Dict.tryRemove(m,nan)),
+              Result.map(Set.size,Set.tryInsert(s,nan)), Set.tryContains(s,nan), Result.map(Set.size,Set.tryRemove(s,nan))),
+             (Result.map(Dict.size,Dict.fromArray([(1.0,3),(nan,4)])), Result.map(Set.size,Set.fromArray([nan])), Set.size(s)))
+        }
+    "#,
+        r#"((Ok(Some("second")), Ok(None), Err(InvalidKey), 1), (Err(InvalidKey), Err(InvalidKey), Err(InvalidKey), Err(InvalidKey), Err(InvalidKey)), (Err(InvalidKey), Err(InvalidKey), 2))"#,
+    );
+}
+
+#[test]
+fn collection_ordered_operations_preserve_inputs_and_effect_order() {
+    agrees(
+        r#"
+        main :: () {
+            a := Result.unwrapOr(Dict.empty(), Dict.fromArray([(3,30),(1,10),(2,20)]));
+            b := Result.unwrapOr(Dict.empty(), Dict.fromArray([(2,22),(4,44)]));
+            c := Dict.unionWith(fn(x,y){ x-y },a,b);
+            d := Dict.mapValues(fn(k,v){ trace(k)+v },a);
+            l := Result.unwrapOr(Set.empty(), Set.fromArray([3,1,2,1]));
+            r := Result.unwrapOr(Set.empty(), Set.fromArray([2,4]));
+            both := Set.intersection(l,r);
+            ((Dict.keys(c),Dict.values(c),Dict.values(Dict.unite(a,b)),Dict.values(d)),
+             (Dict.entries(Dict.intersection(a,b)),Dict.keys(Dict.difference(a,b)),Dict.values(a)),
+             (Set.toArray(Set.unite(l,r)),Set.toArray(both),Set.toArray(Set.difference(l,r)),
+              Set.toArray(Set.symmetricDifference(l,r)),Set.isSubset(both,l),Set.isSubset(l,r),Set.toArray(l)))
+        }
+    "#,
+        "1\n2\n3\n(([1, 2, 3, 4], [10, -2, 30, 44], [10, 22, 30, 44], [11, 22, 33]), ([(2, 20)], [1, 3], [10, 20, 30]), ([1, 2, 3, 4], [2], [1, 3], [1, 3, 4], true, false, [1, 2, 3]))",
+    );
+}
+
+#[test]
+fn collection_queue_and_list_indexing_agree_at_compile_time() {
+    agrees(
+        r#"
+        sample :: () {
+            q := Queue.enqueue(Queue.fromArray([1,2]),3);
+            onlyBack := Queue.enqueue(Queue.enqueue(Queue.empty(),4),5);
+            values := Queue.toArray(Queue.map(x=>x*2,q));
+            xs := List.fromArray(values);
+            ((Queue.isEmpty(q),Queue.peek(q),Queue.peek(onlyBack),Queue.toArray(q),values),
+             (List.isEmpty(xs),Array.isEmpty(values),List.size(xs),List.get(xs,1),List.get(xs,3)))
+        }
+        main :: () => (sample(),@eval(sample()));
+    "#,
+        &format!(
+            "({0}, {0})",
+            "((false, Some(1), Some(4), [1, 2, 3], [2, 4, 6]), (false, false, 3, Some(4), None))"
+        ),
+    );
+}
+
+#[test]
+fn collection_graph_operations_check_generations_and_keep_snapshot_edges() {
+    agrees(
+        r#"
+        main :: () {
+            (g1,a) := Graph.insert(Graph.empty(),1);
+            (g2,b) := Graph.insert(g1,2);
+            (g3,c) := Graph.insert(g2,3);
+            g := Graph.connect(Graph.connect(Graph.connect(g3,a,b),a,c),c,c);
+            (g4,d) := Graph.insert(Graph.remove(g,b),4);
+            changed := Graph.update(Graph.update(Graph.connect(g4,a,d),b,99),c,33);
+            cut := Graph.disconnect(Graph.disconnect(changed,a,b),a,c);
+            flipped := Graph.transpose(cut);
+            ((Graph.size(g),Graph.get(g,c),Graph.contains(g,b),Graph.hasEdge(g,a,c)),
+             (Graph.nodes(cut) == [a,d,c],Graph.contains(cut,b),Graph.get(cut,d),Graph.get(cut,c),Graph.hasEdge(cut,a,d)),
+             (Graph.edges(cut) == [(a,d),(c,c)], Graph.hasEdge(flipped,d,a),Graph.hasEdge(flipped,a,d),
+              Graph.foldLeft(fn(n,id,v){ n+v },0,flipped)))
+        }
+    "#,
+        "((3, Some(3), true, true), (true, false, Some(4), Some(33), true), (true, true, false, 38))",
+    );
+}
+
+#[test]
+fn collection_hash_collisions_update_one_key_and_retain_old_versions() {
+    agrees(
+        r#"
+        fixed :: Text -> u64 { (_) => 7 }
+        sample :: () {
+            a := HashMap.tryInsert(HashMap.withHasher(fixed),"a",1)?;
+            b := HashMap.tryInsert(a,"b",2)?;
+            c := HashMap.tryInsert(b,"a",3)?;
+            d := HashMap.tryRemove(c,"b")?;
+            e := HashMap.tryRemove(d,"missing")?;
+            normal := HashMap.fromArray([("a",3),("b",2)])?;
+            l := HashSet.tryInsert(HashSet.withHasher(fixed),"a")?;
+            r := HashSet.tryInsert(l,"b")?;
+            t := HashSet.fromArray(["b","a","b"])?;
+            u := HashSet.tryRemove(r,"a")?;
+            Ok(((HashMap.size(b),HashMap.get(b,"a"),HashMap.get(c,"a"),HashMap.get(c,"b")),
+                (HashMap.size(e),HashMap.get(e,"b"),HashMap.equal(c,normal)),
+                (HashSet.size(t),HashSet.equal(r,t),HashSet.toArray(u),HashSet.contains(l,"b"))))
+        }
+        main :: () => (sample(),@eval(sample()));
+    "#,
+        &format!(
+            "({0}, {0})",
+            r#"Ok(((2, Some(1), Some(3), Some(2)), (1, None, true), (2, true, ["b"], false)))"#
+        ),
+    );
+}
+
+#[test]
+fn collection_hash_signed_zero_nan_and_high_bits() {
+    agrees(
+        r#"
+        wide :: u257 -> u257 { (x) => x }
+        high :: u64 -> u64 { (x) => x }
+        sample :: () {
+            zeros := HashSet.fromArray([-0.0,0.0])?;
+            huge := Int.shiftLeft(wide(1),256);
+            values := HashMap.fromArray([(wide(1),2),(huge,3),(wide(0),4)])?;
+            sign := HashMap.fromArray([(high(0),1),(high(9223372036854775808),2),(high(1),3)])?;
+            rest := HashMap.tryRemove(sign,high(0))?;
+            nan := 0.0 / 0.0;
+            Ok(((HashSet.size(zeros),HashSet.tryContains(zeros,nan),Result.map(HashSet.size,HashSet.tryInsert(zeros,nan))),
+                (HashMap.size(values),HashMap.get(values,huge),HashMap.get(values,wide(1))),
+                (HashMap.size(rest),HashMap.get(rest,high(9223372036854775808)),HashMap.get(rest,high(0)))))
+        }
+        main :: () => sample();
+    "#,
+        "Ok(((1, Err(InvalidKey), Err(InvalidKey)), (3, Some(3), Some(2)), (2, Some(2), None)))",
+    );
+}
+
+#[test]
+fn collection_hash_randomized_operations_match_independent_map() {
+    let mut seed = 79_u32;
+    let mut model = std::collections::BTreeMap::new();
+    let mut steps = Vec::new();
+    for i in 0..480 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let key = ((seed >> 16) % 111) as i32 - 55;
+        if seed.is_multiple_of(3) {
+            model.remove(&key);
+            steps.push(format!("({key},None)"));
+        } else {
+            model.insert(key, i);
+            steps.push(format!("({key},Some({i}))"));
+        }
+    }
+    let expected = model.into_iter().collect::<Vec<_>>();
+    let source = format!(
+        r#"
+        update :: HashMap.Map(i32,i32) -> (i32,Option(i32)) -> Result(Dict.KeyError,HashMap.Map(i32,i32)) {{
+            (table,(k,Some(v))) => HashMap.tryInsert(table,k,v),
+            (table,(k,None)) => HashMap.tryRemove(table,k),
+        }}
+        main :: () {{
+            items := [{}];
+            table := Array.tryFold(update,HashMap.empty(),items)?;
+            colliding := Array.tryFold(update,HashMap.withHasher(x=>Int.bitAnd(hash(x),7)),items)?;
+            Ok((HashMap.equal(table,colliding),HashMap.size(table),Array.sortBy(match {{ ((k,_))=>k, }},HashMap.entries(table))))
+        }}
+    "#,
+        steps.join(",")
+    );
+    agrees(
+        &source,
+        &format!("Ok((true, {}, {expected:?}))", expected.len()),
+    );
+}
+
+#[test]
+fn collection_hash_set_operations_and_sorted_search_boundaries() {
+    agrees(
+        r#"
+        constant :: i32 -> u64 { (x) => 0 }
+        sample :: () {
+            a := Array.tryFold(HashSet.tryInsert, HashSet.withHasher(constant), [3,2,1,1])?;
+            b := HashSet.fromArray([2,4])?;
+            c := HashSet.unite(a,b);
+            sorted := Array.sort([1,4,2,2,0]);
+            nan := 0.0/0.0;
+            Ok(((Array.sort(HashSet.toArray(c)),Array.sort(HashSet.toArray(HashSet.symmetricDifference(a,b))),
+                HashSet.isSubset(b,c),HashSet.toArray(HashSet.intersection(a,b))),
+                (Array.distinct([3,1,3,2,1]),Array.distinct([1.0,nan]),Array.reverse(sorted)),
+                (Array.lowerBound(2,sorted),Array.upperBound(2,sorted),Array.binarySearch(2,sorted),
+                Array.binarySearch(3,sorted),Array.lowerBound(nan,[1.0,nan]),Array.upperBound(nan,[1.0,nan]))))
+        }
+        main :: () => sample();
+    "#,
+        "Ok((([1, 2, 3, 4], [1, 3, 4], true, [2]), (Ok([3, 1, 2]), Err(InvalidKey), [4, 2, 2, 1, 0]), (2, 4, Some(2), None, 1, 2)))",
+    );
+}
+
+#[test]
+fn collection_integer_algorithms_preserve_checked_and_wrapping_rules() {
+    agrees(
+        r#"
+        bit :: i1 -> i1 { (x) => x }
+        small :: i7 -> i7 { (x) => x }
+        wide :: u257 -> u257 { (x) => x }
+        sample :: () => (
+            (Int.gcd(-24,18),Int.gcd(small(-64),small(-1)),Int.gcd(small(-64),small(0)),Int.gcd(0,0)),
+            (Int.lcm(-12,15),Int.lcm(small(33),small(2)),Int.lcm(0,0),Int.checkedAbs(small(-64))),
+            (Int.pow(small(4),3),Int.checkedPow(small(4),3),Int.checkedPow(small(-4),3),Int.checkedPow(0,0)),
+            (Int.checkedPow(bit(-1),3),Int.checkedPow(bit(-1),2),Int.checkedPow(bit(0),1),Int.checkedPow(bit(0),0)),
+            (Int.sqrt(-1),Int.sqrt(0),Int.sqrt(15),Int.sqrt(16),Int.sqrt(Int.shiftLeft(wide(1),256))),
+            (Ord.clamp(0,2,8),Ord.clamp(3,2,1),Ord.min(2,3),Ord.max(2,3)));
+        main :: () => (sample(),@eval(sample()));
+    "#,
+        &format!(
+            "({0}, {0})",
+            "((Some(6), Some(1), None, Some(0)), (Some(60), None, Some(0), None), (-64, None, Some(-64), Some(1)), (Some(-1), None, Some(0), None), (None, Some(0), Some(3), Some(4), Some(340282366920938463463374607431768211456)), (Some(2), None, 2, 3))"
+        ),
+    );
+}
+
+#[test]
+fn collection_integer_square_roots_match_host_across_boundaries() {
+    let values = (0..=255_u128).chain([u64::MAX as u128, 1_u128 << 127, u128::MAX - 1, u128::MAX]);
+    let mut inputs = vec![];
+    let mut expected = vec![];
+    for x in values {
+        inputs.push(x.to_string());
+        expected.push(format!("Some({})", x.isqrt()));
+    }
+    let source = format!(
+        r#"
+        roots :: Array(u128) -> Array(Option(u128)) {{ (xs) => map(Int.sqrt, xs) }}
+        tiny :: u1 -> Option(u1) {{ (x) => Int.sqrt(x) }}
+        main :: () => (tiny(0),tiny(1),roots([{}]));
+    "#,
+        inputs.join(",")
+    );
+    agrees(
+        &source,
+        &format!("(Some(0), Some(1), [{}])", expected.join(", ")),
+    );
+}
+
+#[test]
+fn path_lexical_rules_are_independent_of_host_platform() {
+    agrees(
+        r#"
+        sample :: () => (
+            (Path.normalize(Path.Posix,"/a/../../b//./c/"),Path.join(Path.Posix,"a/b","../../.."),
+             Path.join(Path.Posix,"base","/other"),Path.normalize(Path.Posix,"")),
+            (Path.fileName(Path.Windows,"C:\\资料/天气.csv"),Path.parent(Path.Windows,"C:\\资料/天气.csv"),
+             Path.extension(Path.Posix,".gitignore"),Path.extension(Path.Posix,"archive.tar.gz")),
+            (Path.isAbsolute(Path.Windows,"C:file"),Path.isAbsolute(Path.Windows,"C:/file"),
+             Path.isAbsolute(Path.Windows,"\\file"),Path.isAbsolute(Path.Posix,"C:/file")),
+            (Path.join(Path.Windows,"C:/base/a","../b"),Path.join(Path.Windows,"C:/a","/b"),
+             Path.join(Path.Windows,"C:/a","D:other"),Path.normalize(Path.Windows,"C:foo\\..\\bar")));
+        main :: () => (sample(),@eval(sample()));
+    "#,
+        &format!(
+            "({0}, {0})",
+            r#"((Ok("/b/c"), Ok(".."), Ok("/other"), Ok(".")), (Ok(Some("天气.csv")), Ok(Some("C:\\资料")), Ok(None), Ok(Some("gz"))), (Ok(false), Ok(true), Ok(false), Ok(false)), (Ok("C:\\base\\b"), Ok("C:\\b"), Ok("D:other"), Ok("C:bar")))"#
+        ),
+    );
+}
+
+#[test]
+fn path_share_roots_and_invalid_input_are_explicit() {
+    agrees(
+        r#"
+        main :: () => (
+            (Path.normalize(Path.Windows,"//host/share/../../a"),Path.parent(Path.Windows,"//host/share/"),
+             Path.join(Path.Windows,"//host/share/a","/b"),Path.fileName(Path.Posix,"/")),
+            (Path.normalize(Path.Windows,"//host"),Path.normalize(Path.Windows,"//?/C:/file"),
+             Path.normalize(Path.Posix,"bad\0name"),Path.normalize(Path.Windows,"9:/x"),
+             Path.normalize(Path.Windows,"//host/share/a:b")));
+    "#,
+        r#"((Ok("\\\\host\\share\\a"), Ok(None), Ok("\\\\host\\share\\b"), Ok(None)), (Err(InvalidShare), Err(DevicePath), Err(InvalidPath), Err(InvalidPath), Err(InvalidPath)))"#,
+    );
+}

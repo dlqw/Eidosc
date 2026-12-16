@@ -1,0 +1,7 @@
+main :: () => (
+    File.readAllText("/denied/input.txt"),
+    Directory.list("/denied"),
+    Directory.create("/denied/other"),
+    Directory.list("/missing-xyz"),
+    Directory.list("/invalid")
+);

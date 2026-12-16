@@ -1,17 +1,26 @@
 mod arithmetic;
 mod builtins;
 mod constants;
+#[path = "../../runtime/deflate.rs"]
+mod deflate;
 mod display;
 mod execute;
+#[path = "../../runtime/locales_core.rs"]
+mod locales_core;
 mod parallel;
 mod profile;
 #[cfg(test)]
 mod reference;
+mod scalar;
 pub use execute::interpret;
 #[cfg(test)]
 use reference::reference;
 mod text;
+#[path = "../../runtime/unicode_core.rs"]
+mod unicode_core;
 mod value;
+#[path = "../../runtime/zones_core.rs"]
+mod zones_core;
 use crate::{ast::*, types::Ty, world::*};
 use std::{collections::BTreeMap, sync::Arc};
 use value::Target;
@@ -77,7 +86,20 @@ fn finish(v: Flow<Value>) -> Result<Value> {
         Err(Exit::Error(e)) => Err(e),
     }
 }
+// Ordinary returns close sockets inside the Eidos scope. Interpreter
+// faults (including exhausted fuel) must also release all pending sockets.
+#[derive(Default)]
+struct OpenSockets(Vec<usize>);
+impl Drop for OpenSockets {
+    fn drop(&mut self) {
+        for handle in self.0.drain(..).rev() {
+            crate::net::close(handle);
+        }
+    }
+}
+
 struct Machine<'a> {
+    sockets: OpenSockets,
     profile: Option<Box<profile::Profile>>,
     syntax: Option<&'a mut dyn SyntaxHost>,
     arguments: &'a [String],
@@ -86,8 +108,9 @@ struct Machine<'a> {
     constant: bool,
     fuel: usize,
     depth: usize,
-    callbacks: crate::registry::Registry<Value>,
-    output: String,
+    callbacks: Arc<std::sync::Mutex<crate::registry::Registry<Value>>>,
+    output: Arc<std::sync::Mutex<String>>,
+    failure: Arc<std::sync::OnceLock<Error>>,
 }
 pub use constants::fold as constants;
 const CONSTANT_STEPS: usize = 100_000;
@@ -96,6 +119,7 @@ const EVALUATION_DEPTH: usize = 96;
 impl<'a> Machine<'a> {
     fn new(world: &'a World, constant: bool) -> Self {
         Self {
+            sockets: Default::default(),
             profile: None,
             syntax: None,
             arguments: &[],
@@ -105,7 +129,8 @@ impl<'a> Machine<'a> {
             fuel: if constant { CONSTANT_STEPS } else { 50_000_000 },
             depth: 0,
             callbacks: Default::default(),
-            output: String::new(),
+            output: Default::default(),
+            failure: Default::default(),
         }
     }
     fn step_budget(&mut self, at: usize, n: usize) -> Flow<()> {

@@ -154,10 +154,56 @@ Derive :: module {
         },
     }
 
-    pub bounds :: List((Text, ParameterKind)) -> List((Text, FieldType)) {
-        (Nil) => Nil,
-        (Cons((p, ValueKind), rest)) => Cons(("Serialize", NamedType(p)), bounds(rest)),
-        (Cons(_, rest)) => bounds(rest),
+    pub bounds :: Text -> List((Text, ParameterKind)) -> List((Text, FieldType)) {
+        (_, Nil) => Nil,
+        (protocolName, Cons((p, ValueKind), rest)) => Cons((protocolName, NamedType(p)), bounds(protocolName, rest)),
+        (protocolName, Cons(_, rest)) => bounds(protocolName, rest),
+    }
+
+    decodeValue :: (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+        (site, FunctionType(_, _, _), _, _) => Syntax.failField(site, "cannot deserialize a function field"),
+        (site, QuantifiedType(_, _), _, _) => Syntax.failField(site, "cannot deserialize a quantified field"),
+        (site, _, key, obj) => Syntax.atField(site, quote { Json.decodeField($key, $obj)? }),
+    }
+
+    inputs :: Syntax(Expr) -> List(FieldType) -> i32 -> Syntax(Expr) ->
+              (List(Syntax(Expr)), Syntax(Expr)) {
+        (_, Nil, _, _) => (Nil, quote { Nil }),
+        (ctor, Cons(ty, rest), i, obj) => {
+            site := (ctor, i);
+            key := Syntax.text(Syntax.fieldName(site));
+            arg := decodeValue(site, ty, key, obj);
+            (args, names) := inputs(ctor, rest, i + 1, obj);
+            (Cons(arg, args), quote { Cons($key, $names) })
+        },
+    }
+
+    decoders :: List(Variant(Syntax(Expr))) -> List((List(Syntax(Expr)), Syntax(Expr))) {
+        (Nil) => {
+            tag := Syntax.fresh();
+            pos := Syntax.fresh();
+            args := Cons(tag, Cons(pos, Cons(Syntax.fresh(), Nil)));
+            body := quote { Err(Json.At($pos, Nil, Json.UnknownVariant($tag))) };
+            Cons((args, body), Nil)
+        },
+        (Cons(Constructor(name, ctor, types), rest)) => {
+            payload := Syntax.fresh();
+            obj := Syntax.fresh();
+            (fields, names) := inputs(ctor, types, 0, obj);
+            value := Syntax.call(ctor, fields);
+            construct := Syntax.lambda(obj, quote { Ok($value) });
+            body := quote { Json.decodeRecord($payload, $names, $construct) };
+            args := Cons(Syntax.text(name), Cons(Syntax.fresh(), Cons(payload, Nil)));
+            Cons((args, body), decoders(rest))
+        },
+    }
+
+    pub deserializer :: List(Variant(Syntax(Expr))) -> Syntax(Expr) {
+        (variants) => {
+            input := Syntax.fresh();
+            cases := Syntax.cases(decoders(variants));
+            Syntax.lambda(input, quote { Json.decodeTagged($input, $cases) })
+        },
     }
 
     pub functor :: List((Text, ParameterKind)) -> List((Text, ParameterKind)) ->
@@ -183,6 +229,13 @@ pub Accessors :: macro Declaration(Syntax(Expr)) -> Projections(Syntax(Expr)) {
 pub Serialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
     (Declaration(_, params, variants)) => {
         method := Syntax.cases(Derive.serializers(variants));
-        Implementation("Serialize", Derive.bounds(params), Cons(("serialize", method), Nil))
+        Implementation("Serialize", Derive.bounds("Serialize", params), Cons(("serialize", method), Nil))
+    },
+}
+
+pub Deserialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (Declaration(_, params, variants)) => {
+        method := Derive.deserializer(variants);
+        Implementation("Deserialize", Derive.bounds("Deserialize", params), Cons(("deserialize", method), Nil))
     },
 }

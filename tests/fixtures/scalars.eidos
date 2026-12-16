@@ -1,0 +1,44 @@
+logic :: i7 -> i7 -> (i7, i7, i7, i7, i7, i7, i7, i7, usize) {
+    (x, y) => (
+        Int.bitAnd(x, y),
+        Int.bitOr(x, y),
+        Int.bitXor(x, y),
+        Int.bitNot(x),
+        Int.shiftLeft(x, 1),
+        Int.shiftRight(x, 2),
+        Int.shiftLeft(x, 128),
+        Int.shiftRight(x, 18446744073709551615),
+        Int.width(x)
+    )
+}
+
+cast :: i65 -> (Option(u24), u24, u24, i257, i7) {
+    (x) => (
+        Int.checkedCast(x),
+        Int.wrapCast(x),
+        Int.saturatingCast(x),
+        Int.wrapCast(x),
+        Int.saturatingCast(x)
+    )
+}
+
+bytes :: u24 -> (Array(u8), Array(u8), Option(u24), Option(u24), Option(i7), Option(i7)) {
+    (x) => {
+        a := Int.toBytesLE(x);
+        b := Int.toBytesBE(x);
+        (
+            a,
+            b,
+            Int.fromBytesLE(a),
+            Int.fromBytesBE(b),
+            Int.fromBytesBE([127]),
+            Int.fromBytesBE([128])
+        )
+    },
+}
+
+limits :: () -> (i65, u7, i7, u1) {
+    () => (Int.minValue(), Int.maxValue(), Int.maxValue(), Int.minValue())
+}
+
+main :: () => (logic(-31, 7), cast(-129), cast(16777216), bytes(1193046), limits(), @eval(limits()));

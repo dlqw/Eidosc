@@ -18,9 +18,11 @@ pub(super) fn reference(world: &World, entry: &str) -> Result<String> {
     ))?;
     if t != Ty::unit() {
         m.output
+            .lock()
+            .unwrap()
             .push_str(&format!("{}\n", display::Public(&value, m.world)))
     }
-    Ok(m.output)
+    Ok(Arc::into_inner(m.output).unwrap().into_inner().unwrap())
 }
 fn pattern(p: &Pat, v: &Value, env: &mut Env) -> bool {
     match (p, v) {
@@ -197,7 +199,9 @@ impl Machine<'_> {
                             Value::Array(_) if n == "map" => {
                                 return self.builtin("#map_array", args, t, at);
                             }
-                            Value::Int(_) => "i32".into(),
+                            Value::Int(_, int) | Value::Wide(_, int) => {
+                                format!("{}{}", if int.signed { 'i' } else { 'u' }, int.bits)
+                            }
                             Value::Bool(_) => "bool".into(),
                             Value::Text(_) => "Text".into(),
                             _ => return Err(fault(at, "cannot resolve method in evaluator")),

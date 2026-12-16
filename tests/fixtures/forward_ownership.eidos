@@ -1,0 +1,12 @@
+via :: (Array(i32) -> Array(i32)) -> List(Array(i32)) -> List(Array(i32)) {
+    (f, xs) => xs.map(f),
+}
+main :: () {
+    tail := Cons([2],Cons([3,4],Nil));
+    items := Cons([1],tail);
+    k := [5,6];
+    mapped := via(xs => Array.append(xs,len(k)), items);
+    lengths := mapped.map(len);
+    values := mapEffect(x => trace(len(x)), tail);
+    (List.toArray(mapped), List.toArray(lengths), List.toArray(values), List.toArray(tail), k)
+}

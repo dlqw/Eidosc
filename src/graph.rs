@@ -62,6 +62,33 @@ impl<T: Clone> Graph<T> {
         }
         self
     }
+    pub fn nodes(&self) -> Vec<NodeId> {
+        self.0
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, node)| {
+                node.value.as_ref().map(|_| NodeId {
+                    slot,
+                    generation: node.generation,
+                })
+            })
+            .collect()
+    }
+    pub fn update(mut self, id: NodeId, value: T) -> Self {
+        if self.find(id).is_some() {
+            Arc::make_mut(&mut self.0).slots[id.slot].value = Some(value);
+        }
+        self
+    }
+    pub fn disconnect(mut self, from: NodeId, to: NodeId) -> Self {
+        if self.find(from).is_some() && self.find(to).is_some() {
+            Arc::make_mut(&mut self.0).slots[from.slot]
+                .edges
+                .retain(|&id| id != to);
+        }
+        self
+    }
     pub fn connect(mut self, from: NodeId, to: NodeId) -> Self {
         if self.find(from).is_some() && self.find(to).is_some() {
             let edges = &mut Arc::make_mut(&mut self.0).slots[from.slot].edges;

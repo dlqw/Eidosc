@@ -1,0 +1,151 @@
+Async :: module {
+    pub cancelled :: Token ->{IO} bool { (Probe(check)) => check() }
+
+    pub cancel :: Task(a) ->{IO} bool {
+        (Job(state)) => change(state, match {
+            (Pending) => (Stopped, true),
+            (other) => (other, false),
+        }),
+    }
+
+    stopped :: Async.Shared(State(a)) ->{IO} bool {
+        (state) => change(state, match {
+            (Stopped) => (Stopped, true),
+            (other) => (other, false),
+        }),
+    }
+
+    finish :: Async.Shared(State(a)) -> a ->{IO} () {
+        (state, value) => change(state, match {
+            (Pending) => (Finished(value), ()),
+            (other) => (other, ()),
+        }),
+    }
+
+    pub withTask :: (Token ->{IO} a) -> (Task(a) ->{IO} b) ->{IO} Result(Error, b) {
+        (work, body) => {
+            state := create(Pending);
+            task := Job(state);
+            answer := fork(
+                fn() { finish(state, work(Probe(fn() { stopped(state) }))) },
+                fn() {
+                    value := body(task);
+                    _ := change(state, old => (Stopped, ()));
+                    value
+                }
+            );
+            Option.toResult(SpawnFailed, answer)
+        },
+    }
+
+    clock :: () ->{IO} Result(Error, u64) {
+        () => Option.toResult(ClockFailed, Clock.monotonicNanos()),
+    }
+
+    limit :: Wait -> Option(u64) {
+        (ForMillis(ms)) => Some(ms),
+        (ForTask(_, ms)) => Some(ms),
+        (_) => None,
+    }
+
+    interrupted :: Wait ->{IO} bool {
+        (UntilCancelled(token)) => cancelled(token),
+        (ForTask(token, _)) => cancelled(token),
+        (_) => false,
+    }
+
+    @tailrec
+    retry :: Wait -> u64 -> (() ->{IO} Result(Error, a)) ->{IO} Result(Error, a) {
+        (wait, start, attempt) => match {
+            (true) => Err(Cancelled),
+            (false) => match {
+                (Err(WouldBlock)) => match {
+                    (NoWait) => Err(WouldBlock),
+                    (_) => {
+                        expired := elapsed(wait, start)?;
+                        match {
+                            (true) => Err(Timeout),
+                            (false) => {
+                                _ := pause();
+                                retry(wait, start, attempt)
+                            },
+                        }(expired)
+                    },
+                }(wait),
+                (answer) => answer,
+            }(attempt()),
+        }(interrupted(wait)),
+    }
+
+    elapsed :: Wait -> u64 ->{IO} Result(Error, bool) {
+        (wait, start) => match {
+            (None) => Ok(false),
+            (Some(ms)) => {
+                now := clock()?;
+                Ok((now - start) / 1000000 >= ms)
+            },
+        }(limit(wait)),
+    }
+
+    waitFor :: Wait -> (() ->{IO} Result(Error, a)) ->{IO} Result(Error, a) {
+        (wait, attempt) => match {
+            (None) => retry(wait, 0, attempt),
+            (Some(_)) => {
+                start := clock()?;
+                retry(wait, start, attempt)
+            },
+        }(limit(wait)),
+    }
+
+    pub await :: Task(a) -> Wait ->{IO} Result(Error, a) {
+        (Job(state), wait) => waitFor(wait, fn() {
+            change(state, match {
+                (Pending) => (Pending, Err(WouldBlock)),
+                (Stopped) => (Stopped, Err(Cancelled)),
+                (Finished(value)) => (Finished(value), Ok(value)),
+            })
+        }),
+    }
+
+    pub runFor :: u64 -> (Token ->{IO} a) ->{IO} Result(Error, a) {
+        (ms, work) => Result.flatten(withTask(work, task => await(task, ForMillis(ms)))),
+    }
+
+    pub withChannel :: usize -> (Channel(a) ->{IO} b) ->{IO} Result(Error, b) {
+        (0, _) => Err(InvalidCapacity),
+        (capacity, body) => {
+            state := create((false, Queue.empty()));
+            value := body(Pipe(capacity, state));
+            _ := change(state, old => ((true, Queue.empty()), ()));
+            Ok(value)
+        },
+    }
+
+    pub close :: Channel(a) ->{IO} bool {
+        (Pipe(_, state)) => change(state, match {
+            ((closed, queue)) => ((true, queue), closed == false),
+        }),
+    }
+
+    pub send :: Channel(a) -> a -> Wait ->{IO} Result(Error, ()) {
+        (Pipe(capacity, state), value, wait) => waitFor(wait, fn() {
+            change(state, match {
+                ((true, queue)) => ((true, queue), Err(Closed)),
+                ((false, queue)) if (Queue.size(queue) >= capacity) => ((false, queue), Err(WouldBlock)),
+                ((false, queue)) => ((false, Queue.enqueue(queue, value)), Ok(())),
+            })
+        }),
+    }
+
+    pub receive :: Channel(a) -> Wait ->{IO} Result(Error, a) {
+        (Pipe(_, state), wait) => waitFor(wait, fn() {
+            change(state, match {
+                ((closed, queue)) => match {
+                    (Some((item, rest))) => ((closed, rest), Ok(item)),
+                    (None) if (closed) => ((true, queue), Err(Closed)),
+                    (None) => ((false, queue), Err(WouldBlock)),
+                }(Queue.dequeue(queue)),
+            })
+        }),
+    }
+}

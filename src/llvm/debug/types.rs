@@ -1,4 +1,4 @@
-//! Debugger views of the same unpacked products used in generated IR.
+//! Debugger views of the same products used in generated IR.
 //! Sizes, alignment and member offsets in LLVM debug metadata are in bits.
 use super::*;
 
@@ -9,6 +9,18 @@ pub(super) struct Description {
     align: usize,
 }
 impl Description {
+    // Match i8/i16/i32/i64/i128 ABI alignments on the supported 64-bit
+    // targets. DIBasicType retains the logical bit width, while enclosing
+    // records use the allocation size, including tail padding.
+    pub fn scalar(id: usize, width: usize) -> Self {
+        let align = width.next_power_of_two().clamp(8, 128);
+        Self {
+            id,
+            bits: width.next_multiple_of(align),
+            align,
+        }
+    }
+
     pub fn natural(id: usize, bits: usize) -> Self {
         Self {
             id,
@@ -69,6 +81,7 @@ impl Metadata {
                 fields,
                 at,
                 &w.data[t.root()].field_names[0],
+                false,
             )?
         } else if w.data.contains_key(t.root()) {
             self.variants(w, t, at)?
@@ -103,7 +116,7 @@ impl Metadata {
         fields: &[Ty],
         at: usize,
     ) -> Result<Description> {
-        self.named_fields(w, name, fields, at, &[])
+        self.named_fields(w, name, fields, at, &[], false)
     }
 
     fn named_fields(
@@ -113,17 +126,22 @@ impl Metadata {
         fields: &[Ty],
         at: usize,
         names: &[Option<String>],
+        packed: bool,
     ) -> Result<Description> {
         let fields = fields
             .iter()
             .enumerate()
             .map(|(i, t)| {
+                let mut desc = self.describe(w, t, at)?;
+                if packed {
+                    desc.align = 8;
+                }
                 Ok((
                     names
                         .get(i)
                         .and_then(Clone::clone)
                         .unwrap_or_else(|| format!("_{i}")),
-                    self.describe(w, t, at)?,
+                    desc,
                 ))
             })
             .collect::<Result<_>>()?;
@@ -136,7 +154,14 @@ impl Metadata {
             .into_iter()
             .zip(&w.data[t.root()].field_names)
         {
-            let payload = self.named_fields(w, &format!("{t}.{name}"), &types, at, names)?;
+            let payload = self.named_fields(
+                w,
+                &format!("{t}.{name}"),
+                &types,
+                at,
+                names,
+                layout::compact_cons(t) && name == "Cons",
+            )?;
             if payload.bits != 0 {
                 fields.push((name, payload));
             }

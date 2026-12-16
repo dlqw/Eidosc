@@ -3,6 +3,7 @@
 use super::*;
 
 use layout::OptionLayout;
+mod result;
 
 impl Backend<'_> {
     pub(super) fn file_operation(&mut self, name: &str, result: &Ty, at: usize) -> Result<String> {
@@ -14,6 +15,10 @@ impl Backend<'_> {
         self.format_runtime = true;
         if self.symbols.insert("file.runtime".into()) {
             self.output.push_str("declare ptr @eidos_rt_open(ptr, i64, i32)\ndeclare void @eidos_rt_close(ptr)\ndeclare i32 @eidos_rt_write(ptr, ptr, i64)\n");
+        }
+        if name.starts_with("File.try") {
+            self.try_file_operation(name, &key, result, at)?;
+            return Ok(key);
         }
         match name {
             "File.writeText" | "File.writeBytes" => writeln!(

@@ -28,6 +28,7 @@ pub struct Module {
     producers: std::sync::OnceLock<Result<crate::representation::Constructors>>,
     pub bodies: Map<String, FunctionIr>,
     constant: bool,
+    pub(crate) reuse_nodes: bool,
 }
 #[derive(Clone, Debug)]
 pub struct FunctionIr {
@@ -273,6 +274,7 @@ impl Module {
     fn compile_with(w: &World, constants: &[&Expr], reuse: bool) -> Result<Self> {
         let mut module = Self {
             constant: !constants.is_empty(),
+            reuse_nodes: reuse,
             ..Self::default()
         };
         for (key, f) in &w.functions {
@@ -306,6 +308,9 @@ impl Module {
             )?;
         }
         local_calls::resolve_returns(w, &mut module);
+        if !module.constant {
+            fusion::list_folds(&mut module);
+        }
         for body in module.bodies.values_mut() {
             if !module.constant {
                 fusion::ranges(body);

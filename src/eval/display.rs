@@ -77,7 +77,8 @@ impl Value {
                 return Ok(());
             }
             Callback(_) => return f.write_str("<callback>"),
-            Int(i) => return write!(f, "{i}"),
+            Int(i, _) => return write!(f, "{i}"),
+            Wide(i, _) => return write!(f, "{i}"),
             Single(x) => return write!(f, "{x:?}"),
             Real(x) => return write!(f, "{x:?}"),
             Bool(b) => return write!(f, "{b}"),
@@ -85,6 +86,7 @@ impl Value {
             Syntax(e) => return write!(f, "{e}"),
             Graph(_) => return f.write_str("<graph>"),
             Id(id) => return write!(f, "{id:?}"),
+            Shared(_) => return f.write_str("<shared>"),
             Builder(_) => return f.write_str("<builder>"),
             File(_) => return f.write_str("<file>"),
             Function(..) => return f.write_str("<function>"),
@@ -139,7 +141,10 @@ mod tests {
     fn printing_a_deep_spine_does_not_consume_native_stack() {
         let mut value = Value::tag("Nil", vec![]);
         for i in 0..100_000 {
-            value = Value::tag("Cons", vec![Value::Int(i), value]);
+            value = Value::tag(
+                "Cons",
+                vec![Value::Int(i, crate::numeric::Integer::I32), value],
+            );
         }
         let output = value.to_string();
         assert!(output.starts_with("Cons(99999, Cons(99998, "));

@@ -26,6 +26,8 @@ cargo build --locked --release
 
 [文件测试](../tests/files.rs)已经对比了解释器和两个原生后端的结果，并且使用[独立计数程序](../tests/fixtures/count_file.c)核对了打开和关闭的次数。测试也检查了回调使用 `?` 提前返回的情况。
 
+[文件读取器](../src/llvm/file_read.ll)会在缓冲区填满后先检查是否还有一个字节可读。因为文件的长度可能刚好等于缓冲区的容量，所以读取器只会在确实读到新字节时申请更大的空间。读取器会保留这个字节，并且不会读取超过调用者指定上限的数据。[边界测试](../tests/files.rs)已经覆盖了 4096 和 8192 字节附近的输入。
+
 ## 如何按块处理二进制数据
 
 [分块读取示例](../examples/chunks.eidos)会统计输入文件的块数和字节数。我们接下来会把示例的源文件作为输入。因为 `Array.size` 会返回 `usize`，所以示例会按目标平台的指针宽度累计字节数。
@@ -42,3 +44,41 @@ cargo build --locked --release
 [原生后端](../src/llvm/file.rs)会在回调只读时复用同一个缓冲区。如果回调可能保存数据块，后端就会把当前数据块的所有权交给回调。此时回调可以把各个块保存在数组中。内存报告会分别显示 `reuse after read-only step` 和 `transfer each chunk`。
 
 [嵌套文件测试](../tests/fixtures/scope_lifetime.eidos)会分别触发外层打开失败、内层打开失败、回调提前返回和正常返回。[宿主计数器](../tests/fixtures/scope_lifetime.c)会检查每轮的七次打开请求和五次成功打开后的关闭操作。每个已打开的句柄必须只关闭一次，并且内层句柄必须先于外层句柄关闭。宿主还会核对闭包捕获的共享数组是否已经全部释放。
+
+## 程序怎样区分文件错误
+
+[分块复制示例](../examples/file_results.eidos)会先打开源文件，再独占创建目标文件。我们可以在项目根目录执行下面的命令。首次复制成功后，程序会返回实际写入的字节数。因为目标路径已经存在，所以再次执行同一条命令时，程序会返回 `Err(AlreadyExists)`，并且会保留原文件。
+
+```powershell
+.\target\release\eidosc.exe run examples/file_results.eidos -- examples/files.eidos files-copy.eidos
+```
+
+[文件模块](../stdlib/file.eidos)已经提供了 `File.readAllText`、`File.readAllBytes`、`File.writeAllText` 和 `File.writeAllBytes`。这四个函数会接收路径，并且会返回 `Result(File.Error, a)`。两个写入函数会清空已有文件，写入成功时会返回 `Ok(())`。需要保留已有文件的程序可以使用 `File.tryWithCreate`。
+
+| 操作 | 程序将收到的结果 |
+| --- | --- |
+| `File.tryWithRead`、`File.tryWithWrite` 和 `File.tryWithCreate` | 空路径或包含空字符的路径会产生 `InvalidPath`。运行时会根据操作系统返回的错误报告 `NotFound`、`AlreadyExists`、`PermissionDenied` 或 `OpenFailed`。打开失败时，程序会跳过回调。 |
+| `File.tryReadText` | 读取失败时，程序会收到 `ReadFailed`。如果字节序列不符合 UTF-8 编码，程序会收到 `InvalidUtf8(offset)`。偏移量从本次读取的第一个字节开始计算，并且从零开始计数。 |
+| `File.tryReadBytes` 和 `File.tryFoldBytes` | 长度参数已经采用了 `usize`。如果长度超过了 `isize` 的最大值，两者都会在读取之前返回 `InvalidCount`。单次读取零字节会成功并且返回空数组，分块读取零字节则会产生 `InvalidCount`。读取失败会产生 `ReadFailed`。 |
+| `File.tryWriteText` 和 `File.tryWriteBytes` | 写入或刷新失败会产生 `WriteFailed`。作用域不会撤销已经完成的写入。 |
+| 回调退出 | [运行时](../runtime/file.rs)会关闭文件。回调已经返回了错误时，程序会保留该错误。只有回调成功并且关闭失败时，程序才会收到 `CloseFailed`。 |
+
+迁移时，程序可以保留原来的参数顺序，并把 `File.withRead` 和 `File.readText` 分别换成 `File.tryWithRead` 和 `File.tryReadText`。因为作用域会直接返回回调的 `Result`，所以程序可以在回调中用 `?` 提前返回。`File.tryFoldBytes` 的回调也会返回 `Result`。回调一旦失败，折叠就会停止，程序仍然可以在外层作用域中读取剩余数据。原来的 `Option` 和布尔值接口仍然可用。
+
+[文件测试](../tests/files.rs)已经对照了三种执行方式，并且通过[故障注入](../tests/fixtures/count_file.c)验证了读写和关闭同时出现问题时的错误优先级和内存释放情况。
+
+## 程序怎样在不同平台上处理路径
+
+[路径模块](../stdlib/path.eidos)会把 `Path.Posix` 或 `Path.Windows` 作为第一个参数。因为这些函数只会处理文本，所以程序可以在编译期使用它们，并且可以在同一台机器上处理两种路径。
+
+| 调用 | 程序将得到的结果 |
+| --- | --- |
+| `Path.normalize(Path.Posix, "/a/../../b/./c")` | 函数会返回 `Ok("/b/c")`。绝对路径的上级目录不会超过根目录。 |
+| `Path.join(Path.Posix, "a/b", "../../..")` | 函数会返回 `Ok("..")`。相对路径会保留无法抵消的上级目录。 |
+| `Path.join(Path.Windows, "C:/a", "/b")` | 函数会返回 `Ok("C:\\b")`。没有盘符的根路径会沿用基础路径的卷。带有自己卷名的子路径会取代基础路径。 |
+| `Path.isAbsolute(Path.Windows, "C:log")` | 函数会返回 `Ok(false)`。盘符后的路径仍然相对于该盘的当前目录。 |
+| `Path.extension(Path.Posix, ".gitignore")` | 函数会返回 `Ok(None)`。只有开头的点不会形成扩展名。 |
+
+`normalize` 会把空路径转换成当前目录 `"."`。`parent` 和 `fileName` 会先处理路径中的点和上级目录，再读取相应的部分。根目录没有父目录或文件名。Windows 的网络共享路径会把服务器和共享名一起作为根目录。缺少共享名时，函数会返回 `InvalidShare`。设备路径会返回 `DevicePath`，包含空字符的路径会返回 `InvalidPath`。
+
+这些操作不会读取文件系统，也不会解析符号链接或验证操作系统保留的文件名。因为符号链接可能改变上级目录的实际位置，所以程序不能用字符串规范化结果判断文件是否位于某个指定目录中。[路径测试](../tests/semantics.rs)已经验证了共享路径、中文文件名以及编译期与运行时的一致性。

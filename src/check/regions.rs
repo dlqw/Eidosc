@@ -8,26 +8,41 @@ enum Capability {
     Reader,
     Writer,
     Callback,
+    Stream,
+    Listener,
+    Socket,
 }
 
 impl Capability {
     fn open(name: &str) -> Option<Self> {
         match name {
+            "Net.withTcp" | "Net.withAccepted" => Some(Self::Stream),
+            "Net.withListener" => Some(Self::Listener),
+            "Net.withUdp" => Some(Self::Socket),
             "Callback.withScoped" => Some(Self::Callback),
             "buildArray" => Some(Self::Builder),
-            "File.withRead" => Some(Self::Reader),
-            "File.withWrite" | "File.withCreate" => Some(Self::Writer),
+            "File.withRead" | "File.tryWithRead" => Some(Self::Reader),
+            "File.withWrite" | "File.tryWithWrite" | "File.withCreate" | "File.tryWithCreate" => {
+                Some(Self::Writer)
+            }
             _ => None,
         }
     }
     fn action(name: &str) -> Option<(Self, usize)> {
         match name {
+            "Net.port" => Some((Self::Listener, 0)),
+            "Net.udpPort" => Some((Self::Socket, 0)),
+            "Net.sendTo" => Some((Self::Socket, 4)),
+            "Net.receiveFrom" => Some((Self::Socket, 1)),
+            "Net.read" | "Net.writeAll" => Some((Self::Stream, 2)),
             "Callback.invokeScoped" => Some((Self::Callback, 1)),
             "push" => Some((Self::Builder, 1)),
-            "File.readText" => Some((Self::Reader, 0)),
-            "File.readBytes" => Some((Self::Reader, 1)),
-            "File.foldBytes" => Some((Self::Reader, 3)),
-            "File.writeText" | "File.writeBytes" => Some((Self::Writer, 1)),
+            "File.readText" | "File.tryReadText" => Some((Self::Reader, 0)),
+            "File.readBytes" | "File.tryReadBytes" => Some((Self::Reader, 1)),
+            "File.foldBytes" | "File.tryFoldBytes" => Some((Self::Reader, 3)),
+            "File.writeText" | "File.tryWriteText" | "File.writeBytes" | "File.tryWriteBytes" => {
+                Some((Self::Writer, 1))
+            }
             _ => None,
         }
     }
@@ -51,11 +66,32 @@ impl<'a> Regions<'a> {
         {
             if let Some(cap) = Capability::open(n) {
                 let (callback, init) = args.split_last().ok_or_else(|| invalid(e.at))?;
-                if init.len() != usize::from(cap != Capability::Builder) {
+                let expected = match n.as_str() {
+                    "buildArray" => 0,
+                    "Net.withTcp" => 3,
+                    "Net.withAccepted" | "Net.withListener" | "Net.withUdp" => 2,
+                    _ => 1,
+                };
+                if init.len() != expected {
                     return Err(invalid(e.at));
                 }
-                for arg in init {
-                    self.visit(arg)?
+                for (i, arg) in init.iter().enumerate() {
+                    if n == "Net.withAccepted" && i == 0 {
+                        let Node::Var(name) = &arg.node else {
+                            return Err(invalid(arg.at));
+                        };
+                        if self
+                            .0
+                            .iter()
+                            .rev()
+                            .find(|(n, _)| *n == name)
+                            .is_none_or(|(_, c)| *c != Capability::Listener)
+                        {
+                            return Err(invalid(arg.at));
+                        }
+                    } else {
+                        self.visit(arg)?;
+                    }
                 }
                 let Node::Lambda(arms) = &callback.node else {
                     return Err(invalid(callback.at));
@@ -92,7 +128,7 @@ impl<'a> Regions<'a> {
                 if found.is_none_or(|(_, c)| *c != cap) {
                     return Err(invalid(handle.at));
                 }
-                if n == "File.foldBytes" {
+                if matches!(n.as_str(), "File.foldBytes" | "File.tryFoldBytes") {
                     self.visit(&rest[0])?;
                     self.visit(&rest[2])?;
                     // This exact lambda is invoked synchronously and never
@@ -114,7 +150,13 @@ impl<'a> Regions<'a> {
                     || Capability::open(n).is_some()
                     || matches!(
                         e.ty.root(),
-                        "Callback.Scoped" | "Builder" | "File.Reader" | "File.Writer"
+                        "Net.Stream"
+                            | "Net.Listener"
+                            | "Net.Socket"
+                            | "Callback.Scoped"
+                            | "Builder"
+                            | "File.Reader"
+                            | "File.Writer"
                     ) =>
             {
                 Err(invalid(e.at))

@@ -1,6 +1,8 @@
 //! The Eidos compilation pipeline. Lower checked programs to verified control flow.
 mod ast;
 mod check;
+#[path = "../runtime/clock.rs"]
+mod clock;
 mod components;
 mod driver;
 mod effects;
@@ -13,15 +15,21 @@ mod ir;
 mod kind;
 mod llvm;
 mod native;
+#[path = "../runtime/net.rs"]
+mod net;
 mod numeric;
 mod optimize;
 mod parallel;
 mod parse;
 mod project;
+#[path = "../runtime/random.rs"]
+mod random;
 mod registry;
 mod representation;
 mod simd;
 mod solve;
+#[path = "../runtime/system.rs"]
+mod system;
 mod types;
 mod world;
 

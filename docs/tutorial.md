@@ -83,3 +83,22 @@ cargo test --locked --test project inventory_reconciles
 ```
 
 因为两种执行方式会读取同一份输入，并且输出顺序已经由映射和队列确定了，所以哈希比较应当返回 `True`。[项目测试](../tests/project.rs)还会用独立的 JSON 解析器核对结果，并且会检查文件缺失、无效的 UTF-8、重复编号、整数溢出和失败后重试的行为。
+
+## 我们将怎样读取之前写出的数据
+
+我们接下来先运行[反序列化示例](../examples/json_decode.eidos)。程序会用 `serialize` 写出带有递归结构的记录，再用 `Json.decode` 把文本读回 `Packet(u257)`。当程序返回 `Ok(true)` 时，两次编码的文本已经完全相同了。随后，我们可以按[错误定位说明](json.md)读取字段路径和字节位置。
+
+## 我们将怎样在本机传输一段文本
+
+我们接下来会运行[异步数据报示例](../examples/async_datagram.eidos)。这个示例会在本机的两个线程之间传递 UTF-8 文本。因为操作系统会为接收方分配端口，所以运行示例时不需要提前选择端口。
+
+```powershell
+& $compiler interpret examples/async_datagram.eidos
+& $compiler run examples/async_datagram.eidos
+```
+
+工作线程会在 `127.0.0.1` 上创建 UDP 套接字，并且会通过容量为一的通道把端口号发给调用线程。套接字会始终留在创建它的回调中。调用线程收到端口号后会创建自己的套接字，再发送经过 gzip 压缩和 Base64 编码的数据。
+
+`Async.await` 会先返回任务的结果。因为接收操作本身也可能失败，所以程序会分别用 `Task` 和 `Network` 保存这两种错误。程序随后会检查 UTF-8、解码 Base64，并且会用原始文本的字节长度限制解压结果。两次执行都应当输出 `Ok(true)`。这表示接收方收到的内容在解码和解压后已经逐字节通过了验证。
+
+至于面向真实用户的输出，程序可以采用[地区示例](../examples/locale.eidos)中的做法。程序会先用 `Locale.named` 选择地区，再用 `Locale.decimal` 显示十进制值。因为货币符号和业务上的舍入要求需要由应用程序决定，所以示例会保留输入值原有的小数位数。

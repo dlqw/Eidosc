@@ -1123,3 +1123,85 @@ fn incomplete_body_before_an_attribute_preserves_the_following_definition() {
     assert_eq!(response(&replies, 1)["range"]["start"]["line"], 3);
     assert!(eidosc::check(source).is_err());
 }
+
+#[test]
+fn scalar_integer_hovers_and_completions_respect_type_positions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = url::Url::from_file_path(tmp.path().join("integers.eidos"))
+        .unwrap()
+        .to_string();
+    let text = "read :: Text -> Result(Int.ParseError,u257) { (s) => Int.parse(s) } f :: i7 -> i7 { (u257) => u257 }";
+    let ty = text.find("u257").unwrap();
+    let call = text.find("parse(s)").unwrap();
+    let local = text.rfind("u257").unwrap();
+    let replies = run(vec![
+        init(),
+        open(&url, text),
+        request(1, "hover", &url, ty + 1),
+        request(2, "completion", &url, ty + 4),
+        request(3, "hover", &url, call + 2),
+        request(4, "hover", &url, local + 1),
+        request(5, "completion", &url, call),
+        stop(),
+        exit(),
+    ]);
+    assert_eq!(
+        response(&replies, 1)["contents"]["value"],
+        "u257 :: Type (257-bit unsigned integer)"
+    );
+    assert!(
+        response(&replies, 2)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["label"] == "u257")
+    );
+    assert!(
+        response(&replies, 3)["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("ScalarInteger(a)")
+    );
+    assert_eq!(response(&replies, 4)["contents"]["value"], "u257 :: i7");
+    let names = response(&replies, 5).as_array().unwrap();
+    for name in ["ParseError", "InvalidDigit", "parse", "fromBytesLE"] {
+        assert!(names.iter().any(|v| v["label"] == name), "{names:?}");
+    }
+}
+
+#[test]
+fn completions_expose_public_numeric_apis_without_private_limbs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = url::Url::from_file_path(tmp.path().join("numeric.eidos"))
+        .unwrap()
+        .to_string();
+    for call in ["BigInt.zero()", "BigInt.z"] {
+        let text = format!("main :: () => {call};");
+        let replies = run(vec![
+            init(),
+            open(&url, &text),
+            request(1, "completion", &url, text.find('.').unwrap() + 1),
+            stop(),
+            exit(),
+        ]);
+        let labels = response(&replies, 1)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["label"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        for name in [
+            "BigInt",
+            "parse",
+            "zero",
+            "DivisionError",
+            "DivisionByZero",
+            "timesPowerOfTen",
+        ] {
+            assert!(labels.contains(&name), "{name}: {labels:?}");
+        }
+        for name in ["Parts", "limb", "scale", "readDigits"] {
+            assert!(!labels.contains(&name), "{name}: {labels:?}");
+        }
+    }
+}

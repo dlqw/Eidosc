@@ -1,4 +1,4 @@
-//! A local callback consumed only by array loops need not escape. Preserve the
+//! A local callback consumed only by collection loops need not escape. Preserve the
 //! capture site, pass its fields by value and call the lifted body directly.
 //! Both branches of a curried fold must be saturated before flattening it.
 use super::*;
@@ -78,12 +78,18 @@ impl Callback {
         Ok(format!(".{symbol}"))
     }
     pub fn fold_step(&self, a: &str, b: &str) -> String {
+        self.fold_step_returning(a, b, a)
+    }
+    pub fn fold_step_returning(&self, a: &str, b: &str, output: &str) -> String {
         if self.target.is_none() {
             format!(
-                "  %partial = call {{ptr,ptr}} %fn(ptr %env, {a} %acc)\n  %apply = extractvalue {{ptr,ptr}} %partial, 0\n  %capture = extractvalue {{ptr,ptr}} %partial, 1\n  %result = call {a} %apply(ptr %capture, {b} %value)"
+                "  %partial = call {{ptr,ptr}} %fn(ptr %env, {a} %acc)\n  %apply = extractvalue {{ptr,ptr}} %partial, 0\n  %capture = extractvalue {{ptr,ptr}} %partial, 1\n  %result = call {output} %apply(ptr %capture, {b} %value)"
             )
         } else {
-            format!("  %result = call {a} {}{a} %acc, {b} %value)", self.prefix)
+            format!(
+                "  %result = call {output} {}{a} %acc, {b} %value)",
+                self.prefix
+            )
         }
     }
 }

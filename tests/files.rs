@@ -23,12 +23,16 @@ fn stream_build(dir: &Path, program: &CheckedProgram, fail: bool) -> Build {
     }
     unit.source = unit
         .source
+        .replace("@eidos_rt_try_open(", "@observed_try_open(")
+        .replace("@eidos_rt_try_close(", "@observed_try_close(")
         .replace("@eidos_rt_open(", "@observed_open(")
         .replace("@eidos_rt_close(", "@observed_close(");
     let mut cfg = config(dir, "llvm");
     if fail {
         unit.source = unit
             .source
+            .replace("@observed_try_close(", "@fail_close(")
+            .replace("@eidos_rt_write(", "@fail_write(")
             .replace("@eidos_rt_read_block(", "@fail_second_read(");
         cfg.links.push(allocator::instrument(&mut unit, dir, false));
     }
@@ -404,5 +408,340 @@ fn exclusive_create_never_follows_existing_links_or_runs_a_failed_callback() {
             .unwrap_err()
             .code,
         "E402"
+    );
+}
+
+#[test]
+fn structured_file_errors_and_positions_agree_across_backends() {
+    let source = r#"
+    main :: () {
+        paths := args();
+        path := get(paths,0) orelse "";
+        missing := get(paths,1) orelse "";
+        bad := File.readAllText(missing);
+        invalid := File.readAllText("");
+        nullPath := File.readAllBytes("bad\0name");
+        write := File.writeAllBytes(path, [195,169,255,7,8]);
+        bytes := File.readAllBytes(path);
+        invalidText := File.tryWithRead(path,f=>{
+            text := File.tryReadText(f)?;
+            Ok(trace(text))
+        });
+        exists := File.tryWithCreate(path, f => trace(File.tryWriteText(f,"oops")));
+        negative := File.tryWithRead(path, f => File.tryReadBytes(f,18446744073709551615));
+        zero := File.tryWithRead(path,f=>File.tryReadBytes(f,0));
+        empty := File.tryWithRead(path,f=>File.tryFoldBytes(f,0,fn(n,b){Ok(n+len(b))},0));
+        ok := File.writeAllText(path,"天气");
+        text := File.readAllText(path);
+        ((bad,invalid,nullPath,write,bytes,invalidText),(exists,negative,zero,empty,ok,text))
+    }
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let paths = ["天气.bin", "missing"].map(|s| dir.join(s).to_str().unwrap().to_string());
+    let expected = "((Err(NotFound), Err(InvalidPath), Err(InvalidPath), Ok(()), Ok([195, 169, 255, 7, 8]), Err(InvalidUtf8(2))), (Err(AlreadyExists), Err(InvalidCount), Ok([]), Err(InvalidCount), Ok(()), Ok(\"天气\")))\n";
+    assert_eq!(
+        program.interpret_with_args("main", &paths).unwrap(),
+        expected
+    );
+    let rust = config(dir, "rust");
+    rust.write(&program.compile(Some("main")).unwrap()).unwrap();
+    assert_eq!(run(&rust, &paths, None), expected);
+    assert_eq!(
+        run(&observe(dir, &program), &paths, Some("12 8 8")),
+        expected
+    );
+}
+#[test]
+fn structured_fold_short_circuits_and_borrows_outer_stream() {
+    let source = r#"
+    collect :: Array(Array(u8)) -> Array(u8) -> Result(File.Error, Array(Array(u8))) {
+        (s,b) => Ok(Array.append(s,b))
+    }
+    main :: () {
+        paths := args();
+        path := get(paths,0) orelse "";
+        to := get(paths,1) orelse "";
+        step := get([collect],0) orelse collect;
+        saved := File.tryWithRead(path,f=>File.tryFoldBytes(f,2,step,[]));
+        copy := File.tryWithRead(path,f=>File.tryWithWrite(to,out=>
+            File.tryFoldBytes(f,2,fn(n,b){
+                _ := File.tryWriteBytes(out,b)?;
+                Ok(n+Array.size(b))
+            },0)));
+        stop := File.tryWithRead(path,f=>{
+            failed := File.tryFoldBytes(f,2,fn(n,b){match {
+                (0) => Ok(n+len(b)),
+                (_) => Err(File.WriteFailed),
+            }(n)},0);
+            rest := File.tryReadBytes(f,2)?;
+            Ok((failed,rest))
+        });
+        (saved,copy,stop)
+    }
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let paths = ["data", "copy"].map(|s| dir.join(s).to_str().unwrap().to_string());
+    fs::write(&paths[0], [1, 2, 3, 4, 5]).unwrap();
+    let expected = "(Ok([[1, 2], [3, 4], [5]]), Ok(5), Ok((Err(WriteFailed), [5])))\n";
+    assert_eq!(
+        program.interpret_with_args("main", &paths).unwrap(),
+        expected
+    );
+    let rust = config(dir, "rust");
+    rust.write(&program.compile(Some("main")).unwrap()).unwrap();
+    assert_eq!(run(&rust, &paths, None), expected);
+    assert_eq!(
+        run(&observe(dir, &program), &paths, Some("4 4 4")),
+        expected
+    );
+    assert_eq!(fs::read(&paths[1]).unwrap(), [1, 2, 3, 4, 5]);
+}
+#[test]
+fn structured_failures_release_managed_payloads_and_preserve_first_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = dir.join("source");
+    fs::write(&path, [1, 2, 3, 4, 5]).unwrap();
+    let source = format!(
+        r#"
+        main :: () {{
+            path := {:?};
+            a := File.tryWithRead(path,f=>File.tryFoldBytes(f,2,fn(s,b){{Ok(Array.append(s,b))}},[]));
+            b := File.readAllBytes(path);
+            c := File.writeAllText(path,"abc");
+            (a,b,c)
+        }}
+    "#,
+        path.to_str().unwrap()
+    );
+    let program = CheckedProgram::analyze(&source).unwrap();
+    let build = stream_build(dir, &program, true);
+    let result = Command::new(&build.output).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout).trim(),
+        "(Err(ReadFailed), Err(CloseFailed), Err(WriteFailed))"
+    );
+    let events = String::from_utf8_lossy(&result.stderr);
+    assert!(events.lines().any(|l| l == "3 3 3"), "{events}");
+    let counts = events
+        .lines()
+        .find(|l| *l != "3 3 3")
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    assert_eq!(counts[0], counts[1]);
+}
+#[test]
+fn structured_scopes_reject_handle_escape() {
+    for name in [
+        "File.tryWithRead",
+        "File.tryWithWrite",
+        "File.tryWithCreate",
+    ] {
+        assert_eq!(
+            check(&format!(r#"main :: () => {name}("x", file => Ok(file));"#))
+                .unwrap_err()
+                .code,
+            "E402"
+        );
+    }
+}
+
+#[test]
+fn system_directories_and_environment_agree_across_backends() {
+    let source = r#"
+        main :: () {
+            ps := args();
+            dir := Array.get(ps,0) orelse "";
+            path := Array.get(ps,1) orelse "";
+            created := Directory.create(dir);
+            second := Directory.create(dir);
+            before := Directory.list(dir);
+            written := File.writeAllText(path,"data");
+            active := Directory.removeEmpty(dir);
+            inside := Directory.list(dir);
+            invalid := Directory.list(path);
+            file := File.readAllText(path);
+            removed := File.remove(path);
+            empty := Directory.removeEmpty(dir);
+            missing := Directory.list(dir);
+            env := Env.lookup("EIDOS_TEST_MISSING_416AA29B");
+            bad := Env.get("a=b");
+            current := Result.map(s=>Text.byteLength(s)>0,Directory.current());
+            ((created,second,before,written),(active,inside,invalid,file),(removed,empty,missing,env,bad,current))
+        }
+    "#;
+    let p = CheckedProgram::analyze(source).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = dir.join("目录 🌙");
+    let paths = [root.clone(), root.join("数据 🦀.txt")].map(|p| p.to_str().unwrap().to_string());
+    let expected = "((Ok(()), Err(AlreadyExists), Ok([]), Ok(())), (Err(NotEmpty), Ok([\"数据 🦀.txt\"]), Err(NotDirectory), Ok(\"data\")), (Ok(()), Ok(()), Err(NotFound), Ok(None), Err(InvalidName), Ok(true)))\n";
+    assert_eq!(p.interpret_with_args("main", &paths).unwrap(), expected);
+    let rust = config(dir, "rust");
+    rust.write(&p.compile(Some("main")).unwrap()).unwrap();
+    assert_eq!(run(&rust, &paths, None), expected);
+    assert_eq!(run(&observe(dir, &p), &paths, Some("2 2 2")), expected);
+    assert!(!root.exists());
+}
+
+#[test]
+fn system_environment_handles_long_unicode_and_missing_values() {
+    let source = r#"main :: () => (Env.get("EIDOS_TEST_VALUE"),Env.lookup("EIDOS_TEST_EMPTY"),Env.get("EIDOS_TEST_MISSING"),Env.get("x\0y"));"#;
+    let p = CheckedProgram::analyze(source).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let value = "🏔茶水".repeat(300);
+    for backend in ["llvm", "rust"] {
+        let build = config(dir, backend);
+        if backend == "llvm" {
+            build
+                .write_llvm(&p.compile_llvm(Some("main"), None).unwrap())
+                .unwrap()
+        } else {
+            build.write(&p.compile(Some("main")).unwrap()).unwrap()
+        }
+        let result = Command::new(&build.output)
+            .env("EIDOS_TEST_VALUE", &value)
+            .env("EIDOS_TEST_EMPTY", "")
+            .env_remove("EIDOS_TEST_MISSING")
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap().trim(),
+            format!("(Ok(\"{value}\"), Ok(Some(\"\")), Err(NotFound), Err(InvalidName))")
+        );
+    }
+    assert_eq!(
+        check(r#"main :: () => Directory.readNames(".");"#)
+            .unwrap_err()
+            .code,
+        "E401"
+    );
+    assert!(check(r#"main :: () => @eval(Env.get("PATH"));"#).is_err());
+}
+
+#[test]
+fn system_process_preserves_argument_boundaries_and_exit_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let child = dir
+        .join("child with spaces")
+        .with_extension(Emit::Exe.extension());
+    let helper = dir.join("child.rs");
+    fs::write(
+        &helper,
+        r##"fn main(){
+        let args:Vec<_>=std::env::args().skip(1).collect();
+        assert_eq!(args,["","x y","qu\"ote","你好🌙","\\","back\\\"slash","; & | $","a b\\",""]);
+        std::process::exit(37);
+    }"##,
+    )
+    .unwrap();
+    assert!(
+        Command::new("rustc")
+            .arg(&helper)
+            .arg("-o")
+            .arg(&child)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let source = r#"
+        main :: () {
+            program := Array.get(args(),0) orelse "";
+            missing := Array.get(args(),1) orelse "";
+            (Process.run(program,["","x y","qu\"ote","你好🌙","\\","back\\\"slash","; & | $","a b\\",""]),
+             Process.run(missing,[]), Process.run(program,["bad\0arg"]),Process.run("",[]))
+        }
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
+    let paths =
+        [child, dir.join("missing-program-123.exe")].map(|p| p.to_str().unwrap().to_owned());
+    let expected = "(Ok(Exited(37)), Err(NotFound), Err(InvalidArgument), Err(InvalidArgument))\n";
+    assert_eq!(
+        program.interpret_with_args("main", &paths).unwrap(),
+        expected
+    );
+    let rust = config(dir, "rust");
+    rust.write(&program.compile(Some("main")).unwrap()).unwrap();
+    assert_eq!(run(&rust, &paths, None), expected);
+    let llvm = config(dir, "llvm");
+    llvm.write_llvm(&program.compile_llvm(Some("main"), None).unwrap())
+        .unwrap();
+    assert_eq!(run(&llvm, &paths, None), expected);
+    assert_eq!(
+        check(r#"main :: () => Process.invoke("x");"#)
+            .unwrap_err()
+            .code,
+        "E401"
+    );
+}
+
+#[test]
+fn exact_capacity_does_not_resize_and_probe_preserves_byte_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("boundary.bin");
+    let source = format!(
+        r#"
+        main :: () => File.tryWithRead({:?}, file=>{{
+            bytes := File.tryReadBytes(file,8193)?;
+            after := File.tryReadBytes(file,1)?;
+            Ok((Array.size(bytes),Array.get(bytes,4096),Array.get(bytes,8192),Array.get(after,0)))
+        }});
+    "#,
+        path.to_str().unwrap()
+    );
+    let program = CheckedProgram::analyze(&source).unwrap();
+    let mut unit = program.compile_llvm(Some("main"), None).unwrap();
+    unit.source = unit.source.replace("@realloc(", "@observed_file_resize(");
+    let obj = tmp.path().join("file.o");
+    assert!(
+        Command::new(std::env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args(["-c", "tests/fixtures/count_file.c", "-o"])
+            .arg(&obj)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut build = config(tmp.path(), "limits");
+    build.links.push(obj);
+    build.write_llvm(&unit).unwrap();
+    for (size, resizes, answer) in [
+        (4095, 0, "Ok((4095, None, None, None))"),
+        (4096, 0, "Ok((4096, None, None, None))"),
+        (4097, 1, "Ok((4097, Some(80), None, None))"),
+        (8192, 1, "Ok((8192, Some(80), None, None))"),
+        (8193, 2, "Ok((8193, Some(80), Some(160), None))"),
+        (8194, 2, "Ok((8193, Some(80), Some(160), Some(161)))"),
+    ] {
+        fs::write(
+            &path,
+            (0..size).map(|i| (i % 251) as u8).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let result = Command::new(&build.output).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), answer);
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap().lines().count(),
+            resizes,
+            "{size}"
+        );
+    }
+    fs::write(&path, vec![1; 4096]).unwrap();
+    let fault = stream_build(tmp.path(), &program, true);
+    let result = Command::new(&fault.output).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .contains("ReadFailed")
     );
 }

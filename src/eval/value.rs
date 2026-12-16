@@ -1,4 +1,6 @@
 use super::*;
+use crate::numeric::Integer;
+use num_bigint::BigInt;
 #[derive(Clone)]
 pub(crate) enum Target {
     Code(Arc<execute::Closure>),
@@ -12,10 +14,14 @@ pub(crate) enum Value {
     Syntax(Arc<Expr>),
     Graph(crate::graph::Graph<Value>),
     Id(crate::graph::NodeId),
+    Shared(Arc<std::sync::Mutex<Value>>),
     Builder(Arc<std::sync::Mutex<Vec<Value>>>),
     File(Arc<std::sync::Mutex<std::fs::File>>),
     Callback(u64),
-    Int(i128),
+    // Polymorphic closures may execute with an abstract operand type.
+    // Retain the concrete arithmetic domain when a value crosses that boundary.
+    Int(i128, Integer),
+    Wide(BigInt, Integer),
     Single(f32),
     Real(f64),
     Bool(bool),
@@ -80,10 +86,18 @@ impl Value {
                 .parse()
                 .map(|x| real(x, ty))
                 .map_err(|_| fault(at, "invalid float")),
-            _ => s
-                .parse()
-                .map(Self::Int)
-                .map_err(|_| fault(at, "invalid integer")),
+            _ => {
+                let int = Integer::of(ty).ok_or_else(|| fault(at, "missing integer width"))?;
+                if int.bits > 64 {
+                    s.parse()
+                        .map(|n| Self::Wide(n, int))
+                        .map_err(|_| fault(at, "invalid integer"))
+                } else {
+                    s.parse()
+                        .map(|n| Self::Int(n, int))
+                        .map_err(|_| fault(at, "invalid integer"))
+                }
+            }
         }
     }
 }
@@ -93,19 +107,22 @@ fn single(x: f32, _: &Ty) -> Value {
 fn real(x: f64, _: &Ty) -> Value {
     Value::Real(x)
 }
-fn integer(n: i128, t: &Ty) -> Value {
-    let v = match t.root() {
-        "u8" => n as u8 as i128,
-        "i8" => n as i8 as i128,
-        "u16" => n as u16 as i128,
-        "i16" => n as i16 as i128,
-        "u32" => n as u32 as i128,
-        "u64" | "usize" => n as u64 as i128,
-        "i64" | "isize" => n as i64 as i128,
-        _ => n as i32 as i128,
-    };
-    Value::Int(v)
+fn integer(n: i128, int: Integer) -> Value {
+    let shift = 128 - int.bits;
+    Value::Int(
+        if int.signed {
+            (n << shift) >> shift
+        } else {
+            n & ((1i128 << int.bits) - 1)
+        },
+        int,
+    )
 }
+
+fn wide(n: BigInt, int: Integer) -> Value {
+    Value::Wide(int.wrap(n), int)
+}
+
 // Borrow only logical entries. The work list in equal handles nested
 // containers and floating-point leaves just like any other product.
 fn entries<'a>(root: &'a Value, machine: &mut Machine<'_>, at: usize) -> Flow<Vec<&'a Value>> {
@@ -163,7 +180,8 @@ fn equal(a: &Value, b: &Value, machine: &mut Machine<'_>, at: usize) -> Flow<boo
             }
         }
         let (xs, ys): (&[Value], &[Value]) = match (a, b) {
-            (Int(x), Int(y)) if x == y => continue,
+            (Int(x, _), Int(y, _)) if x == y => continue,
+            (Wide(x, _), Wide(y, _)) if x == y => continue,
             (Single(x), Single(y)) if x == y => continue,
             (Real(x), Real(y)) if x == y => continue,
             (Text(x), Text(y)) if x == y => continue,
@@ -202,13 +220,13 @@ pub(super) fn binary(
 ) -> Flow<Value> {
     use Value::*;
     macro_rules! arithmetic {
-        ($x:ident,$y:ident,$build:ident) => {
+        ($x:ident,$y:ident,$build:ident,$domain:ident) => {
             match op {
-                "+" => $build($x + $y, t),
-                "-" => $build($x - $y, t),
-                "*" => $build($x * $y, t),
-                "/" => $build($x / $y, t),
-                "%" => $build($x % $y, t),
+                "+" => $build($x + $y, $domain),
+                "-" => $build($x - $y, $domain),
+                "*" => $build($x * $y, $domain),
+                "/" => $build($x / $y, $domain),
+                "%" => $build($x % $y, $domain),
                 "==" => Bool($x == $y),
                 "!=" => Bool($x != $y),
                 "<" => Bool($x < $y),
@@ -220,18 +238,29 @@ pub(super) fn binary(
         };
     }
     Ok(match (l, r) {
-        (Int(_), Int(0)) if matches!(op, "/" | "%") => return Err(fault(at, "division by zero")),
-        (Int(x), Int(-1))
-            if matches!(op, "/" | "%")
-                && x < 0
-                && matches!(integer(-x,t),Int(value) if value==x) =>
+        (Wide(x, int), Wide(y, _)) => {
+            if matches!(op, "/" | "%") {
+                if y == BigInt::from(0) {
+                    return Err(fault(at, "division by zero"));
+                }
+                if y == BigInt::from(-1) && x == int.bounds().0 {
+                    return Err(fault(at, "signed division overflow"));
+                }
+            }
+            arithmetic!(x, y, wide, int)
+        }
+        (Int(..), Int(0, _)) if matches!(op, "/" | "%") => {
+            return Err(fault(at, "division by zero"));
+        }
+        (Int(x, int), Int(-1, _))
+            if matches!(op, "/" | "%") && x < 0 && x == int.small_bounds().0 =>
         {
             return Err(fault(at, "signed division overflow"));
         }
-        (Int(x), Int(y)) if op == "*" => integer(x.wrapping_mul(y), t),
-        (Int(x), Int(y)) => arithmetic!(x, y, integer),
-        (Single(x), Single(y)) => arithmetic!(x, y, single),
-        (Real(x), Real(y)) => arithmetic!(x, y, real),
+        (Int(x, int), Int(y, _)) if op == "*" => integer(x.wrapping_mul(y), int),
+        (Int(x, int), Int(y, _)) => arithmetic!(x, y, integer, int),
+        (Single(x), Single(y)) => arithmetic!(x, y, single, t),
+        (Real(x), Real(y)) => arithmetic!(x, y, real, t),
         (Vector(x), Vector(y)) if t.root() == "Simd" => Vector(
             x.into_iter()
                 .zip(y)

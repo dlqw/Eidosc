@@ -1,0 +1,13 @@
+copy :: Text -> Text ->{IO} Result(File.Error, usize) {
+    (source, destination) => File.tryWithRead(source, input =>
+        File.tryWithCreate(destination, output =>
+            File.tryFoldBytes(input, 65536, fn(total, bytes) {
+                _ := File.tryWriteBytes(output, bytes)?;
+                Ok(total + Array.size(bytes))
+            }, 0))),
+}
+
+main :: () {
+    paths := args();
+    copy(Array.get(paths, 0) orelse "", Array.get(paths, 1) orelse "")
+}

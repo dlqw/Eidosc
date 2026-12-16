@@ -277,20 +277,25 @@ impl<'a> Conversion<'a> {
                 let destroy = b.destructor(self.to, Some(k), self.at)?;
                 writeln!(code, "  store ptr @{destroy}, ptr %drop").unwrap();
             }
-            let (x, y) = (Ty::Tuple(x), Ty::Tuple(y));
-            let c = Conversion::new(b, &x, &y, self.at, self.take)?;
-            c.define(b)?;
+            // A constructor slot may have different padding from a
+            // freestanding tuple. Convert fields at their actual indices.
             let field = k + 1;
             writeln!(
                 code,
-                r#"  %x{k} = extractvalue {input} %x, {field}
-  %y{k} = call {} @{}({} %x{k}, ptr %work)
-  %t{k} = insertvalue {out} zeroinitializer, i32 {k}, 0
-  %v{k} = insertvalue {out} %t{k}, {} %y{k}, {field}
-  ret {out} %v{k}"#,
-                c.out, c.key, c.input, c.out
+                "  %t{k} = insertvalue {out} zeroinitializer, i32 {k}, 0"
             )
             .unwrap();
+            let mut value = format!("%t{k}");
+            for (j, (a, z)) in x.iter().zip(&y).enumerate() {
+                let c = Conversion::new(b, a, z, self.at, self.take)?;
+                c.define(b)?;
+                writeln!(code,
+                    "  %x{k}.{j} = extractvalue {input} %x, {field}, {j}\n  %y{k}.{j} = call {} @{}({} %x{k}.{j}, ptr %work)\n  %v{k}.{j} = insertvalue {out} {value}, {} %y{k}.{j}, {field}, {j}",
+                    c.out, c.key, c.input, c.out
+                ).unwrap();
+                value = format!("%v{k}.{j}");
+            }
+            writeln!(code, "  ret {out} {value}").unwrap();
         }
         Ok(())
     }
@@ -357,7 +362,7 @@ exit:
             }
             code.push_str("allocate:\n");
         }
-        let payload = |t| layout::ty(b.world, &memory::payload(b.world, t, self.at)?, self.at);
+        let payload = |t| layout::payload(b.world, t, self.at);
         let convert = Conversion {
             input: payload(self.from)?,
             out: payload(self.to)?,

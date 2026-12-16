@@ -94,7 +94,13 @@ impl Native<'_> {
                 })
             }
         }
-        let out = if key == "#map_array" {
+        let out = if matches!(sym.origin, Origin::Method)
+            && matches!(n, "map" | "mapEffect")
+            && result.root() == "List"
+            && arity == 2
+        {
+            self.forward_list(&inputs[1], &result, &values)
+        } else if key == "#map_array" {
             let a = self.fresh();
             let op = if inputs[1] == result {
                 "array_update"
@@ -129,6 +135,9 @@ impl Native<'_> {
                     let name = self.function(&key, ty);
                     format!("{name}({})", join(values))
                 }
+                Origin::Builtin if let Some(op) = crate::numeric::Scalar::lookup(&key) => {
+                    self.scalar(op, &inputs, &values, &result, at)?
+                }
                 Origin::Builtin => self.builtin(&key, &values, &result, at)?,
                 Origin::Method => unreachable!(),
             }
@@ -140,18 +149,155 @@ impl Native<'_> {
             .iter()
             .fold(out, |s, v| format!("({s}).call({v})")))
     }
+    fn forward_list(&mut self, input: &Ty, output: &Ty, values: &[String]) -> String {
+        let (cons, _) = self.variant(input, "Cons");
+        let (nil, _) = self.variant(input, "Nil");
+        let (mapped, _) = self.variant(output, "Cons");
+        let (end, _) = self.variant(output, "Nil");
+        let fresh = format!("{mapped}(value, Shared(None))");
+        let allocate = if input == output {
+            format!("source.reuse({fresh})")
+        } else {
+            format!("Shared::new({fresh})")
+        };
+        // The vacant link is private until the complete result is
+        // returned. Shared::drop treats it as an empty edge on unwind.
+        format!(
+            r#"{{
+            let (f,mut source)=({},{});
+            let mut result=Shared(None);
+            let mut link=&mut result;
+            while let Some(node)=source.0.as_mut().and_then(Arc::get_mut) {{
+                let {cons}(item,next)=std::mem::replace(node,{nil}()) else {{break}};
+                let value=f.call(item);
+                *link={allocate};
+                source=next;
+                let {mapped}(_,tail)=Arc::get_mut(link.0.as_mut().unwrap()).unwrap() else {{unreachable!()}};
+                link=tail;
+            }}
+            let mut cursor=&source;
+            while let {cons}(item,next)=&**cursor {{
+                let value=f.call(item.clone());
+                *link=Shared::new({fresh});
+                let {mapped}(_,tail)=Arc::get_mut(link.0.as_mut().unwrap()).unwrap() else {{unreachable!()}};
+                link=tail;
+                cursor=next;
+            }}
+            *link=Shared::new({end}());
+            result
+        }}"#,
+            values[0], values[1]
+        )
+    }
+
+    fn file_error_mapper(&mut self, ty: &Ty) -> String {
+        let mut arms = String::new();
+        for name in [
+            "InvalidPath",
+            "NotFound",
+            "AlreadyExists",
+            "PermissionDenied",
+            "OpenFailed",
+            "InvalidCount",
+            "ReadFailed",
+            "InvalidUtf8",
+            "WriteFailed",
+            "CloseFailed",
+        ] {
+            let tag = self.variant(ty.parts().1[0], &format!("File.{name}")).0;
+            let (pattern, arg) = if name == "InvalidUtf8" {
+                ("(i)", "i")
+            } else {
+                ("", "")
+            };
+            arms.push_str(&format!("file_io::Failure::{name}{pattern}=>{tag}({arg}),"));
+        }
+        format!("|err|match err{{{arms}}}")
+    }
     fn builtin(&mut self, n: &str, xs: &[String], ty: &Ty, at: usize) -> Result<String> {
         if let Some(op) = crate::numeric::Numeric::lookup(n) {
             return Ok(self.arithmetic(op, xs, ty));
         }
         let x = &xs[0];
+        if let Some(action) = crate::system::Action::named(n) {
+            let input = if action == crate::system::Action::Current {
+                format!("{{let _={x};String::new()}}")
+            } else {
+                x.clone()
+            };
+            let success = if action.has_text() {
+                "output"
+            } else if action == crate::system::Action::Run {
+                "code"
+            } else {
+                "()"
+            };
+            let mut arms = String::new();
+            for reason in crate::system::ERRORS {
+                let target = self.variant(ty.parts().1[0], &format!("System.{reason}")).0;
+                arms.push_str(&format!("system::Failure::{reason}=>{target}(),"));
+            }
+            return Ok(format!(
+                "{{let input={input};let mut output=String::new();system::request(system::Action::by_code({}).unwrap(),&input,|s|output.push_str(s)).map(|code|{success}).map_err(|e|match e{{{arms}}})}}",
+                action as u32
+            ));
+        }
         Ok(match n {
             "Callback.register" => format!("<{}>::register({x})", self.rust_ty(ty.parts().1[0])),
             "Callback.invoke" => format!("({x}).invoke({})", xs[1]),
             "Callback.unregister" => format!("({x}).unregister()"),
+            "Random.systemSeed" => format!("{{let _={x};random::seed()}}"),
+            "Clock.unixMillis" => format!("{{let _={x};clock::read(false).map(|n|n as i64)}}"),
+            "Clock.monotonicNanos" => format!("{{let _={x};clock::read(true)}}"),
+            "Async.create" => format!("Arc::new(std::sync::Mutex::new(Some({x})))"),
+            "Async.change" => format!(
+                "{{let state={x};let f={};let mut guard=state.lock().unwrap();let (next,answer)=f.call(guard.take().unwrap());*guard=Some(next);answer}}",
+                xs[1]
+            ),
+            "Async.pause" => {
+                format!("{{let _={x};std::thread::sleep(std::time::Duration::from_millis(1))}}")
+            }
+            "Async.fork" => format!(
+                "{{let worker={x};let body={};std::thread::scope(|s|{{let thread=std::thread::Builder::new().spawn_scoped(s,move ||worker.call(())).ok()?;let answer=body.call(());thread.join().unwrap_or_else(|e|std::panic::resume_unwind(e));Some(answer)}})}}",
+                xs[1]
+            ),
             "Parallel.join" => format!(
                 "{{let left={x};let right={};parallel::join(move ||left.call(()),move ||right.call(()))}}",
                 xs[1]
+            ),
+            "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate" => {
+                let mode = n.strip_prefix("File.tryWith").unwrap();
+                let mapper = self.file_error_mapper(ty);
+                format!(
+                    "{{let path={x};let body={};file_io::open(&path,file_io::Mode::{mode}).map_err({mapper}).and_then(|file|{{let answer=body.call(file.clone());let closed=file_io::close(file).map_err({mapper});answer.and_then(|v|closed.map(|_|v))}})}}",
+                    xs[1]
+                )
+            }
+            "File.tryReadText" => format!(
+                "file_io::try_read_text(&({x})).map_err({})",
+                self.file_error_mapper(ty)
+            ),
+            "File.tryReadBytes" => format!(
+                "file_io::try_read_bytes(&({x}),{}).map(Arc::new).map_err({})",
+                xs[1],
+                self.file_error_mapper(ty)
+            ),
+            "File.tryWriteText" => format!(
+                "file_io::try_write_bytes(&({x}),({}).as_bytes()).map_err({})",
+                xs[1],
+                self.file_error_mapper(ty)
+            ),
+            "File.tryWriteBytes" => format!(
+                "file_io::try_write_bytes(&({x}),&({})).map_err({})",
+                xs[1],
+                self.file_error_mapper(ty)
+            ),
+            "File.tryFoldBytes" => format!(
+                "{{let file={x};let size={};let step={};let init={};file_io::try_fold_bytes(&file,size,|s,bytes|step.call(s).call(Arc::new(bytes)),init,{})}}",
+                xs[1],
+                xs[2],
+                xs[3],
+                self.file_error_mapper(ty)
             ),
             "File.withRead" | "File.withWrite" | "File.withCreate" => {
                 let action = if n == "File.withRead" {
@@ -184,6 +330,7 @@ impl Native<'_> {
                 xs[1]
             ),
             "Graph.empty" => format!("{{let _={x};<{}>::empty()}}", self.rust_ty(ty)),
+            "Graph.nodes" => format!("Arc::new(({x}).nodes())"),
             "Graph.neighbors" => format!("Arc::new(({x}).neighbors({}))", xs[1]),
             _ if n.starts_with("Graph.") => format!("({x}).{}({})", label(n), xs[1..].join(",")),
             "trace" => format!("{{let v={x};println!(\"{{:?}}\",v);v}}"),
@@ -197,6 +344,10 @@ impl Native<'_> {
             "Text.join" => format!(
                 "{{let sep={x};let parts:Array<String>={};parts.join(sep.as_str())}}",
                 xs[1]
+            ),
+            "Text.replace" => format!(
+                "{{let (pattern,replacement,s):(String,String,String)=({x},{},{}); s.replace(pattern.as_str(),replacement.as_str())}}",
+                xs[1], xs[2]
             ),
             "Text.split" => format!(
                 "{{let sep={x};Arc::new(({}).split(sep.as_str()).map(str::to_owned).collect::<Vec<_>>())}}",
@@ -228,6 +379,70 @@ impl Native<'_> {
             ),
             "len" => format!("(({x}).len() as i32)"),
             "get" | "Array.get" => format!("({x}).get(({}) as usize).cloned()", xs[1]),
+            "Net.request" => {
+                self.net = true;
+                format!(
+                    r#"{{let mode={x};let handle={};let host={};let port={};let ms={};let limit={};let input={};
+                    let mut out=vec![0u8;net::capacity(mode,limit)];
+                    let reply=net::Request{{mode,handle,host:&host,port,ms,limit,data:&input}}.run(&mut out);
+                    out.truncate(reply.used);
+                    (reply.code,reply.number,reply.peer.text().to_owned(),Arc::new(out))
+                }}"#,
+                    xs[1], xs[2], xs[3], xs[4], xs[5], xs[6]
+                )
+            }
+            "Locale.resolve" => {
+                self.locales = true;
+                format!("locales_core::resolve(&({x}))")
+            }
+            "Locale.category" => {
+                self.locales = true;
+                format!("locales_core::category({x},{},&({}))", xs[1], xs[2])
+            }
+            "Locale.render" => {
+                self.locales = true;
+                format!(
+                    "{{let mut out=String::new();locales_core::render({x},{},&({}),|part|out.push_str(part));out}}",
+                    xs[1], xs[2]
+                )
+            }
+            "TimeZone.resolve" => {
+                self.zones = true;
+                format!("zones_core::resolve(&({x}))")
+            }
+            "TimeZone.namedOffset" => {
+                self.zones = true;
+                format!("zones_core::offset({x}, {})", xs[1])
+            }
+            "Compression.run" => {
+                self.deflate = true;
+                format!(
+                    r#"{{let mode={x}; let limit={}; let input={};
+                match deflate::plan(mode,&input,limit).and_then(|n| {{
+                    let mut out=vec![0u8;n];
+                    deflate::run(mode,&input,&mut out).map(|_|out)
+                }}) {{
+                    Ok(out)=>(0i32,0usize,Arc::new(out)),
+                    Err((status,offset))=>(status,offset,Arc::new(Vec::<u8>::new()))
+                }}}}"#,
+                    xs[1], xs[2]
+                )
+            }
+            "Unicode.transform" => {
+                self.unicode = true;
+                format!(
+                    "{{let mode={x}; let text={}; let mut work=vec![0;unicode_core::workspace(mode,&text)]; unicode_core::convert(mode,&text,&mut work).to_owned()}}",
+                    xs[1]
+                )
+            }
+            "Unicode.graphemes" => {
+                self.unicode = true;
+                format!(
+                    "Arc::new(unicode_core::graphemes(&({x})).map(str::to_owned).collect::<Vec<_>>())"
+                )
+            }
+            "Json.parseF32" => format!("({x}).parse::<f32>().ok().filter(|v| v.is_finite())"),
+            "Json.parseF64" => format!("({x}).parse::<f64>().ok().filter(|v| v.is_finite())"),
             "parseInt" => format!("({x}).parse::<i32>().ok()"),
             "filter" => format!(
                 "{{let f={x};Arc::new(({}).iter().filter(|v|f.call((**v).clone())).cloned().collect::<Vec<_>>())}}",

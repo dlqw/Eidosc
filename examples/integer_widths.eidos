@@ -1,0 +1,16 @@
+twice :: UInt(n) -> UInt(n) {
+    (x) => x + x,
+}
+
+sample :: u24 -> (u24, Option(u24), u24) {
+    (x) => (twice(x), checkedAdd(x, x), saturatingAdd(x, x)),
+}
+
+square :: u257 -> u257 {
+    (x) => x * x,
+}
+
+main :: () {
+    value := square(340282366920938463463374607431768211456);
+    (sample(8388608), value)
+}

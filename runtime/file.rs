@@ -28,15 +28,76 @@ type Unit = c_char;
 /// closed exactly once after the last read or write.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn eidos_rt_open(data: *const u8, len: usize, mode: u32) -> *mut c_void {
+    // SAFETY: same lifetime and representation as open_impl.
+    unsafe { open_impl(data, len, mode, &mut 0) }
+}
+
+/// # Safety
+/// The slice and ownership rules of eidos_rt_open apply. The caller
+/// supplies an exclusive, aligned output slot for the failure code.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eidos_rt_try_open(
+    data: *const u8,
+    len: usize,
+    mode: u32,
+    error: *mut u32,
+) -> *mut c_void {
+    // SAFETY: the caller owns the output slot across the call.
+    unsafe { open_impl(data, len, mode, &mut *error) }
+}
+
+fn open_failure() -> u32 {
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd"
+    ))]
+    {
+        unsafe extern "C" {
+            #[cfg_attr(windows, link_name = "_errno")]
+            #[cfg_attr(target_os = "linux", link_name = "__errno_location")]
+            #[cfg_attr(target_os = "android", link_name = "__errno")]
+            #[cfg_attr(
+                any(target_vendor = "apple", target_os = "freebsd"),
+                link_name = "__error"
+            )]
+            fn errno_address() -> *mut c_int;
+        }
+        // SAFETY: the CRT supplies the current thread's errno slot.
+        match unsafe { *errno_address() } {
+            22 => 1,     // EINVAL
+            2 => 2,      // ENOENT
+            17 => 3,     // EEXIST
+            1 | 13 => 4, // EPERM or EACCES
+            _ => 5,
+        }
+    }
+    #[cfg(not(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd"
+    )))]
+    {
+        5
+    }
+}
+
+unsafe fn open_impl(data: *const u8, len: usize, mode: u32, error: &mut u32) -> *mut c_void {
+    *error = 1;
     let null = core::ptr::null_mut();
     // SAFETY: the compiler lends the path until this function returns.
     let bytes = unsafe { core::slice::from_raw_parts(data, len) };
-    if mode > 2 || bytes.contains(&0) {
+    if mode > 2 || bytes.is_empty() || bytes.contains(&0) {
         return null;
     }
     let Ok(text) = core::str::from_utf8(bytes) else {
         return null;
     };
+    *error = 5;
     // A UTF-8 string never requires more UTF-16 units than its byte length.
     let Some(size) = len
         .checked_add(1)
@@ -72,8 +133,22 @@ pub unsafe extern "C" fn eidos_rt_open(data: *const u8, len: usize, mode: u32) -
         let result = {
             path.copy_from_nonoverlapping(text.as_ptr().cast(), len);
             path.add(len).write(0);
-            fopen(path, match mode { 0 => c"rb", 1 => c"wb", _ => c"wbx" }.as_ptr())
+            // Linux child processes must not inherit a stream outside its scope.
+            #[cfg(target_os = "linux")]
+            let flags = match mode {
+                0 => c"rbe",
+                1 => c"wbe",
+                _ => c"wbxe",
+            };
+            #[cfg(not(target_os = "linux"))]
+            let flags = match mode {
+                0 => c"rb",
+                1 => c"wb",
+                _ => c"wbx",
+            };
+            fopen(path, flags.as_ptr())
         };
+        *error = if result.is_null() { open_failure() } else { 0 };
         free(path.cast());
         result
     }
@@ -116,5 +191,24 @@ pub unsafe extern "C" fn eidos_rt_close(file: *mut c_void) {
     // SAFETY: scoped calls transfer the handle here exactly once.
     unsafe {
         fclose(file);
+    }
+}
+
+/// # Safety
+/// The handle is open and exclusively transferred to this function.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eidos_rt_try_close(file: *mut c_void) -> u32 {
+    // SAFETY: the scope consumes the handle once even on error.
+    u32::from(unsafe { fclose(file) } == 0)
+}
+
+/// # Safety
+/// The byte slice must be initialized and readable for the entire call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn eidos_rt_valid_prefix(data: *const u8, len: usize) -> usize {
+    // SAFETY: the generated code retains the buffer until validation returns.
+    match core::str::from_utf8(unsafe { core::slice::from_raw_parts(data, len) }) {
+        Ok(_) => len,
+        Err(err) => err.valid_up_to(),
     }
 }

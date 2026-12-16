@@ -1,0 +1,18 @@
+main :: () {
+    Async.withChannel(1, channel => {
+        input := Text.bytes("task");
+        Async.withTask(
+            token => {
+                _ := Async.send(channel, input, Async.ForTask(token, 5000))?;
+                _ := Async.send(channel, Array.append(input, 33), Async.ForTask(token, 5000))?;
+                Ok(Array.size(input))
+            },
+            task => {
+                first := Async.receive(channel, Async.ForMillis(5000))?;
+                second := Async.receive(channel, Async.ForMillis(5000))?;
+                count := Async.await(task, Async.ForMillis(5000))?;
+                Ok((Text.fromBytes(first), Text.fromBytes(second), count, input == first))
+            }
+        )
+    })
+}

@@ -30,12 +30,97 @@ impl Backend<'_> {
                 self.text_storage(at)?;
                 runtime_ir!(self, "text/join.ll");
             }
+            "Text.replace" => {
+                self.text_storage(at)?;
+                self.format_runtime = true;
+                runtime_ir!(self, "text/replace.ll");
+            }
             "Text.trim" => {
                 self.text_storage(at)?;
                 self.format_runtime = true;
                 runtime_ir!(self, "text/trim.ll");
             }
-            "Text.split" | "Text.lines" => self.split_text(name, result, at)?,
+            "Locale.resolve" => {
+                self.format_runtime = true;
+                self.output.push_str(
+                    r#"declare i64 @eidos_rt_locale(ptr, i64)
+define internal i64 @Locale.resolve(ptr %s) {
+  %data = call ptr @text.data(ptr %s)
+  %size = call i64 @text.length(ptr %s)
+  %id = call i64 @eidos_rt_locale(ptr %data, i64 %size)
+  ret i64 %id
+}
+"#,
+                );
+            }
+            "Locale.category" => {
+                self.format_runtime = true;
+                self.output.push_str(
+                    r#"declare i32 @eidos_rt_category(i32, i64, ptr, i64)
+define internal i32 @Locale.category(i32 %kind, i64 %id, ptr %s) {
+  %data = call ptr @text.data(ptr %s)
+  %size = call i64 @text.length(ptr %s)
+  %category = call i32 @eidos_rt_category(i32 %kind, i64 %id, ptr %data, i64 %size)
+  ret i32 %category
+}
+"#,
+                );
+            }
+            "Locale.render" => {
+                self.text_storage(at)?;
+                self.format_runtime = true;
+                self.output.push_str(
+                    r#"declare i64 @eidos_rt_render(i32, i64, ptr, i64, ptr)
+define internal ptr @Locale.render(i32 %kind, i64 %id, ptr %s) {
+  %data = call ptr @text.data(ptr %s)
+  %size = call i64 @text.length(ptr %s)
+  %n = call i64 @eidos_rt_render(i32 %kind, i64 %id, ptr %data, i64 %size, ptr null)
+  %result = call ptr @text.allocate(i64 %n)
+  %target = call ptr @text.data(ptr %result)
+  call i64 @eidos_rt_render(i32 %kind, i64 %id, ptr %data, i64 %size, ptr %target)
+  ret ptr %result
+}
+"#,
+                );
+            }
+            "Net.request" => {
+                self.text_storage(at)?;
+                self.format_runtime = true;
+                runtime_ir!(self, "text/net.ll");
+            }
+            "Compression.run" => {
+                self.text_storage(at)?;
+                self.format_runtime = true;
+                runtime_ir!(self, "text/compression.ll");
+            }
+            "Unicode.transform" => {
+                self.text_storage(at)?;
+                self.format_runtime = true;
+                let alloc = self.array_allocator(&Ty::name("Array").app(Ty::name("u32")), at)?;
+                writeln!(
+                    self.output,
+                    r#"declare i64 @eidos_rt_unicode_size(i32, ptr, i64)
+declare ptr @eidos_rt_unicode(i32, ptr, i64, ptr, i64, ptr)
+define internal ptr @Unicode.transform(i32 %mode, ptr %s) {{
+  %size = alloca i64
+  %p = call ptr @text.data(ptr %s)
+  %len = call i64 @text.length(ptr %s)
+  %n = call i64 @eidos_rt_unicode_size(i32 %mode, ptr %p, i64 %len)
+  %work = call ptr @{alloc}(i64 %n)
+  %buffer = call ptr @text.data(ptr %work)
+  %data = call ptr @eidos_rt_unicode(i32 %mode, ptr %p, i64 %len, ptr %buffer, i64 %n, ptr %size)
+  %bytes = load i64, ptr %size
+  %result = call ptr @text.copy(ptr %data, i64 %bytes)
+  %released = call ptr @rc.release(ptr %work, ptr null)
+  call void @rc.drain(ptr %released)
+  ret ptr %result
+}}"#
+                )
+                .unwrap();
+            }
+            "Unicode.graphemes" | "Text.split" | "Text.lines" => {
+                self.split_text(name, result, at)?
+            }
             "Text.scalarCount" => {
                 self.format_runtime = true;
                 self.output.push_str(
@@ -184,7 +269,9 @@ define internal void @text.part(ptr %sink, ptr %src, i64 %n) {{
             )
             .unwrap();
         }
-        let (param, setup, pattern) = if name == "Text.lines" {
+        let (param, setup, pattern) = if name == "Unicode.graphemes" {
+            ("", "", "ptr null, i64 1")
+        } else if name == "Text.lines" {
             ("", "", "ptr null, i64 0")
         } else {
             (

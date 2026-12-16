@@ -1,10 +1,11 @@
 use super::{builtins::optional, *};
+use crate::numeric::Integer;
 use Value::*;
 
 pub(super) fn bytes_of(xs: &[Value], at: usize) -> Flow<Vec<u8>> {
     xs.iter()
         .map(|b| match b {
-            Int(x) => u8::try_from(*x).map_err(|_| fault(at, "invalid byte")),
+            Int(x, _) => u8::try_from(*x).map_err(|_| fault(at, "invalid byte")),
             _ => Err(fault(at, "expected byte")),
         })
         .collect()
@@ -13,10 +14,12 @@ pub(super) fn bytes_of(xs: &[Value], at: usize) -> Flow<Vec<u8>> {
 impl Machine<'_> {
     pub(super) fn text(&mut self, name: &str, args: &[Value], at: usize) -> Flow<Value> {
         Ok(match (name, args) {
-            ("byteLength", [Text(s)]) => Int(s.len() as i128),
+            ("byteLength", [Text(s)]) => Int(s.len() as i128, Integer::USIZE),
             ("bytes", [Text(s)]) => {
                 self.step_budget(at, s.len())?;
-                Array(Arc::new(s.bytes().map(|b| Int(b.into())).collect()))
+                Array(Arc::new(
+                    s.bytes().map(|b| Int(b.into(), Integer::U8)).collect(),
+                ))
             }
             ("fromBytes", [Array(xs)]) => {
                 self.step_budget(at, xs.len())?;
@@ -25,9 +28,9 @@ impl Machine<'_> {
             }
             ("scalarCount", [Text(s)]) => {
                 self.step_budget(at, s.len())?;
-                Int(s.chars().count() as i128)
+                Int(s.chars().count() as i128, Integer::USIZE)
             }
-            ("slice", [Text(s), Int(start), Int(end)]) => {
+            ("slice", [Text(s), Int(start, _), Int(end, _)]) => {
                 let part = s.get(*start as usize..*end as usize);
                 if let Some(part) = part {
                     self.step_budget(at, part.len())?;
@@ -54,6 +57,20 @@ impl Machine<'_> {
                 })
             }
             ("join", [Text(sep), Array(xs)]) => self.join_text(sep, xs, at)?,
+            ("replace", [Text(pattern), Text(replacement), Text(s)]) => {
+                self.step_budget(at, s.len().saturating_add(pattern.len()))?;
+                if pattern == replacement {
+                    return Ok(Text(s.clone()));
+                }
+                let count = s.matches(&**pattern).count();
+                if count == 0 {
+                    return Ok(Text(s.clone()));
+                }
+                let size = (s.len() - pattern.len() * count)
+                    .saturating_add(count.saturating_mul(replacement.len()));
+                self.step_budget(at, size)?;
+                Text(s.replace(&**pattern, replacement).into())
+            }
             ("split", [Text(sep), Text(s)]) => {
                 self.step_budget(at, s.len().saturating_add(sep.len()))?;
                 self.text_parts(s.split(&**sep), at)?

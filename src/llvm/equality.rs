@@ -75,7 +75,7 @@ impl Backend<'_> {
         Ok(())
     }
     fn eq_variants(&mut self, code: &mut String, t: &Ty, at: usize) -> Result<()> {
-        let repr = layout::ty(self.world, &memory::payload(self.world, t, at)?, at)?;
+        let repr = layout::payload(self.world, t, at)?;
         for side in ["a", "b"] {
             if memory::managed(self.world, t) {
                 writeln!(code,"  %{side}.addr = getelementptr %header, ptr %{side}, i64 1\n  %{side}.data = load {repr}, ptr %{side}.addr, align 1").unwrap()

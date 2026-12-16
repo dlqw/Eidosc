@@ -24,7 +24,7 @@ Eidos 是一门采用严格求值的系统级函数式语言。当前的 `eidosc
 
 [数值运算教程](docs/arithmetic.md)已经说明了怎样检查整数溢出、限制像素值和控制浮点舍入。
 
-[并行计算教程](docs/parallel.md)已经说明了两个回调怎样共享同一个数组。[交叉编译教程](docs/cross-linux.md)已经给出了两个 Linux 目标的构建和验证步骤。
+[并发教程](docs/parallel.md)已经说明了纯计算怎样共享数组、异步任务怎样传送结果以及取消请求怎样生效。[网络示例](examples/async_datagram.eidos)会用 UDP 在本机传递经过压缩和编码的文本。[交叉编译教程](docs/cross-linux.md)已经给出了两个 Linux 目标的构建和验证步骤。
 
 ## 如何运行第一个程序
 

@@ -2,7 +2,16 @@
 //! compiler may trust these entry points only after this check succeeds.
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const ROOTS: &[&str] = &["eidos_rt_matches", "eidos_rt_utf8", "eidos_rt_scalars"];
+pub const ROOTS: &[&str] = &[
+    "eidos_rt_matches",
+    "eidos_rt_replace_length",
+    "eidos_rt_replace_copy",
+    "eidos_rt_utf8",
+    "eidos_rt_scalars",
+    "eidos_rt_fixed",
+    "eidos_rt_shift",
+    "eidos_rt_parse_integer",
+];
 
 pub fn verify(ir: &str, roots: &[&str]) -> Result<(), String> {
     let mut functions = BTreeMap::new();

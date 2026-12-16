@@ -12,6 +12,15 @@ impl emit::Function<'_> {
             trace.builtin(n, i);
         }
         let out = &self.repr[i.dst];
+        if let Some(op) = crate::numeric::Scalar::lookup(n) {
+            let types = i
+                .args
+                .iter()
+                .map(|v| &self.types[v.reg()])
+                .collect::<Vec<_>>();
+            let key = b.scalar(op, &types, &self.types[i.dst], i.at)?;
+            return Ok(format!("call {out} @{key}({})", args.join(", ")));
+        }
         if let Some(op) = crate::numeric::Numeric::lookup(n) {
             let key = b.arithmetic(op, &self.types[i.args[0].reg()], &self.types[i.dst], i.at)?;
             return Ok(format!("call {out} @{key}({})", args.join(", ")));
@@ -21,13 +30,25 @@ impl emit::Function<'_> {
                 let key = b.registration(n, sig, i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
             }
+            "Async.create" | "Async.change" | "Async.fork" | "Async.pause" => {
+                let key = b.async_operation(n, sig, i.at)?;
+                Ok(format!("call {out} @{key}({})", args.join(", ")))
+            }
             "Parallel.join" => {
                 let key = b.join(&self.types[i.dst], i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
             }
-            "File.foldBytes" => {
+            "File.foldBytes" | "File.tryFoldBytes" => {
                 let callback = self.callbacks.get(&i.args[2].reg());
-                let key = b.fold_bytes(&self.types[i.dst], callback, i.at)?;
+                let key = if n == "File.tryFoldBytes" {
+                    b.try_fold_bytes(&self.types[i.dst], callback, i.at)?
+                } else {
+                    b.fold_bytes(&self.types[i.dst], callback, i.at)?
+                };
+                Ok(format!("call {out} @{key}({})", args.join(", ")))
+            }
+            _ if crate::system::Action::named(n).is_some() => {
+                let key = b.system_operation(n, &self.types[i.dst], i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
             }
             _ if n.starts_with("File.") => {
@@ -53,6 +74,10 @@ impl emit::Function<'_> {
                 let key = b.append(&self.types[i.dst], i.at)?;
                 Ok(format!("call ptr @{key}({})", args.join(", ")))
             }
+            "Clock.unixMillis" | "Clock.monotonicNanos" | "Random.systemSeed" => {
+                let call = b.host_word(n, &self.types[i.dst], i.at)?;
+                Ok(format!("call {out} {call}"))
+            }
             "args" => {
                 b.arguments(i.at)?;
                 Ok("call ptr @process.args()".into())
@@ -74,9 +99,43 @@ impl emit::Function<'_> {
                 let key = b.access("size", sig, access::Read::Plain, i.at)?;
                 Ok(format!("call i64 @{key}({})", args[0]))
             }
-            _ if n.starts_with("Text.") => {
+            _ if n.starts_with("Text.")
+                || n.starts_with("Unicode.")
+                || n.starts_with("Locale.")
+                || n == "Net.request"
+                || n == "Compression.run" =>
+            {
                 let key = b.text_operation(n, &self.types[i.dst], i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
+            }
+            "TimeZone.resolve" => {
+                b.format_runtime = true;
+                b.text_view();
+                if b.symbols.insert("TimeZone.resolve".into()) {
+                    b.output.push_str(
+                        r#"declare i64 @eidos_rt_zone(ptr, i64)
+define internal i64 @TimeZone.resolve(ptr %s) {
+  %p = call ptr @text.data(ptr %s)
+  %n = call i64 @text.length(ptr %s)
+  %key = call i64 @eidos_rt_zone(ptr %p, i64 %n)
+  ret i64 %key
+}
+"#,
+                    );
+                }
+                Ok(format!("call i64 @TimeZone.resolve({})", args[0]))
+            }
+            "TimeZone.namedOffset" => {
+                b.format_runtime = true;
+                b.intrinsic("eidos_rt_zone_offset", "i32", "i64, i64");
+                Ok(format!(
+                    "call i32 @eidos_rt_zone_offset({})",
+                    args.join(", ")
+                ))
+            }
+            "Json.parseF32" | "Json.parseF64" => {
+                let key = b.parse_float(&self.types[i.dst], i.at)?;
+                Ok(format!("call {out} @{key}({})", args[0]))
             }
             "parseInt" => {
                 b.parse_int(&self.types[i.dst], i.at)?;

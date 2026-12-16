@@ -59,7 +59,7 @@ impl Backend<'_> {
         let name = format!("variant.{}.{}", self.memory_id(t), tag);
         if self.symbols.insert(name.clone()) {
             let data = payload(self.world, t, at)?;
-            let repr = layout::ty(self.world, &data, at)?;
+            let repr = layout::payload(self.world, t, at)?;
             let Ty::Tuple(fields) = data else {
                 unreachable!()
             };
@@ -68,7 +68,7 @@ impl Backend<'_> {
                 write!(
                     init,
                     ", {} zeroinitializer",
-                    layout::ty(self.world, field, at)?
+                    layout::slot(self.world, t, field, at)?
                 )
                 .unwrap();
             }
@@ -126,11 +126,11 @@ impl Backend<'_> {
             self.output.push_str("  ret ptr %rest\n}\n");
             return Ok(key);
         }
-        let repr = layout::ty(self.world, data, at)?;
+        let repr = layout::slot(self.world, t, data, at)?;
         self.output
             .push_str("  %base = getelementptr %header, ptr %cell, i64 1\n");
-        let addr = if let (Some(index), Some(storage)) = (tag, storage) {
-            let storage = layout::ty(self.world, &storage, at)?;
+        let addr = if let Some(index) = tag {
+            let storage = layout::payload(self.world, t, at)?;
             writeln!(
                 self.output,
                 "  %addr = getelementptr {storage}, ptr %base, i32 0, i32 {}",
@@ -337,8 +337,7 @@ impl emit::Function<'_> {
         if self.repr[r] != "ptr" {
             return Ok(format!("{} %r{r}", self.repr[r]));
         }
-        let payload = payload(b.world, &self.types[r], self.body.at)?;
-        let repr = layout::ty(b.world, &payload, self.body.at)?;
+        let repr = layout::payload(b.world, &self.types[r], self.body.at)?;
         writeln!(self.code,"  %{name}.addr = getelementptr %header, ptr %r{r}, i64 1\n  %{name} = load {repr}, ptr %{name}.addr, align 1").unwrap();
         Ok(format!("{repr} %{name}"))
     }

@@ -1,0 +1,94 @@
+--- a/stdlib/bigint.eidos
++++ b/stdlib/bigint.eidos
+@@ -190,32 +190,24 @@
+         (Parts(sign, xs), n) => Parts(sign, scale(xs, smallPower(n % 9, 1), 0, 0, pad([], n / 9))),
+     }
+-    // With a normalized divisor the leading limb is at least base()/2.
+-    // Dividing the leading pair by that limb gives an upper bound at
+-    // most two above the true quotient digit. All products fit in u64.
+-    @tailrec
+-    correctDigit :: Array(u64) -> Array(u64) -> u64 -> (u64, Array(u64)) {
+-        (rem, _, 0) => (0, rem),
+-        (rem, ys, guess) => {
+-            trial := scale(ys, guess, 0, 0, []);
+-            match {
+-                (0) => (guess, []),
+-                (1) => correctDigit(rem, ys, guess - 1),
+-                (_) => (guess, combine(rem, trial, true, 0, 0, 0, [])),
++    // Search the half-open interval for the largest quotient digit that
++    // keeps the remainder nonnegative. The preceding remainder is smaller
++    // than the divisor, so the digit always fits in a single limb.
++    @tailrec
++    chooseDigit :: Array(u64) -> Array(u64) -> u64 -> u64 -> (u64, Array(u64)) {
++        (rem, _, 0, 1) => (0, rem),
++        (rem, ys, lo, hi) if (lo + 1 == hi) => (
++            lo,
++            combine(rem, scale(ys, lo, 0, 0, []), true, 0, 0, 0, [])
++        ),
++        (rem, ys, lo, hi) => {
++            mid := (lo + hi) / 2;
++            trial := scale(ys, mid, 0, 0, []);
++            match {
++                (0) => (mid, []),
++                (1) => chooseDigit(rem, ys, lo, mid),
++                (_) => chooseDigit(rem, ys, mid, hi),
+             }(compareMagnitude(trial, rem))
+         },
+     }
+-
+-    chooseDigit :: Array(u64) -> Array(u64) -> (u64, Array(u64)) {
+-        (rem, ys) => {
+-            n := Array.size(ys);
+-            pair := limb(rem, n) * base() + limb(rem, n - 1);
+-            guess := pair / limb(ys, n - 1);
+-            match {
+-                (true) => correctDigit(rem, ys, base() - 1),
+-                (false) => correctDigit(rem, ys, guess),
+-            }(guess >= base())
+-        },
+-    }
+-
+     digitStep :: Array(u64) -> Array(u64) -> u64 -> (u64, Array(u64)) {
+         (rem, ys, next) if (Array.size(ys) == 1) => {
+@@ -234,5 +226,5 @@
+                 (-1) => (0, current),
+                 (0) => (1, []),
+-                (_) => chooseDigit(current, ys),
++                (_) => chooseDigit(current, ys, 1, base()),
+             }(compareMagnitude(current, ys))
+         },
+@@ -253,33 +245,8 @@
+         },
+     }
+-    // A prefix shorter than the divisor can be moved into the initial
+-    // remainder at once, without constructing every intermediate prefix.
+-    normalized :: Array(u64) -> Array(u64) -> (Array(u64), Array(u64)) {
+-        (xs, ys) => {
+-            count := Array.size(xs) - Array.size(ys) + 1;
+-            divideAt(xs, ys, count, Array.drop(count, xs), Nil)
+-        },
+-    }
+-
+-    magnitudes :: Array(u64) -> Array(u64) -> (Array(u64), Array(u64)) {
+-        (xs, ys) if (Array.size(ys) == 1) => divideAt(xs, ys, Array.size(xs), [], Nil),
+-        (xs, ys) if (Array.size(xs) < Array.size(ys)) => ([], xs),
+-        (xs, ys) => {
+-            factor := base() / (limb(ys, Array.size(ys) - 1) + 1);
+-            match {
+-                (1) => normalized(xs, ys),
+-                (_) => {
+-                    (q, rem) := normalized(scale(xs, factor, 0, 0, []), scale(ys, factor, 0, 0, []));
+-                    (rest, _) := divideAt(rem, [factor], Array.size(rem), [], Nil);
+-                    (q, rest)
+-                },
+-            }(factor)
+-        },
+-    }
+-
+     pub divRem :: BigInt -> BigInt -> Result(DivisionError, (BigInt, BigInt)) {
+         (_, y) if (isZero(y)) => Err(DivisionByZero),
+         (Parts(a, xs), Parts(b, ys)) => {
+-            (q, r) := magnitudes(xs, ys);
++            (q, r) := divideAt(xs, ys, Array.size(xs), [], Nil);
+             Ok((Parts(a != b && Array.size(q) > 0, q), Parts(a && Array.size(r) > 0, r)))
+         },

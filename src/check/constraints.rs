@@ -45,6 +45,17 @@ pub(super) fn infer(
         .filter(|(class, _)| crate::numeric::sealed(class))
         .map(|(_, ty)| ty.clone())
         .collect::<Set<_>>();
+    let scalar = resolver
+        .bounds
+        .iter()
+        .take(if explicit {
+            allowed
+        } else {
+            resolver.bounds.len()
+        })
+        .filter(|(class, _)| class == "#ScalarInteger")
+        .map(|(_, ty)| ty.clone())
+        .collect::<Set<_>>();
     let premises = resolver
         .bounds
         .iter()
@@ -60,6 +71,12 @@ pub(super) fn infer(
     for (i, bound) in resolver.bounds.into_iter().enumerate() {
         let (name, target) = &bound;
         if name == "Num" && implied.contains(target)
+            || (name == "#Integer"
+                || matches!(
+                    name.as_str(),
+                    comparison::ORDER | comparison::EQUALITY | comparison::FIELD
+                ))
+                && scalar.contains(target)
             || premises
                 .iter()
                 .any(|(class, ty)| ty == target && comparison::implies(class, name))
@@ -129,7 +146,7 @@ impl Resolver<'_> {
                 format!("unknown protocol {name}"),
             ));
         }
-        if crate::numeric::sealed(name) && target.root() == "Simd" {
+        if matches!(name.as_str(), "#Integer" | "#Floating") && target.root() == "Simd" {
             self.require(name.clone(), target.parts().1[0].clone())?;
         } else if matches!(target.parts().0, Ty::Var(_)) {
             self.bounds.push(key.clone());
@@ -172,23 +189,9 @@ impl Resolver<'_> {
 
 fn builtin(name: &str, ty: &Ty) -> bool {
     match name {
-        "#Integer" => crate::numeric::Integer::of(ty).is_some(),
+        "#Integer" | "#ScalarInteger" => crate::numeric::Integer::domain(ty),
         "#Floating" => matches!(ty.root(), "f32" | "f64"),
-        "Num" => matches!(
-            ty.root(),
-            "i8" | "i16"
-                | "i32"
-                | "i64"
-                | "u8"
-                | "u16"
-                | "u32"
-                | "u64"
-                | "isize"
-                | "usize"
-                | "f32"
-                | "f64"
-                | "Simd"
-        ),
+        "Num" => crate::numeric::Integer::domain(ty) || matches!(ty.root(), "f32" | "f64" | "Simd"),
         "Functor" if ty.root() == "Array" => true,
         _ => ty.root() == "dyn" && ty.parts().1.first().is_some_and(|x| x.root() == name),
     }

@@ -1,0 +1,13 @@
+visit :: (a ->{e} b) -> f(a) ->{e} f(b) where Traverse(f) {
+    (f, xs) => mapEffect(f, xs),
+}
+
+fail :: () -> Result(Text, i32) { () => Err("missing") }
+
+main :: () => (
+    visit(trace, [1, 2]),
+    visit(trace, Cons(3, Cons(4, Nil))),
+    visit(trace, Some(5)),
+    visit(trace, fail()),
+    @eval(visit(x => x + 1, [5, 6]))
+);

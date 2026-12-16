@@ -1,0 +1,22 @@
+none :: () -> Option(i32) { () => None }
+
+fail :: () -> Result(Text, i32) { () => Err("missing") }
+
+ok :: () -> Result(Text, i32) { () => Ok(4) }
+
+fallback :: () ->{IO} i32 { () => trace(12) }
+
+recover :: Text ->{IO} i32 { (message) => Int.wrapCast(trace(Text.byteLength(message))) }
+
+main :: () => (
+    Option.unwrapOrElse(fallback, Some(0)),
+    Option.unwrapOrElse(fallback, none()),
+    Option.map(trace, none()),
+    Option.map(trace, Some(7)),
+    Result.map(trace, fail()),
+    Result.map(trace, ok()),
+    Result.mapError(trace, ok()),
+    Result.mapError(trace, fail()),
+    Result.unwrapOrElse(recover, ok()),
+    Result.unwrapOrElse(recover, fail())
+);

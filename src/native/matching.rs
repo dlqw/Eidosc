@@ -27,7 +27,10 @@ impl Native<'_> {
                 env.last.insert(n.clone());
             }
             Pat::Bind(_) => {}
-            Pat::Lit(x) => tests.checks.push(format!("*({place}) == {x}")),
+            Pat::Lit(x) => {
+                let literal = fixed_literal(t, x).unwrap_or_else(|| x.clone());
+                tests.checks.push(format!("*({place}) == {literal}"));
+            }
             Pat::Tuple(ps) => {
                 let Ty::Tuple(fields) = t else {
                     return Err(Error::new("E600", 0, "tuple layout unavailable"));

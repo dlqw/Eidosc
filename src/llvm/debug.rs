@@ -107,20 +107,16 @@ impl Metadata {
             "f64" => (64, "float"),
             "usize" | "Callback" => (64, "unsigned"),
             "isize" => (64, "signed"),
-            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => (
-                name[1..].parse().ok()?,
-                if name.starts_with('i') {
-                    "signed"
-                } else {
-                    "unsigned"
-                },
+            _ if let Some(int) = crate::numeric::Integer::of(ty) => (
+                int.bits as usize,
+                if int.signed { "signed" } else { "unsigned" },
             ),
             _ => return None,
         };
         let id = self.node(format!(
             r#"!DIBasicType(name: "{name}", size: {width}, encoding: DW_ATE_{encoding})"#
         ));
-        Some(Description::natural(id, width))
+        Some(Description::scalar(id, width))
     }
     pub fn annotate(&mut self, out: &mut String, scope: usize, f: &emit::Function<'_>) {
         let mut points = f.locations.iter().peekable();

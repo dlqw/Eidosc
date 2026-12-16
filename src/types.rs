@@ -83,6 +83,14 @@ impl Ty {
         Self::Tuple(vec![])
     }
     pub fn app(self, t: Self) -> Self {
+        // Normalize after substitution as well as when parsing Int(7).
+        if let (Self::Name(ctor), Self::Name(width)) = (&self, &t)
+            && matches!(ctor.as_str(), "Int" | "UInt")
+            && !width.is_empty()
+            && width.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Self::name(format!("{}{width}", if ctor == "Int" { 'i' } else { 'u' }));
+        }
         Self::App(Box::new(self), Box::new(t))
     }
     pub fn applied(name: &str, args: impl IntoIterator<Item = Ty>) -> Self {

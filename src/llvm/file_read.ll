@@ -6,6 +6,7 @@ declare i64 @eidos_rt_read_block(ptr, ptr, i64)
 ; with the same positive limit, lent only to a proven read-only step.
 define internal ptr @file.read(ptr %file, i64 %limit, ptr %prior) {
 entry:
+  %probe = alloca i8
   %negative = icmp slt i64 %limit, 0
   br i1 %negative, label %invalid, label %choose
 invalid:
@@ -27,7 +28,7 @@ zero:
 fill:
   %buffer = phi ptr [ %initial, %start ], [ %new, %save ], [ %prior, %reuse ]
   %cap = phi i64 [ %first, %start ], [ %next, %save ], [ %saved, %reuse ]
-  %pos = phi i64 [ 0, %start ], [ %cap, %save ], [ 0, %reuse ]
+  %pos = phi i64 [ 0, %start ], [ %advanced, %save ], [ 0, %reuse ]
   %data = call ptr @text.data(ptr %buffer)
   %dst = getelementptr i8, ptr %data, i64 %pos
   %room = sub i64 %cap, %pos
@@ -43,7 +44,12 @@ check:
   %short = icmp ult i64 %n, %room
   %full = icmp eq i64 %len, %limit
   %done = or i1 %short, %full
-  br i1 %done, label %publish, label %grow
+  br i1 %done, label %publish, label %probe.next
+probe.next:
+  ; A full read does not imply more input. Check before requesting a
+  ; larger buffer and preserve the byte even on a non-seekable stream.
+  %extra = call i64 @eidos_rt_read_block(ptr %file, ptr %probe, i64 1)
+  switch i64 %extra, label %grow [ i64 0, label %publish i64 -1, label %discard ]
 publish:
   %length = getelementptr %header, ptr %buffer, i64 1
   store i64 %len, ptr %length, align 1
@@ -61,5 +67,10 @@ resize:
 save:
   %capacity = getelementptr %header, ptr %new, i32 0, i32 1
   store i64 %next, ptr %capacity
+  %first.extra = load i8, ptr %probe
+  %resized = call ptr @text.data(ptr %new)
+  %offset = getelementptr i8, ptr %resized, i64 %cap
+  store i8 %first.extra, ptr %offset
+  %advanced = add i64 %cap, 1
   br label %fill
 }

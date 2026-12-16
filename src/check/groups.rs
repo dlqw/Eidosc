@@ -174,6 +174,7 @@ impl Definition {
             quantified.extend(solver.resolve(&t).vars());
         }
         let mut finalize = Finalize {
+            warnings: vec![],
             world: w,
             unique,
             known,
@@ -187,6 +188,9 @@ impl Definition {
                     regions::verify(e)?;
                 }
             }
+        }
+        if f.head.source.is_none() {
+            w.warnings.extend(finalize.warnings);
         }
         let evidence = if f.sig.is_none() {
             requirements.evidence(w, &ty, at)?

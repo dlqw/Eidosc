@@ -38,6 +38,7 @@ mod rank;
 mod registry;
 mod reify;
 mod report;
+mod scalar;
 mod shared;
 mod text;
 mod transfer;
@@ -334,7 +335,10 @@ impl<'a> Backend<'a> {
         self.emit_comparisons()?;
         self.emit_tables()?;
         if self.symbols.contains("rc.allocate") {
-            if self.symbols.contains("parallel.start") || self.symbols.contains("callback.insert") {
+            if self.symbols.contains("parallel.start")
+                || self.symbols.contains("callback.insert")
+                || self.symbols.contains("async.publish")
+            {
                 runtime_ir!(self, "rc_parallel.ll");
             } else {
                 runtime_ir!(self, "rc_local.ll");
@@ -545,9 +549,22 @@ impl Backend<'_> {
             self.borrows
                 .extend(&definition, body, &mut fun.borrowed, &fun.repr)?;
         }
+        transfer::borrow_test_fields(body, &mut fun.borrowed, &fun.repr);
         fun.transfers = transfer::Transfers::analyze(body, &fun.borrowed, &fun.repr)?;
         for i in body.blocks.iter().flat_map(|block| &block.code) {
-            let args = self.borrows.call(i, &fun.borrowed, &fun.repr);
+            let mut args = self.borrows.call(i, &fun.borrowed, &fun.repr);
+            if i.scalar_list_fold()
+                && (matches!(i.args[2], Operand::Dup(_)) || fun.borrowed.contains(&i.args[2].reg()))
+            {
+                args.insert(2);
+            }
+            if i.standard_list_map() {
+                // A live source can be traversed without acquiring a reference
+                // to its head. Its tail stays alive through that same owner.
+                if matches!(i.args[1], Operand::Dup(_)) || fun.borrowed.contains(&i.args[1].reg()) {
+                    args.insert(1);
+                }
+            }
             if !args.is_empty() {
                 fun.borrow_calls.insert(i.dst, args);
             }

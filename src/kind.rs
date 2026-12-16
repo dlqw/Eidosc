@@ -112,6 +112,18 @@ impl Solver {
             }
             Ty::Name(n) if n.starts_with('!') => Row,
             Ty::Name(n) if n.parse::<usize>().is_ok() => Nat,
+            Ty::Name(n)
+                if crate::numeric::Integer::spelling(n)
+                    && crate::numeric::Integer::named(n).is_none() =>
+            {
+                return Err(Error::new(
+                    "E301",
+                    at,
+                    format!(
+                        "invalid integer type {n}: expected width 1..65535 without leading zeros"
+                    ),
+                ));
+            }
             Ty::Name(n) => builtin(n)
                 .or_else(|| self.constructors.get(n).or_else(|| w.kinds.get(n)).cloned())
                 .ok_or_else(|| Error::new("E301", at, format!("unknown type {n}")))?,
@@ -170,13 +182,12 @@ impl Solver {
 
 pub(crate) fn builtin(n: &str) -> Option<Kind> {
     Some(match n {
-        "Callback" | "Graph" | "Array" | "Builder" => Type.arrow(Type),
+        "Async.Shared" | "Callback" | "Graph" | "Array" | "Builder" => Type.arrow(Type),
         "Mask" => Nat.arrow(Type),
         "Simd" => Type.arrow(Nat.arrow(Type)),
-        "bool" | "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64"
-        | "usize" | "f32" | "f64" | "Text" | "Type" | "NodeId" | "File.Reader" | "File.Writer" => {
-            Type
-        }
+        "Int" | "UInt" => Nat.arrow(Type),
+        _ if crate::numeric::Integer::named(n).is_some() => Type,
+        "bool" | "f32" | "f64" | "Text" | "Type" | "NodeId" | "File.Reader" | "File.Writer" => Type,
         _ => return None,
     })
 }

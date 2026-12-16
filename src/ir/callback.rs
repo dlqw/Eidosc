@@ -1,5 +1,5 @@
 //! Keep a closure environment by value when every reachable use
-//! supplies all remaining arguments in a supported array loop.
+//! supplies all remaining arguments in a supported collection loop.
 use super::*;
 
 pub(crate) struct LoopCallback<'a> {
@@ -9,8 +9,39 @@ pub(crate) struct LoopCallback<'a> {
     pub consumers: Vec<&'a Instruction>,
 }
 
+impl Instruction {
+    pub(crate) fn scalar_list_fold(&self) -> bool {
+        let Op::Direct(c) = &self.op else {
+            return false;
+        };
+        if c.name != "List.foldLeft" || self.args.len() != 3 {
+            return false;
+        }
+        let (args, _) = c.signature.split(3);
+        let scalar = |t: &Ty| {
+            crate::numeric::Integer::of(t).is_some() || matches!(t.root(), "f32" | "f64" | "bool")
+        };
+        scalar(&args[1]) && args[2].parts().1.first().is_some_and(|t| scalar(t))
+    }
+    pub(crate) fn standard_list_map(&self) -> bool {
+        let Op::Direct(c) = &self.op else {
+            return false;
+        };
+        self.args.len() == 2
+            && matches!(c.name.as_str(), "map" | "mapEffect")
+            && matches!(c.evidence, Evidence::Static(_))
+            && c.signature.split(2).1.root() == "List"
+    }
+}
+
 fn loop_arity(w: &World, i: &Instruction, slot: usize) -> Option<usize> {
     let Op::Direct(c) = &i.op else { return None };
+    if slot == 0 && i.scalar_list_fold() {
+        return Some(2);
+    }
+    if slot == 0 && i.standard_list_map() {
+        return Some(1);
+    }
     if slot == 0
         && c.name == "map"
         && i.args.len() == 2
@@ -23,7 +54,9 @@ fn loop_arity(w: &World, i: &Instruction, slot: usize) -> Option<usize> {
     }
     match (c.name.as_str(), i.args.len(), slot) {
         ("filter", 2, 0) | ("#map.range" | "#filter.range", 3, 0) => Some(1),
-        ("fold", 3, 0) | ("#fold.range", 4, 0) | ("File.foldBytes", 4, 2) => Some(2),
+        ("fold", 3, 0) | ("#fold.range", 4, 0) | ("File.foldBytes" | "File.tryFoldBytes", 4, 2) => {
+            Some(2)
+        }
         _ => None,
     }
 }

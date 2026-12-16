@@ -177,6 +177,7 @@ impl World {
     }
 }
 struct Finalize<'a> {
+    warnings: Vec<Error>,
     world: &'a World,
     unique: Subst,
     known: Set<Ty>,
@@ -232,6 +233,21 @@ impl Finalize<'_> {
                     .witnesses(&e.ty, &self.quantified, &mut self.witnesses, e.at)?;
             }
             e.ty = s.resolve(&e.ty.substitute(&self.witnesses));
+        }
+        // The legacy signatures have no failure channel. Warn on the
+        // function value itself so passing it to fold cannot hide a NaN.
+        if let Node::Var(name) = &e.node
+            && matches!(name.as_str(), "Dict.insert" | "Set.insert")
+            && let Ty::Fn(container, _, _) = &e.ty
+            && let Some(key) = container.parts().1.first()
+            && (matches!(key.root(), "f32" | "f64") || matches!(key, Ty::Var(_)))
+        {
+            let module = if name == "Dict.insert" { "Dict" } else { "Set" };
+            self.warnings.push(Error::new(
+                "W104",
+                e.at,
+                format!("{name} ignores NaN keys; use {module}.tryInsert to handle invalid keys"),
+            ));
         }
         e.visit_mut(&mut |x| self.finish(x))?;
         if let Node::Let(_, Some(ann), _, _) = &mut e.node {

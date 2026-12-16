@@ -1,5 +1,36 @@
 use super::*;
 
+pub(super) struct ResultLayout {
+    pub(super) repr: String,
+    pub(super) payload: String,
+    pub(super) error: String,
+    pub(super) ok: usize,
+    pub(super) err: usize,
+}
+impl ResultLayout {
+    pub(super) fn new(w: &LayoutContext<'_>, t: &Ty, at: usize) -> Result<Self> {
+        Ok(Self {
+            repr: ty(w, t, at)?,
+            payload: ty(w, t.parts().1[1], at)?,
+            error: ty(w, t.parts().1[0], at)?,
+            ok: tag_index(w, t, "Ok", at)?,
+            err: tag_index(w, t, "Err", at)?,
+        })
+    }
+    pub(super) fn wrap(&self, success: bool, value: &str, name: &str) -> String {
+        let (tag, field) = if success {
+            (self.ok, &self.payload)
+        } else {
+            (self.err, &self.error)
+        };
+        let repr = &self.repr;
+        format!(
+            "  %{name}.tag = insertvalue {repr} zeroinitializer, i32 {tag}, 0\n  %{name} = insertvalue {repr} %{name}.tag, {field} {value}, {}, 0",
+            tag + 1
+        )
+    }
+}
+
 pub(super) struct OptionLayout {
     pub(super) repr: String,
     pub(super) payload: String,
@@ -65,6 +96,44 @@ impl std::fmt::Display for Layout {
 pub(super) fn ty(w: &LayoutContext<'_>, t: &Ty, at: usize) -> Result<String> {
     Ok(Layout::of(w, t, at)?.to_string())
 }
+/// The tag occupies four bytes after the 24-byte header. For a four-byte
+/// scalar, placing Cons immediately after it aligns both the head and the
+/// tail naturally (offsets 28 and 32). Packing is local to the Cons slot:
+/// a standalone tuple, even with the same fields, keeps its ordinary ABI.
+pub(super) fn compact_cons(t: &Ty) -> bool {
+    t.root() == "List"
+        && t.parts().1.first().is_some_and(|item| {
+            item.root() == "f32"
+                || crate::numeric::Integer::of(item)
+                    .is_some_and(|int| (17..=32).contains(&int.bits))
+        })
+}
+
+pub(super) fn slot(w: &LayoutContext<'_>, owner: &Ty, field: &Ty, at: usize) -> Result<String> {
+    let repr = ty(w, field, at)?;
+    if compact_cons(owner) && matches!(field, Ty::Tuple(fields) if fields.len() == 2) {
+        Ok(format!("<{repr}>"))
+    } else {
+        Ok(repr)
+    }
+}
+
+/// Physical storage for the tag and each distinct constructor slot.
+pub(super) fn payload(w: &LayoutContext<'_>, owner: &Ty, at: usize) -> Result<String> {
+    let data = memory::payload(w, owner, at)?;
+    if !compact_cons(owner) {
+        return ty(w, &data, at);
+    }
+    let Ty::Tuple(fields) = data else {
+        unreachable!()
+    };
+    let parts = fields
+        .iter()
+        .map(|f| slot(w, owner, f, at))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(format!("{{{}}}", parts.join(", ")))
+}
+
 pub(super) fn tag_index(w: &LayoutContext<'_>, t: &Ty, n: &str, at: usize) -> Result<usize> {
     variants(w, t, at)?
         .iter()
@@ -83,7 +152,7 @@ pub(super) fn literal(s: &str, t: &Ty, at: usize) -> Result<String> {
             Ok(format!("0x{:016X}", v.to_bits()))
         }
         "bool" => Ok(s.into()),
-        _ if s.parse::<i128>().is_ok() => Ok(s.into()),
+        _ if crate::numeric::valid_literal(s, t) => Ok(s.into()),
         _ => Err(unsupported(at, format!("literal of type {t}"))),
     }
 }

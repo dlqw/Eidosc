@@ -40,7 +40,7 @@ impl World {
         if !self.protocols.contains_key(&key)
             && matches!(
                 key.as_str(),
-                "Integer" | "Floating" | "Ordered" | "Equatable" | "StructuralEq"
+                "Integer" | "ScalarInteger" | "Floating" | "Ordered" | "Equatable" | "StructuralEq"
             )
         {
             return Ok(format!("#{key}"));

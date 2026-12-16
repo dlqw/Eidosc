@@ -1,0 +1,13 @@
+sample :: () {
+    india := Locale.named("hi-IN")?;
+    france := Locale.named("fr-FR")?;
+    china := Locale.named("zh-CN")?;
+    english := Locale.named("en-US")?;
+    date := Result.toOption(Calendar.date(2026, 3, 4))?;
+    value := Result.toOption(Decimal.parse("-1234567.80"))?;
+    Some((Locale.decimal(india, value), Locale.decimal(france, value),
+        Locale.shortDate(china, date), Locale.shortDate(english, date),
+        Locale.ordinal(english, Decimal.fromInt(23)) == Locale.Few))
+}
+
+main :: () => (sample(), @eval(sample()));

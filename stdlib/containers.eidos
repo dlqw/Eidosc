@@ -21,6 +21,27 @@ Queue :: module {
         (Parts(front, back, n)) => take(front, back, n),
     }
 
+    pub isEmpty :: Queue(a) -> bool {
+        (q) => size(q) == 0,
+    }
+
+    pub peek :: Queue(a) -> Option(a) {
+        (Parts(Cons(x, _), _, _)) => Some(x),
+        (Parts(Nil, back, _)) => List.foldLeft(fn(_, x) { Some(x) }, None, back),
+    }
+
+    pub fromArray :: Array(a) -> Queue(a) {
+        (xs) => Parts(List.fromArray(xs), Nil, Array.size(xs)),
+    }
+
+    pub foldLeft :: (s -> a ->{e} s) -> s -> Queue(a) ->{e} s {
+        (f, init, Parts(front, back, _)) => List.foldLeft(f, List.foldLeft(f, init, front), List.reverse(back)),
+    }
+
+    pub map :: (a ->{e} b) -> Queue(a) ->{e} Queue(b) {
+        (f, q) => foldLeft(fn(out, x) { enqueue(out, f(x)) }, empty(), q),
+    }
+
     pub toArray :: Queue(a) -> Array(a) {
         (Parts(front, back, _)) => List.toArray(List.foldLeft(fn(xs, x) { Cons(x, xs) }, List.reverse(back), List.reverse(front))),
     }
@@ -105,6 +126,82 @@ Dict :: module {
         },
     }
 
+    pub isEmpty :: Map(k, v) -> bool {
+        (tree) => size(tree) == 0,
+    }
+
+    pub contains :: Map(k, v) -> k -> bool where Ordered(k) {
+        (tree, key) => Option.isSome(get(tree, key)),
+    }
+
+    pub tryGet :: Map(k, v) -> k -> Result(KeyError, Option(v)) where Ordered(k) {
+        (tree, key) if (key == key) => Ok(get(tree, key)),
+        (_, _) => Err(InvalidKey),
+    }
+
+    pub tryInsert :: Map(k, v) -> k -> v -> Result(KeyError, Map(k, v)) where Ordered(k) {
+        (tree, key, value) if (key == key) => Ok(insert(tree, key, value)),
+        (_, _, _) => Err(InvalidKey),
+    }
+
+    pub tryRemove :: Map(k, v) -> k -> Result(KeyError, Map(k, v)) where Ordered(k) {
+        (tree, key) if (key == key) => Ok(remove(tree, key)),
+        (_, _) => Err(InvalidKey),
+    }
+
+    pub fromArray :: Array((k, v)) -> Result(KeyError, Map(k, v)) where Ordered(k) {
+        (xs) => Array.tryFold(match {
+            (tree, (key, value)) => tryInsert(tree, key, value),
+        }, empty(), xs),
+    }
+
+    pub keys :: Map(k, v) -> Array(k) {
+        (tree) => foldLeft(fn(xs, k, _) { Array.append(xs, k) }, [], tree),
+    }
+
+    pub values :: Map(k, v) -> Array(v) {
+        (tree) => foldLeft(fn(xs, _, v) { Array.append(xs, v) }, [], tree),
+    }
+
+    pub mapValues :: (k -> a ->{e} b) -> Map(k, a) ->{e} Map(k, b) {
+        (_, Empty) => Empty,
+        (f, Node(k, v, l, r, h, n)) => {
+            left := mapValues(f, l);
+            value := f(k, v);
+            Node(k, value, left, mapValues(f, r), h, n)
+        },
+    }
+
+    pub filter :: (k -> v ->{e} bool) -> Map(k, v) ->{e} Map(k, v) where Ordered(k) {
+        (p, tree) => foldLeft(fn(out, k, v) {
+            match {
+                (true) => insert(out, k, v),
+                (false) => out,
+            }(p(k, v))
+        }, empty(), tree),
+    }
+
+    pub unionWith :: (v -> v ->{e} v) -> Map(k, v) -> Map(k, v) ->{e} Map(k, v) where Ordered(k) {
+        (combine, left, right) => foldLeft(fn(out, k, v) {
+            match {
+                (None) => insert(out, k, v),
+                (Some(old)) => insert(out, k, combine(old, v)),
+            }(get(out, k))
+        }, left, right),
+    }
+
+    pub unite :: Map(k, v) -> Map(k, v) -> Map(k, v) where Ordered(k) {
+        (left, right) => unionWith(fn(_, v) { v }, left, right),
+    }
+
+    pub intersection :: Map(k, v) -> Map(k, w) -> Map(k, v) where Ordered(k) {
+        (left, right) => filter(fn(k, _) { contains(right, k) }, left),
+    }
+
+    pub difference :: Map(k, v) -> Map(k, w) -> Map(k, v) where Ordered(k) {
+        (left, right) => foldLeft(fn(out, k, _) { remove(out, k) }, left, right),
+    }
+
     pub entries :: Map(k, v) -> Array((k, v)) {
         (tree) => foldLeft(fn(xs, key, value) { Array.append(xs, (key, value)) }, [], tree),
     }
@@ -131,7 +228,91 @@ Set :: module {
         (Keys(tree), x) => Keys(Dict.remove(tree, x)),
     }
 
+    pub isEmpty :: Set(a) -> bool {
+        (Keys(tree)) => Dict.isEmpty(tree),
+    }
+
+    pub tryContains :: Set(a) -> a -> Result(Dict.KeyError, bool) where Ordered(a) {
+        (Keys(tree), x) => Result.map(Option.isSome, Dict.tryGet(tree, x)),
+    }
+
+    pub tryInsert :: Set(a) -> a -> Result(Dict.KeyError, Set(a)) where Ordered(a) {
+        (Keys(tree), x) => Result.map(Keys, Dict.tryInsert(tree, x, ())),
+    }
+
+    pub tryRemove :: Set(a) -> a -> Result(Dict.KeyError, Set(a)) where Ordered(a) {
+        (Keys(tree), x) => Result.map(Keys, Dict.tryRemove(tree, x)),
+    }
+
+    pub fromArray :: Array(a) -> Result(Dict.KeyError, Set(a)) where Ordered(a) {
+        (xs) => Array.tryFold(tryInsert, empty(), xs),
+    }
+
+    pub unite :: Set(a) -> Set(a) -> Set(a) where Ordered(a) {
+        (Keys(left), Keys(right)) => Keys(Dict.unite(left, right)),
+    }
+
+    pub intersection :: Set(a) -> Set(a) -> Set(a) where Ordered(a) {
+        (Keys(left), Keys(right)) => Keys(Dict.intersection(left, right)),
+    }
+
+    pub difference :: Set(a) -> Set(a) -> Set(a) where Ordered(a) {
+        (Keys(left), Keys(right)) => Keys(Dict.difference(left, right)),
+    }
+
+    pub symmetricDifference :: Set(a) -> Set(a) -> Set(a) where Ordered(a) {
+        (left, right) => unite(difference(left, right), difference(right, left)),
+    }
+
+    pub isSubset :: Set(a) -> Set(a) -> bool where Ordered(a) {
+        (left, right) if (size(left) > size(right)) => false,
+        (left, right) => Array.all(x => contains(right, x), toArray(left)),
+    }
+
+    pub foldLeft :: (s -> a ->{e} s) -> s -> Set(a) ->{e} s {
+        (f, init, Keys(tree)) => Dict.foldLeft(fn(acc, x, _) { f(acc, x) }, init, tree),
+    }
+
     pub toArray :: Set(a) -> Array(a) {
         (Keys(tree)) => Dict.foldLeft(fn(xs, x, _) { Array.append(xs, x) }, [], tree),
+    }
+}
+
+Graph :: module {
+    pub contains :: Graph(a) -> NodeId -> bool {
+        (graph, id) => Option.isSome(Graph.get(graph, id)),
+    }
+
+    pub hasEdge :: Graph(a) -> NodeId -> NodeId -> bool {
+        (graph, from, to) => Array.any(id => id == to, Graph.neighbors(graph, from)),
+    }
+
+    pub size :: Graph(a) -> usize {
+        (graph) => Array.size(Graph.nodes(graph)),
+    }
+
+    pub edges :: Graph(a) -> Array((NodeId, NodeId)) {
+        (graph) => Array.flatMap(from => map(to => (from, to), Graph.neighbors(graph, from)), Graph.nodes(graph)),
+    }
+
+    pub foldLeft :: (s -> NodeId -> a ->{e} s) -> s -> Graph(a) ->{e} s {
+        (f, init, graph) => fold(fn(state, id) {
+            match {
+                (Some(value)) => f(state, id, value),
+                (None) => state,
+            }(Graph.get(graph, id))
+        }, init, Graph.nodes(graph)),
+    }
+
+    pub transpose :: Graph(a) -> Graph(a) {
+        (graph) => {
+            links := edges(graph);
+            cleared := fold(match {
+                (g, (from, to)) => Graph.disconnect(g, from, to),
+            }, graph, links);
+            fold(match {
+                (g, (from, to)) => Graph.connect(g, to, from),
+            }, cleared, links)
+        },
     }
 }

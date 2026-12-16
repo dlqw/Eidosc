@@ -80,3 +80,38 @@ outgoing :: match {
     (_, None) => emptyArray(),
     (graph, Some((_, edges))) => filter(id => present(find(graph, id)), edges),
 }
+
+nodes :: Graph(a) -> Array(NodeId) {
+    (graph) => {
+        (slots, _) := unpack(graph);
+        (_, ids) := fold(match {
+            ((i, out), (v, Some(_), _)) => (i + 1, append(out, key((i, v)))),
+            ((i, out), (_, None, _)) => (i + 1, out),
+        }, (0, emptyArray()), slots);
+        ids
+    },
+}
+
+update :: Graph(a) -> NodeId -> a -> Graph(a) {
+    (graph, id, value) => match {
+        (None) => graph,
+        (Some((_, edges))) => {
+            (slots, free) := unpack(graph);
+            (i, version) := parts(id);
+            wrap((replace(slots, i, (version, Some(value), edges)), free))
+        },
+    }(find(graph, id)),
+}
+
+disconnect :: Graph(a) -> NodeId -> NodeId -> Graph(a) {
+    (graph, from, to) if (present(find(graph, to))) => match {
+        (None) => graph,
+        (Some((value, edges))) => {
+            (slots, free) := unpack(graph);
+            (i, version) := parts(from);
+            kept := filter(id => id != to, edges);
+            wrap((replace(slots, i, (version, Some(value), kept)), free))
+        },
+    }(find(graph, from)),
+    (graph, _, _) => graph,
+}

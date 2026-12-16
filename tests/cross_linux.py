@@ -19,8 +19,48 @@ def serialized_packet():
     return "(" + ", ".join(json.dumps(v, ensure_ascii=False) for v in values) + ")"
 
 
+SEQUENCE_ROW = "[" + ", ".join(["true"] * 21) + "]"
+PARSED_VALUES = (
+    "(Ok(-64), Err(Overflow(2)), Err(Overflow(2)), Err(EmptyInput), Err(InvalidDigit(1)), "
+    "Err(InvalidDigit(1)), Err(NegativeUnsigned), Ok(63), Ok(340282366920938463463374607431768211456))"
+)
+
 CASES = {
+    "tests/fixtures/sequence": f"({SEQUENCE_ROW}, {SEQUENCE_ROW}, {SEQUENCE_ROW})",
+    "tests/fixtures/parse_integer": f"({PARSED_VALUES}, {PARSED_VALUES})",
+    "tests/fixtures/scalars": '((1, -25, -26, 30, -62, -8, 0, -1, 7), (None, 16777087, 0, -129, -64), (None, 0, 16777215, 16777216, 63), ([86, 52, 18], [18, 52, 86], Some(1193046), Some(1193046), Some(-1), None), (-18446744073709551616, 127, 63, 0), (-18446744073709551616, 127, 63, 0))',
+    "tests/fixtures/generic_bits": '((-18, None, 8, [1, 247], -5, 0), (246, Some(123), -124, [0, 123], 61, 0))',
+    "tests/fixtures/integer_layout": '(([false, false, true], true, false), ([false, false, true], true, false))',
+    "tests/fixtures/wide_division": '((true, Some(-1), true, Some(0)), (true, Some(-1), true, Some(0)))',
+    "tests/fixtures/max_integer": '((65535, 8192, Some(-1), Some(-1)), (65535, 8192, Some(-1), Some(-1)))',
+    "tests/fixtures/decimal_precision": '(Ok("-0.00012"), Ok("-12000"), Ok("1000000"), Err(ZeroPrecision), Ok(-64), Err(Overflow))',
+    "tests/fixtures/decimal_rounding": '(Ok("-2.34"), Ok("-2.36"), Ok("-0.01"), Ok("0.00"), Err(Inexact), Ok("0.666666666666667"), Ok("-66.6"), Err(DivisionByZero))',
+    "tests/fixtures/option_result": '12\n7\n4\n"missing"\n7\n(0, 12, None, Some(7), Err("missing"), Ok(4), Ok(4), Err("missing"), 4, 7)',
+    "examples/integer_bytes": '([18, 52, 86], Some(1193046), (None, 86, 255))',
+    "examples/bigint": 'Ok(("10000000000000000000200000000000000000001", Ok(("3333333333333333333400000000000000000000", "1"))))',
+    "examples/decimal": '(Ok("3.33"), Ok("-0.01"), Err(InvalidDigit(3)))',
+    "examples/calendar": "Ok(((1970, 1, 1), (8, 0, 0, 0, 28800), 4, (1970, 1, 2)))",
+    "examples/hash_collections": "Ok((Some(2), Some(3), 2))",
+    "examples/parser_errors": '(Ok([("a", "b"), ("a", "c")]), Err(At(3, Expected("b or c"))))',
+    "tests/fixtures/host_services": 'Ok((Ok(()), ["天气.txt"], Ok("雪"), Ok(Ok(Exited(0))), Exited(0), Some("ok"), true, true))',
     "tests/fixtures/containers": "([(1, 3), (2, 6), (3, 9), (5, 15), (6, 18)], Some(12), None, [2, 3, 4], true, [2, 3, 4])",
+    "tests/fixtures/parallel_list": "([[0, 4], [1, 4], [2, 3, 4]], [[1, 5], [2, 3, 5]], [[1], [2, 3]])",
+    "tests/fixtures/forward_ownership": "1\n2\n([[1, 2], [2, 2], [3, 4, 2]], [2, 2, 3], [1, 2], [[2], [3, 4]], [5, 6])",
+    "tests/fixtures/pattern_borrow": "Some(([2], [[3]], [[2], [3]], [[1], [2], [3]], None, Some(Cons(5, Nil)), Some(Cons(5, Nil)), Cons(5, Nil)))",
+    "tests/fixtures/mixed_list": "(Cons(65535, Cons(-65536, Nil)), Cons(16777215, Cons(404, Nil)), [16777215, 404], Cons(404, Cons(16777215, Nil)), true, true, [1.25, -3.5], Cons(65535, Nil), Cons(8589934591, Nil))",
+    "tests/fixtures/forward_list": "(839385088, 285736960)",
+    "examples/time_zones": "(" + ", ".join(['Some(("2026f", -18000, -14400, 27000, 28800, 39600, -18000, true))'] * 2) + ")",
+    "examples/async_datagram": "Ok(true)",
+    "examples/network": "(Ok(true), Ok(true))",
+    "examples/async_tasks": 'Ok(Ok(Ok((Some("task"), Some("task!"), Ok(4), true))))',
+    "tests/fixtures/async_race": "true",
+    "examples/locale": "(" + ", ".join(['Some(("-12,34,567.80", "-1\\u{202f}234\\u{202f}567,80", "2026/3/4", "3/4/26", true))'] * 2) + ")",
+    "examples/compression": "(Ok(true), Ok(true))",
+    "examples/encoding": "(" + ", ".join(['Ok(("%E6%B5%B7%20%2B%2F", true, Some("foobar"), true))'] * 2) + ")",
+    "examples/unicode": "(" + ", ".join(["(" + ", ".join(["true"] * 10) + ")"] * 2) + ")",
+    "examples/regex": 'Ok(([(4, 9), (11, 16)], "海 #, #"))',
+    "examples/json_decode": "Ok(true)",
+    "tests/fixtures/json_numbers": "(Ok((true, true, true, true, true, Err(At(0, Nil, OutOfRange)), Err(At(0, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)))), Ok((true, true, true, true, true, Err(At(0, Nil, OutOfRange)), Err(At(0, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)))))",
     "examples/serialization": serialized_packet(),
     "tests/fixtures/stack_usage": "1",
     "examples/parsers": '(Some(["b", "c"]), None, Some(42), None)',
@@ -103,6 +143,8 @@ def verify(image, folder):
             program += " /tmp/in /tmp/out"
         if program == "./stream":
             program += " /tmp/out /tmp/copy"
+        if program == "./host_services":
+            program = "EIDOS_HOST_TEST=ok " + program
         commands.append(program)
     commands.append("printf '%s' '天气 ☀️' | cmp - '/tmp/测试 文件.txt'")
     commands.append("cmp /tmp/in /tmp/out && cmp /tmp/in /tmp/copy")
@@ -118,16 +160,80 @@ def verify(image, folder):
         raise AssertionError(f"{actual!r} != {expected!r}")
 
 
-def verify_threads(compiler, image, folder):
-    """Link instrumented Linux objects against the Rust image's matching TSan runtime."""
-    cases = ("examples/parallel", "tests/fixtures/republish",
-             "tests/fixtures/shared_tree", "examples/updates", "tests/fixtures/callbacks")
-    objects = []
+def verify_permissions(image, folder):
+    """Use a private tmpfs and an unprivileged UID, even on a root-run daemon."""
+    script = r"""touch "/invalid/$(printf '\377')"; ./host_permissions"""
+    result = subprocess.run(
+        ["docker", "run", "--rm", "--pull=never", "--network", "none", "--read-only",
+         "--tmpfs", "/denied:mode=000", "--tmpfs", "/invalid:mode=1777", "--user", "65534:65534",
+         "-v", f"{folder.resolve()}:/case:ro", "-w", "/case", image, "sh", "-ec", script],
+        stdout=subprocess.PIPE, check=True,
+    )
+    expected = (b"(Err(PermissionDenied), Err(PermissionDenied), Err(PermissionDenied), "
+                b"Err(NotFound), Err(InvalidEncoding))\n")
+    if result.stdout != expected:
+        raise AssertionError(f"{result.stdout!r} != {expected!r}")
+
+
+def verify_addresses(compiler, image, folder):
+    """Use the compiler's x86_64 GNU runtime and the image's ASan and LSan."""
+    cases = (
+        "examples/calendar", "examples/parser_errors", "examples/hash_collections",
+        "tests/fixtures/host_services", "tests/fixtures/forward_ownership",
+        "tests/fixtures/forward_list", "tests/fixtures/parallel_list", "tests/fixtures/pattern_borrow",
+        "tests/fixtures/mixed_list", "tests/fixtures/wide_division", "tests/fixtures/integer_layout",
+        "examples/async_datagram", "examples/network", "examples/async_tasks", "tests/fixtures/async_race",
+        "examples/time_zones", "examples/locale", "examples/compression", "examples/encoding", "examples/unicode",
+        "examples/regex", "examples/json_decode", "tests/fixtures/json_numbers",
+        "examples/file_results",
+    )
+    names = []
     for case in cases:
-        obj = Path(case).name + ".o"
+        name = Path(case).name
+        names.append(name)
         subprocess.run(
             [compiler, "emit", case + ".eidos", "--target", "x86_64-unknown-linux-gnu",
-             "--entry", "main", "--emit", "obj", "--sanitize", "thread", "-o", folder / obj],
+             "--entry", "main", "--emit", "lib", "--sanitize", "address", "-o", folder / (name + ".a")],
+            check=True,
+        )
+    script = r"""
+        export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+        export EIDOS_HOST_TEST=ok
+        for program do
+            gcc -no-pie -fsanitize=address "$program.a" -lm -lpthread -o /tmp/test
+            if [ "$program" = file_results ]; then
+                printf 'example' >/tmp/input
+                /tmp/test /tmp/input /tmp/out
+                cmp /tmp/input /tmp/out
+            else
+                /tmp/test
+            fi
+        done
+    """
+    result = subprocess.run(
+        ["docker", "run", "--rm", "--pull=never", "--network", "none", "--read-only",
+         "--tmpfs", "/tmp:exec", "-v", f"{folder.resolve()}:/case:ro", "-w", "/case",
+         image, "sh", "-ec", script, "check", *names], stdout=subprocess.PIPE, check=True,
+    )
+    expected = "".join(CASES[key] + "\n" for key in cases[:-1]) + "Ok(7)\n"
+    actual = result.stdout.decode("utf-8")
+    if actual != expected:
+        raise AssertionError(f"{actual!r} != {expected!r}")
+    print(f"x86_64 Linux AddressSanitizer and LeakSanitizer: {len(cases)} passed")
+
+
+def verify_threads(compiler, image, folder):
+    """Link instrumented Linux objects against the Rust image's matching TSan runtime."""
+    cases = ("examples/parallel", "tests/fixtures/republish", "examples/async_datagram", "examples/async_tasks", "tests/fixtures/async_race",
+             "tests/fixtures/shared_tree", "tests/fixtures/parallel_list", "tests/fixtures/mixed_list", "examples/updates", "tests/fixtures/callbacks")
+    objects = []
+    for case in cases:
+        # Ask the compiler to package precisely the runtime dependencies
+        # of this case. Even a list test can need wide integer formatting.
+        obj = Path(case).name + ".a"
+        subprocess.run(
+            [compiler, "emit", case + ".eidos", "--target", "x86_64-unknown-linux-gnu",
+             "--entry", "main", "--emit", "lib", "--sanitize", "thread", "-o", folder / obj],
             check=True,
         )
         objects.append(obj)
@@ -140,7 +246,7 @@ def verify_threads(compiler, image, folder):
         test -f "$rt"
         for obj in "$@"; do
             echo "checking $obj" >&2
-            host=${obj%.o}.c
+            host=${obj%.*}.c
             extra=
             if test -f "$host"; then
                 gcc -std=c11 -O1 -fsanitize=thread -c "$host" -o /tmp/host.o
@@ -167,10 +273,17 @@ def main():
     cli.add_argument("compiler", type=Path)
     cli.add_argument("--image", default="rust:1.83-bookworm")
     cli.add_argument("--out", type=Path, default=Path("target"))
-    cli.add_argument("--tsan", action="store_true",
+    modes = cli.add_mutually_exclusive_group()
+    modes.add_argument("--asan", action="store_true",
+                       help="run the x86_64 Linux AddressSanitizer and LeakSanitizer suite")
+    modes.add_argument("--tsan", action="store_true",
                      help="run the x86_64 Linux ThreadSanitizer suite instead of the musl suite")
     args = cli.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
+    if args.asan:
+        with TemporaryDirectory(dir=args.out) as tmp:
+            verify_addresses(args.compiler.resolve(), args.image, Path(tmp))
+        return
     if args.tsan:
         with TemporaryDirectory(dir=args.out) as tmp:
             verify_threads(args.compiler.resolve(), args.image, Path(tmp))
@@ -179,8 +292,10 @@ def main():
         with TemporaryDirectory(dir=args.out) as tmp:
             for source in CASES:
                 build(args.compiler.resolve(), arch, source, Path(tmp))
+            build(args.compiler.resolve(), arch, "tests/fixtures/host_permissions", Path(tmp))
             verify(args.image, Path(tmp))
-            print(f"{arch} Linux musl: {len(CASES)} passed")
+            verify_permissions(args.image, Path(tmp))
+            print(f"{arch} Linux musl: {len(CASES) + 1} passed")
 
 
 if __name__ == "__main__":

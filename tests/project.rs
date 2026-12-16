@@ -1582,3 +1582,48 @@ fn incremental_type_macro_and_instance_edits_agree_with_clean_debug_builds() {
         assert!(!ir.contains("!DILocalVariable(name: \"#macro"));
     }
 }
+
+#[test]
+fn width_parameters_survive_module_boundaries_and_incremental_rechecking() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "Eidos.toml",
+        &manifest("numbers", "[modules]\nScale='scale.eidos'"),
+    );
+    write(
+        root,
+        "scale.eidos",
+        "pub twice :: UInt(n) -> UInt(n) { (x) => x + x }",
+    );
+    let mut session = Session::default();
+    for (width, expected) in [(7, "72"), (257, "200"), (7, "72")] {
+        write(
+            root,
+            "lib.eidos",
+            &format!(
+                "scaled :: UInt({width}) -> u{width} {{ (x) => Scale.twice(x) }} main :: () => scaled(100);"
+            ),
+        );
+        let p = load(root);
+        let cached = session.analyze(&p).unwrap();
+        assert_eq!(cached.interpret("main").unwrap().trim(), expected);
+        assert_eq!(
+            cached.signature("scaled").unwrap(),
+            format!("u{width} -> u{width}")
+        );
+        let llvm = cached.compile_llvm(Some("main"), None).unwrap();
+        assert!(llvm.source.contains(&format!("i{width} ")));
+        assert_eq!(
+            p.analyze().unwrap().interpret("main").unwrap().trim(),
+            expected
+        );
+    }
+    write(
+        root,
+        "scale.eidos",
+        "pub twice :: Int(n) -> Int(n) { (x) => x + x }",
+    );
+    assert!(session.analyze(&load(root)).is_err());
+}

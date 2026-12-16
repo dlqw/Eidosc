@@ -85,7 +85,7 @@ fn projections(d: &Data, xs: &Value, generated: &mut Budget) -> Result<Generated
     let target = Ty::applied(&d.head.path(), d.params.iter().map(Ty::name));
     let mut functions = vec![];
     for entry in items(xs, at)? {
-        let (Value::Int(index), Value::Syntax(body)) = pair(entry, at)? else {
+        let (Value::Int(index, _), Value::Syntax(body)) = pair(entry, at)? else {
             return Err(invalid(at));
         };
         let i = *index as usize;

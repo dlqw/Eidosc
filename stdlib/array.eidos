@@ -1,4 +1,43 @@
 Array :: module {
+    pub isEmpty :: Array(a) -> bool {
+        (xs) => Array.size(xs) == 0,
+    }
+
+    pub reverse :: Array(a) -> Array(a) {
+        (xs) => foldRight(fn(x, out) { Array.append(out, x) }, [], xs),
+    }
+
+    pub lowerBound :: a -> Array(a) -> usize where Ordered(a) {
+        (key, xs) => partitionPoint(x => x < key || (key != key && x == x), xs),
+    }
+
+    pub upperBound :: a -> Array(a) -> usize where Ordered(a) {
+        (key, xs) => partitionPoint(x => x <= key || key != key, xs),
+    }
+
+    pub binarySearch :: a -> Array(a) -> Option(usize) where Ordered(a) {
+        (key, xs) => {
+            i := lowerBound(key, xs);
+            match {
+                (Some(x)) if (x == key) => Some(i),
+                (_) => None,
+            }(Array.get(xs, i))
+        },
+    }
+
+    pub distinct :: Array(a) -> Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a) {
+        (xs) => {
+            (_, values) := tryFold(match {
+                ((seen, out), x) if (HashSet.contains(seen, x)) => Ok((seen, out)),
+                ((seen, out), x) => {
+                    next := HashSet.tryInsert(seen, x)?;
+                    Ok((next, Array.append(out, x)))
+                },
+            }, (HashSet.empty(), []), xs)?;
+            Ok(values)
+        },
+    }
+
     pub modify :: (a ->{e} a) -> usize -> Array(a) ->{e} Option(Array(a)) {
         (edit, index, xs) => {
             item := Array.get(xs, index)?;
@@ -52,18 +91,244 @@ Array :: module {
     }
 
     @tailrec
-    partition :: (a -> bool) -> Array(a) -> usize -> usize -> usize {
+    partitionSearch :: (a -> bool) -> Array(a) -> usize -> usize -> usize {
         (_, _, lo, hi) if (lo == hi) => lo,
         (p, xs, lo, hi) => {
             mid := lo + (hi - lo) / 2;
             match {
-                (Some(x)) if (p(x)) => partition(p, xs, mid + 1, hi),
-                (_) => partition(p, xs, lo, mid),
+                (Some(x)) if (p(x)) => partitionSearch(p, xs, mid + 1, hi),
+                (_) => partitionSearch(p, xs, lo, mid),
             }(Array.get(xs, mid))
         },
     }
 
     pub partitionPoint :: (a -> bool) -> Array(a) -> usize {
-        (p, xs) => partition(p, xs, 0, Array.size(xs)),
+        (p, xs) => partitionSearch(p, xs, 0, Array.size(xs)),
+    }
+
+    @tailrec
+    copyInto :: Array(a) -> usize -> usize -> Array(a) -> Array(a) {
+        (_, i, end, out) if (i >= end) => out,
+        (xs, i, end, out) => match {
+            (None) => out,
+            (Some(x)) => copyInto(xs, i + 1, end, Array.append(out, x)),
+        }(Array.get(xs, i)),
+    }
+
+    pub take :: usize -> Array(a) -> Array(a) {
+        (n, xs) if (n >= Array.size(xs)) => xs,
+        (n, xs) => copyInto(xs, 0, n, []),
+    }
+
+    pub drop :: usize -> Array(a) -> Array(a) {
+        (0, xs) => xs,
+        (n, xs) => copyInto(xs, n, Array.size(xs), []),
+    }
+
+    @tailrec
+    prefixLength :: (a ->{e} bool) -> Array(a) -> usize ->{e} usize {
+        (p, xs, i) => match {
+            (None) => i,
+            (Some(x)) => match {
+                (true) => prefixLength(p, xs, i + 1),
+                (false) => i,
+            }(p(x)),
+        }(Array.get(xs, i)),
+    }
+
+    pub takeWhile :: (a ->{e} bool) -> Array(a) ->{e} Array(a) {
+        (p, xs) => take(prefixLength(p, xs, 0), xs),
+    }
+
+    pub dropWhile :: (a ->{e} bool) -> Array(a) ->{e} Array(a) {
+        (p, xs) => drop(prefixLength(p, xs, 0), xs),
+    }
+
+    pub span :: (a ->{e} bool) -> Array(a) ->{e} (Array(a), Array(a)) {
+        (p, xs) => {
+            n := prefixLength(p, xs, 0);
+            (take(n, xs), drop(n, xs))
+        },
+    }
+
+    @tailrec
+    zipFrom :: (a -> b ->{e} c) -> Array(a) -> Array(b) -> usize -> Array(c) ->{e} Array(c) {
+        (f, xs, ys, i, out) => match {
+            (Some(a), Some(b)) => zipFrom(f, xs, ys, i + 1, Array.append(out, f(a,b))),
+            (_, _) => out,
+        }(Array.get(xs, i), Array.get(ys, i)),
+    }
+
+    pub zipWith :: (a -> b ->{e} c) -> Array(a) -> Array(b) ->{e} Array(c) {
+        (f, xs, ys) => zipFrom(f, xs, ys, 0, []),
+    }
+
+    pub zip :: Array(a) -> Array(b) -> Array((a,b)) {
+        (xs, ys) => zipWith(fn(a,b) { (a,b) }, xs, ys),
+    }
+
+    pub unzip :: Array((a,b)) -> (Array(a), Array(b)) {
+        (xs) => fold(match {
+            ((left,right), (a,b)) => (Array.append(left,a), Array.append(right,b)),
+        }, ([], []), xs),
+    }
+
+    pub flatMap :: (a ->{e} Array(b)) -> Array(a) ->{e} Array(b) {
+        (f, xs) => fold(fn(out,x) { fold(Array.append, out, f(x)) }, [], xs),
+    }
+
+    pub filterMap :: (a ->{e} Option(b)) -> Array(a) ->{e} Array(b) {
+        (f, xs) => fold(fn(out,x) {
+            match {
+                (None) => out,
+                (Some(y)) => Array.append(out, y),
+            }(f(x))
+        }, [], xs),
+    }
+
+    @tailrec
+    indexedFrom :: (usize -> a ->{e} b) -> Array(a) -> usize -> Array(b) ->{e} Array(b) {
+        (f, xs, i, out) => match {
+            (None) => out,
+            (Some(x)) => indexedFrom(f, xs, i + 1, Array.append(out, f(i,x))),
+        }(Array.get(xs, i)),
+    }
+
+    pub mapIndexed :: (usize -> a ->{e} b) -> Array(a) ->{e} Array(b) {
+        (f, xs) => indexedFrom(f, xs, 0, []),
+    }
+
+    pub any :: (a ->{e} bool) -> Array(a) ->{e} bool {
+        (p, xs) => Option.isSome(Array.find(p, xs)),
+    }
+
+    pub all :: (a ->{e} bool) -> Array(a) ->{e} bool {
+        (p, xs) => Option.isNone(Array.find(x => p(x) == false, xs)),
+    }
+
+    pub partition :: (a ->{e} bool) -> Array(a) ->{e} (Array(a), Array(a)) {
+        (p, xs) => fold(match {
+            ((yes,no), x) => match {
+                (true) => (Array.append(yes,x), no),
+                (false) => (yes, Array.append(no,x)),
+            }(p(x)),
+        }, ([], []), xs),
+    }
+
+    pub foldLeft :: (s -> a ->{e} s) -> s -> Array(a) ->{e} s {
+        (step, initial, xs) => fold(step, initial, xs),
+    }
+
+    @tailrec
+    foldBack :: (a -> s ->{e} s) -> s -> Array(a) -> usize ->{e} s {
+        (_, state, _, 0) => state,
+        (step, state, xs, i) => match {
+            (Some(x)) => foldBack(step, step(x,state), xs, i - 1),
+            (None) => state,
+        }(Array.get(xs, i - 1)),
+    }
+
+    pub foldRight :: (a -> s ->{e} s) -> s -> Array(a) ->{e} s {
+        (step, initial, xs) => foldBack(step, initial, xs, Array.size(xs)),
+    }
+
+    pub scanLeft :: (s -> a ->{e} s) -> s -> Array(a) ->{e} Array(s) {
+        (step, initial, xs) => {
+            (_, out) := fold(match {
+                ((state, values), x) => {
+                    next := step(state, x);
+                    (next, Array.append(values, next))
+                },
+            }, (initial, [initial]), xs);
+            out
+        },
+    }
+
+    pub scanRight :: (a -> s ->{e} s) -> s -> Array(a) ->{e} Array(s) {
+        (step, initial, xs) => {
+            (_, out) := foldRight(match {
+                (x, (state, values)) => {
+                    next := step(x, state);
+                    (next, Cons(next, values))
+                },
+            }, (initial, Cons(initial, Nil)), xs);
+            List.toArray(out)
+        },
+    }
+
+    // Accumulate each group backwards. Prefixing a list preserves every
+    // shared version without copying the growing group at each insertion.
+    // Position keys preserve first occurrence order independently of
+    // key order. A non-reflexive key has its own position for each input.
+    @tailrec
+    groupFrom :: (a ->{e} k) -> Array(a) -> usize -> Dict.Map(k,usize) -> Dict.Map(usize,(k,List(a))) ->{e} Dict.Map(usize,(k,List(a))) where Ordered(k) {
+        (key, xs, i, positions, groups) => match {
+            (None) => groups,
+            (Some(x)) => {
+                k := key(x);
+                index := Dict.get(positions,k) orelse i;
+                match {
+                    (None) => {
+                        next := match {
+                            (true) => Dict.insert(positions,k,i),
+                            (false) => positions,
+                        }(k == k);
+                        groupFrom(key, xs, i + 1, next, Dict.insert(groups,i,(k,Cons(x,Nil))))
+                    },
+                    (Some((first,values))) => groupFrom(key, xs, i + 1, positions, Dict.insert(groups,index,(first,Cons(x,values)))),
+                }(Dict.get(groups,index))
+            },
+        }(Array.get(xs,i)),
+    }
+
+    pub groupBy :: (a ->{e} k) -> Array(a) ->{e} Array((k, Array(a))) where Ordered(k) {
+        (key, xs) => map(match {
+            ((_,(k, values))) => (k, List.toArray(List.reverse(values))),
+        }, Dict.entries(groupFrom(key, xs, 0, Dict.empty(), Dict.empty()))),
+    }
+
+    // Use the left run on ties. Unordered floating-point keys sort
+    // after ordered keys, retaining their original order.
+    beforeHead :: (k, a) -> List((k,a)) -> bool where Ordered(k) {
+        (_, Nil) => false,
+        ((b,_), Cons((a,_),_)) => b < a || (a != a && b == b),
+    }
+
+    @tailrec
+    merge :: List((k,a)) -> List((k,a)) -> List((k,a)) -> List((k,a)) where Ordered(k) {
+        (Nil, ys, out) => restore(out, ys),
+        (xs, Nil, out) => restore(out, xs),
+        (xs, Cons(y, ys), out) if (beforeHead(y, xs)) => merge(xs, ys, Cons(y,out)),
+        (Cons(x, xs), ys, out) => merge(xs, ys, Cons(x,out)),
+    }
+
+    @tailrec
+    restore :: List(a) -> List(a) -> List(a) {
+        (Nil, out) => out,
+        (Cons(x, xs), out) => restore(xs, Cons(x,out)),
+    }
+
+    sortRange :: Array((k,a)) -> usize -> usize -> List((k,a)) where Ordered(k) {
+        (_, lo, hi) if (lo == hi) => Nil,
+        (xs, lo, hi) if (lo + 1 == hi) => match {
+            (Some(x)) => Cons(x,Nil),
+            (None) => Nil,
+        }(Array.get(xs,lo)),
+        (xs, lo, hi) => {
+            mid := lo + (hi-lo) / 2;
+            merge(sortRange(xs, lo, mid),sortRange(xs, mid, hi),Nil)
+        },
+    }
+
+    pub sortBy :: (a ->{e} k) -> Array(a) ->{e} Array(a) where Ordered(k) {
+        (key, xs) => {
+            pairs := mapEffect(x => (key(x),x), xs);
+            sorted := sortRange(pairs,0,Array.size(pairs));
+            List.foldLeft(match { (out,(_,x)) => Array.append(out,x) }, [], sorted)
+        },
+    }
+
+    pub sort :: Array(a) -> Array(a) where Ordered(a) {
+        (xs) => sortBy(x => x, xs),
     }
 }

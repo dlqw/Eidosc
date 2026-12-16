@@ -363,11 +363,7 @@ impl Function<'_> {
             return Ok(());
         }
         let repr = if managed {
-            layout::ty(
-                b.world,
-                &memory::payload(b.world, &self.types[d], i.at)?,
-                i.at,
-            )?
+            layout::payload(b.world, &self.types[d], i.at)?
         } else {
             self.repr[d].clone()
         };
@@ -440,6 +436,13 @@ impl Function<'_> {
             writeln!(self.code, "  %same{d} = {call}").unwrap();
             return Ok(format!("xor i1 %same{d}, true"));
         }
+        if let Some(int) = crate::numeric::Integer::of(ty)
+            && int.bits > 64
+            && matches!(op, "*" | "/" | "%")
+        {
+            let helper = b.wide_arithmetic(int, op, None, ty, i.at)?;
+            return Ok(format!("call {repr} @{helper}({a}, {repr} %r{r})"));
+        }
         let opcode = match op {
             "+" => {
                 if float {
@@ -482,6 +485,24 @@ impl Function<'_> {
         let sig = self.solver.resolve(&c.signature);
         let mut args = i.args.iter().map(|&v| self.operand(v)).collect::<Vec<_>>();
         let out = self.repr[i.dst].clone();
+        if i.scalar_list_fold() {
+            let borrowed = self.borrow_calls.remove(&i.dst).unwrap_or_default();
+            let key = b.list_fold(&sig, i.at, self.callbacks.get(&i.args[0].reg()), &borrowed)?;
+            return Ok(format!("call {out} @{key}({})", args.join(", ")));
+        }
+        if i.standard_list_map() {
+            let abi = self.tables.abi(b.world, &sig, 2);
+            let borrowed = self.borrow_calls.remove(&i.dst).unwrap_or_default();
+            let key = b.list_map(&abi, i.at, self.callbacks.get(&i.args[0].reg()), &borrowed)?;
+            if let Some(trace) = &mut self.trace {
+                trace.record(
+                    i.dst,
+                    "list map",
+                    format_args!("one pass, source %r{}", i.args[1].reg()),
+                );
+            }
+            return Ok(format!("call ptr @{key}({})", args.join(", ")));
+        }
         let n = match b.resolve_call(c, &sig, i.at)? {
             dynamic::Target::Symbol(n) => n,
             dynamic::Target::Dispatch(key) => return Ok(format!("call {out} @{key}({})", args[0])),

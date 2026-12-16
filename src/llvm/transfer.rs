@@ -21,6 +21,36 @@ struct Candidate<'a> {
     seen: Set<usize>,
 }
 
+/// A pattern can inspect a field without owning it when the whole path
+/// from a still-live value to the test is a contiguous chain of projections.
+/// Verified Take operands give each temporary exactly one use. Stop at a
+/// Dup root: its original edge cannot be released until after the test.
+/// In particular, never borrow through a consuming projection from a local
+/// owner, which would otherwise be destroyed before the branch.
+pub(super) fn borrow_test_fields(f: &FunctionIr, borrowed: &mut Set<Reg>, repr: &[String]) {
+    for block in &f.blocks {
+        let End::Branch(_, Operand::Take(mut subject), ..) = block.end else {
+            continue;
+        };
+        for (pos, i) in block.code.iter().enumerate().rev() {
+            if i.dst != subject || !matches!(i.op, Op::Project(..)) {
+                break;
+            }
+            let parent = i.args[0];
+            if matches!(parent, Operand::Dup(_)) || borrowed.contains(&parent.reg()) {
+                borrowed.extend(
+                    block.code[pos..]
+                        .iter()
+                        .map(|p| p.dst)
+                        .filter(|&r| repr[r].contains("ptr")),
+                );
+                break;
+            }
+            subject = parent.reg();
+        }
+    }
+}
+
 impl Transfers {
     pub(super) fn analyze(f: &FunctionIr, borrowed: &Set<Reg>, repr: &[String]) -> Result<Self> {
         let mut plan = Self::default();
@@ -96,7 +126,7 @@ impl emit::Function<'_> {
         let d = i.dst;
         let parent = i.args[0].reg();
         if self.borrowed.contains(&d) {
-            debug_assert!(self.borrowed.contains(&parent));
+            debug_assert!(self.borrowed.contains(&parent) || matches!(i.args[0], Operand::Dup(_)));
             return Ok(());
         }
         let consumed = matches!(i.args[0], Operand::Take(_)) && !self.borrowed.contains(&parent);
@@ -164,7 +194,7 @@ impl Backend<'_> {
         let fields = &layout::variants(self.world, owner, at)?[variant].1;
         let child = &fields[field];
         let ty = layout::ty(self.world, child, at)?;
-        let payload = layout::ty(self.world, &memory::payload(self.world, owner, at)?, at)?;
+        let payload = layout::payload(self.world, owner, at)?;
         let slot = variant + 1;
         let mut code = format!(
             r#"define internal void @{key}(ptr %owner, {ty} %child) {{

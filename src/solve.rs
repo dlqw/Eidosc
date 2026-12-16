@@ -4,22 +4,8 @@ pub type Subst = BTreeMap<Ty, Ty>;
 pub fn generic(n: &str) -> bool {
     let n = n.strip_prefix('!').unwrap_or(n);
     n.starts_with(|c: char| c.is_ascii_lowercase())
-        && !matches!(
-            n,
-            "i8" | "u8"
-                | "i16"
-                | "u16"
-                | "i32"
-                | "u32"
-                | "i64"
-                | "u64"
-                | "isize"
-                | "usize"
-                | "bool"
-                | "f32"
-                | "f64"
-                | "dyn"
-        )
+        && !crate::numeric::Integer::spelling(n)
+        && !matches!(n, "isize" | "usize" | "bool" | "f32" | "f64" | "dyn")
 }
 impl Ty {
     /// Transform only free parameters. A forall introduces a distinct scope
@@ -324,6 +310,11 @@ impl Solver {
                 .iter()
                 .zip(ys)
                 .try_for_each(|(x, y)| self.unify_parts(x, y, at, unions)),
+            (Ty::App(f, x), Ty::Name(n)) | (Ty::Name(n), Ty::App(f, x))
+                if crate::numeric::Integer::matches_constructor(n, f) =>
+            {
+                self.unify_parts(x, &Ty::name(&n[1..]), at, unions)
+            }
             (Ty::App(f, x), Ty::App(g, y)) => {
                 self.unify_parts(f, g, at, unions)?;
                 self.unify_parts(x, y, at, unions)

@@ -1,0 +1,76 @@
+Random :: module {
+    pub seed :: u64 -> State { (s) => Seed(s) }
+
+    pub fromSystem :: () ->{IO} Option(State) {
+        () => Option.map(seed, Random.systemSeed()),
+    }
+
+    // SplitMix64. Every operation uses wrapping u64 arithmetic.
+    pub nextU64 :: State -> (u64, State) {
+        (Seed(s)) => {
+            n := s + 11400714819323198485;
+            x := Int.bitXor(n, Int.shiftRight(n, 30)) * 13787848793156543929;
+            y := Int.bitXor(x, Int.shiftRight(x, 27)) * 10723151780598845931;
+            (Int.bitXor(y, Int.shiftRight(y, 31)), Seed(n))
+        },
+    }
+
+    @tailrec
+    draw :: u64 -> u64 -> State -> (u64, State) {
+        (limit, cutoff, state) => {
+            (n, next) := nextU64(state);
+            match {
+                (true) => draw(limit, cutoff, next),
+                (false) => (n % limit, next),
+            }(n < cutoff)
+        },
+    }
+
+    pub below :: u64 -> State -> Option((u64, State)) {
+        (0, _) => None,
+        (limit, state) => Some(draw(limit, (0 - limit) % limit, state)),
+    }
+
+    pub nextBool :: State -> (bool, State) {
+        (state) => {
+            (n, next) := nextU64(state);
+            (Int.bitAnd(n, 1) == 1, next)
+        },
+    }
+
+    pub choose :: Array(a) -> State -> Option((a, State)) {
+        (xs, state) => {
+            (i, next) := below(Int.wrapCast(Array.size(xs)), state)?;
+            value := Array.get(xs, Int.wrapCast(i))?;
+            Some((value, next))
+        },
+    }
+
+    swap :: Array(a) -> usize -> usize -> Option(Array(a)) {
+        (xs, i, j) if (i == j) => Some(xs),
+        (xs, i, j) => {
+            a := Array.get(xs, i)?;
+            b := Array.get(xs, j)?;
+            ys := Array.replace(xs, i, b)?;
+            Array.replace(ys, j, a)
+        },
+    }
+
+    @tailrec
+    permute :: Array(a) -> usize -> State -> Option((Array(a), State)) {
+        (xs, n, state) if (n <= 1) => Some((xs, state)),
+        (xs, n, state) => {
+            limit := Int.wrapCast(n);
+            (index, next) := draw(limit, (0 - limit) % limit, state);
+            i := Int.wrapCast(index);
+            match {
+                (Some(swapped)) => permute(swapped, n - 1, next),
+                (None) => None,
+            }(swap(xs, i, n - 1))
+        },
+    }
+
+    pub shuffle :: Array(a) -> State -> (Array(a), State) {
+        (xs, state) => permute(xs, Array.size(xs), state) orelse (xs, state),
+    }
+}

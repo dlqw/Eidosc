@@ -1,0 +1,6 @@
+main :: () {
+    xs := Cons([1], Cons([2,3], Nil));
+    left := Cons([0], xs);
+    (a,b) := Parallel.join(fn() { left.map(x => Array.append(x,4)) }, fn() { xs.map(x => Array.append(x,5)) });
+    (List.toArray(a),List.toArray(b),List.toArray(xs))
+}

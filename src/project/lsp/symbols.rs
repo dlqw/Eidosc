@@ -3,10 +3,17 @@ mod rename;
 mod signature;
 use crate::{
     ast::Body,
+    numeric::Integer,
     parse::index::{Index, index},
     world::resolve_path,
 };
 pub(super) use signature::recover_signature;
+
+fn integer_detail(name: &str) -> Option<String> {
+    let int = Integer::named(name)?;
+    let sign = if int.signed { "signed" } else { "unsigned" };
+    Some(format!("Type ({}-bit {sign} integer)", int.bits))
+}
 
 struct Symbol {
     name: String,
@@ -77,7 +84,7 @@ impl<'a> Symbols<'a> {
         }
         let names = match checked {
             Some(program) => &program.0.names,
-            None => signature::prelude(),
+            None => &signature::prelude().names,
         };
         if let Some(program) = checked {
             for (path, f) in &program.0.functions {
@@ -95,8 +102,36 @@ impl<'a> Symbols<'a> {
                 }
             }
         }
+        let library_types = checked.map_or_else(
+            || signature::prelude().types.clone(),
+            |p| signature::public_types(&p.0),
+        );
+        for (name, detail) in library_types {
+            type_names.entry(name.clone()).or_insert(Symbol {
+                name,
+                kind: 10,
+                visible: true,
+                definition: None,
+                detail: Some(detail),
+            });
+        }
         for (name, s) in names {
-            if s.module.is_empty() && !name.contains('#') && !globals.contains_key(name) {
+            let library_member = s.public
+                && !s.module.is_empty()
+                && checked.is_none_or(|p| match &s.origin {
+                    crate::world::Origin::Constructor(ty) => {
+                        p.0.data.get(ty).is_some_and(|d| d.head.source.is_some())
+                    }
+                    _ => {
+                        p.0.functions
+                            .get(name)
+                            .is_some_and(|f| f.head.source.is_some())
+                    }
+                });
+            if (s.module.is_empty() || library_member)
+                && !name.contains('#')
+                && !globals.contains_key(name)
+            {
                 globals.insert(
                     name.clone(),
                     Symbol {
@@ -167,6 +202,18 @@ impl<'a> Symbols<'a> {
             j -= 2;
         }
         let is_type = file.type_names.contains(at);
+        if is_type
+            && j == i
+            && let Some(detail) = integer_detail(name)
+        {
+            return Some(Symbol {
+                name: name.clone(),
+                kind: 10,
+                visible: true,
+                definition: None,
+                detail: Some(detail),
+            });
+        }
         if !is_type
             && j == i
             && let Some(local) = file
@@ -286,7 +333,21 @@ impl<'a> Symbols<'a> {
             }
         }
         if qualifier.is_empty() {
-            for local in &self.files[&file.base].locals {
+            // Keep completion bounded even though each sign has 65535
+            // widths. Offer the exact spelling and common storage widths.
+            let file_index = &self.files[&file.base];
+            if file_index.type_names.contains(&(at - prefix.len()))
+                && prefix.starts_with(['i', 'u'])
+            {
+                if let Some(detail) = integer_detail(prefix) {
+                    add(prefix, 13, Some(&detail));
+                }
+                for bits in ["8", "16", "32", "64", "128", "size"] {
+                    let name = format!("{}{bits}", &prefix[..1]);
+                    add(&name, 13, integer_detail(&name).as_deref());
+                }
+            }
+            for local in &file_index.locals {
                 if local.scope.contains(&at) {
                     add(&local.name, 6, None)
                 }

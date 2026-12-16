@@ -1,0 +1,47 @@
+receive :: Async.Channel(u16) ->{IO} Result(Net.Error, Array(u8)) {
+    (ports) => Net.withUdp("127.0.0.1", 0, socket => {
+        port := Net.udpPort(socket)?;
+        _ := Async.send(ports, port, Async.NoWait);
+        packet := Net.receiveFrom(socket, 5000)?;
+        match {
+            (Net.Datagram(_, _, payload)) => Ok(payload),
+        }(packet)
+    }),
+}
+
+send :: u16 -> Array(u8) ->{IO} Result(Net.Error, ()) {
+    (port, bytes) => Net.withUdp("127.0.0.1", 0, socket =>
+        Net.sendTo(socket, "127.0.0.1", port, bytes, 5000)
+    ),
+}
+
+TransferError :: union {
+    Network(Net.Error), Task(Async.Error), Codec(Compression.Error),
+    Code(Encoding.Error), InvalidText,
+}
+
+transfer :: Array(u8) ->{IO} Result(TransferError, Array(u8)) {
+    (bytes) => {
+        encoded := Text.bytes(Encoding.encode(Encoding.Base64, bytes));
+        job := Result.mapError(Task, Async.withChannel(1, ports => Async.withTask(
+            token => receive(ports),
+            task => {
+                port := Result.mapError(Task, Async.receive(ports, Async.ForMillis(5000)))?;
+                _ := Result.mapError(Network, send(port, encoded))?;
+                packet := Result.mapError(Task, Async.await(task, Async.ForMillis(5000)))?;
+                payload := Result.mapError(Network, packet)?;
+                text := Option.toResult(InvalidText, Text.fromBytes(payload))?;
+                Result.mapError(Code, Encoding.decode(Encoding.Base64, text))
+            }
+        )))?;
+        Result.mapError(Task, job)?
+    },
+}
+
+main :: () {
+    data := Text.bytes("海风");
+    packed := Result.mapError(Codec, Compression.compress(Compression.Gzip, data))?;
+    received := transfer(packed)?;
+    plain := Result.mapError(Codec, Compression.decompress(Compression.Gzip, Array.size(data), received))?;
+    Ok(plain == data)
+}

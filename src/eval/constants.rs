@@ -113,9 +113,11 @@ impl Materializer<'_> {
                 })?;
                 Node::Lit(crate::parse::encode_text(s))
             }
-            Value::Int(_) | Value::Bool(_) | Value::Single(_) | Value::Real(_) => {
-                Node::Lit(v.to_string())
-            }
+            Value::Int(_, _)
+            | Value::Wide(_, _)
+            | Value::Bool(_)
+            | Value::Single(_)
+            | Value::Real(_) => Node::Lit(v.to_string()),
             _ => return Err(invalid()),
         };
         Ok(self.node(node, t.clone()))

@@ -1598,3 +1598,52 @@ fn cross_module_ranked_indirect_calls_preserve_both_layouts() {
         balanced(llvm, expected);
     }
 }
+
+#[test]
+fn arbitrary_precision_shared_values_and_early_returns_balance_allocations() {
+    let source = r#"
+        scaled :: Text -> Result(Decimal.Error,(Text,Text,Text)) {
+            (s) => {
+                a := Decimal.parse(s)?;
+                b := Decimal.multiply(a, Decimal.fromInt(2))?;
+                c := Decimal.divide(a, Decimal.fromInt(8), 3, Decimal.Exact)?;
+                Ok((serialize(a),serialize(b),serialize(c)))
+            }
+        }
+        check :: Text -> Result(Int.ParseError, (Text,Text,Result(BigInt.DivisionError,Text))) {
+            (s) => {
+                x := BigInt.parse(s)?;
+                y := BigInt.add(x, BigInt.fromInt(1));
+                Ok((serialize(x), serialize(y), map(serialize, BigInt.divide(y,BigInt.zero()))))
+            }
+        }
+        main :: () => (scaled("12.504"),scaled("0.001"),scaled("-123456789012345678901.2!"),
+                       check("999999999999999999999999999"),check("1234567890123456789012345678!"));
+    "#;
+    let p = CheckedProgram::analyze(source).unwrap();
+    let expected = r#"(Ok(("12.504", "25.008", "1.563")), Err(Inexact), Err(InvalidDigit(24)), Ok(("999999999999999999999999999", "1000000000000000000000000000", Err(DivisionByZero))), Err(InvalidDigit(28)))"#;
+    assert_eq!(p.interpret("main").unwrap().trim(), expected);
+    for budget in [0, usize::MAX] {
+        balanced(unit(&p, budget), expected);
+    }
+}
+
+#[test]
+fn sequence_grouping_and_stable_sort_preserve_shared_values() {
+    let source = r#"
+        key :: Text -> usize { (s) => Text.byteLength(s) }
+        main :: () {
+            x := Text.concat(["a","b"]);
+            xs := [x, "c", "de", x];
+            ys := List.fromArray(xs);
+            (Array.sortBy(key,xs), Array.groupBy(key,xs), List.toArray(List.sortBy(key,ys)),
+             List.toArray(List.drop(1,ys)), xs)
+        }
+    "#;
+    let expected = r#"(["c", "ab", "de", "ab"], [(2, ["ab", "de", "ab"]), (1, ["c"])], ["c", "ab", "de", "ab"], ["c", "de", "ab"], ["ab", "c", "de", "ab"])"#;
+    let program = CheckedProgram::analyze(source).unwrap();
+    assert_eq!(program.interpret("main").unwrap().trim(), expected);
+    for budget in [0, usize::MAX] {
+        balanced(unit(&program, budget), expected);
+    }
+}

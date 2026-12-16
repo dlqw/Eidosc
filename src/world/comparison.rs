@@ -21,7 +21,7 @@ pub(crate) fn implies(stronger: &str, weaker: &str) -> bool {
 }
 
 fn scalar(t: &Ty) -> bool {
-    matches!(t.root(), "bool" | "Text" | "f32" | "f64") || crate::numeric::Integer::of(t).is_some()
+    matches!(t.root(), "bool" | "Text" | "f32" | "f64") || crate::numeric::Integer::domain(t)
 }
 
 impl World {
@@ -177,7 +177,11 @@ impl World {
             t.check_instantiation("equality", at)?;
             if matches!(t.parts().0, Ty::Var(_)) {
                 if bounds.iter().any(|(class, x)| {
-                    x == &t && matches!(class.as_str(), ORDER | "Num" | "#Integer" | "#Floating")
+                    x == &t
+                        && matches!(
+                            class.as_str(),
+                            ORDER | "Num" | "#Integer" | "#ScalarInteger" | "#Floating"
+                        )
                 }) {
                     continue;
                 }
