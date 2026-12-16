@@ -15,12 +15,15 @@ mod ir;
 mod kind;
 mod llvm;
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "../runtime/net.rs"]
 mod net;
 mod numeric;
 mod optimize;
 mod parallel;
 mod parse;
+#[cfg(target_arch = "wasm32")]
+mod playground;
 mod project;
 #[path = "../runtime/random.rs"]
 mod random;
@@ -38,7 +41,9 @@ pub use driver::{Build, Emit};
 pub use llvm::{LlvmOptions, LlvmUnit, Sanitizer};
 pub use native::Unit;
 pub use parse::format_source;
-pub use project::{CacheStats, Project, Session, lsp};
+#[cfg(not(target_arch = "wasm32"))]
+pub use project::lsp;
+pub use project::{CacheStats, Project, Session};
 use world::World;
 
 pub struct CheckedProgram(World, ir::Module);
@@ -47,6 +52,9 @@ pub struct CheckedProgram(World, ir::Module);
 // Keep their logical limits independent of the host thread's stack size.
 #[inline]
 fn recurse<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "wasm32")]
+    return f();
+    #[cfg(not(target_arch = "wasm32"))]
     stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, f)
 }
 

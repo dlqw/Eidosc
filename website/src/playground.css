@@ -1,0 +1,250 @@
+.play {
+  width: min(94%, 1360px);
+  margin: 36px auto 64px;
+  font-size: 16px;
+}
+.play h1 {
+  font:
+    600 26px/1.2 Source,
+    sans-serif;
+  letter-spacing: -0.5px;
+}
+.play .toolbar,
+.play .tools-row,
+.play .pane-title,
+.play .footnote {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+}
+.play .toolbar {
+  flex-wrap: wrap;
+  margin: 0 0 20px;
+}
+.play select,
+.play button {
+  font: inherit;
+  color: var(--copy);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.play button:hover {
+  color: var(--accent);
+}
+.play select {
+  padding: 7px 28px 7px 10px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+}
+.play .tools-row {
+  margin-left: auto;
+}
+.play #execute {
+  background: var(--accent);
+  color: var(--paper);
+  padding: 9px 21px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.play #execute::before {
+  content: '';
+  display: inline-block;
+  margin-right: 10px;
+  border-left: 9px solid currentColor;
+  border-block: 6px solid transparent;
+}
+.play #execute.busy::before {
+  border: none;
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+}
+.play .panes {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.play .panes > section {
+  min-width: 0;
+}
+.play .panes > section + section {
+  border-left: 1px solid var(--rule);
+  background: var(--paper);
+}
+.play .pane-title {
+  border-bottom: 1px solid var(--rule);
+  padding: 0 17px;
+  height: 45px;
+  font-size: 15px;
+  color: var(--copy);
+}
+.play .pane-title button:first-of-type,
+.play #status {
+  margin-left: auto;
+}
+.play #filename,
+.play .footnote span {
+  font: 14px var(--mono);
+}
+.play #filename::before {
+  content: '';
+  display: inline-block;
+  vertical-align: -3px;
+  width: 20px;
+  height: 18px;
+  background: url(eidos.svg) center/contain no-repeat;
+  margin-right: 8px;
+}
+.play .input,
+.play #output {
+  height: clamp(400px, 59vh, 920px);
+}
+.play .input {
+  position: relative;
+}
+.play pre,
+.play textarea {
+  white-space: pre;
+  overflow-wrap: normal;
+  font: 15px/1.7 var(--mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+  margin: 0;
+  padding: 19px 16px 30px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  letter-spacing: 0;
+}
+.play #paint,
+.play #source,
+.play #lines {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  height: 100%;
+  left: 58px;
+  width: calc(100% - 58px);
+  overflow: auto;
+}
+.play #lines {
+  left: 0;
+  width: 58px;
+  text-align: right;
+  color: var(--hint);
+  user-select: none;
+  opacity: 0.68;
+  overflow: hidden;
+}
+.play #paint {
+  pointer-events: none;
+  color: var(--ink);
+  scrollbar-width: none;
+}
+.play #source {
+  color: transparent;
+  caret-color: var(--accent);
+  resize: none;
+  outline: 0;
+}
+.play .input:focus-within {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.play #source::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.play #output {
+  padding-left: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  color: var(--ink);
+}
+.play #output:empty::before {
+  content: attr(data-hint);
+  color: var(--hint);
+  font-size: 14px;
+}
+.play #output.failed {
+  color: #c74637;
+}
+[data-theme='dark'] .play #output.failed {
+  color: #ff9a87;
+}
+.play .fn {
+  color: var(--fn);
+}
+.play .value {
+  color: var(--value);
+}
+.play .key {
+  color: var(--key);
+}
+.play .op {
+  color: var(--op);
+}
+.play .comment,
+.play #status {
+  color: var(--hint);
+}
+.play .footnote {
+  justify-content: space-between;
+  color: var(--hint);
+  font-size: 14px;
+  margin-top: 14px;
+}
+@media (max-width: 840px) {
+  .play {
+    margin-top: 22px;
+  }
+  .play .toolbar,
+  .play .tools-row {
+    gap: 12px;
+  }
+  .play .panes {
+    grid-template-columns: 1fr;
+  }
+  .play .panes > section + section {
+    border-left: none;
+    border-top: 1px solid var(--rule);
+  }
+  .play .input {
+    height: 44vh;
+  }
+  .play #output {
+    height: 25vh;
+  }
+  .play .footnote {
+    flex-wrap: wrap;
+  }
+  .play .tools-row {
+    width: 100%;
+    margin: 0;
+    justify-content: space-between;
+  }
+  .play pre,
+  .play textarea {
+    font-size: 13px;
+  }
+  .play #lines {
+    width: 40px;
+    padding-right: 10px;
+  }
+  .play #paint,
+  .play #source {
+    left: 40px;
+    width: calc(100% - 40px);
+  }
+}
+@media (forced-colors: active) {
+  .play #paint {
+    display: none;
+  }
+  .play #source {
+    color: CanvasText;
+  }
+}

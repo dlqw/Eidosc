@@ -62,12 +62,14 @@ function copyButton(en) {
 
 function page({ en = false, base = '', title, description, body, alternate, doc = false }) {
   const t = (zh, eng) => (en ? eng : zh)
-  const home = base + (en ? 'en/' : '') + 'index.html'
+  const local = base + (en ? 'en/' : '')
+  const home = local + 'index.html'
   const site = base + 'assets/'
   const nav = [
-    [base + (en ? 'en/' : '') + 'examples.html', t('示例', 'Examples')],
-    [base + 'docs/compiler.html', t('文档', 'Documentation')],
-    [base + 'docs/api.html', t('标准库', 'Standard library')],
+    [local + 'playground.html', 'Playground'],
+    [local + 'examples.html', t('示例', 'Examples')],
+    [local + 'docs/compiler.html', t('文档', 'Documentation')],
+    [local + 'docs/api.html', t('标准库', 'Standard library')],
   ]
   const brand = `<a class="brand" href="${home}" aria-label="Eidos"><img class="day" alt="Eidos" src="${site}eidos-lockup.svg"><img class="night" alt="Eidos" src="${site}eidos-lockup-dark.svg"></a>`
   return `<!doctype html>
@@ -85,7 +87,7 @@ ${alternate ? `<link rel="alternate" hreflang="${en ? 'zh-CN' : 'en'}" href="${a
   ${brand}
   <nav id="nav" aria-label="${t('主导航', 'Main navigation')}">${nav.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</nav>
   <div class="tools">
-    <a class="language" href="${alternate || base + 'en/index.html'}" aria-label="${t('English', '简体中文')}">${t('EN', '中文')}</a>
+    <a class="language" href="${alternate || base + (en ? 'index.html' : 'en/index.html')}" aria-label="${t('English', '简体中文')}">${t('EN', '中文')}</a>
     <button id="theme" aria-label="${t('切换深浅主题', 'Toggle color theme')}">${icon('sun')}${icon('moon')}</button>
     <a class="repo" href="${github}" aria-label="GitHub">${icon('github')}</a>
     <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="${t('导航菜单', 'Menu')}">${icon('menu')}${icon('close')}</button>
@@ -148,7 +150,7 @@ function listing(sample, en) {
   const src = (en ? '../' : '') + 'examples/' + name
   const title = en ? 'Download ' + name : '下载 ' + name
   return `<figure class="listing" data-file="${name}">
-    <figcaption><a href="${src}" download="${name}" title="${title}" aria-label="${title}">${name}${icon('download')}</a>${copyButton(en)}</figcaption>
+    <figcaption><a href="${src}" download="${name}" title="${title}" aria-label="${title}">${name}${icon('download')}</a><a href="playground.html#${sample.file}">Playground</a>${copyButton(en)}</figcaption>
     <pre><code>${syntax(exampleSource(sample.file))}</code></pre>
     <div class="result"><span>${en ? 'Output' : '输出'}</span><samp>${esc(sample.output)}</samp></div>
   </figure>`
@@ -164,13 +166,15 @@ const tankFiles = [
   'packages/game-tui/tui.eidos',
   'packages/game-tui/terminal.c',
   'docs/game-tui.md',
+  'docs/en/game-tui.md',
   'tests/game_tui.rs',
 ]
 const tankReplay = read('website/data/tanks.txt').trimEnd().split('\n')
 const [cols, rows, ms] = tankReplay.shift().split(' ').map(Number)
 
 function gamePreview(en, guide = false) {
-  const base = guide || en ? '../' : ''
+  const base = (guide ? '../' : '') + (en ? '../' : '')
+  const local = guide ? '../' : ''
   const title = en
     ? 'Ion Relay, a replay of all three levels in the terminal'
     : '终端坦克大战《Ion Relay》的三关回放'
@@ -185,10 +189,46 @@ function gamePreview(en, guide = false) {
     <template>${tankReplay.join('\n')}</template>
   </figure>
   <div class="game-links">
-    ${guide ? '' : `<a href="${base}docs/game-tui.html">${en ? 'Game tutorial (Chinese)' : '阅读游戏教程'}${icon('angle')}</a>`}
-    <a href="${base}source/examples/tanks/main.eidos.html">${en ? 'View main.eidos' : '查看 main.eidos'}</a>
+    ${guide ? '' : `<a href="docs/game-tui.html">${en ? 'Game tutorial' : '阅读游戏教程'}${icon('angle')}</a>`}
+    <a href="${local}source/examples/tanks/main.eidos.html">${en ? 'View main.eidos' : '查看 main.eidos'}</a>
     <a href="${base}examples/ion-relay.zip" download="ion-relay.zip">${icon('download')}${en ? 'Download game and TUI source' : '下载游戏和框架源码'}</a>
   </div>`
+}
+
+const exhibits = {
+  triangle: ['main.eidos', 'd3d11.c', 'run.ps1', 'README.md', 'README.en.md'],
+  cornell: ['main.eidos', 'README.md', 'README.en.md'],
+}
+
+function graphics(en) {
+  const t = (zh, eng) => (en ? eng : zh)
+  const base = en ? '../' : ''
+  const links = (name) => `<div class="game-links">
+    <a href="docs/${name}.html">${t('运行说明', 'Run locally')}${icon('angle')}</a>
+    <a href="source/examples/${name}/main.eidos.html">${icon('code')}${t('查看源码', 'View source')}</a>
+    <a href="${base}examples/${name}.zip" download="${name}.zip">${icon('download')}${t('下载项目', 'Download project')}</a>
+  </div>`
+  const image = (name, alt) =>
+    `<a class="render" href="${base}demos/${name}.png"><img src="${base}demos/${name}.png" width="800" height="${name === 'triangle' ? 520 : 800}" loading="lazy" alt="${alt}"></a>`
+  const modes = [
+    ['light', t('光照', 'Shaded')],
+    ['wire', t('线框', 'Wireframe')],
+    ['depth', t('深度', 'Depth')],
+  ]
+  return `<section id="triangle">
+  <h2><a href="#triangle">Win32 · Direct3D 11</a></h2>
+  <p>${t('Eidos 调用了 <code>CreateWindowExW</code> 和 <code>D3D11CreateDeviceAndSwapChain</code>。Direct3D 11 会在三个顶点之间插值颜色，DXGI 负责显示画面。', 'Eidos calls <code>CreateWindowExW</code> and <code>D3D11CreateDeviceAndSwapChain</code>. Direct3D 11 interpolates the three vertex colors. DXGI presents the frame.')}</p>
+  ${image('triangle', t('程序从 DXGI 交换链读回了三角形的画面。', 'The triangle read back from the DXGI swap chain.'))}
+  ${links('triangle')}
+  </section><section id="cornell">
+  <h2><a href="#cornell">Cornell Box</a></h2>
+  <p>${t('这个房间由 32 个三角形组成。Eidos 程序在 CPU 上完成了投影、深度测试和着色。深度图中越亮的地方离相机越近。', 'An Eidos software rasterizer projects, depth-tests and shades 32 triangles on the CPU. Brighter surfaces in the depth view are closer to the camera.')}</p>
+  <div class="render-modes" role="group" aria-label="${t('渲染模式', 'Render pass')}">
+    ${modes.map(([mode, title], i) => `<button data-pass="${mode}" aria-pressed="${!i}">${title}</button>`).join('')}
+  </div>
+  ${modes.map(([mode, title], i) => `<div id="pass-${mode}"${i ? ' hidden' : ''}>${image('cornell-' + mode, 'Cornell Box · ' + title)}</div>`).join('')}
+  ${links('cornell')}
+  </section>`
 }
 
 function examplePage(en) {
@@ -221,8 +261,8 @@ function examplePage(en) {
       ? 'Complete Eidos programs with source files and output.'
       : '你可以在这里阅读和下载完整的 Eidos 程序，并查看每个程序的输出。',
     body: `<main id="main" class="wrap collection">
-      <div class="index"><h1>${title}</h1><nav aria-label="${title}"><a href="#tanks">${en ? 'Terminal game' : '终端坦克大战'}</a>${links}</nav></div>
-      <div class="chapters">${game}${chapters}</div>
+      <div class="index"><h1>${title}</h1><nav aria-label="${title}"><a href="#tanks">${en ? 'Terminal game' : '终端坦克大战'}</a>${links}<a href="#triangle">Direct3D 11</a><a href="#cornell">Cornell Box</a></nav></div>
+      <div class="chapters">${game}${chapters}${graphics(en)}</div>
     </main>`,
   })
 }
@@ -350,19 +390,21 @@ function homepage(en) {
       ),
     ),
   )
-  const guides = [
-    ['compiler', '入门指南', 'Getting started'],
-    ['game-tui', '终端坦克大战', 'Terminal tank game'],
-    ['protocols', '协议与约束', 'Protocols and constraints'],
-    ['projects', '项目与依赖', 'Projects and dependencies'],
-    ['api', '标准库参考', 'Standard library'],
-    ['macros', '宏和反射', 'Macros and reflection'],
-    ['control-flow', 'LLVM 后端', 'LLVM backend'],
-    ['parallel', '并行计算', 'Parallelism'],
-    ['benchmarks', '性能实验', 'Benchmarks'],
-  ]
-  const resources = `<section class="wrap spread resources"><h2>${t('文档', 'Guides in Chinese')}</h2>
-  <nav aria-label="${t('文档索引', 'Guides')}">${guides.map(([path, z, e]) => `<a href="${base}docs/${path}.html">${t(z, e)}</a>`).join('')}</nav></section>`
+  const links = en
+    ? Object.entries(manuals.en.titles)
+    : [
+        ['compiler', '入门指南'],
+        ['game-tui', '终端坦克大战'],
+        ['protocols', '协议与约束'],
+        ['projects', '项目与依赖'],
+        ['api', '标准库参考'],
+        ['macros', '宏和反射'],
+        ['control-flow', 'LLVM 后端'],
+        ['parallel', '并行计算'],
+        ['benchmarks', '性能实验'],
+      ]
+  const resources = `<section class="wrap spread resources"><h2>${t('文档', 'Guides')}</h2>
+  <nav aria-label="${t('文档索引', 'Guides')}">${links.map(([path, title]) => `<a href="docs/${path}.html">${title}</a>`).join('')}</nav></section>`
   return page({
     en,
     base,
@@ -373,9 +415,10 @@ function homepage(en) {
   })
 }
 
-const topics = {
+const chineseTopics = {
   入门: { compiler: '编译器与命令行', 'game-tui': '终端坦克大战', projects: '项目与依赖' },
-  语言: { protocols: '协议与约束', macros: '宏与局部语法', arithmetic: '数值运算', parallel: '并行计算' },
+  示例: { triangle: 'Direct3D 11', cornell: 'Cornell Box' },
+  语言: { language: '函数、类型与模块', protocols: '协议与约束', macros: '宏与局部语法', arithmetic: '数值运算', parallel: '并行计算' },
   标准库: {
     api: '接口参考',
     text: 'UTF-8 文本',
@@ -396,14 +439,38 @@ const topics = {
     benchmarks: '性能实验',
   },
 }
-const guides = Object.assign({}, ...Object.values(topics))
-const linkedSources = new Set()
+const englishTopics = {
+  'Getting started': { compiler: 'Compiler guide', projects: 'Projects and dependencies' },
+  Language: {
+    language: 'Functions, types and modules',
+    macros: 'Macros and reflection',
+    arithmetic: 'Integer types and arithmetic',
+    api: 'Standard library',
+  },
+  Examples: { 'game-tui': 'Ion Relay', triangle: 'Direct3D 11', cornell: 'Cornell Box' },
+}
 
-function article(id) {
+function createManual(en, topics) {
+  const titles = Object.assign({}, ...Object.values(topics))
+  const files = {}
+  for (const id of Object.keys(titles)) {
+    if (Object.hasOwn(exhibits, id)) {
+      files[id] = `examples/${id}/README${en ? '.en' : ''}.md`
+    } else if (!en && id === 'language') files[id] = 'design/language.md'
+    else files[id] = `docs/${en ? 'en/' : ''}${id}.md`
+  }
+  const routes = new Map(Object.entries(files).map(([id, file]) => [file, id]))
+  return { en, topics, titles, files, routes, prefix: en ? 'en/' : '', sources: new Set() }
+}
+
+const manuals = { zh: createManual(false, chineseTopics), en: createManual(true, englishTopics) }
+
+function article(id, manual) {
+  const { en, titles, files, topics, routes, sources } = manual
   const md = new MarkdownIt()
   const toc = []
   const seen = new Set()
-  const tokens = md.parse(read(`docs/${id}.md`), {})
+  const tokens = md.parse(read(files[id]), {})
   for (const [i, tok] of tokens.entries()) {
     if (tok.type === 'heading_open') {
       const title = tokens[i + 1].content.replaceAll('`', '')
@@ -423,9 +490,9 @@ function article(id) {
       const href = child.attrGet('href')
       if (/^(?:https?:|#)/.test(href)) continue
       const [path, anchor] = href.split('#')
-      const src = posix.normalize('docs/' + decodeURIComponent(path))
-      const slug = src.slice(5, -3)
-      if (src === `docs/${slug}.md` && Object.hasOwn(guides, slug)) {
+      const src = posix.join(posix.dirname(files[id]), decodeURIComponent(path))
+      const slug = routes.get(src)
+      if (slug) {
         child.attrSet('href', slug + '.html' + (anchor ? '#' + anchor : ''))
         continue
       }
@@ -435,20 +502,26 @@ function article(id) {
         )
       )
         throw Error('Unknown source ' + src)
-      linkedSources.add(src)
-      child.attrSet('href', '../source/' + src + '.html' + (anchor ? '#' + anchor : ''))
+      sources.add(src)
+      let fragment = anchor
+      if (anchor && src.endsWith('.md')) {
+        const line = read(src).split('\n').findIndex((s) => s.includes(`id="${anchor}"`))
+        if (line >= 0) fragment = 'L' + (line + 1)
+      }
+      child.attrSet('href', '../source/' + src + '.html' + (fragment ? '#' + fragment : ''))
     }
   }
   md.renderer.rules.fence = (items, i) => {
     const { info, content } = items[i]
     const body = info === 'eidos' ? syntax(content) : esc(content)
-    return `<div class="command">${copyButton(false)}<pre><code>${body}</code></pre></div>`
+    return `<div class="command">${copyButton(en)}<pre><code>${body}</code></pre></div>`
   }
   let content = md.renderer
     .render(tokens, md.options, {})
     .replaceAll('<table>', '<div class="table"><table>')
     .replaceAll('</table>', '</table></div>')
-  if (id === 'game-tui') content = content.replace('</p>', () => '</p>' + gamePreview(false, true))
+  if (id === 'game-tui') content = content.replace('</p>', () => '</p>' + gamePreview(en, true))
+  const contents = en ? 'Contents' : '文档目录'
   const nav = Object.entries(topics)
     .map(
       ([name, list]) =>
@@ -460,28 +533,34 @@ function article(id) {
     )
     .join('')
   const body = `<main class="wrap manual" id="main">
-      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav">${icon('book')}文档目录${icon('angle')}</button>
-      <nav id="sidenav" aria-label="文档目录">${nav}</nav></aside>
-      <article><div class="crumb">Eidos ${version} ${icon('angle')} ${guides[id]}</div>${content}</article>
-      <aside class="outline"><strong>本页目录</strong>${toc.join('')}</aside>
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav">${icon('book')}${contents}${icon('angle')}</button>
+      <nav id="sidenav" aria-label="${contents}">${nav}</nav></aside>
+      <article><div class="crumb">Eidos ${version} ${icon('angle')} ${titles[id]}</div>${content}</article>
+      <aside class="outline"><strong>${en ? 'On this page' : '本页目录'}</strong>${toc.join('')}</aside>
     </main>`
   return page({
-    base: '../',
-    title: guides[id] + ' · Eidos',
-    description: 'Eidos 编程语言文档 · ' + guides[id],
+    en,
+    base: en ? '../../' : '../',
+    alternate: en
+      ? '../../docs/' + id + '.html'
+      : manuals.en.files[id] && '../en/docs/' + id + '.html',
+    title: titles[id] + ' · Eidos',
+    description: (en ? 'Eidos documentation · ' : 'Eidos 编程语言文档 · ') + titles[id],
     body,
     doc: true,
   })
 }
 
-function sourcePage(file) {
-  const base = '../'.repeat(file.split('/').length)
+function sourcePage(file, en) {
+  const base = '../'.repeat(file.split('/').length + Number(en))
+  const other = en ? manuals.zh : manuals.en
+  const alternate = other.sources.has(file) ? base + other.prefix + 'source/' + file + '.html' : undefined
   const lines = esc(read(file))
     .split('\n')
     .map((s, i) => `<span id="L${i + 1}">${s}</span>`)
     .join('\n')
-  const body = `<main class="wrap source" id="main"><h1>${esc(file)}</h1><div class="command">${copyButton(false)}<pre><code>${lines}</code></pre></div></main>`
-  return page({ base, title: file + ' · Eidos', description: 'Eidos · ' + file, body, doc: true })
+  const body = `<main class="wrap source" id="main"><h1>${esc(file)}</h1><div class="command">${copyButton(en)}<pre><code>${lines}</code></pre></div></main>`
+  return page({ en, alternate, base, title: file + ' · Eidos', description: 'Eidos · ' + file, body, doc: true })
 }
 
 function threads() {
@@ -494,13 +573,66 @@ function threads() {
   <g fill="none" stroke="url(#a)" stroke-opacity=".65" stroke-width=".9">${curves.join('')}</g></svg>`
 }
 
+function playground(en) {
+  const t = (zh, eng) => (en ? eng : zh)
+  const base = en ? '../' : ''
+  const examples = {
+    main: 'square :: (x) => x * x;\n\nmain :: () {\n    xs := range(1, 9);\n    xs.map(square)\n}\n',
+  }
+  for (const { file } of samples) examples[file] = exampleSource(file)
+  const options = samples
+    .map(({ file, title }) => `<option id="${file}" value="${file}">${esc(title[Number(en)])}</option>`)
+    .join('')
+  const description = t(
+    '代码会在当前浏览器中运行。文件、网络和本机接口需要本地编译器。',
+    'Code runs in this browser. Files, networking and native calls require the local compiler.',
+  )
+  const body = `<main id="main" class="play">
+    <div class="toolbar"><h1>Playground</h1>
+      <select id="preset" aria-label="${t('选择示例', 'Examples')}"><option value="main">${t('我的程序', 'My program')}</option>${options}</select>
+      <div class="tools-row">
+        <button id="format">${t('格式化', 'Format')}</button>
+        <button id="type">${t('查看类型', 'Type')}</button>
+        <button id="share">${t('复制链接', 'Copy link')}</button>
+        <button id="execute" title="Ctrl + Enter">${t('运行', 'Run')}</button>
+      </div>
+    </div>
+    <div class="panes">
+      <section><div class="pane-title"><span id="filename"></span><button id="reset">${t('重置', 'Reset')}</button><button id="save">${t('下载源码', 'Download')}</button></div>
+        <div class="input"><pre aria-hidden="true" id="lines"></pre><pre aria-hidden="true" id="paint"></pre>
+          <textarea id="source" maxlength="65536" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off" aria-label="${t('Eidos 源码', 'Eidos source')}"></textarea></div>
+      </section>
+      <section><div class="pane-title">${t('输出', 'Output')}<span id="status" role="status"></span></div>
+        <pre id="output" data-hint="Ctrl + Enter" aria-live="polite"></pre>
+      </section>
+    </div>
+    <div class="footnote">${description} <span>eidosc ${version} · WebAssembly</span></div>
+    <script id="sources" type="application/json">${JSON.stringify(examples).replaceAll('<', '\\u003c')}</script>
+    <script defer src="${base}assets/interpreter.js"></script><script defer src="${base}assets/playground.js"></script>
+  </main>`
+  return page({
+    en,
+    base,
+    doc: true,
+    title: 'Eidos Playground',
+    description,
+    body,
+    alternate: en ? '../playground.html' : 'en/playground.html',
+  })
+}
+
 function build() {
+  const engine = fs.readFileSync(join(root, 'website/data/interpreter.wasm.gz'))
+  write('assets/interpreter.js', 'window.eidosInterpreter = "' + engine.toString('base64') + '"')
+  write('playground.html', playground(false))
+  write('en/playground.html', playground(true))
+  write('assets/style.css', read('website/src/style.css') + '\n' + read('website/src/playground.css'))
   write('assets/threads.svg', threads())
   const assets = {
     'website/src/flow.js': 'flow.js',
     'website/src/site.js': 'site.js',
     'website/src/runner.cjs': 'runner.js',
-    'website/src/style.css': 'style.css',
+    'website/src/playground.js': 'playground.js',
     'website/node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-standard-normal.woff2':
       'serif.woff2',
     'website/node_modules/@fontsource-variable/source-serif-4/LICENSE': 'serif-LICENSE.txt',
@@ -513,6 +645,19 @@ function build() {
   for (const logo of ['eidos', 'eidos-dark', 'eidos-lockup', 'eidos-lockup-dark'])
     assets[`docs/brand/${logo}.svg`] = logo + '.svg'
   for (const [src, dest] of Object.entries(assets)) write('assets/' + dest, fs.readFileSync(join(root, src)))
+  for (const [name, files] of Object.entries(exhibits)) {
+    const bundle = {}
+    for (const file of files) {
+      const path = 'examples/' + name + '/' + file
+      if (file !== 'README.md') manuals.en.sources.add(path)
+      if (file !== 'README.en.md') manuals.zh.sources.add(path)
+      bundle[name + '/' + file] = Buffer.from(read(path))
+    }
+    write('examples/' + name + '.zip', zipSync(bundle, { mtime: new Date(2000, 0, 1) }))
+  }
+  for (const name of ['triangle', 'cornell-wire', 'cornell-depth', 'cornell-light']) {
+    write('demos/' + name + '.png', fs.readFileSync(join(root, 'docs/showcase', name + '.png')))
+  }
   drawFrames(read, write)
   const gameFiles = Object.fromEntries(
     tankFiles.map((path) => ['ion-relay/' + path, Buffer.from(read(path))]),
@@ -524,11 +669,23 @@ function build() {
   write('examples.html', examplePage(false))
   write('en/examples.html', examplePage(true))
   for (const sample of samples) write('examples/' + sample.file + '.eidos', exampleSource(sample.file))
-  for (const id of Object.keys(guides)) write('docs/' + id + '.html', article(id))
-  for (const file of linkedSources) write('source/' + file + '.html', sourcePage(file))
+  let articles = 0
+  let listings = 0
+  for (const manual of Object.values(manuals)) {
+    for (const id of Object.keys(manual.files)) {
+      write(manual.prefix + 'docs/' + id + '.html', article(id, manual))
+      articles++
+    }
+  }
+  for (const { sources, prefix, en } of Object.values(manuals)) {
+    for (const file of sources) {
+      write(prefix + 'source/' + file + '.html', sourcePage(file, en))
+      listings++
+    }
+  }
   write('.nojekyll', '')
   console.log(
-    `Eidos ${version}: 2 homepages, 2 example pages, ${Object.keys(guides).length} guides, ${linkedSources.size} source listings.`,
+    `Eidos ${version}: 2 homepages, 2 example pages, ${articles} guides, ${listings} source listings.`,
   )
 }
 build()

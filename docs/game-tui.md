@@ -4,6 +4,14 @@
 
 ## 启动游戏
 
+如果只需要回放整场演示，[游戏的 `replay` 入口](../examples/tanks/main.eidos)会直接返回最后一帧。解释器可以只运行 Eidos 代码，整个过程无需编译或链接终端适配器。PowerShell 会把返回的字符串还原为 24 行文本。
+
+```powershell
+eidosc interpret examples/tanks --locked --entry replay | ConvertFrom-Json
+```
+
+实时游戏需要读取键盘、控制刷新间隔和恢复终端模式。当前版本把这些工作交给了 [C 适配器](../packages/game-tui/terminal.c)。
+
 在 Windows 上，我们会用支持 256 色的终端运行游戏。窗口至少需要 80 列和 24 行。你可以在安装了 Rust、Clang 和本机链接器后，在仓库根目录打开 PowerShell，然后执行下面的命令。
 
 ```powershell

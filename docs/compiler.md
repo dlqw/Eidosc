@@ -1,4 +1,4 @@
-# 如何使用 eidosc 0.1.0
+# 如何使用 eidosc 1.0.0
 
 我们已经在 Windows x86_64 的 MSVC 环境中使用 Rust 1.95.0 和 Clang 22 验证了本页的示例。Cargo 将会根据 [Cargo.lock](../Cargo.lock) 构建编译器。命令行默认会使用[独立的 LLVM 后端](control-flow.md)，由 Clang 生成目标文件，再由本机链接器生成可执行文件。程序员可以通过 `--backend rust` 选择原有的源码后端。单独指定 `--emit rust` 也会选择这个后端。
 

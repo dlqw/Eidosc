@@ -35,6 +35,12 @@ fn main() {
     println!("cargo:rerun-if-changed=runtime/unicode_data.rs");
     println!("cargo:rerun-if-changed=runtime/noalloc.rs");
     println!("cargo:rustc-env=EIDOS_HOST_TARGET={host}");
+    if host == "wasm32-unknown-unknown" {
+        // The web interpreter never links native objects.
+        fs::write(out.join("runtime_index.rs"), "&[]").unwrap();
+        fs::write(out.join("runtime_noalloc.rs"), "&[]").unwrap();
+        return;
+    }
     println!("cargo:rerun-if-env-changed=EIDOS_RUNTIME_TARGETS");
     println!("cargo:rerun-if-env-changed=EIDOS_RUNTIME_SYSROOT");
     let extra = env::var("EIDOS_RUNTIME_TARGETS").unwrap_or_default();

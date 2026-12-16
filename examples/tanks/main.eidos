@@ -214,6 +214,13 @@ play :: Session ->{FFI, IO} () {
     }(Tui.run(75, initial, update, render)),
 }
 
+replay :: () -> Text {
+    () => {
+        final := Tui.replay(Arena.initial(), Arena.step, demo());
+        Tui.plain(view(final))
+    },
+}
+
 snapshot :: () ->{IO} Tui.Screen {
     () => {
         input := match {

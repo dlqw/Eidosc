@@ -314,3 +314,13 @@ function setupExamples(reader) {
   window.addEventListener('hashchange', restore)
 }
 if (el('.reader')) setupExamples(el('.reader'))
+
+const passes = document.querySelectorAll('[data-pass]')
+for (const choice of passes) {
+  choice.onclick = () => {
+    for (const item of passes) {
+      item.setAttribute('aria-pressed', String(item === choice))
+      document.getElementById('pass-' + item.dataset.pass).hidden = item !== choice
+    }
+  }
+}

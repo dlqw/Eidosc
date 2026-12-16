@@ -2,3 +2,7 @@ examples/weather/** text eol=lf
 examples/inventory/** text eol=lf
 packages/game-tui/** text eol=lf
 examples/tanks/** text eol=lf
+docs/showcase/*.svg text eol=lf
+docs/showcase/*.gif binary
+docs/showcase/*.png binary
+website/data/*.wasm.gz binary

@@ -1,6 +1,7 @@
 //! Project inputs are immutable snapshots. Each file is lexed independently,
 //! with an offset range used consistently by the parser and expansion traces.
 mod format;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 mod manifest;
 mod registry;

@@ -684,6 +684,9 @@ article a:hover {
   text-decoration-color: currentColor;
 }
 article :not(pre) > code {
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.4;
   background: var(--soft);
   color: var(--ink);
   padding: 2px 4px;
@@ -1541,4 +1544,31 @@ article blockquote {
   .demo .prose pre {
     font-size: clamp(11.5px, 1.6vw, 13px);
   }
+}
+
+.render,
+.render img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.render {
+  margin-block: 1em;
+  cursor: zoom-in;
+}
+.render-modes {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--rule);
+}
+.render-modes button {
+  font: inherit;
+  font-weight: 500;
+  padding: 10px 0;
+  color: var(--hint);
+  border-bottom: 2px solid transparent;
+}
+.render-modes button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
 }

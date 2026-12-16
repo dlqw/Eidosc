@@ -155,6 +155,14 @@ impl Machine<'_> {
                 "effects are forbidden during constant evaluation",
             ));
         }
+        #[cfg(target_arch = "wasm32")]
+        if crate::system::Action::named(n).is_some()
+            || n.starts_with("File.")
+            || n.starts_with("Clock.")
+            || matches!(n, "Random.systemSeed" | "Net.request")
+        {
+            return Err(fault(at, &format!("{n} requires a native host")));
+        }
         if let Some(action) = crate::system::Action::named(n) {
             let input = if let [Text(s)] = args { s.as_ref() } else { "" };
             let mut out = String::new();
@@ -403,6 +411,7 @@ impl Machine<'_> {
                 zones_core::offset(*handle as usize, *stamp as i64).into(),
                 Integer::I32,
             ),
+            #[cfg(not(target_arch = "wasm32"))]
             (
                 "Net.request",
                 [

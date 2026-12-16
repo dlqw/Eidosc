@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="README.dotnet.md">English</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="README.dotnet.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">

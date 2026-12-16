@@ -1,0 +1,172 @@
+// Windows x64. Handles and pointer-sized arguments cross the ABI as u64.
+extern "C" GetModuleHandleW: u64 ->{FFI} u64;
+
+extern "C" GetLastError: () ->{FFI} u32;
+
+extern "C" tri_class: () ->{FFI} u64;
+
+extern "C" CreateWindowExW: u32 -> u64 -> u64 -> u32 -> i32 -> i32 -> i32 -> i32 -> u64 -> u64 -> u64 -> u64 ->{FFI} u64;
+
+extern "C" ShowWindow: u64 -> i32 ->{FFI} i32;
+
+extern "C" IsWindow: u64 ->{FFI} i32;
+
+extern "C" DestroyWindow: u64 ->{FFI} i32;
+
+extern "C" PeekMessageW: u64 -> u64 -> u32 -> u32 -> u32 ->{FFI} i32;
+
+extern "C" TranslateMessage: u64 ->{FFI} i32;
+
+extern "C" DispatchMessageW: u64 ->{FFI} i64;
+
+extern "C" Sleep: u32 ->{FFI} ();
+
+extern "C" D3D11CreateDeviceAndSwapChain: u64 -> u32 -> u64 -> u32 -> u64 -> u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> u64 ->{FFI} i32;
+
+extern "C" tri_title: () ->{FFI} u64;
+
+extern "C" tri_msg: () ->{FFI} u64;
+
+extern "C" tri_desc: u64 -> u32 -> u32 ->{FFI} u64;
+
+extern "C" tri_swap: () ->{FFI} u64;
+
+extern "C" tri_device: () ->{FFI} u64;
+
+extern "C" tri_context: () ->{FFI} u64;
+
+extern "C" tri_vertex: u32 -> f32 -> f32 -> f32 -> f32 -> f32 ->{FFI} ();
+
+extern "C" tri_pipeline: () ->{FFI} i32;
+
+extern "C" tri_clear: f32 -> f32 -> f32 ->{FFI} ();
+
+extern "C" tri_draw: u32 ->{FFI} ();
+
+extern "C" tri_present: u32 ->{FFI} i32;
+
+extern "C" tri_capture: () ->{FFI} i32;
+
+extern "C" tri_release: () ->{FFI} ();
+
+window :: () ->{FFI} u64 {
+    () => unsafe {
+        instance := GetModuleHandleW(0);
+        CreateWindowExW(0, tri_class(), tri_title(), 13238272, 120, 90, 816, 559, 0, 0, instance, 0)
+    },
+}
+
+device :: u64 -> u32 ->{FFI} i32 {
+    (hwnd, driver) => unsafe {
+        desc := tri_desc(hwnd, 800, 520);
+        D3D11CreateDeviceAndSwapChain(
+            0,
+            driver,
+            0,
+            0,
+            0,
+            0,
+            7,
+            desc,
+            tri_swap(),
+            tri_device(),
+            0,
+            tri_context()
+        )
+    },
+}
+
+vertices :: () ->{FFI} () {
+    () => unsafe {
+        _ := tri_vertex(0, 0.00, 0.76, 1.00, 0.30, 0.34);
+        _ := tri_vertex(1, 0.57, -0.76, 0.16, 1.00, 0.71);
+        tri_vertex(2, -0.57, -0.76, 0.21, 0.39, 1.00)
+    },
+}
+
+draw :: () ->{FFI} () {
+    () => unsafe {
+        _ := tri_clear(0.035, 0.055, 0.095);
+        tri_draw(3)
+    },
+}
+
+@tailrec
+loop :: u64 -> u64 ->{FFI} i32 {
+    (hwnd, msg) => {
+        alive := unsafe { IsWindow(hwnd) };
+        pending := unsafe { PeekMessageW(msg, 0, 0, 0, 1) };
+        match {
+            (0, _) => 0,
+            (_, 0) => {
+                _ := draw();
+                hr := unsafe { tri_present(1) };
+                match {
+                    (true) => hr,
+                    (false) => {
+                        _ := unsafe { Sleep(1) };
+                        loop(hwnd, msg)
+                    },
+                }(hr < 0)
+            },
+            (_, _) => {
+                _ := unsafe { TranslateMessage(msg) };
+                _ := unsafe { DispatchMessageW(msg) };
+                loop(hwnd, msg)
+            },
+        }(alive, pending)
+    },
+}
+
+render :: u64 -> bool ->{FFI} i32 {
+    (hwnd, capture) => {
+        hardware := match {
+            (true) => -1,
+            (false) => device(hwnd, 1),
+        }(capture);
+        hr := match {
+            (true) => device(hwnd, 5),
+            (false) => hardware,
+        }(hardware < 0);
+        match {
+            (true) => hr,
+            (false) => {
+                _ := vertices();
+                setup := unsafe { tri_pipeline() };
+                match {
+                    (true, _) => setup,
+                    (_, true) => {
+                        _ := draw();
+                        copy := unsafe { tri_capture() };
+                        match {
+                            (0) => unsafe { tri_present(0) },
+                            (_) => copy,
+                        }(copy)
+                    },
+                    (_, false) => {
+                        _ := unsafe { ShowWindow(hwnd, 5) };
+                        loop(hwnd, unsafe { tri_msg() })
+                    },
+                }(setup < 0, capture)
+            },
+        }(hr < 0)
+    },
+}
+
+main :: () {
+    hwnd := window();
+    match {
+        (0) => println(
+            Text.concat(["CreateWindowExW failed, Win32 ", show(unsafe { GetLastError() })])
+        ),
+        (_) => {
+            hr := render(hwnd, get(args(), 0) == Some("--capture"));
+            _ := unsafe { tri_release() };
+            _ := unsafe { DestroyWindow(hwnd) };
+            match {
+                (true) => println(Text.concat(["Direct3D failed, HRESULT ", show(hr)])),
+                (_) => (),
+            }(hr < 0)
+        },
+    }(hwnd)
+}

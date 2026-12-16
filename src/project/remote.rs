@@ -2,7 +2,9 @@
 //! inputs. No build scripts, archive links or dependency-selected origins.
 use super::*;
 use semver::{Version, VersionReq};
-use std::{io::Write, time::Duration};
+use std::io::Write;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
 type Index = BTreeMap<Version, String>;
 type Files = BTreeMap<String, String>;
@@ -14,6 +16,7 @@ pub(super) struct Registry {
     cache: PathBuf,
     offline: bool,
     indexes: BTreeMap<String, Index>,
+    #[cfg(not(target_arch = "wasm32"))]
     client: ureq::Agent,
 }
 
@@ -44,9 +47,11 @@ impl Registry {
         let cache = root
             .join("target/eidos-registry")
             .join(blake3::hash(base.as_bytes()).to_hex().as_str());
+        #[cfg(not(target_arch = "wasm32"))]
         let mut client = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .max_redirects(0);
+        #[cfg(not(target_arch = "wasm32"))]
         if local {
             client = client.proxy(None);
         }
@@ -55,10 +60,17 @@ impl Registry {
             cache,
             offline,
             indexes: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             client: client.build().into(),
         })
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn fetch(&self, _: &str, _: u64) -> Load<Vec<u8>> {
+        Err("Package downloads are unavailable in the browser".into())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn fetch(&self, path: &str, limit: u64) -> Load<Vec<u8>> {
         if self.offline {
             return Err(format!("offline: missing cached {path}"));

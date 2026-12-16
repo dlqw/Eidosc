@@ -88,8 +88,10 @@ fn finish(v: Flow<Value>) -> Result<Value> {
 }
 // Ordinary returns close sockets inside the Eidos scope. Interpreter
 // faults (including exhausted fuel) must also release all pending sockets.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct OpenSockets(Vec<usize>);
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for OpenSockets {
     fn drop(&mut self) {
         for handle in self.0.drain(..).rev() {
@@ -99,6 +101,7 @@ impl Drop for OpenSockets {
 }
 
 struct Machine<'a> {
+    #[cfg(not(target_arch = "wasm32"))]
     sockets: OpenSockets,
     profile: Option<Box<profile::Profile>>,
     syntax: Option<&'a mut dyn SyntaxHost>,
@@ -119,6 +122,7 @@ const EVALUATION_DEPTH: usize = 96;
 impl<'a> Machine<'a> {
     fn new(world: &'a World, constant: bool) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
             sockets: Default::default(),
             profile: None,
             syntax: None,

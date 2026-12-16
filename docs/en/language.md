@@ -1,0 +1,309 @@
+# Functions, types and modules
+
+## Function signatures and bodies
+
+### Reading the arrows
+
+`->` associates to the right, so `a -> b -> c` means `a -> (b -> c)`. The comma in `(a, b)` pairs two values. In `Result(a, b)` it separates type arguments. The compiler never implicitly packs or unpacks a tuple to match an expected type.
+
+| Signature | Arguments | Call |
+| --- | --- | --- |
+| `a -> b -> c` | Two successive arguments, allowing partial application | `f(x, y)` or `f(x)(y)` |
+| `(a, b) -> c` | One pair | `f((x, y))` |
+| `a -> (b, c)` | One input and a pair as output | `(p, q) := f(x);` |
+| `(a -> b) -> a -> b` | A function followed by its input | `apply(g, x)` |
+| `(a -> b, a) -> b` | A single pair containing a function and its input | `apply((g, x))` |
+| `() -> a` | Unit | `f()` |
+
+`(a)` and `a` denote the same type. Tuples have at least two fields. `()` denotes the unit type or its sole value, depending on context. In a signature, `->` forms a function type. In a branch, `=>` introduces the implementation.
+
+### Pattern matching
+
+`zipWith` takes a function and two lists. It stops as soon as either list ends. Each branch binds its own arguments, so the public signature needs only their types.
+
+```text
+pub List :: union(a) {
+    Nil,
+    Cons(a, List(a)),
+}
+
+pub zipWith :: (a -> b -> c) -> List(a) -> List(b) -> List(c) {
+    (_, Nil, _)                   => Nil,
+    (_, Cons(_, _), Nil)          => Nil,
+    (f, Cons(x, xs), Cons(y, ys)) => Cons(f(x, y), zipWith(f, xs, ys)),
+}
+
+smaller :: match {
+    (x, y) if (x < y) => x,
+    (_, y)            => y,
+}
+
+firstOr :: match {
+    (fallback, Nil) => fallback,
+    (_, Cons(x, _)) => x,
+}
+```
+
+`::` binds the name on the left. An explicit signature can be followed directly by a block of branches. For a private function, `match` lets the compiler infer the signature. The first row determines how many arguments the body consumes. Any remaining arrows constrain its result.
+
+Once all arguments are available, the program tries branches in source order and patterns from left to right. An optional guard runs only after all patterns in its row match. It must return `bool` and have no effects. The first successful row wins. Bind each name once per row. Use a guard such as `if (x == y)` for equality.
+
+A function that only binds arguments can place the parameter names directly after `::`. These three forms share the same core rule.
+
+```text
+first :: (x, y) => x;
+
+firstBlock :: (x, y) { x }
+
+firstExplicit :: match {
+    (x, y) => x,
+}
+```
+
+A single-argument lambda can use `x => x + 1`. Use `fn(x, y) { x + y }` for several parameters or `match { (x) => x + 1 }` for branches. The last expression determines a block's result. A branch can itself return a block.
+
+| Expression | Interpretation |
+| --- | --- |
+| `match { (x, y) => x }` | Two arguments. |
+| `match { ((x, y)) => x }` | One pair. |
+| `match { (Nil) => 0, (Cons(x, xs), n) => n }` | `E101` for the extra argument in the second row. |
+| `match { (Cons(x, _)) => x }` | `E102` with the missing case `Nil`. |
+| `match { (x) if (x == x) => x }` | `E102` with witness `_`. Guards do not establish coverage. |
+| `match { (_) => 0, (Nil) => 1 }` | `W103` for the unreachable second row. |
+
+The coverage checker specializes a pattern matrix by constructor, adding columns for fields. It reconstructs missing inputs from uncovered rows. Integers and strings need a catch-all pattern for complete coverage. Guarded rows do not exclude later branches. Code generation can share constructor tests while preserving guard order.
+
+## Function application
+
+`f(x, y)` and `f(x)(y)` both apply `x` and then `y`. A bare `f` refers to the function itself. `f()` supplies unit. Whitespace alone cannot express application.
+
+```text
+add :: i32 -> i32 -> i32 {
+    (x, y) => x + y,
+}
+
+makeAdder :: i32 -> i32 -> i32 {
+    (x) => y => x + y,
+}
+
+twice :: (f, x) => f(f(x));
+
+answer :: () {
+    inc := add(1);
+    twice(inc, 40)
+}
+```
+
+`inc := add(1);` creates an immutable binding. The remaining parameter gives `inc` the type `i32 -> i32`. Calling `answer()` yields `42`.
+
+| Expression | Meaning |
+| --- | --- |
+| `add(1, 2)` | Supply both arguments together. |
+| `add(1)(2)` | Apply one first, then two. |
+| `first((x, y), z)` | Pass a pair and a second argument. |
+| `f((x, y))` | Pass one pair. |
+| `f()` | Pass unit, equivalent to `f(())`. |
+
+`add` and `makeAdder` share a type, but the first body matches two arguments and the second only one. The signature alone cannot determine when a body runs.
+
+| Available information | Application rule | Code generation |
+| --- | --- | --- |
+| A body needs `n` arguments and receives fewer. | Save the supplied values and return a function. | Capture the supplied arguments. |
+| The caller supplies exactly `n` arguments. | Match the arguments and run the body. | A known target can use a direct call. |
+| The caller supplies extra arguments. | Evaluate the current body and apply the remaining arguments to its result. | Preserve each intermediate application. |
+| Only the type is known. | Each application consumes one arrow. | Use the function value's entry point. |
+
+`trace` records its input and returns it. The following functions make evaluation order observable.
+
+```text
+pairSum :: i32 -> i32 ->{IO} i32 {
+    (x, y) => trace(x + y),
+}
+
+stage :: i32 ->{IO} i32 -> i32 {
+    (x) => add(trace(x)),
+}
+```
+
+| Expression | Trace order | Result |
+| --- | --- | --- |
+| `{ p := pairSum(trace(2)); 0 }` | `2` | `0` |
+| `{ p := pairSum(trace(2)); (p(3), p(4)) }` | `2, 5, 6` | `(5, 6)` |
+| `pairSum(trace(2), trace(3))` | `2, 3, 5` | `5` |
+| `stage(trace(2), trace(3))` | `2, 2, 3` | `5` |
+| `stage(trace(2))(trace(3))` | `2, 2, 3` | `5` |
+| `add(1, 2, 3)` | Rejected before execution | `E201` |
+
+Eidos evaluates the callee first, then arguments from left to right. Each complete application runs before the next argument is evaluated.
+
+Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the [memory report](compiler.md#closures-and-node-reuse).
+
+## Higher kinds and protocols
+
+A kind describes the arguments a type expression still accepts. `i32` has kind `Type`. `List` needs an element type, so it has kind `Type -> Type`.
+
+```text
+Result :: union(err, a) { Err(err), Ok(a) }
+
+pub Functor :: protocol(f: Type -> Type) {
+    map: (a -> b) -> f(a) -> f(b);
+}
+
+impl Functor(Result(err)) {
+    map :: match {
+        (_, Err(reason)) => Err(reason),
+        (g, Ok(x))       => Ok(g(x)),
+    }
+}
+
+pub liftTwice :: (a -> a) -> f(a) -> f(a) where Functor(f) {
+    (g, xs) => xs.map(g).map(g),
+}
+```
+
+A variable such as `f` can stand for a type constructor. `map` can change the element type, while `liftTwice` retains it. `map(add(1), Ok(41))` has type `Result(err, i32)`. Add an annotation if the error type must be concrete. `Functor(i32)` fails with `E301` because `i32` already denotes a complete type.
+
+| Question | Rule |
+| --- | --- |
+| How are kinds inferred? | Fresh kind variables unify according to use. Effect rows and vector widths have distinct kinds. |
+| How does the compiler infer `f`? | Expand transparent aliases and unify application trees. Matching `f(a)` against `Result(Error, i32)` gives `f = Result(Error)` and `a = i32`. Use a nominal wrapper to change the argument order. |
+| Which local types generalize? | Values and expressions with a proven empty effect row can generalize variables outside the environment and numeric constraints. Recursive groups generalize together. |
+| How do polymorphic parameters work? | Outer quantification is inferred. Explicit `forall` marks a polymorphic argument. Fresh rigid variables cannot escape. Type variables instantiate with monotypes. |
+| Which implementation applies? | Prefer local constraint evidence, then a unique global instance. Only the owner of the protocol or outer nominal type can define it. Overlap yields `E302`. Recursive prerequisites must decrease structurally. |
+| What if the evidence is ambiguous? | Generalize constraints determined by argument or result types. Other ambiguities produce `E303`. Import order never breaks ties. |
+
+`both` uses one polymorphic function on an integer and a boolean.
+
+```text
+both :: (forall a. a -> a) -> (i32, bool) {
+    (id) => (id(42), id(true)),
+}
+```
+
+`map` should preserve identity and composition. The checker cannot prove these laws for arbitrary implementations. Fusion requires a verified standard operation or an independent proof of equivalence.
+
+The [prelude](../../src/prelude.eidos) provides `Traverse.mapEffect` for effectful callbacks. It visits elements in container order and preserves the callback's effects in its result arrow. `Functor.map` requires a pure callback. Optimizations must preserve the order and number of observable calls.
+
+[Hash containers](api.md#hash-maps-and-hash-sets) use `Hashable` or an explicit pure hash function. Equal keys must hash equally. A collision still requires an equality check. Fallible updates reject non-reflexive keys with `Dict.InvalidKey`. The compiler warns with `W104` when a legacy insertion might receive NaN.
+
+## Effects and encapsulation
+
+The effect row on an arrow specifies the operations that application may perform. `a -> b` is pure. `a ->{IO} b` permits input and output. `a ->{IO, ..e} b` also permits effects in `e`. The notation `->{e}` represents a whole row variable.
+
+```text
+pub applyTwice :: (a ->{e} a) -> a ->{e} a {
+    (f, x) => f(f(x)),
+}
+
+Port :: module {
+    pub Port :: opaque union { Port(u16) }
+
+    pub create :: u16 -> Option(Port) {
+        (0) => None,
+        (n) => Some(Port(n)),
+    }
+
+    pub value :: Port -> u16 {
+        (Port(n)) => n,
+    }
+}
+```
+
+`applyTwice(f)` only captures `f`. The second application incurs its effects. The checker combines effects from the callee, arguments and consumed arrows, taking the union across branches. Duplicate labels collapse. Open rows retain inclusion constraints until instantiation. An implementation can use fewer effects than its signature permits. A body matching several parameters puts its own effects on the final consumed arrow.
+
+The design draws on [Koka's row-polymorphic effects](https://www.microsoft.com/en-us/research/publication/koka-programming-with-row-polymorphic-effect-types/). Eidos uses sets of labels and represents recoverable failure with `Result`. An empty effect row rules out external operations and observable shared writes. It does not prove termination, absence of allocation or suitability for parallel execution.
+
+Module names are private by default. Public functions require signatures. `pub Port :: opaque union` exposes the type name and kind only. Clients can call `Port.create(0)` and receive `None`. Constructing, matching or reflecting on its hidden representation produces `E401`. Opaque values display as `<opaque>` in nested fields, constant evaluation and traces. Types and value constructors have separate name resolution.
+
+`dyn Display` packages a value with its protocol dictionary. A dynamically callable method takes the receiver first. Its other arguments and result cannot expose the hidden type, and the method cannot retain unresolved type parameters. Ordinary protocol calls use static evidence.
+
+Scoped [file operations](api.md#files-parallel-computation-and-foreign-callbacks) combine `IO` with the callback's effects. Synchronous folds can borrow an outer handle. Escaping a handle through a return value, container or closure produces `E402`. A callback's early return through `?` still closes the file. Close failures cannot replace an earlier callback error.
+
+[Path normalization](../../stdlib/path.eidos), [calendar arithmetic](../../stdlib/calendar.eidos) and [seeded random sequences](../../stdlib/random.eidos) are pure. Environment, directory, process, clock and system seed operations require `IO` and cannot run during constant evaluation.
+
+## Surface syntax
+
+Source files use UTF-8. Newlines count as whitespace and `//` begins a line comment. In the grammar, `lower` and `upper` denote identifiers that start with lowercase and uppercase letters. `path` permits a qualified name. Keywords are reserved. Dots after lowercase variables denote chained calls. Uppercase paths resolve to modules or constructors. Tokens such as `::`, `:=`, `=>` and `->` take precedence over their parts.
+
+```ebnf
+function    = [ "pub" ] lower "::" ( typed | ordinary | matching ) ;
+typed       = signature arms ;
+ordinary    = formals ( block | "=>" expr ";" ) ;
+formals     = "(" [ name { "," name } [ "," ] ] ")" ;
+name        = lower | "_" ;
+matching    = "match" arms ;
+arms        = "{" arm { "," arm } [ "," ] "}" ;
+arm         = "(" [ pattern { "," pattern } [ "," ] ] ")" [ "if" "(" expr ")" ] "=>" expr ;
+pattern     = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
+            | "(" ")" | "(" pattern "," pattern { "," pattern } ")" ;
+ctor        = upper { "." upper } ;
+path        = lower | ctor [ "." lower ] ;
+block       = "{" { binding } expr "}" ;
+binding     = binder ":=" expr ";" | lower ":" type "=" expr ";" ;
+binder      = name | "(" binder "," binder { "," binder } ")" ;
+expr        = lower "=>" expr | fallback ;
+fallback    = infix [ "orelse" fallback ] ;
+infix       = postfix { operator postfix } ;
+postfix     = atom { args | "." lower args | "?" } ;
+args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
+atom        = path | literal | "fn" formals block | matching | block
+            | "(" ")" | "(" expr { "," expr } ")" | "[" [ expr { "," expr } [ "," ] ] "]"
+            | "unsafe" block | "quote" "{" tokens "}" | "@" path ( args | "{" tokens "}" ) ;
+```
+
+Calls, method chains and postfix `?` bind first, from left to right. Multiplication binds tighter than addition and subtraction. Arithmetic associates to the left. Comparisons cannot chain. `orelse` binds more loosely and associates to the right. A lambda body extends across the full expression. Constructors follow ordinary application rules in expressions, but patterns must account for every field. Write `Nil` for a nullary constructor.
+
+Whitespace-only application produces `E001`. Leading vertical bars on pattern rows produce `E002`. Put parameters in parentheses and separate branches with commas. An empty parameter or pattern list denotes a single unit argument.
+
+Integer literals take their contextual type or default to `i32`. Out-of-range literals are errors. Numeric operations can retain generalizable constraints. Array elements must have one type. Empty arrays need context.
+
+A type name beginning with `i` or `u` followed by decimal digits denotes an integer width. The valid range is 1 to 65,535 with no leading zeros. `i0`, `u07` and `u65536` are errors. `Int(7)` denotes `i7` and `UInt(24)` denotes `u24`. Binary operations require the same width and sign. See [integer arithmetic](arithmetic.md).
+
+`ScalarInteger(a)` allows generic bit operations and conversions. `Integer(a)` also covers integer vectors. Choose checked, wrapping or saturating conversion explicitly and use the result type to set the target. Foreign calls require ABI-compatible types.
+
+`List(a)` applies a type constructor and `a -> b` denotes a function. Syntax distinguishes type application from value calls. Built-in names such as `i32` and `bool` denote concrete types. Unbound lowercase type names can be quantified.
+
+```ebnf
+signature   = [ quantifier ] typeAtom "->" [ row ] type [ constraints ] ;
+type        = [ quantifier ] typeAtom [ "->" [ row ] type ] ;
+quantifier  = "forall" lower { "," lower } "." ;
+typeAtom    = path { "(" typeArg { "," typeArg } ")" } | "dyn" upper
+            | "(" ")" | "(" type ")" | "(" type "," type { "," type } ")" ;
+typeArg     = type | natural ;
+row         = "{" ( lower | upper { "," upper } [ "," ".." lower ] ) "}" ;
+constraints = "where" constraint { "," constraint } ;
+constraint  = upper "(" type ")" ;
+module      = { declaration } ;
+declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+attribute   = "@" path [ "(" tokens ")" ] ;
+datatype    = [ "pub" ] upper "::" [ "opaque" ] "union" [ "(" lower { "," lower } ")" ]
+              "{" variant { "," variant } [ "," ] "}" ;
+variant     = upper [ "(" type { "," type } ")" ] ;
+protocol    = [ "pub" ] upper "::" "protocol" "(" lower ":" kind ")" "{" member { member } "}" ;
+kind        = kindAtom [ "->" kind ] ;
+kindAtom    = "Type" | "Row" | "Nat" | "(" kind ")" ;
+member      = lower ":" signature ";" ;
+instance    = "impl" constraint [ constraints ] "{" function { function } "}" ;
+namespace   = [ "pub" ] upper "::" "module" "{" module "}" ;
+macro       = [ "pub" ] lower "::" "macro" typed ;
+foreign     = "extern" string lower ":" signature ";" ;
+```
+
+`tokens` means a balanced token tree. In `quote`, `$name` inserts a syntax object. The delimiters on a macro call select ordinary arguments or a token tree. A public signature can refer only to visible types and protocols. Following a parenthesized list, `->` continues a type, `=>` introduces an expression body, and `{` opens an inferred function body. Obsolete `fn` type prefixes and named parameter type lists yield `E003`.
+
+## Typed core
+
+The compiler lowers surface syntax to these typed expressions. `prim` refers to a fixed table of built-in operations, types and effects. Macros cannot extend it.
+
+```text
+T ::= variable | nominal | T(T) | T ->{row} T | forall a:k. T | exists a:k. T
+e ::= variable | literal | lambda x:T. e | e(e) | let x = e in e
+    | letrec { f = lambda x:T. e } in e
+    | constructor(fields) | case e of alternatives
+    | typeLambda a:k. e | e [T] | pack T e | unpack a x = e in e
+    | prim[id](arguments)
+```
+
+`letrec` binds functions only. Direct recursion through strict values is invalid. Mutually recursive functions share an environment without strong references to themselves. A multi-argument function lowers to nested unary functions with pattern matching at the innermost level. The compiler retains the original grouping for multi-argument entries.
+
+Protocol constraints become dictionary parameters and dynamic packages become existential types. Module visibility is checked before lowering. [Macros](macros.md) produce ordinary declarations. The core checker independently verifies types, effects, fields and branch coverage.

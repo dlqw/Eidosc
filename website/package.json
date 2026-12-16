@@ -1,9 +1,10 @@
 {
   "name": "eidos-website",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "playground": "node src/compile-playground.mjs",
     "programs": "node src/compile-programs.mjs",
     "demos": "node src/demo-data.mjs",
     "build": "node src/build.mjs",
