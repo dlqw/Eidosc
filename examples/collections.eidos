@@ -1,0 +1,7 @@
+main :: () {
+    items := List.fromArray([1, 2, 3, 4]);
+    scaled := items.map(x => x * 2);
+    selected := List.find(x => x > 4, scaled);
+    sum := List.foldLeft(fn(total, x) { total + x }, 0, scaled);
+    (List.toArray(scaled), selected, sum, List.toArray(List.reverse(items)))
+}

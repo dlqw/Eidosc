@@ -1,0 +1,231 @@
+Decimal :: module {
+    pub fromBigInt :: BigInt.BigInt -> Decimal { (x) => Parts(x, 0) }
+    pub fromInt :: a -> Decimal where ScalarInteger(a) { (x) => fromBigInt(BigInt.fromInt(x)) }
+    pub coefficient :: Decimal -> BigInt.BigInt { (Parts(n, _)) => n }
+    pub scale :: Decimal -> usize { (Parts(_, n)) => n }
+    // Only the sign, digits, and a single optional decimal point are
+    // accepted. Keep positions relative to the original UTF-8 input.
+    @tailrec
+    scan :: Array(u8) -> usize -> usize -> Option(usize) -> Array(u8) -> Result(Error, Decimal) {
+        (bytes, i, _, dot, out) if (i == Array.size(bytes)) => {
+            places := match {
+                (None) => 0,
+                (Some(index)) => i - index - 1
+            }(dot);
+            match {
+                (Ok(n)) => Ok(Parts(n, places)),
+                (Err(Int.EmptyInput)) => Err(EmptyInput),
+                (Err(_)) => Err(InvalidDigit(i)),
+            }(BigInt.parse(Text.fromBytes(out) orelse ""))
+        },
+        (bytes, i, start, dot, out) => match {
+            (Some(c)) if (c >= 48 && c <= 57) => scan(
+                bytes,
+                i + 1,
+                start,
+                dot,
+                Array.append(out, c)
+            ),
+            (Some(46)) if (i > start) => match {
+                (Some(_)) => Err(InvalidDigit(i)),
+                (None) if (i + 1 == Array.size(bytes)) => Err(InvalidDigit(i + 1)),
+                (None) => scan(bytes, i + 1, start, Some(i), out),
+            }(dot),
+            (_) => Err(InvalidDigit(i)),
+        }(Array.get(bytes, i)),
+    }
+    pub parse :: Text -> Result(Error, Decimal) {
+        (s) => {
+            bytes := Text.bytes(s);
+            match {
+                (None) => Err(EmptyInput),
+                (Some(c)) if (c == 43 || c == 45) => scan(bytes, 1, 1, None, [c]),
+                (_) => scan(bytes, 0, 0, None, []),
+            }(Array.get(bytes, 0))
+        },
+    }
+    @tailrec
+    zeros :: usize -> Text -> Text -> Text {
+        (0, _, out) => out,
+        (1, block, out) => Text.concat([out, block]),
+        (n, block, out) => {
+            next := match {
+                (0) => out,
+                (_) => Text.concat([out, block])
+            }(n % 2);
+            zeros(n / 2, Text.concat([block, block]), next)
+        },
+    }
+    pub toText :: Decimal -> Text {
+        (Parts(n, 0)) => BigInt.toText(n),
+        (Parts(n, places)) => {
+            sign := match {
+                (true) => "-",
+                (false) => ""
+            }(BigInt.isNegative(n));
+            digits := BigInt.toText(BigInt.abs(n));
+            len := Text.byteLength(digits);
+            match {
+                (true) => Text.concat([sign, "0.", zeros(places - len, "0", ""), digits]),
+                (false) => {
+                    whole := Text.slice(digits, 0, len - places) orelse "";
+                    fraction := Text.slice(digits, len - places, len) orelse "";
+                    Text.concat([sign, whole, ".", fraction])
+                },
+            }(places >= len)
+        },
+    }
+    pub negate :: Decimal -> Decimal { (Parts(n, s)) => Parts(BigInt.negate(n), s) }
+    pub abs :: Decimal -> Decimal { (Parts(n, s)) => Parts(BigInt.abs(n), s) }
+    align :: Decimal -> Decimal -> (BigInt.BigInt, BigInt.BigInt, usize) {
+        (Parts(x, a), Parts(y, b)) if (a > b) => (x, BigInt.timesPowerOfTen(y, a - b), a),
+        (Parts(x, a), Parts(y, b)) => (BigInt.timesPowerOfTen(x, b - a), y, b),
+    }
+    pub compare :: Decimal -> Decimal -> i32 {
+        (x, y) => {
+            (a, b, _) := align(x, y);
+            BigInt.compare(a, b)
+        },
+    }
+    pub add :: Decimal -> Decimal -> Decimal {
+        (x, y) => {
+            (a, b, places) := align(x, y);
+            Parts(BigInt.add(a, b), places)
+        },
+    }
+    pub subtract :: Decimal -> Decimal -> Decimal { (x, y) => add(x, negate(y)) }
+    // Reserve space for the sign, zero and decimal point in the longest
+    // zero-padded output. Available memory is a separate resource limit.
+    validScale :: usize -> bool { (s) => s <= 9223372036854775804 }
+    pub scaleByPowerOfTen :: Decimal -> i32 -> Result(Error, Decimal) {
+        (Parts(x, places), power) if (power < 0) => {
+            magnitude := 0 - Int.wrapCast(power);
+            match {
+                (Some(s)) if (validScale(s)) => Ok(Parts(x, s)),
+                (_) => Err(ScaleOverflow),
+            }(checkedAdd(places, magnitude))
+        },
+        (Parts(x, places), power) => {
+            n := Int.wrapCast(power);
+            match {
+                (true) => Ok(Parts(x, places - n)),
+                (false) => Ok(Parts(BigInt.timesPowerOfTen(x, n - places), 0)),
+            }(n <= places)
+        },
+    }
+    pub multiply :: Decimal -> Decimal -> Result(Error, Decimal) {
+        (Parts(x, a), Parts(y, b)) => match {
+            (Some(s)) if (validScale(s)) => Ok(Parts(BigInt.multiply(x, y), s)),
+            (_) => Err(ScaleOverflow),
+        }(checkedAdd(a, b)),
+    }
+    odd :: BigInt.BigInt -> bool {
+        (x) => lowBit(x) == 1,
+    }
+    lowBit :: BigInt.BigInt -> u1 { (x) => BigInt.wrapCast(x) }
+    shouldIncrement :: Rounding -> bool -> BigInt.BigInt -> BigInt.BigInt -> BigInt.BigInt -> bool {
+        (TowardZero, _, _, _, _) => false,
+        (AwayFromZero, _, _, _, _) => true,
+        (Floor, negative, _, _, _) => negative,
+        (Ceiling, negative, _, _, _) => negative == false,
+        (mode, _, q, rem, divisor) => {
+            magnitude := BigInt.abs(rem);
+            match {
+                (-1) => false,
+                (1) => true,
+                (_) => match {
+                    (HalfUp) => true,
+                    (HalfEven) => odd(q),
+                    (_) => false,
+                }(mode),
+            }(BigInt.compare(BigInt.add(magnitude, magnitude), BigInt.abs(divisor)))
+        },
+    }
+    // The rounded quotient can be zero before adjustment. Determine the
+    // direction from the original signs, including a negative divisor.
+    ratio :: BigInt.BigInt -> BigInt.BigInt -> usize -> Rounding -> Result(Error, Decimal) {
+        (x, y, places, mode) => match {
+            (Err(_)) => Err(DivisionByZero),
+            (Ok((q, r))) if (BigInt.isZero(r)) => Ok(Parts(q, places)),
+            (Ok((q, r))) => match {
+                (Exact) => Err(Inexact),
+                (_) => {
+                    negative := BigInt.isNegative(x) != BigInt.isNegative(y);
+                    match {
+                        (false) => Ok(Parts(q, places)),
+                        (true) => {
+                            step := match {
+                                (true) => -1,
+                                (false) => 1
+                            }(negative);
+                            Ok(Parts(BigInt.add(q, BigInt.fromInt(step)), places))
+                        },
+                    }(shouldIncrement(mode, negative, q, r, y))
+                },
+            }(mode),
+        }(BigInt.divRem(x, y)),
+    }
+    pub rescale :: Decimal -> usize -> Rounding -> Result(Error, Decimal) {
+        (_, s, _) if (validScale(s) == false) => Err(ScaleOverflow),
+        (Parts(x, a), s, _) if (a <= s) => Ok(Parts(BigInt.timesPowerOfTen(x, s - a), s)),
+        (Parts(x, a), s, mode) => ratio(
+            x,
+            BigInt.timesPowerOfTen(BigInt.fromInt(1), a - s),
+            s,
+            mode
+        ),
+    }
+    pub toBigInt :: Decimal -> Rounding -> Result(Error, BigInt.BigInt) {
+        (x, mode) => map(coefficient, rescale(x, 0, mode)),
+    }
+    pub divide :: Decimal -> Decimal -> usize -> Rounding -> Result(Error, Decimal) {
+        (_, Parts(y, _), _, _) if (BigInt.isZero(y)) => Err(DivisionByZero),
+        (_, _, s, _) if (validScale(s) == false) => Err(ScaleOverflow),
+        (Parts(x, a), Parts(y, b), s, mode) if (a >= b && a - b >= s) => ratio(
+            x,
+            BigInt.timesPowerOfTen(y, a - b - s),
+            s,
+            mode
+        ),
+        (Parts(x, a), Parts(y, b), s, mode) if (a >= b) => ratio(
+            BigInt.timesPowerOfTen(x, s - (a - b)),
+            y,
+            s,
+            mode
+        ),
+        (Parts(x, a), Parts(y, b), s, mode) => match {
+            (Some(n)) if (validScale(n)) => ratio(BigInt.timesPowerOfTen(x, n), y, s, mode),
+            (_) => Err(ScaleOverflow),
+        }(checkedAdd(b - a, s)),
+    }
+    pub toInt :: Decimal -> Rounding -> Result(Error, a) where ScalarInteger(a) {
+        (x, mode) => {
+            n := toBigInt(x, mode)?;
+            match {
+                (None) => Err(Overflow),
+                (Some(value)) => Ok(value),
+            }(BigInt.checkedCast(n))
+        },
+    }
+    // Keep the requested number of significant digits even if the last
+    // retained digit lies to the left of the decimal point.
+    pub roundSignificant :: Decimal -> usize -> Rounding -> Result(Error, Decimal) {
+        (_, 0, _) => Err(ZeroPrecision),
+        (Parts(n, s), precision, mode) => {
+            digits := Text.byteLength(BigInt.toText(BigInt.abs(n)));
+            match {
+                (true) => Ok(Parts(n, s)),
+                (false) if (digits - precision <= s) => rescale(
+                    Parts(n, s),
+                    s - (digits - precision),
+                    mode
+                ),
+                (false) => {
+                    drop := digits - precision;
+                    rounded := ratio(n, BigInt.timesPowerOfTen(BigInt.fromInt(1), drop), 0, mode)?;
+                    Ok(Parts(BigInt.timesPowerOfTen(coefficient(rounded), drop - s), 0))
+                },
+            }(digits <= precision)
+        },
+    }
+}

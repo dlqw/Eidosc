@@ -1,0 +1,14 @@
+addReading :: Array(i32) ->{IO} Array(i32) {
+    (xs) => Array.append(xs, trace(42)),
+}
+
+main :: () {
+    days := [[10], [20]];
+    edited := Array.modify(addReading, 1, days);
+    skipped := Array.modify(addReading, 2, days);
+    (a, b) := Parallel.join(
+        fn() { Array.replace(days, 0, [41]) },
+        fn() { Array.modify(xs => Array.append(xs, 7), 1, days) }
+    );
+    (edited, skipped, a, b, days)
+}

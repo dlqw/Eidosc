@@ -1,0 +1,70 @@
+{
+  "name": "Eidos",
+  "scopeName": "source.eidos",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.eidos",
+      "begin": "//",
+      "end": "$"
+    },
+    {
+      "name": "string.quoted.double.eidos",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.eidos",
+          "match": "\\\\[\"\\\\nrt0]"
+        },
+        {
+          "name": "invalid.illegal.escape.eidos",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "entity.name.function.macro.eidos",
+      "match": "[@$][a-zA-Z_]\\w*(?:\\.\\w+)*"
+    },
+    {
+      "name": "keyword.control.eidos",
+      "match": "\\b(?:fn|match|if|orelse|unsafe|quote)\\b"
+    },
+    {
+      "name": "storage.modifier.eidos",
+      "match": "\\b(?:pub|impl|extern|union|protocol|module|opaque|where|dyn|forall|macro)\\b"
+    },
+    {
+      "name": "constant.language.eidos",
+      "match": "\\b(?:true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.eidos",
+      "match": "\\b[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\\b"
+    },
+    {
+      "name": "support.type.eidos",
+      "match": "\\b(?:[iu](?:8|16|32|64|128|size)|f32|f64|bool|Text|Type|Row|Nat|Array|Option|Result|Simd|Mask)\\b"
+    },
+    {
+      "name": "entity.name.type.eidos",
+      "match": "\\b[A-Z][a-zA-Z_0-9]*\\b"
+    },
+    {
+      "name": "entity.name.function.eidos",
+      "match": "\\b[a-z_]\\w*(?=\\s*(?:::|\\())"
+    },
+    {
+      "name": "variable.other.eidos",
+      "match": "\\b[a-z_]\\w*(?=\\s*:=)"
+    },
+    {
+      "name": "keyword.operator.eidos",
+      "match": "::|:=|->|=>|<-|==|!=|<=|>=|&&|\\|\\||\\.\\.|[-+*/%:=<>?!|]"
+    },
+    {
+      "name": "punctuation.separator.eidos",
+      "match": "[,;.]"
+    }
+  ]
+}

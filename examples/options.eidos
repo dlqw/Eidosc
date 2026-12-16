@@ -1,0 +1,14 @@
+sum :: Text -> Text -> Option(i32) {
+    (a, b) => Some(parseInt(a)? + parseInt(b)?),
+}
+
+next :: (x) {
+    @do{
+        n <- parseInt(x);
+        Some(n + 1)
+    }
+}
+
+main :: () {
+    (sum("40", "2"), sum("a", "2") orelse 0, next("41"), next("x"))
+}

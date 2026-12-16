@@ -1,0 +1,18 @@
+@derive(Serialize, Deserialize)
+Tree :: union(a) { Empty, Leaf(value: a), Branch(Tree(a), Tree(a)) }
+
+@derive(Serialize, Deserialize)
+Packet :: union(a) { Packet(label: Text, payload: Array(Tree(a))) }
+
+readPacket :: Text -> Result(Json.Error, Packet(u257)) {
+    (text) => Json.decode(text),
+}
+
+example :: () -> Packet(u257) { () => Packet("海", [Branch(Leaf(340282366920938463463374607431768211459), Empty)]) }
+
+main :: () {
+    packet := example();
+    input := serialize(packet);
+    decoded := readPacket(input)?;
+    Ok(serialize(decoded) == input)
+}

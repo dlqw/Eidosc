@@ -1,0 +1,16 @@
+id :: (x) => x;
+
+both :: (forall a. a -> a) -> (i32, bool) {
+    (f) => (f(42), f(true)),
+}
+
+zipWith :: (a -> b -> c) -> List(a) -> List(b) -> List(c) {
+    (_, Nil, _) => Nil,
+    (_, Cons(_, _), Nil) => Nil,
+    (f, Cons(x, xs), Cons(y, ys)) => Cons(f(x, y), zipWith(f, xs, ys)),
+}
+
+main :: () {
+    add := fn(x, y) { x + y };
+    (both(id), zipWith(add, Cons(1, Nil), Cons(2, Nil)))
+}

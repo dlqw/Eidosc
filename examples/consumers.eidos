@@ -1,0 +1,39 @@
+Reader :: protocol(t: Type) {
+    readBoth: t -> (forall a. a -> a) -> (Array(i32), bool);
+}
+
+impl Reader(i32) {
+    readBoth :: i32 -> (forall item. item -> item) -> (Array(i32), bool) {
+        (n, copy) => (copy([n, n + 1]), copy(true)),
+    }
+}
+
+impl Reader(bool) {
+    readBoth :: (enabled, copy) => ([0], copy(enabled));
+}
+
+forward :: t -> (forall b. b -> b) -> (Array(i32), bool) where Reader(t) {
+    (value, copy) => readBoth(value, copy),
+}
+
+useReader :: ((forall x. x -> x) -> (Array(i32), bool)) -> (Array(i32), bool) {
+    (consume) => consume(x => x),
+}
+
+make :: Array(i32) -> (forall a. a -> a) -> (Array(i32), bool) {
+    (xs) => copy => (copy(xs), copy(false)),
+}
+
+main :: () {
+    xs := [40, 2];
+    next := readBoth(41);
+    fromLocal: (forall a. a -> a) -> (Array(i32), bool) = fn(copy) { (copy(xs), copy(true)) };
+    (
+        readBoth(41, x => x),
+        next(x => x),
+        forward(false, x => x),
+        useReader(fromLocal),
+        useReader(make(xs)),
+        useReader(copy => (copy(xs), copy(true)))
+    )
+}

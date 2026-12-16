@@ -1,0 +1,6 @@
+main :: () {
+    current := Directory.current()?;
+    names := Directory.list(current)?;
+    profile := Env.lookup("EIDOS_PROFILE")?;
+    Ok((Array.size(names), Option.isSome(profile), Option.isSome(Clock.unixMillis()), Option.isSome(Random.fromSystem())))
+}

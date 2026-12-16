@@ -1,0 +1,249 @@
+Hash :: module {
+    pub bytes :: Array(u8) -> u64 {
+        (xs) => fold(fn(h, x) { Int.bitXor(h, Int.wrapCast(x)) * 1099511628211 }, 14695981039346656037, xs),
+    }
+
+    pub integer :: a -> u64 where ScalarInteger(a) {
+        (x) if (Int.width(x) <= 64) => Int.wrapCast(x),
+        (x) => bytes(Int.toBytesLE(x)),
+    }
+}
+
+HashMap :: module {
+    pub withHasher :: (k -> u64) -> Map(k, v) {
+        (digest) => Table(digest, Empty),
+    }
+
+    pub empty :: () -> Map(k, v) where Hashable(k) {
+        () => withHasher(hash),
+    }
+
+    count :: Tree(k, v) -> usize {
+        (Empty) => 0,
+        (Bucket(_, _, n)) => n,
+        (Branch(_, _, _, _, n)) => n,
+    }
+
+    pub size :: Map(k, v) -> usize {
+        (Table(_, root)) => count(root),
+    }
+
+    pub isEmpty :: Map(k, v) -> bool {
+        (table) => size(table) == 0,
+    }
+
+    prefix :: u64 -> u64 -> u64 {
+        (h, bit) => Int.bitAnd(h, bit - 1),
+    }
+
+    branch :: u64 -> u64 -> Tree(k, v) -> Tree(k, v) -> Tree(k, v) {
+        (_, _, Empty, r) => r,
+        (_, _, l, Empty) => l,
+        (p, bit, l, r) => Branch(p, bit, l, r, count(l) + count(r)),
+    }
+
+    join :: u64 -> Tree(k, v) -> u64 -> Tree(k, v) -> Tree(k, v) {
+        (h, leaf, other, tree) => {
+            diff := Int.bitXor(h, other);
+            bit := Int.bitAnd(diff, 0 - diff);
+            match {
+                (0) => branch(prefix(h, bit), bit, leaf, tree),
+                (_) => branch(prefix(h, bit), bit, tree, leaf),
+            }(Int.bitAnd(h, bit))
+        },
+    }
+
+    @tailrec
+    lookup :: Tree(k, v) -> u64 -> k -> Option(v) where Equatable(k) {
+        (Bucket(code, items, _), h, key) if (code == h) => {
+            (_, value) := List.find(match { ((k, _)) => k == key, }, items)?;
+            Some(value)
+        },
+        (Branch(p, bit, _, _, _), h, _) if (prefix(h, bit) != p) => None,
+        (Branch(_, bit, l, _, _), h, key) if (Int.bitAnd(h, bit) == 0) => lookup(l, h, key),
+        (Branch(_, _, _, r, _), h, key) => lookup(r, h, key),
+        (_, _, _) => None,
+    }
+
+    pub get :: Map(k, v) -> k -> Option(v) where Equatable(k) {
+        (Table(digest, root), key) if (key == key) => lookup(root, digest(key), key),
+        (_, _) => None,
+    }
+
+    pub tryGet :: Map(k, v) -> k -> Result(Dict.KeyError, Option(v)) where Equatable(k) {
+        (table, key) if (key == key) => Ok(get(table, key)),
+        (_, _) => Err(Dict.InvalidKey),
+    }
+
+    pub contains :: Map(k, v) -> k -> bool where Equatable(k) {
+        (table, key) => Option.isSome(get(table, key)),
+    }
+
+    without :: k -> List((k, v)) -> List((k, v)) where Equatable(k) {
+        (key, items) => List.filterMap(match {
+            ((k, _)) if (k == key) => None,
+            (pair) => Some(pair),
+        }, items),
+    }
+
+    leaf :: u64 -> k -> v -> Tree(k, v) {
+        (h, key, value) => Bucket(h, Cons((key, value), Nil), 1),
+    }
+
+    put :: Tree(k, v) -> u64 -> k -> v -> Tree(k, v) where Equatable(k) {
+        (Empty, h, key, value) => leaf(h, key, value),
+        (Bucket(code, items, n), h, key, value) if (code == h) => match {
+            (Some(_)) => Bucket(h, Cons((key, value), without(key, items)), n),
+            (None) => Bucket(h, Cons((key, value), items), n + 1),
+        }(List.find(match { ((k, _)) => k == key, }, items)),
+        (Bucket(code, items, n), h, key, value) => join(h, leaf(h, key, value), code, Bucket(code, items, n)),
+        (Branch(p, bit, l, r, n), h, key, value) if (prefix(h, bit) != p) =>
+            join(h, leaf(h, key, value), p, Branch(p, bit, l, r, n)),
+        (Branch(p, bit, l, r, _), h, key, value) if (Int.bitAnd(h, bit) == 0) =>
+            branch(p, bit, put(l, h, key, value), r),
+        (Branch(p, bit, l, r, _), h, key, value) => branch(p, bit, l, put(r, h, key, value)),
+    }
+
+    pub tryInsert :: Map(k, v) -> k -> v -> Result(Dict.KeyError, Map(k, v)) where Equatable(k) {
+        (Table(digest, root), key, value) if (key == key) => Ok(Table(digest, put(root, digest(key), key, value))),
+        (_, _, _) => Err(Dict.InvalidKey),
+    }
+
+    erase :: Tree(k, v) -> u64 -> k -> Tree(k, v) where Equatable(k) {
+        (Bucket(h, _, 1), _, _) => Empty,
+        (Bucket(h, items, n), _, key) => Bucket(h, without(key, items), n - 1),
+        (Branch(p, bit, l, r, _), h, key) if (Int.bitAnd(h, bit) == 0) => branch(p, bit, erase(l, h, key), r),
+        (Branch(p, bit, l, r, _), h, key) => branch(p, bit, l, erase(r, h, key)),
+        (Empty, _, _) => Empty,
+    }
+
+    pub tryRemove :: Map(k, v) -> k -> Result(Dict.KeyError, Map(k, v)) where Equatable(k) {
+        (Table(digest, root), key) if (key == key) => {
+            h := digest(key);
+            match {
+                (Some(_)) => Ok(Table(digest, erase(root, h, key))),
+                (None) => Ok(Table(digest, root)),
+            }(lookup(root, h, key))
+        },
+        (_, _) => Err(Dict.InvalidKey),
+    }
+
+    visit :: (s -> k -> v ->{e} s) -> s -> Tree(k, v) ->{e} s {
+        (_, state, Empty) => state,
+        (f, state, Bucket(_, items, _)) => List.foldLeft(match {
+            (acc, (key, value)) => f(acc, key, value),
+        }, state, items),
+        (f, state, Branch(_, _, l, r, _)) => visit(f, visit(f, state, l), r),
+    }
+
+    pub foldLeft :: (s -> k -> v ->{e} s) -> s -> Map(k, v) ->{e} s {
+        (f, state, Table(_, root)) => visit(f, state, root),
+    }
+
+    pub entries :: Map(k, v) -> Array((k, v)) {
+        (table) => foldLeft(fn(xs, k, v) { Array.append(xs, (k, v)) }, [], table),
+    }
+
+    pub fromArray :: Array((k, v)) -> Result(Dict.KeyError, Map(k, v)) where Equatable(k), Hashable(k) {
+        (xs) => Array.tryFold(match {
+            (table, (k, v)) => tryInsert(table, k, v),
+        }, empty(), xs),
+    }
+
+    pub unite :: Map(k, v) -> Map(k, v) -> Map(k, v) where Equatable(k) {
+        (Table(digest, root), right) => Table(digest,
+            foldLeft(fn(tree, k, v) { put(tree, digest(k), k, v) }, root, right)),
+    }
+
+    pub filter :: (k -> v ->{e} bool) -> Map(k, v) ->{e} Map(k, v) where Equatable(k) {
+        (p, Table(digest, root)) => {
+            kept := visit(fn(out, k, v) {
+                match {
+                    (true) => put(out, digest(k), k, v),
+                    (false) => out,
+                }(p(k, v))
+            }, Empty, root);
+            Table(digest, kept)
+        },
+    }
+
+    pub intersection :: Map(k, v) -> Map(k, w) -> Map(k, v) where Equatable(k) {
+        (l, r) => filter(fn(k, _) { contains(r, k) }, l),
+    }
+
+    pub difference :: Map(k, v) -> Map(k, w) -> Map(k, v) where Equatable(k) {
+        (l, r) => filter(fn(k, _) { contains(r, k) == false }, l),
+    }
+
+    pub equal :: Map(k, v) -> Map(k, v) -> bool where Equatable(k), Equatable(v) {
+        (l, r) if (size(l) == size(r)) => foldLeft(fn(ok, k, v) { ok && get(r, k) == Some(v) }, true, l),
+        (_, _) => false,
+    }
+}
+
+HashSet :: module {
+    pub withHasher :: (a -> u64) -> Set(a) {
+        (digest) => Keys(HashMap.withHasher(digest)),
+    }
+
+    pub empty :: () -> Set(a) where Hashable(a) {
+        () => Keys(HashMap.empty()),
+    }
+
+    pub size :: Set(a) -> usize {
+        (Keys(table)) => HashMap.size(table),
+    }
+
+    pub isEmpty :: Set(a) -> bool {
+        (Keys(table)) => HashMap.isEmpty(table),
+    }
+
+    pub contains :: Set(a) -> a -> bool where Equatable(a) {
+        (Keys(table), x) => HashMap.contains(table, x),
+    }
+
+    pub tryContains :: Set(a) -> a -> Result(Dict.KeyError, bool) where Equatable(a) {
+        (Keys(table), x) => Result.map(Option.isSome, HashMap.tryGet(table, x)),
+    }
+
+    pub tryInsert :: Set(a) -> a -> Result(Dict.KeyError, Set(a)) where Equatable(a) {
+        (Keys(table), x) => Result.map(Keys, HashMap.tryInsert(table, x, ())),
+    }
+
+    pub tryRemove :: Set(a) -> a -> Result(Dict.KeyError, Set(a)) where Equatable(a) {
+        (Keys(table), x) => Result.map(Keys, HashMap.tryRemove(table, x)),
+    }
+
+    pub toArray :: Set(a) -> Array(a) {
+        (Keys(table)) => HashMap.foldLeft(fn(xs, x, _) { Array.append(xs, x) }, [], table),
+    }
+
+    pub fromArray :: Array(a) -> Result(Dict.KeyError, Set(a)) where Equatable(a), Hashable(a) {
+        (xs) => Array.tryFold(tryInsert, empty(), xs),
+    }
+
+    pub unite :: Set(a) -> Set(a) -> Set(a) where Equatable(a) {
+        (Keys(l), Keys(r)) => Keys(HashMap.unite(l, r)),
+    }
+
+    pub intersection :: Set(a) -> Set(a) -> Set(a) where Equatable(a) {
+        (Keys(l), Keys(r)) => Keys(HashMap.intersection(l, r)),
+    }
+
+    pub difference :: Set(a) -> Set(a) -> Set(a) where Equatable(a) {
+        (Keys(l), Keys(r)) => Keys(HashMap.difference(l, r)),
+    }
+
+    pub symmetricDifference :: Set(a) -> Set(a) -> Set(a) where Equatable(a) {
+        (l, r) => unite(difference(l, r), difference(r, l)),
+    }
+
+    pub isSubset :: Set(a) -> Set(a) -> bool where Equatable(a) {
+        (l, r) if (size(l) > size(r)) => false,
+        (l, r) => Array.all(x => contains(r, x), toArray(l)),
+    }
+
+    pub equal :: Set(a) -> Set(a) -> bool where Equatable(a) {
+        (Keys(l), Keys(r)) => HashMap.equal(l, r),
+    }
+}

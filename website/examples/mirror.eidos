@@ -1,0 +1,13 @@
+mirror :: macro Syntax(Expr) -> Syntax(Expr) {
+    (x) if (Syntax.isLiteral(x)) =>
+        quote { ($x, 360 - $x) },
+    (x) => quote {
+        angle := $x;
+        (angle, 360 - angle)
+    },
+}
+
+main :: () {
+    angle := 30;
+    (@mirror(60), @mirror(angle + 15), angle)
+}

@@ -1,0 +1,18 @@
+scale :: (x) => x * 2;
+
+addOne :: Syntax(Expr) -> Syntax(Expr) {
+    (input) => quote { $input + 1 },
+}
+
+adjust :: macro Syntax(Expr) -> Syntax(Expr) {
+    (input) => addOne(input),
+}
+
+fixed :: macro Syntax(Expr) -> Syntax(Expr) {
+    (input) => {
+        offset := Syntax.integer(@adjust(scale(20)));
+        quote { $offset + $input }
+    },
+}
+
+main :: () => (@fixed(trace(1)), scale(3));

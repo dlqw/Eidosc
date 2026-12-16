@@ -1,0 +1,13 @@
+@noalloc
+@requireSimd
+pub affine4 :: f32 -> f32 -> Simd(f32, 4) -> Simd(f32, 4) {
+    (gain, bias, v) => splat(gain) * v + splat(bias),
+}
+
+pub groups :: f32 -> f32 -> Array(Simd(f32, 4)) -> Array(Simd(f32, 4)) {
+    (gain, bias, xs) => xs.map(v => affine4(gain, bias, v)),
+}
+
+pub zeroGroups :: i32 -> Array(Simd(f32, 4)) {
+    (n) => range(0, n).map(x => splat(0.0)),
+}

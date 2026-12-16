@@ -1,0 +1,31 @@
+@derive(Functor)
+Reading :: union(a) { Constructor(a), Implementation }
+
+FieldType :: union { NamedType(i32) }
+
+Declaration :: union { Declaration }
+
+Expr :: union { Expr(i32) }
+
+Syntax :: union(a) { Raw(a) }
+
+getValue :: FieldType -> i32 {
+    (NamedType(n)) => n,
+}
+
+construct :: macro Syntax(Expr) -> Syntax(Expr) {
+    (ty) => match {
+        (Reflection.Declaration(_, _, Cons(Reflection.Constructor(_, make, _), _))) => {
+            number := Syntax.integer(getValue(NamedType(41)));
+            Syntax.apply(make, number)
+        },
+        (_) => Syntax.fail("expected a constructor"),
+    }(Syntax.reflect(ty)),
+}
+
+main :: () => (
+    map(x => x + 1, @construct(Reading)),
+    getValue(NamedType(7)),
+    Raw(Expr(5)),
+    Declaration
+);

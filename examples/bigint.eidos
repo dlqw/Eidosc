@@ -1,0 +1,25 @@
+square :: Text -> Result(Int.ParseError, BigInt.BigInt) {
+    (digits) => {
+        x := BigInt.parse(digits)?;
+        Ok(BigInt.multiply(x, x))
+    },
+}
+
+main :: () {
+    match {
+        (Ok(x)) => {
+            Ok(
+                (
+                    serialize(x),
+                    map(
+                        match {
+                            ((q, r)) => (BigInt.toText(q), BigInt.toText(r)),
+                        },
+                        BigInt.divRem(x, BigInt.fromInt(3))
+                    )
+                )
+            )
+        },
+        (Err(e)) => Err(e),
+    }(square("100000000000000000001"))
+}

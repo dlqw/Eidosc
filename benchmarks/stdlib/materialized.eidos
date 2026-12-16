@@ -1,0 +1,33 @@
+@tailrec
+build :: i32 -> List(i32) -> List(i32) {
+    (0, xs) => xs,
+    (n, xs) => build(n - 1, Cons(n, xs)),
+}
+
+@tailrec
+reduce :: i32 -> List(i32) -> i32 {
+    (state, Nil) => state,
+    (state, Cons(x,xs)) => reduce(state * 31 + x, xs),
+}
+
+checksum :: List(i32) -> i32 { (xs) => reduce(0, xs) }
+
+work :: Text -> i32 -> i32 {
+    ("shared", n) => {
+        xs := build(n, Nil);
+        ys := xs.map(x => x + 1);
+        checksum(ys) + checksum(xs)
+    },
+    (_, n) => checksum(build(n, Nil).map(x => x + 1)),
+}
+
+main :: () {
+    xs := args();
+    mode := get(xs, 0) orelse "";
+    n := parseInt(get(xs, 1) orelse "") orelse 0;
+    start := Clock.monotonicNanos() orelse 0;
+    result := work(mode, n);
+    stop := Clock.monotonicNanos() orelse 0;
+    _ := println(result);
+    println(stop - start)
+}

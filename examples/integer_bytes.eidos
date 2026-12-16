@@ -1,0 +1,21 @@
+parse :: Text -> Result(Int.ParseError, u24) {
+    (text) => Int.parse(text),
+}
+
+decode :: Array(u8) -> Option(u24) {
+    (bytes) => Int.fromBytesBE(bytes),
+}
+
+narrow :: u24 -> (Option(u8), u8, u8) {
+    (x) => (Int.checkedCast(x), Int.wrapCast(x), Int.saturatingCast(x)),
+}
+
+main :: () {
+    match {
+        (Ok(value)) => {
+            bytes := Int.toBytesBE(value);
+            (bytes, decode(bytes), narrow(value))
+        },
+        (Err(_)) => ([], None, (None, 0, 0)),
+    }(parse("1193046"))
+}

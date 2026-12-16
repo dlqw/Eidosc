@@ -1,0 +1,18 @@
+@noalloc
+read :: Text -> Result(Int.ParseError, i7) { (s) => Int.parse(s) }
+
+wide :: Text -> Result(Int.ParseError, u257) { (s) => Int.parse(s) }
+
+test :: () => (
+    read("-64"),
+    read("-65"),
+    read("6312x"),
+    read(""),
+    read("+"),
+    read("1海"),
+    wide("-0"),
+    read("0063"),
+    wide("340282366920938463463374607431768211456")
+);
+
+main :: () => (test(), @eval(test()));

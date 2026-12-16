@@ -1,0 +1,103 @@
+Ord :: module {
+    pub min :: a -> a -> a where Ordered(a) {
+        (x, y) if (y < x || y != y) => y,
+        (x, _) => x,
+    }
+
+    pub max :: a -> a -> a where Ordered(a) {
+        (x, y) if (x < y || y != y) => y,
+        (x, _) => x,
+    }
+
+    pub clamp :: a -> a -> a -> Option(a) where Ordered(a) {
+        (lo, hi, x) if (lo <= hi && x == x) => Some(min(hi, max(lo, x))),
+        (_, _, _) => None,
+    }
+}
+
+Int :: module {
+    zero :: () -> a where ScalarInteger(a) { () => Int.wrapCast(0) }
+
+    pub checkedAbs :: a -> Option(a) where ScalarInteger(a) {
+        (x) if (x < zero()) => checkedSub(zero(), x),
+        (x) => Some(x),
+    }
+
+    @tailrec
+    pub gcd :: a -> a -> Option(a) where ScalarInteger(a) {
+        (x, y) if (y == zero()) => checkedAbs(x),
+        (_, y) if (y < zero() && y == Int.wrapCast(-1)) => Int.checkedCast(1),
+        (x, y) => gcd(y, x % y),
+    }
+
+    pub lcm :: a -> a -> Option(a) where ScalarInteger(a) {
+        (x, y) if (x == zero() || y == zero()) => Some(zero()),
+        (x, y) => {
+            divisor := gcd(x, y)?;
+            product := checkedMul(x / divisor, y)?;
+            checkedAbs(product)
+        },
+    }
+
+    @tailrec
+    power :: a -> usize -> a -> a where ScalarInteger(a) {
+        (_, 0, acc) => acc,
+        (x, n, acc) if (n % 2 == 1) => power(x * x, n / 2, acc * x),
+        (x, n, acc) => power(x * x, n / 2, acc),
+    }
+
+    pub pow :: a -> usize -> a where ScalarInteger(a) {
+        (x, n) => power(x, n, Int.wrapCast(1)),
+    }
+
+    @tailrec
+    checkedPower :: a -> usize -> a -> Option(a) where ScalarInteger(a) {
+        (x, 1, acc) => checkedMul(acc, x),
+        (x, n, acc) => {
+            square := checkedMul(x, x)?;
+            next := match {
+                (1) => checkedMul(acc, x),
+                (_) => Some(acc),
+            }(n % 2)?;
+            checkedPower(square, n / 2, next)
+        },
+    }
+
+    pub checkedPow :: a -> usize -> Option(a) where ScalarInteger(a) {
+        (_, 0) => Int.checkedCast(1),
+        (x, n) if (x < zero() && x == Int.wrapCast(-1) && n % 2 == 1) => Some(x),
+        (x, n) => checkedPower(x, n, Int.wrapCast(1)),
+    }
+
+    @tailrec
+    digits :: a -> usize -> usize -> usize where ScalarInteger(a) {
+        (_, lo, hi) if (lo == hi) => lo,
+        (x, lo, hi) => {
+            mid := lo + (hi - lo) / 2;
+            match {
+                (true) => digits(x, lo, mid),
+                (false) => digits(x, mid + 1, hi),
+            }(Int.shiftRight(x, mid) == zero())
+        },
+    }
+
+    @tailrec
+    root :: a -> a -> a where ScalarInteger(a) {
+        (x, guess) => {
+            q := x / guess;
+            match {
+                (true) => guess,
+                (false) => root(x, q + Int.shiftRight(guess - q, 1)),
+            }(q >= guess)
+        },
+    }
+
+    pub sqrt :: a -> Option(a) where ScalarInteger(a) {
+        (x) if (x < zero()) => None,
+        (x) if (x == zero() || x == Int.wrapCast(1)) => Some(x),
+        (x) => {
+            bits := digits(x, 0, Int.width(x));
+            Some(root(x, Int.shiftLeft(Int.wrapCast(1), (bits + 1) / 2)))
+        },
+    }
+}

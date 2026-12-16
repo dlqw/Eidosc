@@ -1,0 +1,16 @@
+asSingle :: Text -> Result(Json.Error, f32) { (s) => Json.decode(s) }
+asDouble :: Text -> Result(Json.Error, f64) { (s) => Json.decode(s) }
+decimal :: Text -> Result(Json.Error, Decimal.Decimal) { (s) => Json.decode(s) }
+integer :: Text -> Result(Json.Error, BigInt.BigInt) { (s) => Json.decode(s) }
+trial :: () {
+    big := integer("-123456789012345678901234567890123456789012345678901234567890")?;
+    a := decimal("-1.2300e-2")?;
+    b := decimal("3.25e+8")?;
+    f := asSingle("1.000000059604644775390625000001")?;
+    d := asDouble("1.0000000000000002")?;
+    Ok((serialize(big) == "-123456789012345678901234567890123456789012345678901234567890",
+        serialize(a) == "-0.012300", serialize(b) == "325000000",
+        f > 1.0, d > 1.0, asSingle("1e39"), asDouble("1e309"),
+        Result.error(decimal("1e65536")), Result.error(decimal("1e-999999999999"))))
+}
+main :: () => (trial(), @eval(trial()));

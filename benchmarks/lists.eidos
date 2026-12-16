@@ -1,0 +1,36 @@
+@tailrec
+build :: i32 -> List(i32) -> List(i32) {
+    (0, xs) => xs,
+    (n, xs) => build(n - 1, Cons(n, xs)),
+}
+
+bumpHead :: List(i32) -> List(i32) {
+    (Nil) => Nil,
+    (Cons(x, xs)) => Cons(x + 1, xs),
+}
+
+@tailrec
+transform :: List(i32) -> List(i32) -> List(i32) {
+    (Nil, acc) => acc,
+    (Cons(x, xs), acc) => transform(xs, Cons(x + 1, acc)),
+}
+
+@tailrec
+checksum :: List(i32) -> i32 -> i32 {
+    (Nil, acc) => acc,
+    (Cons(x, xs), acc) => checksum(xs, acc * 31 + x),
+}
+
+@export
+pub unique :: i32 -> i32 {
+    (n) => checksum(transform(bumpHead(build(n, Nil)), Nil), 0),
+}
+
+@export
+pub shared :: i32 -> i32 {
+    (n) => {
+        xs := build(n, Nil);
+        result := checksum(transform(bumpHead(xs), Nil), 0);
+        result + checksum(xs, 0)
+    },
+}

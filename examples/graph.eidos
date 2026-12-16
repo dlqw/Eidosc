@@ -1,0 +1,7 @@
+main :: () {
+    (one, a) := Graph.insert(Graph.empty(), 10);
+    (two, b) := Graph.insert(one, 20);
+    cycle := Graph.connect(Graph.connect(two, a, b), b, a);
+    (newGraph, c) := Graph.insert(Graph.remove(cycle, a), 30);
+    (Graph.get(cycle, a), Graph.get(newGraph, a), Graph.get(newGraph, c), len(Graph.neighbors(newGraph, b)))
+}

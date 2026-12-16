@@ -1,0 +1,27 @@
+@tailrec
+build :: i32 -> List(i32) -> List(i32) {
+    (0, xs) => xs,
+    (n, xs) => build(n - 1, Cons(n, xs)),
+}
+
+@tailrec
+count :: List(i32) -> i32 -> i32 {
+    (Nil, total) => total,
+    (Cons(_, xs), total) => count(xs, total + 1),
+}
+
+bumpHead :: List(i32) -> List(i32) {
+    (Nil) => Nil,
+    (Cons(x, xs)) => Cons(x + 1, xs),
+}
+
+first :: match {
+    (Cons(x, _)) => x,
+    (Nil) => 0,
+}
+
+main :: () {
+    xs := build(1000000, Nil);
+    ys := bumpHead(xs);
+    (first(xs), first(ys), first(bumpHead(ys)), count(xs, 0))
+}

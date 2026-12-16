@@ -1,0 +1,19 @@
+@tailrec
+build :: i32 -> List(i32) -> List(i32) {
+    (0, xs) => xs,
+    (n, xs) => build(n - 1, Cons(n, xs)),
+}
+
+@tailrec
+reduce :: i32 -> List(i32) -> i32 {
+    (state, Nil) => state,
+    (state, Cons(x,xs)) => reduce(state * 31 + x, xs),
+}
+
+checksum :: List(i32) -> i32 { (xs) => reduce(0, xs) }
+
+main :: () {
+    xs := build(1048576, Nil);
+    ys := xs.map(x => x + 1);
+    (checksum(ys), checksum(xs))
+}

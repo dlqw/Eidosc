@@ -1,0 +1,66 @@
+@tailrec
+step :: i32 -> UInt(bits) -> UInt(bits) {
+    (0, x) => x,
+    (n, x) => step(n - 1, x * Int.wrapCast(31) + Int.wrapCast(1)),
+}
+
+start24 :: () -> u24 { () => 7 }
+start65 :: () -> u65 { () => 7 }
+start128 :: () -> u128 { () => 7 }
+start257 :: () -> u257 { () => 7 }
+start1024 :: () -> u1024 { () => 7 }
+
+@tailrec
+insert :: i32 -> HashMap.Map(i32, i32) -> Result(Dict.KeyError, HashMap.Map(i32, i32)) {
+    (0, m) => Ok(m),
+    (n, m) => match {
+        (Ok(next)) => insert(n - 1, next),
+        (Err(e)) => Err(e),
+    }(HashMap.tryInsert(m, n, n + 1)),
+}
+
+@tailrec
+lookup :: i32 -> HashMap.Map(i32, i32) -> i32 -> i32 {
+    (0, _, s) => s,
+    (n, m, s) => lookup(n - 1, m, s * 31 + (HashMap.get(m, n) orelse 0)),
+}
+
+@tailrec
+enqueue :: i32 -> Queue.Queue(i32) -> Queue.Queue(i32) {
+    (0, q) => q,
+    (n, q) => enqueue(n - 1, Queue.enqueue(q, n)),
+}
+
+@tailrec
+build :: i32 -> List(i32) -> List(i32) {
+    (0, xs) => xs,
+    (n, xs) => build(n - 1, Cons(n, xs)),
+}
+
+work :: Text -> i32 -> Text {
+    ("queue-fold", n) => show(Queue.foldLeft(fn(s, x) { s * 31 + x }, 0, enqueue(n, Queue.empty()))),
+    ("list-fold", n) => show(List.foldLeft(fn(s, x) { s * 31 + x }, 0, List.reverse(build(n, Nil)))),
+    ("u24", n) => show(step(n, start24())),
+    ("u65", n) => show(step(n, start65())),
+    ("u128", n) => show(step(n, start128())),
+    ("u257", n) => show(step(n, start257())),
+    ("u1024", n) => show(step(n, start1024())),
+    ("hash", n) => match {
+        (Ok(m)) => show(lookup(n, m, 0)),
+        (Err(_)) => "invalid key",
+    }(insert(n, HashMap.empty())),
+    (_, _) => "invalid mode",
+}
+
+extern "C" sampleticks: () ->{FFI} i64;
+
+main :: () {
+    xs := args();
+    mode := get(xs, 0) orelse "";
+    n := parseInt(get(xs, 1) orelse "") orelse 0;
+    start := unsafe { sampleticks() };
+    result := work(mode,n);
+    stop := unsafe { sampleticks() };
+    _ := println(result);
+    println(stop - start)
+}

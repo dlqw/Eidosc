@@ -1,0 +1,216 @@
+# 如何使用 eidosc 0.1.0
+
+我们已经在 Windows x86_64 的 MSVC 环境中使用 Rust 1.95.0 和 Clang 22 验证了本页的示例。Cargo 将会根据 [Cargo.lock](../Cargo.lock) 构建编译器。命令行默认会使用[独立的 LLVM 后端](control-flow.md)，由 Clang 生成目标文件，再由本机链接器生成可执行文件。程序员可以通过 `--backend rust` 选择原有的源码后端。单独指定 `--emit rust` 也会选择这个后端。
+
+## 从源文件运行程序
+
+[宏编写教程](macros.md)已经给出了表达式宏、局部语法和标准库顺序绑定的完整示例。
+
+在[终端坦克大战教程](game-tui.md)中，你会用 Eidos 编译一个完整的游戏，并且可以在终端里接手正在演示的对局。
+
+我们接下来会在仓库根目录打开 PowerShell，先检查[读数校准程序](../examples/readings.eidos)，再分别使用两种执行方式运行同一份文件。
+
+```powershell
+cargo build --release --locked
+$compiler = ".\target\release\eidosc.exe"
+& $compiler check examples/readings.eidos
+& $compiler type examples/readings.eidos --entry calibrate
+& $compiler expand examples/readings.eidos
+& $compiler interpret examples/readings.eidos
+& $compiler run examples/readings.eidos
+```
+
+`type` 将会显示 `i32 -> f(i32) -> f(i32) where Functor(f)`。解释器和原生程序都会打印 `(42, [3, 7], [42, 43, 44])`。每次调用编译器时，前端会读取一份 UTF-8 源文件，并且加载内置的[标准定义](../src/prelude.eidos)。当前版本允许在同一个文件内声明多个模块。
+
+| 命令 | 编译器会执行哪些操作 |
+| --- | --- |
+| `check` | 前端会展开宏，并且检查名称、类型、效果、模式覆盖和源码中的约束。该命令无需链接器。 |
+| `type` | 编译器会显示 `--entry` 指定的声明的签名。省略名称时，编译器会查询 `main`。 |
+| `expand` | 编译器会显示展开后的程序，便于检查推导出来的实现和绑定。 |
+| `ir` | 编译器会显示[带类型的基本块及所有权操作](control-flow.md)。 |
+| `interpret` | 解释器会执行已经验证的基本块，并且会把 `--` 后面的参数提供给 `args()`。调用 C 函数时需要改用原生后端。 |
+| `run` | 编译器会在临时目录中构建并执行程序，并且把 `--` 后面的参数传给子进程。 |
+| `build` | 编译器默认会保存可执行文件。`-o` 会指定输出路径，父目录需要已经存在。 |
+| `package` | 编译器会把当前包和版本索引写入 `-o` 指定的[静态仓库目录](projects.md#如何打包并使用远程依赖)。 |
+| `deps` | 编译器会列出项目直接和间接依赖的模块、包名、版本和内容摘要。 |
+| `lock` | 编译器会重新选择符合条件的版本，并且会在项目通过检查后更新锁文件。开发者可以用 `--offline` 限制编译器只读取本地文件。 |
+| `emit` | 编译器默认会输出 LLVM IR。`build` 和 `emit` 都接受 `--emit`。 |
+
+运行入口会接收一个 `()` 参数。默认入口是 `main`。如果返回值的类型是 `()`，程序只会输出计算过程中产生的日志。否则启动代码还会按调试格式打印返回值。前端会在诊断中给出文件名、行列号和错误编号。例如，`E102` 表示分支没有覆盖所有输入，`E304` 表示效果不匹配。我们已经在[诊断测试](../tests/diagnostics.rs)中保存了对应的反例。
+
+## 如何检查生成的机器指令
+
+```powershell
+& $compiler build examples/readings.eidos -o target/readings.exe
+.\target\readings.exe
+& $compiler emit examples/simd.eidos --emit rust -o target/simd.rs
+& $compiler emit examples/simd.eidos --emit llvm -o target/simd.ll
+& $compiler emit examples/simd.eidos --emit asm -o target/simd.s
+& $compiler emit examples/simd.eidos --emit obj -o target/simd.obj
+Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
+```
+
+[向量示例](../examples/simd.eidos)中的 `affine4` 会对四个单精度浮点数分别进行乘法和加法。我们已经在本机生成的 LLVM IR 中看到了 `fmul <4 x float>` 和 `fadd <4 x float>`，并且在 `ed_affine4` 的汇编中找到了 `mulps` 和 `addps`。`--native` 会启用当前处理器支持的指令集。其他机器可能无法运行这种构建产物。
+
+`--scalar` 会关闭 LLVM 的循环向量化和基本块向量化。因为示例要求使用 SIMD，所以运行 `& $compiler run examples/simd.eidos --scalar` 时，编译器将会报告 `E602`。独立后端遇到 `@requireSimd` 时，会调用 `llvm-objdump` 检查实际生成或者从缓存恢复的目标文件。用户可以用环境变量 `LLVM_OBJDUMP` 指定工具路径。输出汇编时，编译器会直接检查生成的汇编。如果同一条返回路径上多次出现运算符、类型和有序操作数都相同的向量表达式，检查器就会将这些表达式计为一次计算。其他路径仍会独立接受检查。`check` 和 `--emit rust` 都不会执行汇编检查。
+
+[路径检查器](../src/simd/paths.rs)会先从带类型的中间表示中统计每条正常返回路径上的向量运算、元素类型和次数，再沿着目标函数中的跳转和顺序执行路径检查实际指令。每条机器代码的返回路径都必须满足至少一组源码要求，并且每组要求都必须有对应的返回路径。因为优化器可能把两个分支都改成无条件计算，所以同一条机器路径可以满足多组要求。检查器不会将互斥分支中的指令相加，也不会计入无条件跳转跳过的指令。
+
+程序仍然可以在向量运算后用标量处理剩余元素。如果某条源码返回路径完全没有可核对的向量运算，或者检查器无法解析跳转目标，那么编译器会报告 `E602`。为了限制复杂控制流的检查成本，两次分析各自最多会访问 131,072 个不同的位置与计数组合。超过限制时，编译器同样会报告 `E602`。因为检查器核对的是指令种类和次数，所以它无法证明每条指令与源码表达式的操作数一一对应。优化器消除重复计算时，检查器也可能因为指令数量不足而拒绝程序。
+
+## 编译器怎样检查堆分配
+
+[类型检查阶段](../src/ir/contracts.rs)会追踪 `@noalloc` 函数的直接调用、回调和结构比较。[独立 LLVM 后端](../src/llvm/noalloc.rs)随后会从每个实际生成的入口出发，检查共享调用表、运行时辅助函数、失败分支和释放引用时调用的析构函数。遇到分配器、调整堆存储大小的操作或者无法确定目标的调用时，编译器会报告 `E601`，并且会列出调用路径。
+
+[构建脚本](../build.rs)还会为每个随编译器提供的目标生成运行时的 LLVM IR。[运行时检查器](../runtime/noalloc.rs)会从文本匹配、字符计数和 UTF-8 校验三个入口追踪实际调用。如果其中任意一个入口可能调用未获验证的函数，运行时构建就会失败。这项检查依赖编译器的内建指令以及宿主提供的基本内存操作和终止函数遵守约定。用户自行替换的外部运行时不在验证范围内。
+
+## 如何定位闭包分配和节点复用
+
+我们接下来先让编译器生成[链表程序](../examples/lists.eidos)的内存报告，再关闭节点复用并且比较同一个函数的报告。
+
+```powershell
+& $compiler emit examples/lists.eidos --entry main --memory-report -o target/lists.ll 2> target/memory.txt
+& $compiler emit examples/lists.eidos --entry main --memory-report --no-node-reuse -o target/lists-copy.ll 2> target/copy.txt
+Select-String -Path target/memory.txt,target/copy.txt -Pattern 'bumpHead|reuse candidate|heap node'
+```
+
+[代码生成器](../src/llvm/memory.rs)会按构造器生成释放函数，并且会把函数地址保存在节点头部。当程序复用独占节点时，[分配函数](../src/llvm/rc.ll)会先调用旧的释放函数，再写入新构造器的释放函数。因为共享节点还可能被其他调用方读取，所以程序会保留原节点的头部，并且会另外分配新节点。只有物理类型相同的节点才会参与复用。
+
+[报告生成器](../src/llvm/report.rs)会把每个函数实例的源码位置、基本块和寄存器写到标准错误流。行号和字节列号会从一开始计算。调用方也可以在 Rust 接口中把项目传给 `LlvmOptions.memory_sources`，随后读取 `LlvmUnit.memory_report`。
+
+| 报告中的操作 | 编译器已经确定了什么 |
+| --- | --- |
+| `inline environment` | 数组循环会按值接收回调的捕获字段。LLVM 仍然可以选择寄存器或者栈上的存储空间。 |
+| `fused loop` | [区间循环](../examples/ranges.eidos)将直接遍历整数区间。回调自身仍然可能分配存储，映射和筛选也会分配结果数组。 |
+| `heap environment` | 程序会为闭包保存捕获值。报告还会列出捕获字段和调用表入口的数量。 |
+| `stack context` | 并行调用会在调用方的栈上保存工作线程的回调和结果。回调本身仍然可能持有堆上环境。 |
+| `retain` 和 `release` | 后端已经为这个值生成了引用复制或者释放操作。一个复合值可能包含多个引用。 |
+| `reuse candidate` | 构造器会先检查原节点是否独占。共享节点仍然需要重新分配。 |
+| `array update` | 数组操作会在输入共享时复制数据。即使数组独占，追加元素时也可能需要扩大存储空间。 |
+
+因为报告记录了 LLVM 优化前的静态操作位置，所以报告行数无法表示程序执行时的分配次数。运行时辅助函数内部的操作也可能没有单独的源码位置。开发者可以结合[分配计数与反汇编实验](benchmarks.md)核对实际行为。[回归测试](../tests/debug.rs)已经检查了开启报告前后的 LLVM 输出以及目标文件缓存命中后的报告。
+
+## 如何查询循环没有被向量化的原因
+
+我们接下来会先编译[数组映射与求和示例](../tests/fixtures/vector_report.eidos)，再检查同一次编译生成的汇编。
+
+```powershell
+& $compiler emit tests/fixtures/vector_report.eidos --emit asm --vector-report -o target/loops.s
+Select-String -Path target/loops.s -Pattern '^ed_adjust:|^ed_sum:' -Context 0,60
+```
+
+`--vector-report` 会把 [LLVM 的循环向量化诊断](https://llvm.org/docs/Vectorizers.html)写到标准错误流。报告会保留源码位置、优化阶段和分析结果，并且会合并内容完全相同的提示。因为同一处调用可能引入多个循环，所以开发者需要结合汇编来判断每条提示对应的操作。[引用计数运行时](../src/llvm/rc.ll)中的循环会保留运行时自身的文件名与行号。
+
+在这次 Windows x86_64 测试中，LLVM 已经为第二行的映射循环选择了四个通道。至于第五行的浮点求和，LLVM 报告了无法证明改变运算顺序仍然安全。其他目标可能会采用不同的指令。报告只会列出优化器实际发出的提示。它无法替代对最终指令的核查。
+
+`build`、`emit` 和 `run` 都已经支持这个选项。因为缓存中的目标文件没有保存优化器的诊断，所以请求报告时，编译器会跳过目标文件缓存。报告需要启用优化的 LLVM 后端，因此它不能与 `--scalar`、`--debug` 或 `--backend rust` 一起使用。
+
+## 如何与 C 程序交换结构体
+
+我们接下来会使用 Clang 编译 [C 代码](../examples/ffi/layout.c)，再把目标文件链接到 [Eidos 程序](../examples/ffi/layout.eidos)。C 函数将会调用 Eidos 导出的 `ed_transpose`，并且把交换字段后的结构体返回给 Eidos。程序将会打印 `(7, 42)`。
+
+```powershell
+clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
+& $compiler run examples/ffi/layout.eidos --link target/device.obj
+& $compiler build examples/ffi/layout.eidos --emit lib -o target/layout.lib
+```
+
+`--emit obj` 和 `--emit lib` 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 `--entry` 时，编译器还会生成程序入口。[交叉编译教程](cross-linux.md)已经给出了独立链接的示例。如果目标没有操作系统，我们可以按照[宿主接口说明](freestanding.md)提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 `@export` 和 `pub`，结构体需要使用 `@repr(C)`。普通的 `pub` 函数没有承诺 C 调用约定。对于没有 `main` 的源文件，`rust`、`llvm` 和 `asm` 也可以直接输出库代码。
+
+## 从示例了解语言功能
+
+| 示例 | 程序会演示哪些行为 |
+| --- | --- |
+| [匿名函数](../examples/consumers.eidos)和[多态字段](../examples/quantified_fields.eidos) | 程序会在协议方法、局部绑定和递归数据中使用相同的多态函数。 |
+| [方法约束](../examples/constraints.eidos) | [协议教程](protocols.md)已经说明了编译器怎样检查局部别名、转发函数和动态封装所需的实例。 |
+| [多态](../examples/polymorphism.eidos)和[动态分派](../examples/dynamic.eidos) | 程序会在不同类型上调用同一个多态参数，并且通过协议访问不同类型的值。 |
+| [嵌套量化](../examples/nested_calls.eidos) | 程序会分两次传入参数，然后会分别读取整数和布尔值。两个数组折叠操作将会共用一个捕获数组的闭包。 |
+| [文件的分块读取](../examples/chunks.eidos) | 程序会统计文件中的数据块数量和总字节数。[文件接口说明](files.md)已经给出了读取失败和到达文件末尾时的行为。 |
+| [效果](../examples/effects.eidos)与[常量](../examples/constants.eidos) | 日志会显示分阶段应用的求值顺序。常量示例会在编译期间计算出 `144`。 |
+| [可选值](../examples/options.eidos)与[结果](../examples/results.eidos) | 程序会演示缺失值的处理和提前返回的行为。 |
+| [反射与同名声明](../examples/reflection.eidos) | 编译器会在用户已经定义了 `Constructor` 和 `FieldType` 时展开反射宏，并且会为 `Reading` 派生 `Functor`。 |
+| [分阶段求值](../examples/staged.eidos) | 编译器和运行时程序将会分别调用 `scale`。程序将会先记录一次 `1`，再输出 `(42, 6)`。 |
+| [管道和数组推导式](../examples/comprehensions.eidos) | 程序将会先求出循环的上限，再按顺序收集符合条件的数对。 |
+| [构建器](../examples/builder.eidos)与[图](../examples/graph.eidos) | 程序会在局部构建数组，并且验证删除节点之后旧标识已经失效。 |
+| [数组](../examples/arrays.eidos) | 程序会用二分查找确定重复值的范围，并且会在发现第一个负数时返回错误。 |
+| [链表](../examples/lists.eidos) | 程序会比较共享和独占路径的结果，并且遍历一百万个节点。 |
+
+## 如何在 Rust 项目中使用编译器
+
+调用者可以通过 [CheckedProgram](../src/lib.rs) 复用一次分析的结果。我们可以把 `compile_llvm(Some("main"), None)` 返回的编译单元交给 [Build::write_llvm](../src/llvm/build.rs) 来生成文件。第一个参数会指定入口，生成库时可以传入 `None`。第二个参数会指定目标平台，省略目标时编译器将会采用本机配置。
+
+```rust
+let source = "add :: (x, y) => x + y; main :: () => add(40)(2);";
+let program = eidosc::CheckedProgram::analyze(source)?;
+assert_eq!(program.interpret("main")?.trim(), "42");
+let unit = program.compile_llvm(Some("main"), None)?;
+```
+
+[解析器](../src/parse/mod.rs)和[宏展开器](../src/expand.rs)会产生供[检查器](../src/check/mod.rs)使用的语法树。[解释器](../src/eval/execute.rs)和[直接生成 LLVM IR 的后端](control-flow.md)会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 `compile` 和 `Build::write` 仍然会使用 [Rust 源码后端](../src/native/mod.rs)。[任务清单](../tasklist.md)已经列出了该实现与[获批设计](../design/native.md)之间的差距。
+
+## 如何运行测试
+
+完整测试会调用 `rustc`、Clang 和 `llvm-as`。如果 Clang 不在搜索路径中，测试人员可以将 `CLANG` 环境变量设置为可执行文件的路径。因为两个后端的运行时代码都不属于编译器的 Rust 模块，所以我们会单独检查它们的格式。
+
+```powershell
+cargo fmt --all --check
+rustfmt --edition 2024 --check src/native/runtime.rs src/native/registration.rs runtime/format.rs
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+```
+
+[所有权测试](../tests/generated/ownership.rs)会为每个种子生成 64 组链表。测试程序会重新排列、复制或丢弃前八个节点中的数组，并且会保留从不同位置开始的后缀。独立的数组模型会计算修改结果和原后缀。测试会在开启和关闭节点复用时分别核对解释器和两种特化预算的原生结果，并且会核对 Rust 后端的结果。
+
+[随机测试](../tests/generated.rs)每次会对示例程序执行 512 次变异。对于通过类型检查的源码，[变异测试](../tests/generated/mutation.rs)会检查格式化的幂等性，并且会调用 `llvm-as` 验证生成的 LLVM IR。我们可以通过环境变量 `LLVM_AS` 指定工具路径。测试会交替使用 0、1 和 4096 三种特化预算。编译器无法生成代码时，测试会保留失败阶段和诊断编号，并且会先按行再按 Unicode 字符缩减触发错误的输入。
+
+测试还会生成 32 个有类型的表达式，覆盖整数运算、递归数据类型、高阶多态、结构比较和惰性分支。[表达式生成器](../tests/generated/typed.rs)还会生成包含多态数据、嵌套量化、局部闭包和提前返回的调用，并且会独立计算期望值和效果顺序。解释器、两种特化预算下的 LLVM 后端和 Rust 源码后端都会分别与期望值比较。测试失败时，[缩减器](../tests/generated/reduce.rs)会先移除无关的测试函数，再用子表达式或绝对值更小的整数替换表达式树中的节点。缩减器每次都会重新计算结果和效果顺序，并且只会保留能复现相同失败阶段的修改。我们可以在 PowerShell 中使用下面的命令复现指定的一组输入。
+
+```powershell
+$env:EIDOS_TEST_SEED = "20261215"
+cargo test --locked --test generated
+Remove-Item Env:EIDOS_TEST_SEED
+```
+
+## 程序入口如何确定类型
+
+编译器会先保留函数签名中可以推广的变量。因为可执行程序的入口没有调用者提供类型实参，所以[入口检查器](../src/kind.rs)会为剩余的无约束值类型选用 `()`，并且会将未指定的效果行尾设为空行。局部表达式中无法再获得类型信息的单态变量也会使用这个规则。例如 `@typeName(None)` 在没有其他上下文时将会返回 `"Option(())"`。如果编译器仍然需要选择具体的协议实例，入口检查器将会报告 `E303`。
+
+[局部类型推断器](../src/check/local.rs)会一起检查同一个解构模式引入的名字。对于已经证明具有空效果行的右侧表达式，检查器会推广没有被外层环境或数值字面量限定的变量。函数和数据都已经支持这种推广。如果所有使用位置都要求同一个具体类型，编译器会直接采用这个类型。程序员可以在[局部值示例](control-flow.md#编译器怎样传递多态数据)中查看不同类型的使用方式。
+
+## 泛型函数如何比较值
+
+[类型检查器](../src/world/comparison.rs)已经可以从比较表达式推断约束。显式签名需要列出相应的约束。因为两个向量的逐通道比较会返回掩码，所以返回布尔值的通用比较函数不能直接接收向量。
+
+```text
+same :: a -> a -> bool where Equatable(a) { (x,y) => x == y }
+before :: a -> a -> bool where Ordered(a) { (x,y) => x < y || same(x,y) }
+equalArrays :: Array(a) -> Array(a) -> bool where StructuralEq(a) { (xs,ys) => same(xs,ys) }
+```
+
+数值、文本和布尔值已经支持 `Ordered`。这个约束也会满足 `Equatable` 的要求。数组、元组和代数数据类型的相等比较会检查当前值中实际存在的字段。字段类型需要满足 `StructuralEq`。当字段本身是向量时，只有所有通道都相等，字段比较才会返回真。
+
+至于相互调用的函数，[递归组的推断器](../src/check/groups.rs)会先检查整个递归组，再统一确定数值字面量的类型，并且检查每个函数公开的约束。这样一来，调用者从任何一个函数进入递归组时，检查器都会核对组内用到的约束。
+
+
+## 多个回调怎样共享效果行
+
+[调用检查器](../src/effects/application.rs)会先收集同一次应用中各个回调的效果，再确定签名中共享的效果行。下面的程序会把 `inc` 和 `trace` 按照不同的顺序传给 `combine`。
+
+```text
+combine :: (i32 ->{e} i32) -> (i32 ->{e} i32) -> i32 ->{e} i32 {
+    (f,g,x) => f(g(x))
+}
+inc :: (x) => x + 1;
+main :: () {
+    first := combine(inc);
+    second := combine(trace);
+    _ := trace(0);
+    (first(trace,1),second(inc,2))
+}
+```
+
+因为创建 `first` 和 `second` 时还没有提供全部实参，所以这两个操作都不会执行 `combine` 的函数体。程序会先记录 `0`。随后，第一次完整调用会记录 `1`，第二次完整调用会记录 `3`，最后程序会返回 `(2, 3)`。两次调用都需要 `IO` 效果。
+
+说到返回函数的模式分支，[类型检查器](../src/effects/join.rs)会保留所有分支可能产生的效果。如果返回的函数还会接收一个回调，那么该回调必须能被每个分支接受。例如，一个分支要求纯回调，另一个分支允许回调执行 `IO`，所以调用者只能传入纯回调。数组元素和 `orelse` 两侧的函数值也会按照这条规则确定共同的函数类型。
+
+至于嵌套的 `forall`，[特化测试](../tests/specialization.rs)已经覆盖了内外层量化参数同名的情况。当部分应用的结果被用于不同类型时，[原生后端](../src/llvm/partial.rs)会在对应的应用步骤建立调用表。因为剩余参数尚未提供，所以程序会保留已经求值的实参，并且会等到最后一个参数到达后再执行函数体。

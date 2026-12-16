@@ -1,0 +1,31 @@
+Nest :: union(f, a) {
+    Empty,
+    More(f(a), Nest(f, f(a))),
+}
+
+@noalloc
+compareOptions :: Nest(Option, i32) -> Nest(Option, i32) -> bool {
+    (x, y) => x == y,
+}
+
+@noalloc
+compareResults :: Nest(Result(Text), i32) -> Nest(Result(Text), i32) -> bool {
+    (x, y) => x == y,
+}
+
+@noalloc
+compareArrays :: Nest(Array, i32) -> Nest(Array, i32) -> bool {
+    (x, y) => x == y,
+}
+
+main :: () {
+    options := More(Some(1), More(Some(Some(2)), Empty));
+    arrays := More([1], More([[2]], Empty));
+    values := More(Ok(1), More(Ok(Err("left")), Empty));
+    (
+        compareOptions(options, More(Some(1), More(Some(None), Empty))),
+        compareArrays(arrays, More([1], More([[2]], Empty))),
+        compareResults(values, More(Ok(1), More(Ok(Err("right")), Empty))),
+        compareResults(values, values)
+    )
+}

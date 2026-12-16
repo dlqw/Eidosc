@@ -3,7 +3,8 @@ obj/
 artifacts/
 .idea/
 **/.idea/
-/packages/
+/packages/*
+!/packages/game-tui/
 riderModule.iml
 /_ReSharper.Caches/
 *.DotSettings
@@ -13,3 +14,9 @@ riderModule.iml
 **/nupkg/
 
 /debug/
+
+/.codex/
+**/AGENTS.md
+**/Agents.md
+**/.agents/
+**/target/

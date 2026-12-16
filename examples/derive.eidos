@@ -1,0 +1,18 @@
+Label :: protocol(a: Type) {
+    label: a -> Text;
+}
+
+autoLabel :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
+    (Declaration(_, _, _)) => {
+        method := quote { fn(x) { @typeName(x) } };
+        Implementation("Label", Nil, Cons(("label", method), Nil))
+    },
+}
+
+@derive(autoLabel, Functor)
+Packet :: union(a, b) { Packet(a, b) }
+
+main :: () {
+    packet := map(x => x + 1, Packet("data", 41));
+    (label(packet), packet)
+}

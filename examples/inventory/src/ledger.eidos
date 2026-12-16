@@ -1,0 +1,55 @@
+Book :: union { Book(usize, Set.Set(Text), Dict.Map(Text, i32), Queue.Queue(Report.Issue)), }
+
+validate :: Option(i32) -> Result(Text, i32) {
+    (None) => Err("quantity overflow"),
+    (Some(n)) if (n < 0) => Err("insufficient stock"),
+    (Some(n)) => Ok(n),
+}
+
+update :: Set.Set(Text) -> Dict.Map(Text, i32) -> Movement.Entry -> Result(Text, (Text, Text, i32)) {
+    (seen, _, Movement.Entry(id, _, _)) if (Set.contains(seen, id)) => Err("duplicate id"),
+    (_, stock, Movement.Entry(id, item, change)) => {
+        previous := Dict.get(stock, item) orelse 0;
+        next := validate(checkedAdd(previous, change))?;
+        Ok((id, item, next))
+    },
+}
+
+applyLine :: Set.Set(Text) -> Dict.Map(Text, i32) -> Text -> Result(Text, (Text, Text, i32)) {
+    (seen, stock, line) => {
+        entry := Movement.parse(line)?;
+        update(seen, stock, entry)
+    },
+}
+
+step :: Book -> Text -> Book {
+    (Book(n, seen, stock, issues), line) if (Text.isEmpty(Text.trim(line))) => Book(
+        n + 1,
+        seen,
+        stock,
+        issues
+    ),
+    (Book(n, seen, stock, issues), line) => match {
+        (Ok((id, name, quantity))) => Book(
+            n + 1,
+            Set.insert(seen, id),
+            Dict.insert(stock, name, quantity),
+            issues
+        ),
+        (Err(reason)) => Book(
+            n + 1,
+            seen,
+            stock,
+            Queue.enqueue(issues, Report.Issue(n + 1, reason))
+        ),
+    }(applyLine(seen, stock, line)),
+}
+
+pub reconcile :: Text -> Text {
+    (input) => {
+        start := Book(0, Set.empty(), Dict.empty(), Queue.empty());
+        match {
+            (Book(_, seen, stock, issues)) => Report.render(Set.size(seen), stock, issues),
+        }(fold(step, start, Text.lines(input)))
+    },
+}

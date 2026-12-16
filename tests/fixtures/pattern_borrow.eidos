@@ -1,0 +1,24 @@
+front :: Queue.Queue(Array(i32)) -> Option(i32) -> Option((Array(i32), Queue.Queue(Array(i32)))) {
+    (q, flag) => {
+        (value, rest) := Queue.dequeue(q)?;
+        _ := flag?;
+        Some((value, rest))
+    },
+}
+
+pair :: ((Text, List(i32)), List(i32)) -> Option(i32) -> Option(List(i32)) {
+    ((("hit", xs), _), ok) => { _ := ok?; Some(xs) },
+    (((_, _), ys), _) => Some(ys),
+}
+
+main :: () {
+    queue := Queue.enqueue(Queue.enqueue(Queue.enqueue(Queue.empty(), [1]), [2]), [3]);
+    (_, rest) := Queue.dequeue(queue)?;
+    _ := front(rest, None);
+    (a, tail) := front(rest, Some(0))?;
+    xs := Cons(5, Nil);
+    hit := ((Text.join("", ["h", "it"]), xs), Nil);
+    miss := ((Text.join("", ["m", "iss"]), Nil), xs);
+    Some((a, Queue.toArray(tail), Queue.toArray(rest), Queue.toArray(queue),
+        pair(hit, None), pair(hit, Some(0)), pair(miss, None), xs))
+}

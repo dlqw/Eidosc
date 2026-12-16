@@ -1,0 +1,18 @@
+@noalloc
+scale :: u8 -> u8 -> (Option(u8), u8) {
+    (x, gain) => (checkedMul(x, gain), saturatingMul(x, gain)),
+}
+
+@noalloc
+mix :: a -> a -> a -> a where Floating(a) {
+    (x, gain, bias) => fma(x, gain, bias),
+}
+
+brighten :: Simd(u8, 4) -> Array(u8) {
+    (pixels) => lanes(saturatingAdd(pixels, splat(20))),
+}
+
+main :: () {
+    pixels := load([0, 100, 235, 250], 0) orelse splat(0);
+    (scale(42, 2), scale(200, 2), brighten(pixels), mix(2.0, 3.0, 1.0))
+}

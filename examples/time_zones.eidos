@@ -1,0 +1,11 @@
+sample :: () {
+    ny := TimeZone.named("America/New_York")?;
+    sg := TimeZone.named("Asia/Singapore")?;
+    lh := TimeZone.named("Australia/Lord_Howe")?;
+    Some((TimeZone.version(), TimeZone.offsetAt(ny, 1710053999999),
+        TimeZone.offsetAt(ny, 1710054000000), TimeZone.offsetAt(sg, 0),
+        TimeZone.offsetAt(sg, 1704067200000), TimeZone.offsetAt(lh, 1704067200000),
+        TimeZone.offsetAt(ny, 16725225600000), Option.isNone(TimeZone.named("Unknown/Zone"))))
+}
+
+main :: () => (sample(), @eval(sample()));

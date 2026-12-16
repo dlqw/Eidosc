@@ -1,0 +1,23 @@
+once :: i32 ->{IO} bool {
+    (n) => {
+        data := [n, n + 1];
+        result := Async.withTask(
+            token => {
+                _ := Async.cancelled(token);
+                Array.append(data, n + 2)
+            },
+            task => {
+                won := Async.cancel(task);
+                answer := Async.await(task, Async.NoWait);
+                again := Async.cancel(task);
+                match {
+                    (true) => answer == Err(Async.Cancelled) && again == false,
+                    (false) => answer == Ok([n, n + 1, n + 2]) && again == false,
+                }(won)
+            }
+        );
+        result == Ok(true) && data == [n, n + 1]
+    },
+}
+
+main :: () => Array.all(once, range(0, 64));

@@ -1,0 +1,356 @@
+BigInt :: module {
+    // Each limb contains nine decimal digits, least significant first.
+    // Zero has no limbs and never carries a negative sign.
+    base :: () -> u64 { () => 1000000000 }
+    pub zero :: () -> BigInt { () => Parts(false, []) }
+    pub isZero :: BigInt -> bool { (Parts(_, xs)) => Array.size(xs) == 0 }
+    pub isNegative :: BigInt -> bool { (Parts(neg, _)) => neg }
+    pub negate :: BigInt -> BigInt {
+        (Parts(neg, xs)) => Parts(neg == false && Array.size(xs) > 0, xs),
+    }
+    pub abs :: BigInt -> BigInt { (Parts(_, xs)) => Parts(false, xs) }
+    limb :: Array(u64) -> usize -> u64 {
+        (xs, i) => Array.get(xs, i) orelse 0,
+    }
+    @tailrec
+    readDigits :: Array(u8) -> usize -> u64 -> List(u64) -> bool -> Result(Int.ParseError, BigInt) {
+        (bytes, i, _, limbs, neg) if (i == Array.size(bytes)) => match {
+            (Nil) => Ok(zero()),
+            (_) => Ok(Parts(neg, List.toArray(limbs))),
+        }(limbs),
+        (bytes, i, acc, limbs, neg) => match {
+            (Some(c)) if (c >= 48 && c <= 57) => {
+                next := acc * 10 + Int.wrapCast(c - 48);
+                match {
+                    (true) => readDigits(bytes, i + 1, next, limbs, neg),
+                    (false) => match {
+                        (Nil) if (next == 0) => readDigits(bytes, i + 1, 0, Nil, neg),
+                        (_) => readDigits(bytes, i + 1, 0, Cons(next, limbs), neg),
+                    }(limbs),
+                }((Array.size(bytes) - i - 1) % 9 != 0)
+            },
+            (_) => Err(Int.InvalidDigit(i)),
+        }(Array.get(bytes, i)),
+    }
+    pub parse :: Text -> Result(Int.ParseError, BigInt) {
+        (text) => {
+            bytes := Text.bytes(text);
+            match {
+                (None) => Err(Int.EmptyInput),
+                (Some(c)) if (c == 43 || c == 45) => match {
+                    (true) => Err(Int.InvalidDigit(1)),
+                    (false) => readDigits(bytes, 1, 0, Nil, c == 45),
+                }(Array.size(bytes) == 1),
+                (_) => readDigits(bytes, 0, 0, Nil, false),
+            }(Array.get(bytes, 0))
+        },
+    }
+    @tailrec
+    writeDigits :: Array(u64) -> usize -> Array(Text) -> Text {
+        (_, 0, parts) => Text.concat(parts),
+        (xs, i, parts) => {
+            padded := show(base() + limb(xs, i - 1));
+            digits := Text.slice(padded, 1, 10) orelse "";
+            writeDigits(xs, i - 1, Array.append(parts, digits))
+        },
+    }
+    pub toText :: BigInt -> Text {
+        (Parts(_, xs)) if (Array.size(xs) == 0) => "0",
+        (Parts(neg, xs)) => {
+            last := Array.size(xs) - 1;
+            sign := match {
+                (true) => "-",
+                (false) => ""
+            }(neg);
+            writeDigits(xs, last, [sign, show(limb(xs, last))])
+        },
+    }
+    @tailrec
+    compareAt :: Array(u64) -> Array(u64) -> usize -> i32 {
+        (_, _, 0) => 0,
+        (xs, ys, i) => {
+            a := limb(xs, i - 1);
+            b := limb(ys, i - 1);
+            match {
+                (true) => compareAt(xs, ys, i - 1),
+                (false) if (a < b) => -1,
+                (_) => 1,
+            }(a == b)
+        },
+    }
+    compareMagnitude :: Array(u64) -> Array(u64) -> i32 {
+        (xs, ys) if (Array.size(xs) < Array.size(ys)) => -1,
+        (xs, ys) if (Array.size(xs) > Array.size(ys)) => 1,
+        (xs, ys) => compareAt(xs, ys, Array.size(xs)),
+    }
+    pub compare :: BigInt -> BigInt -> i32 {
+        (Parts(true, _), Parts(false, _)) => -1,
+        (Parts(false, _), Parts(true, _)) => 1,
+        (Parts(true, xs), Parts(true, ys)) => compareMagnitude(ys, xs),
+        (Parts(false, xs), Parts(false, ys)) => compareMagnitude(xs, ys),
+    }
+    @tailrec
+    pad :: Array(u64) -> usize -> Array(u64) {
+        (out, 0) => out,
+        (out, n) => pad(Array.append(out, 0), n - 1),
+    }
+    // Defer zero limbs until a nonzero limb follows. Subtraction may
+    // otherwise need to copy almost the entire array just to trim it.
+    @tailrec
+    combine :: Array(u64) -> Array(u64) -> bool -> usize -> u64 -> usize -> Array(u64) -> Array(u64) {
+        (xs, _, _, i, 0, _, out) if (i == Array.size(xs)) => out,
+        (xs, _, _, i, carry, pending, out) if (i == Array.size(xs)) => Array.append(
+            pad(out, pending),
+            carry
+        ),
+        (xs, ys, sub, i, carry, pending, out) => {
+            a := limb(xs, i);
+            b := limb(ys, i);
+            (digit, next) := match {
+                (true) if (a < b + carry) => (base() + a - b - carry, 1),
+                (true) => (a - b - carry, 0),
+                (false) if (a + b + carry >= base()) => (a + b + carry - base(), 1),
+                (false) => (a + b + carry, 0),
+            }(sub);
+            match {
+                (0) => combine(xs, ys, sub, i + 1, next, pending + 1, out),
+                (_) => combine(xs, ys, sub, i + 1, next, 0, Array.append(pad(out, pending), digit)),
+            }(digit)
+        },
+    }
+    pub add :: BigInt -> BigInt -> BigInt {
+        (Parts(_, xs), y) if (Array.size(xs) == 0) => y,
+        (x, Parts(_, ys)) if (Array.size(ys) == 0) => x,
+        (Parts(a, xs), Parts(b, ys)) if (a == b && Array.size(xs) >= Array.size(ys)) => Parts(
+            a,
+            combine(xs, ys, false, 0, 0, 0, [])
+        ),
+        (Parts(a, xs), Parts(b, ys)) if (a == b) => Parts(b, combine(ys, xs, false, 0, 0, 0, [])),
+        (Parts(a, xs), Parts(b, ys)) => match {
+            (0) => zero(),
+            (1) => Parts(a, combine(xs, ys, true, 0, 0, 0, [])),
+            (_) => Parts(b, combine(ys, xs, true, 0, 0, 0, [])),
+        }(compareMagnitude(xs, ys)),
+    }
+    pub subtract :: BigInt -> BigInt -> BigInt { (x, y) => add(x, negate(y)) }
+    // Even usize.max products of two base-10^9 limbs, plus the incoming
+    // carry, fit in u128. This avoids repeated updates of shared arrays.
+    extend :: u64 -> u128 { (x) => Int.wrapCast(x) }
+    @tailrec
+    diagonal :: Array(u64) -> Array(u64) -> usize -> usize -> u128 -> u128 {
+        (xs, _, _, i, acc) if (i == Array.size(xs)) => acc,
+        (xs, ys, k, i, acc) => {
+            next := acc + extend(limb(xs, i)) * extend(limb(ys, k - i));
+            match {
+                (true) => next,
+                (false) => diagonal(xs, ys, k, i + 1, next),
+            }(i == k)
+        },
+    }
+    @tailrec
+    product :: Array(u64) -> Array(u64) -> usize -> u128 -> Array(u64) -> Array(u64) {
+        (xs, ys, k, carry, out) if (k + 1 == Array.size(xs) + Array.size(ys)) => match {
+            (0) => out,
+            (_) => Array.append(out, Int.wrapCast(carry)),
+        }(carry),
+        (xs, ys, k, carry, out) => {
+            start := match {
+                (true) => 0,
+                (false) => k + 1 - Array.size(ys),
+            }(k < Array.size(ys));
+            total := diagonal(xs, ys, k, start, carry);
+            digit := Int.wrapCast(total % extend(base()));
+            product(xs, ys, k + 1, total / extend(base()), Array.append(out, digit))
+        },
+    }
+    pub multiply :: BigInt -> BigInt -> BigInt {
+        (x, y) if (isZero(x) || isZero(y)) => zero(),
+        (Parts(a, xs), Parts(b, ys)) => Parts(a != b, product(xs, ys, 0, 0, [])),
+    }
+    @tailrec
+    scale :: Array(u64) -> u64 -> usize -> u64 -> Array(u64) -> Array(u64) {
+        (_, 0, _, _, _) => [],
+        (xs, _, i, 0, out) if (i == Array.size(xs)) => out,
+        (xs, _, i, carry, out) if (i == Array.size(xs)) => Array.append(out, carry),
+        (xs, factor, i, carry, out) => {
+            value := limb(xs, i) * factor + carry;
+            scale(xs, factor, i + 1, value / base(), Array.append(out, value % base()))
+        },
+    }
+    @tailrec
+    smallPower :: usize -> u64 -> u64 {
+        (0, factor) => factor,
+        (n, factor) => smallPower(n - 1, factor * 10),
+    }
+    // Shift whole base-10^9 limbs, then multiply once for the remaining
+    // digits. The residual factor is at most 10^8.
+    pub timesPowerOfTen :: BigInt -> usize -> BigInt {
+        (x, 0) => x,
+        (x, _) if (isZero(x)) => x,
+        (Parts(sign, xs), n) => Parts(sign, scale(xs, smallPower(n % 9, 1), 0, 0, pad([], n / 9))),
+    }
+    // With a normalized divisor the leading limb is at least base()/2.
+    // Dividing the leading pair by that limb gives an upper bound at
+    // most two above the true quotient digit. All products fit in u64.
+    @tailrec
+    correctDigit :: Array(u64) -> Array(u64) -> u64 -> (u64, Array(u64)) {
+        (rem, _, 0) => (0, rem),
+        (rem, ys, guess) => {
+            trial := scale(ys, guess, 0, 0, []);
+            match {
+                (0) => (guess, []),
+                (1) => correctDigit(rem, ys, guess - 1),
+                (_) => (guess, combine(rem, trial, true, 0, 0, 0, [])),
+            }(compareMagnitude(trial, rem))
+        },
+    }
+
+    chooseDigit :: Array(u64) -> Array(u64) -> (u64, Array(u64)) {
+        (rem, ys) => {
+            n := Array.size(ys);
+            pair := limb(rem, n) * base() + limb(rem, n - 1);
+            guess := pair / limb(ys, n - 1);
+            match {
+                (true) => correctDigit(rem, ys, base() - 1),
+                (false) => correctDigit(rem, ys, guess),
+            }(guess >= base())
+        },
+    }
+
+    digitStep :: Array(u64) -> Array(u64) -> u64 -> (u64, Array(u64)) {
+        (rem, ys, next) if (Array.size(ys) == 1) => {
+            value := limb(rem, 0) * base() + next;
+            divisor := limb(ys, 0);
+            rest := match {
+                (0) => [],
+                (r) => [r]
+            }(value % divisor);
+            (value / divisor, rest)
+        },
+        (rem, _, 0) if (Array.size(rem) == 0) => (0, []),
+        (rem, ys, next) => {
+            current := fold(Array.append, [next], rem);
+            match {
+                (-1) => (0, current),
+                (0) => (1, []),
+                (_) => chooseDigit(current, ys),
+            }(compareMagnitude(current, ys))
+        },
+    }
+    @tailrec
+    divideAt :: Array(u64) -> Array(u64) -> usize -> Array(u64) -> List(u64) -> (
+        Array(u64),
+        Array(u64)
+    ) {
+        (_, _, 0, rem, digits) => (List.toArray(digits), rem),
+        (xs, ys, i, rem, digits) => {
+            (digit, rest) := digitStep(rem, ys, limb(xs, i - 1));
+            quotient := match {
+                (Nil) if (digit == 0) => Nil,
+                (_) => Cons(digit, digits),
+            }(digits);
+            divideAt(xs, ys, i - 1, rest, quotient)
+        },
+    }
+    // A prefix shorter than the divisor can be moved into the initial
+    // remainder at once, without constructing every intermediate prefix.
+    normalized :: Array(u64) -> Array(u64) -> (Array(u64), Array(u64)) {
+        (xs, ys) => {
+            count := Array.size(xs) - Array.size(ys) + 1;
+            divideAt(xs, ys, count, Array.drop(count, xs), Nil)
+        },
+    }
+
+    magnitudes :: Array(u64) -> Array(u64) -> (Array(u64), Array(u64)) {
+        (xs, ys) if (Array.size(ys) == 1) => divideAt(xs, ys, Array.size(xs), [], Nil),
+        (xs, ys) if (Array.size(xs) < Array.size(ys)) => ([], xs),
+        (xs, ys) => {
+            factor := base() / (limb(ys, Array.size(ys) - 1) + 1);
+            match {
+                (1) => normalized(xs, ys),
+                (_) => {
+                    (q, rem) := normalized(scale(xs, factor, 0, 0, []), scale(ys, factor, 0, 0, []));
+                    (rest, _) := divideAt(rem, [factor], Array.size(rem), [], Nil);
+                    (q, rest)
+                },
+            }(factor)
+        },
+    }
+
+    pub divRem :: BigInt -> BigInt -> Result(DivisionError, (BigInt, BigInt)) {
+        (_, y) if (isZero(y)) => Err(DivisionByZero),
+        (Parts(a, xs), Parts(b, ys)) => {
+            (q, r) := magnitudes(xs, ys);
+            Ok((Parts(a != b && Array.size(q) > 0, q), Parts(a && Array.size(r) > 0, r)))
+        },
+    }
+    pub divide :: BigInt -> BigInt -> Result(DivisionError, BigInt) {
+        (x, y) => {
+            (q, _) := divRem(x, y)?;
+            Ok(q)
+        },
+    }
+    pub remainder :: BigInt -> BigInt -> Result(DivisionError, BigInt) {
+        (x, y) => {
+            (_, r) := divRem(x, y)?;
+            Ok(r)
+        },
+    }
+    // The magnitude of the minimum signed value has the same bit
+    // pattern as that minimum. Reading its unsigned bytes also handles
+    // that case without signed overflow in a wider temporary.
+    @tailrec
+    importBytes :: Array(u8) -> usize -> Array(u64) -> BigInt {
+        (_, 0, out) => Parts(false, out),
+        (bytes, i, out) => {
+            next := Array.get(bytes, i - 1) orelse 0;
+            importBytes(bytes, i - 1, scale(out, 256, 0, Int.wrapCast(next), []))
+        },
+    }
+    scalarZero :: () -> a where ScalarInteger(a) { () => Int.wrapCast(0) }
+    fromBytesOf :: a -> BigInt where ScalarInteger(a) {
+        (x) if (x < scalarZero()) => {
+            bytes := Int.toBytesLE(scalarZero() - x);
+            negate(importBytes(bytes, Array.size(bytes), []))
+        },
+        (x) => {
+            bytes := Int.toBytesLE(x);
+            importBytes(bytes, Array.size(bytes), [])
+        },
+    }
+    // Wide scalar formatting already divides by base() in the runtime.
+    // Reuse that conversion instead of rebuilding every prefix in Eidos.
+    pub fromInt :: a -> BigInt where ScalarInteger(a) {
+        (x) if (Int.width(x) <= 128) => fromBytesOf(x),
+        (x) => match {
+            (Ok(value)) => value,
+            (Err(_)) => fromBytesOf(x),
+        }(parse(show(x))),
+    }
+    pub checkedCast :: BigInt -> Option(a) where ScalarInteger(a) {
+        (x) => match {
+            (Ok(n)) => Some(n),
+            (Err(_)) => None,
+        }(Int.parse(toText(x))),
+    }
+    pub saturatingCast :: BigInt -> a where ScalarInteger(a) {
+        (x) => match {
+            (Some(n)) => n,
+            (None) if (isNegative(x)) => Int.minValue(),
+            (None) => Int.maxValue(),
+        }(checkedCast(x)),
+    }
+    @tailrec
+    wrapAt :: Array(u64) -> usize -> a -> a where ScalarInteger(a) {
+        (_, 0, acc) => acc,
+        (xs, i, acc) => wrapAt(
+            xs,
+            i - 1,
+            acc * Int.wrapCast(base()) + Int.wrapCast(limb(xs, i - 1))
+        ),
+    }
+    pub wrapCast :: BigInt -> a where ScalarInteger(a) {
+        (Parts(true, xs)) => scalarZero() - wrapAt(xs, Array.size(xs), scalarZero()),
+        (Parts(false, xs)) => wrapAt(xs, Array.size(xs), scalarZero()),
+    }
+}

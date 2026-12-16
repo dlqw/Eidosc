@@ -1,0 +1,79 @@
+distance :: i32 -> i32 {
+    (d) if (d < 0) => 0 - d,
+    (d) => d,
+}
+
+square :: (x) => x * x;
+
+wave :: (x, width) =>
+    distance(x % (2 * width) - width);
+
+// A pine with tiered branches. The last two arguments locate its tip.
+pine :: i32 -> i32 -> i32 -> i32 -> bool {
+    (x, y, cx, top) if (y < top) => false,
+    (x, y, cx, top) =>
+        distance(x - cx) * 4 <= y - top + (y - top) % 8 * 2 - 4
+        || x == cx,
+}
+
+shore :: (x) => 80 + wave(x + 93, 96) / 3 + wave(x + 5, 11) / 3;
+ridge :: (x) => 32 + distance(x - 42) / 2
+    + wave(x + 4, 11) / 2 + wave(x * 7, 5) / 2;
+far :: (x) => 46 + wave(x + 9, 64) / 3
+    + wave(x + 9, 12) / 2 + wave(x * 9, 7) / 3;
+
+water :: i32 -> i32 -> i32 -> i32 {
+    (x, y, dx) if (distance(dx + wave(y * 11, 8) - 4)
+        < 14 - (y - 74) / 4 && (x / 5 + y * 7) % 9 < 6) => 9,
+    (x, y, dx) if ((x / 7 + y * 25 + (y * y) / 3) % 19 == 0) => 8,
+    (x, y, dx) if (y < 79) => 10,
+    (x, y, dx) if (y < 89) => 11,
+    (x, y, dx) => 12,
+}
+
+star :: (x, y) => y < 42 && (x * 41 + square(y) * 17) % 249 == 0;
+
+cloud :: (x, y) =>
+    y == 24 && x < 41 || y == 22 && x < 21
+    || y == 27 && x > 38 && x < 60 || y == 39 && x > 146
+    || y == 38 && x > 161 || y == 43 && x > 124 && x < 148
+    || y == 47 && x > 79 && x < 113;
+
+sun :: (h, x, y) {
+    dx := x - (h - 14) * 6 - 98;
+    dy := y - (h - 12) * 8;
+    square(dx) + square(dy) <= @eval(square(15))
+}
+
+@noalloc
+sky :: i32 -> i32 -> i32 -> i32 {
+    (h, x, y) if (sun(h, x, y)) => 9,
+    (h, x, y) if (h >= 19 && star(x, y)) => 9,
+    (_, x, y) if (cloud(x, y)) => 8,
+    (_, _, y) => y / 10,
+}
+
+// The result of each branch is a palette index.
+light :: i32 -> i32 -> i32 -> i32 -> i32 {
+    (hour, y, x, dx) if (y >= shore(x)
+        || pine(x, y, 9, 32) || pine(x, y, 22, 51)
+        || pine(x, y, 32, 71) || pine(x, y, 186, 47)
+        || pine(x, y, 171, 66) || pine(x, y, 162, 80)) => 17,
+    (hour, y, x, dx) if (y >= 74) => water(x, y, dx),
+    (hour, y, x, dx) if (y >= 44 + x / 4 + wave(x * 9, 7) / 2
+        || y >= 37 + (192 - x) / 3 + wave(x * 5, 6) / 2) => 16,
+    (hour, y, x, dx) if (y >= ridge(x) + 6 + wave(x * 3, 9) / 2) => 15,
+    (hour, y, x, dx) if (y >= ridge(x)) => 14,
+    (hour, y, x, dx) if (y >= far(x)) => 13,
+    (hour, y, x, _) => sky(hour, x, y),
+}
+
+pixel :: (hour, y, x) => light(hour, y, x, x - (hour - 14) * 6 - 98);
+
+row :: (hour, y) =>
+    range(0, 192).map(pixel(hour, y));
+
+frame :: (hour) =>
+    range(0, 108).map(row(hour));
+
+main :: () => range(14, 21).map(frame);

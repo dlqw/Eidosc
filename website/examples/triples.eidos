@@ -1,0 +1,9 @@
+triangles :: (limit) => @collect{
+    a <- range(1, limit);
+    b <- range(a, limit);
+    c <- range(b, limit);
+    if a * a + b * b == c * c;
+    (a, b, c)
+};
+
+main :: () => @eval(triangles(14));

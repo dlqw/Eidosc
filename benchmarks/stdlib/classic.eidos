@@ -1,0 +1,58 @@
+@tailrec
+step32 :: i32 -> i32 -> i32 {
+    (0, x) => x,
+    (n, x) => step32(n - 1, x * 31 + 1),
+}
+
+@tailrec
+step64 :: i32 -> i64 -> i64 {
+    (0, x) => x,
+    (n, x) => step64(n - 1, x * 31 + 1),
+}
+
+@tailrec
+enqueue :: i32 -> Queue.Queue(i32) -> Queue.Queue(i32) {
+    (0, q) => q,
+    (n, q) => enqueue(n - 1, Queue.enqueue(q, n)),
+}
+
+@tailrec
+drain :: Queue.Queue(i32) -> i32 -> i32 {
+    (q, s) => match {
+        (None) => s,
+        (Some((x, next))) => drain(next, s * 31 + x),
+    }(Queue.dequeue(q)),
+}
+
+@tailrec
+insert :: i32 -> Dict.Map(i32, i32) -> Dict.Map(i32, i32) {
+    (0, m) => m,
+    (n, m) => insert(n - 1, Dict.insert(m, n, n + 1)),
+}
+
+@tailrec
+lookup :: i32 -> Dict.Map(i32, i32) -> i32 -> i32 {
+    (0, _, s) => s,
+    (n, m, s) => lookup(n - 1, m, s * 31 + (Dict.get(m, n) orelse 0)),
+}
+
+work :: Text -> i32 -> Text {
+    ("i32", n) => show(step32(n, 7)),
+    ("i64", n) => show(step64(n, 7)),
+    ("queue", n) => show(drain(enqueue(n, Queue.empty()), 0)),
+    ("dict", n) => show(lookup(n, insert(n, Dict.empty()), 0)),
+    (_, _) => "invalid mode",
+}
+
+extern "C" sampleticks: () ->{FFI} i64;
+
+main :: () {
+    xs := args();
+    mode := get(xs, 0) orelse "";
+    n := parseInt(get(xs, 1) orelse "") orelse 0;
+    start := unsafe { sampleticks() };
+    result := work(mode,n);
+    stop := unsafe { sampleticks() };
+    _ := println(result);
+    println(stop - start)
+}

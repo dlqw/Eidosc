@@ -1,0 +1,16 @@
+decode :: Text -> Result(Text, i32) {
+    ("") => Err("empty"),
+    (input) => Ok(parseInt(input) orelse 0),
+}
+
+add :: (x, y) => x + y;
+
+readSum :: Text -> Text -> Result(Text, i32) {
+    (a, b) => Ok(decode(a)? + decode(b)?),
+}
+
+main :: () {
+    a := readSum("40", "2");
+    b := readSum("", "2");
+    (a, b, b == Err("empty"), map(add(1), a), Cons(2, Nil) == Cons(2, Nil))
+}

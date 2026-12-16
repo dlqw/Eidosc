@@ -1,0 +1,25 @@
+number :: Text -> BigInt.BigInt {
+    (s) => match {
+        (Ok(x)) => x,
+        (Err(_)) => BigInt.zero(),
+    }(BigInt.parse(s)),
+}
+
+calculate :: (Text, Text) -> (Text, Text, Text, Text, Text, i32) {
+    ((a, b)) => {
+        x := number(a);
+        y := number(b);
+        (q, r) := match {
+            (Ok((quotient, rest))) => (BigInt.toText(quotient), BigInt.toText(rest)),
+            (Err(BigInt.DivisionByZero)) => ("zero", "zero"),
+        }(BigInt.divRem(x, y));
+        (
+            BigInt.toText(BigInt.add(x, y)),
+            BigInt.toText(BigInt.subtract(x, y)),
+            serialize(BigInt.multiply(x, y)),
+            q,
+            r,
+            BigInt.compare(x, y)
+        )
+    },
+}

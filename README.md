@@ -1,176 +1,81 @@
-<p align="center">
+<h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/eidos-lockup-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/eidos-lockup.svg">
-    <img src="docs/assets/eidos-lockup.svg" width="330" alt="Eidos — owl symbol and wordmark">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/eidos-lockup-dark.svg">
+    <img src="docs/brand/eidos-lockup.svg" width="252" alt="Eidos">
   </picture>
-</p>
+</h1>
 
 <p align="center">
-  <strong>An experimental, statically typed native language with a functional core and typed metaprogramming.</strong>
+  简体中文 · <a href="README.en.md">English</a>　│　<a href="website/README.md">语言官网</a> · <a href="docs/compiler.md">编译器</a> · <a href="docs/api.md">标准库</a> · <a href="editors/vscode/README.md">VS Code</a>
 </p>
 
-<p align="center">
-  <a href="README.md">English</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
+**Eidos 是一门可以编译成原生程序的静态类型函数式语言。** 你可以先写一个处理数值的函数，再把它用在可选值、数组和自定义类型上。编译器会根据调用方式推断类型，并在编译时检查副作用。
 
-<p align="center">
-  <a href="https://github.com/dlqw/Eidosc/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dlqw/Eidosc/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <img alt="Status: prerelease" src="https://img.shields.io/badge/status-prerelease-c9654f">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7aa2f7"></a>
-</p>
+本页的示例使用了 [Rust 版 eidosc 0.1.0](Cargo.toml)。如果你正在使用 .NET 版 0.9.0-alpha.1，可以查阅[对应的工具链文档](README.zh-CN.md)。
 
-Eidos combines an expression-oriented language, native compilation through
-LLVM, and a coherent set of first-party development tools. This repository
-contains **Eidosc**, the reference compiler and command-line toolchain, together
-with the standard library, Eidosup toolchain manager, C binding generator, and
-language services.
+```text
+add :: (x, y) => x + y;
 
-> [!IMPORTANT]
-> Eidos is prerelease software. Language and tooling interfaces may change
-> between prereleases, including incompatible changes. The current language
-> baseline is **Eidos 0.9.0-alpha.1**; Eidos, Eidosc, Std, Eidosup, and Bindgen
-> share a unified version train.
+calibrate :: (offset, xs) => xs.map(add(offset));
 
-## Why Eidos?
-
-- **An expressive functional core.** Algebraic data types, pattern matching,
-  traits, higher-kinded generics, and expression-oriented control flow are
-  designed to work together.
-- **Typed compile-time programming.** Pure CTFE, value-level const generics,
-  read-only reflection, and structured user-defined derives generate checked
-  declarations instead of source strings.
-- **Explicit capability boundaries.** Build programs declare their inputs,
-  tools, steps, and outputs; ordinary compile-time evaluation does not inherit
-  ambient host access.
-- **One integrated toolchain.** The compiler, project model, formatter,
-  documentation generator, diagnostics, and language services share the same
-  language semantics.
-- **Native output.** Eidosc lowers through HIR and MIR to LLVM, then uses the
-  Eidos runtime and Clang/LLVM to produce native programs.
-
-## A first look
-
-Eidos uses name-first declarations and pattern branches:
-
-```eidos
-Shape :: type
-{
-    Circle(Int),
-    Rectangle(Int, Int)
-}
-
-area_hint :: Shape -> Int
-{
-    Circle(radius) => radius * radius,
-    Rectangle(width, height) => width * height
-}
-
-main :: Unit -> Int
-{
-    _ => area_hint(Rectangle(6, 7))
+main :: () {
+    adjust := calibrate(2);
+    (adjust(Some(40)), adjust([40, 41, 42]))
 }
 ```
 
-See the [English tutorial][tutorial-en] or
-[简体中文教程][tutorial-zh] for a guided introduction to the language.
+这个[校准程序](examples/calibrate.eidos)只写了一次加法。`calibrate(2)` 会返回一个等待数据的函数。它遇到 `Some(40)` 时会保留 `Some`，遇到数组时会给每个元素加 2。如果读数缺失，`map` 会保留 `None`。
 
-## Build and try Eidosc
+## 运行第一个程序
 
-### Requirements
-
-- [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0)
-- Clang/LLVM for native code generation and native integration tests
-
-### From source
+本仓库中的 `eidosc 0.1.0` 使用 Rust 构建。我们已经在 Windows x86_64 的 MSVC 环境下用 Rust 1.95.0 和 Clang 22 验证了以下命令。你可以在包含 `Cargo.toml` 的仓库根目录打开 PowerShell，先构建编译器，再用解释器运行示例。
 
 ```powershell
-git clone https://github.com/dlqw/Eidosc.git
-cd Eidosc
-dotnet build Eidosc.sln --nologo
-
-# Create and run a minimal project.
-dotnet run --project src/Eidosc.Cli -- new hello-eidos --name dev.eidos.hello
-dotnet run --project src/Eidosc.Cli -- run hello-eidos
+cargo build --release --locked
+$compiler = ".\target\release\eidosc.exe"
+& $compiler interpret examples/calibrate.eidos
 ```
 
-Use `dotnet run --project src/Eidosc.Cli -- --help` to inspect the current CLI.
-For prerelease distribution, installation, channels, integrity verification,
-and environment setup, read the [Eidosup bootstrap guide](docs/eidosup/bootstrap.md).
+```console
+(Some(42), [42, 43, 44])
+```
 
-Common development commands:
+接下来，你可以检查程序、查看 `calibrate` 的类型，再生成独立的可执行文件。原生构建会用到 Clang 和本机链接器。
 
-| Task | Command |
-| --- | --- |
-| Build the solution | `dotnet build Eidosc.sln --nologo` |
-| Run the test suite | `dotnet test src/Eidosc.Tests/Eidosc.Tests.csproj --nologo` |
-| Analyze a file or project | `dotnet run --project src/Eidosc.Cli -- analyze <path>` |
-| Format a file | `dotnet run --project src/Eidosc.Cli -- fmt <file>` |
-| Start the language server | `dotnet run --project src/Eidosc.Cli -- lsp` |
-| Inspect compiler and Std information | `dotnet run --project src/Eidosc.Cli -- info --stdlib` |
+```powershell
+& $compiler check examples/calibrate.eidos
+& $compiler type examples/calibrate.eidos --entry calibrate
+& $compiler build examples/calibrate.eidos -o target/calibrate.exe
+.\target\calibrate.exe
+```
 
-## Toolchain
+编译器会为 `calibrate` 推断出 `a -> f(a) -> f(a) where Functor(f), Num(a)`。其中 `Num(a)` 允许函数对元素做加法，`Functor(f)` 允许函数用 `map` 转换容器里的元素。你可以在[派生示例](website/examples/derive.eidos)里看到自定义类型怎样获得相同的接口。
 
-| Component | Purpose |
-| --- | --- |
-| **Eidosc** | Compiler frontend, type system, HIR/MIR pipeline, borrow analysis, LLVM backend, formatter, documentation generator, and language services |
-| **Eidosc CLI** | The `eidosc` command-line interface, project/package workflows, IDE snapshots, and LSP server |
-| **Eidos Std** | The versioned standard library distributed with Eidos toolchains |
-| **Eidosup** | Installer and manager for verified, immutable Eidos toolchains, components, profiles, and targets |
-| **Eidosc.Bindgen** | C header binding generator for Eidos packages |
+## 从实际问题出发
 
-## Repository layout
+在[函数组合示例](website/examples/compose.eidos)中，`compose(double, inc)` 会返回一个新函数。你可以把它传给 `map`，让每个元素先加一，再乘二。[并行示例](website/examples/share.eidos)则会把同一份数组交给两个独立的计算。两个分支分别得到总和与加倍后的总和，原数组仍然保留了最初的值。
 
-| Path | Contents |
-| --- | --- |
-| [`src/Eidosc`](src/Eidosc) | Compiler, project system, standard library sources, runtime sources, and native code generation |
-| [`src/Eidosc.Cli`](src/Eidosc.Cli) | CLI, project commands, REPL/TUI, IDE services, and LSP server |
-| [`src/Eidosup`](src/Eidosup) | Toolchain installer and manager |
-| [`src/Eidosc.Bindgen`](src/Eidosc.Bindgen) | C binding generator |
-| [`src/Eidosc.Tests`](src/Eidosc.Tests) | Compiler, CLI, runtime, and tooling tests |
-| [`src/Eidosc.Benchmarks`](src/Eidosc.Benchmarks) | Repeatable compiler and language-service benchmarks |
-| [`docs`](docs) | Compiler architecture and version-matched Eidosup documentation |
-| [`eng`](eng) | Authoritative component version properties |
-| [`scripts`](scripts) | Verification, release, and performance automation |
-| [`changelogs`](changelogs) | Versioned release notes and in-development changelog fragments |
-
-## Learn and explore
-
-| Resource | English | 简体中文 |
+| 你要解决的问题 | 可以运行的示例 | 相关文档 |
 | --- | --- | --- |
-| Language tutorial | [Read the tutorial][tutorial-en] | [阅读教程][tutorial-zh] |
-| Grammar reference | [BNF][grammar-en] | [BNF][grammar-zh] |
-| Compiler architecture | [Overview](docs/architecture/compiler-overview.md) | — |
-| Eidosup | [Bootstrap](docs/eidosup/bootstrap.md) · [Toolchain management](docs/eidosup/toolchain-management.md) · [Components, profiles, and targets](docs/eidosup/components-profiles-targets.md) | — |
-| Editor support | [Visual Studio Code](https://github.com/dlqw/vscode-eidosc) | [Visual Studio Code](https://github.com/dlqw/vscode-eidosc) |
-| Release notes | [Changelogs](changelogs) | [Changelogs](changelogs) |
+| 玩家怎样接手正在回放的对局？ | [终端坦克大战《Ion Relay》](examples/tanks/main.eidos) | [游戏教程](docs/game-tui.md) · [Game TUI 源码](packages/game-tui/tui.eidos) |
+| 程序怎样保留传感器漏报的原因？ | [读数校准](examples/readings.eidos) | [模式匹配与函数类型](design/language.md) · [语法糖](design/sugar.md) |
+| 出现溢出时，程序应该报告失败还是限制上界？ | [数值运算](examples/arithmetic.eidos) | [整数和浮点数](docs/arithmetic.md) |
+| 两个任务怎样分别修改同一份输入？ | [并行更新](examples/updates.eidos) | [数组](docs/arrays.md) · [并行计算](docs/parallel.md) |
+| 项目怎样声明模块、依赖和资源？ | [多模块气象项目](examples/weather/Eidos.toml) | [项目与包管理](docs/projects.md) |
 
-## Contributing
+## 语言与工具
 
-Contributions that improve the language, compiler, tooling, tests, and
-documentation are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the
-branch, code style, testing, and pull-request workflow.
+在 Eidos 中，`add(1, 2)` 会依次应用两个参数，所以你也可以先写 `add(1)`。如果函数接收的是元组，调用方就会用 `sumPair((1, 2))` 一次传入一对值。[分阶段求值示例](examples/staged.eidos)展示了这个区别怎样影响副作用的执行时机。
 
-For a typical change:
+| 方向 | 阅读入口 |
+| --- | --- |
+| 语言设计 | [协议与约束](docs/protocols.md) · [宏教程](docs/macros.md) · [元编程](design/metaprogramming.md) · [函数字段的派生](examples/derived_functions.eidos) |
+| 标准库 | [接口参考](docs/api.md) · [链表](docs/lists.md) · [解析组合子](docs/parsers.md) · [外部回调](docs/callbacks.md) |
+| 开发工具 | [命令行](docs/compiler.md) · [VS Code 扩展](editors/vscode/README.md) · [编辑器与调试](docs/projects.md#如何在编辑器中使用-eidos) |
+| 原生程序 | [LLVM 后端](docs/control-flow.md) · [内存管理](design/native.md) · [交叉编译](docs/cross-linux.md) · [独立环境](docs/freestanding.md) |
 
-1. create a focused, short-lived branch from the latest `main`;
-2. add or update tests for observable behavior;
-3. run the relevant local verification commands;
-4. open a pull request against `main` and describe the motivation, behavior,
-   and verification performed.
+## 验证与参与
 
-Use [GitHub Issues](https://github.com/dlqw/Eidosc/issues) for reproducible bugs
-and feature proposals. Please report suspected vulnerabilities through the
-private process in [SECURITY.md](SECURITY.md), not through a public issue.
+你可以在仓库根目录运行 `cargo test --locked --test grammar --test check` 来验证语法和类型检查。[差分测试](tests/differential.rs)会比较解释器与原生程序的结果。[性能实验](docs/benchmarks.md)列出了测试环境、输入和复现步骤。
 
-## License
-
-Eidosc is available under the [MIT License](LICENSE).
-
-Copyright © 2026 rdququ.
-
-[tutorial-en]: https://github.com/dlqw/eidos-tutorial/blob/main/README.en.md
-[tutorial-zh]: https://github.com/dlqw/eidos-tutorial/blob/main/README.zh-CN.md
-[grammar-en]: https://github.com/dlqw/eidos-tutorial/blob/main/BNF.en.md
-[grammar-zh]: https://github.com/dlqw/eidos-tutorial/blob/main/BNF.zh-CN.md
+[版本记录](changelogs/0.1.0.md) · [验证方案](design/validation.md) · [任务清单](tasklist.md) · [官网开发说明](website/README.md) · [报告问题](https://github.com/dlqw/Eidosc/issues)

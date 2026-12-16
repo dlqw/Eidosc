@@ -1,0 +1,16 @@
+main :: () {
+    paths := args();
+    from := get(paths, 0) orelse "";
+    to := get(paths, 1) orelse "";
+    File.withRead(from, input => File.withWrite(to, output => {
+        negative := File.readBytes(input, 0-1);
+        empty := File.readBytes(input, 0)?;
+        first := File.readBytes(input, 4097)?;
+        second := File.readBytes(input, 2147483647)?;
+        last := File.readBytes(input, 1)?;
+        a := File.writeBytes(output, empty);
+        b := File.writeBytes(output, first);
+        c := File.writeBytes(output, second);
+        Some((negative, len(empty), len(first), len(second), len(last), a, b, c))
+    }))
+}

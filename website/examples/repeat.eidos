@@ -1,0 +1,13 @@
+Repeat :: union {
+    Repeat(forall a. (a -> a) -> a -> a)
+}
+
+apply :: match {
+    (Repeat(twice)) => (
+        twice(x => x * 2, 3),
+        twice(xs => xs.map(n => n * 2), [3, 5])
+    ),
+}
+
+main :: () =>
+    apply(Repeat(f => x => f(f(x))));

@@ -1,0 +1,12 @@
+main :: () {
+    paths := args();
+    from := get(paths, 0) orelse "";
+    to := get(paths, 1) orelse "";
+    File.withRead(from, input => File.withWrite(to, output =>
+        File.foldBytes(input, 4096, fn(state, bytes) {
+            (ok, total) := state;
+            written := File.writeBytes(output, bytes);
+            (ok && written, total + Array.size(bytes))
+        }, (true, 0))
+    ))
+}

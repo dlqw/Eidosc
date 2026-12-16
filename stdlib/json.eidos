@@ -1,0 +1,425 @@
+Json :: module {
+    pub kind :: Value -> Kind {
+        (NullValue(_)) => Null,
+        (BooleanValue(_, _)) => Boolean,
+        (Numeric(_, _)) => Number,
+        (StringValue(_, _)) => String,
+        (Elements(_, _)) => Sequence,
+        (Members(_, _, _)) => Object,
+    }
+
+    pub position :: Value -> usize {
+        (NullValue(i)) => i,
+        (BooleanValue(i, _)) => i,
+        (Numeric(i, _)) => i,
+        (StringValue(i, _)) => i,
+        (Elements(i, _)) => i,
+        (Members(i, _, _)) => i,
+    }
+
+    pub offset :: Error -> usize { (At(i, _, _)) => i }
+    pub path :: Error -> Array(Segment) { (At(_, segments, _)) => List.toArray(segments) }
+    pub reason :: Error -> Reason { (At(_, _, cause)) => cause }
+    pub prepend :: Segment -> Error -> Error {
+        (part, At(i, segments, cause)) => At(i, Cons(part, segments), cause),
+    }
+
+    mismatch :: Value -> Text -> Result(Error, a) {
+        (x, expected) => Err(At(position(x), Nil, TypeMismatch(expected))),
+    }
+
+    pub asText :: Value -> Result(Error, Text) {
+        (StringValue(_, text)) => Ok(text),
+        (x) => mismatch(x, "string"),
+    }
+    pub asBool :: Value -> Result(Error, bool) {
+        (BooleanValue(_, b)) => Ok(b),
+        (x) => mismatch(x, "boolean"),
+    }
+    pub asNumber :: Value -> Result(Error, Text) {
+        (Numeric(_, text)) => Ok(text),
+        (x) => mismatch(x, "number"),
+    }
+    pub asArray :: Value -> Result(Error, Array(Value)) {
+        (Elements(_, xs)) => Ok(xs),
+        (x) => mismatch(x, "array"),
+    }
+    pub entries :: Value -> Result(Error, Array((Text, usize, Value))) {
+        (Members(_, xs, _)) => Ok(xs),
+        (x) => mismatch(x, "object"),
+    }
+    pub field :: Text -> Value -> Result(Error, Value) {
+        (key, Members(i, xs, keys)) => match {
+            (Some((_, _, child))) => Ok(child),
+            (None) => Err(At(i, Cons(Field(key), Nil), MissingField(key))),
+        }(Option.andThen(j => Array.get(xs, j), Dict.get(keys, key))),
+        (_, x) => mismatch(x, "object"),
+    }
+
+    shift :: Int.ParseError -> usize {
+        (Int.Overflow(i)) => i,
+        (Int.InvalidDigit(i)) => i,
+        (_) => 0,
+    }
+    numberError :: usize -> Int.ParseError -> Error {
+        (i, cause) => At(i + shift(cause), Nil, IntegerError(cause)),
+    }
+    pub integer :: Value -> Result(Error, a) where ScalarInteger(a) {
+        (x) => {
+            text := asNumber(x)?;
+            Result.mapError(e => numberError(position(x), e), Int.parse(text))
+        },
+    }
+    pub bigInteger :: Value -> Result(Error, BigInt.BigInt) {
+        (x) => {
+            text := asNumber(x)?;
+            Result.mapError(e => numberError(position(x), e), BigInt.parse(text))
+        },
+    }
+    pub decodeField :: Text -> Value -> Result(Error, a) where Deserialize(a) {
+        (key, obj) => {
+            child := field(key, obj)?;
+            Result.mapError(e => prepend(Field(key), e), deserialize(child))
+        },
+    }
+
+    // 255 cannot appear in valid UTF-8.
+    at :: Array(u8) -> usize -> u8 { (xs, i) => Array.get(xs, i) orelse 255 }
+    @tailrec
+    space :: Array(u8) -> usize -> usize {
+        (xs, i) => match {
+            (c) if (c == 32 || c == 9 || c == 10 || c == 13) => space(xs, i + 1),
+            (_) => i,
+        }(at(xs, i)),
+    }
+    digit :: u8 -> bool { (c) => c >= 48 && c <= 57 }
+    @tailrec
+    digits :: Array(u8) -> usize -> usize {
+        (xs, i) if (digit(at(xs, i))) => digits(xs, i + 1),
+        (_, i) => i,
+    }
+    requireDigits :: Array(u8) -> usize -> Result(Error, usize) {
+        (xs, i) if (digit(at(xs, i))) => Ok(digits(xs, i + 1)),
+        (_, i) => Err(At(i, Nil, InvalidNumber)),
+    }
+    whole :: Array(u8) -> usize -> Result(Error, usize) {
+        (xs, i) if (at(xs, i) == 48 && digit(at(xs, i + 1))) => Err(At(i + 1, Nil, InvalidNumber)),
+        (xs, i) if (at(xs, i) == 48) => Ok(i + 1),
+        (xs, i) => requireDigits(xs, i),
+    }
+    fraction :: Array(u8) -> usize -> Result(Error, usize) {
+        (xs, i) if (at(xs, i) == 46) => requireDigits(xs, i + 1),
+        (_, i) => Ok(i),
+    }
+    exponent :: Array(u8) -> usize -> Result(Error, usize) {
+        (xs, i) if (at(xs, i) == 69 || at(xs, i) == 101) => match {
+            (c) if (c == 43 || c == 45) => requireDigits(xs, i + 2),
+            (_) => requireDigits(xs, i + 1),
+        }(at(xs, i + 1)),
+        (_, i) => Ok(i),
+    }
+    number :: Text -> Array(u8) -> usize -> Result(Error, (Value, usize)) {
+        (text, xs, i) => {
+            start := match { (45) => i + 1, (_) => i }(at(xs, i));
+            a := whole(xs, start)?;
+            b := fraction(xs, a)?;
+            end := exponent(xs, b)?;
+            Ok((Numeric(i, Text.slice(text, i, end) orelse ""), end))
+        },
+    }
+
+    hex :: u8 -> usize -> Result(Error, u16) {
+        (c, _) if (digit(c)) => Ok(Int.wrapCast(c - 48)),
+        (c, _) if (c >= 65 && c <= 70) => Ok(Int.wrapCast(c - 55)),
+        (c, _) if (c >= 97 && c <= 102) => Ok(Int.wrapCast(c - 87)),
+        (_, i) => Err(At(i, Nil, InvalidUnicode)),
+    }
+    unit :: Array(u8) -> usize -> Result(Error, u16) {
+        (xs, i) => {
+            a := hex(at(xs, i), i)?;
+            b := hex(at(xs, i + 1), i + 1)?;
+            c := hex(at(xs, i + 2), i + 2)?;
+            d := hex(at(xs, i + 3), i + 3)?;
+            Ok(a * 4096 + b * 256 + c * 16 + d)
+        },
+    }
+    escapedScalar :: Array(u8) -> usize -> u16 -> Result(Error, (u32, usize)) {
+        (_, i, u) if (u < 55296 || u >= 57344) => Ok((Int.wrapCast(u), i + 6)),
+        (xs, i, hi) if (hi < 56320 && at(xs, i + 6) == 92 && at(xs, i + 7) == 117) => {
+            lo := unit(xs, i + 8)?;
+            match {
+                (Some(c)) => Ok((c, i + 12)),
+                (None) => Err(At(i + 6, Nil, InvalidUnicode)),
+            }(Unicode.surrogatePair(hi, lo))
+        },
+        (_, i, _) => Err(At(i, Nil, InvalidUnicode)),
+    }
+    escape :: Array(u8) -> usize -> Array(u8) -> Result(Error, (Array(u8), usize)) {
+        (xs, i, out) => match {
+            (c) if (c == 34 || c == 92 || c == 47) => Ok((Array.append(out, c), i + 2)),
+            (98) => Ok((Array.append(out, 8), i + 2)),
+            (102) => Ok((Array.append(out, 12), i + 2)),
+            (110) => Ok((Array.append(out, 10), i + 2)),
+            (114) => Ok((Array.append(out, 13), i + 2)),
+            (116) => Ok((Array.append(out, 9), i + 2)),
+            (117) => {
+                hi := unit(xs, i + 2)?;
+                (c, end) := escapedScalar(xs, i, hi)?;
+                match {
+                    (Some(bytes)) => Ok((bytes, end)),
+                    (None) => Err(At(i, Nil, InvalidUnicode)),
+                }(Unicode.appendScalar(out, c))
+            },
+            (_) => Err(At(i + 1, Nil, InvalidEscape)),
+        }(at(xs, i + 1)),
+    }
+
+    @tailrec
+    stringBytes :: Array(u8) -> usize -> Array(u8) -> Result(Error, (Text, usize)) {
+        (xs, i, out) => match {
+            (34) => Ok((Text.fromBytes(out) orelse "", i + 1)),
+            (255) => Err(At(i, Nil, Expected("closing quote"))),
+            (c) if (c < 32) => Err(At(i, Nil, InvalidEscape)),
+            (92) => match {
+                (Err(e)) => Err(e),
+                (Ok((bytes, next))) => stringBytes(xs, next, bytes),
+            }(escape(xs, i, out)),
+            (c) => stringBytes(xs, i + 1, Array.append(out, c)),
+        }(at(xs, i)),
+    }
+    @tailrec
+    string :: Text -> Array(u8) -> usize -> usize -> Result(Error, (Text, usize)) {
+        (text, xs, start, i) => match {
+            (34) => Ok((Text.slice(text, start, i) orelse "", i + 1)),
+            (255) => Err(At(i, Nil, Expected("closing quote"))),
+            (c) if (c < 32) => Err(At(i, Nil, InvalidEscape)),
+            (92) => stringBytes(xs, i, Text.bytes(Text.slice(text, start, i) orelse "")),
+            (_) => string(text, xs, start, i + 1),
+        }(at(xs, i)),
+    }
+    @tailrec
+    keyword :: Array(u8) -> usize -> Text -> Array(u8) -> usize -> Value -> Result(Error, (Value, usize)) {
+        (_, i, _, word, j, x) if (j == Array.size(word)) => Ok((x, i)),
+        (xs, i, name, word, j, x) if (at(xs, i) == at(word, j)) => keyword(xs, i + 1, name, word, j + 1, x),
+        (_, i, name, _, _, _) => Err(At(i, Nil, Expected(name))),
+    }
+    atom :: Text -> Array(u8) -> usize -> Result(Error, (Value, usize)) {
+        (text, xs, i) => match {
+            (34) => {
+                (s, end) := string(text, xs, i + 1, i + 1)?;
+                Ok((StringValue(i, s), end))
+            },
+            (110) => keyword(xs, i, "null", Text.bytes("null"), 0, NullValue(i)),
+            (116) => keyword(xs, i, "true", Text.bytes("true"), 0, BooleanValue(i, true)),
+            (102) => keyword(xs, i, "false", Text.bytes("false"), 0, BooleanValue(i, false)),
+            (c) if (c == 45 || digit(c)) => number(text, xs, i),
+            (_) => Err(At(i, Nil, Expected("value"))),
+        }(at(xs, i)),
+    }
+
+    contextualize :: Error -> Frame -> Error {
+        (e, InArray(_, xs)) => prepend(Index(Array.size(xs)), e),
+        (e, InField(_, key, _, _, _)) => prepend(Field(key), e),
+    }
+    failed :: List(Frame) -> Error -> Result(Error, Value) {
+        (stack, cause) => Err(List.foldLeft(contextualize, cause, stack)),
+    }
+
+    // Frames store the partially constructed containers. Only the error path
+    // needs to walk the stack to build the root-to-leaf path.
+    @tailrec
+    drive :: Text -> Array(u8) -> List(Frame) -> usize -> State -> Result(Error, Value) {
+        (text, xs, stack, depth, Read(i)) => match {
+            (c) if ((c == 91 || c == 123) && depth == 0) => failed(stack, At(i, Nil, DepthLimit)),
+            (91) => {
+                next := space(xs, i + 1);
+                match {
+                    (93) => drive(text, xs, stack, depth, Ready(Elements(i, []), next + 1)),
+                    (_) => drive(text, xs, Cons(InArray(i, []), stack), depth - 1, Read(next)),
+                }(at(xs, next))
+            },
+            (123) => {
+                next := space(xs, i + 1);
+                match {
+                    (125) => drive(text, xs, stack, depth, Ready(Members(i, [], Dict.empty()), next + 1)),
+                    (_) => drive(text, xs, stack, depth - 1, Key(i, next, [], Dict.empty())),
+                }(at(xs, next))
+            },
+            (_) => match {
+                (Err(e)) => failed(stack, e),
+                (Ok((x, end))) => drive(text, xs, stack, depth, Ready(x, end)),
+            }(atom(text, xs, i)),
+        }(at(xs, i)),
+
+        (_, xs, stack, _, Key(_, i, _, _)) if (at(xs, i) != 34) => failed(stack, At(i, Nil, Expected("object key"))),
+        (text, xs, stack, depth, Key(start, i, values, keys)) => match {
+            (Err(e)) => failed(stack, e),
+            (Ok((key, _))) if (Option.isSome(Dict.get(keys, key))) =>
+                failed(stack, At(i, Cons(Field(key), Nil), DuplicateKey(key))),
+            (Ok((key, end))) => {
+                colon := space(xs, end);
+                match {
+                    (58) => {
+                        frame := InField(start, key, i, values, keys);
+                        drive(text, xs, Cons(frame, stack), depth, Read(space(xs, colon + 1)))
+                    },
+                    (_) => failed(stack, At(colon, Cons(Field(key), Nil), Expected(":"))),
+                }(at(xs, colon))
+            },
+        }(string(text, xs, i + 1, i + 1)),
+
+        (_, xs, Nil, _, Ready(value, end)) => {
+            i := space(xs, end);
+            match {
+                (true) => Ok(value),
+                (false) => Err(At(i, Nil, TrailingInput)),
+            }(i == Array.size(xs))
+        },
+        (text, xs, Cons(InArray(start, values), rest), depth, Ready(value, end)) => {
+            i := space(xs, end);
+            items := Array.append(values, value);
+            match {
+                (93) => drive(text, xs, rest, depth + 1, Ready(Elements(start, items), i + 1)),
+                (44) => drive(text, xs, Cons(InArray(start, items), rest), depth, Read(space(xs, i + 1))),
+                (_) => failed(rest, At(i, Nil, Expected("comma or closing bracket"))),
+            }(at(xs, i))
+        },
+        (text, xs, Cons(InField(start, key, offset, values, keys), rest), depth, Ready(value, end)) => {
+            i := space(xs, end);
+            index := Dict.insert(keys, key, Array.size(values));
+            items := Array.append(values, (key, offset, value));
+            match {
+                (125) => drive(text, xs, rest, depth + 1, Ready(Members(start, items, index), i + 1)),
+                (44) => drive(text, xs, rest, depth, Key(start, space(xs, i + 1), items, index)),
+                (_) => failed(rest, At(i, Nil, Expected("comma or closing brace"))),
+            }(at(xs, i))
+        },
+    }
+    pub parseWithDepth :: usize -> Text -> Result(Error, Value) {
+        (limit, text) => {
+            xs := Text.bytes(text);
+            drive(text, xs, Nil, limit, Read(space(xs, 0)))
+        },
+    }
+    pub parse :: Text -> Result(Error, Value) { (text) => parseWithDepth(128, text) }
+    pub decode :: Text -> Result(Error, a) where Deserialize(a) {
+        (text) => {
+            x := parse(text)?;
+            deserialize(x)
+        },
+    }
+
+    comma :: Array(Text) -> usize -> Array(Text) {
+        (out, 0) => out,
+        (out, _) => Array.append(out, ","),
+    }
+
+    // One pending cursor per container keeps the rendering depth independent
+    // of the evaluator's call limit. Join fragments only once, at the root.
+    @tailrec
+    emitAll :: List(Output) -> Array(Text) -> Text {
+        (Nil, out) => Text.concat(out),
+        (Cons(Emit(NullValue(_)), rest), out) => emitAll(rest, Array.append(out, "null")),
+        (Cons(Emit(BooleanValue(_, b)), rest), out) => emitAll(rest, Array.append(out, show(b))),
+        (Cons(Emit(Numeric(_, raw)), rest), out) => emitAll(rest, Array.append(out, raw)),
+        (Cons(Emit(StringValue(_, s)), rest), out) => emitAll(rest, Array.append(out, Text.jsonString(s))),
+        (Cons(Emit(Elements(_, xs)), rest), out) =>
+            emitAll(Cons(EmitArray(xs, 0), rest), Array.append(out, "[")),
+        (Cons(Emit(Members(_, xs, _)), rest), out) =>
+            emitAll(Cons(EmitObject(xs, 0), rest), Array.append(out, "{")),
+        (Cons(EmitArray(xs, i), rest), out) => match {
+            (None) => emitAll(rest, Array.append(out, "]")),
+            (Some(child)) => emitAll(Cons(Emit(child), Cons(EmitArray(xs, i + 1), rest)), comma(out, i)),
+        }(Array.get(xs, i)),
+        (Cons(EmitObject(xs, i), rest), out) => match {
+            (None) => emitAll(rest, Array.append(out, "}")),
+            (Some((key, _, child))) => {
+                prefix := Array.append(Array.append(comma(out, i), Text.jsonString(key)), ":");
+                emitAll(Cons(Emit(child), Cons(EmitObject(xs, i + 1), rest)), prefix)
+            },
+        }(Array.get(xs, i)),
+    }
+
+    pub render :: Value -> Text { (x) => emitAll(Cons(Emit(x), Nil), []) }
+
+    @tailrec
+    decodeItems :: Array(Value) -> usize -> Array(a) -> Result(Error, Array(a)) where Deserialize(a) {
+        (xs, i, out) => match {
+            (None) => Ok(out),
+            (Some(x)) => match {
+                (Err(e)) => Err(prepend(Index(i), e)),
+                (Ok(child)) => decodeItems(xs, i + 1, Array.append(out, child)),
+            }(deserialize(x)),
+        }(Array.get(xs, i)),
+    }
+
+    pub decodeArray :: Value -> Result(Error, Array(a)) where Deserialize(a) {
+        (x) => {
+            xs := asArray(x)?;
+            decodeItems(xs, 0, [])
+        },
+    }
+
+    pub decodeTagged :: Value -> (Text -> usize -> Value -> Result(Error, a)) -> Result(Error, a) {
+        (Members(_, xs, _), decodeTag) if (Array.size(xs) == 1) => match {
+            (Some((tag, i, value))) => Result.mapError(e => prepend(Field(tag), e), decodeTag(tag, i, value)),
+            (None) => Err(At(0, Nil, Expected("one constructor"))),
+        }(Array.get(xs, 0)),
+        (x, _) => mismatch(x, "single-key object"),
+    }
+
+    @tailrec
+    known :: Array((Text, usize, Value)) -> usize -> List(Text) -> Result(Error, ()) {
+        (xs, i, names) => match {
+            (None) => Ok(()),
+            (Some((key, _, _))) if (List.any(name => name == key, names)) => known(xs, i + 1, names),
+            (Some((key, start, _))) => Err(At(start, Cons(Field(key), Nil), UnknownField(key))),
+        }(Array.get(xs, i)),
+    }
+
+    pub decodeRecord :: Value -> List(Text) -> (Value -> Result(Error, a)) -> Result(Error, a) {
+        (x, names, construct) => {
+            xs := entries(x)?;
+            _ := known(xs, 0, names)?;
+            construct(x)
+        },
+    }
+
+    floating :: (Text -> Option(a)) -> Value -> Result(Error, a) {
+        (convert, x) => {
+            raw := asNumber(x)?;
+            match {
+                (None) => Err(At(position(x), Nil, OutOfRange)),
+                (Some(n)) => Ok(n),
+            }(convert(raw))
+        },
+    }
+    pub asF32 :: Value -> Result(Error, f32) { (x) => floating(parseF32, x) }
+    pub asF64 :: Value -> Result(Error, f64) { (x) => floating(parseF64, x) }
+
+    @tailrec
+    exponentIndex :: Array(u8) -> usize -> usize {
+        (xs, i) => match {
+            (c) if (c == 69 || c == 101 || c == 255) => i,
+            (_) => exponentIndex(xs, i + 1),
+        }(at(xs, i)),
+    }
+
+    // Bound decimal expansion independently of the JSON number grammar.
+    decimalPower :: Text -> usize -> usize -> i32 -> Result(Error, i32) {
+        (text, i, _, _) if (i == Text.byteLength(text)) => Ok(0),
+        (text, i, start, limit) => match {
+            (Ok(n)) if (limit >= 0 && n >= 0 - limit && n <= limit) => Ok(n),
+            (_) => Err(At(start + i + 1, Nil, OutOfRange)),
+        }(Int.parse(Text.slice(text, i + 1, Text.byteLength(text)) orelse "")),
+    }
+    pub asDecimalWithLimit :: i32 -> Value -> Result(Error, Decimal.Decimal) {
+        (limit, x) => {
+            raw := asNumber(x)?;
+            i := exponentIndex(Text.bytes(raw), 0);
+            power := decimalPower(raw, i, position(x), limit)?;
+            n := Result.mapError(_ => At(position(x), Nil, InvalidNumber), Decimal.parse(Text.slice(raw, 0, i) orelse ""))?;
+            Result.mapError(_ => At(position(x), Nil, OutOfRange), Decimal.scaleByPowerOfTen(n, power))
+        },
+    }
+}

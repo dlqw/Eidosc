@@ -1,0 +1,20 @@
+descend :: i32 -> Array(i32) -> Array(i32) {
+    (0, xs) => xs.map(x => x + 1),
+    (n, xs) => {
+        child := fn() { descend(n - 1, xs) };
+        (left, right) := Parallel.join(child, child);
+        [get(left, 0) orelse 0, get(right, 1) orelse 0]
+    },
+}
+
+@export
+pub nested :: i32 -> i32 {
+    (n) => {
+        original := [n, n + 1];
+        result := descend(n, original);
+        (get(result, 0) orelse 0) + (get(result, 1) orelse 0) + (get(original, 0) orelse 0)
+    },
+}
+
+extern "C" verify_nested: () ->{FFI} i32;
+verify :: () => unsafe { verify_nested() };

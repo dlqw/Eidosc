@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="358" height="120" viewBox="0 0 358 120" role="img" aria-label="Eidos">
+<g transform="translate(0 0) scale(1)">
+<path fill="#008d95" d="M12 32 33 39 33 75.75 60 91.5 87 75.75 108 88 60 116 12 88Z"/>
+<path fill="#00c6b4" d="M33 40 60 28 60 49 33 64.75Z"/>
+<path fill="#6ef0d3" d="M12 32 60 4 108 32V56.5L33 100.25 12 88 87 44.25 60 28.5 33 44.25Z"/>
+<path fill="#00c6b4" d="M60 91.5 87 75.75 108 88 60 116Z"/>
+</g>
+<g transform="translate(127 29.6) scale(0.76)">
+<g transform="translate(0 0)">
+<path fill="#F8F7F2" fill-rule="evenodd" d="M0 5H56L48 18H15V34H48L40 47H15V63H56L48 76H0Z"/>
+</g>
+<g transform="translate(65 0)">
+<path fill="#F8F7F2" fill-rule="evenodd" d="M0 5H15V76H0Z"/>
+</g>
+<g transform="translate(95 0)">
+<path fill="#F8F7F2" fill-rule="evenodd" d="M0 5H27Q62 5 62 40Q62 76 27 76H0ZM15 18V63H26Q47 63 47 40Q47 18 26 18Z"/>
+</g>
+<g transform="translate(165 0)">
+<path fill="#F8F7F2" fill-rule="evenodd" d="M0 40C0 18 14 4 36 4S72 18 72 40C72 62 58 77 36 77S0 62 0 40ZM15 40Q15 64 36 64Q57 64 57 40Q57 17 36 17Q15 17 15 40Z"/>
+</g>
+<g transform="translate(243 0)">
+<path fill="#F8F7F2" fill-rule="evenodd" d="M9 55Q16 64 31 64Q43 64 43 56C43 43 3 52 3 25C3 11 16 4 31 4Q49 4 58 14L49 25Q42 17 30 17Q18 17 18 24C18 36 58 29 58 55Q58 77 30 77Q12 77 0 66Z"/>
+</g>
+</g>
+</svg>

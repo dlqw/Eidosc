@@ -1,0 +1,25 @@
+number :: Text -> Decimal.Decimal {
+    (s) => match {
+        (Ok(x)) => x,
+        (Err(_)) => Decimal.fromInt(0)
+    }(Decimal.parse(s)),
+}
+
+round :: Text -> Decimal.Rounding -> Result(Decimal.Error, Text) {
+    (x, mode) => map(Decimal.toText, Decimal.rescale(number(x), 2, mode)),
+}
+
+divide :: Text -> Text -> usize -> Decimal.Rounding -> Result(Decimal.Error, Text) {
+    (x, y, s, mode) => map(Decimal.toText, Decimal.divide(number(x), number(y), s, mode)),
+}
+
+main :: () => (
+    round("-2.345", Decimal.HalfEven),
+    round("-2.355", Decimal.HalfEven),
+    round("-0.005", Decimal.Floor),
+    round("0.005", Decimal.HalfDown),
+    round("1.009", Decimal.Exact),
+    divide("2", "3", 15, Decimal.HalfUp),
+    divide("2.000", "-0.03", 1, Decimal.TowardZero),
+    divide("0", "0", 1, Decimal.Exact)
+);

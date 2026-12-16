@@ -1,0 +1,22 @@
+parse :: Text -> u65535 {
+    (s) => Result.unwrapOr(0, Int.parse(s)),
+}
+
+main :: () {
+    fields := Text.lines(Result.unwrapOr("", File.readAllText(get(args(), 0) orelse "")));
+    left := Array.get(fields, 0) orelse "";
+    right := Array.get(fields, 1) orelse "";
+    start := Clock.monotonicNanos() orelse 0;
+    a := parse(left);
+    b := parse(right);
+    parsed := Clock.monotonicNanos() orelse 0;
+    q := a / b;
+    r := a % b;
+    divided := Clock.monotonicNanos() orelse 0;
+    p := a * b;
+    multiplied := Clock.monotonicNanos() orelse 0;
+    output := show((a, b, q, r, p));
+    formatted := Clock.monotonicNanos() orelse 0;
+    _ := println(output);
+    println((parsed - start, divided - parsed, multiplied - divided, formatted - multiplied))
+}

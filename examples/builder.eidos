@@ -1,0 +1,8 @@
+squares :: i32 -> Array(i32) {
+    (x) => buildArray(b => {
+        _ := push(b, x);
+        push(b, x * x)
+    }),
+}
+
+main :: () => squares(7);

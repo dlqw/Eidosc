@@ -1,0 +1,13 @@
+@repr(C) pub Four :: union { Four(f32, f32, f32, f32) }
+
+@export pub rounding :: Four -> f32 -> f32 -> Four {
+    (Four(a,b,c,d), gain, bias) => {
+        input := load([a,b,c,d],0) orelse splat(0.0);
+        output := lanes(affine4(gain,bias,input));
+        Four(get(output,0) orelse 0.0, get(output,1) orelse 0.0,
+             get(output,2) orelse 0.0, get(output,3) orelse 0.0)
+    },
+}
+
+extern "C" verify_rounding: () ->{FFI} i32;
+verify :: () => unsafe { verify_rounding() };

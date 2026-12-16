@@ -1,0 +1,5 @@
+main :: () {
+    id := Regex.compile("\\b[A-Z]{2,3}-\\d+\\b")?;
+    text := "海 AB-12, XYZ-3";
+    Ok((Regex.findAll(id, text), Regex.replaceAll(id, "#", text)))
+}

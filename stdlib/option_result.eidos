@@ -1,0 +1,124 @@
+Option :: module {
+    pub isSome :: Option(a) -> bool {
+        (Some(_)) => true,
+        (None) => false,
+    }
+    pub isNone :: Option(a) -> bool {
+        (Some(_)) => false,
+        (None) => true,
+    }
+    pub map :: (a ->{e} b) -> Option(a) ->{e} Option(b) {
+        (_, None) => None,
+        (f, Some(x)) => Some(f(x)),
+    }
+    pub andThen :: (a ->{e} Option(b)) -> Option(a) ->{e} Option(b) {
+        (_, None) => None,
+        (f, Some(x)) => f(x),
+    }
+    pub filter :: (a ->{e} bool) -> Option(a) ->{e} Option(a) {
+        (_, None) => None,
+        (p, Some(x)) => match {
+            (true) => Some(x),
+            (false) => None,
+        }(p(x)),
+    }
+    pub flatten :: Option(Option(a)) -> Option(a) {
+        (None) => None,
+        (Some(x)) => x,
+    }
+    pub zip :: Option(a) -> Option(b) -> Option((a, b)) {
+        (Some(x), Some(y)) => Some((x, y)),
+        (_, _) => None,
+    }
+    pub zipWith :: (a -> b ->{e} c) -> Option(a) -> Option(b) ->{e} Option(c) {
+        (f, Some(x), Some(y)) => Some(f(x, y)),
+        (_, _, _) => None,
+    }
+    pub unwrapOr :: a -> Option(a) -> a {
+        (fallback, None) => fallback,
+        (_, Some(x)) => x,
+    }
+    pub unwrapOrElse :: (() ->{e} a) -> Option(a) ->{e} a {
+        (fallback, None) => fallback(),
+        (_, Some(x)) => x,
+    }
+    pub orElse :: (() ->{e} Option(a)) -> Option(a) ->{e} Option(a) {
+        (fallback, None) => fallback(),
+        (_, value) => value,
+    }
+    pub toResult :: err -> Option(a) -> Result(err, a) {
+        (error, None) => Err(error),
+        (_, Some(x)) => Ok(x),
+    }
+    pub toResultElse :: (() ->{e} err) -> Option(a) ->{e} Result(err, a) {
+        (error, None) => Err(error()),
+        (_, Some(x)) => Ok(x),
+    }
+    pub transpose :: Option(Result(err, a)) -> Result(err, Option(a)) {
+        (None) => Ok(None),
+        (Some(Err(error))) => Err(error),
+        (Some(Ok(x))) => Ok(Some(x)),
+    }
+}
+
+Result :: module {
+    pub isOk :: Result(err, a) -> bool {
+        (Ok(_)) => true,
+        (Err(_)) => false,
+    }
+    pub isErr :: Result(err, a) -> bool {
+        (Ok(_)) => false,
+        (Err(_)) => true,
+    }
+    pub map :: (a ->{e} b) -> Result(err, a) ->{e} Result(err, b) {
+        (_, Err(error)) => Err(error),
+        (f, Ok(x)) => Ok(f(x)),
+    }
+    pub mapError :: (err ->{e} other) -> Result(err, a) ->{e} Result(other, a) {
+        (f, Err(error)) => Err(f(error)),
+        (_, Ok(x)) => Ok(x),
+    }
+    pub andThen :: (a ->{e} Result(err, b)) -> Result(err, a) ->{e} Result(err, b) {
+        (_, Err(error)) => Err(error),
+        (f, Ok(x)) => f(x),
+    }
+    pub flatten :: Result(err, Result(err, a)) -> Result(err, a) {
+        (Err(error)) => Err(error),
+        (Ok(x)) => x,
+    }
+    pub zip :: Result(err, a) -> Result(err, b) -> Result(err, (a, b)) {
+        (Err(error), _) => Err(error),
+        (_, Err(error)) => Err(error),
+        (Ok(x), Ok(y)) => Ok((x, y)),
+    }
+    pub zipWith :: (a -> b ->{e} c) -> Result(err, a) -> Result(err, b) ->{e} Result(err, c) {
+        (_, Err(error), _) => Err(error),
+        (_, _, Err(error)) => Err(error),
+        (f, Ok(x), Ok(y)) => Ok(f(x, y)),
+    }
+    pub unwrapOr :: a -> Result(err, a) -> a {
+        (fallback, Err(_)) => fallback,
+        (_, Ok(x)) => x,
+    }
+    pub unwrapOrElse :: (err ->{e} a) -> Result(err, a) ->{e} a {
+        (fallback, Err(error)) => fallback(error),
+        (_, Ok(x)) => x,
+    }
+    pub orElse :: (err ->{e} Result(other, a)) -> Result(err, a) ->{e} Result(other, a) {
+        (fallback, Err(error)) => fallback(error),
+        (_, Ok(x)) => Ok(x),
+    }
+    pub toOption :: Result(err, a) -> Option(a) {
+        (Err(_)) => None,
+        (Ok(x)) => Some(x),
+    }
+    pub error :: Result(err, a) -> Option(err) {
+        (Err(error)) => Some(error),
+        (Ok(_)) => None,
+    }
+    pub transpose :: Result(err, Option(a)) -> Option(Result(err, a)) {
+        (Err(error)) => Some(Err(error)),
+        (Ok(None)) => None,
+        (Ok(Some(x))) => Some(Ok(x)),
+    }
+}

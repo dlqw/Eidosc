@@ -1,0 +1,15 @@
+@repr(C)
+pub Size :: union { Size(u32, u32) }
+
+@export
+pub transpose :: Size -> Size {
+    (Size(w, h)) => Size(h, w),
+}
+
+extern "C" device_size: u32 ->{FFI} Size;
+
+dimensions :: Size -> (u32, u32) {
+    (Size(w, h)) => (w, h),
+}
+
+main :: () => dimensions(unsafe { device_size(7) });

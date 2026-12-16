@@ -1,0 +1,8 @@
+main :: () {
+    rows := Text.lines("  海,风  \r\n 🌱,雨\n");
+    clean := rows.map(Text.trim);
+    names := Text.replace(",", " ", Text.join(" / ", clean));
+    first := Text.slice(names, 0, 3);
+    bytes := Text.bytes(names);
+    (names, first, Text.scalarCount(names), Text.byteLength(names), Text.fromBytes(bytes) == Some(names))
+}
