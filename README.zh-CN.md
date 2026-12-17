@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="website/README.md#playground">Playground</a> · <a href="docs/compiler.md">编译器</a> · <a href="docs/api.md">标准库</a>
+  <a href="README.md">English</a> · 简体中文 · <a href="https://rdququ.top/Eidosc/">官网</a> · <a href="https://rdququ.top/Eidosc/playground.html">Playground</a> · <a href="docs/compiler.md">编译器</a> · <a href="docs/api.md">标准库</a>
 </p>
 
 **Eidos 是一门静态类型的函数式编程语言。** 你可以用解释器直接运行 Eidos 程序，也可以通过 LLVM 将它编译成原生可执行文件。
@@ -43,7 +43,7 @@ main :: () {
 
 ## 使用 Eidos
 
-你可以在 [Playground](website/README.md#playground) 中直接运行代码。[编译器指南](docs/compiler.md)和[项目指南](docs/projects.md)介绍了如何在本地编译程序和管理依赖。
+你可以在 [Playground](https://rdququ.top/Eidosc/playground.html) 中直接运行代码。[编译器指南](docs/compiler.md)和[项目指南](docs/projects.md)介绍了如何在本地编译程序和管理依赖。
 
 ## 示例项目
 
