@@ -1,0 +1,319 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/build_cost.rs · Eidos</title><meta name="description" content="Eidos · benchmarks/build_cost.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/build_cost.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Repeated paired builds. Check generated IR against fresh builds, then</span>
+<span id="L2">//! independently validate the linked code outside the timed intervals.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use eidosc::{CacheStats, Session};</span>
+<span id="L5">use std::{collections::BTreeSet, fmt::Write as _};</span>
+<span id="L6"></span>
+<span id="L7">const MANIFEST: &amp;str = r#&quot;[package]</span>
+<span id="L8">name = &quot;measure&quot;</span>
+<span id="L9">version = &quot;0.1.0&quot;</span>
+<span id="L10">entry = &quot;main.eidos&quot;</span>
+<span id="L11"></span>
+<span id="L12">[modules]</span>
+<span id="L13">Model = &quot;model.eidos&quot;</span>
+<span id="L14">&quot;#;</span>
+<span id="L15">const PHASES: [&amp;str; 3] = [&quot;full&quot;, &quot;unchanged&quot;, &quot;edit&quot;];</span>
+<span id="L16"></span>
+<span id="L17">struct Case {</span>
+<span id="L18">    path: PathBuf,</span>
+<span id="L19">    count: usize,</span>
+<span id="L20">    implementation: &amp;'static str,</span>
+<span id="L21">}</span>
+<span id="L22"></span>
+<span id="L23">impl Case {</span>
+<span id="L24">    fn prepare(settings: &amp;Settings, count: usize, derived: bool) -&gt; Result&lt;Self&gt; {</span>
+<span id="L25">        let implementation = if derived { &quot;derived&quot; } else { &quot;manual&quot; };</span>
+<span id="L26">        let path = settings.dir.join(format!(&quot;{implementation}-{count}&quot;));</span>
+<span id="L27">        fs::create_dir(&amp;path)?;</span>
+<span id="L28">        fs::write(path.join(&quot;Eidos.toml&quot;), MANIFEST)?;</span>
+<span id="L29">        let mut model = String::from(&quot;apply :: (xs) =&gt; map(x =&gt; x+1, xs);\n&quot;);</span>
+<span id="L30">        for i in 0..count {</span>
+<span id="L31">            if derived {</span>
+<span id="L32">                model.push_str(&quot;@derive(Functor) &quot;);</span>
+<span id="L33">            }</span>
+<span id="L34">            writeln!(model, &quot;Slot{i} :: union(a) {{ Slot{i}(a) }}&quot;)?;</span>
+<span id="L35">            if !derived {</span>
+<span id="L36">                writeln!(</span>
+<span id="L37">                    model,</span>
+<span id="L38">                    &quot;impl Functor(Slot{i}) {{ map :: match {{ (f,Slot{i}(x)) =&gt; Slot{i}(f(x)) }} }}&quot;</span>
+<span id="L39">                )?;</span>
+<span id="L40">            }</span>
+<span id="L41">            writeln!(</span>
+<span id="L42">                model,</span>
+<span id="L43">                &quot;read{i} :: Slot{i}(i32) -&gt; i32 {{ (Slot{i}(x)) =&gt; x }}&quot;</span>
+<span id="L44">            )?;</span>
+<span id="L45">            writeln!(</span>
+<span id="L46">                model,</span>
+<span id="L47">                &quot;pub run{i} :: i32 -&gt; i32 {{ (x) =&gt; read{i}(apply(Slot{i}(x))) }}&quot;</span>
+<span id="L48">            )?;</span>
+<span id="L49">        }</span>
+<span id="L50">        fs::write(path.join(&quot;model.eidos&quot;), model)?;</span>
+<span id="L51">        let calls = (0..count)</span>
+<span id="L52">            .map(|i| format!(&quot;Model.run{i}(x)&quot;))</span>
+<span id="L53">            .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L54">            .join(&quot; + &quot;);</span>
+<span id="L55">        for bias in [1, 2] {</span>
+<span id="L56">            fs::write(</span>
+<span id="L57">                path.join(format!(&quot;input{bias}.eidos&quot;)),</span>
+<span id="L58">                format!(</span>
+<span id="L59">                    &quot;bias :: i32 -&gt; i32 {{ (n) =&gt; n+{bias} }}\n@export pub sample :: i32 -&gt; i32 {{ (n) =&gt; {{ x := bias(n); {calls} }} }}\nmain :: () =&gt; sample(11);\n&quot;</span>
+<span id="L60">                ),</span>
+<span id="L61">            )?;</span>
+<span id="L62">        }</span>
+<span id="L63">        Ok(Self {</span>
+<span id="L64">            path,</span>
+<span id="L65">            count,</span>
+<span id="L66">            implementation,</span>
+<span id="L67">        })</span>
+<span id="L68">    }</span>
+<span id="L69">    fn select(&amp;self, bias: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L70">        fs::copy(</span>
+<span id="L71">            self.path.join(format!(&quot;input{bias}.eidos&quot;)),</span>
+<span id="L72">            self.path.join(&quot;main.eidos&quot;),</span>
+<span id="L73">        )?;</span>
+<span id="L74">        Ok(())</span>
+<span id="L75">    }</span>
+<span id="L76">    fn build(&amp;self, session: &amp;mut Session, cache: &amp;Path) -&gt; Result&lt;(Sample, String)&gt; {</span>
+<span id="L77">        let begin = Instant::now();</span>
+<span id="L78">        let project = Project::open(&amp;self.path)?;</span>
+<span id="L79">        let checked = session.analyze(&amp;project)?;</span>
+<span id="L80">        let analysis = begin.elapsed();</span>
+<span id="L81">        let unit = checked.compile_llvm(None, None)?;</span>
+<span id="L82">        let cfg = Build {</span>
+<span id="L83">            emit: Emit::Object,</span>
+<span id="L84">            output: self.path.join(&quot;module.o&quot;),</span>
+<span id="L85">            native_cpu: false,</span>
+<span id="L86">            scalar: false,</span>
+<span id="L87">            links: vec![],</span>
+<span id="L88">        };</span>
+<span id="L89">        let hit = cfg.write_llvm_cached(&amp;unit, cache)?;</span>
+<span id="L90">        let total = begin.elapsed();</span>
+<span id="L91">        let sample = Sample {</span>
+<span id="L92">            total_ns: total.as_nanos(),</span>
+<span id="L93">            analysis_ns: analysis.as_nanos(),</span>
+<span id="L94">            hit,</span>
+<span id="L95">            stats: session.stats(),</span>
+<span id="L96">            bytes: cfg.output.metadata()?.len(),</span>
+<span id="L97">        };</span>
+<span id="L98">        Ok((sample, unit.source))</span>
+<span id="L99">    }</span>
+<span id="L100">    fn oracle(&amp;self, bias: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L101">        self.select(bias)?;</span>
+<span id="L102">        let project = Project::open(&amp;self.path)?;</span>
+<span id="L103">        let program = project.analyze()?;</span>
+<span id="L104">        let expected = (11 + bias + 1) * self.count;</span>
+<span id="L105">        if program.interpret(&quot;main&quot;)?.trim() != expected.to_string() {</span>
+<span id="L106">            return Err(&quot;interpreter result mismatch&quot;.into());</span>
+<span id="L107">        }</span>
+<span id="L108">        let reference = program.compile_llvm(None, None)?.source;</span>
+<span id="L109">        fs::write(self.path.join(format!(&quot;reference{bias}.ll&quot;)), &amp;reference)?;</span>
+<span id="L110">        Ok(reference)</span>
+<span id="L111">    }</span>
+<span id="L112">    fn check_object(&amp;self, bias: usize, phase: &amp;str) -&gt; Result&lt;()&gt; {</span>
+<span id="L113">        let object = format!(&quot;{phase}.o&quot;);</span>
+<span id="L114">        fs::copy(self.path.join(&quot;module.o&quot;), self.path.join(&amp;object))?;</span>
+<span id="L115">        let oracle = format!(</span>
+<span id="L116">            &quot;extern int ed_sample(int);\nint main(void) {{ for(int n=-16;n&lt;=16;++n) if(ed_sample(n)!=(n+{bias}+1)*{}) return 1; return 0; }}\n&quot;,</span>
+<span id="L117">            self.count</span>
+<span id="L118">        );</span>
+<span id="L119">        let driver = format!(&quot;{phase}.c&quot;);</span>
+<span id="L120">        let exe = executable(phase);</span>
+<span id="L121">        fs::write(self.path.join(&amp;driver), oracle)?;</span>
+<span id="L122">        let clang = env::var_os(&quot;CLANG&quot;).unwrap_or_else(|| &quot;clang&quot;.into());</span>
+<span id="L123">        let link = Command::new(clang)</span>
+<span id="L124">            .current_dir(&amp;self.path)</span>
+<span id="L125">            .args([&amp;driver, &amp;object, &quot;-o&quot;, &amp;exe])</span>
+<span id="L126">            .output()?;</span>
+<span id="L127">        if !link.status.success() {</span>
+<span id="L128">            return Err(String::from_utf8_lossy(&amp;link.stderr).into_owned().into());</span>
+<span id="L129">        }</span>
+<span id="L130">        if !Command::new(self.path.join(exe).canonicalize()?)</span>
+<span id="L131">            .status()?</span>
+<span id="L132">            .success()</span>
+<span id="L133">        {</span>
+<span id="L134">            return Err(&quot;native result mismatch&quot;.into());</span>
+<span id="L135">        }</span>
+<span id="L136">        let listing = Command::new(&quot;llvm-objdump&quot;)</span>
+<span id="L137">            .current_dir(&amp;self.path)</span>
+<span id="L138">            .args([&quot;-dr&quot;, &quot;--no-show-raw-insn&quot;, &amp;object])</span>
+<span id="L139">            .output()?;</span>
+<span id="L140">        if !listing.status.success()</span>
+<span id="L141">            || !String::from_utf8_lossy(&amp;listing.stdout).contains(&quot;ed_sample&quot;)</span>
+<span id="L142">        {</span>
+<span id="L143">            return Err(&quot;missing native benchmark symbol&quot;.into());</span>
+<span id="L144">        }</span>
+<span id="L145">        fs::write(self.path.join(format!(&quot;{phase}.asm&quot;)), listing.stdout)?;</span>
+<span id="L146">        Ok(())</span>
+<span id="L147">    }</span>
+<span id="L148"></span>
+<span id="L149">    fn measure(&amp;self, settings: &amp;Settings, raw: &amp;mut fs::File, summary: &amp;mut String) -&gt; Result&lt;()&gt; {</span>
+<span id="L150">        let references = [self.oracle(1)?, self.oracle(2)?];</span>
+<span id="L151">        let mut series: [Vec&lt;Sample&gt;; 3] = Default::default();</span>
+<span id="L152">        for round in 0..=settings.warm + settings.count {</span>
+<span id="L153">            let cache = tempfile::tempdir_in(&amp;self.path)?;</span>
+<span id="L154">            let mut session = Session::default();</span>
+<span id="L155">            let mut full = None;</span>
+<span id="L156">            for (index, phase) in PHASES.iter().enumerate() {</span>
+<span id="L157">                let bias = if index == 2 { 2 } else { 1 };</span>
+<span id="L158">                if index != 1 {</span>
+<span id="L159">                    self.select(bias)?;</span>
+<span id="L160">                }</span>
+<span id="L161">                let (sample, ir) = self.build(&amp;mut session, cache.path())?;</span>
+<span id="L162">                if ir != references[bias - 1] {</span>
+<span id="L163">                    return Err(</span>
+<span id="L164">                        format!(&quot;inconsistent {phase} LLVM IR in {}&quot;, self.path.display()).into(),</span>
+<span id="L165">                    );</span>
+<span id="L166">                }</span>
+<span id="L167">                let bytes = fs::read(self.path.join(&quot;module.o&quot;))?;</span>
+<span id="L168">                match index {</span>
+<span id="L169">                    0 =&gt; full = Some(bytes),</span>
+<span id="L170">                    1 if full.as_ref() != Some(&amp;bytes) =&gt; {</span>
+<span id="L171">                        return Err(&quot;restored object mismatch&quot;.into());</span>
+<span id="L172">                    }</span>
+<span id="L173">                    _ =&gt; {}</span>
+<span id="L174">                }</span>
+<span id="L175">                if round == 0 {</span>
+<span id="L176">                    self.check_object(bias, phase)?;</span>
+<span id="L177">                }</span>
+<span id="L178">                if round &gt; settings.warm {</span>
+<span id="L179">                    let samples = &amp;mut series[index];</span>
+<span id="L180">                    sample.record(raw, self, phase, samples.len())?;</span>
+<span id="L181">                    samples.push(sample);</span>
+<span id="L182">                }</span>
+<span id="L183">            }</span>
+<span id="L184">        }</span>
+<span id="L185">        for (phase, samples) in PHASES.iter().zip(&amp;series) {</span>
+<span id="L186">            summarize(summary, self, phase, samples)?;</span>
+<span id="L187">        }</span>
+<span id="L188">        Ok(())</span>
+<span id="L189">    }</span>
+<span id="L190">}</span>
+<span id="L191">struct Sample {</span>
+<span id="L192">    total_ns: u128,</span>
+<span id="L193">    analysis_ns: u128,</span>
+<span id="L194">    hit: bool,</span>
+<span id="L195">    stats: CacheStats,</span>
+<span id="L196">    bytes: u64,</span>
+<span id="L197">}</span>
+<span id="L198">impl Sample {</span>
+<span id="L199">    fn record(&amp;self, raw: &amp;mut fs::File, case: &amp;Case, phase: &amp;str, index: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L200">        writeln!(</span>
+<span id="L201">            raw,</span>
+<span id="L202">            &quot;{}\t{}\t{phase}\t{index}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}&quot;,</span>
+<span id="L203">            case.implementation,</span>
+<span id="L204">            case.count,</span>
+<span id="L205">            self.total_ns,</span>
+<span id="L206">            self.analysis_ns,</span>
+<span id="L207">            self.stats.parsed,</span>
+<span id="L208">            self.stats.reused,</span>
+<span id="L209">            u8::from(self.stats.reused_analysis),</span>
+<span id="L210">            u8::from(self.stats.reused_macro_stage),</span>
+<span id="L211">            self.stats.reused_derivations,</span>
+<span id="L212">            self.stats.inferred_functions,</span>
+<span id="L213">            self.stats.reused_functions,</span>
+<span id="L214">            u8::from(self.hit),</span>
+<span id="L215">            self.bytes</span>
+<span id="L216">        )?;</span>
+<span id="L217">        Ok(())</span>
+<span id="L218">    }</span>
+<span id="L219">}</span>
+<span id="L220">fn summarize(output: &amp;mut String, case: &amp;Case, phase: &amp;str, samples: &amp;[Sample]) -&gt; Result&lt;()&gt; {</span>
+<span id="L221">    let mut times = samples</span>
+<span id="L222">        .iter()</span>
+<span id="L223">        .map(|s| s.total_ns as f64 / 1e6)</span>
+<span id="L224">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L225">    times.sort_by(f64::total_cmp);</span>
+<span id="L226">    let n = samples.len() as f64;</span>
+<span id="L227">    let reused = samples.iter().map(|s| s.stats.reused).sum::&lt;usize&gt;() as f64;</span>
+<span id="L228">    let parsed = samples.iter().map(|s| s.stats.parsed).sum::&lt;usize&gt;() as f64;</span>
+<span id="L229">    let analysis = samples.iter().filter(|s| s.stats.reused_analysis).count() as f64 / n;</span>
+<span id="L230">    let inferred = samples</span>
+<span id="L231">        .iter()</span>
+<span id="L232">        .map(|s| s.stats.inferred_functions)</span>
+<span id="L233">        .sum::&lt;usize&gt;() as f64</span>
+<span id="L234">        / n;</span>
+<span id="L235">    let restored = samples</span>
+<span id="L236">        .iter()</span>
+<span id="L237">        .map(|s| s.stats.reused_functions)</span>
+<span id="L238">        .sum::&lt;usize&gt;() as f64</span>
+<span id="L239">        / n;</span>
+<span id="L240">    let hits = samples.iter().filter(|s| s.hit).count() as f64 / n;</span>
+<span id="L241">    let stages = samples</span>
+<span id="L242">        .iter()</span>
+<span id="L243">        .filter(|s| s.stats.reused_macro_stage)</span>
+<span id="L244">        .count() as f64</span>
+<span id="L245">        / n;</span>
+<span id="L246">    let derived = samples</span>
+<span id="L247">        .iter()</span>
+<span id="L248">        .map(|s| s.stats.reused_derivations)</span>
+<span id="L249">        .sum::&lt;usize&gt;() as f64</span>
+<span id="L250">        / n;</span>
+<span id="L251">    let (min, max) = samples</span>
+<span id="L252">        .iter()</span>
+<span id="L253">        .map(|s| s.bytes)</span>
+<span id="L254">        .fold((u64::MAX, 0), |(a, b), v| (a.min(v), b.max(v)));</span>
+<span id="L255">    writeln!(</span>
+<span id="L256">        output,</span>
+<span id="L257">        &quot;{}\t{}\t{phase}\t{:.4}\t{:.4}\t{:.5}\t{analysis:.5}\t{stages:.5}\t{derived:.2}\t{inferred:.2}\t{restored:.2}\t{hits:.5}\t{min}\t{max}&quot;,</span>
+<span id="L258">        case.implementation,</span>
+<span id="L259">        case.count,</span>
+<span id="L260">        rank(&amp;times, 50),</span>
+<span id="L261">        rank(&amp;times, 95),</span>
+<span id="L262">        reused / (reused + parsed)</span>
+<span id="L263">    )?;</span>
+<span id="L264">    Ok(())</span>
+<span id="L265">}</span>
+<span id="L266">impl Settings {</span>
+<span id="L267">    pub(super) fn build_cost(&amp;self) -&gt; Result&lt;()&gt; {</span>
+<span id="L268">        let counts = BTreeSet::from([1, self.n.isqrt(), self.n]);</span>
+<span id="L269">        let mut metadata = self.identity()?;</span>
+<span id="L270">        metadata[&quot;instance_counts&quot;] = json!(counts);</span>
+<span id="L271">        metadata[&quot;phases&quot;] = json!(PHASES);</span>
+<span id="L272">        fs::write(</span>
+<span id="L273">            self.dir.join(&quot;metadata.json&quot;),</span>
+<span id="L274">            serde_json::to_vec_pretty(&amp;metadata)?,</span>
+<span id="L275">        )?;</span>
+<span id="L276">        let mut raw = fs::File::create(self.dir.join(&quot;builds.tsv&quot;))?;</span>
+<span id="L277">        writeln!(</span>
+<span id="L278">            raw,</span>
+<span id="L279">            &quot;implementation\tinstances\tphase\tsample\ttotal_ns\tanalysis_ns\tparsed\treused\tanalysis_hit\tmacro_stage_hit\tderivations_reused\tfunctions_inferred\tfunctions_reused\tobject_hit\tobject_bytes&quot;</span>
+<span id="L280">        )?;</span>
+<span id="L281">        let mut summary = String::from(</span>
+<span id="L282">            &quot;implementation\tinstances\tphase\tp50_ms\tp95_ms\tfile_reuse\tanalysis_hit_rate\tmacro_stage_hit_rate\tmean_derivations_reused\tmean_functions_inferred\tmean_functions_reused\tobject_hit_rate\tmin_bytes\tmax_bytes\n&quot;,</span>
+<span id="L283">        );</span>
+<span id="L284">        for count in counts {</span>
+<span id="L285">            for derived in [false, true] {</span>
+<span id="L286">                let case = Case::prepare(self, count, derived)?;</span>
+<span id="L287">                case.measure(self, &amp;mut raw, &amp;mut summary)?;</span>
+<span id="L288">                fs::write(self.dir.join(&quot;build_summary.tsv&quot;), &amp;summary)?;</span>
+<span id="L289">            }</span>
+<span id="L290">        }</span>
+<span id="L291">        print!(&quot;{summary}&quot;);</span>
+<span id="L292">        Ok(())</span>
+<span id="L293">    }</span>
+<span id="L294">}</span>
+<span id="L295"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

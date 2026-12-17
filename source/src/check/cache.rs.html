@@ -1,0 +1,245 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/check/cache.rs · Eidos</title><meta name="description" content="Eidos · src/check/cache.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/check/cache.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/check/cache.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/check/cache.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Cache completed inference groups, including mutually recursive bodies.</span>
+<span id="L2">//! Inputs are captured after untyped macro expansion. Outputs precede CTFE,</span>
+<span id="L3">//! inlining and contract checking, which must still see the current bodies.</span>
+<span id="L4">use super::*;</span>
+<span id="L5">use std::sync::Arc;</span>
+<span id="L6">mod environment;</span>
+<span id="L7">use environment::Environment;</span>
+<span id="L8">mod positions;</span>
+<span id="L9">use positions::Positions;</span>
+<span id="L10"></span>
+<span id="L11">#[derive(Clone, Default)]</span>
+<span id="L12">pub(crate) struct Cache {</span>
+<span id="L13">    snapshot: Option&lt;Arc&lt;Snapshot&gt;&gt;,</span>
+<span id="L14">    pub reused: usize,</span>
+<span id="L15">    pub inferred: usize,</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">struct Snapshot {</span>
+<span id="L19">    scope: Environment,</span>
+<span id="L20">    groups: Map&lt;String, Arc&lt;Group&gt;&gt;,</span>
+<span id="L21">}</span>
+<span id="L22"></span>
+<span id="L23">#[derive(Default)]</span>
+<span id="L24">pub(super) struct Trace {</span>
+<span id="L25">    inputs: Map&lt;String, Function&gt;,</span>
+<span id="L26">    imports: Map&lt;String, Symbol&gt;,</span>
+<span id="L27">    declared: Map&lt;String, (Ty, Vec&lt;Bound&gt;, bool)&gt;,</span>
+<span id="L28">    protocols: Set&lt;String&gt;,</span>
+<span id="L29">    spellings: Set&lt;String&gt;,</span>
+<span id="L30">    pub typed_macro: bool,</span>
+<span id="L31">}</span>
+<span id="L32"></span>
+<span id="L33">impl Trace {</span>
+<span id="L34">    pub fn protocol(&amp;mut self, name: &amp;str) {</span>
+<span id="L35">        self.protocols.insert(name.to_owned());</span>
+<span id="L36">    }</span>
+<span id="L37">    pub fn lookup(&amp;mut self, name: &amp;str) {</span>
+<span id="L38">        let spelling = environment::spelling(name);</span>
+<span id="L39">        if !self.spellings.contains(spelling) {</span>
+<span id="L40">            self.spellings.insert(spelling.to_owned());</span>
+<span id="L41">        }</span>
+<span id="L42">    }</span>
+<span id="L43">    pub fn dynamic_types(&amp;mut self, ty: &amp;Ty) {</span>
+<span id="L44">        match ty {</span>
+<span id="L45">            Ty::App(head, class) if matches!(&amp;**head, Ty::Name(n) if n==&quot;dyn&quot;) =&gt; {</span>
+<span id="L46">                self.protocol(class.root())</span>
+<span id="L47">            }</span>
+<span id="L48">            Ty::App(head, arg) =&gt; {</span>
+<span id="L49">                self.dynamic_types(head);</span>
+<span id="L50">                self.dynamic_types(arg);</span>
+<span id="L51">            }</span>
+<span id="L52">            Ty::Tuple(items) =&gt; items.iter().for_each(|item| self.dynamic_types(item)),</span>
+<span id="L53">            Ty::Fn(input, _, output) =&gt; {</span>
+<span id="L54">                self.dynamic_types(input);</span>
+<span id="L55">                self.dynamic_types(output);</span>
+<span id="L56">            }</span>
+<span id="L57">            Ty::Forall(_, body) =&gt; self.dynamic_types(body),</span>
+<span id="L58">            _ =&gt; {}</span>
+<span id="L59">        }</span>
+<span id="L60">    }</span>
+<span id="L61">    pub fn declaration(&amp;mut self, key: &amp;str, f: &amp;Function, ty: &amp;Ty) {</span>
+<span id="L62">        self.declared</span>
+<span id="L63">            .entry(key.into())</span>
+<span id="L64">            .or_insert_with(|| (ty.clone(), f.requires.clone(), f.head.public));</span>
+<span id="L65">    }</span>
+<span id="L66">    pub fn observe(&amp;mut self, w: &amp;World, name: &amp;str) {</span>
+<span id="L67">        if self.inputs.contains_key(name) {</span>
+<span id="L68">            // A pending symbol belongs to this group, not its imports.</span>
+<span id="L69">            return;</span>
+<span id="L70">        }</span>
+<span id="L71">        if let Some(symbol) = w.names.get(name) {</span>
+<span id="L72">            self.imports</span>
+<span id="L73">                .entry(name.into())</span>
+<span id="L74">                .or_insert_with(|| symbol.clone());</span>
+<span id="L75">        } else {</span>
+<span id="L76">            self.inputs.insert(name.into(), w.functions[name].clone());</span>
+<span id="L77">        }</span>
+<span id="L78">    }</span>
+<span id="L79">    fn matches_dependencies(&amp;self, w: &amp;World) -&gt; bool {</span>
+<span id="L80">        self.inputs.keys().all(|key| !w.names.contains_key(key))</span>
+<span id="L81">            &amp;&amp; self.declared.iter().all(|(name, (ty, bounds, public))| {</span>
+<span id="L82">                w.functions.get(name).is_some_and(|f| {</span>
+<span id="L83">                    f.sig.as_ref() == Some(ty) &amp;&amp; &amp;f.requires == bounds &amp;&amp; &amp;f.head.public == public</span>
+<span id="L84">                })</span>
+<span id="L85">            })</span>
+<span id="L86">            &amp;&amp; self</span>
+<span id="L87">                .imports</span>
+<span id="L88">                .iter()</span>
+<span id="L89">                .all(|(key, s)| w.names.get(key).is_some_and(|live| same_scheme(s, live)))</span>
+<span id="L90">    }</span>
+<span id="L91">}</span>
+<span id="L92"></span>
+<span id="L93">// Compare the same fresh instantiation that lookup would see. Solver IDs</span>
+<span id="L94">// can move after an unrelated edit without changing the imported scheme.</span>
+<span id="L95">fn same_scheme(a: &amp;Symbol, b: &amp;Symbol) -&gt; bool {</span>
+<span id="L96">    if a == b {</span>
+<span id="L97">        return true;</span>
+<span id="L98">    }</span>
+<span id="L99">    let fresh = |s: &amp;Symbol| Solver::default().instantiate(&amp;s.ty, &amp;s.bounds, &amp;Set::new());</span>
+<span id="L100">    a.module == b.module</span>
+<span id="L101">        &amp;&amp; a.public == b.public</span>
+<span id="L102">        &amp;&amp; a.arity == b.arity</span>
+<span id="L103">        &amp;&amp; a.origin == b.origin</span>
+<span id="L104">        &amp;&amp; a.evidence == b.evidence</span>
+<span id="L105">        &amp;&amp; a.rows == b.rows</span>
+<span id="L106">        &amp;&amp; fresh(a) == fresh(b)</span>
+<span id="L107">}</span>
+<span id="L108"></span>
+<span id="L109">struct Group {</span>
+<span id="L110">    trace: Trace,</span>
+<span id="L111">    results: Map&lt;String, (Function, Symbol)&gt;,</span>
+<span id="L112">    substitutions: Fragment,</span>
+<span id="L113">    warnings: Vec&lt;Error&gt;,</span>
+<span id="L114">}</span>
+<span id="L115"></span>
+<span id="L116">impl Group {</span>
+<span id="L117">    fn record(w: &amp;World, trace: Trace, start: u32, warnings: usize) -&gt; Self {</span>
+<span id="L118">        let results = trace</span>
+<span id="L119">            .inputs</span>
+<span id="L120">            .keys()</span>
+<span id="L121">            .map(|key| {</span>
+<span id="L122">                (</span>
+<span id="L123">                    key.clone(),</span>
+<span id="L124">                    (w.functions[key].clone(), w.names[key].clone()),</span>
+<span id="L125">                )</span>
+<span id="L126">            })</span>
+<span id="L127">            .collect();</span>
+<span id="L128">        Self {</span>
+<span id="L129">            trace,</span>
+<span id="L130">            results,</span>
+<span id="L131">            substitutions: w.solver.fragment(start),</span>
+<span id="L132">            warnings: w.warnings[warnings..].to_vec(),</span>
+<span id="L133">        }</span>
+<span id="L134">    }</span>
+<span id="L135">    fn restore(&amp;self, w: &amp;mut World, positions: &amp;Positions) -&gt; Result&lt;()&gt; {</span>
+<span id="L136">        let rename = w.solver.replay(&amp;self.substitutions);</span>
+<span id="L137">        for (key, (source, signature)) in &amp;self.results {</span>
+<span id="L138">            let (mut f, mut symbol) = (source.clone(), signature.clone());</span>
+<span id="L139">            positions.apply(&amp;mut f)?;</span>
+<span id="L140">            symbol.rows.relocate(|at| positions.at(at));</span>
+<span id="L141">            if !rename.is_empty() {</span>
+<span id="L142">                symbol.ty = symbol.ty.substitute(&amp;rename);</span>
+<span id="L143">                symbol.rows = symbol.rows.instantiate(&amp;Solver::default(), &amp;rename);</span>
+<span id="L144">                for ob in &amp;mut symbol.evidence {</span>
+<span id="L145">                    *ob = ob.map(|t| t.substitute(&amp;rename));</span>
+<span id="L146">                }</span>
+<span id="L147">                for (_, t) in &amp;mut symbol.bounds {</span>
+<span id="L148">                    *t = t.substitute(&amp;rename);</span>
+<span id="L149">                }</span>
+<span id="L150">                if let Body::Arms(arms) = &amp;mut f.body {</span>
+<span id="L151">                    for arm in arms {</span>
+<span id="L152">                        for e in arm.guard.iter_mut().chain([&amp;mut arm.body]) {</span>
+<span id="L153">                            rebase(e, &amp;rename)?;</span>
+<span id="L154">                        }</span>
+<span id="L155">                    }</span>
+<span id="L156">                }</span>
+<span id="L157">            }</span>
+<span id="L158">            w.names.insert(key.clone(), symbol);</span>
+<span id="L159">            w.functions.insert(key.clone(), f);</span>
+<span id="L160">        }</span>
+<span id="L161">        w.warnings</span>
+<span id="L162">            .extend(self.warnings.iter().cloned().map(|mut warning| {</span>
+<span id="L163">                warning.at = positions.at(warning.at);</span>
+<span id="L164">                warning</span>
+<span id="L165">            }));</span>
+<span id="L166">        Ok(())</span>
+<span id="L167">    }</span>
+<span id="L168">}</span>
+<span id="L169"></span>
+<span id="L170">fn rebase(e: &amp;mut Expr, rename: &amp;Subst) -&gt; Result&lt;()&gt; {</span>
+<span id="L171">    crate::recurse(|| {</span>
+<span id="L172">        e.ty = e.ty.substitute(rename);</span>
+<span id="L173">        if let Node::Let(_, Some(ty), _, _) = &amp;mut e.node {</span>
+<span id="L174">            *ty = ty.substitute(rename);</span>
+<span id="L175">        }</span>
+<span id="L176">        e.visit_mut(&amp;mut |child| rebase(child, rename))</span>
+<span id="L177">    })</span>
+<span id="L178">}</span>
+<span id="L179"></span>
+<span id="L180">impl Cache {</span>
+<span id="L181">    pub(super) fn infer(&amp;mut self, w: &amp;mut World, mut macros: Option&lt;&amp;mut Expander&gt;) -&gt; Result&lt;()&gt; {</span>
+<span id="L182">        let scope = Environment::capture(w);</span>
+<span id="L183">        let prior = self.snapshot.as_ref().and_then(|snapshot| {</span>
+<span id="L184">            let changed = scope.changed(&amp;snapshot.scope)?;</span>
+<span id="L185">            Some((&amp;snapshot.groups, changed))</span>
+<span id="L186">        });</span>
+<span id="L187">        let mut groups = Map::new();</span>
+<span id="L188">        let mut reused = 0;</span>
+<span id="L189">        for name in &amp;scope.functions {</span>
+<span id="L190">            if w.names.contains_key(name) {</span>
+<span id="L191">                continue;</span>
+<span id="L192">            }</span>
+<span id="L193">            if let Some((previous, changed)) = &amp;prior</span>
+<span id="L194">                &amp;&amp; let Some(group) = previous.get(name)</span>
+<span id="L195">                &amp;&amp; !changed.affects(&amp;group.trace)</span>
+<span id="L196">                &amp;&amp; group.trace.matches_dependencies(w)</span>
+<span id="L197">                &amp;&amp; let Some(positions) = Positions::between(&amp;group.trace.inputs, w)?</span>
+<span id="L198">            {</span>
+<span id="L199">                group.restore(w, &amp;positions)?;</span>
+<span id="L200">                reused += group.results.len();</span>
+<span id="L201">                groups.insert(name.clone(), group.clone());</span>
+<span id="L202">                continue;</span>
+<span id="L203">            }</span>
+<span id="L204">            let start = w.solver.checkpoint();</span>
+<span id="L205">            let warnings = w.warnings.len();</span>
+<span id="L206">            let mut trace = Trace::default();</span>
+<span id="L207">            w.infer_fn(name, macros.as_deref_mut(), Some(&amp;mut trace))?;</span>
+<span id="L208">            // Typed macros consume expansion fuel and generate fresh bindings.</span>
+<span id="L209">            // Execute them every time so replay cannot bypass either operation.</span>
+<span id="L210">            if !trace.typed_macro {</span>
+<span id="L211">                let group = Group::record(w, trace, start, warnings);</span>
+<span id="L212">                groups.insert(name.clone(), Arc::new(group));</span>
+<span id="L213">            }</span>
+<span id="L214">        }</span>
+<span id="L215">        self.inferred = scope.functions.len() - reused;</span>
+<span id="L216">        self.reused = reused;</span>
+<span id="L217">        self.snapshot = Some(Arc::new(Snapshot { scope, groups }));</span>
+<span id="L218">        Ok(())</span>
+<span id="L219">    }</span>
+<span id="L220">}</span>
+<span id="L221"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

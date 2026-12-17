@@ -1,0 +1,122 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/project/session.rs · Eidos</title><meta name="description" content="Eidos · src/project/session.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/project/session.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/project/session.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/project/session.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2"></span>
+<span id="L3">#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]</span>
+<span id="L4">pub struct CacheStats {</span>
+<span id="L5">    pub parsed: usize,</span>
+<span id="L6">    pub reused: usize,</span>
+<span id="L7">    pub reused_analysis: bool,</span>
+<span id="L8">    pub reused_macro_stage: bool,</span>
+<span id="L9">    pub reused_derivations: usize,</span>
+<span id="L10">    pub inferred_functions: usize,</span>
+<span id="L11">    pub reused_functions: usize,</span>
+<span id="L12">}</span>
+<span id="L13">struct Cached {</span>
+<span id="L14">    digest: blake3::Hash,</span>
+<span id="L15">    base: usize,</span>
+<span id="L16">    program: Arc&lt;Program&gt;,</span>
+<span id="L17">}</span>
+<span id="L18">#[derive(Default)]</span>
+<span id="L19">pub struct Session {</span>
+<span id="L20">    macros: crate::expand::Cache,</span>
+<span id="L21">    inference: crate::check::Cache,</span>
+<span id="L22">    files: BTreeMap&lt;String, Cached&gt;,</span>
+<span id="L23">    checked: Option&lt;(blake3::Hash, Arc&lt;CheckedProgram&gt;)&gt;,</span>
+<span id="L24">    stats: CacheStats,</span>
+<span id="L25">}</span>
+<span id="L26">impl Session {</span>
+<span id="L27">    pub fn stats(&amp;self) -&gt; CacheStats {</span>
+<span id="L28">        self.stats</span>
+<span id="L29">    }</span>
+<span id="L30"></span>
+<span id="L31">    /// Publish only after type checking, CTFE and IR verification succeed.</span>
+<span id="L32">    /// The reusable trees precede hygiene, so bindings are fresh on each edit.</span>
+<span id="L33">    pub fn analyze(&amp;mut self, project: &amp;Project) -&gt; Result&lt;Arc&lt;CheckedProgram&gt;&gt; {</span>
+<span id="L34">        if let Some((key, checked)) = &amp;self.checked</span>
+<span id="L35">            &amp;&amp; key == &amp;project.fingerprint</span>
+<span id="L36">        {</span>
+<span id="L37">            self.stats = CacheStats {</span>
+<span id="L38">                parsed: 0,</span>
+<span id="L39">                reused: project.files.len(),</span>
+<span id="L40">                reused_analysis: true,</span>
+<span id="L41">                ..CacheStats::default()</span>
+<span id="L42">            };</span>
+<span id="L43">            return Ok(checked.clone());</span>
+<span id="L44">        }</span>
+<span id="L45">        let mut next = BTreeMap::new();</span>
+<span id="L46">        let mut stats = CacheStats::default();</span>
+<span id="L47">        let program = project.parse_files(|source| {</span>
+<span id="L48">            let digest = blake3::hash(source.text.as_bytes());</span>
+<span id="L49">            let (program, base) = if let Some(cached) = self.files.get(&amp;source.module)</span>
+<span id="L50">                &amp;&amp; cached.digest == digest</span>
+<span id="L51">            {</span>
+<span id="L52">                stats.reused += 1;</span>
+<span id="L53">                (cached.program.clone(), cached.base)</span>
+<span id="L54">            } else {</span>
+<span id="L55">                stats.parsed += 1;</span>
+<span id="L56">                (</span>
+<span id="L57">                    Arc::new(parse::parse_file(</span>
+<span id="L58">                        &amp;source.text,</span>
+<span id="L59">                        &amp;source.module,</span>
+<span id="L60">                        source.base,</span>
+<span id="L61">                    )?),</span>
+<span id="L62">                    source.base,</span>
+<span id="L63">                )</span>
+<span id="L64">            };</span>
+<span id="L65">            let mut unit = program.as_ref().clone();</span>
+<span id="L66">            if base != source.base {</span>
+<span id="L67">                unit.relocate_file(base, source.base)?;</span>
+<span id="L68">            }</span>
+<span id="L69">            next.insert(</span>
+<span id="L70">                source.module.clone(),</span>
+<span id="L71">                Cached {</span>
+<span id="L72">                    digest,</span>
+<span id="L73">                    base,</span>
+<span id="L74">                    program,</span>
+<span id="L75">                },</span>
+<span id="L76">            );</span>
+<span id="L77">            Ok(unit)</span>
+<span id="L78">        })?;</span>
+<span id="L79">        let mut macros = self.macros.clone();</span>
+<span id="L80">        let mut inference = self.inference.clone();</span>
+<span id="L81">        let checked = Arc::new(CheckedProgram::from_program_cached(</span>
+<span id="L82">            program,</span>
+<span id="L83">            Some(&amp;mut macros),</span>
+<span id="L84">            Some(&amp;mut inference),</span>
+<span id="L85">        )?);</span>
+<span id="L86">        stats.reused_macro_stage = macros.hit;</span>
+<span id="L87">        stats.reused_derivations = macros.derivations;</span>
+<span id="L88">        stats.inferred_functions = inference.inferred;</span>
+<span id="L89">        stats.reused_functions = inference.reused;</span>
+<span id="L90">        self.inference = inference;</span>
+<span id="L91">        self.macros = macros;</span>
+<span id="L92">        self.checked = Some((project.fingerprint, checked.clone()));</span>
+<span id="L93">        self.files = next;</span>
+<span id="L94">        self.stats = stats;</span>
+<span id="L95">        Ok(checked)</span>
+<span id="L96">    }</span>
+<span id="L97">}</span>
+<span id="L98"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

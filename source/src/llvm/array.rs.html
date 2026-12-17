@@ -1,0 +1,278 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/array.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/array.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/array.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Managed arrays store the length after the reference-counted header.</span>
+<span id="L2">//! The element area follows it. Zero-sized elements still carry a length.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">mod list;</span>
+<span id="L5">mod transform;</span>
+<span id="L6">pub(super) use transform::Transform;</span>
+<span id="L7"></span>
+<span id="L8">pub(super) const RANGE_LENGTH: &amp;str = r#&quot;  %a = sext i32 %lo to i64</span>
+<span id="L9">  %b = sext i32 %hi to i64</span>
+<span id="L10">  %distance = sub i64 %b, %a</span>
+<span id="L11">  %empty = icmp slt i64 %distance, 0</span>
+<span id="L12">  %n = select i1 %empty, i64 0, i64 %distance</span>
+<span id="L13">&quot;#;</span>
+<span id="L14">pub(super) const RANGE_VALUE: &amp;str = r#&quot;  %delta = trunc i64 %i to i32</span>
+<span id="L15">  %value = add i32 %lo, %delta</span>
+<span id="L16">&quot;#;</span>
+<span id="L17"></span>
+<span id="L18">pub(super) fn element(t: &amp;Ty, at: usize) -&gt; Result&lt;&amp;Ty&gt; {</span>
+<span id="L19">    match t.parts().1.as_slice() {</span>
+<span id="L20">        [x] if t.root() == &quot;Array&quot; =&gt; Ok(*x),</span>
+<span id="L21">        _ =&gt; Err(unsupported(at, format!(&quot;expected array, found {t}&quot;))),</span>
+<span id="L22">    }</span>
+<span id="L23">}</span>
+<span id="L24">/// A borrowed input stays live through the callback. Only a unique</span>
+<span id="L25">/// source needs to relinquish that reference afterwards. A consuming</span>
+<span id="L26">/// callback gets a copy only if another owner still needs the element.</span>
+<span id="L27">struct Item {</span>
+<span id="L28">    before: String,</span>
+<span id="L29">    after: String,</span>
+<span id="L30">}</span>
+<span id="L31">impl Item {</span>
+<span id="L32">    fn transfer(b: &amp;mut Backend&lt;'_&gt;, ty: &amp;Ty, borrowed: bool, at: usize) -&gt; Result&lt;Self&gt; {</span>
+<span id="L33">        let mut before = String::new();</span>
+<span id="L34">        let mut after = String::new();</span>
+<span id="L35">        if borrowed {</span>
+<span id="L36">            b.reference(&amp;mut after, ty, &quot;%value&quot;, false, at)?;</span>
+<span id="L37">        } else {</span>
+<span id="L38">            b.reference(&amp;mut before, ty, &quot;%value&quot;, true, at)?;</span>
+<span id="L39">        }</span>
+<span id="L40">        Ok(Self {</span>
+<span id="L41">            before: conditional(&amp;before, false, &quot;copy.item&quot;),</span>
+<span id="L42">            after: conditional(&amp;after, true, &quot;drop.item&quot;),</span>
+<span id="L43">        })</span>
+<span id="L44">    }</span>
+<span id="L45">}</span>
+<span id="L46"></span>
+<span id="L47">fn conditional(code: &amp;str, unique: bool, label: &amp;str) -&gt; String {</span>
+<span id="L48">    if code.is_empty() {</span>
+<span id="L49">        return String::new();</span>
+<span id="L50">    }</span>
+<span id="L51">    let (yes, no) = if unique {</span>
+<span id="L52">        (&quot;run&quot;, &quot;end&quot;)</span>
+<span id="L53">    } else {</span>
+<span id="L54">        (&quot;end&quot;, &quot;run&quot;)</span>
+<span id="L55">    };</span>
+<span id="L56">    format!(</span>
+<span id="L57">        &quot;  br i1 %unique, label %{label}.{yes}, label %{label}.{no}\n{label}.run:\n{code}  br label %{label}.end\n{label}.end:\n&quot;</span>
+<span id="L58">    )</span>
+<span id="L59">}</span>
+<span id="L60"></span>
+<span id="L61">impl Backend&lt;'_&gt; {</span>
+<span id="L62">    pub(super) fn array_allocator(&amp;mut self, t: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L63">        self.ensure_rc();</span>
+<span id="L64">        let item = element(t, at)?;</span>
+<span id="L65">        let repr = layout::ty(self.world, item, at)?;</span>
+<span id="L66">        let id = self.memory_id(t);</span>
+<span id="L67">        let key = format!(&quot;array.new.{id}&quot;);</span>
+<span id="L68">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L69">            return Ok(key);</span>
+<span id="L70">        }</span>
+<span id="L71">        let mut release = String::new();</span>
+<span id="L72">        memory::array_edges(self.world, item, &amp;mut release, at)?;</span>
+<span id="L73">        writeln!(</span>
+<span id="L74">            self.output,</span>
+<span id="L75">            &quot;define internal ptr @array.destroy.{id}(ptr %cell, ptr %rest, ptr %visit) {{\n{release}}}&quot;</span>
+<span id="L76">        )</span>
+<span id="L77">        .unwrap();</span>
+<span id="L78">        writeln!(</span>
+<span id="L79">            self.output,</span>
+<span id="L80">            r#&quot;define internal ptr @{key}(i64 %n) {{</span>
+<span id="L81">  %stride = ptrtoint ptr getelementptr ({repr}, ptr null, i64 1) to i64</span>
+<span id="L82">  %size = call i64 @array.size(i64 %n, i64 %stride)</span>
+<span id="L83">  %cell = call ptr @rc.allocate(ptr null, i64 %size, ptr @array.destroy.{id})</span>
+<span id="L84">  %cap = getelementptr %header, ptr %cell, i32 0, i32 1</span>
+<span id="L85">  store i64 %n, ptr %cap</span>
+<span id="L86">  %length = getelementptr %header, ptr %cell, i64 1</span>
+<span id="L87">  store i64 %n, ptr %length, align 1</span>
+<span id="L88">  ret ptr %cell</span>
+<span id="L89">}}&quot;#</span>
+<span id="L90">        )</span>
+<span id="L91">        .unwrap();</span>
+<span id="L92">        Ok(key)</span>
+<span id="L93">    }</span>
+<span id="L94">    pub(super) fn print_array(&amp;mut self, key: &amp;str, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L95">        let item = element(t, at)?;</span>
+<span id="L96">        let repr = layout::ty(self.world, item, at)?;</span>
+<span id="L97">        let print = self.display(item, at)?;</span>
+<span id="L98">        writeln!(</span>
+<span id="L99">            self.output,</span>
+<span id="L100">            r#&quot;define internal void @{key}(ptr %sink, ptr %cell) {{</span>
+<span id="L101">entry:</span>
+<span id="L102">  call void @write.byte(ptr %sink, i32 91)</span>
+<span id="L103">  %len = getelementptr %header, ptr %cell, i64 1</span>
+<span id="L104">  %n = load i64, ptr %len, align 1</span>
+<span id="L105">  %data = getelementptr i64, ptr %len, i64 1</span>
+<span id="L106">  br label %test</span>
+<span id="L107">test:</span>
+<span id="L108">  %i = phi i64 [ 0, %entry ], [ %next, %write ]</span>
+<span id="L109">  %end = icmp eq i64 %i, %n</span>
+<span id="L110">  br i1 %end, label %done, label %separator</span>
+<span id="L111">separator:</span>
+<span id="L112">  %first = icmp eq i64 %i, 0</span>
+<span id="L113">  br i1 %first, label %write, label %comma</span>
+<span id="L114">comma:</span>
+<span id="L115">  call void @write.byte(ptr %sink, i32 44)</span>
+<span id="L116">  call void @write.byte(ptr %sink, i32 32)</span>
+<span id="L117">  br label %write</span>
+<span id="L118">write:</span>
+<span id="L119">  %addr = getelementptr {repr}, ptr %data, i64 %i</span>
+<span id="L120">  %value = load {repr}, ptr %addr, align 1</span>
+<span id="L121">  call void @{print}(ptr %sink, {repr} %value)</span>
+<span id="L122">  %next = add i64 %i, 1</span>
+<span id="L123">  br label %test</span>
+<span id="L124">done:</span>
+<span id="L125">  call void @write.byte(ptr %sink, i32 93)</span>
+<span id="L126">  ret void</span>
+<span id="L127">}}&quot;#</span>
+<span id="L128">        )</span>
+<span id="L129">        .unwrap();</span>
+<span id="L130">        Ok(())</span>
+<span id="L131">    }</span>
+<span id="L132">    pub(super) fn fold_range(</span>
+<span id="L133">        &amp;mut self,</span>
+<span id="L134">        sig: &amp;Ty,</span>
+<span id="L135">        at: usize,</span>
+<span id="L136">        callback: Option&lt;&amp;callback::Callback&gt;,</span>
+<span id="L137">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L138">        let indirect = callback::Callback::indirect();</span>
+<span id="L139">        let cb = callback.unwrap_or(&amp;indirect);</span>
+<span id="L140">        let callback::Callback {</span>
+<span id="L141">            repr,</span>
+<span id="L142">            setup,</span>
+<span id="L143">            retain,</span>
+<span id="L144">            release,</span>
+<span id="L145">            ..</span>
+<span id="L146">        } = cb;</span>
+<span id="L147">        let (_, out) = sig.split(4);</span>
+<span id="L148">        let a = layout::ty(self.world, &amp;out, at)?;</span>
+<span id="L149">        let name = cb.check(self, &amp;[&amp;a, &quot;i32&quot;], &amp;a, at)?;</span>
+<span id="L150">        let key = format!(&quot;range.fold.{}{name}&quot;, self.memory_id(sig));</span>
+<span id="L151">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L152">            return Ok(key);</span>
+<span id="L153">        }</span>
+<span id="L154">        if callback.is_none() {</span>
+<span id="L155">            self.ensure_rc();</span>
+<span id="L156">        }</span>
+<span id="L157">        let step = cb.fold_step(&amp;a, &quot;i32&quot;);</span>
+<span id="L158">        // A signed half-open interval stops before incrementing INT_MAX.</span>
+<span id="L159">        writeln!(</span>
+<span id="L160">            self.output,</span>
+<span id="L161">            r#&quot;define internal {a} @{key}({repr} %f, {a} %init, i32 %lo, i32 %hi) {{</span>
+<span id="L162">entry:</span>
+<span id="L163">{setup}  br label %test</span>
+<span id="L164">test:</span>
+<span id="L165">  %value = phi i32 [ %lo, %entry ], [ %next, %step ]</span>
+<span id="L166">  %acc = phi {a} [ %init, %entry ], [ %result, %step ]</span>
+<span id="L167">  %more = icmp slt i32 %value, %hi</span>
+<span id="L168">  br i1 %more, label %step, label %done</span>
+<span id="L169">step:</span>
+<span id="L170">{retain}{step}</span>
+<span id="L171">  %next = add nsw i32 %value, 1</span>
+<span id="L172">  br label %test</span>
+<span id="L173">done:</span>
+<span id="L174">{release}  ret {a} %acc</span>
+<span id="L175">}}&quot;#</span>
+<span id="L176">        )</span>
+<span id="L177">        .unwrap();</span>
+<span id="L178">        Ok(key)</span>
+<span id="L179">    }</span>
+<span id="L180"></span>
+<span id="L181">    pub(super) fn fold(</span>
+<span id="L182">        &amp;mut self,</span>
+<span id="L183">        sig: &amp;Ty,</span>
+<span id="L184">        at: usize,</span>
+<span id="L185">        cb: Option&lt;&amp;callback::Callback&gt;,</span>
+<span id="L186">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L187">        let dynamic = callback::Callback::indirect();</span>
+<span id="L188">        let cb = cb.unwrap_or(&amp;dynamic);</span>
+<span id="L189">        let callback::Callback {</span>
+<span id="L190">            repr,</span>
+<span id="L191">            setup,</span>
+<span id="L192">            retain: duplicate,</span>
+<span id="L193">            release,</span>
+<span id="L194">            ..</span>
+<span id="L195">        } = cb;</span>
+<span id="L196">        let (args, out) = sig.split(3);</span>
+<span id="L197">        let item = element(&amp;args[2], at)?;</span>
+<span id="L198">        let a = layout::ty(self.world, &amp;out, at)?;</span>
+<span id="L199">        let b = layout::ty(self.world, item, at)?;</span>
+<span id="L200">        let name = cb.check(self, &amp;[&amp;a, &amp;b], &amp;a, at)?;</span>
+<span id="L201">        let key = format!(&quot;array.fold.{}{name}&quot;, self.memory_id(sig));</span>
+<span id="L202">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L203">            return Ok(key);</span>
+<span id="L204">        }</span>
+<span id="L205">        self.ensure_rc();</span>
+<span id="L206">        let step = cb.fold_step(&amp;a, &amp;b);</span>
+<span id="L207">        let Item { before, after } = Item::transfer(self, item, cb.borrows_item, at)?;</span>
+<span id="L208">        writeln!(</span>
+<span id="L209">            self.output,</span>
+<span id="L210">            r#&quot;define internal {a} @{key}({repr} %f, {a} %init, ptr %xs) {{</span>
+<span id="L211">entry:</span>
+<span id="L212">{setup}  %len = getelementptr %header, ptr %xs, i64 1</span>
+<span id="L213">  %n = load i64, ptr %len, align 1</span>
+<span id="L214">  %data = getelementptr i64, ptr %len, i64 1</span>
+<span id="L215">  %rc = call i64 @rc.count(ptr %xs)</span>
+<span id="L216">  %unique = icmp eq i64 %rc, 1</span>
+<span id="L217">  br label %test</span>
+<span id="L218">test:</span>
+<span id="L219">  %i = phi i64 [ 0, %entry ], [ %next, %step ]</span>
+<span id="L220">  %acc = phi {a} [ %init, %entry ], [ %result, %step ]</span>
+<span id="L221">  %end = icmp eq i64 %i, %n</span>
+<span id="L222">  br i1 %end, label %done, label %read</span>
+<span id="L223">read:</span>
+<span id="L224">  %addr = getelementptr {b}, ptr %data, i64 %i</span>
+<span id="L225">  %value = load {b}, ptr %addr, align 1</span>
+<span id="L226">{before}{duplicate}{step}</span>
+<span id="L227">{after}  br label %step</span>
+<span id="L228">step:</span>
+<span id="L229">  %next = add i64 %i, 1</span>
+<span id="L230">  br label %test</span>
+<span id="L231">done:</span>
+<span id="L232">  call void @array.consumed(ptr %xs, i1 %unique)</span>
+<span id="L233">{release}  ret {a} %acc</span>
+<span id="L234">}}&quot;#</span>
+<span id="L235">        )</span>
+<span id="L236">        .unwrap();</span>
+<span id="L237">        Ok(key)</span>
+<span id="L238">    }</span>
+<span id="L239">}</span>
+<span id="L240">impl emit::Function&lt;'_&gt; {</span>
+<span id="L241">    pub(super) fn array(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, i: &amp;Instruction) -&gt; Result&lt;()&gt; {</span>
+<span id="L242">        let d = i.dst;</span>
+<span id="L243">        let key = b.array_allocator(&amp;self.types[d], i.at)?;</span>
+<span id="L244">        let count = i.args.len();</span>
+<span id="L245">        writeln!(self.code,&quot;  %r{d} = call ptr @{key}(i64 {count})\n  %len{d} = getelementptr %header, ptr %r{d}, i64 1\n  %data{d} = getelementptr i64, ptr %len{d}, i64 1&quot;).unwrap();</span>
+<span id="L246">        for (k, v) in i.args.iter().enumerate() {</span>
+<span id="L247">            let r = v.reg();</span>
+<span id="L248">            let t = &amp;self.repr[r];</span>
+<span id="L249">            writeln!(self.code,&quot;  %element{d}.{k} = getelementptr {t}, ptr %data{d}, i64 {k}\n  store {t} %r{r}, ptr %element{d}.{k}, align 1&quot;).unwrap();</span>
+<span id="L250">        }</span>
+<span id="L251">        Ok(())</span>
+<span id="L252">    }</span>
+<span id="L253">}</span>
+<span id="L254"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

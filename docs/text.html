@@ -1,0 +1,96 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UTF-8 文本 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · UTF-8 文本">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" aria-current="page">UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> UTF-8 文本</div><h1 id="eidos-程序怎样处理-utf-8-文本">Eidos 程序怎样处理 UTF-8 文本</h1>
+<p><a href="../source/examples/text.eidos.html">文本示例</a>会从两行数据中去掉首尾的空白字符，随后将两行合并成一段文字。我们接下来会先在解释器中执行示例，再运行独立后端生成的程序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler interpret examples/text.eidos
+&amp; $compiler run examples/text.eidos
+</code></pre></div><p>两个程序都会输出相同的结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>(&quot;海 风 / 🌱 雨&quot;, Some(&quot;海&quot;), 9, 18, true)
+</code></pre></div><h2 id="程序怎样确定切片的位置">程序怎样确定切片的位置</h2>
+<p>因为 UTF-8 会用不同数量的字节表示不同的 Unicode 标量值，所以示例中的 9 个标量值占用了 18 个字节。程序可以用 <code>Text.byteLength(s)</code> 读取字节数，也可以用 <code>Text.scalarCount(s)</code> 统计标量值。一个字母和随后的组合附加符号可能会共同显示成一个字形，但是程序仍会统计到两个标量值。</p>
+<p><code>Text.slice(s, start, end)</code> 会保留从起始字节到结束位置之前的内容。两个位置的类型都是 <code>usize</code>。因为汉字“海”占用了前三个字节，所以示例中的 <code>Text.slice(names, 0, 3)</code> 会返回 <code>Some(&quot;海&quot;)</code>。如果程序把结束位置改成 2，函数就会返回 <code>None</code>。起始位置超过结束位置、结束位置越界或者任一位置落在多字节编码内部时，函数也会返回 <code>None</code>。相同的合法位置会得到 <code>Some(&quot;&quot;)</code>。</p>
+<h2 id="程序怎样查找和组合文本">程序怎样查找和组合文本</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>调用方式</th>
+<th>函数将会怎样处理输入</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Text.isEmpty(s)</code></td>
+<td>函数会检查字节数是否为零。</td>
+</tr>
+<tr>
+<td><code>Text.startsWith(p, s)</code>、<code>Text.endsWith(p, s)</code>、<code>Text.contains(p, s)</code></td>
+<td>函数会按照原始的 UTF-8 内容匹配前缀、后缀或子串。空模式总会匹配成功。</td>
+</tr>
+<tr>
+<td><code>Text.trim(s)</code></td>
+<td>函数会删除两端的 Unicode 空白字符，并且会保留中间的空白字符。</td>
+</tr>
+<tr>
+<td><code>Text.lines(s)</code></td>
+<td>函数会按换行符或回车加换行符分行。末尾的换行符不会额外产生一行。空文本会得到空数组。</td>
+</tr>
+<tr>
+<td><code>Text.split(p, s)</code></td>
+<td>函数会从左到右匹配互不重叠的分隔符，并且会保留空字段。空分隔符会在每个标量值的边界处拆分文本，因此两端都会出现空字段。</td>
+</tr>
+<tr>
+<td><code>Text.join(sep, parts)</code>、<code>Text.concat(parts)</code></td>
+<td>前一个函数会在相邻的两段文本之间插入分隔符，后一个函数会直接拼接。空数组会得到空文本。</td>
+</tr>
+<tr>
+<td><code>Text.replace(p, replacement, s)</code></td>
+<td>函数会从左到右替换互不重叠的匹配项。模式为空时，函数会在每个 Unicode 标量值的边界处插入替换文本，包括输入的两端。</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/src/llvm/text/replace.ll.html">LLVM 后端</a>会先通过<a href="../source/runtime/text.rs.html">运行时</a>计算结果需要的字节数，再把原文中的保留部分和替换内容直接写入同一个结果缓冲区。因为函数不需要把原文拆成多个独立字符串，所以匹配次数不会增加中间字符串的分配次数。没有匹配项或者替换内容与模式相同时，函数会共享原文。<a href="../source/tests/direct_llvm.rs.html">分配计数测试</a>已经核对了这两种路径。<a href="../source/src/eval/text.rs.html">编译期求值器</a>会在分配前检查结果的字节数，防止短输入在重复替换后超出预算。</p>
+<h2 id="程序怎样转换字节数组">程序怎样转换字节数组</h2>
+<p><code>Text.bytes(s)</code> 会返回 <code>Array(u8)</code>。数组会保留文本中间的零字节。<code>Text.fromBytes(xs)</code> 会检查整个数组，并且会在遇到无效的 UTF-8 序列时返回 <code>None</code>。</p>
+<p><a href="../source/src/llvm/text/operations.rs.html">原生后端</a>会在转换时转移同一块存储空间的所有权。因为<a href="../source/src/llvm/update.rs.html">数组更新操作</a>会在修改共享数组或静态数组之前复制数据，所以程序追加字节后仍然可以读取原来的文本。<a href="../source/tests/direct_llvm.rs.html">分配计数测试</a>已经验证了静态文本、类型名称和已有文本的字节往返转换都不会申请堆内存。</p>
+<p><a href="../source/src/eval/text.rs.html">编译期求值器</a>也能执行这些纯函数。因为拼接时分隔符可能会出现多次，所以求值器会在申请结果缓冲区之前把所有分隔符的长度计入预算。如果总开销超过了编译期的求值预算，编译器就会报告 <code>E503</code>。</p>
+<h2 id="程序怎样处理规范化和字素">程序怎样处理规范化和字素</h2>
+<p><a href="../source/examples/unicode.eidos.html">Unicode 示例</a>已经使用了 Unicode 17.0.0 的数据。程序可以用 <code>Unicode.normalize</code> 选择 NFC、NFD、NFKC 和 NFKD。前两种形式会保留兼容字符之间的差别，后两种形式会进行兼容分解。例如，NFKC 会把带圈的数字 ① 转换成 1。<a href="../source/runtime/unicode.rs.html">规范化实现</a>会按照 <a href="https://www.unicode.org/reports/tr15/tr15-57.html">Unicode 规范化规则</a>处理组合类、组合排除项和韩文音节。</p>
+<p><code>Unicode.toLower</code> 和 <code>Unicode.toUpper</code> 会使用默认的大小写映射。小写转换会根据前后文处理希腊字母 Σ。默认映射没有采用某种特定语言的地区规则。<code>Unicode.caseFold</code> 会使用完整的默认大小写折叠，程序可以用它比较 <code>Straße</code> 和 <code>STRASSE</code>。需要同时处理规范等价的程序可以先把两端转换成 NFD，再对折叠后的结果做一次 NFD 规范化。</p>
+<p><code>Unicode.graphemes</code> 会按 <a href="https://www.unicode.org/reports/tr29/tr29-47.html">Unicode 扩展字素簇规则</a>分割文本。例如，字符串 <code>👩‍💻</code> 包含三个标量，但是分割结果只会包含一个字素簇。至于<a href="api.html#%E6%AD%A3%E5%88%99%E8%A1%A8%E8%BE%BE%E5%BC%8F">正则表达式</a>，它会按标量执行匹配，并且会返回原文中的 UTF-8 字节范围。程序在切片时可以把范围的起点和终点直接传给 <code>Text.slice</code>。</p>
+<h2 id="我们将怎样复核-unicode-数据">我们将怎样复核 Unicode 数据</h2>
+<p>我们接下来先把 <a href="https://www.unicode.org/Public/17.0.0/ucd/UCD.zip">Unicode 17.0.0 官方数据包</a>保存在 <code>target/ucd/UCD.zip</code>。随后，<a href="../source/runtime/generate_unicode.py.html">生成器</a>会先检查 SHA-256 摘要，再生成<a href="../source/runtime/unicode_data.rs.html">查找表</a>。构建编译器时不需要下载数据。数据的授权条款已经被保存在 <a href="../source/runtime/UNICODE-LICENSE.txt.html">Unicode 许可证</a>中。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python -B runtime/generate_unicode.py target/ucd/UCD.zip
+tar.exe -xf target/ucd/UCD.zip -C target/ucd NormalizationTest.txt auxiliary/GraphemeBreakTest.txt CaseFolding.txt
+rustc --edition 2024 -O tests/unicode/verify.rs -o target/ucd/verify.exe
+target/ucd/verify.exe target/ucd
+</code></pre></div><p><a href="../source/tests/unicode/verify.rs.html">独立验证程序</a>会逐项核对规范化测试文件中的五列输入和四种目标形式，并且会检查默认完整折叠映射和字素断点。Unicode 17.0.0 的这三组数据已经通过了 403031 项检查。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样确定切片的位置">程序怎样确定切片的位置</a><a href="#程序怎样查找和组合文本">程序怎样查找和组合文本</a><a href="#程序怎样转换字节数组">程序怎样转换字节数组</a><a href="#程序怎样处理规范化和字素">程序怎样处理规范化和字素</a><a href="#我们将怎样复核-unicode-数据">我们将怎样复核 Unicode 数据</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

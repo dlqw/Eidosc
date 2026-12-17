@@ -1,0 +1,132 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数组 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 数组">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" aria-current="page">数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 数组</div><h1 id="如何查找和校验数组元素">如何查找和校验数组元素</h1>
+<p>我们接下来会先运行<a href="../source/examples/arrays.eidos.html">数组示例</a>，再检查重复值的范围和校验失败时的返回值。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler interpret examples/arrays.eidos
+&amp; $compiler run examples/arrays.eidos
+</code></pre></div><p>这两条运行命令都会输出相同的结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>((1, 3), Some(4), Some(7), Err(-2), Ok([1, 2, 2, 4, 7]))
+</code></pre></div><h2 id="如何确定重复值的范围">如何确定重复值的范围</h2>
+<p>数组 <code>[1, 2, 2, 4, 7]</code> 已经按升序排列了。因为两个 <code>2</code> 连续出现，所以我们可以用两次二分查找确定它们占据的区间。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>first := Array.partitionPoint(x =&gt; x &lt; 2, values);
+past := Array.partitionPoint(x =&gt; x &lt;= 2, values);
+</code></pre></div><p><a href="../source/stdlib/array.eidos.html">二分查找函数</a>会返回第一个不满足谓词的下标。第一次查找会返回 <code>1</code>，第二次会返回 <code>3</code>。因此，这两个值占据了下标 <code>1</code> 和 <code>2</code>。如果所有元素都符合条件，函数就会返回 <code>Array.size(values)</code>。对于空数组，函数会返回 <code>0</code>。</p>
+<p>这个函数要求谓词没有外部效果，并且要求所有满足谓词的元素都排在不满足谓词的元素之前。如果输入没有满足这个条件，二分查找就无法保证找到第一个不满足谓词的元素。对于没有排序的输入，我们可以使用 <code>Array.find</code>。它会从左到右访问元素，并且会在第一次匹配时返回 <code>Some</code>。如果没有匹配项，它会返回 <code>None</code>。</p>
+<p><code>Array.size</code> 返回的长度和 <code>Array.get</code> 接收的下标都采用了 <code>usize</code>。示例中的 <code>Array.get(values, past)</code> 会返回 <code>Some(4)</code>。当下标大于或等于长度时，读取操作会返回 <code>None</code>。已有的 <code>get</code> 函数会继续接收 <code>i32</code> 下标。</p>
+<h2 id="遇到第一个错误后会发生什么">遇到第一个错误后会发生什么</h2>
+<p><a href="../source/examples/arrays.eidos.html">示例中的校验函数</a>会把负数作为错误返回给调用方。对于 <code>[1, -2, -3]</code>，<code>Array.tryMap</code> 会先处理 <code>1</code>，再返回 <code>Err(-2)</code>。程序不会调用校验函数处理 <code>-3</code>，并且会释放已经构造的部分结果。如果全部校验都成功了，函数就会按输入顺序把每个成功值放进输出数组。</p>
+<p>至于只需要一个汇总结果的程序，我们可以用 <code>Array.tryFold(step, initial, xs)</code>。函数会把当前状态和下一个元素依次传给 <code>step</code>，并且会用每次成功返回的值更新状态。如果回调返回了错误，折叠就会立即返回同一个错误。如果数组为空，折叠就会直接返回 <code>Ok(initial)</code>。</p>
+<p><a href="../source/tests/fixtures/array_effects.eidos.html">带日志的示例</a>已经把 <code>0</code> 作为终止条件。输入数组为 <code>[1, 2, 0, 9]</code>，初始状态为 <code>10</code>。折叠会依次记录 <code>1</code>、<code>2</code> 和 <code>0</code>，然后返回 <code>Err(13)</code>。因为回调可能记录日志，所以即使输入恰好为空，类型检查器也会保留调用的 <code>IO</code> 效果。</p>
+<h2 id="程序怎样更新一个元素">程序怎样更新一个元素</h2>
+<p>如果程序已经算出了新值，我们可以使用 <code>Array.replace(xs, index, value)</code>。如果新值依赖原来的元素，我们可以使用 <a href="../source/stdlib/array.eidos.html"><code>Array.modify(edit, index, xs)</code></a>。这两个函数都会接收 <code>usize</code> 下标，并且会返回 <code>Option(Array(a))</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入条件</th>
+<th><code>Array.replace</code> 会怎样处理新值</th>
+<th><code>Array.modify</code> 会怎样调用回调</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>下标小于长度</td>
+<td>函数会把新值写入结果数组，并且会返回 <code>Some</code>。</td>
+<td>函数会把原来的元素传给回调一次，然后会用回调的返回值更新数组并返回 <code>Some</code>。</td>
+</tr>
+<tr>
+<td>下标大于或等于长度</td>
+<td>因为调用前程序已经对所有实参求了值，所以即使函数返回了 <code>None</code>，计算新值时产生的效果也已经发生了。</td>
+<td>函数会直接返回 <code>None</code>，并且不会调用回调。类型检查器仍然会保留回调可能产生的效果。</td>
+</tr>
+</tbody>
+</table></div>
+<p>我们接下来会运行<a href="../source/examples/updates.eidos.html">按天更新读数的示例</a>。程序会先向第二天的记录追加读数，然后会尝试更新尚未记录的第三天。最后，两个并行任务会分别更新原数组中的一天。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler run examples/updates.eidos
+</code></pre></div><p>回调只会输出一次 <code>42</code>。最后一项会显示两个任务共享的原始记录。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>42
+(Some([[10], [20, 42]]), None, Some([[41], [20]]), Some([[10], [20, 7]]), [[10], [20]])
+</code></pre></div><p>至于原生程序的内存使用，<a href="../source/src/ir/ownership/overwrite.rs.html">编译器</a>会检查读取之后的每条执行路径。如果后续操作只会释放数组或覆盖同一下标，并且当前线程独占数组，那么<a href="../source/src/llvm/access.rs.html">读取操作</a>就可以将元素的所有权交给回调。如果其他代码仍然持有这个数组，那么<a href="../source/src/llvm/update.rs.html">更新操作</a>会为结果分配独立的存储空间。其他代码仍然会读到原来的值。</p>
+<h2 id="数组怎样截取组合和分组">数组怎样截取、组合和分组</h2>
+<p><a href="../source/examples/sequence.eidos.html">序列示例</a>会把数组 <code>[3, 2, 1, 4, 1, 0]</code> 按照元素是否大于一分成前缀和剩余部分。因为 <code>Array.span</code> 在遇到第一个不符合条件的元素时就会停止调用谓词，所以后面的 4 也会留在剩余部分。如果程序要检查每个元素，就可以使用 <code>Array.partition</code>。函数会先返回符合条件的元素，再返回其余元素，并保留两组各自的原始顺序。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>函数</th>
+<th>输入和返回值的规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>take</code> 和 <code>drop</code></td>
+<td>函数会先接收类型为 <code>usize</code> 的长度。长度超过数组大小时，前者会返回原数组，后者会返回空数组。</td>
+</tr>
+<tr>
+<td><code>takeWhile</code>、<code>dropWhile</code> 和 <code>span</code></td>
+<td>函数会按输入顺序检查最长的连续前缀。谓词第一次返回假值后，函数就会停止调用它。</td>
+</tr>
+<tr>
+<td><code>zip</code> 和 <code>zipWith</code></td>
+<td>函数会在较短的数组结束时停止。<code>zipWith</code> 只会对已经配对的元素执行回调。</td>
+</tr>
+<tr>
+<td><code>unzip</code></td>
+<td>函数会把二元组数组拆成两个长度相同的数组。</td>
+</tr>
+<tr>
+<td><code>mapIndexed</code></td>
+<td>回调会先收到从零开始的 <code>usize</code> 下标，再收到对应的元素。</td>
+</tr>
+<tr>
+<td><code>flatMap</code> 和 <code>filterMap</code></td>
+<td>前者会依次连接回调返回的数组，后者会保留每个 <code>Some</code> 中的值并跳过 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>any</code> 和 <code>all</code></td>
+<td>函数会在能够确定结果时停止。对于空数组，前者会返回 <code>false</code>，后者会返回 <code>true</code>。</td>
+</tr>
+<tr>
+<td><code>foldLeft</code> 和 <code>foldRight</code></td>
+<td>左折叠会从左到右调用 <code>step(state, item)</code>。右折叠会从右到左调用 <code>step(item, state)</code>。</td>
+</tr>
+<tr>
+<td><code>scanLeft</code> 和 <code>scanRight</code></td>
+<td>函数会保留初始值和每次折叠的结果。左扫描会把初始值放在开头，右扫描会把它放在末尾。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Array.groupBy</code> 会按输入顺序为每个元素计算一次键。各组会按键第一次出现的顺序排列，组内元素也会保留原顺序。因为浮点数的 <code>NaN</code> 与自身不相等，所以每个这样的键都会单独形成一组。正零和负零会被分到同一组。</p>
+<p><code>Array.sort</code> 会按元素的升序执行稳定排序。<code>Array.sortBy</code> 会先按输入顺序为每个元素计算一次键，然后按键的升序执行稳定排序。具有相同键的元素会保留原来的顺序，具有 <code>NaN</code> 键的元素会按原顺序排在末尾。当前实现会为归并排序创建临时链表。<a href="../source/tests/semantics.rs.html">语义测试</a>已经将分组和排序结果与独立的参考实现进行了比较。</p>
+<h2 id="新旧接口怎样对应">新旧接口怎样对应</h2>
+<p><a href="../source/stdlib/array.eidos.html">数组模块</a>和<a href="../source/stdlib/list.eidos.html">链表模块</a>都已经提供了 <code>isEmpty</code>、<code>size</code> 和 <code>get</code>。<code>size</code> 会返回 <code>usize</code>，<code>get</code> 会先接收容器，再接收从零开始的 <code>usize</code> 下标。数组会直接读取长度和元素，链表则需要逐个访问节点。旧的 <code>len</code> 和 <code>get</code> 仍然会使用 <code>i32</code>。如果原来的下标可能为负数，调用者应当先用 <code>Int.checkedCast</code> 检查它能否转换为 <code>usize</code>。</p>
+<p>至于序列变换，<code>take</code>、<code>drop</code> 和 <code>mapIndexed</code> 等操作会把长度或回调放在序列之前。<code>Array.reverse</code> 会返回逆序数组。<code>Array.distinct</code> 会按首次出现的顺序保留元素。因为去重会用到<a href="containers.html">哈希集合</a>，所以遇到非法键时，函数会返回 <code>Err(Dict.InvalidKey)</code>。</p>
+<p>对于已经按 <code>Array.sort</code> 的规则排好序的数组，<code>Array.lowerBound(key, xs)</code> 会返回第一个不小于目标的位置，<code>Array.upperBound(key, xs)</code> 会返回最后一个相同元素之后的位置。如果目标不存在，两者都会返回插入位置。<code>Array.binarySearch</code> 会返回首个相等元素的下标，找不到时会返回 <code>None</code>。排序会把非数放在末尾，所以两种边界查询可以确定非数所在的区间。因为非数与自身不相等，所以二分查找不会返回非数的下标。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#如何确定重复值的范围">如何确定重复值的范围</a><a href="#遇到第一个错误后会发生什么">遇到第一个错误后会发生什么</a><a href="#程序怎样更新一个元素">程序怎样更新一个元素</a><a href="#数组怎样截取组合和分组">数组怎样截取、组合和分组</a><a href="#新旧接口怎样对应">新旧接口怎样对应</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

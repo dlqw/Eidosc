@@ -1,0 +1,201 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projects and dependencies · Eidos</title><meta name="description" content="Eidos documentation · Projects and dependencies">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../docs/projects.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/projects.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" aria-current="page">Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Projects and dependencies</div><h1 id="projects-and-dependencies">Projects and dependencies</h1>
+<p>The <a href="../source/examples/weather/Eidos.toml.html">weather project</a> has an entry file, a separate module and a local dependency. Run the following commands in PowerShell from the repository root.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler deps examples/weather
+&amp; $compiler check examples/weather --locked
+&amp; $compiler interpret examples/weather --locked
+&amp; $compiler run examples/weather --locked --cache-stats
+&amp; $compiler run examples/weather --locked --cache-stats
+</code></pre></div><p>Both execution paths print the same result. Cache statistics go to standard error.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>((&quot;daily&quot;, &quot;°C&quot;), [0, 10, 20, 30])
+</code></pre></div><h2 id="module-lookup">Module lookup</h2>
+<p>The <a href="../source/src/project/mod.rs.html">loader</a> accepts a source file, a project directory or a path to <code>Eidos.toml</code>. A source file is a standalone program. For a project, paths are relative to the manifest directory.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>[package]
+name = &quot;weather&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;src/main.eidos&quot;
+
+[modules]
+Station = &quot;src/station.eidos&quot;
+
+[dependencies]
+Units = { path = &quot;units&quot;, package = &quot;units&quot;, version = &quot;^1.0&quot; }
+</code></pre></div><p>The <a href="../source/examples/weather/src/main.eidos.html">entry file</a> calls <code>Station.readings()</code> from the <a href="../source/examples/weather/src/station.eidos.html">station module</a>. For <code>Units.celsius</code>, the loader checks the package name and version in the <a href="../source/examples/weather/units/Eidos.toml.html">dependency manifest</a> before binding its <a href="../source/examples/weather/units/temperatures.eidos.html">entry file</a> to <code>Units</code>. Module and dependency aliases begin with a capital letter. Each file parses independently, so macro errors can identify both the call and its definition.</p>
+<h2 id="versions-and-resources">Versions and resources</h2>
+<p>The package manager recursively checks version requirements and rejects dependency cycles. After reviewing changes, use <code>lock</code> to check the project and atomically replace <a href="../source/examples/weather/Eidos.lock.html">Eidos.lock</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler lock examples/weather
+&amp; $compiler build examples/weather --locked -o target/weather.exe
+</code></pre></div><p>The lockfile records the module path, package name, version and content digest of each dependency. The digest covers the manifest, sources, declared resources and downstream digests. <code>--locked</code> rejects modified dependencies even if the version number stays the same. Preserve file bytes, including line endings, across platforms.</p>
+<p>To share a local registry, add <code>registry = &quot;vendor&quot;</code> to the root <code>[package]</code> and <code>Lib = { package = &quot;lib&quot;, version = &quot;^1&quot; }</code> to <code>[dependencies]</code>. The <a href="../source/src/project/registry.rs.html">resolver</a> searches version directories such as <code>vendor/lib/1.2.3/Eidos.toml</code>. Transitive dependencies use the root registry.</p>
+<p>Ordinary builds prefer a compatible locked version. If it is missing, the diagnostic identifies the package, version and path. Run <code>eidosc lock</code> when you want the newest compatible release.</p>
+<p>The <a href="../source/examples/weather/units/Eidos.toml.html">units package</a> declares a UTF-8 resource called <code>label</code> in <code>[resources]</code>. Its macro reads <code>Syntax.resource(&quot;label&quot;)</code> and builds a literal with <code>Syntax.text</code>. Names resolve in the defining package. An interpolated expression retains its original package's permissions. Undeclared resources produce <code>E502</code>.</p>
+<h2 id="package-registries">Package registries</h2>
+<p>Package the units library locally, then serve the generated registry on the loopback address.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler package examples/weather/units -o target/registry
+python -m http.server 8765 --bind 127.0.0.1 --directory target/registry
+</code></pre></div><p>In another terminal, make a copy of the weather project. Keep the entry and module settings, set the registry URL in <code>[package]</code> and remove the path from the dependency.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>[package]
+name = &quot;weather&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;src/main.eidos&quot;
+registry = &quot;http://127.0.0.1:8765&quot;
+
+[modules]
+Station = &quot;src/station.eidos&quot;
+
+[dependencies]
+Units = { package = &quot;units&quot;, version = &quot;^1.0&quot; }
+</code></pre></div><p>In the copy, run <code>eidosc lock .</code>. After a successful check, shut down the server and run <code>eidosc run . --locked --offline</code> to use the cached package.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Stage</th>
+<th><a href="../source/src/project/remote.rs.html">Registry behavior</a></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Packaging</td>
+<td>Check the project and write a UTF-8 JSON object mapping relative paths to the manifest, sources and resources. Write the package before atomically replacing the version index.</td>
+</tr>
+<tr>
+<td>Hosting</td>
+<td>Serve <code>units/1.0.0.json</code> and <code>units/index.json</code> from the same HTTPS site. The index maps versions to hexadecimal BLAKE3 digests of the raw package bytes. Limits are 1 MiB per index and 32 MiB per package. HTTP is allowed only on loopback. The client rejects redirects.</td>
+</tr>
+<tr>
+<td>First fetch</td>
+<td>The root specifies the registry. The client trusts its first index and checks names, versions and digests. Remote packages can use only registry dependencies. Absolute paths, parent traversal and undeclared files are invalid.</td>
+</tr>
+<tr>
+<td>Locked builds</td>
+<td>The lockfile stores the origin, package digest and dependency tree digest. The compiler rechecks cached files. Use <code>--locked</code> to enforce the whole tree.</td>
+</tr>
+<tr>
+<td>Offline builds</td>
+<td><code>--offline</code> disables network access and uses verified versions under <code>target/eidos-registry</code>. Without a pinned version the resolver consults the cached index. Missing or inconsistent data fails the build.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="incremental-builds">Incremental builds</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Reused work</th>
+<th>Checks on reuse</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../source/src/project/session.rs.html">Compiler session</a></td>
+<td><code>Session::analyze</code> returns the checked program for identical input. Unchanged source and module names permit syntax tree reuse. Crossing a 64 KiB boundary requires <a href="../source/src/parse/relocate.rs.html">position relocation</a>.</td>
+<td><a href="../source/src/expand/cache.rs.html">Macro and derive results</a> depend on visible names, resources, package scope, types, protocols, instances and the bodies used by macros. Expression expansion and IR verification still run. Only successful checks update the cache.</td>
+</tr>
+<tr>
+<td><a href="../source/src/check/cache.rs.html">Type checking</a></td>
+<td>Mutually inferred functions form a group. A change in one body invalidates the group.</td>
+<td>The checker compares syntax, expansion origins, method and protocol dependencies and referenced signatures after relocating positions. Typed macros, constant evaluation, inlining and ownership checks run again.</td>
+</tr>
+<tr>
+<td><a href="../source/src/llvm/cache.rs.html">LLVM</a></td>
+<td><code>target/eidos-cache</code> stores objects or assembly by IR, compiler version and resolved Clang target and flags.</td>
+<td>The compiler verifies digests and explicit SIMD contracts. The linker reads runtime and external inputs again.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Pass <code>--cache-dir DIR</code> to choose the cache location or <code>--no-cache</code> to disable the native object cache. <a href="../source/tests/project.rs.html">Project tests</a> cover cache hits, invalidation and damaged entries.</p>
+<h2 id="editor-integration">Editor integration</h2>
+<p>Preview formatting for the station module and check the entire project. The last command writes changes, so try it on the copy first.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler fmt examples/weather/src/station.eidos --stdout
+&amp; $compiler fmt examples/weather --check
+&amp; $compiler fmt examples/weather
+</code></pre></div><p>The <a href="../source/src/parse/format.rs.html">formatter</a> checks tokens and comments and reparses its output. <code>--stdout</code> prints one file or the project entry. <code>--check</code> lists differing paths and exits with a nonzero status on differences. Formatting a project affects the entry and local modules only.</p>
+<p>Start <code>eidosc lsp</code> over standard input and output. Use <code>eidos</code> for the language ID and <code>.eidos</code> for the extension.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Language server behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Editing</td>
+<td>Apply UTF-16 positions, prefer unsaved buffers and ignore stale versions.</td>
+</tr>
+<tr>
+<td>Checking</td>
+<td>Find the closest ancestor manifest. Check files outside its module list independently. Route diagnostics to each source file.</td>
+</tr>
+<tr>
+<td>Navigation</td>
+<td>Return symbols, completions, hover text, definitions and references. A type and a constructor with the same name have separate references.</td>
+</tr>
+<tr>
+<td>Signature help</td>
+<td>Show the active parameter at the cursor, including in partially applied calls.</td>
+</tr>
+<tr>
+<td>Rename</td>
+<td>Check edits in memory before returning a workspace edit.</td>
+</tr>
+<tr>
+<td>Format and close</td>
+<td>Return text edits for formatting. On close, remove the in-memory copy and recheck open projects.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/src/project/lsp/symbols/signature.rs.html">Signature help</a> highlights the second parameter before <code>2</code> in both <code>add(1, 2)</code> and <code>add(1)(2)</code>.</p>
+<p>For incomplete calls the server tries checking the declarations that parsed successfully. A binding such as <code>step := add(3);</code> can still supply a signature while editing <code>step(1,</code>.</p>
+<p>If checking fails, explicit signatures remain available. Temporary results do not replace diagnostics or affect builds or renames. Missing type information can leave a call without a hint.</p>
+<p>A worker handles checks in document version order. The input thread continues accepting messages and <code>$/cancelRequest</code>. The server skips cancelled work or discards its result.</p>
+<p>The <a href="../source/src/parse/index/recovery.rs.html">editor index</a> recovers from missing closing delimiters at the end of a file and expands complete declarations without suppressing the original diagnostics.</p>
+<p>For macro bindings, the <a href="../source/src/project/lsp/bindings.rs.html">server</a> traces the expanded function introduced by <code>Syntax.lambda</code> back to the source name, including bindings in <code>@collect</code>.</p>
+<h2 id="package-boundaries">Package boundaries</h2>
+<p>A dependency searches its own module and parent modules. It cannot use declarations from the calling package. An inline module cannot reopen a module defined in another file. Standard types and protocols remain available.</p>
+<h2 id="native-debugging">Native debugging</h2>
+<p>Build with <code>-g</code> to include function names, source coordinates, local variables and field layouts. The <a href="../source/src/llvm/debug.rs.html">debug metadata generator</a> records them in LLVM IR.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/weather --locked -g -o target/weather.exe
+llvm-readobj --coff-debug-directory target/weather.exe
+llvm-pdbutil dump -symbols -l -modi=0 target/weather.pdb
+</code></pre></div><p>For Windows MSVC targets, open the executable and its matching PDB in a compatible debugger. Try setting a breakpoint in the <a href="../source/examples/weather/units/temperatures.eidos.html">conversion function</a>.</p>
+<p>On Linux targets, inspect the DWARF information. The <a href="../source/tests/debug.rs.html">debug tests</a> check functions, filenames and variable locations on x86_64 and AArch64.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/weather -g --emit obj --target aarch64-unknown-linux-gnu -o target/weather.o
+llvm-dwarfdump --verify target/weather.o
+llvm-dwarfdump --debug-info --debug-line target/weather.o
+</code></pre></div><h2 id="protocol-ownership">Protocol ownership</h2>
+<p>An <a href="../source/src/world/instances.rs.html">instance</a> must live in the package defining the protocol or the outermost nominal type. Importing both from a dependency does not confer ownership.</p>
+<p>Recursive instance prerequisites must decrease structurally. A type variable cannot appear more often in a prerequisite than in the instance head. Otherwise substitution could make a recursive requirement grow.</p>
+<p>The <a href="../source/src/project/lsp/symbols/rename.rs.html">rename checker</a> rechecks the project in memory and compares declaration and reference identities in source order. It rejects changes that silently redirect a reference, even if the project still type-checks. Built-ins, dependencies, foreign functions and explicit exports are excluded.</p>
+<p>Clients supporting versioned workspace edits receive <code>documentChanges</code>. Others receive <code>changes</code> grouped by URI. When multiple modules share a file, their edits must agree. <a href="../source/tests/lsp.rs.html">LSP tests</a> cover Unicode paths, emoji, generated bindings, constructors and protocol methods.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#module-lookup">Module lookup</a><a href="#versions-and-resources">Versions and resources</a><a href="#package-registries">Package registries</a><a href="#incremental-builds">Incremental builds</a><a href="#editor-integration">Editor integration</a><a href="#package-boundaries">Package boundaries</a><a href="#native-debugging">Native debugging</a><a href="#protocol-ownership">Protocol ownership</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

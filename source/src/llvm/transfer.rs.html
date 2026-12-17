@@ -1,0 +1,263 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/transfer.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/transfer.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/transfer.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Move distinct fields at their final projection. An exclusive parent</span>
+<span id="L2">//! can give away multiple edges before destruction or storage reuse.</span>
+<span id="L3">//! Shared parents remain immutable, including on the allocation fallback.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">#[derive(Default)]</span>
+<span id="L7">pub(super) struct Transfers {</span>
+<span id="L8">    pub(super) instances: Set&lt;Reg&gt;,</span>
+<span id="L9">    pub(super) overwritten: Set&lt;Reg&gt;,</span>
+<span id="L10">    // Projection destinations that acquire the original field reference.</span>
+<span id="L11">    pub(super) moves: Set&lt;Reg&gt;,</span>
+<span id="L12">    // Inline values are SSA aggregates. Remove all transferred edges at</span>
+<span id="L13">    // the final use, even if the last projection itself is unmanaged.</span>
+<span id="L14">    inline: Map&lt;Reg, Vec&lt;(usize, Reg)&gt;&gt;,</span>
+<span id="L15">}</span>
+<span id="L16"></span>
+<span id="L17">#[derive(Default)]</span>
+<span id="L18">struct Candidate&lt;'a&gt; {</span>
+<span id="L19">    last: Option&lt;Reg&gt;,</span>
+<span id="L20">    tag: Option&lt;&amp;'a str&gt;,</span>
+<span id="L21">    seen: Set&lt;usize&gt;,</span>
+<span id="L22">}</span>
+<span id="L23"></span>
+<span id="L24">/// A pattern can inspect a field without owning it when the whole path</span>
+<span id="L25">/// from a still-live value to the test is a contiguous chain of projections.</span>
+<span id="L26">/// Verified Take operands give each temporary exactly one use. Stop at a</span>
+<span id="L27">/// Dup root: its original edge cannot be released until after the test.</span>
+<span id="L28">/// In particular, never borrow through a consuming projection from a local</span>
+<span id="L29">/// owner, which would otherwise be destroyed before the branch.</span>
+<span id="L30">pub(super) fn borrow_test_fields(f: &amp;FunctionIr, borrowed: &amp;mut Set&lt;Reg&gt;, repr: &amp;[String]) {</span>
+<span id="L31">    for block in &amp;f.blocks {</span>
+<span id="L32">        let End::Branch(_, Operand::Take(mut subject), ..) = block.end else {</span>
+<span id="L33">            continue;</span>
+<span id="L34">        };</span>
+<span id="L35">        for (pos, i) in block.code.iter().enumerate().rev() {</span>
+<span id="L36">            if i.dst != subject || !matches!(i.op, Op::Project(..)) {</span>
+<span id="L37">                break;</span>
+<span id="L38">            }</span>
+<span id="L39">            let parent = i.args[0];</span>
+<span id="L40">            if matches!(parent, Operand::Dup(_)) || borrowed.contains(&amp;parent.reg()) {</span>
+<span id="L41">                borrowed.extend(</span>
+<span id="L42">                    block.code[pos..]</span>
+<span id="L43">                        .iter()</span>
+<span id="L44">                        .map(|p| p.dst)</span>
+<span id="L45">                        .filter(|&amp;r| repr[r].contains(&quot;ptr&quot;)),</span>
+<span id="L46">                );</span>
+<span id="L47">                break;</span>
+<span id="L48">            }</span>
+<span id="L49">            subject = parent.reg();</span>
+<span id="L50">        }</span>
+<span id="L51">    }</span>
+<span id="L52">}</span>
+<span id="L53"></span>
+<span id="L54">impl Transfers {</span>
+<span id="L55">    pub(super) fn analyze(f: &amp;FunctionIr, borrowed: &amp;Set&lt;Reg&gt;, repr: &amp;[String]) -&gt; Result&lt;Self&gt; {</span>
+<span id="L56">        let mut plan = Self::default();</span>
+<span id="L57">        if f.blocks.iter().flat_map(|b| &amp;b.code).any(|i| {</span>
+<span id="L58">            i.op.reads_element()</span>
+<span id="L59">                &amp;&amp; matches!(i.args[0], Operand::Dup(_))</span>
+<span id="L60">                &amp;&amp; !i.unused</span>
+<span id="L61">                &amp;&amp; repr[i.dst].contains(&quot;ptr&quot;)</span>
+<span id="L62">                &amp;&amp; !borrowed.contains(&amp;i.args[0].reg())</span>
+<span id="L63">        }) {</span>
+<span id="L64">            plan.overwritten = f.overwritten_elements()?;</span>
+<span id="L65">        }</span>
+<span id="L66">        for block in &amp;f.blocks {</span>
+<span id="L67">            let mut candidates = Map::new();</span>
+<span id="L68">            for i in block.code.iter().rev() {</span>
+<span id="L69">                if let Op::Construct {</span>
+<span id="L70">                    reuse: Some(Operand::Take(parent)),</span>
+<span id="L71">                    ..</span>
+<span id="L72">                } = i.op</span>
+<span id="L73">                {</span>
+<span id="L74">                    candidates.insert(parent, Candidate::default());</span>
+<span id="L75">                }</span>
+<span id="L76">                if let Op::Project(tag, field) = &amp;i.op {</span>
+<span id="L77">                    let arg = i.args[0];</span>
+<span id="L78">                    let parent = arg.reg();</span>
+<span id="L79">                    if borrowed.contains(&amp;parent) || !repr[parent].contains(&quot;ptr&quot;) {</span>
+<span id="L80">                        continue;</span>
+<span id="L81">                    }</span>
+<span id="L82">                    if matches!(arg, Operand::Take(_)) {</span>
+<span id="L83">                        candidates.insert(</span>
+<span id="L84">                            parent,</span>
+<span id="L85">                            Candidate {</span>
+<span id="L86">                                last: Some(i.dst),</span>
+<span id="L87">                                ..Default::default()</span>
+<span id="L88">                            },</span>
+<span id="L89">                        );</span>
+<span id="L90">                    }</span>
+<span id="L91">                    let Some(c) = candidates.get_mut(&amp;parent) else {</span>
+<span id="L92">                        continue;</span>
+<span id="L93">                    };</span>
+<span id="L94">                    if !c.seen.is_empty() &amp;&amp; c.tag != tag.as_deref() {</span>
+<span id="L95">                        candidates.remove(&amp;parent);</span>
+<span id="L96">                        continue;</span>
+<span id="L97">                    }</span>
+<span id="L98">                    c.tag = tag.as_deref();</span>
+<span id="L99">                    if c.seen.insert(*field) &amp;&amp; !i.unused &amp;&amp; repr[i.dst].contains(&quot;ptr&quot;) {</span>
+<span id="L100">                        plan.moves.insert(i.dst);</span>
+<span id="L101">                        if repr[parent] != &quot;ptr&quot; {</span>
+<span id="L102">                            let last = c.last.expect(&quot;only heap cells can be reused&quot;);</span>
+<span id="L103">                            plan.inline.entry(last).or_default().push((*field, i.dst));</span>
+<span id="L104">                        }</span>
+<span id="L105">                    }</span>
+<span id="L106">                } else {</span>
+<span id="L107">                    // An intervening use can inspect every field of its input.</span>
+<span id="L108">                    for arg in &amp;i.args {</span>
+<span id="L109">                        candidates.remove(&amp;arg.reg());</span>
+<span id="L110">                    }</span>
+<span id="L111">                }</span>
+<span id="L112">            }</span>
+<span id="L113">        }</span>
+<span id="L114">        Ok(plan)</span>
+<span id="L115">    }</span>
+<span id="L116">}</span>
+<span id="L117"></span>
+<span id="L118">impl emit::Function&lt;'_&gt; {</span>
+<span id="L119">    pub(super) fn project_ownership(</span>
+<span id="L120">        &amp;mut self,</span>
+<span id="L121">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L122">        i: &amp;Instruction,</span>
+<span id="L123">        tag: Option&lt;&amp;str&gt;,</span>
+<span id="L124">        field: usize,</span>
+<span id="L125">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L126">        let d = i.dst;</span>
+<span id="L127">        let parent = i.args[0].reg();</span>
+<span id="L128">        if self.borrowed.contains(&amp;d) {</span>
+<span id="L129">            debug_assert!(self.borrowed.contains(&amp;parent) || matches!(i.args[0], Operand::Dup(_)));</span>
+<span id="L130">            return Ok(());</span>
+<span id="L131">        }</span>
+<span id="L132">        let consumed = matches!(i.args[0], Operand::Take(_)) &amp;&amp; !self.borrowed.contains(&amp;parent);</span>
+<span id="L133">        if consumed &amp;&amp; let Some(fields) = self.transfers.inline.get(&amp;d) {</span>
+<span id="L134">            let variant = tag</span>
+<span id="L135">                .filter(|_| layout::record(b.world, &amp;self.types[parent]).is_none())</span>
+<span id="L136">                .map(|name| layout::tag_index(b.world, &amp;self.types[parent], name, i.at))</span>
+<span id="L137">                .transpose()?;</span>
+<span id="L138">            let prefix = variant.map(|v| format!(&quot;{}, &quot;, v + 1)).unwrap_or_default();</span>
+<span id="L139">            let mut rest = format!(&quot;%r{parent}&quot;);</span>
+<span id="L140">            for &amp;(slot, reg) in fields {</span>
+<span id="L141">                writeln!(</span>
+<span id="L142">                    self.code,</span>
+<span id="L143">                    &quot;  %rest{d}.{slot} = insertvalue {} {rest}, {} zeroinitializer, {prefix}{slot}&quot;,</span>
+<span id="L144">                    self.repr[parent], self.repr[reg]</span>
+<span id="L145">                )</span>
+<span id="L146">                .unwrap();</span>
+<span id="L147">                rest = format!(&quot;%rest{d}.{slot}&quot;);</span>
+<span id="L148">            }</span>
+<span id="L149">            return b.reference(&amp;mut self.code, &amp;self.types[parent], &amp;rest, false, i.at);</span>
+<span id="L150">        }</span>
+<span id="L151">        if !self.transfers.moves.contains(&amp;d) {</span>
+<span id="L152">            if !i.unused {</span>
+<span id="L153">                self.rc(b, d, true)?;</span>
+<span id="L154">            }</span>
+<span id="L155">            if consumed {</span>
+<span id="L156">                self.rc(b, parent, false)?</span>
+<span id="L157">            }</span>
+<span id="L158">            return Ok(());</span>
+<span id="L159">        }</span>
+<span id="L160">        if self.repr[parent] != &quot;ptr&quot; {</span>
+<span id="L161">            return Ok(());</span>
+<span id="L162">        }</span>
+<span id="L163">        let child = &amp;self.repr[d];</span>
+<span id="L164">        let variant = tag</span>
+<span id="L165">            .map(|name| layout::tag_index(b.world, &amp;self.types[parent], name, i.at))</span>
+<span id="L166">            .transpose()?;</span>
+<span id="L167">        let variant =</span>
+<span id="L168">            variant.ok_or_else(|| unsupported(i.at, &quot;managed projection requires a tag&quot;))?;</span>
+<span id="L169">        let key = b.transfer(&amp;self.types[parent], variant, field, consumed, i.at)?;</span>
+<span id="L170">        writeln!(</span>
+<span id="L171">            self.code,</span>
+<span id="L172">            &quot;  call void @{key}(ptr %r{parent}, {child} %r{d})&quot;</span>
+<span id="L173">        )</span>
+<span id="L174">        .unwrap();</span>
+<span id="L175">        Ok(())</span>
+<span id="L176">    }</span>
+<span id="L177">}</span>
+<span id="L178"></span>
+<span id="L179">impl Backend&lt;'_&gt; {</span>
+<span id="L180">    fn transfer(</span>
+<span id="L181">        &amp;mut self,</span>
+<span id="L182">        owner: &amp;Ty,</span>
+<span id="L183">        variant: usize,</span>
+<span id="L184">        field: usize,</span>
+<span id="L185">        consumed: bool,</span>
+<span id="L186">        at: usize,</span>
+<span id="L187">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L188">        self.ensure_rc();</span>
+<span id="L189">        let mode = if consumed { &quot;take&quot; } else { &quot;reuse&quot; };</span>
+<span id="L190">        let key = format!(&quot;move.{mode}.{}.{variant}.{field}&quot;, self.memory_id(owner));</span>
+<span id="L191">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L192">            return Ok(key);</span>
+<span id="L193">        }</span>
+<span id="L194">        let fields = &amp;layout::variants(self.world, owner, at)?[variant].1;</span>
+<span id="L195">        let child = &amp;fields[field];</span>
+<span id="L196">        let ty = layout::ty(self.world, child, at)?;</span>
+<span id="L197">        let payload = layout::payload(self.world, owner, at)?;</span>
+<span id="L198">        let slot = variant + 1;</span>
+<span id="L199">        let mut code = format!(</span>
+<span id="L200">            r#&quot;define internal void @{key}(ptr %owner, {ty} %child) {{</span>
+<span id="L201">  %count = call i64 @rc.count(ptr %owner)</span>
+<span id="L202">  %only = icmp eq i64 %count, 1</span>
+<span id="L203">  br i1 %only, label %unique, label %shared</span>
+<span id="L204">shared:</span>
+<span id="L205">&quot;#</span>
+<span id="L206">        );</span>
+<span id="L207">        self.reference(&amp;mut code, child, &quot;%child&quot;, true, at)?;</span>
+<span id="L208">        if consumed {</span>
+<span id="L209">            self.reference(&amp;mut code, owner, &quot;%owner&quot;, false, at)?;</span>
+<span id="L210">        }</span>
+<span id="L211">        writeln!(</span>
+<span id="L212">            code,</span>
+<span id="L213">            &quot;  ret void\nunique:\n  %base = getelementptr %header, ptr %owner, i64 1&quot;</span>
+<span id="L214">        )</span>
+<span id="L215">        .unwrap();</span>
+<span id="L216">        if consumed {</span>
+<span id="L217">            for (index, sibling) in fields.iter().enumerate() {</span>
+<span id="L218">                if index == field {</span>
+<span id="L219">                    continue;</span>
+<span id="L220">                }</span>
+<span id="L221">                let repr = layout::ty(self.world, sibling, at)?;</span>
+<span id="L222">                if !repr.contains(&quot;ptr&quot;) {</span>
+<span id="L223">                    continue;</span>
+<span id="L224">                }</span>
+<span id="L225">                writeln!(code,&quot;  %addr{index} = getelementptr {payload}, ptr %base, i32 0, i32 {slot}, i32 {index}\n  %sibling{index} = load {repr}, ptr %addr{index}, align 1&quot;).unwrap();</span>
+<span id="L226">                self.reference(&amp;mut code, sibling, &amp;format!(&quot;%sibling{index}&quot;), false, at)?;</span>
+<span id="L227">            }</span>
+<span id="L228">            code.push_str(&quot;  call void @host.free(ptr %owner)\n&quot;);</span>
+<span id="L229">        } else {</span>
+<span id="L230">            // The allocation helper will run the destructor on the remaining</span>
+<span id="L231">            // fields. Null is neutral for every managed edge in the moved value.</span>
+<span id="L232">            writeln!(code,&quot;  %addr = getelementptr {payload}, ptr %base, i32 0, i32 {slot}, i32 {field}\n  store {ty} zeroinitializer, ptr %addr, align 1&quot;).unwrap();</span>
+<span id="L233">        }</span>
+<span id="L234">        code.push_str(&quot;  ret void\n}\n&quot;);</span>
+<span id="L235">        self.output.push_str(&amp;code);</span>
+<span id="L236">        Ok(key)</span>
+<span id="L237">    }</span>
+<span id="L238">}</span>
+<span id="L239"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

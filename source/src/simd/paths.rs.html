@@ -1,0 +1,234 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/simd/paths.rs · Eidos</title><meta name="description" content="Eidos · src/simd/paths.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/simd/paths.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/simd/paths.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/simd/paths.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Propagate instruction counts separately across each control-flow edge.</span>
+<span id="L2">//! Counts saturate at the largest source demand so back edges converge.</span>
+<span id="L3">use super::{Operation, Origin, World, address_suffix};</span>
+<span id="L4">use crate::ir::{End, FunctionIr, Op};</span>
+<span id="L5">use std::collections::{BTreeMap, BTreeSet};</span>
+<span id="L6"></span>
+<span id="L7">type Profile = BTreeMap&lt;Operation, usize&gt;;</span>
+<span id="L8">pub(super) type Profiles = BTreeSet&lt;Profile&gt;;</span>
+<span id="L9">const MAX_STATES: usize = 131_072;</span>
+<span id="L10"></span>
+<span id="L11">// SSA names are unique within a body. Keep the first result of each</span>
+<span id="L12">// pure expression and forward its identity through block arguments. A</span>
+<span id="L13">// sibling branch must never inherit a value computed on another path.</span>
+<span id="L14">#[derive(Clone, Default, Eq, PartialEq, Ord, PartialOrd)]</span>
+<span id="L15">struct SourcePath&lt;'a&gt; {</span>
+<span id="L16">    profile: Profile,</span>
+<span id="L17">    values: BTreeMap&lt;usize, usize&gt;,</span>
+<span id="L18">    expressions: BTreeMap&lt;(&amp;'a str, &amp;'a crate::types::Ty, Vec&lt;usize&gt;), usize&gt;,</span>
+<span id="L19">}</span>
+<span id="L20">impl SourcePath&lt;'_&gt; {</span>
+<span id="L21">    fn value(&amp;self, reg: usize) -&gt; usize {</span>
+<span id="L22">        self.values.get(&amp;reg).copied().unwrap_or(reg)</span>
+<span id="L23">    }</span>
+<span id="L24">    fn follow(mut self, f: &amp;FunctionIr, edge: &amp;crate::ir::Edge) -&gt; (usize, Self) {</span>
+<span id="L25">        for (&amp;dst, arg) in f.blocks[edge.target].params.iter().zip(&amp;edge.args) {</span>
+<span id="L26">            self.values.insert(dst, self.value(arg.reg()));</span>
+<span id="L27">        }</span>
+<span id="L28">        (edge.target, self)</span>
+<span id="L29">    }</span>
+<span id="L30">}</span>
+<span id="L31"></span>
+<span id="L32">pub(super) fn required(w: &amp;World, f: &amp;FunctionIr) -&gt; Result&lt;Profiles, String&gt; {</span>
+<span id="L33">    let mut work = vec![(0, SourcePath::default())];</span>
+<span id="L34">    let mut seen = BTreeSet::new();</span>
+<span id="L35">    let mut exits = Profiles::new();</span>
+<span id="L36">    while let Some((index, mut path)) = work.pop() {</span>
+<span id="L37">        if !seen.insert((index, path.clone())) {</span>
+<span id="L38">            continue;</span>
+<span id="L39">        }</span>
+<span id="L40">        if seen.len() &gt; MAX_STATES {</span>
+<span id="L41">            return Err(&quot;SIMD source path limit exceeded&quot;.into());</span>
+<span id="L42">        }</span>
+<span id="L43">        let b = &amp;f.blocks[index];</span>
+<span id="L44">        for i in &amp;b.code {</span>
+<span id="L45">            let name = match &amp;i.op {</span>
+<span id="L46">                Op::Binary(op) =&gt; op,</span>
+<span id="L47">                Op::Direct(c) if matches!(w.names[&amp;c.name].origin, Origin::Builtin) =&gt; &amp;c.name,</span>
+<span id="L48">                _ =&gt; continue,</span>
+<span id="L49">            };</span>
+<span id="L50">            if let Some(op) = Operation::arithmetic(name, &amp;f.types[i.dst]) {</span>
+<span id="L51">                let args = i.args.iter().map(|a| path.value(a.reg())).collect();</span>
+<span id="L52">                let first = *path</span>
+<span id="L53">                    .expressions</span>
+<span id="L54">                    .entry((name, &amp;f.types[i.dst], args))</span>
+<span id="L55">                    .or_insert(i.dst);</span>
+<span id="L56">                if first == i.dst {</span>
+<span id="L57">                    *path.profile.entry(op).or_default() += 1;</span>
+<span id="L58">                } else {</span>
+<span id="L59">                    path.values.insert(i.dst, first);</span>
+<span id="L60">                }</span>
+<span id="L61">            }</span>
+<span id="L62">        }</span>
+<span id="L63">        match &amp;b.end {</span>
+<span id="L64">            End::Fail =&gt; (),</span>
+<span id="L65">            End::Return(_) =&gt; {</span>
+<span id="L66">                exits.insert(path.profile);</span>
+<span id="L67">            }</span>
+<span id="L68">            End::Jump(to) =&gt; work.push(path.follow(f, to)),</span>
+<span id="L69">            End::Branch(_, _, yes, no) =&gt; {</span>
+<span id="L70">                work.push(path.clone().follow(f, yes));</span>
+<span id="L71">                work.push(path.follow(f, no));</span>
+<span id="L72">            }</span>
+<span id="L73">            End::Unset =&gt; return Err(&quot;unterminated SIMD source block&quot;.into()),</span>
+<span id="L74">        }</span>
+<span id="L75">    }</span>
+<span id="L76">    if exits.is_empty() || exits.iter().any(Profile::is_empty) {</span>
+<span id="L77">        return Err(&quot;no vector arithmetic on a source return path&quot;.into());</span>
+<span id="L78">    }</span>
+<span id="L79">    Ok(exits)</span>
+<span id="L80">}</span>
+<span id="L81"></span>
+<span id="L82">fn covers(found: &amp;Profile, wanted: &amp;Profile) -&gt; bool {</span>
+<span id="L83">    wanted</span>
+<span id="L84">        .iter()</span>
+<span id="L85">        .all(|(op, n)| found.get(op).is_some_and(|m| m &gt;= n))</span>
+<span id="L86">}</span>
+<span id="L87"></span>
+<span id="L88">fn missing(found: &amp;Profile, wanted: &amp;Profile) -&gt; String {</span>
+<span id="L89">    wanted</span>
+<span id="L90">        .iter()</span>
+<span id="L91">        .filter_map(|(op, n)| {</span>
+<span id="L92">            let count = found.get(op).copied().unwrap_or(0);</span>
+<span id="L93">            (count &lt; *n).then(|| format!(&quot;{:?}({:?}) {count}/{n}&quot;, op.0, op.1))</span>
+<span id="L94">        })</span>
+<span id="L95">        .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L96">        .join(&quot;, &quot;)</span>
+<span id="L97">}</span>
+<span id="L98"></span>
+<span id="L99">pub(super) fn verify&lt;'a&gt;(</span>
+<span id="L100">    required: &amp;Profiles,</span>
+<span id="L101">    lines: impl Iterator&lt;Item = &amp;'a str&gt;,</span>
+<span id="L102">) -&gt; Result&lt;(), String&gt; {</span>
+<span id="L103">    let mut limits = Profile::new();</span>
+<span id="L104">    for path in required {</span>
+<span id="L105">        for (&amp;op, &amp;n) in path {</span>
+<span id="L106">            let count = limits.entry(op).or_default();</span>
+<span id="L107">            *count = (*count).max(n);</span>
+<span id="L108">        }</span>
+<span id="L109">    }</span>
+<span id="L110">    let mut labels = BTreeMap::new();</span>
+<span id="L111">    let mut addresses = BTreeMap::new();</span>
+<span id="L112">    let mut code = vec![];</span>
+<span id="L113">    for line in lines {</span>
+<span id="L114">        // Objdump writes numeric addresses, the assembler uses local labels.</span>
+<span id="L115">        // Strip comments after resolving the address, retaining ARM immediates.</span>
+<span id="L116">        let line = line.split(&quot;//&quot;).next().unwrap().trim();</span>
+<span id="L117">        let mut text = line;</span>
+<span id="L118">        if let Some(body) = address_suffix(line) {</span>
+<span id="L119">            let addr = line.split_once(':').unwrap().0;</span>
+<span id="L120">            let addr = u64::from_str_radix(addr, 16).map_err(|_| &quot;invalid instruction address&quot;)?;</span>
+<span id="L121">            addresses.insert(addr, code.len());</span>
+<span id="L122">            text = body;</span>
+<span id="L123">        } else if let Some((label, rest)) = line.split_once(':')</span>
+<span id="L124">            &amp;&amp; !label.contains(char::is_whitespace)</span>
+<span id="L125">        {</span>
+<span id="L126">            labels.insert(label, code.len());</span>
+<span id="L127">            text = rest.trim();</span>
+<span id="L128">        }</span>
+<span id="L129">        if !text.is_empty() &amp;&amp; !text.starts_with(['.', '#', ';']) {</span>
+<span id="L130">            code.push(text);</span>
+<span id="L131">        }</span>
+<span id="L132">    }</span>
+<span id="L133">    let mut seen = BTreeSet::new();</span>
+<span id="L134">    let mut work = vec![(0usize, Profile::new())];</span>
+<span id="L135">    let mut proven = Profiles::new();</span>
+<span id="L136">    while let Some((pc, mut counts)) = work.pop() {</span>
+<span id="L137">        if !seen.insert((pc, counts.clone())) {</span>
+<span id="L138">            continue;</span>
+<span id="L139">        }</span>
+<span id="L140">        if seen.len() &gt; MAX_STATES {</span>
+<span id="L141">            return Err(&quot;SIMD machine path limit exceeded&quot;.into());</span>
+<span id="L142">        }</span>
+<span id="L143">        let text = *code</span>
+<span id="L144">            .get(pc)</span>
+<span id="L145">            .ok_or(&quot;control flow leaves symbol without a return&quot;)?;</span>
+<span id="L146">        if let Some(op) = Operation::instruction(text)</span>
+<span id="L147">            &amp;&amp; let Some(&amp;limit) = limits.get(&amp;op)</span>
+<span id="L148">        {</span>
+<span id="L149">            let count = counts.entry(op).or_default();</span>
+<span id="L150">            *count = (*count + 1).min(limit);</span>
+<span id="L151">        }</span>
+<span id="L152">        let mnemonic = text.split_whitespace().next().unwrap();</span>
+<span id="L153">        if matches!(mnemonic, &quot;ret&quot; | &quot;retq&quot; | &quot;retl&quot; | &quot;retaa&quot; | &quot;retab&quot;) {</span>
+<span id="L154">            let mut matched = false;</span>
+<span id="L155">            for path in required {</span>
+<span id="L156">                if covers(&amp;counts, path) {</span>
+<span id="L157">                    proven.insert(path.clone());</span>
+<span id="L158">                    matched = true;</span>
+<span id="L159">                }</span>
+<span id="L160">            }</span>
+<span id="L161">            if !matched {</span>
+<span id="L162">                let details = required</span>
+<span id="L163">                    .iter()</span>
+<span id="L164">                    .map(|p| missing(&amp;counts, p))</span>
+<span id="L165">                    .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L166">                return Err(format!(</span>
+<span id="L167">                    &quot;return at instruction {pc} missing {}&quot;,</span>
+<span id="L168">                    details.join(&quot; or &quot;)</span>
+<span id="L169">                ));</span>
+<span id="L170">            }</span>
+<span id="L171">            continue;</span>
+<span id="L172">        }</span>
+<span id="L173">        if matches!(mnemonic, &quot;ud2&quot; | &quot;brk&quot; | &quot;hlt&quot; | &quot;udf&quot;) {</span>
+<span id="L174">            continue;</span>
+<span id="L175">        }</span>
+<span id="L176">        let jump = matches!(mnemonic, &quot;jmp&quot; | &quot;jmpq&quot; | &quot;b&quot; | &quot;br&quot; | &quot;braa&quot; | &quot;brab&quot;);</span>
+<span id="L177">        let conditional = mnemonic.starts_with('j')</span>
+<span id="L178">            || mnemonic.starts_with(&quot;b.&quot;)</span>
+<span id="L179">            || mnemonic.starts_with(&quot;loop&quot;)</span>
+<span id="L180">            || matches!(mnemonic, &quot;cbz&quot; | &quot;cbnz&quot; | &quot;tbz&quot; | &quot;tbnz&quot;);</span>
+<span id="L181">        if jump || conditional {</span>
+<span id="L182">            let operand = text.rsplit(',').next().unwrap();</span>
+<span id="L183">            let target = if operand == text {</span>
+<span id="L184">                text.split_whitespace().nth(1)</span>
+<span id="L185">            } else {</span>
+<span id="L186">                operand.split_whitespace().next()</span>
+<span id="L187">            }</span>
+<span id="L188">            .ok_or(&quot;missing branch destination&quot;)?;</span>
+<span id="L189">            let to = labels</span>
+<span id="L190">                .get(target)</span>
+<span id="L191">                .or_else(|| {</span>
+<span id="L192">                    let addr = u64::from_str_radix(target.strip_prefix(&quot;0x&quot;)?, 16).ok()?;</span>
+<span id="L193">                    addresses.get(&amp;addr)</span>
+<span id="L194">                })</span>
+<span id="L195">                .ok_or_else(|| format!(&quot;unresolved branch destination {target}&quot;))?;</span>
+<span id="L196">            work.push((*to, counts.clone()));</span>
+<span id="L197">        }</span>
+<span id="L198">        if !jump {</span>
+<span id="L199">            work.push((pc + 1, counts));</span>
+<span id="L200">        }</span>
+<span id="L201">    }</span>
+<span id="L202">    if let Some(path) = required.difference(&amp;proven).next() {</span>
+<span id="L203">        return Err(format!(</span>
+<span id="L204">            &quot;no returning path contains {}&quot;,</span>
+<span id="L205">            missing(&amp;Profile::new(), path)</span>
+<span id="L206">        ));</span>
+<span id="L207">    }</span>
+<span id="L208">    Ok(())</span>
+<span id="L209">}</span>
+<span id="L210"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

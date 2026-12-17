@@ -1,0 +1,101 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/file_read.ll · Eidos</title><meta name="description" content="Eidos · src/llvm/file_read.ll">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/file_read.ll</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">; The stream fills the unused suffix of an unpublished Array(u8).</span>
+<span id="L2">; A short successful fread means EOF. Negative lengths never touch the stream.</span>
+<span id="L3">declare i64 @eidos_rt_read_block(ptr, ptr, i64)</span>
+<span id="L4"></span>
+<span id="L5">; %prior is either null or an exclusive buffer from a previous read</span>
+<span id="L6">; with the same positive limit, lent only to a proven read-only step.</span>
+<span id="L7">define internal ptr @file.read(ptr %file, i64 %limit, ptr %prior) {</span>
+<span id="L8">entry:</span>
+<span id="L9">  %probe = alloca i8</span>
+<span id="L10">  %negative = icmp slt i64 %limit, 0</span>
+<span id="L11">  br i1 %negative, label %invalid, label %choose</span>
+<span id="L12">invalid:</span>
+<span id="L13">  ret ptr null</span>
+<span id="L14">choose:</span>
+<span id="L15">  %fresh = icmp eq ptr %prior, null</span>
+<span id="L16">  br i1 %fresh, label %start, label %reuse</span>
+<span id="L17">reuse:</span>
+<span id="L18">  %slot = getelementptr %header, ptr %prior, i32 0, i32 1</span>
+<span id="L19">  %saved = load i64, ptr %slot</span>
+<span id="L20">  br label %fill</span>
+<span id="L21">start:</span>
+<span id="L22">  %first = call i64 @llvm.umin.i64(i64 %limit, i64 4096)</span>
+<span id="L23">  %initial = call ptr @text.allocate(i64 %first)</span>
+<span id="L24">  %empty = icmp eq i64 %first, 0</span>
+<span id="L25">  br i1 %empty, label %zero, label %fill</span>
+<span id="L26">zero:</span>
+<span id="L27">  ret ptr %initial</span>
+<span id="L28">fill:</span>
+<span id="L29">  %buffer = phi ptr [ %initial, %start ], [ %new, %save ], [ %prior, %reuse ]</span>
+<span id="L30">  %cap = phi i64 [ %first, %start ], [ %next, %save ], [ %saved, %reuse ]</span>
+<span id="L31">  %pos = phi i64 [ 0, %start ], [ %advanced, %save ], [ 0, %reuse ]</span>
+<span id="L32">  %data = call ptr @text.data(ptr %buffer)</span>
+<span id="L33">  %dst = getelementptr i8, ptr %data, i64 %pos</span>
+<span id="L34">  %room = sub i64 %cap, %pos</span>
+<span id="L35">  %n = call i64 @eidos_rt_read_block(ptr %file, ptr %dst, i64 %room)</span>
+<span id="L36">  %failed = icmp slt i64 %n, 0</span>
+<span id="L37">  br i1 %failed, label %discard, label %check</span>
+<span id="L38">discard:</span>
+<span id="L39">  %pending = call ptr @rc.release(ptr %buffer, ptr null)</span>
+<span id="L40">  call void @rc.drain(ptr %pending)</span>
+<span id="L41">  ret ptr null</span>
+<span id="L42">check:</span>
+<span id="L43">  %len = add i64 %pos, %n</span>
+<span id="L44">  %short = icmp ult i64 %n, %room</span>
+<span id="L45">  %full = icmp eq i64 %len, %limit</span>
+<span id="L46">  %done = or i1 %short, %full</span>
+<span id="L47">  br i1 %done, label %publish, label %probe.next</span>
+<span id="L48">probe.next:</span>
+<span id="L49">  ; A full read does not imply more input. Check before requesting a</span>
+<span id="L50">  ; larger buffer and preserve the byte even on a non-seekable stream.</span>
+<span id="L51">  %extra = call i64 @eidos_rt_read_block(ptr %file, ptr %probe, i64 1)</span>
+<span id="L52">  switch i64 %extra, label %grow [ i64 0, label %publish i64 -1, label %discard ]</span>
+<span id="L53">publish:</span>
+<span id="L54">  %length = getelementptr %header, ptr %buffer, i64 1</span>
+<span id="L55">  store i64 %len, ptr %length, align 1</span>
+<span id="L56">  ret ptr %buffer</span>
+<span id="L57">grow:</span>
+<span id="L58">  %double = shl i64 %cap, 1</span>
+<span id="L59">  %next = call i64 @llvm.umin.i64(i64 %limit, i64 %double)</span>
+<span id="L60">  %size = call i64 @array.size(i64 %next, i64 1)</span>
+<span id="L61">  %too.large = icmp slt i64 %size, 0</span>
+<span id="L62">  br i1 %too.large, label %discard, label %resize</span>
+<span id="L63">resize:</span>
+<span id="L64">  %new = call ptr @host.resize(ptr %buffer, i64 %size)</span>
+<span id="L65">  %oom = icmp eq ptr %new, null</span>
+<span id="L66">  br i1 %oom, label %discard, label %save</span>
+<span id="L67">save:</span>
+<span id="L68">  %capacity = getelementptr %header, ptr %new, i32 0, i32 1</span>
+<span id="L69">  store i64 %next, ptr %capacity</span>
+<span id="L70">  %first.extra = load i8, ptr %probe</span>
+<span id="L71">  %resized = call ptr @text.data(ptr %new)</span>
+<span id="L72">  %offset = getelementptr i8, ptr %resized, i64 %cap</span>
+<span id="L73">  store i8 %first.extra, ptr %offset</span>
+<span id="L74">  %advanced = add i64 %cap, 1</span>
+<span id="L75">  br label %fill</span>
+<span id="L76">}</span>
+<span id="L77"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

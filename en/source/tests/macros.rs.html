@@ -1,0 +1,890 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/macros.rs · Eidos</title><meta name="description" content="Eidos · tests/macros.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/tests/macros.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/tests/macros.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/macros.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::{check, interpret};</span>
+<span id="L2"></span>
+<span id="L3">#[test]</span>
+<span id="L4">fn generated_code_keeps_caller_permissions() {</span>
+<span id="L5">    for (declarations, call) in [</span>
+<span id="L6">        (</span>
+<span id="L7">            &quot;hidden :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { $x } }&quot;,</span>
+<span id="L8">            &quot;@M.hidden(0)&quot;,</span>
+<span id="L9">        ),</span>
+<span id="L10">        (</span>
+<span id="L11">            &quot;secret :: (x) =&gt; x; pub leak :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { secret($x) } }&quot;,</span>
+<span id="L12">            &quot;@M.leak(1)&quot;,</span>
+<span id="L13">        ),</span>
+<span id="L14">        (</span>
+<span id="L15">            &quot;pub Port :: opaque union { Port(u16) } pub leak :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { Port($x) } }&quot;,</span>
+<span id="L16">            &quot;@M.leak(80)&quot;,</span>
+<span id="L17">        ),</span>
+<span id="L18">        (</span>
+<span id="L19">            &quot;pub escalate :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { unsafe { $x } } }&quot;,</span>
+<span id="L20">            &quot;@M.escalate(1)&quot;,</span>
+<span id="L21">        ),</span>
+<span id="L22">    ] {</span>
+<span id="L23">        let source = format!(&quot;M :: module {{ {declarations} }} main :: () =&gt; {call};&quot;);</span>
+<span id="L24">        let e = check(&amp;source).unwrap_err();</span>
+<span id="L25">        assert_eq!(e.code, &quot;E401&quot;, &quot;{e}&quot;);</span>
+<span id="L26">        assert_eq!(e.at, source.find(call).unwrap());</span>
+<span id="L27">    }</span>
+<span id="L28">    check(&quot;wrap :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { unsafe { $x } } } main :: () =&gt; unsafe { @wrap(1) };&quot;).unwrap();</span>
+<span id="L29">}</span>
+<span id="L30"></span>
+<span id="L31">#[test]</span>
+<span id="L32">fn errors_identify_callers_definitions_and_spliced_source() {</span>
+<span id="L33">    let source = &quot;inner :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { missing($x) } }</span>
+<span id="L34">outer :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { @inner($x) } }</span>
+<span id="L35">main :: () =&gt; @outer(7);&quot;;</span>
+<span id="L36">    let e = check(source).unwrap_err();</span>
+<span id="L37">    assert_eq!(e.code, &quot;E200&quot;);</span>
+<span id="L38">    assert_eq!(e.at, source.find(&quot;@outer&quot;).unwrap());</span>
+<span id="L39">    let rendered = e.render(&quot;test&quot;, source);</span>
+<span id="L40">    assert!(</span>
+<span id="L41">        rendered.contains(&quot;@inner defined at test:1:1&quot;),</span>
+<span id="L42">        &quot;{rendered}&quot;</span>
+<span id="L43">    );</span>
+<span id="L44">    assert!(</span>
+<span id="L45">        rendered.contains(&quot;@outer defined at test:2:1&quot;),</span>
+<span id="L46">        &quot;{rendered}&quot;</span>
+<span id="L47">    );</span>
+<span id="L48">    let source = source</span>
+<span id="L49">        .replace(&quot;missing($x)&quot;, &quot;$x&quot;)</span>
+<span id="L50">        .replace(&quot;@outer(7)&quot;, &quot;@outer(@outer(missing))&quot;);</span>
+<span id="L51">    let e = check(&amp;source).unwrap_err();</span>
+<span id="L52">    assert_eq!(e.at, source.find(&quot;missing&quot;).unwrap());</span>
+<span id="L53">}</span>
+<span id="L54"></span>
+<span id="L55">#[test]</span>
+<span id="L56">fn reject_invalid_templates_before_invocation() {</span>
+<span id="L57">    for s in [</span>
+<span id="L58">        &quot;bad :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { $y } }&quot;,</span>
+<span id="L59">        &quot;bad :: macro Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) { (x,x) =&gt; quote { $x } }&quot;,</span>
+<span id="L60">    ] {</span>
+<span id="L61">        assert_eq!(check(s).unwrap_err().code, &quot;E502&quot;);</span>
+<span id="L62">    }</span>
+<span id="L63">    let s = &quot;bad :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { fn (y,y) { $x } } } main :: () =&gt; @bad(7);&quot;;</span>
+<span id="L64">    assert_eq!(check(s).unwrap_err().code, &quot;E103&quot;);</span>
+<span id="L65">}</span>
+<span id="L66"></span>
+<span id="L67">#[test]</span>
+<span id="L68">fn recursive_expansion_is_bounded_and_reproducible() {</span>
+<span id="L69">    for (body, limit) in [(&quot;@bad($x)&quot;, &quot;depth&quot;), (&quot;@bad(($x,$x))&quot;, &quot;nodes&quot;)] {</span>
+<span id="L70">        let source = format!(</span>
+<span id="L71">            &quot;bad :: macro Syntax(Expr) -&gt; Syntax(Expr) {{ (x) =&gt; quote {{ {body} }} }} main :: () =&gt; @bad(7);&quot;</span>
+<span id="L72">        );</span>
+<span id="L73">        let report = || {</span>
+<span id="L74">            let e = check(&amp;source).unwrap_err();</span>
+<span id="L75">            assert_eq!(e.code, &quot;E503&quot;);</span>
+<span id="L76">            assert!(e.message.contains(limit));</span>
+<span id="L77">            e.render(&quot;loop&quot;, &amp;source)</span>
+<span id="L78">        };</span>
+<span id="L79">        let first = report();</span>
+<span id="L80">        assert!(first.contains(&quot;@bad defined at loop:1:1&quot;));</span>
+<span id="L81">        assert_eq!(first, report());</span>
+<span id="L82">    }</span>
+<span id="L83">    assert_eq!(interpret(&quot;id :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { $x } } main :: () =&gt; @id(@id(3));&quot;,&quot;main&quot;).unwrap().trim(),&quot;3&quot;);</span>
+<span id="L84">}</span>
+<span id="L85"></span>
+<span id="L86">#[test]</span>
+<span id="L87">fn derive_reports_the_field_and_respects_visibility() {</span>
+<span id="L88">    for (source, field, code) in [</span>
+<span id="L89">        (</span>
+<span id="L90">            &quot;@derive(Functor) Sink :: union(a) { Good, Sink(Text, a -&gt; i32) }&quot;,</span>
+<span id="L91">            &quot;a -&gt;&quot;,</span>
+<span id="L92">            &quot;E501&quot;,</span>
+<span id="L93">        ),</span>
+<span id="L94">        (</span>
+<span id="L95">            &quot;P :: module { pub Pair :: opaque union(a,b) { Pair(a,b) } } @derive(Functor) Wrap :: union(a) { Wrap(P.Pair(a,a)) }&quot;,</span>
+<span id="L96">            &quot;P.Pair&quot;,</span>
+<span id="L97">            &quot;E401&quot;,</span>
+<span id="L98">        ),</span>
+<span id="L99">    ] {</span>
+<span id="L100">        let e = check(source).unwrap_err();</span>
+<span id="L101">        assert_eq!(e.code, code, &quot;{e}&quot;);</span>
+<span id="L102">        assert_eq!(e.at, source.find(field).unwrap());</span>
+<span id="L103">    }</span>
+<span id="L104">}</span>
+<span id="L105"></span>
+<span id="L106">#[test]</span>
+<span id="L107">fn macro_code_is_type_checked_pure_and_bounded() {</span>
+<span id="L108">    for body in [</span>
+<span id="L109">        &quot;trace(x)&quot;,</span>
+<span id="L110">        &quot;7&quot;,</span>
+<span id="L111">        &quot;quote { $missing }&quot;,</span>
+<span id="L112">        &quot;readFile(x)&quot;,</span>
+<span id="L113">        &quot;args()&quot;,</span>
+<span id="L114">    ] {</span>
+<span id="L115">        let s = format!(&quot;bad :: macro Syntax(Expr) -&gt; Syntax(Expr) {{ (x) =&gt; {body} }}&quot;);</span>
+<span id="L116">        let e = check(&amp;s).unwrap_err();</span>
+<span id="L117">        assert_eq!(e.code, &quot;E502&quot;, &quot;{s}: {e}&quot;);</span>
+<span id="L118">    }</span>
+<span id="L119">    let s = &quot;loop :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; loop(x) } main :: () =&gt; @loop(0);&quot;;</span>
+<span id="L120">    let e = check(s).unwrap_err();</span>
+<span id="L121">    assert_eq!(e.code, &quot;E503&quot;, &quot;{e}&quot;);</span>
+<span id="L122">    assert!(e.render(&quot;input&quot;, s).contains(&quot;@loop defined at input:1:1&quot;));</span>
+<span id="L123">}</span>
+<span id="L124"></span>
+<span id="L125">#[test]</span>
+<span id="L126">fn token_macro_diagnostics_preserve_offsets() {</span>
+<span id="L127">    for (source, part, code) in [</span>
+<span id="L128">        (&quot;main :: () =&gt; @do{ a := 7; Some(a) };&quot;, &quot;a :=&quot;, &quot;E502&quot;),</span>
+<span id="L129">        (</span>
+<span id="L130">            &quot;main :: () =&gt; @do{ (x,y) &lt;- Some(7); Some(x) };&quot;,</span>
+<span id="L131">            &quot;(x,y)&quot;,</span>
+<span id="L132">            &quot;E502&quot;,</span>
+<span id="L133">        ),</span>
+<span id="L134">        (&quot;main :: () =&gt; @do{ x &lt;- Some(7]; Some(x) };&quot;, &quot;]&quot;, &quot;E001&quot;),</span>
+<span id="L135">        (</span>
+<span id="L136">            &quot;main :: () =&gt; @do{ x &lt;- Some(7); Some(missing) };&quot;,</span>
+<span id="L137">            &quot;missing&quot;,</span>
+<span id="L138">            &quot;E200&quot;,</span>
+<span id="L139">        ),</span>
+<span id="L140">        (&quot;main :: () =&gt; @do(42);&quot;, &quot;42&quot;, &quot;E502&quot;),</span>
+<span id="L141">    ] {</span>
+<span id="L142">        let e = check(source).unwrap_err();</span>
+<span id="L143">        assert_eq!(e.code, code, &quot;{e}&quot;);</span>
+<span id="L144">        assert_eq!(e.at, source.find(part).unwrap(), &quot;{e}&quot;);</span>
+<span id="L145">    }</span>
+<span id="L146">}</span>
+<span id="L147"></span>
+<span id="L148">#[test]</span>
+<span id="L149">fn deeply_nested_standard_macro_runs_on_the_cli_stack() {</span>
+<span id="L150">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L151">    let input = dir.path().join(&quot;sequence.eidos&quot;);</span>
+<span id="L152">    let source = format!(</span>
+<span id="L153">        &quot;main :: () =&gt; @do{{ n &lt;- Some(0); {} Some(n) }};&quot;,</span>
+<span id="L154">        &quot;n &lt;- Some(n+1);&quot;.repeat(96)</span>
+<span id="L155">    );</span>
+<span id="L156">    std::fs::write(&amp;input, source).unwrap();</span>
+<span id="L157">    let result = std::process::Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L158">        .arg(&quot;interpret&quot;)</span>
+<span id="L159">        .arg(&amp;input)</span>
+<span id="L160">        .output()</span>
+<span id="L161">        .unwrap();</span>
+<span id="L162">    assert!(</span>
+<span id="L163">        result.status.success(),</span>
+<span id="L164">        &quot;{}: {}&quot;,</span>
+<span id="L165">        result.status,</span>
+<span id="L166">        String::from_utf8_lossy(&amp;result.stderr)</span>
+<span id="L167">    );</span>
+<span id="L168">    assert_eq!(String::from_utf8_lossy(&amp;result.stdout).trim(), &quot;Some(96)&quot;);</span>
+<span id="L169">    for backend in [&quot;llvm&quot;, &quot;rust&quot;] {</span>
+<span id="L170">        let path = dir</span>
+<span id="L171">            .path()</span>
+<span id="L172">            .join(backend)</span>
+<span id="L173">            .with_extension(std::env::consts::EXE_EXTENSION);</span>
+<span id="L174">        let build = std::process::Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L175">            .arg(&quot;build&quot;)</span>
+<span id="L176">            .arg(&amp;input)</span>
+<span id="L177">            .args([&quot;--backend&quot;, backend, &quot;-o&quot;])</span>
+<span id="L178">            .arg(&amp;path)</span>
+<span id="L179">            .output()</span>
+<span id="L180">            .unwrap();</span>
+<span id="L181">        assert!(</span>
+<span id="L182">            build.status.success(),</span>
+<span id="L183">            &quot;{backend} {}: {}&quot;,</span>
+<span id="L184">            build.status,</span>
+<span id="L185">            String::from_utf8_lossy(&amp;build.stderr)</span>
+<span id="L186">        );</span>
+<span id="L187">        let result = std::process::Command::new(path).output().unwrap();</span>
+<span id="L188">        assert!(result.status.success());</span>
+<span id="L189">        assert_eq!(String::from_utf8_lossy(&amp;result.stdout).trim(), &quot;Some(96)&quot;);</span>
+<span id="L190">    }</span>
+<span id="L191">}</span>
+<span id="L192"></span>
+<span id="L193">#[test]</span>
+<span id="L194">fn m01_opaque_constructors_are_private_to_direct_and_reflected_access() {</span>
+<span id="L195">    let inspect = r#&quot;</span>
+<span id="L196">        firstConstructor :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L197">            (ty) =&gt; match {</span>
+<span id="L198">                (Declaration(_,_,Cons(Constructor(_,make,_),_))) =&gt; make,</span>
+<span id="L199">                (_) =&gt; quote { 0 }</span>
+<span id="L200">            }(Syntax.reflect(ty))</span>
+<span id="L201">        }</span>
+<span id="L202">    &quot;#;</span>
+<span id="L203">    let port = &quot;Port :: module {pub Port :: opaque union { Port(u16) }}&quot;;</span>
+<span id="L204">    for code in [</span>
+<span id="L205">        &quot;Port.Port(0)&quot;,</span>
+<span id="L206">        &quot;@firstConstructor(Port.Port)(0)&quot;,</span>
+<span id="L207">        &quot;match { (Port.Port(x)) =&gt; x }&quot;,</span>
+<span id="L208">    ] {</span>
+<span id="L209">        let s = format!(&quot;{port} {inspect} main :: () =&gt; {code};&quot;);</span>
+<span id="L210">        let e = check(&amp;s).unwrap_err();</span>
+<span id="L211">        assert_eq!(e.code, &quot;E401&quot;, &quot;{code}: {e}&quot;);</span>
+<span id="L212">    }</span>
+<span id="L213">    let local = format!(</span>
+<span id="L214">        &quot;{inspect} Port :: module {{ pub Port :: opaque union {{ Port(u16) }} make :: () =&gt; @firstConstructor(Port)(80); }}&quot;</span>
+<span id="L215">    );</span>
+<span id="L216">    check(&amp;local).unwrap();</span>
+<span id="L217">}</span>
+<span id="L218"></span>
+<span id="L219">#[test]</span>
+<span id="L220">fn declaration_macros_use_normal_overlap_kind_and_method_checks() {</span>
+<span id="L221">    let overlap = &quot;@derive(Functor) Wrap :: union(a) { Wrap(a) } impl Functor(Wrap) { map :: match { (f,Wrap(x)) =&gt; Wrap(f(x)) } }&quot;;</span>
+<span id="L222">    assert_eq!(check(overlap).unwrap_err().code, &quot;E302&quot;);</span>
+<span id="L223">    assert_eq!(</span>
+<span id="L224">        check(&quot;@derive(Functor) Unit :: union { Unit }&quot;)</span>
+<span id="L225">            .unwrap_err()</span>
+<span id="L226">            .code,</span>
+<span id="L227">        &quot;E501&quot;</span>
+<span id="L228">    );</span>
+<span id="L229">    for (method, expected) in [</span>
+<span id="L230">        (&quot;fn(x) { true }&quot;, &quot;E202&quot;),</span>
+<span id="L231">        (&quot;fn(x) { missing }&quot;, &quot;E200&quot;),</span>
+<span id="L232">        (&quot;fn(x) { unsafe { 0 } }&quot;, &quot;E401&quot;),</span>
+<span id="L233">    ] {</span>
+<span id="L234">        let source = format!(</span>
+<span id="L235">            r#&quot;</span>
+<span id="L236">            Size :: protocol(a: Type) {{ size: a -&gt; i32; }}</span>
+<span id="L237">            makeSize :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {{</span>
+<span id="L238">                (d) =&gt; Implementation(&quot;Size&quot;, Nil, Cons((&quot;size&quot;,quote {{ {method} }}),Nil))</span>
+<span id="L239">            }}</span>
+<span id="L240">            @derive(makeSize) Data :: union {{ Data }}</span>
+<span id="L241">        &quot;#</span>
+<span id="L242">        );</span>
+<span id="L243">        let e = check(&amp;source).unwrap_err();</span>
+<span id="L244">        assert_eq!(e.code, expected, &quot;{e}&quot;);</span>
+<span id="L245">    }</span>
+<span id="L246">}</span>
+<span id="L247"></span>
+<span id="L248">#[test]</span>
+<span id="L249">fn typed_macros_cannot_guess_their_inputs_or_outputs() {</span>
+<span id="L250">    for (signature, body, call, code) in [</span>
+<span id="L251">        (</span>
+<span id="L252">            &quot;Typed(a) -&gt; Typed(i32)&quot;,</span>
+<span id="L253">            &quot;quote { 1 }&quot;,</span>
+<span id="L254">            &quot;f :: (x) =&gt; @m(x);&quot;,</span>
+<span id="L255">            &quot;E502&quot;,</span>
+<span id="L256">        ),</span>
+<span id="L257">        (</span>
+<span id="L258">            &quot;Typed(i32) -&gt; Typed(b)&quot;,</span>
+<span id="L259">            &quot;quote { $x }&quot;,</span>
+<span id="L260">            &quot;main :: () =&gt; @m(7);&quot;,</span>
+<span id="L261">            &quot;E502&quot;,</span>
+<span id="L262">        ),</span>
+<span id="L263">        (</span>
+<span id="L264">            &quot;Typed(i32) -&gt; Typed(i32)&quot;,</span>
+<span id="L265">            &quot;quote { true }&quot;,</span>
+<span id="L266">            &quot;main :: () =&gt; @m(7);&quot;,</span>
+<span id="L267">            &quot;E202&quot;,</span>
+<span id="L268">        ),</span>
+<span id="L269">        (</span>
+<span id="L270">            &quot;Typed(i32) -&gt; Typed(i32)&quot;,</span>
+<span id="L271">            &quot;quote { @m($x) }&quot;,</span>
+<span id="L272">            &quot;main :: () =&gt; @m(7);&quot;,</span>
+<span id="L273">            &quot;E503&quot;,</span>
+<span id="L274">        ),</span>
+<span id="L275">        (</span>
+<span id="L276">            &quot;Typed(i32) -&gt; Typed(i32)&quot;,</span>
+<span id="L277">            &quot;quote { 0 }&quot;,</span>
+<span id="L278">            &quot;main :: () -&gt; i32 { () =&gt; @m(trace(7)) }&quot;,</span>
+<span id="L279">            &quot;E304&quot;,</span>
+<span id="L280">        ),</span>
+<span id="L281">    ] {</span>
+<span id="L282">        let s = format!(&quot;m :: macro {signature} {{ (x) =&gt; {body} }} {call}&quot;);</span>
+<span id="L283">        let e = check(&amp;s).unwrap_err();</span>
+<span id="L284">        assert_eq!(e.code, code, &quot;{s}: {e}&quot;);</span>
+<span id="L285">    }</span>
+<span id="L286">}</span>
+<span id="L287"></span>
+<span id="L288">#[test]</span>
+<span id="L289">fn quoted_protocol_methods_are_bound_in_the_defining_module() {</span>
+<span id="L290">    let source = r#&quot;</span>
+<span id="L291">        Format :: module {</span>
+<span id="L292">            pub Label :: protocol(a: Type) { label: a -&gt; Text; }</span>
+<span id="L293">            impl Label(i32) { label :: (x) =&gt; &quot;inside&quot;; }</span>
+<span id="L294">            pub show :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { label($x) } }</span>
+<span id="L295">        }</span>
+<span id="L296">        label :: (x) =&gt; &quot;outside&quot;;</span>
+<span id="L297">        main :: () =&gt; @Format.show(42);</span>
+<span id="L298">    &quot;#;</span>
+<span id="L299">    assert_eq!(interpret(source, &quot;main&quot;).unwrap().trim(), r#&quot;&quot;inside&quot;&quot;#)</span>
+<span id="L300">}</span>
+<span id="L301"></span>
+<span id="L302">#[test]</span>
+<span id="L303">fn qualified_derive_and_typed_graph_expansions_use_their_libraries() {</span>
+<span id="L304">    let source = r#&quot;</span>
+<span id="L305">        Label :: protocol(a: Type) { label: a -&gt; Text; }</span>
+<span id="L306">        Derive :: module {</span>
+<span id="L307">            pub auto :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L308">                (Declaration(_,_,_)) =&gt; Implementation(&quot;Label&quot;, Nil, Cons((&quot;label&quot;,quote { fn(x) { &quot;derived&quot; } }),Nil))</span>
+<span id="L309">            }</span>
+<span id="L310">        }</span>
+<span id="L311">        @derive(Derive.auto)</span>
+<span id="L312">        Packet :: union { Packet }</span>
+<span id="L313">        insert :: macro Typed(i32) -&gt; Typed(Option(i32)) {</span>
+<span id="L314">            (x) =&gt; quote { (g,n) := Graph.insert(Graph.empty(), $x); Graph.get(g,n) }</span>
+<span id="L315">        }</span>
+<span id="L316">        main :: () =&gt; (label(Packet),@insert(42));</span>
+<span id="L317">    &quot;#;</span>
+<span id="L318">    assert_eq!(</span>
+<span id="L319">        interpret(source, &quot;main&quot;).unwrap().trim(),</span>
+<span id="L320">        r#&quot;(&quot;derived&quot;, Some(42))&quot;#</span>
+<span id="L321">    );</span>
+<span id="L322">    eidosc::CheckedProgram::analyze(source)</span>
+<span id="L323">        .unwrap()</span>
+<span id="L324">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L325">        .unwrap();</span>
+<span id="L326">}</span>
+<span id="L327"></span>
+<span id="L328">#[test]</span>
+<span id="L329">fn constants_cannot_capture_a_shadowed_runtime_name() {</span>
+<span id="L330">    let s = &quot;x :: (v) =&gt; v; bad :: (x) =&gt; @eval(x(1));&quot;;</span>
+<span id="L331">    assert_eq!(check(s).unwrap_err().code, &quot;E504&quot;);</span>
+<span id="L332">    let s = &quot;loop :: i32 -&gt; i32 { (x) =&gt; loop(x) } main :: () =&gt; @eval(loop(1));&quot;;</span>
+<span id="L333">    assert_eq!(check(s).unwrap_err().code, &quot;E503&quot;);</span>
+<span id="L334">}</span>
+<span id="L335"></span>
+<span id="L336">#[test]</span>
+<span id="L337">fn evaluation_limit_reports_exclusive_helper_cost_at_the_invocation() {</span>
+<span id="L338">    let src = r#&quot;</span>
+<span id="L339">        spin :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; spin(x) }</span>
+<span id="L340">        wrap :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; spin(x) }</span>
+<span id="L341">        main :: () =&gt; @wrap(7);</span>
+<span id="L342">    &quot;#;</span>
+<span id="L343">    let e = check(src).unwrap_err();</span>
+<span id="L344">    assert_eq!(e.code, &quot;E503&quot;);</span>
+<span id="L345">    assert_eq!(e.at, src.find(&quot;@wrap&quot;).unwrap());</span>
+<span id="L346">    assert!(e.message.contains(&quot;of 100000 steps&quot;));</span>
+<span id="L347">    assert!(e.message.contains(&quot;most evaluation steps: wrap -&gt; spin&quot;));</span>
+<span id="L348">    assert!(e.render(&quot;input&quot;, src).contains(&quot;@wrap defined at input:3:&quot;));</span>
+<span id="L349">    let bulk = r#&quot;</span>
+<span id="L350">        many :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; { _ := range(0,100001); x } }</span>
+<span id="L351">        main :: () =&gt; @many(1);</span>
+<span id="L352">    &quot;#;</span>
+<span id="L353">    let e = check(bulk).unwrap_err();</span>
+<span id="L354">    assert_eq!(e.code, &quot;E503&quot;);</span>
+<span id="L355">    assert!(e.message.contains(&quot;requested 100001&quot;));</span>
+<span id="L356">}</span>
+<span id="L357"></span>
+<span id="L358">#[test]</span>
+<span id="L359">fn alternating_typed_and_untyped_expansions_share_one_depth_limit() {</span>
+<span id="L360">    let src = r#&quot;</span>
+<span id="L361">        a :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { @b($x) } }</span>
+<span id="L362">        b :: macro Typed(i32) -&gt; Typed(i32) { (x) =&gt; quote { @a($x) } }</span>
+<span id="L363">        main :: () =&gt; @a(7);</span>
+<span id="L364">    &quot;#;</span>
+<span id="L365">    let e = check(src).unwrap_err();</span>
+<span id="L366">    assert_eq!(e.code, &quot;E503&quot;);</span>
+<span id="L367">    assert!(e.message.contains(&quot;depth exceeds 48&quot;));</span>
+<span id="L368">    let report = e.render(&quot;input&quot;, src);</span>
+<span id="L369">    assert_eq!(report.matches(&quot;expanded from @a&quot;).count(), 25);</span>
+<span id="L370">    assert_eq!(report.matches(&quot;expanded from @b&quot;).count(), 24);</span>
+<span id="L371">}</span>
+<span id="L372"></span>
+<span id="L373">#[test]</span>
+<span id="L374">fn dependencies_respect_stages_and_discarded_syntax() {</span>
+<span id="L375">    let source = include_str!(&quot;../examples/staged.eidos&quot;);</span>
+<span id="L376">    let p = eidosc::CheckedProgram::analyze(source).unwrap();</span>
+<span id="L377">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), &quot;1\n(42, 6)&quot;);</span>
+<span id="L378">    assert!(p.signature(&quot;scale&quot;).is_ok());</span>
+<span id="L379">    for name in [&quot;addOne&quot;, &quot;adjust&quot;, &quot;fixed&quot;] {</span>
+<span id="L380">        assert!(p.signature(name).is_err(), &quot;{name}&quot;);</span>
+<span id="L381">    }</span>
+<span id="L382">    p.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L383"></span>
+<span id="L384">    let src = r#&quot;</span>
+<span id="L385">        skip :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; quote { 42 } }</span>
+<span id="L386">        m :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; Syntax.integer(@skip(@m(7))) }</span>
+<span id="L387">        main :: () =&gt; @m(0);</span>
+<span id="L388">    &quot;#;</span>
+<span id="L389">    assert_eq!(interpret(src, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L390">    let cycle = src.replace(&quot;(_) =&gt; quote { 42 }&quot;, &quot;(x) =&gt; x&quot;);</span>
+<span id="L391">    let e = check(&amp;cycle).unwrap_err();</span>
+<span id="L392">    assert_eq!(e.code, &quot;E502&quot;);</span>
+<span id="L393">    assert_eq!(e.at, cycle.find(&quot;@m(7)&quot;).unwrap());</span>
+<span id="L394">    assert!(e.message.contains(&quot;m -&gt; m&quot;));</span>
+<span id="L395">}</span>
+<span id="L396"></span>
+<span id="L397">#[test]</span>
+<span id="L398">fn compiler_discovers_dependencies_introduced_by_earlier_macros() {</span>
+<span id="L399">    let src = r#&quot;</span>
+<span id="L400">        step :: (x) =&gt; x+1;</span>
+<span id="L401">        one :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { @two($x) } }</span>
+<span id="L402">        two :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L403">            (x) =&gt; { k := Syntax.integer(@when(true,40,7)); quote { step($k)+$x } }</span>
+<span id="L404">        }</span>
+<span id="L405">        three :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; Syntax.integer(@one(1)) }</span>
+<span id="L406">        main :: () =&gt; @three(0);</span>
+<span id="L407">    &quot;#;</span>
+<span id="L408">    assert_eq!(interpret(src, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L409">    let typed = r#&quot;</span>
+<span id="L410">        increment :: macro Typed(i32) -&gt; Typed(i32) { (x) =&gt; quote { $x + 1 } }</span>
+<span id="L411">        number :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; Syntax.integer(@increment(41)) }</span>
+<span id="L412">        main :: () =&gt; @number(0);</span>
+<span id="L413">    &quot;#;</span>
+<span id="L414">    assert_eq!(interpret(typed, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L415">}</span>
+<span id="L416"></span>
+<span id="L417">#[test]</span>
+<span id="L418">fn stage_cycles_show_the_actual_path_without_forbidding_ordinary_recursion() {</span>
+<span id="L419">    let src = r#&quot;</span>
+<span id="L420">        Code :: module {</span>
+<span id="L421">            pub make :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.integer(compute(3)) }</span>
+<span id="L422">            compute :: (x) =&gt; next(x);</span>
+<span id="L423">            next :: (n) =&gt; @make(n);</span>
+<span id="L424">        }</span>
+<span id="L425">        main :: () =&gt; @Code.make(0);</span>
+<span id="L426">    &quot;#;</span>
+<span id="L427">    let err = check(src).unwrap_err();</span>
+<span id="L428">    assert_eq!(err.code, &quot;E502&quot;);</span>
+<span id="L429">    assert_eq!(err.at, src.find(&quot;@make(n)&quot;).unwrap());</span>
+<span id="L430">    assert!(</span>
+<span id="L431">        err.message</span>
+<span id="L432">            .contains(&quot;Code.make -&gt; Code.compute -&gt; Code.next -&gt; Code.make&quot;),</span>
+<span id="L433">        &quot;{err}&quot;</span>
+<span id="L434">    );</span>
+<span id="L435">    let valid = src.replace(</span>
+<span id="L436">        &quot;next :: (n) =&gt; @make(n);&quot;,</span>
+<span id="L437">        &quot;next :: match { (0) =&gt; 42, (n) =&gt; compute(n-1) }&quot;,</span>
+<span id="L438">    );</span>
+<span id="L439">    assert_eq!(interpret(&amp;valid, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L440">    let shadow = src.replace(</span>
+<span id="L441">        &quot;compute :: (x) =&gt; next(x);&quot;,</span>
+<span id="L442">        &quot;compute :: (x) { next := fn(n){ n+39 }; next(x) }&quot;,</span>
+<span id="L443">    );</span>
+<span id="L444">    assert_eq!(interpret(&amp;shadow, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L445">    let impure = valid.replace(&quot;compute(n-1)&quot;, &quot;trace(n)&quot;);</span>
+<span id="L446">    assert_eq!(check(&amp;impure).unwrap_err().code, &quot;E502&quot;);</span>
+<span id="L447">}</span>
+<span id="L448"></span>
+<span id="L449">#[test]</span>
+<span id="L450">fn typed_expansions_participate_in_dependency_discovery_and_diagnostics() {</span>
+<span id="L451">    let src = r#&quot;</span>
+<span id="L452">        step :: (x) =&gt; @when(true, x+1, 0);</span>
+<span id="L453">        increment :: macro Typed(i32) -&gt; Typed(i32) { (x) =&gt; quote { step($x) } }</span>
+<span id="L454">        number :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.integer(@increment(41)) }</span>
+<span id="L455">        main :: () =&gt; @number(0);</span>
+<span id="L456">    &quot;#;</span>
+<span id="L457">    assert_eq!(interpret(src, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L458">    let cycle = src.replace(&quot;@when(true, x+1, 0)&quot;, &quot;@number(x)&quot;);</span>
+<span id="L459">    let err = check(&amp;cycle).unwrap_err();</span>
+<span id="L460">    assert_eq!(err.code, &quot;E502&quot;);</span>
+<span id="L461">    assert!(err.message.contains(&quot;number -&gt; step -&gt; number&quot;), &quot;{err}&quot;);</span>
+<span id="L462">    for (expr, msg) in [</span>
+<span id="L463">        (&quot;true&quot;, &quot;expected i32, found bool&quot;),</span>
+<span id="L464">        (&quot;@number($x)&quot;, &quot;number -&gt; number&quot;),</span>
+<span id="L465">    ] {</span>
+<span id="L466">        let bad = src.replace(&quot;step($x)&quot;, expr);</span>
+<span id="L467">        let err = check(&amp;bad).unwrap_err();</span>
+<span id="L468">        let report = err.render(&quot;typed.eidos&quot;, &amp;bad);</span>
+<span id="L469">        assert_eq!(err.code, &quot;E502&quot;);</span>
+<span id="L470">        assert!(</span>
+<span id="L471">            report.contains(msg) &amp;&amp; report.contains(&quot;expanded from @increment&quot;),</span>
+<span id="L472">            &quot;{report}&quot;</span>
+<span id="L473">        );</span>
+<span id="L474">    }</span>
+<span id="L475">    let later = src.replace(&quot;step($x)&quot;, &quot;@adjust($x)&quot;)</span>
+<span id="L476">        + r#&quot;</span>
+<span id="L477">        adjust :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L478">            (x) =&gt; { n:=Syntax.integer(@when(true,1,0)); quote { $x+$n } }</span>
+<span id="L479">        }</span>
+<span id="L480">    &quot;#;</span>
+<span id="L481">    assert_eq!(interpret(&amp;later, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L482">}</span>
+<span id="L483"></span>
+<span id="L484">#[test]</span>
+<span id="L485">fn staged_protocol_calls_select_only_required_dictionaries() {</span>
+<span id="L486">    let src = r#&quot;</span>
+<span id="L487">        Wrap :: union(a) { Wrap(a) }</span>
+<span id="L488">        Measure :: protocol(a: Type) { measure: a -&gt; i32; }</span>
+<span id="L489">        impl Measure(i32) { measure :: (x) =&gt; @when(true, inc(x), 0); }</span>
+<span id="L490">        impl Measure(Wrap(t)) where Measure(t) {</span>
+<span id="L491">            measure :: match { (Wrap(x)) =&gt; measure(x) }</span>
+<span id="L492">        }</span>
+<span id="L493">        impl Measure(bool) { measure :: (_) =&gt; @answer(2); }</span>
+<span id="L494">        inc :: (x) =&gt; x+1;</span>
+<span id="L495">        generic :: (x) =&gt; measure(x);</span>
+<span id="L496">        answer :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L497">            (_) =&gt; Syntax.integer(measure(41))</span>
+<span id="L498">        }</span>
+<span id="L499">        main :: () =&gt; (@answer(0), measure(true), measure(41));</span>
+<span id="L500">    &quot;#;</span>
+<span id="L501">    for code in [</span>
+<span id="L502">        &quot;measure(41)&quot;,</span>
+<span id="L503">        &quot;generic(41)&quot;,</span>
+<span id="L504">        &quot;measure(@pack(Measure, 41))&quot;,</span>
+<span id="L505">        &quot;@eval(measure(41))&quot;,</span>
+<span id="L506">        &quot;measure(Wrap(Wrap(41)))&quot;,</span>
+<span id="L507">        &quot;measure(@pack(Measure, Wrap(Wrap(41))))&quot;,</span>
+<span id="L508">        &quot;fold(fn(s,x){s+measure(x)},0,[20,20])&quot;,</span>
+<span id="L509">    ] {</span>
+<span id="L510">        let p = eidosc::CheckedProgram::analyze(&amp;src.replacen(&quot;measure(41)&quot;, code, 1)).unwrap();</span>
+<span id="L511">        assert_eq!(</span>
+<span id="L512">            p.interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L513">            &quot;(42, 42, 42)&quot;,</span>
+<span id="L514">            &quot;{code}&quot;</span>
+<span id="L515">        );</span>
+<span id="L516">        p.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L517">    }</span>
+<span id="L518">    let cycle = src.replace(&quot;@when(true, inc(x), 0)&quot;, &quot;@answer(x)&quot;);</span>
+<span id="L519">    let err = check(&amp;cycle).unwrap_err();</span>
+<span id="L520">    assert_eq!(err.code, &quot;E502&quot;);</span>
+<span id="L521">    assert!(</span>
+<span id="L522">        err.message</span>
+<span id="L523">            .contains(&quot;answer -&gt; Measure(i32).measure -&gt; answer&quot;),</span>
+<span id="L524">        &quot;{err}&quot;</span>
+<span id="L525">    );</span>
+<span id="L526">}</span>
+<span id="L527"></span>
+<span id="L528">#[test]</span>
+<span id="L529">fn staged_ir_trampolines_mutual_calls_and_profiles_tail_cycles() {</span>
+<span id="L530">    let src = r#&quot;</span>
+<span id="L531">        even :: match { (0) =&gt; 42, (x) =&gt; odd(x-1) }</span>
+<span id="L532">        odd :: match { (0) =&gt; 0, (x) =&gt; even(x-1) }</span>
+<span id="L533">        answer :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.integer(even(2000)) }</span>
+<span id="L534">        main :: () =&gt; @answer(0);</span>
+<span id="L535">    &quot;#;</span>
+<span id="L536">    assert_eq!(interpret(src, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L537">    let err = check(&amp;src.replace(&quot;2000&quot;, &quot;2000000&quot;)).unwrap_err();</span>
+<span id="L538">    assert_eq!(err.code, &quot;E503&quot;);</span>
+<span id="L539">    assert!(</span>
+<span id="L540">        err.message.contains(&quot;of 100000 steps&quot;)</span>
+<span id="L541">            &amp;&amp; err.message.contains(&quot;most evaluation steps: answer -&gt;&quot;),</span>
+<span id="L542">        &quot;{err}&quot;</span>
+<span id="L543">    );</span>
+<span id="L544">    assert!(err.message.len() &lt; 350);</span>
+<span id="L545">}</span>
+<span id="L546"></span>
+<span id="L547">#[test]</span>
+<span id="L548">fn runtime_names_do_not_capture_the_reflection_library() {</span>
+<span id="L549">    let source = include_str!(&quot;../examples/reflection.eidos&quot;);</span>
+<span id="L550">    let p = eidosc::CheckedProgram::analyze(source).unwrap();</span>
+<span id="L551">    assert_eq!(</span>
+<span id="L552">        p.interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L553">        &quot;(Constructor(42), 7, Raw(Expr(5)), Declaration)&quot;</span>
+<span id="L554">    );</span>
+<span id="L555">    assert!(!p.ir().contains(&quot;#reflection.&quot;));</span>
+<span id="L556">    p.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L557">    let shadowed = r#&quot;</span>
+<span id="L558">        Implementation :: union { Implementation }</span>
+<span id="L559">        Size :: protocol(a: Type) { size: a -&gt; i32; }</span>
+<span id="L560">        deriveSize :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L561">            (_) =&gt; Implementation(&quot;Size&quot;, Nil, Cons((&quot;size&quot;,quote { fn(x){ 1 } }),Nil))</span>
+<span id="L562">        }</span>
+<span id="L563">        @derive(deriveSize) Item :: union { Item }</span>
+<span id="L564">        main :: () =&gt; size(Item);</span>
+<span id="L565">    &quot;#;</span>
+<span id="L566">    assert_eq!(check(shadowed).unwrap_err().code, &quot;E502&quot;);</span>
+<span id="L567">    let explicit = shadowed.replace(&quot;=&gt; Implementation(&quot;, &quot;=&gt; Reflection.Implementation(&quot;);</span>
+<span id="L568">    assert_eq!(interpret(&amp;explicit, &quot;main&quot;).unwrap().trim(), &quot;1&quot;);</span>
+<span id="L569">}</span>
+<span id="L570"></span>
+<span id="L571">#[test]</span>
+<span id="L572">fn compile_time_traversals_pay_for_shared_subtrees_and_array_copies() {</span>
+<span id="L573">    let defs = r#&quot;</span>
+<span id="L574">        Tree :: union { Leaf, Fork(Tree,Tree) }</span>
+<span id="L575">        double :: match {</span>
+<span id="L576">            (0,t) =&gt; t,</span>
+<span id="L577">            (n,t) =&gt; double(n-1,Fork(t,t)),</span>
+<span id="L578">        }</span>
+<span id="L579">        tree :: () =&gt; double(32,Leaf);</span>
+<span id="L580">    &quot;#;</span>
+<span id="L581">    for expr in [</span>
+<span id="L582">        &quot;show(tree())&quot;,</span>
+<span id="L583">        &quot;tree()==tree()&quot;,</span>
+<span id="L584">        r#&quot;show(show(show(show(show(show(show(show(show(show(show(show(show(show(show(show(show(show(&quot;x&quot;))))))))))))))))))&quot;#,</span>
+<span id="L585">    ] {</span>
+<span id="L586">        let src = format!(&quot;{defs} main :: () =&gt; @eval({expr});&quot;);</span>
+<span id="L587">        let e = check(&amp;src).unwrap_err();</span>
+<span id="L588">        assert_eq!(e.code, &quot;E503&quot;, &quot;{e}&quot;);</span>
+<span id="L589">        assert!(e.message.contains(&quot;of 100000 steps&quot;), &quot;{e}&quot;);</span>
+<span id="L590">    }</span>
+<span id="L591">    let via_macro = format!(</span>
+<span id="L592">        r#&quot;{defs}</span>
+<span id="L593">        render :: macro Syntax(Expr) -&gt; Syntax(Expr) {{ (_) =&gt; Syntax.text(show(tree())) }}</span>
+<span id="L594">        main :: () =&gt; @render(0);</span>
+<span id="L595">    &quot;#</span>
+<span id="L596">    );</span>
+<span id="L597">    let err = check(&amp;via_macro).unwrap_err();</span>
+<span id="L598">    assert_eq!(err.code, &quot;E503&quot;);</span>
+<span id="L599">    assert_eq!(err.at, via_macro.find(&quot;@render&quot;).unwrap());</span>
+<span id="L600">    assert!(</span>
+<span id="L601">        err.message.contains(&quot;most evaluation steps: render&quot;),</span>
+<span id="L602">        &quot;{err}&quot;</span>
+<span id="L603">    );</span>
+<span id="L604">    let copy = &quot;main :: () =&gt; @eval({ a:=range(0,60000); len(Array.append(a,1))+len(a) });&quot;;</span>
+<span id="L605">    assert_eq!(check(copy).unwrap_err().code, &quot;E503&quot;);</span>
+<span id="L606">    let unique = copy.replace(&quot;+len(a)&quot;, &quot;&quot;);</span>
+<span id="L607">    assert_eq!(interpret(&amp;unique, &quot;main&quot;).unwrap().trim(), &quot;60001&quot;);</span>
+<span id="L608">    let small = format!(&quot;{defs} main :: () =&gt; @eval(show(double(2,Leaf)));&quot;);</span>
+<span id="L609">    assert_eq!(</span>
+<span id="L610">        interpret(&amp;small, &quot;main&quot;).unwrap().trim(),</span>
+<span id="L611">        r#&quot;&quot;Fork(Fork(Leaf, Leaf), Fork(Leaf, Leaf))&quot;&quot;#</span>
+<span id="L612">    );</span>
+<span id="L613">}</span>
+<span id="L614"></span>
+<span id="L615">#[test]</span>
+<span id="L616">fn constant_and_macro_limits_account_for_the_content_of_shared_strings() {</span>
+<span id="L617">    let literal = &quot;字&quot;.repeat(400);</span>
+<span id="L618">    let shared =</span>
+<span id="L619">        format!(r#&quot;main :: () =&gt; @eval({{ s := &quot;{literal}&quot;; range(0,100).map(_ =&gt; s) }});&quot;#);</span>
+<span id="L620">    let err = check(&amp;shared).unwrap_err();</span>
+<span id="L621">    assert_eq!(err.code, &quot;E503&quot;, &quot;{err}&quot;);</span>
+<span id="L622">    assert!(err.message.contains(&quot;constant text&quot;), &quot;{err}&quot;);</span>
+<span id="L623">    let repeated = format!(</span>
+<span id="L624">        r#&quot;</span>
+<span id="L625">        repeat :: macro Syntax(Expr) -&gt; Syntax(Expr) {{ (x) =&gt; quote {{ @repeat(($x,$x)) }} }}</span>
+<span id="L626">        main :: () =&gt; @repeat(&quot;{literal}&quot;);</span>
+<span id="L627">    &quot;#</span>
+<span id="L628">    );</span>
+<span id="L629">    let err = check(&amp;repeated).unwrap_err();</span>
+<span id="L630">    assert_eq!(err.code, &quot;E503&quot;, &quot;{err}&quot;);</span>
+<span id="L631">    assert!(</span>
+<span id="L632">        err.message.contains(&quot;spelling&quot;) &amp;&amp; err.message.contains(&quot;@repeat&quot;),</span>
+<span id="L633">        &quot;{err}&quot;</span>
+<span id="L634">    );</span>
+<span id="L635">}</span>
+<span id="L636"></span>
+<span id="L637">#[test]</span>
+<span id="L638">fn staged_method_demands_are_specific_to_each_receiver_and_method() {</span>
+<span id="L639">    let source = r#&quot;</span>
+<span id="L640">        Metric :: protocol(a: Type) { first: a -&gt; i32; second: a -&gt; i32; }</span>
+<span id="L641">        impl Metric(i32) { first :: (v) =&gt; v; second :: (_) =&gt; @ans(0); }</span>
+<span id="L642">        impl Metric(bool) { first :: (_) =&gt; @ans(0); second :: (_) =&gt; 2; }</span>
+<span id="L643">        W :: union(a) { W(a) }</span>
+<span id="L644">        impl Metric(W(a)) where Metric(a) {</span>
+<span id="L645">            first :: match { (W(x)) =&gt; first(x) }</span>
+<span id="L646">            second :: match { (W(x)) =&gt; second(x) }</span>
+<span id="L647">        }</span>
+<span id="L648">        useFirst :: (x) =&gt; first(x);</span>
+<span id="L649">        useSecond :: (y) =&gt; second(y);</span>
+<span id="L650">        relay :: (v) =&gt; useFirst(v);</span>
+<span id="L651">        pass :: (x) =&gt; x;</span>
+<span id="L652">        wrap :: (x) =&gt; @pack(Metric,x);</span>
+<span id="L653">        apply :: (f,x) =&gt; f(x);</span>
+<span id="L654">        sumPair :: match { (W((a, b))) =&gt; first(a)+second(b) }</span>
+<span id="L655">        viaAlias :: (x) { f := first; f(x) }</span>
+<span id="L656">        ans :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; BODY }</span>
+<span id="L657">        main :: () =&gt; (@ans(0),second(0),first(false));</span>
+<span id="L658">    &quot;#;</span>
+<span id="L659">    for body in [</span>
+<span id="L660">        &quot;Syntax.integer(useFirst(40)+useSecond(true))&quot;,</span>
+<span id="L661">        &quot;Syntax.integer(first(40)+useSecond(true))&quot;,</span>
+<span id="L662">        &quot;Syntax.integer(viaAlias(40)+useSecond(true))&quot;,</span>
+<span id="L663">        &quot;Syntax.integer(useFirst(W(W(40)))+useSecond(W(true)))&quot;,</span>
+<span id="L664">        &quot;Syntax.integer(first(@pack(Metric,40))+second(@pack(Metric,true)))&quot;,</span>
+<span id="L665">        &quot;Syntax.integer(useFirst(@pack(Metric,W(W(40))))+useSecond(@pack(Metric,W(true))))&quot;,</span>
+<span id="L666">        &quot;{ a := @pack(Metric,40); b := @pack(Metric,true); Syntax.integer(relay(a)+useSecond(b)) }&quot;,</span>
+<span id="L667">        &quot;{ a := first; b := second; Syntax.integer(a(40)+b(true)) }&quot;,</span>
+<span id="L668">        &quot;{ (a,b) := (@pack(Metric,40),@pack(Metric,true)); Syntax.integer(first(a)+second(b)) }&quot;,</span>
+<span id="L669">        &quot;{ pair := (@pack(Metric,40),@pack(Metric,true)); (a,b) := pair; Syntax.integer(first(a)+second(b)) }&quot;,</span>
+<span id="L670">        &quot;Syntax.integer(match { ((a,b)) =&gt; first(a)+second(b) }((@pack(Metric,40),@pack(Metric,true))))&quot;,</span>
+<span id="L671">        &quot;Syntax.integer(match { (W(a), W(b)) =&gt; first(a)+second(b) }(W(@pack(Metric,40)),W(@pack(Metric,true))))&quot;,</span>
+<span id="L672">        &quot;{ f := x =&gt; first(x); g := y =&gt; second(y); Syntax.integer(f(@pack(Metric,40))+g(@pack(Metric,true))) }&quot;,</span>
+<span id="L673">        &quot;{ a := first; b := second; Syntax.integer(a(@pack(Metric,40))+b(@pack(Metric,true))) }&quot;,</span>
+<span id="L674">        &quot;Syntax.integer(first(Some(@pack(Metric,40)) orelse @pack(Metric,0))+second(@pack(Metric,true)))&quot;,</span>
+<span id="L675">        &quot;Syntax.integer(first(get([@pack(Metric,40)],0) orelse @pack(Metric,0))+second(@pack(Metric,true)))&quot;,</span>
+<span id="L676">        &quot;Syntax.integer(first(@pack(Metric,@pack(Metric,40)))+second(@pack(Metric,true)))&quot;,</span>
+<span id="L677">        &quot;{ f := x =&gt; x; Syntax.integer(first(f(@pack(Metric,40)))+second(f(@pack(Metric,true)))) }&quot;,</span>
+<span id="L678">        &quot;Syntax.integer(first(pass(@pack(Metric,40)))+second(pass(@pack(Metric,true))))&quot;,</span>
+<span id="L679">        &quot;Syntax.integer(sumPair(W((@pack(Metric,40),@pack(Metric,true)))))&quot;,</span>
+<span id="L680">        &quot;{ f := x =&gt; W(x); g := match { (W(x)) =&gt; x }; Syntax.integer(first(g(f(@pack(Metric,40))))+second(g(f(@pack(Metric,true))))) }&quot;,</span>
+<span id="L681">        &quot;{ a := @pack(Metric,40); f := _ =&gt; a; Syntax.integer(first(f(0))+second(@pack(Metric,true))) }&quot;,</span>
+<span id="L682">        &quot;Syntax.integer(first(get(Array.append([],@pack(Metric,40)),0) orelse @pack(Metric,0))+second(@pack(Metric,true)))&quot;,</span>
+<span id="L683">        &quot;{ xs := Array.replace([wrap(0)],0,wrap(40)) orelse []; Syntax.integer(first(get(xs,0) orelse wrap(0))+second(wrap(true))) }&quot;,</span>
+<span id="L684">        &quot;Syntax.integer(first(wrap(40))+second(wrap(true)))&quot;,</span>
+<span id="L685">        &quot;{ f := x =&gt; @pack(Metric,x); Syntax.integer(first(f(40))+second(f(true))) }&quot;,</span>
+<span id="L686">        &quot;Syntax.integer(apply(first,@pack(Metric,40))+apply(second,@pack(Metric,true)))&quot;,</span>
+<span id="L687">        &quot;Syntax.integer((get([@pack(Metric,40)].map(first),0) orelse 0)+second(@pack(Metric,true)))&quot;,</span>
+<span id="L688">        &quot;Syntax.integer(first(@pack(Metric,40))+fold(fn(x,y){x+second(y)},0,[@pack(Metric,true)]))&quot;,</span>
+<span id="L689">        &quot;Syntax.integer(apply(first,wrap(40))+apply(second,wrap(true)))&quot;,</span>
+<span id="L690">        &quot;{ f := fn(g,x){g(x)}; Syntax.integer(f(first,@pack(Metric,40))+f(second,@pack(Metric,true))) }&quot;,</span>
+<span id="L691">        &quot;Syntax.integer(apply(x =&gt; first(x),wrap(40))+apply(x =&gt; second(x),wrap(true)))&quot;,</span>
+<span id="L692">        &quot;Syntax.integer((get([wrap(40)].filter(x=&gt;first(x)==40).map(first),0) orelse 0)+second(wrap(true)))&quot;,</span>
+<span id="L693">        &quot;{ (f,g) := (first,second); Syntax.integer(f(wrap(40))+g(wrap(true))) }&quot;,</span>
+<span id="L694">        &quot;Syntax.integer(apply(apply(x=&gt;x,first),wrap(40))+apply(second,wrap(true)))&quot;,</span>
+<span id="L695">        &quot;Syntax.integer(apply(first,apply(wrap,40))+apply(second,apply(wrap,true)))&quot;,</span>
+<span id="L696">        &quot;{ xs := [wrap(40),wrap(true)]; Syntax.integer(first(get(xs,0) orelse wrap(0))+second(get(xs,1) orelse wrap(false))) }&quot;,</span>
+<span id="L697">    ] {</span>
+<span id="L698">        let program = source.replace(&quot;BODY&quot;, body);</span>
+<span id="L699">        assert_eq!(</span>
+<span id="L700">            eidosc::interpret(&amp;program, &quot;main&quot;).unwrap().trim(),</span>
+<span id="L701">            &quot;(42, 42, 42)&quot;,</span>
+<span id="L702">            &quot;{body}&quot;</span>
+<span id="L703">        );</span>
+<span id="L704">    }</span>
+<span id="L705">    for body in [</span>
+<span id="L706">        &quot;Syntax.integer(useSecond(40))&quot;,</span>
+<span id="L707">        &quot;Syntax.integer(useSecond(@pack(Metric,40)))&quot;,</span>
+<span id="L708">        &quot;{ f := second; Syntax.integer(f(40)) }&quot;,</span>
+<span id="L709">        &quot;Syntax.integer(second(pass(@pack(Metric,40))))&quot;,</span>
+<span id="L710">        &quot;{ a := first; b := second; Syntax.integer(b(@pack(Metric,40))) }&quot;,</span>
+<span id="L711">        &quot;{ f := x =&gt; second(x); Syntax.integer(f(@pack(Metric,40))) }&quot;,</span>
+<span id="L712">        &quot;Syntax.integer(second(get([@pack(Metric,40)],0) orelse @pack(Metric,true)))&quot;,</span>
+<span id="L713">        &quot;Syntax.integer(match { ((a,b)) =&gt; second(a)+second(b) }((@pack(Metric,40),@pack(Metric,true))))&quot;,</span>
+<span id="L714">        &quot;{ a := @pack(Metric,40); f := _ =&gt; a; Syntax.integer(second(f(0))) }&quot;,</span>
+<span id="L715">        &quot;Syntax.integer(second(wrap(40)))&quot;,</span>
+<span id="L716">        &quot;{ f := x =&gt; @pack(Metric,x); Syntax.integer(second(f(40))+second(f(true))) }&quot;,</span>
+<span id="L717">        &quot;Syntax.integer(apply(second,@pack(Metric,40))+apply(second,@pack(Metric,true)))&quot;,</span>
+<span id="L718">        &quot;Syntax.integer((get([@pack(Metric,40)].map(second),0) orelse 0)+second(@pack(Metric,true)))&quot;,</span>
+<span id="L719">        &quot;Syntax.integer(fold(fn(x,y){x+second(y)},0,[@pack(Metric,40)]))&quot;,</span>
+<span id="L720">        &quot;Syntax.integer((get([wrap(40)].filter(x=&gt;second(x)==40).map(first),0) orelse 0)+second(wrap(true)))&quot;,</span>
+<span id="L721">        &quot;Syntax.integer(apply(second,wrap(40))+apply(second,wrap(true)))&quot;,</span>
+<span id="L722">        &quot;Syntax.integer(apply(x =&gt; second(x),wrap(40))+apply(x =&gt; second(x),wrap(true)))&quot;,</span>
+<span id="L723">        &quot;Syntax.integer(apply(apply(x=&gt;x,second),wrap(40))+apply(second,wrap(true)))&quot;,</span>
+<span id="L724">        &quot;Syntax.integer(apply(second,apply(wrap,40))+apply(second,apply(wrap,true)))&quot;,</span>
+<span id="L725">        &quot;{ xs := [wrap(40),wrap(true)]; Syntax.integer(first(get(xs,1) orelse wrap(0))+second(get(xs,0) orelse wrap(false))) }&quot;,</span>
+<span id="L726">    ] {</span>
+<span id="L727">        let err = eidosc::check(&amp;source.replace(&quot;BODY&quot;, body)).unwrap_err();</span>
+<span id="L728">        assert_eq!(err.code, &quot;E502&quot;, &quot;{err:?}&quot;);</span>
+<span id="L729">        assert!(err.message.contains(&quot;Metric(i32).second&quot;), &quot;{err:?}&quot;);</span>
+<span id="L730">    }</span>
+<span id="L731">}</span>
+<span id="L732"></span>
+<span id="L733">#[test]</span>
+<span id="L734">fn macros_and_constant_evaluation_use_the_same_list_library() {</span>
+<span id="L735">    let src = r#&quot;</span>
+<span id="L736">        total :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L737">            (_) =&gt; Syntax.integer(List.foldLeft(fn(s,x){s+x},0,List.fromArray([1,20,21])))</span>
+<span id="L738">        }</span>
+<span id="L739">        main :: () =&gt; (@total(0),@eval(List.toArray(List.fromArray([1,2,3]).map(x=&gt;x+1))));</span>
+<span id="L740">    &quot;#;</span>
+<span id="L741">    assert_eq!(</span>
+<span id="L742">        eidosc::interpret(src, &quot;main&quot;).unwrap().trim(),</span>
+<span id="L743">        &quot;(42, [2, 3, 4])&quot;</span>
+<span id="L744">    );</span>
+<span id="L745">}</span>
+<span id="L746"></span>
+<span id="L747">#[test]</span>
+<span id="L748">fn method_constraints_are_checked_during_expansion_and_constant_evaluation() {</span>
+<span id="L749">    let declarations = r#&quot;</span>
+<span id="L750">        Box :: union(a) { Box(a) }</span>
+<span id="L751">        Metric :: protocol(a:Type) { measure:a-&gt;i32; }</span>
+<span id="L752">        impl Metric(Box(a)) where Num(a) { measure :: (_) =&gt; 42; }</span>
+<span id="L753">        Readable :: protocol(t:Type) { read:t-&gt;i32 where Metric(t); }</span>
+<span id="L754">        impl Readable(Box(a)) { read :: (x) =&gt; measure(x); }</span>
+<span id="L755">        pass :: (x)=&gt;read(x);</span>
+<span id="L756">        calc :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L757">            (_) =&gt; Syntax.integer(pass(@pack(Readable,Box(1))))</span>
+<span id="L758">        }</span>
+<span id="L759">        main :: () =&gt; (@calc(0), @eval(pass(@pack(Readable,Box(2)))));</span>
+<span id="L760">    &quot;#;</span>
+<span id="L761">    assert_eq!(interpret(declarations, &quot;main&quot;).unwrap().trim(), &quot;(42, 42)&quot;);</span>
+<span id="L762">    for (literal, code) in [(&quot;Box(1)&quot;, &quot;E502&quot;), (&quot;Box(2)&quot;, &quot;E303&quot;)] {</span>
+<span id="L763">        let invalid = declarations.replace(literal, &quot;Box(true)&quot;);</span>
+<span id="L764">        let error = check(&amp;invalid).unwrap_err();</span>
+<span id="L765">        assert_eq!(error.code, code);</span>
+<span id="L766">        assert!(</span>
+<span id="L767">            error.message.contains(&quot;no instance for Num(bool)&quot;),</span>
+<span id="L768">            &quot;{error:?}&quot;</span>
+<span id="L769">        );</span>
+<span id="L770">        if code == &quot;E502&quot; {</span>
+<span id="L771">            assert!(error.message.contains(&quot;[E303]&quot;));</span>
+<span id="L772">        }</span>
+<span id="L773">    }</span>
+<span id="L774">}</span>
+<span id="L775"></span>
+<span id="L776">#[test]</span>
+<span id="L777">fn derive_tracks_variance_through_nested_arguments_and_collections() {</span>
+<span id="L778">    for field in [</span>
+<span id="L779">        &quot;a -&gt; a&quot;,</span>
+<span id="L780">        &quot;i32 -&gt; (a -&gt; i32)&quot;,</span>
+<span id="L781">        &quot;((a -&gt; i32) -&gt; i32) -&gt; i32&quot;,</span>
+<span id="L782">        &quot;(Array(a), i32) -&gt; bool&quot;,</span>
+<span id="L783">        &quot;Array(a -&gt; bool)&quot;,</span>
+<span id="L784">    ] {</span>
+<span id="L785">        let source = format!(&quot;@derive(Functor) Sink :: union(a) {{ Sink(Text, {field}) }}&quot;);</span>
+<span id="L786">        let error = check(&amp;source).unwrap_err();</span>
+<span id="L787">        assert_eq!(error.code, &quot;E501&quot;, &quot;{field}&quot;);</span>
+<span id="L788">        assert_eq!(error.at, source.find(field).unwrap(), &quot;{field}&quot;);</span>
+<span id="L789">    }</span>
+<span id="L790"></span>
+<span id="L791">    let source = r#&quot;</span>
+<span id="L792">        @derive(Functor)</span>
+<span id="L793">        Consumer :: union(a) { Consumer(Array(a -&gt; i32) -&gt; i32) }</span>
+<span id="L794">        call :: match { (Consumer(f), x) =&gt; f(x) }</span>
+<span id="L795">        main :: () {</span>
+<span id="L796">            c := Consumer(fs =&gt; (get(fs, 0) orelse (x =&gt; 0))(20));</span>
+<span id="L797">            mapped := map(x =&gt; [x + 1], c);</span>
+<span id="L798">            call(mapped, [xs =&gt; 2 * (get(xs, 0) orelse 0)])</span>
+<span id="L799">        }</span>
+<span id="L800">    &quot;#;</span>
+<span id="L801">    assert_eq!(interpret(source, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L802">}</span>
+<span id="L803"></span>
+<span id="L804">#[test]</span>
+<span id="L805">fn derived_composition_cannot_hide_the_original_arrow_effect() {</span>
+<span id="L806">    let source = r#&quot;</span>
+<span id="L807">        @derive(Functor)</span>
+<span id="L808">        Read :: union(a) { Read(i32 -&gt;{IO} a) }</span>
+<span id="L809">        extract :: match { (Read(f)) =&gt; f }</span>
+<span id="L810">        mapped :: () -&gt; Read(i32) {</span>
+<span id="L811">            () =&gt; map(x =&gt; x+1, Read(trace))</span>
+<span id="L812">        }</span>
+<span id="L813">        main :: () -&gt; i32 { () =&gt; extract(mapped(),41) }</span>
+<span id="L814">    &quot;#;</span>
+<span id="L815">    assert_eq!(check(source).unwrap_err().code, &quot;E304&quot;);</span>
+<span id="L816">    let allowed = source.replace(&quot;main :: () -&gt; i32&quot;, &quot;main :: () -&gt;{IO} i32&quot;);</span>
+<span id="L817">    assert_eq!(interpret(&amp;allowed, &quot;main&quot;).unwrap().trim(), &quot;41\n42&quot;);</span>
+<span id="L818">}</span>
+<span id="L819"></span>
+<span id="L820">#[test]</span>
+<span id="L821">fn constant_replacement_accounts_for_shared_copy_work_only_after_bounds_check() {</span>
+<span id="L822">    let src =</span>
+<span id="L823">        &quot;main :: () =&gt; @eval({xs:=range(0,60000); len(Array.replace(xs,0,2) orelse [])+len(xs)});&quot;;</span>
+<span id="L824">    assert_eq!(check(src).unwrap_err().code, &quot;E503&quot;);</span>
+<span id="L825">    let invalid = src.replace(&quot;xs,0,2&quot;, &quot;xs,60000,2&quot;);</span>
+<span id="L826">    assert_eq!(interpret(&amp;invalid, &quot;main&quot;).unwrap().trim(), &quot;60000&quot;);</span>
+<span id="L827">}</span>
+<span id="L828"></span>
+<span id="L829">#[test]</span>
+<span id="L830">fn projections_and_serializers_respect_representation_and_blame_fields() {</span>
+<span id="L831">    let source = r#&quot;Lib :: module {</span>
+<span id="L832">        @derive(Accessors)</span>
+<span id="L833">        pub Key :: opaque union { Key(secret: i32) }</span>
+<span id="L834">        pub read :: Key -&gt; i32 { (x) =&gt; Key.secret(x) }</span>
+<span id="L835">        pub key :: () -&gt; Key { () =&gt; Key(42) }</span>
+<span id="L836">    } main :: () =&gt; Lib.read(Lib.key());&quot;#;</span>
+<span id="L837">    assert_eq!(interpret(source, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L838">    let hidden = source.replace(&quot;Lib.read(&quot;, &quot;Lib.Key.secret(&quot;);</span>
+<span id="L839">    assert_eq!(check(&amp;hidden).unwrap_err().code, &quot;E401&quot;);</span>
+<span id="L840">    for (source, code, at) in [</span>
+<span id="L841">        (</span>
+<span id="L842">            &quot;@derive(Accessors) Both :: union { Yes, No }&quot;,</span>
+<span id="L843">            &quot;E501&quot;,</span>
+<span id="L844">            &quot;Both&quot;,</span>
+<span id="L845">        ),</span>
+<span id="L846">        (&quot;Row :: union { Row(x: i32, x: bool) }&quot;, &quot;E001&quot;, &quot;x: bool&quot;),</span>
+<span id="L847">        (&quot;Row :: union { Row(i32, field0: bool) }&quot;, &quot;E001&quot;, &quot;field0&quot;),</span>
+<span id="L848">        (</span>
+<span id="L849">            &quot;@derive(Serialize) Row :: union { Row(x: i32, action: i32 -&gt; i32) }&quot;,</span>
+<span id="L850">            &quot;E501&quot;,</span>
+<span id="L851">            &quot;action&quot;,</span>
+<span id="L852">        ),</span>
+<span id="L853">        (</span>
+<span id="L854">            &quot;Other :: union { Other } @derive(Serialize) Row :: union { Row(x: i32, item: Other) }&quot;,</span>
+<span id="L855">            &quot;E303&quot;,</span>
+<span id="L856">            &quot;item&quot;,</span>
+<span id="L857">        ),</span>
+<span id="L858">    ] {</span>
+<span id="L859">        let e = check(source).unwrap_err();</span>
+<span id="L860">        assert_eq!((e.code, e.at), (code, source.find(at).unwrap()), &quot;{e:?}&quot;);</span>
+<span id="L861">        if code == &quot;E303&quot; {</span>
+<span id="L862">            assert!(e.render(&quot;test&quot;, source).contains(&quot;@Serialize&quot;));</span>
+<span id="L863">        }</span>
+<span id="L864">    }</span>
+<span id="L865">}</span>
+<span id="L866"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

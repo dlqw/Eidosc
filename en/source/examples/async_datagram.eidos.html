@@ -1,0 +1,72 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>examples/async_datagram.eidos · Eidos</title><meta name="description" content="Eidos · examples/async_datagram.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/examples/async_datagram.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/examples/async_datagram.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>examples/async_datagram.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">receive :: Async.Channel(u16) -&gt;{IO} Result(Net.Error, Array(u8)) {</span>
+<span id="L2">    (ports) =&gt; Net.withUdp(&quot;127.0.0.1&quot;, 0, socket =&gt; {</span>
+<span id="L3">        port := Net.udpPort(socket)?;</span>
+<span id="L4">        _ := Async.send(ports, port, Async.NoWait);</span>
+<span id="L5">        packet := Net.receiveFrom(socket, 5000)?;</span>
+<span id="L6">        match {</span>
+<span id="L7">            (Net.Datagram(_, _, payload)) =&gt; Ok(payload),</span>
+<span id="L8">        }(packet)</span>
+<span id="L9">    }),</span>
+<span id="L10">}</span>
+<span id="L11"></span>
+<span id="L12">send :: u16 -&gt; Array(u8) -&gt;{IO} Result(Net.Error, ()) {</span>
+<span id="L13">    (port, bytes) =&gt; Net.withUdp(&quot;127.0.0.1&quot;, 0, socket =&gt;</span>
+<span id="L14">        Net.sendTo(socket, &quot;127.0.0.1&quot;, port, bytes, 5000)</span>
+<span id="L15">    ),</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">TransferError :: union {</span>
+<span id="L19">    Network(Net.Error), Task(Async.Error), Codec(Compression.Error),</span>
+<span id="L20">    Code(Encoding.Error), InvalidText,</span>
+<span id="L21">}</span>
+<span id="L22"></span>
+<span id="L23">transfer :: Array(u8) -&gt;{IO} Result(TransferError, Array(u8)) {</span>
+<span id="L24">    (bytes) =&gt; {</span>
+<span id="L25">        encoded := Text.bytes(Encoding.encode(Encoding.Base64, bytes));</span>
+<span id="L26">        job := Result.mapError(Task, Async.withChannel(1, ports =&gt; Async.withTask(</span>
+<span id="L27">            token =&gt; receive(ports),</span>
+<span id="L28">            task =&gt; {</span>
+<span id="L29">                port := Result.mapError(Task, Async.receive(ports, Async.ForMillis(5000)))?;</span>
+<span id="L30">                _ := Result.mapError(Network, send(port, encoded))?;</span>
+<span id="L31">                packet := Result.mapError(Task, Async.await(task, Async.ForMillis(5000)))?;</span>
+<span id="L32">                payload := Result.mapError(Network, packet)?;</span>
+<span id="L33">                text := Option.toResult(InvalidText, Text.fromBytes(payload))?;</span>
+<span id="L34">                Result.mapError(Code, Encoding.decode(Encoding.Base64, text))</span>
+<span id="L35">            }</span>
+<span id="L36">        )))?;</span>
+<span id="L37">        Result.mapError(Task, job)?</span>
+<span id="L38">    },</span>
+<span id="L39">}</span>
+<span id="L40"></span>
+<span id="L41">main :: () {</span>
+<span id="L42">    data := Text.bytes(&quot;海风&quot;);</span>
+<span id="L43">    packed := Result.mapError(Codec, Compression.compress(Compression.Gzip, data))?;</span>
+<span id="L44">    received := transfer(packed)?;</span>
+<span id="L45">    plain := Result.mapError(Codec, Compression.decompress(Compression.Gzip, Array.size(data), received))?;</span>
+<span id="L46">    Ok(plain == data)</span>
+<span id="L47">}</span>
+<span id="L48"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,128 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/math.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/math.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/math.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/math.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/math.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Ord :: module {</span>
+<span id="L2">    pub min :: a -&gt; a -&gt; a where Ordered(a) {</span>
+<span id="L3">        (x, y) if (y &lt; x || y != y) =&gt; y,</span>
+<span id="L4">        (x, _) =&gt; x,</span>
+<span id="L5">    }</span>
+<span id="L6"></span>
+<span id="L7">    pub max :: a -&gt; a -&gt; a where Ordered(a) {</span>
+<span id="L8">        (x, y) if (x &lt; y || y != y) =&gt; y,</span>
+<span id="L9">        (x, _) =&gt; x,</span>
+<span id="L10">    }</span>
+<span id="L11"></span>
+<span id="L12">    pub clamp :: a -&gt; a -&gt; a -&gt; Option(a) where Ordered(a) {</span>
+<span id="L13">        (lo, hi, x) if (lo &lt;= hi &amp;&amp; x == x) =&gt; Some(min(hi, max(lo, x))),</span>
+<span id="L14">        (_, _, _) =&gt; None,</span>
+<span id="L15">    }</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">Int :: module {</span>
+<span id="L19">    zero :: () -&gt; a where ScalarInteger(a) { () =&gt; Int.wrapCast(0) }</span>
+<span id="L20"></span>
+<span id="L21">    pub checkedAbs :: a -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L22">        (x) if (x &lt; zero()) =&gt; checkedSub(zero(), x),</span>
+<span id="L23">        (x) =&gt; Some(x),</span>
+<span id="L24">    }</span>
+<span id="L25"></span>
+<span id="L26">    @tailrec</span>
+<span id="L27">    pub gcd :: a -&gt; a -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L28">        (x, y) if (y == zero()) =&gt; checkedAbs(x),</span>
+<span id="L29">        (_, y) if (y &lt; zero() &amp;&amp; y == Int.wrapCast(-1)) =&gt; Int.checkedCast(1),</span>
+<span id="L30">        (x, y) =&gt; gcd(y, x % y),</span>
+<span id="L31">    }</span>
+<span id="L32"></span>
+<span id="L33">    pub lcm :: a -&gt; a -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L34">        (x, y) if (x == zero() || y == zero()) =&gt; Some(zero()),</span>
+<span id="L35">        (x, y) =&gt; {</span>
+<span id="L36">            divisor := gcd(x, y)?;</span>
+<span id="L37">            product := checkedMul(x / divisor, y)?;</span>
+<span id="L38">            checkedAbs(product)</span>
+<span id="L39">        },</span>
+<span id="L40">    }</span>
+<span id="L41"></span>
+<span id="L42">    @tailrec</span>
+<span id="L43">    power :: a -&gt; usize -&gt; a -&gt; a where ScalarInteger(a) {</span>
+<span id="L44">        (_, 0, acc) =&gt; acc,</span>
+<span id="L45">        (x, n, acc) if (n % 2 == 1) =&gt; power(x * x, n / 2, acc * x),</span>
+<span id="L46">        (x, n, acc) =&gt; power(x * x, n / 2, acc),</span>
+<span id="L47">    }</span>
+<span id="L48"></span>
+<span id="L49">    pub pow :: a -&gt; usize -&gt; a where ScalarInteger(a) {</span>
+<span id="L50">        (x, n) =&gt; power(x, n, Int.wrapCast(1)),</span>
+<span id="L51">    }</span>
+<span id="L52"></span>
+<span id="L53">    @tailrec</span>
+<span id="L54">    checkedPower :: a -&gt; usize -&gt; a -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L55">        (x, 1, acc) =&gt; checkedMul(acc, x),</span>
+<span id="L56">        (x, n, acc) =&gt; {</span>
+<span id="L57">            square := checkedMul(x, x)?;</span>
+<span id="L58">            next := match {</span>
+<span id="L59">                (1) =&gt; checkedMul(acc, x),</span>
+<span id="L60">                (_) =&gt; Some(acc),</span>
+<span id="L61">            }(n % 2)?;</span>
+<span id="L62">            checkedPower(square, n / 2, next)</span>
+<span id="L63">        },</span>
+<span id="L64">    }</span>
+<span id="L65"></span>
+<span id="L66">    pub checkedPow :: a -&gt; usize -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L67">        (_, 0) =&gt; Int.checkedCast(1),</span>
+<span id="L68">        (x, n) if (x &lt; zero() &amp;&amp; x == Int.wrapCast(-1) &amp;&amp; n % 2 == 1) =&gt; Some(x),</span>
+<span id="L69">        (x, n) =&gt; checkedPower(x, n, Int.wrapCast(1)),</span>
+<span id="L70">    }</span>
+<span id="L71"></span>
+<span id="L72">    @tailrec</span>
+<span id="L73">    digits :: a -&gt; usize -&gt; usize -&gt; usize where ScalarInteger(a) {</span>
+<span id="L74">        (_, lo, hi) if (lo == hi) =&gt; lo,</span>
+<span id="L75">        (x, lo, hi) =&gt; {</span>
+<span id="L76">            mid := lo + (hi - lo) / 2;</span>
+<span id="L77">            match {</span>
+<span id="L78">                (true) =&gt; digits(x, lo, mid),</span>
+<span id="L79">                (false) =&gt; digits(x, mid + 1, hi),</span>
+<span id="L80">            }(Int.shiftRight(x, mid) == zero())</span>
+<span id="L81">        },</span>
+<span id="L82">    }</span>
+<span id="L83"></span>
+<span id="L84">    @tailrec</span>
+<span id="L85">    root :: a -&gt; a -&gt; a where ScalarInteger(a) {</span>
+<span id="L86">        (x, guess) =&gt; {</span>
+<span id="L87">            q := x / guess;</span>
+<span id="L88">            match {</span>
+<span id="L89">                (true) =&gt; guess,</span>
+<span id="L90">                (false) =&gt; root(x, q + Int.shiftRight(guess - q, 1)),</span>
+<span id="L91">            }(q &gt;= guess)</span>
+<span id="L92">        },</span>
+<span id="L93">    }</span>
+<span id="L94"></span>
+<span id="L95">    pub sqrt :: a -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L96">        (x) if (x &lt; zero()) =&gt; None,</span>
+<span id="L97">        (x) if (x == zero() || x == Int.wrapCast(1)) =&gt; Some(x),</span>
+<span id="L98">        (x) =&gt; {</span>
+<span id="L99">            bits := digits(x, 0, Int.width(x));</span>
+<span id="L100">            Some(root(x, Int.shiftLeft(Int.wrapCast(1), (bits + 1) / 2)))</span>
+<span id="L101">        },</span>
+<span id="L102">    }</span>
+<span id="L103">}</span>
+<span id="L104"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

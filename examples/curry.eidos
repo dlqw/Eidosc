@@ -1,0 +1,6 @@
+add :: (x, y) => x + y;
+
+main :: () {
+    inc := add(1);
+    [1, 2, 3].map(inc)
+}

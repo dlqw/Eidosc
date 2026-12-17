@@ -1,0 +1,274 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/unicode.rs · Eidos</title><meta name="description" content="Eidos · runtime/unicode.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/unicode.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Unicode 17.0.0 default mappings, normalization and extended grapheme clusters.</span>
+<span id="L2">// The embedding module supplies unicode_data.rs in the compiler, runtime</span>
+<span id="L3">// and generated Rust programs. All entry points borrow immutable UTF-8.</span>
+<span id="L4"></span>
+<span id="L5">fn properties(c: u32) -&gt; u32 {</span>
+<span id="L6">    PROPS[STARTS.partition_point(|&amp;x| x &lt;= c) - 1]</span>
+<span id="L7">}</span>
+<span id="L8"></span>
+<span id="L9">fn mapping(table: &amp;'static [u32], c: u32) -&gt; Option&lt;&amp;'static [u32]&gt; {</span>
+<span id="L10">    let (mut lo, mut hi) = (0, table.len() / 2);</span>
+<span id="L11">    while lo &lt; hi {</span>
+<span id="L12">        let mid = (lo + hi) / 2;</span>
+<span id="L13">        match c.cmp(&amp;table[mid * 2]) {</span>
+<span id="L14">            core::cmp::Ordering::Less =&gt; hi = mid,</span>
+<span id="L15">            core::cmp::Ordering::Greater =&gt; lo = mid + 1,</span>
+<span id="L16">            core::cmp::Ordering::Equal =&gt; {</span>
+<span id="L17">                let desc = table[mid * 2 + 1] as usize;</span>
+<span id="L18">                let start = desc &gt;&gt; 5;</span>
+<span id="L19">                return Some(&amp;POOL[start..start + (desc &amp; 31)]);</span>
+<span id="L20">            }</span>
+<span id="L21">        }</span>
+<span id="L22">    }</span>
+<span id="L23">    None</span>
+<span id="L24">}</span>
+<span id="L25"></span>
+<span id="L26">const S: u32 = 0xac00;</span>
+<span id="L27">const L: u32 = 0x1100;</span>
+<span id="L28">const V: u32 = 0x1161;</span>
+<span id="L29">const T: u32 = 0x11a7;</span>
+<span id="L30">const N: u32 = 21 * 28;</span>
+<span id="L31"></span>
+<span id="L32">fn compose(a: u32, b: u32) -&gt; Option&lt;u32&gt; {</span>
+<span id="L33">    if (L..L + 19).contains(&amp;a) &amp;&amp; (V..V + 21).contains(&amp;b) {</span>
+<span id="L34">        return Some(S + (a - L) * N + (b - V) * 28);</span>
+<span id="L35">    }</span>
+<span id="L36">    if (S..S + 19 * N).contains(&amp;a) &amp;&amp; (a - S).is_multiple_of(28) &amp;&amp; (T + 1..T + 28).contains(&amp;b) {</span>
+<span id="L37">        return Some(a + b - T);</span>
+<span id="L38">    }</span>
+<span id="L39">    PAIRS</span>
+<span id="L40">        .binary_search(&amp;((u64::from(a) &lt;&lt; 21) | u64::from(b)))</span>
+<span id="L41">        .ok()</span>
+<span id="L42">        .map(|i| COMPOSED[i])</span>
+<span id="L43">}</span>
+<span id="L44"></span>
+<span id="L45">// Modes 0..3 are NFD, NFC, NFKD, NFKC. Modes 4..6 are full case folding,</span>
+<span id="L46">// default lowercasing (including Final_Sigma), and default uppercasing.</span>
+<span id="L47">fn expand(mode: u32, text: &amp;str, mut emit: impl FnMut(u32)) {</span>
+<span id="L48">    let table = match mode {</span>
+<span id="L49">        0 | 1 =&gt; CANON,</span>
+<span id="L50">        2 | 3 =&gt; COMPAT,</span>
+<span id="L51">        4 =&gt; FOLD,</span>
+<span id="L52">        5 =&gt; LOWER,</span>
+<span id="L53">        _ =&gt; UPPER,</span>
+<span id="L54">    };</span>
+<span id="L55">    let mut before = false;</span>
+<span id="L56">    for (i, ch) in text.char_indices() {</span>
+<span id="L57">        let c = u32::from(ch);</span>
+<span id="L58">        if mode &lt;= 3 &amp;&amp; (S..S + 19 * N).contains(&amp;c) {</span>
+<span id="L59">            let n = c - S;</span>
+<span id="L60">            emit(L + n / N);</span>
+<span id="L61">            emit(V + n % N / 28);</span>
+<span id="L62">            if !n.is_multiple_of(28) {</span>
+<span id="L63">                emit(T + n % 28);</span>
+<span id="L64">            }</span>
+<span id="L65">            continue;</span>
+<span id="L66">        }</span>
+<span id="L67">        if mode == 5 {</span>
+<span id="L68">            let flags = properties(c);</span>
+<span id="L69">            if c == 0x3a3 &amp;&amp; before {</span>
+<span id="L70">                let next = text[i + ch.len_utf8()..]</span>
+<span id="L71">                    .chars()</span>
+<span id="L72">                    .map(|x| properties(x.into()))</span>
+<span id="L73">                    .find(|p| p &amp; 256 == 0);</span>
+<span id="L74">                if next.is_none_or(|p| p &amp; 128 == 0) {</span>
+<span id="L75">                    emit(0x3c2);</span>
+<span id="L76">                    before = true;</span>
+<span id="L77">                    continue;</span>
+<span id="L78">                }</span>
+<span id="L79">            }</span>
+<span id="L80">            if flags &amp; 256 == 0 {</span>
+<span id="L81">                before = flags &amp; 128 != 0;</span>
+<span id="L82">            }</span>
+<span id="L83">        }</span>
+<span id="L84">        if let Some(seq) = mapping(table, c) {</span>
+<span id="L85">            for &amp;x in seq {</span>
+<span id="L86">                emit(x);</span>
+<span id="L87">            }</span>
+<span id="L88">        } else {</span>
+<span id="L89">            emit(c);</span>
+<span id="L90">        }</span>
+<span id="L91">    }</span>
+<span id="L92">}</span>
+<span id="L93"></span>
+<span id="L94">fn combining(c: u32) -&gt; usize {</span>
+<span id="L95">    (properties(c) &gt;&gt; 9) as usize</span>
+<span id="L96">}</span>
+<span id="L97"></span>
+<span id="L98">// Stable counting sort only where canonical order was violated. This also</span>
+<span id="L99">// bounds the work on an adversarially long sequence of combining marks.</span>
+<span id="L100">fn reorder(xs: &amp;mut [u32], scratch: &amp;mut [u32]) {</span>
+<span id="L101">    let mut first = 0;</span>
+<span id="L102">    let mut previous = 0;</span>
+<span id="L103">    let mut unordered = false;</span>
+<span id="L104">    for i in 0..=xs.len() {</span>
+<span id="L105">        let class = if i == xs.len() { 0 } else { combining(xs[i]) };</span>
+<span id="L106">        if class == 0 {</span>
+<span id="L107">            if unordered {</span>
+<span id="L108">                let mut counts = [0usize; 256];</span>
+<span id="L109">                for &amp;c in &amp;xs[first..i] {</span>
+<span id="L110">                    counts[combining(c)] += 1;</span>
+<span id="L111">                }</span>
+<span id="L112">                let mut offset = 0;</span>
+<span id="L113">                for n in &amp;mut counts {</span>
+<span id="L114">                    let size = *n;</span>
+<span id="L115">                    *n = offset;</span>
+<span id="L116">                    offset += size;</span>
+<span id="L117">                }</span>
+<span id="L118">                for &amp;c in &amp;xs[first..i] {</span>
+<span id="L119">                    let next = &amp;mut counts[combining(c)];</span>
+<span id="L120">                    scratch[*next] = c;</span>
+<span id="L121">                    *next += 1;</span>
+<span id="L122">                }</span>
+<span id="L123">                xs[first..i].copy_from_slice(&amp;scratch[..i - first]);</span>
+<span id="L124">            }</span>
+<span id="L125">            first = i + 1;</span>
+<span id="L126">            unordered = false;</span>
+<span id="L127">        } else if class &lt; previous {</span>
+<span id="L128">            unordered = true;</span>
+<span id="L129">        }</span>
+<span id="L130">        previous = class;</span>
+<span id="L131">    }</span>
+<span id="L132">}</span>
+<span id="L133"></span>
+<span id="L134">fn recompose(xs: &amp;mut [u32]) -&gt; usize {</span>
+<span id="L135">    let mut starter = None;</span>
+<span id="L136">    let (mut written, mut previous) = (0, 0);</span>
+<span id="L137">    for i in 0..xs.len() {</span>
+<span id="L138">        let c = xs[i];</span>
+<span id="L139">        let class = combining(c);</span>
+<span id="L140">        if (previous == 0 || previous &lt; class)</span>
+<span id="L141">            &amp;&amp; let Some(j) = starter</span>
+<span id="L142">            &amp;&amp; let Some(combined) = compose(xs[j], c)</span>
+<span id="L143">        {</span>
+<span id="L144">            xs[j] = combined;</span>
+<span id="L145">            continue;</span>
+<span id="L146">        }</span>
+<span id="L147">        if class == 0 {</span>
+<span id="L148">            starter = Some(written);</span>
+<span id="L149">        }</span>
+<span id="L150">        xs[written] = c;</span>
+<span id="L151">        written += 1;</span>
+<span id="L152">        previous = class;</span>
+<span id="L153">    }</span>
+<span id="L154">    written</span>
+<span id="L155">}</span>
+<span id="L156"></span>
+<span id="L157">pub fn workspace(mode: u32, text: &amp;str) -&gt; usize {</span>
+<span id="L158">    let mut count = 0usize;</span>
+<span id="L159">    expand(mode, text, |_| count += 1);</span>
+<span id="L160">    count.saturating_mul(2)</span>
+<span id="L161">}</span>
+<span id="L162"></span>
+<span id="L163">pub fn convert&lt;'a&gt;(mode: u32, text: &amp;str, work: &amp;'a mut [u32]) -&gt; &amp;'a str {</span>
+<span id="L164">    let (xs, scratch) = work.split_at_mut(work.len() / 2);</span>
+<span id="L165">    let mut used = 0;</span>
+<span id="L166">    expand(mode, text, |c| {</span>
+<span id="L167">        xs[used] = c;</span>
+<span id="L168">        used += 1;</span>
+<span id="L169">    });</span>
+<span id="L170">    if mode &lt; 4 {</span>
+<span id="L171">        reorder(&amp;mut xs[..used], scratch);</span>
+<span id="L172">        if mode == 1 || mode == 3 {</span>
+<span id="L173">            used = recompose(&amp;mut xs[..used]);</span>
+<span id="L174">        }</span>
+<span id="L175">    }</span>
+<span id="L176">    // SAFETY: scratch is disjoint from xs and initialized. Each scalar</span>
+<span id="L177">    // needs at most four bytes. Only the prefix written by encode_utf8</span>
+<span id="L178">    // becomes part of the returned string.</span>
+<span id="L179">    let bytes = unsafe {</span>
+<span id="L180">        core::slice::from_raw_parts_mut(scratch.as_mut_ptr().cast::&lt;u8&gt;(), scratch.len() * 4)</span>
+<span id="L181">    };</span>
+<span id="L182">    let mut end = 0;</span>
+<span id="L183">    for &amp;c in &amp;xs[..used] {</span>
+<span id="L184">        end += char::from_u32(c)</span>
+<span id="L185">            .unwrap()</span>
+<span id="L186">            .encode_utf8(&amp;mut bytes[end..])</span>
+<span id="L187">            .len();</span>
+<span id="L188">    }</span>
+<span id="L189">    unsafe { core::str::from_utf8_unchecked(&amp;bytes[..end]) }</span>
+<span id="L190">}</span>
+<span id="L191"></span>
+<span id="L192">// UAX #29, extended grapheme clusters. The state records the suffixes</span>
+<span id="L193">// needed by GB9c, GB11 and the regional indicator parity rule.</span>
+<span id="L194">#[derive(Default)]</span>
+<span id="L195">struct Boundary {</span>
+<span id="L196">    prior: u32,</span>
+<span id="L197">    indic: u32,</span>
+<span id="L198">    pictographic: bool,</span>
+<span id="L199">    joined: bool,</span>
+<span id="L200">    odd: bool,</span>
+<span id="L201">}</span>
+<span id="L202"></span>
+<span id="L203">impl Boundary {</span>
+<span id="L204">    fn push(&amp;mut self, c: char) -&gt; bool {</span>
+<span id="L205">        let p = properties(c.into());</span>
+<span id="L206">        let (a, b) = (self.prior, p &amp; 15);</span>
+<span id="L207">        let pict = p &amp; 16 != 0;</span>
+<span id="L208">        let incb = (p &gt;&gt; 5) &amp; 3;</span>
+<span id="L209">        let split = match (a, b) {</span>
+<span id="L210">            (1, 2) =&gt; false,</span>
+<span id="L211">            (1..=3, _) | (_, 1..=3) =&gt; true,</span>
+<span id="L212">            (9, 9 | 10 | 12 | 13) | (12 | 10, 10 | 11) | (13 | 11, 11) =&gt; false,</span>
+<span id="L213">            (_, 4 | 5 | 8) | (7, _) =&gt; false,</span>
+<span id="L214">            _ if self.indic == 3 &amp;&amp; incb == 1 =&gt; false,</span>
+<span id="L215">            _ if self.joined &amp;&amp; pict =&gt; false,</span>
+<span id="L216">            (6, 6) if self.odd =&gt; false,</span>
+<span id="L217">            _ =&gt; true,</span>
+<span id="L218">        };</span>
+<span id="L219">        self.indic = match incb {</span>
+<span id="L220">            1 =&gt; 1,</span>
+<span id="L221">            2 =&gt; self.indic,</span>
+<span id="L222">            3 if self.indic != 0 =&gt; 3,</span>
+<span id="L223">            _ =&gt; 0,</span>
+<span id="L224">        };</span>
+<span id="L225">        self.joined = self.pictographic &amp;&amp; b == 5;</span>
+<span id="L226">        self.pictographic = pict || (self.pictographic &amp;&amp; b == 4);</span>
+<span id="L227">        self.odd = b == 6 &amp;&amp; !self.odd;</span>
+<span id="L228">        self.prior = b;</span>
+<span id="L229">        split</span>
+<span id="L230">    }</span>
+<span id="L231">}</span>
+<span id="L232"></span>
+<span id="L233">pub fn graphemes(text: &amp;str) -&gt; impl Iterator&lt;Item = &amp;str&gt; {</span>
+<span id="L234">    let mut state = Boundary::default();</span>
+<span id="L235">    let mut chars = text.char_indices();</span>
+<span id="L236">    let mut start = 0;</span>
+<span id="L237">    core::iter::from_fn(move || {</span>
+<span id="L238">        for (i, c) in chars.by_ref() {</span>
+<span id="L239">            if state.push(c) &amp;&amp; i &gt; start {</span>
+<span id="L240">                let result = &amp;text[start..i];</span>
+<span id="L241">                start = i;</span>
+<span id="L242">                return Some(result);</span>
+<span id="L243">            }</span>
+<span id="L244">        }</span>
+<span id="L245">        let rest = &amp;text[start..];</span>
+<span id="L246">        start = text.len();</span>
+<span id="L247">        (!rest.is_empty()).then_some(rest)</span>
+<span id="L248">    })</span>
+<span id="L249">}</span>
+<span id="L250"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

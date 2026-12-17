@@ -1,0 +1,93 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>协议与约束 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 协议与约束">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" aria-current="page">协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 协议与约束</div><h1 id="协议方法的约束">协议方法的约束</h1>
+<p><a href="../source/examples/constraints.eidos.html">读数示例</a>已经定义了 <code>Reading</code> 协议。程序可以检查某个样本是否已经就绪，也可以根据它的权重计算总数。因为只有计算总数时才需要权重，所以作者把 <code>Metric</code> 约束写在了 <code>total</code> 的签名中。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Reading :: protocol(t: Type) {
+    total: t -&gt; i32 where Metric(t);
+    ready: t -&gt; bool;
+}
+
+impl Reading(Sample(a)) {
+    total :: (x) =&gt; weight(x) * 2;
+    ready :: (_) =&gt; true;
+}
+</code></pre></div><p>我们接下来会先在仓库根目录构建编译器，再分别解释执行和原生运行这个示例。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+.\target\release\eidosc.exe interpret examples/constraints.eidos
+.\target\release\eidosc.exe run examples/constraints.eidos
+</code></pre></div><p>两个命令都会输出 <code>(42, 24, 42, 6, true, 42, 2.5)</code>。至于前五个结果，程序会按下表中的方式选择实例。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>表达式</th>
+<th>检查器将会核对哪些条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>forward(packed)</code></td>
+<td>因为 <code>packed</code> 已经封装了 <code>Sample(21)</code> 和所有方法，所以编译器会在封装处检查 <code>Metric(Sample(i32))</code>。随后，<code>forward</code> 和 <code>read</code> 会通过动态对象调用 <code>total</code>。</td>
+</tr>
+<tr>
+<td><code>forward(Sample(12))</code></td>
+<td>编译器会选用 <code>Reading(Sample(a))</code>，并且会根据 <code>Metric(Sample(a))</code> 的前提继续查找 <code>Metric(i32)</code>。</td>
+</tr>
+<tr>
+<td><code>method(wrap(packed))</code></td>
+<td>因为传入的值已经具有 <code>dyn Reading</code> 类型，所以再次封装会沿用原有的方法表。</td>
+</tr>
+<tr>
+<td><code>method(Sample(3))</code></td>
+<td>局部绑定 <code>method</code> 已经保留了 <code>total</code> 的约束。编译器会根据这次调用的实参选择静态实例。</td>
+</tr>
+<tr>
+<td><code>ready(Sample(true))</code></td>
+<td>编译器只会检查 <code>Reading(Sample(bool))</code>。因为程序没有调用 <code>total</code>，所以它无需提供 <code>Metric(bool)</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果我们把最后一项改成 <code>ready(wrap(Sample(true)))</code>，检查器就会报告 <code>E303</code>。因为接收动态对象的其他函数也可以调用 <code>total</code>，所以封装时必须能为每个方法找到所需的实例。反过来，如果转发函数自己还要调用 <code>weight(packed)</code>，那么它就需要单独的 <code>Metric(dyn Reading)</code> 实例。原来的方法表只会提供 <code>Reading</code> 声明的方法。</p>
+<h2 id="方法如何引入自己的类型参数">方法如何引入自己的类型参数</h2>
+<p>示例的最后两个结果来自同一个局部函数 <code>twice</code>。程序已经通过 <code>adjust(true)</code> 固定了布尔参数，但是第二个参数的类型仍然可以变化。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Offset :: protocol(t: Type) {
+    adjust: t -&gt; a -&gt; a where Num(a);
+}
+</code></pre></div><p><a href="../source/src/world/methods.rs.html">实例检查器</a>会分别处理协议参数、方法参数和实例参数的作用域。实现可以用 <code>x</code> 代替签名中的类型变量 <code>a</code>，但是实现不能把它固定为 <code>i32</code>，也不能要求调用方提供协议没有声明且无法推导出的条件。因为类型变量必须能从参数或结果中确定，所以仅在方法约束中出现的变量也会触发 <code>E303</code>。</p>
+<p><a href="../source/tests/check.rs.html">类型检查测试</a>已经覆盖了高阶类型构造器、嵌套量化和模块可见性。<a href="../source/tests/macros.rs.html">编译期测试</a>已经核对了宏展开和常量求值时的错误。<a href="../source/tests/specialization.rs.html">原生测试</a>还会分别使用两种特化预算，并且会核对运行结果和内存分配与释放的次数。</p>
+<h2 id="高阶回调怎样保留效果约束">高阶回调怎样保留效果约束</h2>
+<p><a href="../source/tests/fixtures/ranked_effects.eidos.html">高阶回调示例</a>中的 <code>pureUse</code> 只会传入纯函数。因为 <code>logger</code> 能接受纯函数和带有 <code>IO</code> 效果的函数，所以 <code>pureUse(logger)</code> 可以通过检查。反过来，<code>loggedUse</code> 会传入 <code>trace</code>，因此只能接收纯函数的 <code>reader</code> 无法作为它的参数。即使量化参数改了名字，或者回调又接受了另一个量化函数，<a href="../source/src/effects/application.rs.html">类型检查器</a>也会按照参数和返回值各自的方向检查效果约束。</p>
+<p>当多个量化回调共用效果行时，检查器会汇总同一组调用中的效果，并且会为部分应用保留后续参数可以增加的效果。局部量化的效果变量仍然只能在原作用域内使用。<a href="../source/src/ir/poly.rs.html">调用表生成器</a>会为调用方和接收方安排相同的实例顺序，并且会在生成每个入口时恢复各自声明的效果。</p>
+<h2 id="递归字段怎样改变相等性约束">递归字段怎样改变相等性约束</h2>
+<p><a href="../source/tests/fixtures/open_recursion.eidos.html">递归类型示例</a>中的 <code>Nest(f, a)</code> 会在第一层保存 <code>f(a)</code>，在第二层保存 <code>f(f(a))</code>。因为单独的 <code>StructuralEq(f(a))</code> 无法保证第二层可以比较，所以示例中的公开函数已经为整个类型声明了 <code>Equatable(Nest(f, a))</code>。</p>
+<p><a href="../source/src/check/constraints.rs.html">约束求解器</a>会保留这个条件，直到调用方确定了 <code>f</code>。随后，<a href="../source/src/world/comparison.rs.html">比较检查器</a>会核对实际保存在字段中的类型。如果构造器从未保存某个类型参数，那么该参数无需支持相等性比较。如果构造器保存了函数值，那么编译器会拒绝比较。至于 <code>@noalloc</code>，仅有相等性约束仍然无法证明比较过程无需分配临时存储。</p>
+<h2 id="遍历怎样保留回调效果">遍历怎样保留回调效果</h2>
+<p><a href="../source/examples/traverse.eidos.html">通用遍历示例</a>已经给出了 <code>Traverse(f)</code> 的泛型用法。<code>mapEffect</code> 会从左到右访问数组和链表，并且会把回调的效果传递给调用者。对于可选值和结果，函数只会在遇到 <code>Some</code> 或 <code>Ok</code> 时执行回调。因为 <code>Functor</code> 仍然会要求纯回调，所以原有的 <code>map</code> 不会自动获得输入输出效果。</p>
+<p><a href="../source/tests/fixtures/option_result.eidos.html">可选值和结果的示例</a>会通过输出记录哪些回调得到了执行。调用者需要按条件计算默认值时，可以使用 <code>Option.unwrapOrElse</code> 传入无参数函数，或者使用 <code>Result.unwrapOrElse</code> 传入处理错误值的函数。普通的 <code>unwrapOr</code> 会遵守函数实参的求值规则，因此调用前就已经计算了备用值。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#方法如何引入自己的类型参数">方法如何引入自己的类型参数</a><a href="#高阶回调怎样保留效果约束">高阶回调怎样保留效果约束</a><a href="#递归字段怎样改变相等性约束">递归字段怎样改变相等性约束</a><a href="#遍历怎样保留回调效果">遍历怎样保留回调效果</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

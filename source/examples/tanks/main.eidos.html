@@ -1,0 +1,266 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>examples/tanks/main.eidos · Eidos</title><meta name="description" content="Eidos · examples/tanks/main.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/examples/tanks/main.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/examples/tanks/main.eidos.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>examples/tanks/main.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">ground :: i32 -&gt; i32 -&gt; i32 -&gt; u24 {</span>
+<span id="L2">    (1, col, _) =&gt; match {</span>
+<span id="L3">        (1) =&gt; Tui.cell(124, 94, 173),</span>
+<span id="L4">        (_) =&gt; Tui.cell(45, 222, 173),</span>
+<span id="L5">    }(col),</span>
+<span id="L6">    (2, col, _) =&gt; match {</span>
+<span id="L7">        (1) =&gt; Tui.cell(35, 109, 60),</span>
+<span id="L8">        (_) =&gt; Tui.cell(32, 60, 60),</span>
+<span id="L9">    }(col),</span>
+<span id="L10">    (3, col, t) =&gt; match {</span>
+<span id="L11">        (1) =&gt; Tui.cell(43, 16, 120),</span>
+<span id="L12">        (_) =&gt; Tui.cell(32, 16, 78 + t % 2 * 6),</span>
+<span id="L13">    }(col),</span>
+<span id="L14">    (_, 1, _) =&gt; Tui.cell(46, 60, 234),</span>
+<span id="L15">    (_, _, _) =&gt; Tui.cell(32, 60, 234),</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">background :: Array(i32) -&gt; i32 -&gt; i32 -&gt; i32 -&gt; u24 {</span>
+<span id="L19">    (tiles, t, x, y) if (x &gt;= 2 &amp;&amp; x &lt; 59 &amp;&amp; y &gt;= 4 &amp;&amp; y &lt; 21) =&gt; {</span>
+<span id="L20">        p := (y - 4) * 19 + (x - 2) / 3;</span>
+<span id="L21">        ground(Arena.tile(tiles, p), (x - 2) % 3, t)</span>
+<span id="L22">    },</span>
+<span id="L23">    (_, _, x, 1) if (x &gt;= 2 &amp;&amp; x &lt; 78) =&gt; Tui.cell(32, 16, 80),</span>
+<span id="L24">    (_, _, x, y) if (x &gt;= 61 &amp;&amp; x &lt; 78 &amp;&amp; y &gt;= 4 &amp;&amp; y &lt; 21) =&gt; Tui.cell(32, 252, 236),</span>
+<span id="L25">    (_, _, _, _) =&gt; Tui.cell(32, 252, 233),</span>
+<span id="L26">}</span>
+<span id="L27"></span>
+<span id="L28">at :: Tui.Screen -&gt; i32 -&gt; i32 -&gt; i32 -&gt; Text -&gt; Tui.Screen {</span>
+<span id="L29">    (s, p, fg, bg, text) =&gt; Tui.label(s, 2 + p % 19 * 3, 4 + p / 19, fg, bg, text),</span>
+<span id="L30">}</span>
+<span id="L31"></span>
+<span id="L32">tank :: bool -&gt; i32 -&gt; Tui.Screen -&gt; Arena.Tank -&gt; Tui.Screen {</span>
+<span id="L33">    (friendly, color, s, Arena.Tank(p, d, _)) =&gt; {</span>
+<span id="L34">        shapes := match {</span>
+<span id="L35">            (true) =&gt; [&quot;[^]&quot;, &quot;[O&gt;&quot;, &quot;[v]&quot;, &quot;&lt;O]&quot;],</span>
+<span id="L36">            (_) =&gt; [&quot;{^}&quot;, &quot;{O&gt;&quot;, &quot;{v}&quot;, &quot;&lt;O}&quot;],</span>
+<span id="L37">        }(friendly);</span>
+<span id="L38">        shape := get(shapes, Int.wrapCast(d)) orelse &quot;[o]&quot;;</span>
+<span id="L39">        at(s, p, 16, color, shape)</span>
+<span id="L40">    },</span>
+<span id="L41">}</span>
+<span id="L42"></span>
+<span id="L43">bolt :: Tui.Screen -&gt; Arena.Bolt -&gt; Tui.Screen {</span>
+<span id="L44">    (s, Arena.Bolt(p, _, true)) =&gt; at(s, p, 229, 234, &quot; * &quot;),</span>
+<span id="L45">    (s, Arena.Bolt(p, _, false)) =&gt; at(s, p, 203, 234, &quot; o &quot;),</span>
+<span id="L46">}</span>
+<span id="L47"></span>
+<span id="L48">hud :: Tui.Screen -&gt; i32 -&gt; usize -&gt; Arena.Pilot -&gt; Tui.Screen {</span>
+<span id="L49">    (s, w, left, Arena.Pilot(Arena.Tank(_, _, cd), hp, shield, freeze, score)) =&gt; {</span>
+<span id="L50">        sector := get([&quot;&quot;, &quot;SALT PIER&quot;, &quot;COPPER YARD&quot;, &quot;NIGHT GRID&quot;], w) orelse &quot;&quot;;</span>
+<span id="L51">        status := match {</span>
+<span id="L52">            (_) if (hp == 0) =&gt; Tui.Label(63, 18, 210, 236, &quot;OFFLINE&quot;),</span>
+<span id="L53">            (true) =&gt; Tui.Label(63, 18, 123, 236, Text.concat([&quot;STASIS  &quot;, show(freeze)])),</span>
+<span id="L54">            (false) if (shield &gt; 0) =&gt; Tui.Label(63, 18, 80, 236, &quot;SHIELDED&quot;),</span>
+<span id="L55">            (_) =&gt; Tui.Label(63, 18, 210, 236, &quot;LIVE&quot;),</span>
+<span id="L56">        }(freeze &gt; 0);</span>
+<span id="L57">        Tui.draw(</span>
+<span id="L58">            s,</span>
+<span id="L59">            [</span>
+<span id="L60">                Tui.Label(3, 1, 16, 80, &quot;// I O N   R E L A Y&quot;),</span>
+<span id="L61">                Tui.Label(62, 1, 16, 80, Text.concat([&quot;ARCADE    &quot;, show(w), &quot;/3&quot;])),</span>
+<span id="L62">                Tui.Label(2, 3, 110, 233, &quot;SECTOR&quot;),</span>
+<span id="L63">                Tui.Label(10, 3, 230, 233, sector),</span>
+<span id="L64">                Tui.Label(46, 3, 210, 233, Text.concat([&quot;HOSTILES   &quot;, show(left)])),</span>
+<span id="L65">                Tui.Label(63, 5, 110, 236, &quot;SCORE&quot;),</span>
+<span id="L66">                Tui.Label(63, 6, 230, 236, show(score)),</span>
+<span id="L67">                Tui.Label(63, 8, 110, 236, Text.concat([&quot;HULL     &quot;, show(hp), &quot;/5&quot;])),</span>
+<span id="L68">                Tui.Bar(63, 9, 10, hp * 2, 80, 239),</span>
+<span id="L69">                Tui.Label(63, 11, 110, 236, &quot;CHARGE&quot;),</span>
+<span id="L70">                Tui.Bar(63, 12, 10, 10 - cd * 3, 221, 239),</span>
+<span id="L71">                Tui.Label(63, 14, 120, 236, &quot;+  RELAY&quot;),</span>
+<span id="L72">                Tui.Label(63, 15, 252, 236, &quot;Heal + freeze&quot;),</span>
+<span id="L73">                status,</span>
+<span id="L74">                Tui.Label(</span>
+<span id="L75">                    2,</span>
+<span id="L76">                    22,</span>
+<span id="L77">                    250,</span>
+<span id="L78">                    233,</span>
+<span id="L79">                    &quot;WASD / ARROWS  Move    SPACE  Fire    P  Pause    R  Restart    Q  Quit&quot;</span>
+<span id="L80">                )</span>
+<span id="L81">            ]</span>
+<span id="L82">        )</span>
+<span id="L83">    },</span>
+<span id="L84">}</span>
+<span id="L85"></span>
+<span id="L86">panel :: Tui.Screen -&gt; Text -&gt; Text -&gt; Text -&gt; i32 -&gt; Tui.Screen {</span>
+<span id="L87">    (s, title, body, action, color) =&gt; Tui.draw(</span>
+<span id="L88">        s,</span>
+<span id="L89">        [</span>
+<span id="L90">            Tui.Rect(11, 9, 39, 7, Tui.cell(32, 16, 235)),</span>
+<span id="L91">            Tui.Rect(11, 9, 39, 1, Tui.cell(32, 16, color)),</span>
+<span id="L92">            Tui.Label(13, 9, 16, color, title),</span>
+<span id="L93">            Tui.Label(13, 11, 253, 235, body),</span>
+<span id="L94">            Tui.Label(13, 13, color, 235, action),</span>
+<span id="L95">            Tui.Rect(11, 15, 39, 1, Tui.cell(45, color, 235))</span>
+<span id="L96">        ]</span>
+<span id="L97">    ),</span>
+<span id="L98">}</span>
+<span id="L99"></span>
+<span id="L100">overlay :: Tui.Screen -&gt; Arena.Mode -&gt; Tui.Screen {</span>
+<span id="L101">    (s, Arena.Title) =&gt; panel(</span>
+<span id="L102">        s,</span>
+<span id="L103">        &quot;01    /    ION RELAY&quot;,</span>
+<span id="L104">        &quot;Clear all three sectors.&quot;,</span>
+<span id="L105">        &quot;[ ENTER ] Play    [ D ] Watch demo&quot;,</span>
+<span id="L106">        80</span>
+<span id="L107">    ),</span>
+<span id="L108">    (s, Arena.Paused) =&gt; panel(s, &quot;//    PAUSED&quot;, &quot;Simulation suspended.&quot;, &quot;[ P ]   Resume&quot;, 221),</span>
+<span id="L109">    (s, Arena.Cleared) =&gt; panel(</span>
+<span id="L110">        s,</span>
+<span id="L111">        &quot;//    SECTOR CLEAR&quot;,</span>
+<span id="L112">        &quot;Repairs available at next sector.&quot;,</span>
+<span id="L113">        &quot;[ ENTER ]   Advance&quot;,</span>
+<span id="L114">        120</span>
+<span id="L115">    ),</span>
+<span id="L116">    (s, Arena.Victory) =&gt; panel(</span>
+<span id="L117">        s,</span>
+<span id="L118">        &quot;//    RELAY SECURED&quot;,</span>
+<span id="L119">        &quot;All three sectors are clear.&quot;,</span>
+<span id="L120">        &quot;[ R ]   Play again&quot;,</span>
+<span id="L121">        120</span>
+<span id="L122">    ),</span>
+<span id="L123">    (s, Arena.Lost) =&gt; panel(</span>
+<span id="L124">        s,</span>
+<span id="L125">        &quot;//    SIGNAL LOST&quot;,</span>
+<span id="L126">        &quot;Your hull has failed.&quot;,</span>
+<span id="L127">        &quot;[ R ]   Try again&quot;,</span>
+<span id="L128">        210</span>
+<span id="L129">    ),</span>
+<span id="L130">    (s, Arena.Active) =&gt; s,</span>
+<span id="L131">}</span>
+<span id="L132"></span>
+<span id="L133">view :: Arena.Game -&gt; Tui.Screen {</span>
+<span id="L134">    (Arena.Game(mode, w, t, pilot, Arena.Field(tiles, bots, shots, fx))) =&gt; {</span>
+<span id="L135">        s := Tui.canvas(80, 24, background(tiles, t));</span>
+<span id="L136">        a := fold(bolt, s, shots);</span>
+<span id="L137">        b := fold(fn(buf, p) { at(buf, p, 16, 221, &quot;*#*&quot;) }, a, fx);</span>
+<span id="L138">        c := match {</span>
+<span id="L139">            (Arena.Pilot(hero, _, shield, freeze, _)) =&gt; {</span>
+<span id="L140">                enemy := match {</span>
+<span id="L141">                    (true) =&gt; 111,</span>
+<span id="L142">                    (false) =&gt; 210,</span>
+<span id="L143">                }(freeze &gt; 0);</span>
+<span id="L144">                color := match {</span>
+<span id="L145">                    (true) =&gt; 159,</span>
+<span id="L146">                    (false) =&gt; 80,</span>
+<span id="L147">                }(shield &gt; 0 &amp;&amp; t % 2 == 0);</span>
+<span id="L148">                tank(true, color, fold(tank(false, enemy), b, bots), hero)</span>
+<span id="L149">            },</span>
+<span id="L150">        }(pilot);</span>
+<span id="L151">        overlay(hud(c, w, Array.size(bots), pilot), mode)</span>
+<span id="L152">    },</span>
+<span id="L153">}</span>
+<span id="L154"></span>
+<span id="L155">sessionKey :: u8 -&gt; Array(i32) {</span>
+<span id="L156">    (101) =&gt; [13],</span>
+<span id="L157">    (102) =&gt; [32],</span>
+<span id="L158">    (46) =&gt; [],</span>
+<span id="L159">    (ch) =&gt; [Int.wrapCast(ch)],</span>
+<span id="L160">}</span>
+<span id="L161"></span>
+<span id="L162">frames :: Text -&gt; Array(Array(i32)) {</span>
+<span id="L163">    (text) =&gt; map(sessionKey, Text.bytes(text)),</span>
+<span id="L164">}</span>
+<span id="L165"></span>
+<span id="L166">demo :: () -&gt; Array(Array(i32)) {</span>
+<span id="L167">    () =&gt; frames(</span>
+<span id="L168">        Text.concat(</span>
+<span id="L169">            [</span>
+<span id="L170">                &quot;efwwwfwwwf...fww.f...fwwwfww.faa.f.....................&quot;,</span>
+<span id="L171">                &quot;ef...fdd.fwwwfww.f...fww.f...f...faa.f...faa.faa.faa.fsssfww.fww.fww.fdddfdddfwwwfww.fwwwfwwwf...faa.fdd.f..................&quot;,</span>
+<span id="L172">                &quot;efww.fwwwfwwwfdddf...faa.faa.f...f...faaaf...fsssfww.f...fdd.f&quot;</span>
+<span id="L173">            ]</span>
+<span id="L174">        )</span>
+<span id="L175">    ),</span>
+<span id="L176">}</span>
+<span id="L177"></span>
+<span id="L178">Session :: union { Manual(Arena.Game), Playback(Arena.Game, Array(Array(i32)), usize) }</span>
+<span id="L179"></span>
+<span id="L180">watch :: () -&gt; Session {</span>
+<span id="L181">    () =&gt; Playback(Arena.initial(), demo(), 0),</span>
+<span id="L182">}</span>
+<span id="L183"></span>
+<span id="L184">update :: Session -&gt; Array(i32) -&gt; Session {</span>
+<span id="L185">    (Manual(Arena.Game(Arena.Title, _, _, _, _)), keys) if (Tui.key(keys, &quot;d&quot;)) =&gt; watch(),</span>
+<span id="L186">    (Manual(game), keys) =&gt; Manual(Arena.step(game, keys)),</span>
+<span id="L187">    (Playback(game, _, _), keys) if (Tui.pressed(keys, 13)) =&gt; Manual(Arena.step(game, keys)),</span>
+<span id="L188">    (Playback(_, _, _), keys) if (Tui.key(keys, &quot;r&quot;)) =&gt; Manual(Arena.step(Arena.initial(), keys)),</span>
+<span id="L189">    (Playback(game, script, i), _) =&gt; match {</span>
+<span id="L190">        (Some(input)) =&gt; Playback(Arena.step(game, input), script, i + 1),</span>
+<span id="L191">        (None) if (i &lt; Array.size(script) + 40) =&gt; Playback(game, script, i + 1),</span>
+<span id="L192">        (None) =&gt; watch(),</span>
+<span id="L193">    }(Array.get(script, i)),</span>
+<span id="L194">}</span>
+<span id="L195"></span>
+<span id="L196">render :: Session -&gt; Tui.Screen {</span>
+<span id="L197">    (Manual(game)) =&gt; view(game),</span>
+<span id="L198">    (Playback(game, _, _)) =&gt; {</span>
+<span id="L199">        clean := Tui.fill(view(game), 0, 22, 80, 1, Tui.cell(32, 252, 233));</span>
+<span id="L200">        Tui.center(</span>
+<span id="L201">            clean,</span>
+<span id="L202">            22,</span>
+<span id="L203">            221,</span>
+<span id="L204">            233,</span>
+<span id="L205">            &quot;DEMO    [ ENTER ] Take control    [ R ] Restart    [ Q ] Quit&quot;</span>
+<span id="L206">        )</span>
+<span id="L207">    },</span>
+<span id="L208">}</span>
+<span id="L209"></span>
+<span id="L210">play :: Session -&gt;{FFI, IO} () {</span>
+<span id="L211">    (initial) =&gt; match {</span>
+<span id="L212">        (false) =&gt; println(&quot;ION RELAY needs an interactive terminal. Use --replay for plain text.&quot;),</span>
+<span id="L213">        (true) =&gt; (),</span>
+<span id="L214">    }(Tui.run(75, initial, update, render)),</span>
+<span id="L215">}</span>
+<span id="L216"></span>
+<span id="L217">replay :: () -&gt; Text {</span>
+<span id="L218">    () =&gt; {</span>
+<span id="L219">        final := Tui.replay(Arena.initial(), Arena.step, demo());</span>
+<span id="L220">        Tui.plain(view(final))</span>
+<span id="L221">    },</span>
+<span id="L222">}</span>
+<span id="L223"></span>
+<span id="L224">snapshot :: () -&gt;{IO} Tui.Screen {</span>
+<span id="L225">    () =&gt; {</span>
+<span id="L226">        input := match {</span>
+<span id="L227">            (Some(&quot;demo&quot;)) =&gt; demo(),</span>
+<span id="L228">            (Some(script)) =&gt; frames(script),</span>
+<span id="L229">            (None) =&gt; [],</span>
+<span id="L230">        }(get(args(), 1));</span>
+<span id="L231">        view(Tui.replay(Arena.initial(), Arena.step, input))</span>
+<span id="L232">    },</span>
+<span id="L233">}</span>
+<span id="L234"></span>
+<span id="L235">main :: () {</span>
+<span id="L236">    match {</span>
+<span id="L237">        (Some(&quot;--replay&quot;)) =&gt; Tui.dump(snapshot()),</span>
+<span id="L238">        (Some(&quot;--demo&quot;)) =&gt; play(watch()),</span>
+<span id="L239">        (_) =&gt; play(Manual(Arena.initial())),</span>
+<span id="L240">    }(get(args(), 0))</span>
+<span id="L241">}</span>
+<span id="L242"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,300 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/debug.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/debug.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/llvm/debug.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/llvm/debug.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/debug.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Attach LLVM source locations to every instruction emitted for a typed</span>
+<span id="L2">//! operation, including its reference-count operations and failure paths.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use std::path::Path;</span>
+<span id="L5">mod types;</span>
+<span id="L6">use types::Description;</span>
+<span id="L7"></span>
+<span id="L8">use super::location::Files;</span>
+<span id="L9">pub(super) struct Metadata {</span>
+<span id="L10">    pub(super) optimized: bool,</span>
+<span id="L11">    files: Files&lt;usize&gt;,</span>
+<span id="L12">    nodes: Vec&lt;String&gt;,</span>
+<span id="L13">    locations: Map&lt;(usize, usize), usize&gt;,</span>
+<span id="L14">    types: Map&lt;Ty, Description&gt;,</span>
+<span id="L15">    expanding: Vec&lt;Ty&gt;,</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">fn escaped(text: &amp;str) -&gt; String {</span>
+<span id="L19">    let mut out = String::new();</span>
+<span id="L20">    for b in text.bytes() {</span>
+<span id="L21">        if (32..=126).contains(&amp;b) &amp;&amp; !matches!(b, b'&quot;' | b'\\') {</span>
+<span id="L22">            out.push(b as char)</span>
+<span id="L23">        } else {</span>
+<span id="L24">            write!(out, &quot;\\{b:02X}&quot;).unwrap()</span>
+<span id="L25">        }</span>
+<span id="L26">    }</span>
+<span id="L27">    out</span>
+<span id="L28">}</span>
+<span id="L29">fn file_info(path: &amp;Path) -&gt; String {</span>
+<span id="L30">    let directory = path.parent().unwrap_or(Path::new(&quot;&quot;)).to_string_lossy();</span>
+<span id="L31">    let directory = directory.strip_prefix(r&quot;\\?\&quot;).unwrap_or(&amp;directory);</span>
+<span id="L32">    let filename = path.file_name().unwrap_or_default().to_string_lossy();</span>
+<span id="L33">    format!(</span>
+<span id="L34">        r#&quot;!DIFile(filename: &quot;{}&quot;, directory: &quot;{}&quot;)&quot;#,</span>
+<span id="L35">        escaped(&amp;filename),</span>
+<span id="L36">        escaped(directory)</span>
+<span id="L37">    )</span>
+<span id="L38">}</span>
+<span id="L39">impl Metadata {</span>
+<span id="L40">    pub fn new(sources: &amp;crate::Project, codeview: bool, optimized: bool) -&gt; Self {</span>
+<span id="L41">        let emission = if optimized { &quot;NoDebug&quot; } else { &quot;FullDebug&quot; };</span>
+<span id="L42">        let mut nodes = vec![</span>
+<span id="L43">            format!(</span>
+<span id="L44">                r#&quot;distinct !DICompileUnit(language: 32768, file: !4, producer: &quot;eidosc {}&quot;, isOptimized: {optimized}, runtimeVersion: 0, emissionKind: {emission})&quot;#,</span>
+<span id="L45">                env!(&quot;CARGO_PKG_VERSION&quot;)</span>
+<span id="L46">            ),</span>
+<span id="L47">            r#&quot;!{i32 2, !&quot;Debug Info Version&quot;, i32 3}&quot;#.into(),</span>
+<span id="L48">            if codeview {</span>
+<span id="L49">                r#&quot;!{i32 2, !&quot;CodeView&quot;, i32 1}&quot;#</span>
+<span id="L50">            } else {</span>
+<span id="L51">                r#&quot;!{i32 7, !&quot;Dwarf Version&quot;, i32 4}&quot;#</span>
+<span id="L52">            }</span>
+<span id="L53">            .into(),</span>
+<span id="L54">            &quot;!DISubroutineType(types: !{null})&quot;.into(),</span>
+<span id="L55">        ];</span>
+<span id="L56">        let files = Files::new(sources, |path| {</span>
+<span id="L57">            let node = nodes.len();</span>
+<span id="L58">            nodes.push(file_info(path));</span>
+<span id="L59">            node</span>
+<span id="L60">        });</span>
+<span id="L61">        Self {</span>
+<span id="L62">            optimized,</span>
+<span id="L63">            files,</span>
+<span id="L64">            nodes,</span>
+<span id="L65">            locations: Map::new(),</span>
+<span id="L66">            types: Map::new(),</span>
+<span id="L67">            expanding: vec![],</span>
+<span id="L68">        }</span>
+<span id="L69">    }</span>
+<span id="L70">    fn node(&amp;mut self, value: String) -&gt; usize {</span>
+<span id="L71">        let id = self.nodes.len();</span>
+<span id="L72">        self.nodes.push(value);</span>
+<span id="L73">        id</span>
+<span id="L74">    }</span>
+<span id="L75">    fn position(&amp;self, at: usize) -&gt; (usize, usize, usize) {</span>
+<span id="L76">        let (&amp;node, line, col) = self.files.position(at);</span>
+<span id="L77">        (node, line, u16::try_from(col).unwrap_or_default() as usize)</span>
+<span id="L78">    }</span>
+<span id="L79">    pub fn function(&amp;mut self, name: &amp;str, symbol: &amp;str, at: usize) -&gt; usize {</span>
+<span id="L80">        let (file, line, _) = self.position(at);</span>
+<span id="L81">        self.subprogram(name, symbol, file, line)</span>
+<span id="L82">    }</span>
+<span id="L83">    fn subprogram(&amp;mut self, name: &amp;str, symbol: &amp;str, file: usize, line: usize) -&gt; usize {</span>
+<span id="L84">        let flags = if self.optimized {</span>
+<span id="L85">            &quot;DISPFlagDefinition | DISPFlagOptimized&quot;</span>
+<span id="L86">        } else {</span>
+<span id="L87">            &quot;DISPFlagDefinition&quot;</span>
+<span id="L88">        };</span>
+<span id="L89">        self.node(format!(r#&quot;distinct !DISubprogram(name: &quot;{}&quot;, linkageName: &quot;{}&quot;, scope: !{file}, file: !{file}, line: {line}, type: !3, scopeLine: {line}, spFlags: {flags}, unit: !0)&quot;#,escaped(name),escaped(symbol)))</span>
+<span id="L90">    }</span>
+<span id="L91">    fn location(&amp;mut self, scope: usize, at: usize) -&gt; usize {</span>
+<span id="L92">        if let Some(&amp;id) = self.locations.get(&amp;(scope, at)) {</span>
+<span id="L93">            return id;</span>
+<span id="L94">        }</span>
+<span id="L95">        let (_, line, col) = self.position(at);</span>
+<span id="L96">        let id = self.node(format!(</span>
+<span id="L97">            &quot;!DILocation(line: {line}, column: {col}, scope: !{scope})&quot;</span>
+<span id="L98">        ));</span>
+<span id="L99">        self.locations.insert((scope, at), id);</span>
+<span id="L100">        id</span>
+<span id="L101">    }</span>
+<span id="L102">    fn scalar(&amp;mut self, ty: &amp;Ty) -&gt; Option&lt;Description&gt; {</span>
+<span id="L103">        let name = ty.root();</span>
+<span id="L104">        let (width, encoding) = match name {</span>
+<span id="L105">            &quot;bool&quot; =&gt; (8, &quot;boolean&quot;),</span>
+<span id="L106">            &quot;f32&quot; =&gt; (32, &quot;float&quot;),</span>
+<span id="L107">            &quot;f64&quot; =&gt; (64, &quot;float&quot;),</span>
+<span id="L108">            &quot;usize&quot; | &quot;Callback&quot; =&gt; (64, &quot;unsigned&quot;),</span>
+<span id="L109">            &quot;isize&quot; =&gt; (64, &quot;signed&quot;),</span>
+<span id="L110">            _ if let Some(int) = crate::numeric::Integer::of(ty) =&gt; (</span>
+<span id="L111">                int.bits as usize,</span>
+<span id="L112">                if int.signed { &quot;signed&quot; } else { &quot;unsigned&quot; },</span>
+<span id="L113">            ),</span>
+<span id="L114">            _ =&gt; return None,</span>
+<span id="L115">        };</span>
+<span id="L116">        let id = self.node(format!(</span>
+<span id="L117">            r#&quot;!DIBasicType(name: &quot;{name}&quot;, size: {width}, encoding: DW_ATE_{encoding})&quot;#</span>
+<span id="L118">        ));</span>
+<span id="L119">        Some(Description::scalar(id, width))</span>
+<span id="L120">    }</span>
+<span id="L121">    pub fn annotate(&amp;mut self, out: &amp;mut String, scope: usize, f: &amp;emit::Function&lt;'_&gt;) {</span>
+<span id="L122">        let mut points = f.locations.iter().peekable();</span>
+<span id="L123">        let mut offset = 0;</span>
+<span id="L124">        let mut loc = self.location(scope, f.body.at);</span>
+<span id="L125">        for line in f.code.lines() {</span>
+<span id="L126">            while points.peek().is_some_and(|(pos, _)| *pos &lt;= offset) {</span>
+<span id="L127">                loc = self.location(scope, points.next().unwrap().1);</span>
+<span id="L128">            }</span>
+<span id="L129">            offset += line.len() + 1;</span>
+<span id="L130">            out.push_str(line);</span>
+<span id="L131">            if line.starts_with(&quot;  &quot;)</span>
+<span id="L132">                &amp;&amp; !line.trim_start().starts_with(['#', ';'])</span>
+<span id="L133">                &amp;&amp; !line.ends_with(':')</span>
+<span id="L134">            {</span>
+<span id="L135">                write!(out, &quot;, !dbg !{loc}&quot;).unwrap()</span>
+<span id="L136">            }</span>
+<span id="L137">            out.push('\n');</span>
+<span id="L138">            if matches!(line, &quot;bb0:&quot; | &quot;start:&quot;) &amp;&amp; (line == &quot;start:&quot;) == f.dictionary.is_some() {</span>
+<span id="L139">                for &amp;(id, r) in &amp;f.debug_storage {</span>
+<span id="L140">                    writeln!(out, &quot;  %local.{id} = alloca {}, !dbg !{loc}&quot;, f.repr[r]).unwrap();</span>
+<span id="L141">                }</span>
+<span id="L142">            }</span>
+<span id="L143">        }</span>
+<span id="L144">    }</span>
+<span id="L145">    pub fn finish(self) -&gt; String {</span>
+<span id="L146">        let mut out = &quot;!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n&quot;.to_owned();</span>
+<span id="L147">        for (id, node) in self.nodes.into_iter().enumerate() {</span>
+<span id="L148">            writeln!(out, &quot;!{id} = {node}&quot;).unwrap()</span>
+<span id="L149">        }</span>
+<span id="L150">        out</span>
+<span id="L151">    }</span>
+<span id="L152">}</span>
+<span id="L153">pub(super) struct Variable {</span>
+<span id="L154">    reg: Reg,</span>
+<span id="L155">    local: usize,</span>
+<span id="L156">    loc: usize,</span>
+<span id="L157">}</span>
+<span id="L158"></span>
+<span id="L159">impl emit::Function&lt;'_&gt; {</span>
+<span id="L160">    // SSA registers have a last use on each outgoing path. End every</span>
+<span id="L161">    // source alias before reclamation, including paths that only drop it.</span>
+<span id="L162">    pub(super) fn debug_end(&amp;mut self, reg: Reg) {</span>
+<span id="L163">        if let Some(locals) = self.debug_values.get(&amp;reg) {</span>
+<span id="L164">            for &amp;(local, loc) in locals {</span>
+<span id="L165">                writeln!(</span>
+<span id="L166">                    self.code,</span>
+<span id="L167">                    &quot;  #dbg_value({} poison, !{local}, !DIExpression(), !{loc})&quot;,</span>
+<span id="L168">                    self.repr[reg]</span>
+<span id="L169">                )</span>
+<span id="L170">                .unwrap();</span>
+<span id="L171">            }</span>
+<span id="L172">        }</span>
+<span id="L173">    }</span>
+<span id="L174"></span>
+<span id="L175">    // Allocate IDs before emitting blocks. A join can precede either</span>
+<span id="L176">    // predecessor in the printed module, even though it executes later.</span>
+<span id="L177">    pub(super) fn prepare_debug(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;) -&gt; Result&lt;()&gt; {</span>
+<span id="L178">        let Some(scope) = self.scope else {</span>
+<span id="L179">            return Ok(());</span>
+<span id="L180">        };</span>
+<span id="L181">        let debug = b.debug.as_mut().unwrap();</span>
+<span id="L182">        if debug.optimized {</span>
+<span id="L183">            return Ok(());</span>
+<span id="L184">        }</span>
+<span id="L185">        for (&amp;point, bindings) in &amp;self.body.bindings {</span>
+<span id="L186">            for DebugBinding { name, reg: r, at } in bindings {</span>
+<span id="L187">                if self</span>
+<span id="L188">                    .dictionary</span>
+<span id="L189">                    .as_ref()</span>
+<span id="L190">                    .is_some_and(|dict| dict.forwarded == Some(*r))</span>
+<span id="L191">                    || self.callbacks.contains_key(r)</span>
+<span id="L192">                {</span>
+<span id="L193">                    continue;</span>
+<span id="L194">                }</span>
+<span id="L195">                let description = debug.describe(b.world, &amp;self.types[*r], *at)?;</span>
+<span id="L196">                if description.bits == 0 {</span>
+<span id="L197">                    continue;</span>
+<span id="L198">                }</span>
+<span id="L199">                let ty = description.id;</span>
+<span id="L200">                let (file, line, _) = debug.position(*at);</span>
+<span id="L201">                let local=debug.node(format!(r#&quot;distinct !DILocalVariable(name: &quot;{}&quot;, scope: !{scope}, file: !{file}, line: {line}, type: !{ty})&quot;#,escaped(name)));</span>
+<span id="L202">                let loc = debug.location(scope, *at);</span>
+<span id="L203">                self.debug_values.entry(*r).or_default().push((local, loc));</span>
+<span id="L204">                self.debug_starts.entry(point).or_default().push(Variable {</span>
+<span id="L205">                    reg: *r,</span>
+<span id="L206">                    local,</span>
+<span id="L207">                    loc,</span>
+<span id="L208">                });</span>
+<span id="L209">            }</span>
+<span id="L210">        }</span>
+<span id="L211">        Ok(())</span>
+<span id="L212">    }</span>
+<span id="L213"></span>
+<span id="L214">    pub(super) fn debug_bindings(&amp;mut self, block: Label, pos: usize) {</span>
+<span id="L215">        let Some(bindings) = self.debug_starts.get(&amp;(block, pos)) else {</span>
+<span id="L216">            return;</span>
+<span id="L217">        };</span>
+<span id="L218">        for Variable { reg: r, local, loc } in bindings {</span>
+<span id="L219">            if self.repr[*r].starts_with(['{', '&lt;']) {</span>
+<span id="L220">                // Keep a non-owning debug copy in one fixed stack slot per</span>
+<span id="L221">                // binding. Never allocate inside a recursive loop.</span>
+<span id="L222">                self.debug_storage.push((*local, *r));</span>
+<span id="L223">                writeln!(self.code, &quot;  store {} %r{r}, ptr %local.{local}\n  #dbg_value(ptr %local.{local}, !{local}, !DIExpression(DW_OP_deref), !{loc})&quot;,self.repr[*r]).unwrap();</span>
+<span id="L224">                continue;</span>
+<span id="L225">            }</span>
+<span id="L226">            writeln!(</span>
+<span id="L227">                self.code,</span>
+<span id="L228">                &quot;  #dbg_value({} %r{r}, !{local}, !DIExpression(), !{loc})&quot;,</span>
+<span id="L229">                self.repr[*r]</span>
+<span id="L230">            )</span>
+<span id="L231">            .unwrap();</span>
+<span id="L232">        }</span>
+<span id="L233">    }</span>
+<span id="L234">}</span>
+<span id="L235"></span>
+<span id="L236">impl Backend&lt;'_&gt; {</span>
+<span id="L237">    /// Give each embedded runtime instruction its actual source location.</span>
+<span id="L238">    /// Otherwise inlining attributes reclamation loops to the user's map.</span>
+<span id="L239">    pub(super) fn runtime_ir(&amp;mut self, name: &amp;str, source: &amp;str) {</span>
+<span id="L240">        let Some(debug) = self.debug.as_mut().filter(|d| d.optimized) else {</span>
+<span id="L241">            self.output.push_str(source);</span>
+<span id="L242">            return;</span>
+<span id="L243">        };</span>
+<span id="L244">        let file = debug.node(format!(</span>
+<span id="L245">            r#&quot;!DIFile(filename: &quot;src/llvm/{name}&quot;, directory: &quot;&quot;)&quot;#</span>
+<span id="L246">        ));</span>
+<span id="L247">        let mut scope = None;</span>
+<span id="L248">        for (index, line) in source.lines().enumerate() {</span>
+<span id="L249">            let number = index + 1;</span>
+<span id="L250">            if line.starts_with(&quot;define &quot;) {</span>
+<span id="L251">                let header = line.strip_suffix(&quot; {&quot;).expect(&quot;runtime function header&quot;);</span>
+<span id="L252">                let symbol = header.split_once('@').unwrap().1.split_once('(').unwrap().0;</span>
+<span id="L253">                let id = debug.subprogram(symbol, symbol, file, number);</span>
+<span id="L254">                scope = Some(id);</span>
+<span id="L255">                writeln!(self.output, &quot;{header} !dbg !{id} {{&quot;).unwrap();</span>
+<span id="L256">                continue;</span>
+<span id="L257">            }</span>
+<span id="L258">            if line == &quot;}&quot; {</span>
+<span id="L259">                scope = None;</span>
+<span id="L260">            }</span>
+<span id="L261">            self.output.push_str(line);</span>
+<span id="L262">            if let Some(id) = scope</span>
+<span id="L263">                &amp;&amp; line.starts_with(&quot;  &quot;)</span>
+<span id="L264">                &amp;&amp; !line.trim_start().starts_with(';')</span>
+<span id="L265">                &amp;&amp; !line.trim().is_empty()</span>
+<span id="L266">            {</span>
+<span id="L267">                let loc = debug.node(format!(</span>
+<span id="L268">                    &quot;!DILocation(line: {number}, column: 3, scope: !{id})&quot;</span>
+<span id="L269">                ));</span>
+<span id="L270">                write!(self.output, &quot;, !dbg !{loc}&quot;).unwrap();</span>
+<span id="L271">            }</span>
+<span id="L272">            self.output.push('\n');</span>
+<span id="L273">        }</span>
+<span id="L274">    }</span>
+<span id="L275">}</span>
+<span id="L276"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

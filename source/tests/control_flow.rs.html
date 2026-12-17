@@ -1,0 +1,98 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/control_flow.rs · Eidos</title><meta name="description" content="Eidos · tests/control_flow.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/control_flow.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::interpret;</span>
+<span id="L2">fn runs(source: &amp;str, expected: &amp;str) {</span>
+<span id="L3">    assert_eq!(interpret(source, &quot;main&quot;).unwrap().trim(), expected)</span>
+<span id="L4">}</span>
+<span id="L5">#[test]</span>
+<span id="L6">fn guards_and_nested_fallthrough_preserve_the_scrutinee() {</span>
+<span id="L7">    runs(&quot;choose :: match {</span>
+<span id="L8">        (Cons(Some(a),xs)) if (a &gt; 10 &amp;&amp; a &lt; 20) =&gt; xs,</span>
+<span id="L9">        (Cons(Some(a),xs)) =&gt; Cons(Some(a+1),xs),</span>
+<span id="L10">        (xs) =&gt; xs</span>
+<span id="L11">    }</span>
+<span id="L12">    main :: () { t := Cons(None,Nil); (choose(Cons(Some(12),t)),choose(Cons(Some(4),t)),choose(t)) }&quot;,</span>
+<span id="L13">    &quot;(Cons(None, Nil), Cons(Some(5), Cons(None, Nil)), Cons(None, Nil))&quot;)</span>
+<span id="L14">}</span>
+<span id="L15">#[test]</span>
+<span id="L16">fn callback_return_and_short_circuit_have_distinct_successors() {</span>
+<span id="L17">    runs(&quot;main :: () {</span>
+<span id="L18">        read := fn(v) { x := v?; Some(trace(x)) };</span>
+<span id="L19">        (read(None) orelse trace(7),read(Some(42)) orelse trace(8),false &amp;&amp; trace(true),true || trace(false))</span>
+<span id="L20">    }&quot;,&quot;7\n42\n(7, 42, false, true)&quot;)</span>
+<span id="L21">}</span>
+<span id="L22">#[test]</span>
+<span id="L23">fn propagation_preserves_the_error_type_and_rejects_other_containers() {</span>
+<span id="L24">    for src in [</span>
+<span id="L25">        &quot;bad :: Result(Text,i32) -&gt; Result(bool,i32) { (v) =&gt; Ok(v?) }&quot;,</span>
+<span id="L26">        &quot;bad :: (xs) =&gt; [xs?];&quot;,</span>
+<span id="L27">        &quot;bad :: (x) =&gt; x?;&quot;,</span>
+<span id="L28">    ] {</span>
+<span id="L29">        assert!(eidosc::check(src).is_err(), &quot;{src}&quot;);</span>
+<span id="L30">    }</span>
+<span id="L31">}</span>
+<span id="L32">#[test]</span>
+<span id="L33">fn early_error_changes_the_success_type_and_skips_later_arguments() {</span>
+<span id="L34">    runs(</span>
+<span id="L35">        &quot;step :: Result(Text,i32) -&gt;{IO} Result(Text,(i32,i32,i32)) {</span>
+<span id="L36">        (x) =&gt; Ok((trace(1),x?,trace(3)))</span>
+<span id="L37">    }</span>
+<span id="L38">    main :: () =&gt; (step(Err(\&quot;bad\&quot;)),step(Ok(2)));&quot;,</span>
+<span id="L39">        &quot;1\n1\n3\n(Err(\&quot;bad\&quot;), Ok((1, 2, 3)))&quot;,</span>
+<span id="L40">    )</span>
+<span id="L41">}</span>
+<span id="L42">#[test]</span>
+<span id="L43">fn nested_closures_capture_lexical_bindings() {</span>
+<span id="L44">    runs(</span>
+<span id="L45">        &quot;main :: () {</span>
+<span id="L46">        saved := 7;</span>
+<span id="L47">        make := fn(x) { y =&gt; (saved, x, y) };</span>
+<span id="L48">        saved := 99;</span>
+<span id="L49">        (make(1)(2), make(true)(false), saved)</span>
+<span id="L50">    }&quot;,</span>
+<span id="L51">        &quot;((7, 1, 2), (7, true, false), 99)&quot;,</span>
+<span id="L52">    )</span>
+<span id="L53">}</span>
+<span id="L54">#[test]</span>
+<span id="L55">fn mutually_recursive_tail_calls_have_constant_machine_stack() {</span>
+<span id="L56">    runs(</span>
+<span id="L57">        &quot;even :: i32 -&gt; bool { (0) =&gt; true, (n) =&gt; odd(n-1) }</span>
+<span id="L58">    odd :: i32 -&gt; bool { (0) =&gt; false, (n) =&gt; even(n-1) }</span>
+<span id="L59">    main :: () =&gt; even(10001);&quot;,</span>
+<span id="L60">        &quot;false&quot;,</span>
+<span id="L61">    )</span>
+<span id="L62">}</span>
+<span id="L63">#[test]</span>
+<span id="L64">fn dynamic_evidence_distinguishes_integer_widths() {</span>
+<span id="L65">    runs(</span>
+<span id="L66">        &quot;Width :: protocol(a: Type) { width: a -&gt; i32; }</span>
+<span id="L67">    impl Width(i32) { width :: (_) =&gt; 32; }</span>
+<span id="L68">    impl Width(u8) { width :: (_) =&gt; 8; }</span>
+<span id="L69">    byte :: () -&gt; u8 { () =&gt; 7 }</span>
+<span id="L70">    main :: () =&gt; [@pack(Width,byte()),@pack(Width,42)].map(width);&quot;,</span>
+<span id="L71">        &quot;[8, 32]&quot;,</span>
+<span id="L72">    )</span>
+<span id="L73">}</span>
+<span id="L74"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,187 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/lower/captures.rs · Eidos</title><meta name="description" content="Eidos · src/ir/lower/captures.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/lower/captures.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! A lifted body may see the target of a captured callback. Keep both</span>
+<span id="L2">//! its ordinary parameter and the already evaluated fields available until</span>
+<span id="L3">//! local calls have been resolved, then retain only actual operands.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">#[derive(Default)]</span>
+<span id="L7">pub(super) struct Known {</span>
+<span id="L8">    pub captured: Map&lt;Reg, Instruction&gt;,</span>
+<span id="L9">    pub local: Map&lt;Reg, (Label, usize)&gt;,</span>
+<span id="L10">}</span>
+<span id="L11"></span>
+<span id="L12">impl Known {</span>
+<span id="L13">    pub fn contains(&amp;self, r: &amp;Reg) -&gt; bool {</span>
+<span id="L14">        self.local.contains_key(r) || self.captured.contains_key(r)</span>
+<span id="L15">    }</span>
+<span id="L16"></span>
+<span id="L17">    fn definition&lt;'a&gt;(&amp;'a self, body: &amp;'a FunctionIr, r: Reg) -&gt; Option&lt;&amp;'a Instruction&gt; {</span>
+<span id="L18">        if let Some(&amp;(block, index)) = self.local.get(&amp;r) {</span>
+<span id="L19">            Some(&amp;body.blocks[block].code[index])</span>
+<span id="L20">        } else {</span>
+<span id="L21">            self.captured.get(&amp;r)</span>
+<span id="L22">        }</span>
+<span id="L23">    }</span>
+<span id="L24">}</span>
+<span id="L25"></span>
+<span id="L26">#[derive(Default)]</span>
+<span id="L27">pub(in crate::ir) struct Captures {</span>
+<span id="L28">    names: Scope,</span>
+<span id="L29">    fields: Map&lt;Reg, Ty&gt;,</span>
+<span id="L30">    definitions: Vec&lt;Instruction&gt;,</span>
+<span id="L31">}</span>
+<span id="L32"></span>
+<span id="L33">impl Captures {</span>
+<span id="L34">    pub(super) fn collect(parent: &amp;Builder&lt;'_&gt;, e: &amp;Expr, env: &amp;Scope) -&gt; Self {</span>
+<span id="L35">        let mut plan = Self::default();</span>
+<span id="L36">        let body = &amp;parent.body;</span>
+<span id="L37">        let closed = |r: Reg| {</span>
+<span id="L38">            !body.schemes.contains(&amp;r)</span>
+<span id="L39">                &amp;&amp; !body.types[r].quantified()</span>
+<span id="L40">                &amp;&amp; body.types[r].vars().is_empty()</span>
+<span id="L41">        };</span>
+<span id="L42">        for n in free_names(e) {</span>
+<span id="L43">            let Some(&amp;r) = env.get(&amp;n) else { continue };</span>
+<span id="L44">            plan.names.insert(n, r);</span>
+<span id="L45">            plan.fields.insert(r, body.types[r].clone());</span>
+<span id="L46">            if let Some(i) = parent.callbacks.definition(body, r)</span>
+<span id="L47">                &amp;&amp; closed(r)</span>
+<span id="L48">                &amp;&amp; i.args.iter().all(|arg| closed(arg.reg()))</span>
+<span id="L49">            {</span>
+<span id="L50">                for arg in &amp;i.args {</span>
+<span id="L51">                    let v = arg.reg();</span>
+<span id="L52">                    plan.fields</span>
+<span id="L53">                        .entry(v)</span>
+<span id="L54">                        .or_insert_with(|| body.types[v].clone());</span>
+<span id="L55">                }</span>
+<span id="L56">                plan.definitions.push(i.clone());</span>
+<span id="L57">            }</span>
+<span id="L58">        }</span>
+<span id="L59">        plan</span>
+<span id="L60">    }</span>
+<span id="L61"></span>
+<span id="L62">    pub(super) fn open(self, child: &amp;mut Builder&lt;'_&gt;) -&gt; (Scope, Vec&lt;Reg&gt;) {</span>
+<span id="L63">        let mut actuals = Vec::new();</span>
+<span id="L64">        let mut slots = Map::new();</span>
+<span id="L65">        for (outer, ty) in self.fields {</span>
+<span id="L66">            actuals.push(outer);</span>
+<span id="L67">            slots.insert(outer, child.param(0, ty));</span>
+<span id="L68">        }</span>
+<span id="L69">        for mut def in self.definitions {</span>
+<span id="L70">            def.dst = slots[&amp;def.dst];</span>
+<span id="L71">            for arg in &amp;mut def.args {</span>
+<span id="L72">                *arg = Take(slots[&amp;arg.reg()]);</span>
+<span id="L73">            }</span>
+<span id="L74">            // This is evidence for a parameter, never an instruction to</span>
+<span id="L75">            // allocate a second closure when the callback escapes.</span>
+<span id="L76">            child.callbacks.captured.insert(def.dst, def);</span>
+<span id="L77">        }</span>
+<span id="L78">        let env = self</span>
+<span id="L79">            .names</span>
+<span id="L80">            .into_iter()</span>
+<span id="L81">            .map(|(name, r)| (name, slots[&amp;r]))</span>
+<span id="L82">            .collect();</span>
+<span id="L83">        (env, actuals)</span>
+<span id="L84">    }</span>
+<span id="L85">}</span>
+<span id="L86"></span>
+<span id="L87">impl Builder&lt;'_&gt; {</span>
+<span id="L88">    pub(super) fn forward_loop_fields(&amp;mut self, actuals: &amp;mut Vec&lt;Reg&gt;) {</span>
+<span id="L89">        let definitions = &amp;self.callbacks.captured;</span>
+<span id="L90">        let body = &amp;mut self.body;</span>
+<span id="L91">        // A parameter used inside another forwarded environment must keep</span>
+<span id="L92">        // its original representation, even if its other uses are loops.</span>
+<span id="L93">        let held = definitions</span>
+<span id="L94">            .values()</span>
+<span id="L95">            .flat_map(|i| &amp;i.args)</span>
+<span id="L96">            .map(|arg| arg.reg())</span>
+<span id="L97">            .collect::&lt;Set&lt;_&gt;&gt;();</span>
+<span id="L98">        let forwarded = body</span>
+<span id="L99">            .loop_callbacks_from(</span>
+<span id="L100">                self.w,</span>
+<span id="L101">                self.module,</span>
+<span id="L102">                definitions.values().filter(|i| !held.contains(&amp;i.dst)),</span>
+<span id="L103">            )</span>
+<span id="L104">            .into_iter()</span>
+<span id="L105">            .map(|p| p.definition.dst)</span>
+<span id="L106">            .collect::&lt;Set&lt;_&gt;&gt;();</span>
+<span id="L107">        if !forwarded.is_empty() {</span>
+<span id="L108">            // Make the by-value environment explicit before scheduling.</span>
+<span id="L109">            // Only already evaluated fields are read in this prologue.</span>
+<span id="L110">            let entry = &amp;mut body.blocks[0].code;</span>
+<span id="L111">            entry.splice(..0, forwarded.iter().map(|r| definitions[r].clone()));</span>
+<span id="L112">            body.bindings = std::mem::take(&amp;mut body.bindings)</span>
+<span id="L113">                .into_iter()</span>
+<span id="L114">                .map(|((block, pos), vars)| {</span>
+<span id="L115">                    let offset = if block == 0 { forwarded.len() } else { 0 };</span>
+<span id="L116">                    ((block, pos + offset), vars)</span>
+<span id="L117">                })</span>
+<span id="L118">                .collect();</span>
+<span id="L119">        }</span>
+<span id="L120">        prune(body, actuals, &amp;forwarded);</span>
+<span id="L121">    }</span>
+<span id="L122">}</span>
+<span id="L123"></span>
+<span id="L124">fn prune(body: &amp;mut FunctionIr, actuals: &amp;mut Vec&lt;Reg&gt;, forwarded: &amp;Set&lt;Reg&gt;) {</span>
+<span id="L125">    let mut used = Set::new();</span>
+<span id="L126">    for b in &amp;body.blocks {</span>
+<span id="L127">        used.extend(b.code.iter().flat_map(|i| &amp;i.args).map(|v| v.reg()));</span>
+<span id="L128">        if let End::Branch(_, v, ..) | End::Return(v) = b.end {</span>
+<span id="L129">            used.insert(v.reg());</span>
+<span id="L130">        }</span>
+<span id="L131">        used.extend(</span>
+<span id="L132">            b.end</span>
+<span id="L133">                .successors()</span>
+<span id="L134">                .flat_map(|edge| &amp;edge.args)</span>
+<span id="L135">                .map(|v| v.reg()),</span>
+<span id="L136">        );</span>
+<span id="L137">    }</span>
+<span id="L138">    let entry = &amp;mut body.blocks[0].params;</span>
+<span id="L139">    let inputs = entry.split_off(actuals.len());</span>
+<span id="L140">    let mut removed = Set::new();</span>
+<span id="L141">    for (param, arg) in std::mem::take(entry)</span>
+<span id="L142">        .into_iter()</span>
+<span id="L143">        .zip(std::mem::take(actuals))</span>
+<span id="L144">    {</span>
+<span id="L145">        if forwarded.contains(&amp;param) {</span>
+<span id="L146">            // The entry instruction now defines this register.</span>
+<span id="L147">            continue;</span>
+<span id="L148">        } else if used.contains(&amp;param) {</span>
+<span id="L149">            entry.push(param);</span>
+<span id="L150">            actuals.push(arg);</span>
+<span id="L151">        } else {</span>
+<span id="L152">            body.schemes.remove(&amp;param);</span>
+<span id="L153">            removed.insert(param);</span>
+<span id="L154">        }</span>
+<span id="L155">    }</span>
+<span id="L156">    entry.extend(inputs);</span>
+<span id="L157">    if !removed.is_empty() {</span>
+<span id="L158">        for bindings in body.bindings.values_mut() {</span>
+<span id="L159">            bindings.retain(|b| !removed.contains(&amp;b.reg));</span>
+<span id="L160">        }</span>
+<span id="L161">    }</span>
+<span id="L162">}</span>
+<span id="L163"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

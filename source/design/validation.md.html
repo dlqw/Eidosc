@@ -1,0 +1,149 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>design/validation.md · Eidos</title><meta name="description" content="Eidos · design/validation.md">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>design/validation.md</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1"># 设计验证与评审</span>
+<span id="L2"></span>
+<span id="L3">## 1. 当前可以运行的检查</span>
+<span id="L4"></span>
+<span id="L5">编译器的自动化检查已经包含了下方的参考模型。我们接下来可以使用 `cargo test --locked --all-targets` 运行完整测试。因为 [C 接口测试](../tests/abi.rs)会在测试期间编译一份 C 文件，所以测试环境还需要 Clang。下文中的验收表描述了设计目标。读者可以通过[编译器使用说明](../docs/compiler.md)和[任务清单](../tasklist.md)核对实际实现。</span>
+<span id="L6"></span>
+<span id="L7">[文件与进程测试](../tests/files.rs)会分别执行解释器、Rust 后端和 LLVM 后端，并且会用独立的宿主程序检查句柄关闭次数、错误优先级和参数边界。[日期和时钟测试](../tests/time.rs)会用宿主时间校验系统读数，并且会在编译期和运行时对照日期转换和固定种子的随机序列。[Linux 测试说明](../docs/cross-linux.md)已经列出了两种目标架构的运行方法，以及地址、泄漏和线程检查的复现命令。</span>
+<span id="L8"></span>
+<span id="L9">### 调用语义的独立验证</span>
+<span id="L10"></span>
+<span id="L11">[调用语义的 Rust 参考模型](application.rs)已经实现了从一次应用的类型信息到有序调用步骤的转换。模型将会接收每个箭头的效果、已知的函数体参数个数、被调用表达式的效果和各个实参的效果。模型将会输出剩余的箭头、当前表达式的效果和调用步骤。它只区分纯计算与 `IO`，并且假定实参类型已经匹配。</span>
+<span id="L12"></span>
+<span id="L13">我们接下来可以在仓库根目录使用 PowerShell 运行以下命令。命令将会把测试程序放到 Git 已经忽略的本地目录中。</span>
+<span id="L14"></span>
+<span id="L15">```powershell</span>
+<span id="L16">New-Item -ItemType Directory -Force target | Out-Null</span>
+<span id="L17">rustfmt --edition 2024 --check design/application.rs</span>
+<span id="L18">rustc --edition 2024 -D warnings --test design/application.rs -o target/application-tests.exe</span>
+<span id="L19">if ($LASTEXITCODE -eq 0) { &amp; .\target\application-tests.exe }</span>
+<span id="L20">```</span>
+<span id="L21"></span>
+<span id="L22">当前模型已经覆盖了函数值、部分应用、直接调用、间接调用、额外参数、错误的分组、闭包复用和两种日志顺序。对于一到六个箭头的签名，测试还会枚举合法的分组、纯计算与 `IO` 的组合以及实参数量。模型会比较直接调用和逐次应用得到的效果与剩余类型。</span>
+<span id="L23"></span>
+<span id="L24">因为模型没有读取语言源文件，所以这些测试无法证明语法、类型推断、内存回收或者原生指令已经实现。下面的用例将会作为编译器的验收标准。</span>
+<span id="L25"></span>
+<span id="L26">## 2. 编译器需要通过的语义测试</span>
+<span id="L27"></span>
+<span id="L28">| 编号 | 输入或操作 | 验收条件 |</span>
+<span id="L29">| --- | --- | --- |</span>
+<span id="L30">| F01 | 程序将会分别计算 `answer()` 和 `zipWith(add, Cons(1, Nil), Cons(2, Nil))`。 | 解释器和原生程序都必须得到 `42` 和 `Cons(3, Nil)`。 |</span>
+<span id="L31">| F02 | 程序将会对 `Nil` 调用只有 `Cons` 分支的函数。 | 编译器必须在函数定义处报告 `E102`，并且给出 `Nil`。 |</span>
+<span id="L32">| F03 | 测试将会分别传入两个参数和一个二元组。 | 类型检查器必须区分 `a -&gt; b -&gt; a` 与 `(a, b) -&gt; a`。 |</span>
+<span id="L33">| F04 | 测试将会把 `pairSum` 和 `stage` 分别作为已知函数及未知的函数参数传递。 | 四次运行必须保留[示例](language.md)中各自的日志顺序。 |</span>
+<span id="L34">| F05 | 测试将会分别计算 `add(1, 2)`、`add(1)(2)` 和 `{ inc := add(1); inc(2) }`。 | 三种写法都必须得到 `3`，而且实参只能被计算一次。 |</span>
+<span id="L35">| F06 | 测试将会提交 `add 1 2` 以及以竖线开头的匹配分支。 | 编译器必须分别报告 `E001` 和 `E002`，并且给出圆括号调用和逗号分隔分支的修改建议。 |</span>
+<span id="L36">| F07 | 测试将会分别使用普通形参和单分支 `match` 实现 `first`。 | 两个函数必须具有相同的类型，并且在接收部分参数时都不能提前执行函数体。 |</span>
+<span id="L37">| F08 | 测试将会分别计算 `answer`、`answer()` 和 `answer(())`。 | 第一个表达式必须保留函数值，后两个表达式必须得到 `42`。 |</span>
+<span id="L38">| F09 | 测试将会比较 `a -&gt; b -&gt; c`、`a -&gt; (b -&gt; c)`、`(a -&gt; b) -&gt; c` 和 `(a, b) -&gt; c`。 | 只有前两个签名必须等价，后两个签名必须分别要求函数值和元组。 |</span>
+<span id="L39">| F10 | 测试将会分别调用 `add((1, 2))`、`sumPair(1, 2)` 和 `sumPair(1)`。 | 编译器必须拒绝这三种写法，并且给出[接口示例](../README.md)中对应的参数分组。 |</span>
+<span id="L40">| F11 | 测试将会在签名位置使用 `fn(a, b) -&gt; c` 和 `(x: a, y: b) -&gt; c`。 | 编译器必须报告 `E003`，并且区分接收两个参数和接收一个元组的修改建议。 |</span>
+<span id="L41">| S01 | 测试将会比较短函数、块函数和单分支函数的推断结果。 | 三种定义必须具有相同的类型，并且在部分应用时保留相同的求值顺序。 |</span>
+<span id="L42">| S02 | 测试将会执行[链式调用示例](sugar.md)中的 `run()` 和 `expanded()`。 | 两者都必须先调用一次 `readValues()`，然后调用一次 `makeStep()`。 |</span>
+<span id="L43">| S03 | 测试将会执行 `((lo, hi), _) := measure(input);` 并且记录调用次数。 | 程序只能执行一次 `measure`，并且必须拒绝字段数量错误和重复绑定。 |</span>
+<span id="L44">| S04 | 测试将会在 `f(before(), read()?, after())` 中分别令 `read` 返回成功和失败。 | 失败路径必须保留此前的日志并且跳过 `after()`。两条路径都必须满足引用检查。 |</span>
+<span id="L45">| S05 | 测试将会在匿名函数中使用 `?`，并且让外层函数与回调返回不同类型。 | 检查器必须使用回调的返回类型检查传播目标，并且拒绝不一致的错误类型。 |</span>
+<span id="L46">| S06 | 测试将会分别以 `Some(1)` 和 `None` 作为 `orelse` 的左侧，并且在右侧调用 `trace(2)`。 | 前者必须得到 `1` 并且没有日志，后者必须得到 `2` 并且只记录一次 `2`。两者都必须保留 `IO` 效果。 |</span>
+<span id="L47">| S07 | 测试将会计算[总览](../README.md)中的 `example()`。 | 程序必须得到 `[3, 7]`，并且所有语法糖在展开前后都必须保持相同的结果。 |</span>
+<span id="L48">| T01 | 类型检查器将会推断 `calibrate` 并且分别接受 `Reading`、`Array` 和 `Result(Error)`。 | 推断结果必须等价于 `i32 -&gt; f(i32) -&gt; f(i32) where Functor(f)`。 |</span>
+<span id="L49">| T02 | 测试将会提交 `impl Functor(i32)` 和两份重叠的 `Functor(Reading)` 实现。 | 两个独立用例必须分别产生 `E301` 和 `E302`。 |</span>
+<span id="L50">| T03 | 测试将会把多态恒等函数和只接受 `i32` 的函数分别传给 `both`。 | 前者必须得到 `(42, true)`，后者必须在实参位置被拒绝。 |</span>
+<span id="L51">| T04 | 测试将会把 `trace` 传给纯计算的 `map` 以及能传播效果的 `applyTwice`。 | 前者必须因为效果不兼容而被拒绝，后者应用完整后必须保留 `IO`。 |</span>
+<span id="L52">| M01 | 调用方将会在另一个模块构造 `Port.Port(0)`，随后尝试用反射获取同一个构造器。 | 两种访问都必须产生 `E401`。 |</span>
+<span id="L53">| M02 | 程序将会运行 `demo(7)`，并且在调用处引入另一个名为 `saved` 的绑定。 | 宏必须只记录一次 `7` 并且返回 `(7, 7)`。 |</span>
+<span id="L54">| M03 | 派生器将会分别处理 `Reading(a)` 与 `Sink :: union(a) { Sink(a -&gt; i32) }`。 | 第一个实例必须保留缺失原因，第二个实例必须在字段处产生 `E501`。 |</span>
+<span id="L55">| M04 | 测试将会分别使用循环展开的宏、依赖自身结果类型的宏和未经声明的文件读取。 | 编译器必须给出确定的诊断，并且不能发布不完整的缓存结果。 |</span>
+<span id="L56">| R01 | 程序将会分别使用独占和共享的非空链表调用 `bumpHead`。 | 复用开启时，独占路径必须复用原节点。共享路径必须保留旧头部，并且共享尾部。两种路径结束后都不应残留节点。 |</span>
+<span id="L57">| R02 | 程序将会在未命中的分支、提前返回和闭包销毁时释放引用。 | 引用检查器必须确认各条路径都没有重复释放或者遗失引用。 |</span>
+<span id="L58">| R03 | 程序将会通过普通闭包、动态协议值和嵌套容器尝试返回局部构建器。 | 检查器必须拒绝三种逃逸方式。 |</span>
+<span id="L59">| R04 | 程序将会创建一百万个链表节点，随后通过尾递归遍历并且释放它们。 | 遍历与释放过程的机器栈使用量都不能随节点数线性增长。 |</span>
+<span id="L60">| N01 | 测试将会为宽度 `W` 选择长度为 `0, 1, W - 1, W, W + 1, 2W + 1` 的数组，同时覆盖共享和独占输入。 | 向量结果必须与标量参考实现一致，并且不能越界访问。 |</span>
+<span id="L61">| N02 | 测试将会传入正负零、无穷大、非数和乘加融合会改变结果的浮点数。 | 有限值和有符号零必须符合逐步舍入的参考结果。非数将会按分类比较。编译器在默认模式下不得融合乘加。 |</span>
+<span id="L62">| N03 | 测试将会在有向量指令和只有标量实现的目标上编译带有 `@requireSimd` 的 `affine4`。 | 前者必须在目标文件中出现向量乘法和加法，后者必须产生 `E602`。 |</span>
+<span id="L63">| N04 | 测试将会分别用 C 和本语言编译 `Size` 及其调用接口。 | 两侧的大小、对齐、字段偏移和返回值必须一致，并且编译器必须拒绝直接传递托管闭包。 |</span>
+<span id="L64"></span>
+<span id="L65">### 如何复查各项验收条件</span>
+<span id="L66"></span>
+<span id="L67">我们接下来可以在仓库根目录运行下表中的测试。每组测试会同时检查多个编号，因此测试函数的数量不能直接表示验收条件的完成比例。</span>
+<span id="L68"></span>
+<span id="L69">| 编号 | 可复查的证据 |</span>
+<span id="L70">| --- | --- |</span>
+<span id="L71">| F01 至 F11 | [语义测试](../tests/semantics.rs)会比较解释器和两个原生后端的返回值与效果顺序。[诊断测试](../tests/diagnostics.rs)还会核对分支分隔符、元组分组和箭头签名的修改建议。 |</span>
+<span id="L72">| S01 至 S07 | [语义测试](../tests/semantics.rs)会比较三种函数定义、链式调用和显式展开的日志。[控制流测试](../tests/control_flow.rs)与[原生测试](../tests/native.rs)会核对回调的返回位置和失败路径。 |</span>
+<span id="L73">| T01 至 T04 | [类型检查测试](../tests/check.rs)会核对高阶类型、量化变量和效果约束。[特化测试](../tests/specialization.rs)还会在两种特化预算下验证跨模块递归比较。 |</span>
+<span id="L74">| M01 至 M04 | [宏测试](../tests/macros.rs)会检查反射权限、卫生展开和派生错误。[项目测试](../tests/project.rs)会对照全量与增量展开，并且会检查展开失败时的缓存和锁文件。 |</span>
+<span id="L75">| R01 至 R04 | [所有权测试](../tests/generated/ownership.rs)会用独立模型核对保留的别名。[作用域测试](../tests/diagnostics.rs)会检查局部构建器的逃逸。[栈帧测试](../tests/fixtures/stack_usage.c)会通过[本机测试程序](../tests/direct_llvm.rs)记录分配、遍历和释放回调处的栈帧地址，并且会比较两个规模下的地址跨度。 |</span>
+<span id="L76">| N01 至 N04 | [数组测试](../tests/direct_llvm.rs)会使用独立的标量计算结果核对共享和独占输入。[浮点测试](../tests/numerical.rs)会检查舍入结果。[向量测试](../tests/native.rs)会核对机器指令和标量模式的错误。[接口测试](../tests/abi.rs)会通过 C 程序检查结构体布局与双向调用。 |</span>
+<span id="L77"></span>
+<span id="L78">[跨平台测试](../docs/cross-linux.md)会单独执行 Linux 目标程序。因为交叉编译时没有替换分配器，所以 Linux 的栈帧用例只会测量遍历过程。本机测试还会验证分配次数与释放次数是否相等。读者可以通过[并发测试说明](../docs/parallel.md)复查线程检查的覆盖范围。</span>
+<span id="L79"></span>
+<span id="L80">### 三项高优先级问题怎样复验</span>
+<span id="L81"></span>
+<span id="L82">| 检查对象 | 验收方法 |</span>
+<span id="L83">| --- | --- |</span>
+<span id="L84">| 高阶类型、嵌套量化与效果 | [类型反例](../tests/check.rs)会拒绝错误的效果方向和逃逸的类型变量。[语义测试](../tests/semantics.rs)会交换纯回调与带效果回调的顺序，并且比较分组调用的日志。[特化测试](../tests/specialization.rs)会在预算为零和 4,096 时核对返回值、分配与释放。 |</span>
+<span id="L85">| 跨线程引用和外部资源 | [原生线程](../tests/fixtures/callbacks.c)会在取得回调后暂停，直到作用域已经注销句柄。此时旧句柄必须失效，已经开始的调用必须成功完成。[文件测试](../tests/fixtures/scope_lifetime.c)会核对打开失败、提前返回和正常返回时的释放顺序。 |</span>
+<span id="L86">| `@noalloc` 与 `@requireSimd` | [运行时测试](../tests/runtime_contracts.rs)会向生成的 LLVM IR 注入间接调用和分配器。[向量测试](../src/simd.rs)会分别构造互斥分支、不可达指令、回边和未知跳转。[跨目标测试](../tests/direct_llvm.rs)会核对汇编、目标文件及缓存命中时的检查结果，并且会验证失败时原产物仍然可用。 |</span>
+<span id="L87"></span>
+<span id="L88">### 标准库和整数类型会怎样接受验证</span>
+<span id="L89"></span>
+<span id="L90">| 验收项目 | 我们将怎样检查结果 |</span>
+<span id="L91">| --- | --- |</span>
+<span id="L92">| 类型与取值范围 | [数值模块](../src/numeric.rs)会逐个检查 1 至 65535 的位宽以及有符号和无符号类型的对应关系。[整数测试](../tests/integers.rs)会穷举 1 至 8 位的输入，并以独立的大整数实现检查更宽的运算。 |</span>
+<span id="L93">| 求值与运行时 | [语义测试](../tests/semantics.rs)会比较编译期求值、解释器和原生程序。[十进制测试](../benchmarks/stdlib/division.py)会用 Python 的独立实现检查商、舍入、除零和精度损失。 |</span>
+<span id="L94">| 容器与资源 | [分配计数测试](../tests/direct_llvm.rs)会检查分配和释放的次数，并且会核对独占节点的复用和共享节点的引用计数。[队列测试](../tests/queue.rs)会在提前返回之后检查共享的数据。 |</span>
+<span id="L95">| 物理布局 | [调试信息测试](../tests/debug.rs)会分别检查 x86_64 和 AArch64 的节点大小与字段偏移。[链表测试](../tests/forward_map.rs)会在并行程序中执行不同布局之间的映射，并核对两种原生后端和解释器的结果。 |</span>
+<span id="L96">| 跨平台运行 | [Linux 测试](../tests/cross_linux.py)会运行两种目标的功能用例，还会在 x86_64 上检查地址、泄漏与线程竞争。因为模拟执行会影响计时，所以真机性能需要在相应的平台上另行测量。 |</span>
+<span id="L97">| 标准库接口 | [签名检查](../src/expand/stage.rs)会核对实现和[公开接口](../docs/api.md)。[性能实验](../docs/benchmarks.md)会对照同一台机器上未经更新的 Eidos 和 Koka 3.2.9，并保存可独立核对的输入和样本。 |</span>
+<span id="L98"></span>
+<span id="L99">## 3. 性能需要哪些证据</span>
+<span id="L100"></span>
+<span id="L101">我们将会先以语义一致作为每次比较的前提，然后在同一台机器上使用相同的数据、目标指令集和浮点约束进行测量。每组结果都需要记录处理器、编译选项、输入规模、预热次数和重复次数，并且同时报告中位数与第 95 百分位数。</span>
+<span id="L102"></span>
+<span id="L103">| 用例 | 对照实现 | 我们将会检查的指标 |</span>
+<span id="L104">| --- | --- | --- |</span>
+<span id="L105">| `twice(add(1), 40)` 与直接加法 | 测试将会使用手写的两次加法作为对照。 | 优化后的已知调用路径不得分配闭包，并且不得保留间接调用。 |</span>
+<span id="L106">| `calibrate` 处理数组 | 测试将会使用同一编译器生成的专用循环以及 Rust 的连续数组循环。 | 我们将会检查每个元素的处理时间、额外遍历次数、字典调用和堆分配次数。 |</span>
+<span id="L107">| `bumpHead` 与长链表转换 | 测试将会分别关闭复用、打开复用以及保留输入别名。 | 我们将会记录节点分配数、引用操作数、复用比例和峰值存活字节数。 |</span>
+<span id="L108">| `adjust` 与 `affine4` | 测试将会分别使用标量循环、自动向量化循环和显式向量实现。 | 我们将会核对机器指令、吞吐量、尾部耗时和不同输入长度下的变化。 |</span>
+<span id="L109">| 高频泛型实例化与派生 | 测试将会使用同等功能的手写实现并且改变实例数量。 | 我们将会记录全量构建时间、增量构建时间、缓存命中率与目标文件大小。 |</span>
+<span id="L110"></span>
+<span id="L111">当前测试已经核对了部分目标指令与引用复用行为。因为项目还没有完成跨平台的性能基准测量，所以本提案没有给出性能排名或者加速倍数。将来如果某项承诺无法从中间表示或者目标文件中验证，我们就需要将它明确列为优化目标。</span>
+<span id="L112"></span>
+<span id="L113">## 4. 哪些选择会影响后续实现</span>
+<span id="L114"></span>
+<span id="L115">| 评审事项 | 草案目前采用的选择 | 更改这项选择将会影响哪些工作 |</span>
+<span id="L116">| --- | --- | --- |</span>
+<span id="L117">| 自动应用是否会隐式执行无参函数？ | 作者将会使用 `f()` 或 `f(())` 调用接受单位值的函数。 | 如果按期望类型自动执行函数，那么类型推断就会影响副作用的发生时机。 |</span>
+<span id="L118">| 公开函数是否需要签名？ | 公开接口将会要求签名，局部定义将会使用推断。 | 如果允许公开签名随实现变化，模块缓存与接口兼容性检查就需要比较推断结果。 |</span>
+<span id="L119">| 安全代码是否允许任意可变强引用环？ | 图将会使用节点标识，局部状态将会受作用域限制。 | 如果开放任意强引用环，运行时就需要补充循环回收算法，并且重新测量延迟。 |</span>
+<span id="L120">| 哪些行为属于强制性能保证？ | 显式标注会触发验证，未标注的代码将会按等价性与成本选择优化。 | 如果所有函数都必须满足零分配，那么能够返回动态闭包的接口就需要更严格的存储约束。 |</span>
+<span id="L121"></span>
+<span id="L122">## 5. 编译器的实现入口</span>
+<span id="L123"></span>
+<span id="L124">[编译器的库接口](../src/lib.rs)已经将检查后的程序封装为 `CheckedProgram`。调用者只需分析一次源文件，随后便可以检查推断结果、运行求值器或者生成原生程序。我们会使用[语义测试](../tests/semantics.rs)检查语法糖与宏展开后的求值顺序，并且使用[内存测试](../tests/memory.rs)检查独占复用、共享分支和深链表释放。</span>
+<span id="L125"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

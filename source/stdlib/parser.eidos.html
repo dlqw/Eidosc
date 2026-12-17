@@ -1,0 +1,305 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/parser.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/parser.eidos">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/stdlib/parser.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/stdlib/parser.eidos.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/parser.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Parser :: module {</span>
+<span id="L2">    pub satisfy :: (t -&gt; bool) -&gt; Array(t) -&gt; usize -&gt; Option((t, usize)) {</span>
+<span id="L3">        (accept, input, pos) =&gt; {</span>
+<span id="L4">            token := Array.get(input, pos)?;</span>
+<span id="L5">            match {</span>
+<span id="L6">                (true) =&gt; Some((token, pos + 1)),</span>
+<span id="L7">                (false) =&gt; None,</span>
+<span id="L8">            }(accept(token))</span>
+<span id="L9">        },</span>
+<span id="L10">    }</span>
+<span id="L11"></span>
+<span id="L12">    pub token :: t -&gt; Array(t) -&gt; usize -&gt; Option((t, usize)) where Equatable(t) {</span>
+<span id="L13">        (expected, input, pos) =&gt; satisfy(x =&gt; x == expected, input, pos),</span>
+<span id="L14">    }</span>
+<span id="L15"></span>
+<span id="L16">    pub run :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; usize -&gt; Option((a, usize)) {</span>
+<span id="L17">        (parse, input, pos) if (pos &lt;= Array.size(input)) =&gt; match {</span>
+<span id="L18">            (Some((value, next))) if (pos &lt;= next &amp;&amp; next &lt;= Array.size(input)) =&gt; Some((value, next)),</span>
+<span id="L19">            (_) =&gt; None,</span>
+<span id="L20">        }(parse(input, pos)),</span>
+<span id="L21">        (_, _, _) =&gt; None,</span>
+<span id="L22">    }</span>
+<span id="L23"></span>
+<span id="L24">    pub parseAll :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; Option(a) {</span>
+<span id="L25">        (parse, input) =&gt; match {</span>
+<span id="L26">            (Some((value, next))) if (next == Array.size(input)) =&gt; Some(value),</span>
+<span id="L27">            (_) =&gt; None,</span>
+<span id="L28">        }(run(parse, input, 0)),</span>
+<span id="L29">    }</span>
+<span id="L30"></span>
+<span id="L31">    pub map :: (a -&gt; b) -&gt; (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; usize -&gt; Option((b, usize)) {</span>
+<span id="L32">        (transform, parse, input, pos) =&gt; {</span>
+<span id="L33">            (value, next) := run(parse, input, pos)?;</span>
+<span id="L34">            Some((transform(value), next))</span>
+<span id="L35">        },</span>
+<span id="L36">    }</span>
+<span id="L37"></span>
+<span id="L38">    pub pair :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(t) -&gt; usize -&gt; Option(((a, b), usize)) {</span>
+<span id="L39">        (left, right, input, pos) =&gt; {</span>
+<span id="L40">            (x, middle) := run(left, input, pos)?;</span>
+<span id="L41">            (y, next) := run(right, input, middle)?;</span>
+<span id="L42">            Some(((x, y), next))</span>
+<span id="L43">        },</span>
+<span id="L44">    }</span>
+<span id="L45"></span>
+<span id="L46">    pub bind :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; (a -&gt; Array(t) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(t) -&gt; usize -&gt; Option((b, usize)) {</span>
+<span id="L47">        (parse, choose, input, pos) =&gt; {</span>
+<span id="L48">            (value, next) := run(parse, input, pos)?;</span>
+<span id="L49">            run(choose(value), input, next)</span>
+<span id="L50">        },</span>
+<span id="L51">    }</span>
+<span id="L52"></span>
+<span id="L53">    pub choice :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; usize -&gt; Option((a, usize)) {</span>
+<span id="L54">        (left, right, input, pos) =&gt; match {</span>
+<span id="L55">            (Some(value)) =&gt; Some(value),</span>
+<span id="L56">            (None) =&gt; run(right, input, pos),</span>
+<span id="L57">        }(run(left, input, pos)),</span>
+<span id="L58">    }</span>
+<span id="L59"></span>
+<span id="L60">    @tailrec</span>
+<span id="L61">    repeat :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; usize -&gt; Array(a) -&gt; Option((Array(a), usize)) {</span>
+<span id="L62">        (parse, input, pos, values) =&gt; match {</span>
+<span id="L63">            (None) =&gt; Some((values, pos)),</span>
+<span id="L64">            (Some((item, next))) if (pos &lt; next &amp;&amp; next &lt;= Array.size(input)) =&gt;</span>
+<span id="L65">                repeat(parse, input, next, Array.append(values, item)),</span>
+<span id="L66">            (_) =&gt; None,</span>
+<span id="L67">        }(parse(input, pos)),</span>
+<span id="L68">    }</span>
+<span id="L69"></span>
+<span id="L70">    pub many :: (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; usize -&gt; Option((Array(a), usize)) {</span>
+<span id="L71">        (parse, input, pos) if (pos &lt;= Array.size(input)) =&gt; repeat(parse, input, pos, []),</span>
+<span id="L72">        (_, _, _) =&gt; None,</span>
+<span id="L73">    }</span>
+<span id="L74"></span>
+<span id="L75">    fatal :: Reason -&gt; bool {</span>
+<span id="L76">        (InvalidPosition) =&gt; true,</span>
+<span id="L77">        (InvalidCursor(_)) =&gt; true,</span>
+<span id="L78">        (NoProgress) =&gt; true,</span>
+<span id="L79">        (_) =&gt; false,</span>
+<span id="L80">    }</span>
+<span id="L81"></span>
+<span id="L82">    pub tryRun :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (a, usize)) {</span>
+<span id="L83">        (parse, input, pos) if (pos &lt;= Array.size(input)) =&gt; match {</span>
+<span id="L84">            (Ok((value, next))) if (pos &lt;= next &amp;&amp; next &lt;= Array.size(input)) =&gt; Ok((value, next)),</span>
+<span id="L85">            (Ok((_, next))) =&gt; Err(At(pos, InvalidCursor(next))),</span>
+<span id="L86">            (Err(At(i, reason))) if (pos &lt;= i &amp;&amp; i &lt;= Array.size(input)) =&gt; Err(At(i, reason)),</span>
+<span id="L87">            (Err(At(i, _))) =&gt; Err(At(pos, InvalidCursor(i))),</span>
+<span id="L88">        }(parse(input, pos)),</span>
+<span id="L89">        (_, _, pos) =&gt; Err(At(pos, InvalidPosition)),</span>
+<span id="L90">    }</span>
+<span id="L91"></span>
+<span id="L92">    pub tryParseAll :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; Result(Error, a) {</span>
+<span id="L93">        (parse, input) =&gt; {</span>
+<span id="L94">            (value, next) := tryRun(parse, input, 0)?;</span>
+<span id="L95">            match {</span>
+<span id="L96">                (true) =&gt; Ok(value),</span>
+<span id="L97">                (false) =&gt; Err(At(next, TrailingInput)),</span>
+<span id="L98">            }(next == Array.size(input))</span>
+<span id="L99">        },</span>
+<span id="L100">    }</span>
+<span id="L101"></span>
+<span id="L102">    pub trySatisfy :: (t -&gt; bool) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (t, usize)) {</span>
+<span id="L103">        (accept, input, pos) =&gt; match {</span>
+<span id="L104">            (Some(x)) if (accept(x)) =&gt; Ok((x, pos + 1)),</span>
+<span id="L105">            (Some(_)) =&gt; Err(At(pos, UnexpectedToken)),</span>
+<span id="L106">            (None) if (pos == Array.size(input)) =&gt; Err(At(pos, EndOfInput)),</span>
+<span id="L107">            (None) =&gt; Err(At(pos, InvalidPosition)),</span>
+<span id="L108">        }(Array.get(input, pos)),</span>
+<span id="L109">    }</span>
+<span id="L110"></span>
+<span id="L111">    pub tryToken :: t -&gt; Array(t) -&gt; usize -&gt; Result(Error, (t, usize)) where Equatable(t) {</span>
+<span id="L112">        (expected, input, pos) =&gt; trySatisfy(x =&gt; x == expected, input, pos),</span>
+<span id="L113">    }</span>
+<span id="L114"></span>
+<span id="L115">    pub tryMap :: (a -&gt; b) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (b, usize)) {</span>
+<span id="L116">        (transform, parse, input, pos) =&gt; {</span>
+<span id="L117">            (value, next) := tryRun(parse, input, pos)?;</span>
+<span id="L118">            Ok((transform(value), next))</span>
+<span id="L119">        },</span>
+<span id="L120">    }</span>
+<span id="L121"></span>
+<span id="L122">    pub tryPair :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (b, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, ((a, b), usize)) {</span>
+<span id="L123">        (left, right, input, pos) =&gt; {</span>
+<span id="L124">            (x, middle) := tryRun(left, input, pos)?;</span>
+<span id="L125">            (y, next) := tryRun(right, input, middle)?;</span>
+<span id="L126">            Ok(((x, y), next))</span>
+<span id="L127">        },</span>
+<span id="L128">    }</span>
+<span id="L129"></span>
+<span id="L130">    pub tryBind :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; (a -&gt; Array(t) -&gt; usize -&gt; Result(Error, (b, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (b, usize)) {</span>
+<span id="L131">        (parse, choose, input, pos) =&gt; {</span>
+<span id="L132">            (value, next) := tryRun(parse, input, pos)?;</span>
+<span id="L133">            tryRun(choose(value), input, next)</span>
+<span id="L134">        },</span>
+<span id="L135">    }</span>
+<span id="L136"></span>
+<span id="L137">    pub tryChoice :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (a, usize)) {</span>
+<span id="L138">        (left, right, input, pos) =&gt; match {</span>
+<span id="L139">            (Ok(value)) =&gt; Ok(value),</span>
+<span id="L140">            (Err(At(i, reason))) if (fatal(reason)) =&gt; Err(At(i, reason)),</span>
+<span id="L141">            (Err(At(i, reason))) =&gt; match {</span>
+<span id="L142">                (Ok(value)) =&gt; Ok(value),</span>
+<span id="L143">                (Err(At(j, other))) if (fatal(other) || j &gt; i) =&gt; Err(At(j, other)),</span>
+<span id="L144">                (_) =&gt; Err(At(i, reason)),</span>
+<span id="L145">            }(tryRun(right, input, pos)),</span>
+<span id="L146">        }(tryRun(left, input, pos)),</span>
+<span id="L147">    }</span>
+<span id="L148"></span>
+<span id="L149">    @tailrec</span>
+<span id="L150">    tryRepeat :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Array(a) -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L151">        (parse, input, pos, values) =&gt; match {</span>
+<span id="L152">            (Ok((item, next))) if (pos &lt; next) =&gt; tryRepeat(parse, input, next, Array.append(values, item)),</span>
+<span id="L153">            (Ok(_)) =&gt; Err(At(pos, NoProgress)),</span>
+<span id="L154">            (Err(At(i, reason))) if (fatal(reason) || i &gt; pos) =&gt; Err(At(i, reason)),</span>
+<span id="L155">            (_) =&gt; Ok((values, pos)),</span>
+<span id="L156">        }(tryRun(parse, input, pos)),</span>
+<span id="L157">    }</span>
+<span id="L158"></span>
+<span id="L159">    pub tryMany :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L160">        (parse, input, pos) =&gt; tryRepeat(parse, input, pos, []),</span>
+<span id="L161">    }</span>
+<span id="L162"></span>
+<span id="L163">    pub label :: Text -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (a, usize)) {</span>
+<span id="L164">        (message, parse, input, pos) =&gt; match {</span>
+<span id="L165">            (Err(At(i, reason))) if (fatal(reason) || i &gt; pos) =&gt; Err(At(i, reason)),</span>
+<span id="L166">            (Err(_)) =&gt; Err(At(pos, Expected(message))),</span>
+<span id="L167">            (Ok(value)) =&gt; Ok(value),</span>
+<span id="L168">        }(tryRun(parse, input, pos)),</span>
+<span id="L169">    }</span>
+<span id="L170"></span>
+<span id="L171">    pub fromOption :: Text -&gt; (Array(t) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (a, usize)) {</span>
+<span id="L172">        (message, parse, input, pos) if (pos &lt;= Array.size(input)) =&gt; match {</span>
+<span id="L173">            (Some((value, next))) if (pos &lt;= next &amp;&amp; next &lt;= Array.size(input)) =&gt; Ok((value, next)),</span>
+<span id="L174">            (Some((_, next))) =&gt; Err(At(pos, InvalidCursor(next))),</span>
+<span id="L175">            (None) =&gt; Err(At(pos, Expected(message))),</span>
+<span id="L176">        }(parse(input, pos)),</span>
+<span id="L177">        (_, _, _, pos) =&gt; Err(At(pos, InvalidPosition)),</span>
+<span id="L178">    }</span>
+<span id="L179"></span>
+<span id="L180">    pub tryOptional :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (Option(a), usize)) {</span>
+<span id="L181">        (parse, input, pos) =&gt; match {</span>
+<span id="L182">            (Ok((item, next))) =&gt; Ok((Some(item), next)),</span>
+<span id="L183">            (Err(At(i, reason))) if (fatal(reason) || i &gt; pos) =&gt; Err(At(i, reason)),</span>
+<span id="L184">            (_) =&gt; Ok((None, pos)),</span>
+<span id="L185">        }(tryRun(parse, input, pos)),</span>
+<span id="L186">    }</span>
+<span id="L187"></span>
+<span id="L188">    pub tryMany1 :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L189">        (parse, input, pos) =&gt; match {</span>
+<span id="L190">            (Ok((item, next))) if (next &gt; pos) =&gt; tryRepeat(parse, input, next, [item]),</span>
+<span id="L191">            (Ok(_)) =&gt; Err(At(pos, NoProgress)),</span>
+<span id="L192">            (Err(e)) =&gt; Err(e),</span>
+<span id="L193">        }(tryRun(parse, input, pos)),</span>
+<span id="L194">    }</span>
+<span id="L195"></span>
+<span id="L196">    pub tryBetween :: (Array(t) -&gt; usize -&gt; Result(Error, (l, usize))) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt;</span>
+<span id="L197">                      (Array(t) -&gt; usize -&gt; Result(Error, (r, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (a, usize)) {</span>
+<span id="L198">        (left, parse, right, input, pos) =&gt; {</span>
+<span id="L199">            (_, first) := tryRun(left, input, pos)?;</span>
+<span id="L200">            (item, last) := tryRun(parse, input, first)?;</span>
+<span id="L201">            (_, end) := tryRun(right, input, last)?;</span>
+<span id="L202">            Ok((item, end))</span>
+<span id="L203">        },</span>
+<span id="L204">    }</span>
+<span id="L205"></span>
+<span id="L206">    // After consuming a separator another item is mandatory. A failed item</span>
+<span id="L207">    // cannot silently turn a trailing separator into a successful prefix.</span>
+<span id="L208">    @tailrec</span>
+<span id="L209">    separated :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (b, usize))) -&gt;</span>
+<span id="L210">                 Array(t) -&gt; usize -&gt; Array(a) -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L211">        (parse, sep, input, pos, out) =&gt; match {</span>
+<span id="L212">            (Err(e)) =&gt; Err(e),</span>
+<span id="L213">            (Ok((None, _))) =&gt; Ok((out, pos)),</span>
+<span id="L214">            (Ok((Some(_), after))) =&gt; match {</span>
+<span id="L215">                (Err(e)) =&gt; Err(e),</span>
+<span id="L216">                (Ok((item, next))) if (next &gt; pos) =&gt; separated(parse, sep, input, next, Array.append(out, item)),</span>
+<span id="L217">                (Ok(_)) =&gt; Err(At(pos, NoProgress)),</span>
+<span id="L218">            }(tryRun(parse, input, after)),</span>
+<span id="L219">        }(tryOptional(sep, input, pos)),</span>
+<span id="L220">    }</span>
+<span id="L221"></span>
+<span id="L222">    pub trySepBy1 :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (b, usize))) -&gt;</span>
+<span id="L223">                     Array(t) -&gt; usize -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L224">        (parse, sep, input, pos) =&gt; {</span>
+<span id="L225">            (item, next) := tryRun(parse, input, pos)?;</span>
+<span id="L226">            separated(parse, sep, input, next, [item])</span>
+<span id="L227">        },</span>
+<span id="L228">    }</span>
+<span id="L229"></span>
+<span id="L230">    pub trySepBy :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (b, usize))) -&gt;</span>
+<span id="L231">                    Array(t) -&gt; usize -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L232">        (parse, sep, input, pos) =&gt; match {</span>
+<span id="L233">            (Ok((None, _))) =&gt; Ok(([], pos)),</span>
+<span id="L234">            (Ok((Some(item), next))) =&gt; separated(parse, sep, input, next, [item]),</span>
+<span id="L235">            (Err(e)) =&gt; Err(e),</span>
+<span id="L236">        }(tryOptional(parse, input, pos)),</span>
+<span id="L237">    }</span>
+<span id="L238"></span>
+<span id="L239">    pub tryLookAhead :: (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (a, usize)) {</span>
+<span id="L240">        (parse, input, pos) =&gt; {</span>
+<span id="L241">            (item, _) := tryRun(parse, input, pos)?;</span>
+<span id="L242">            Ok((item, pos))</span>
+<span id="L243">        },</span>
+<span id="L244">    }</span>
+<span id="L245"></span>
+<span id="L246">    pub tryEnd :: Array(t) -&gt; usize -&gt; Result(Error, ((), usize)) {</span>
+<span id="L247">        (input, pos) if (pos == Array.size(input)) =&gt; Ok(((), pos)),</span>
+<span id="L248">        (input, pos) if (pos &gt; Array.size(input)) =&gt; Err(At(pos, InvalidPosition)),</span>
+<span id="L249">        (_, pos) =&gt; Err(At(pos, TrailingInput)),</span>
+<span id="L250">    }</span>
+<span id="L251"></span>
+<span id="L252">    @tailrec</span>
+<span id="L253">    counted :: usize -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Array(a) -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L254">        (0, _, _, pos, out) =&gt; Ok((out, pos)),</span>
+<span id="L255">        (n, parse, input, pos, out) =&gt; match {</span>
+<span id="L256">            (Err(e)) =&gt; Err(e),</span>
+<span id="L257">            (Ok((item, next))) =&gt; counted(n - 1, parse, input, next, Array.append(out, item)),</span>
+<span id="L258">        }(tryRun(parse, input, pos)),</span>
+<span id="L259">    }</span>
+<span id="L260">    pub tryCount :: usize -&gt; (Array(t) -&gt; usize -&gt; Result(Error, (a, usize))) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (Array(a), usize)) {</span>
+<span id="L261">        (_, _, input, pos) if (pos &gt; Array.size(input)) =&gt; Err(At(pos, InvalidPosition)),</span>
+<span id="L262">        (n, parse, input, pos) =&gt; counted(n, parse, input, pos, []),</span>
+<span id="L263">    }</span>
+<span id="L264"></span>
+<span id="L265">    @tailrec</span>
+<span id="L266">    literal :: Array(t) -&gt; usize -&gt; Array(t) -&gt; usize -&gt; Result(Error, (Array(t), usize)) where Equatable(t) {</span>
+<span id="L267">        (pattern, i, input, pos) =&gt; match {</span>
+<span id="L268">            (None) =&gt; Ok((pattern, pos)),</span>
+<span id="L269">            (Some(token)) =&gt; match {</span>
+<span id="L270">                (Err(e)) =&gt; Err(e),</span>
+<span id="L271">                (Ok((_, next))) =&gt; literal(pattern, i + 1, input, next),</span>
+<span id="L272">            }(tryToken(token, input, pos)),</span>
+<span id="L273">        }(Array.get(pattern, i)),</span>
+<span id="L274">    }</span>
+<span id="L275"></span>
+<span id="L276">    pub tryLiteral :: Array(t) -&gt; Array(t) -&gt; usize -&gt; Result(Error, (Array(t), usize)) where Equatable(t) {</span>
+<span id="L277">        (_, input, pos) if (pos &gt; Array.size(input)) =&gt; Err(At(pos, InvalidPosition)),</span>
+<span id="L278">        (pattern, input, pos) =&gt; literal(pattern, 0, input, pos),</span>
+<span id="L279">    }</span>
+<span id="L280">}</span>
+<span id="L281"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

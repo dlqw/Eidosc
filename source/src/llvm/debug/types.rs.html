@@ -1,0 +1,279 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/debug/types.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/debug/types.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/debug/types.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Debugger views of the same products used in generated IR.</span>
+<span id="L2">//! Sizes, alignment and member offsets in LLVM debug metadata are in bits.</span>
+<span id="L3">use super::*;</span>
+<span id="L4"></span>
+<span id="L5">#[derive(Clone, Copy)]</span>
+<span id="L6">pub(super) struct Description {</span>
+<span id="L7">    pub id: usize,</span>
+<span id="L8">    pub bits: usize,</span>
+<span id="L9">    align: usize,</span>
+<span id="L10">}</span>
+<span id="L11">impl Description {</span>
+<span id="L12">    // Match i8/i16/i32/i64/i128 ABI alignments on the supported 64-bit</span>
+<span id="L13">    // targets. DIBasicType retains the logical bit width, while enclosing</span>
+<span id="L14">    // records use the allocation size, including tail padding.</span>
+<span id="L15">    pub fn scalar(id: usize, width: usize) -&gt; Self {</span>
+<span id="L16">        let align = width.next_power_of_two().clamp(8, 128);</span>
+<span id="L17">        Self {</span>
+<span id="L18">            id,</span>
+<span id="L19">            bits: width.next_multiple_of(align),</span>
+<span id="L20">            align,</span>
+<span id="L21">        }</span>
+<span id="L22">    }</span>
+<span id="L23"></span>
+<span id="L24">    pub fn natural(id: usize, bits: usize) -&gt; Self {</span>
+<span id="L25">        Self {</span>
+<span id="L26">            id,</span>
+<span id="L27">            bits,</span>
+<span id="L28">            align: bits,</span>
+<span id="L29">        }</span>
+<span id="L30">    }</span>
+<span id="L31">}</span>
+<span id="L32"></span>
+<span id="L33">impl Metadata {</span>
+<span id="L34">    pub(super) fn describe(</span>
+<span id="L35">        &amp;mut self,</span>
+<span id="L36">        w: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L37">        t: &amp;Ty,</span>
+<span id="L38">        at: usize,</span>
+<span id="L39">    ) -&gt; Result&lt;Description&gt; {</span>
+<span id="L40">        if let Some(&amp;desc) = self.types.get(t) {</span>
+<span id="L41">            return Ok(desc);</span>
+<span id="L42">        }</span>
+<span id="L43">        let desc = if let Some(scalar) = self.scalar(t) {</span>
+<span id="L44">            scalar</span>
+<span id="L45">        } else if t.root() == &quot;#empty&quot; {</span>
+<span id="L46">            self.product(&quot;uninhabited&quot;, vec![])</span>
+<span id="L47">        } else if memory::managed(w, t) {</span>
+<span id="L48">            self.managed(w, t, at)?</span>
+<span id="L49">        } else if let Some((element, count)) = t.vector_shape() {</span>
+<span id="L50">            let item = self.describe(w, &amp;element, at)?;</span>
+<span id="L51">            let width = if t.root() == &quot;Mask&quot; { 1 } else { item.bits };</span>
+<span id="L52">            let bits = (count * width).max(8).next_power_of_two();</span>
+<span id="L53">            // A mask packs i1 lanes into bits, not byte-sized booleans.</span>
+<span id="L54">            if width == 1 {</span>
+<span id="L55">                let id = self.node(format!(</span>
+<span id="L56">                    r#&quot;!DIBasicType(name: &quot;{}&quot;, size: {bits}, encoding: DW_ATE_unsigned)&quot;#,</span>
+<span id="L57">                    escaped(&amp;t.to_string())</span>
+<span id="L58">                ));</span>
+<span id="L59">                Description::natural(id, bits)</span>
+<span id="L60">            } else {</span>
+<span id="L61">                self.array(item, Some(count), bits)</span>
+<span id="L62">            }</span>
+<span id="L63">        } else if matches!(t, Ty::Fn(..)) || t.root() == &quot;dyn&quot; {</span>
+<span id="L64">            let raw = self.pointer(None);</span>
+<span id="L65">            let code = if t.root() == &quot;dyn&quot; { &quot;table&quot; } else { &quot;entry&quot; };</span>
+<span id="L66">            self.product(</span>
+<span id="L67">                &amp;t.to_string(),</span>
+<span id="L68">                vec![(code.into(), raw), (&quot;environment&quot;.into(), raw)],</span>
+<span id="L69">            )</span>
+<span id="L70">        } else if matches!(t.root(), &quot;Graph&quot; | &quot;NodeId&quot;) {</span>
+<span id="L71">            let storage = layout::storage(w, t, at)?;</span>
+<span id="L72">            self.describe(w, &amp;storage, at)?</span>
+<span id="L73">        } else if let Some(fields) = t.adapter_fields() {</span>
+<span id="L74">            self.fields(w, &quot;function&quot;, fields, at)?</span>
+<span id="L75">        } else if let Ty::Tuple(fields) = t {</span>
+<span id="L76">            self.fields(w, &amp;t.to_string(), fields, at)?</span>
+<span id="L77">        } else if let Some(fields) = layout::record(w, t) {</span>
+<span id="L78">            self.named_fields(</span>
+<span id="L79">                w,</span>
+<span id="L80">                &amp;t.to_string(),</span>
+<span id="L81">                fields,</span>
+<span id="L82">                at,</span>
+<span id="L83">                &amp;w.data[t.root()].field_names[0],</span>
+<span id="L84">                false,</span>
+<span id="L85">            )?</span>
+<span id="L86">        } else if w.data.contains_key(t.root()) {</span>
+<span id="L87">            self.variants(w, t, at)?</span>
+<span id="L88">        } else {</span>
+<span id="L89">            // Opaque capabilities have pointer representation.</span>
+<span id="L90">            self.pointer(None)</span>
+<span id="L91">        };</span>
+<span id="L92">        self.types.insert(t.clone(), desc);</span>
+<span id="L93">        Ok(desc)</span>
+<span id="L94">    }</span>
+<span id="L95"></span>
+<span id="L96">    fn pointer(&amp;mut self, pointee: Option&lt;usize&gt;) -&gt; Description {</span>
+<span id="L97">        let base = pointee.map_or_else(|| &quot;null&quot;.into(), |n| format!(&quot;!{n}&quot;));</span>
+<span id="L98">        let id = self.node(format!(</span>
+<span id="L99">            &quot;!DIDerivedType(tag: DW_TAG_pointer_type, baseType: {base}, size: 64, align: 64)&quot;</span>
+<span id="L100">        ));</span>
+<span id="L101">        Description::natural(id, 64)</span>
+<span id="L102">    }</span>
+<span id="L103"></span>
+<span id="L104">    fn array(&amp;mut self, item: Description, count: Option&lt;usize&gt;, bits: usize) -&gt; Description {</span>
+<span id="L105">        let n = count.map_or_else(|| &quot;-1&quot;.into(), |n| n.to_string());</span>
+<span id="L106">        let range = self.node(format!(&quot;!DISubrange(count: {n})&quot;));</span>
+<span id="L107">        let align = if count.is_some() { bits } else { 8 };</span>
+<span id="L108">        let id = self.node(format!(&quot;!DICompositeType(tag: DW_TAG_array_type, baseType: !{}, size: {bits}, align: {align}, elements: !{{!{range}}})&quot;,item.id));</span>
+<span id="L109">        Description { id, bits, align }</span>
+<span id="L110">    }</span>
+<span id="L111"></span>
+<span id="L112">    fn fields(</span>
+<span id="L113">        &amp;mut self,</span>
+<span id="L114">        w: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L115">        name: &amp;str,</span>
+<span id="L116">        fields: &amp;[Ty],</span>
+<span id="L117">        at: usize,</span>
+<span id="L118">    ) -&gt; Result&lt;Description&gt; {</span>
+<span id="L119">        self.named_fields(w, name, fields, at, &amp;[], false)</span>
+<span id="L120">    }</span>
+<span id="L121"></span>
+<span id="L122">    fn named_fields(</span>
+<span id="L123">        &amp;mut self,</span>
+<span id="L124">        w: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L125">        name: &amp;str,</span>
+<span id="L126">        fields: &amp;[Ty],</span>
+<span id="L127">        at: usize,</span>
+<span id="L128">        names: &amp;[Option&lt;String&gt;],</span>
+<span id="L129">        packed: bool,</span>
+<span id="L130">    ) -&gt; Result&lt;Description&gt; {</span>
+<span id="L131">        let fields = fields</span>
+<span id="L132">            .iter()</span>
+<span id="L133">            .enumerate()</span>
+<span id="L134">            .map(|(i, t)| {</span>
+<span id="L135">                let mut desc = self.describe(w, t, at)?;</span>
+<span id="L136">                if packed {</span>
+<span id="L137">                    desc.align = 8;</span>
+<span id="L138">                }</span>
+<span id="L139">                Ok((</span>
+<span id="L140">                    names</span>
+<span id="L141">                        .get(i)</span>
+<span id="L142">                        .and_then(Clone::clone)</span>
+<span id="L143">                        .unwrap_or_else(|| format!(&quot;_{i}&quot;)),</span>
+<span id="L144">                    desc,</span>
+<span id="L145">                ))</span>
+<span id="L146">            })</span>
+<span id="L147">            .collect::&lt;Result&lt;_&gt;&gt;()?;</span>
+<span id="L148">        Ok(self.product(name, fields))</span>
+<span id="L149">    }</span>
+<span id="L150"></span>
+<span id="L151">    fn variants(&amp;mut self, w: &amp;LayoutContext&lt;'_&gt;, t: &amp;Ty, at: usize) -&gt; Result&lt;Description&gt; {</span>
+<span id="L152">        let mut fields = vec![(&quot;tag&quot;.into(), self.describe(w, &amp;Ty::name(&quot;i32&quot;), at)?)];</span>
+<span id="L153">        for ((name, types), names) in layout::variants(w, t, at)?</span>
+<span id="L154">            .into_iter()</span>
+<span id="L155">            .zip(&amp;w.data[t.root()].field_names)</span>
+<span id="L156">        {</span>
+<span id="L157">            let payload = self.named_fields(</span>
+<span id="L158">                w,</span>
+<span id="L159">                &amp;format!(&quot;{t}.{name}&quot;),</span>
+<span id="L160">                &amp;types,</span>
+<span id="L161">                at,</span>
+<span id="L162">                names,</span>
+<span id="L163">                layout::compact_cons(t) &amp;&amp; name == &quot;Cons&quot;,</span>
+<span id="L164">            )?;</span>
+<span id="L165">            if payload.bits != 0 {</span>
+<span id="L166">                fields.push((name, payload));</span>
+<span id="L167">            }</span>
+<span id="L168">        }</span>
+<span id="L169">        Ok(self.product(&amp;t.to_string(), fields))</span>
+<span id="L170">    }</span>
+<span id="L171"></span>
+<span id="L172">    fn managed(&amp;mut self, w: &amp;LayoutContext&lt;'_&gt;, t: &amp;Ty, at: usize) -&gt; Result&lt;Description&gt; {</span>
+<span id="L173">        // Register the pointer before descending into recursive payloads.</span>
+<span id="L174">        let name = escaped(&amp;format!(&quot;{t}.storage&quot;));</span>
+<span id="L175">        let storage = self.node(format!(</span>
+<span id="L176">            r#&quot;!DICompositeType(tag: DW_TAG_structure_type, name: &quot;{name}&quot;, flags: DIFlagFwdDecl)&quot;#</span>
+<span id="L177">        ));</span>
+<span id="L178">        let ptr = self.pointer(Some(storage));</span>
+<span id="L179">        self.types.insert(t.clone(), ptr);</span>
+<span id="L180">        // Non-regular recursion can generate an unbounded sequence of</span>
+<span id="L181">        // distinct pointees. Keep a named forward declaration at such an</span>
+<span id="L182">        // edge. Regular cycles already resolve to the registered pointer.</span>
+<span id="L183">        if self</span>
+<span id="L184">            .expanding</span>
+<span id="L185">            .iter()</span>
+<span id="L186">            .any(|outer| outer.root() == t.root() &amp;&amp; !outer.contains(t))</span>
+<span id="L187">        {</span>
+<span id="L188">            return Ok(ptr);</span>
+<span id="L189">        }</span>
+<span id="L190">        self.expanding.push(t.clone());</span>
+<span id="L191">        let word = self.describe(w, &amp;Ty::name(&quot;u64&quot;), at)?;</span>
+<span id="L192">        let mut fields = vec![</span>
+<span id="L193">            (&quot;count&quot;.into(), word),</span>
+<span id="L194">            (&quot;capacityOrLink&quot;.into(), word),</span>
+<span id="L195">            (&quot;visit&quot;.into(), self.pointer(None)),</span>
+<span id="L196">        ];</span>
+<span id="L197">        if matches!(t.root(), &quot;Array&quot; | &quot;Text&quot;) {</span>
+<span id="L198">            let byte = Ty::name(&quot;u8&quot;);</span>
+<span id="L199">            let elem = if t.root() == &quot;Text&quot; {</span>
+<span id="L200">                &amp;byte</span>
+<span id="L201">            } else {</span>
+<span id="L202">                array::element(t, at)?</span>
+<span id="L203">            };</span>
+<span id="L204">            let item = self.describe(w, elem, at)?;</span>
+<span id="L205">            fields.push((&quot;length&quot;.into(), word));</span>
+<span id="L206">            if item.bits &gt; 0 {</span>
+<span id="L207">                fields.push((&quot;data&quot;.into(), self.array(item, None, 0)));</span>
+<span id="L208">            }</span>
+<span id="L209">        } else {</span>
+<span id="L210">            // The payload is stored directly after the three header words,</span>
+<span id="L211">            // with unaligned accesses even when it contains a wide vector.</span>
+<span id="L212">            let mut payload = self.variants(w, t, at)?;</span>
+<span id="L213">            payload.align = 8;</span>
+<span id="L214">            fields.push((&quot;payload&quot;.into(), payload));</span>
+<span id="L215">        }</span>
+<span id="L216">        self.expanding.pop();</span>
+<span id="L217">        self.complete(storage, &amp;name, fields);</span>
+<span id="L218">        Ok(ptr)</span>
+<span id="L219">    }</span>
+<span id="L220"></span>
+<span id="L221">    fn product(&amp;mut self, name: &amp;str, fields: Vec&lt;(String, Description)&gt;) -&gt; Description {</span>
+<span id="L222">        let name = escaped(name);</span>
+<span id="L223">        let id = self.nodes.len();</span>
+<span id="L224">        self.complete(id, &amp;name, fields)</span>
+<span id="L225">    }</span>
+<span id="L226"></span>
+<span id="L227">    fn complete(</span>
+<span id="L228">        &amp;mut self,</span>
+<span id="L229">        id: usize,</span>
+<span id="L230">        name: &amp;str,</span>
+<span id="L231">        fields: Vec&lt;(String, Description)&gt;,</span>
+<span id="L232">    ) -&gt; Description {</span>
+<span id="L233">        if id == self.nodes.len() {</span>
+<span id="L234">            self.node(format!(r#&quot;!DICompositeType(tag: DW_TAG_structure_type, name: &quot;{name}&quot;, flags: DIFlagFwdDecl)&quot;#));</span>
+<span id="L235">        }</span>
+<span id="L236">        let mut bits = 0usize;</span>
+<span id="L237">        let mut align = 8;</span>
+<span id="L238">        let mut members = vec![];</span>
+<span id="L239">        for (field, ty) in fields {</span>
+<span id="L240">            let offset = bits.next_multiple_of(ty.align);</span>
+<span id="L241">            let member = self.node(format!(r#&quot;!DIDerivedType(tag: DW_TAG_member, name: &quot;{}&quot;, scope: !{id}, baseType: !{}, size: {}, align: {}, offset: {offset})&quot;#,</span>
+<span id="L242">                escaped(&amp;field),ty.id,ty.bits,ty.align));</span>
+<span id="L243">            members.push(format!(&quot;!{member}&quot;));</span>
+<span id="L244">            align = align.max(ty.align);</span>
+<span id="L245">            bits = offset + ty.bits;</span>
+<span id="L246">        }</span>
+<span id="L247">        bits = bits.next_multiple_of(align);</span>
+<span id="L248">        self.nodes[id] = format!(</span>
+<span id="L249">            r#&quot;distinct !DICompositeType(tag: DW_TAG_structure_type, name: &quot;{name}&quot;, size: {bits}, align: {align}, elements: !{{{}}})&quot;#,</span>
+<span id="L250">            members.join(&quot;, &quot;)</span>
+<span id="L251">        );</span>
+<span id="L252">        Description { id, bits, align }</span>
+<span id="L253">    }</span>
+<span id="L254">}</span>
+<span id="L255"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

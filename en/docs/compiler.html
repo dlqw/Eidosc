@@ -1,0 +1,279 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compiler guide · Eidos</title><meta name="description" content="Eidos documentation · Compiler guide">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../docs/compiler.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/compiler.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" aria-current="page">Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Compiler guide</div><h1 id="the-eidos-100-compiler">The Eidos 1.0.0 compiler</h1>
+<p>The commands below use PowerShell from the root of a source checkout. The reference environment is Windows x86_64 with MSVC, Rust 1.95.0 and Clang 22. Cargo uses the versions in <a href="../source/Cargo.lock.html">Cargo.lock</a>. By default <code>eidosc</code> emits LLVM IR, invokes Clang to produce an object and calls the native linker. Use <code>--backend rust</code> for the Rust source backend. Emitting Rust source with <code>--emit rust</code> also selects that backend.</p>
+<h2 id="run-a-source-file">Run a source file</h2>
+<p>Start with <a href="../source/examples/readings.eidos.html">readings.eidos</a>. It applies the same function to a custom type and an array. For a larger project, see <a href="game-tui.html">Ion Relay</a>.</p>
+<p>The first command builds the compiler. The next commands check the program, query a type, expand <a href="macros.html">macros</a> and run the code with both execution paths.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler check examples/readings.eidos
+&amp; $compiler type examples/readings.eidos --entry calibrate
+&amp; $compiler expand examples/readings.eidos
+&amp; $compiler interpret examples/readings.eidos
+&amp; $compiler run examples/readings.eidos
+</code></pre></div><p><code>type</code> prints <code>i32 -&gt; f(i32) -&gt; f(i32) where Functor(f)</code>. Both runs print <code>(42, [3, 7], [42, 43, 44])</code>. Each standalone source file uses UTF-8 and has access to the <a href="../source/src/prelude.eidos.html">prelude</a>. A single file may declare several modules.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>check</code></td>
+<td>Expand macros and check names, types, effects, pattern coverage and constraints without linking.</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td>Show the signature of the declaration named by <code>--entry</code>, defaulting to <code>main</code>.</td>
+</tr>
+<tr>
+<td><code>expand</code></td>
+<td>Inspect expanded bindings and derived implementations.</td>
+</tr>
+<tr>
+<td><code>ir</code></td>
+<td>Inspect typed basic blocks and ownership operations.</td>
+</tr>
+<tr>
+<td><code>interpret</code></td>
+<td>Execute checked blocks and expose arguments after <code>--</code> through <code>args()</code>. Calls into C require a native build.</td>
+</tr>
+<tr>
+<td><code>run</code></td>
+<td>Build in a temporary directory and pass arguments after <code>--</code> to the program.</td>
+</tr>
+<tr>
+<td><code>build</code></td>
+<td>Write an executable by default. The parent directory of the <code>-o</code> path must exist.</td>
+</tr>
+<tr>
+<td><code>package</code></td>
+<td>Write the package and version index to a <a href="projects.html#package-registries">static registry</a> under <code>-o</code>.</td>
+</tr>
+<tr>
+<td><code>deps</code></td>
+<td>List direct and transitive modules, package names, versions and content digests.</td>
+</tr>
+<tr>
+<td><code>lock</code></td>
+<td>Resolve compatible versions and update the lockfile after checking the project. Use <code>--offline</code> for local data only.</td>
+</tr>
+<tr>
+<td><code>emit</code></td>
+<td>Emit LLVM IR by default. Both <code>build</code> and <code>emit</code> accept <code>--emit</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>An entry point takes <code>()</code>. If it returns <code>()</code>, you see only output produced by the program. Otherwise the launcher also prints the return value in debug format. Diagnostics include a filename, line, column and error code. <a href="../source/tests/diagnostics.rs.html">Diagnostic tests</a> illustrate incomplete matches (<code>E102</code>) and effect mismatches (<code>E304</code>).</p>
+<h2 id="inspect-generated-instructions">Inspect generated instructions</h2>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/readings.eidos -o target/readings.exe
+.\target\readings.exe
+&amp; $compiler emit examples/simd.eidos --emit rust -o target/simd.rs
+&amp; $compiler emit examples/simd.eidos --emit llvm -o target/simd.ll
+&amp; $compiler emit examples/simd.eidos --emit asm -o target/simd.s
+&amp; $compiler emit examples/simd.eidos --emit obj -o target/simd.obj
+Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
+</code></pre></div><p>In the <a href="../source/examples/simd.eidos.html">SIMD example</a>, <code>affine4</code> multiplies and adds four single-precision values. On x86_64, look for <code>fmul &lt;4 x float&gt;</code> and <code>fadd &lt;4 x float&gt;</code> in LLVM IR and <code>mulps</code> and <code>addps</code> in assembly. With <code>--native</code>, code can depend on instructions specific to the build machine.</p>
+<p><code>--scalar</code> disables LLVM's loop and basic-block vectorizers. This example requires SIMD, so <code>run examples/simd.eidos --scalar</code> fails with <code>E602</code>. The native backend invokes <code>llvm-objdump</code> on new and cached objects to verify <code>@requireSimd</code>. For assembly output it reads the assembly directly. Override the tool path with <code>LLVM_OBJDUMP</code>.</p>
+<p>The <a href="../source/src/simd/paths.rs.html">path checker</a> records vector operations, element types and counts for each normal return path in typed IR. It then follows branches in the generated instructions. Each machine-code return path must satisfy a source requirement, and each source requirement must have a matching path. Optimization can merge paths. The checker counts repeated operations on the same ordered operands only once per path.</p>
+<p>Scalar tails are allowed. A return path without a verifiable vector operation or an unresolved branch target can produce <code>E602</code>. Each analysis visits at most 131,072 combinations of locations and states. The check covers instruction kinds and counts, without proving a one-to-one correspondence between operands.</p>
+<h2 id="allocation-and-simd">Allocation and SIMD</h2>
+<p>Mark a function <code>@noalloc</code> to check for heap allocation. The <a href="../source/src/ir/contracts.rs.html">front end</a> follows direct calls, callbacks and structural comparisons. The <a href="../source/src/llvm/noalloc.rs.html">LLVM pass</a> checks emitted entries, dispatch tables, runtime helpers, failure paths and destructors. An allocator, resize operation or unresolved target produces <code>E601</code> with a call path.</p>
+<p>The <a href="../source/build.rs.html">build script</a> produces runtime IR for each bundled target. The <a href="../source/runtime/noalloc.rs.html">runtime verifier</a> follows text matching, character counting and UTF-8 validation. An unverified reachable call fails the build. These checks assume the specified behavior of intrinsics, basic host memory operations and termination functions. They do not cover a replacement runtime. For <code>@requireSimd</code>, see <a href="#inspect-generated-instructions">instruction inspection</a>.</p>
+<h2 id="closures-and-node-reuse">Closures and node reuse</h2>
+<p>Compare the memory reports for the same <a href="../source/examples/lists.eidos.html">list function</a> with and without node reuse.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler emit examples/lists.eidos --entry main --memory-report -o target/lists.ll 2&gt; target/memory.txt
+&amp; $compiler emit examples/lists.eidos --entry main --memory-report --no-node-reuse -o target/lists-copy.ll 2&gt; target/copy.txt
+Select-String -Path target/memory.txt,target/copy.txt -Pattern 'bumpHead|reuse candidate|heap node'
+</code></pre></div><p>The <a href="../source/src/llvm/memory.rs.html">code generator</a> stores a constructor-specific destructor in each node header. When reusing a unique node, the <a href="../source/src/llvm/rc.ll.html">allocator</a> runs the old destructor before installing the new one. Shared nodes retain their headers. Reuse requires matching physical types.</p>
+<p>The <a href="../source/src/llvm/report.rs.html">report</a> writes source positions, basic blocks and registers for each function instance to standard error. Lines and byte columns start at one. Rust callers can set <code>LlvmOptions.memory_sources</code> and read <code>LlvmUnit.memory_report</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Report entry</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inline environment</code></td>
+<td>An array loop receives captured fields by value. LLVM may put them in registers or on the stack.</td>
+</tr>
+<tr>
+<td><code>fused loop</code></td>
+<td>A <a href="../source/examples/ranges.eidos.html">range loop</a> iterates over integers directly. Its callback can still allocate.</td>
+</tr>
+<tr>
+<td><code>heap environment</code></td>
+<td>A closure stores captures on the heap. The report lists capture and dispatch table counts.</td>
+</tr>
+<tr>
+<td><code>stack context</code></td>
+<td>A parallel call stores the worker callback and result in the caller's stack frame. The callback may own a heap environment.</td>
+</tr>
+<tr>
+<td><code>retain</code> and <code>release</code></td>
+<td>A reference is copied or dropped. A compound value may hold several references.</td>
+</tr>
+<tr>
+<td><code>reuse candidate</code></td>
+<td>The constructor checks uniqueness. A shared node still needs a separate allocation.</td>
+</tr>
+<tr>
+<td><code>array update</code></td>
+<td>Shared input triggers a copy. Appending can grow storage even for a unique array.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The report describes static operation sites before LLVM optimization. Counting its lines cannot tell you how often a program allocates. A runtime helper can contain operations with no individual source location.</p>
+<h2 id="diagnose-missed-vectorization">Diagnose missed vectorization</h2>
+<p>Compile the <a href="../source/tests/fixtures/vector_report.eidos.html">array map and sum fixture</a> and inspect the assembly from the same invocation.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler emit tests/fixtures/vector_report.eidos --emit asm --vector-report -o target/loops.s
+Select-String -Path target/loops.s -Pattern '^ed_adjust:|^ed_sum:' -Context 0,60
+</code></pre></div><p><code>--vector-report</code> sends <a href="https://llvm.org/docs/Vectorizers.html">LLVM vectorization remarks</a> to standard error and combines identical entries. Each remark includes the location, optimization phase and analysis. One call site can generate several loops. Use assembly to distinguish them. Loops from the <a href="../source/src/llvm/rc.ll.html">reference-counting runtime</a> keep their own source locations.</p>
+<p>In the Windows x86_64 reference run LLVM chose four lanes for the map on line 2. Reordering the floating-point sum on line 5 could change its result, so LLVM left that loop scalar.</p>
+<p><code>build</code>, <code>emit</code> and <code>run</code> bypass the object cache when producing this report because cached objects omit optimizer diagnostics. The report requires the optimizing LLVM backend and is incompatible with <code>--scalar</code>, <code>--debug</code> and <code>--backend rust</code>.</p>
+<h2 id="share-structures-with-c">Share structures with C</h2>
+<p>Compile the <a href="../source/examples/ffi/layout.c.html">C implementation</a> and link it with the <a href="../source/examples/ffi/layout.eidos.html">Eidos declarations</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
+&amp; $compiler run examples/ffi/layout.eidos --link target/device.obj
+&amp; $compiler build examples/ffi/layout.eidos --emit lib -o target/layout.lib
+</code></pre></div><p><code>--emit obj</code> and <code>--emit lib</code> start at concrete public functions and functions requiring SIMD verification, then include reachable implementations. An explicit <code>--entry</code> also emits a program entry point. Provide external symbols during final linkage. On a freestanding target supply the allocator and termination functions. Export C functions with both <code>pub</code> and <code>@export</code>. Mark structures <code>@repr(C)</code>. Plain <code>pub</code> does not guarantee a C calling convention. The Rust, LLVM and assembly outputs also support libraries without <code>main</code>.</p>
+<h2 id="sample-programs">Sample programs</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Example</th>
+<th>What to look for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../source/examples/consumers.eidos.html">Functions</a> and <a href="../source/examples/quantified_fields.eidos.html">polymorphic fields</a></td>
+<td>Reuse a polymorphic function in methods, local bindings and recursive data.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/constraints.eidos.html">Method constraints</a></td>
+<td>Require a protocol only for methods that need it.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/polymorphism.eidos.html">Polymorphism</a> and <a href="../source/examples/dynamic.eidos.html">dynamic dispatch</a></td>
+<td>Use one parameter at different types and access heterogeneous values through a protocol.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/nested_calls.eidos.html">Nested quantifiers</a></td>
+<td>Supply arguments in two stages and read integers and booleans.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/chunks.eidos.html">Chunked input</a></td>
+<td>Count chunks and total bytes in a file.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/effects.eidos.html">Effects</a> and <a href="../source/examples/constants.eidos.html">constants</a></td>
+<td>Separate runtime effects from compile-time values.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/options.eidos.html">Options</a> and <a href="../source/examples/results.eidos.html">results</a></td>
+<td>Handle absent values and return early.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/reflection.eidos.html">Reflection</a></td>
+<td>Keep user declarations distinct from reflection types with the same names.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/staged.eidos.html">Staged evaluation</a></td>
+<td>Call <code>scale</code> at compile time and at runtime.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/comprehensions.eidos.html">Comprehensions</a></td>
+<td>Evaluate the upper bound before iterating.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/builder.eidos.html">Builders</a> and <a href="../source/examples/graph.eidos.html">graphs</a></td>
+<td>Construct arrays and work with node IDs.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/arrays.eidos.html">Arrays</a></td>
+<td>Find duplicate ranges and stop at the first negative value.</td>
+</tr>
+<tr>
+<td><a href="../source/examples/lists.eidos.html">Lists</a></td>
+<td>Compare shared and unique paths and traverse a million nodes.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="embed-the-compiler-in-rust">Embed the compiler in Rust</h2>
+<p><a href="../source/src/lib.rs.html">CheckedProgram</a> lets a caller reuse one analysis for interpretation and native compilation.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>let source = &quot;add :: (x, y) =&gt; x + y; main :: () =&gt; add(40)(2);&quot;;
+let program = eidosc::CheckedProgram::analyze(source)?;
+assert_eq!(program.interpret(&quot;main&quot;)?.trim(), &quot;42&quot;);
+let unit = program.compile_llvm(Some(&quot;main&quot;), None)?;
+</code></pre></div><p>The <a href="../source/src/parse/mod.rs.html">parser</a> and <a href="../source/src/expand.rs.html">expander</a> prepare the program for checking. The interpreter and LLVM backend use the resulting typed intermediate representation.</p>
+<h2 id="test-the-compiler">Test the compiler</h2>
+<p>The full suite invokes <code>rustc</code>, Clang and <code>llvm-as</code>. If necessary, set <code>CLANG</code> to its executable path. Runtime sources outside the compiler's Rust module tree need a separate formatting check.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo fmt --all --check
+rustfmt --edition 2024 --check src/native/runtime.rs src/native/registration.rs runtime/format.rs
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+</code></pre></div><p><a href="../source/tests/generated/ownership.rs.html">Ownership tests</a> generate 64 sets of lists per seed, rearranging, copying and dropping arrays in the first eight nodes while retaining suffixes. An independent array model provides expected results. The tests compare the interpreter, LLVM at two specialization budgets with reuse enabled and disabled, and the Rust backend.</p>
+<p><a href="../source/tests/generated/mutation.rs.html">Mutation tests</a> mutate examples 512 times. Accepted inputs must format idempotently and produce IR that <code>llvm-as</code> accepts. Set <code>LLVM_AS</code> to override its path. The tests cycle through specialization budgets 0, 1 and 4096 and minimize failures by line and then Unicode character while preserving the diagnostic and failing phase.</p>
+<p>The <a href="../source/tests/generated/typed.rs.html">typed generator</a> builds 32 expressions involving arithmetic, recursive data, higher-order polymorphism, comparison and lazy branches. It independently computes values and effect order. The <a href="../source/tests/generated/reduce.rs.html">reducer</a> removes functions and simplifies expressions while preserving the failing stage. To reproduce a seed in PowerShell, run the following commands.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$env:EIDOS_TEST_SEED = &quot;20261215&quot;
+cargo test --locked --test generated
+Remove-Item Env:EIDOS_TEST_SEED
+</code></pre></div><h2 id="entry-point-types">Entry point types</h2>
+<p>A standalone entry point has no caller to supply type arguments. After generalization the <a href="../source/src/kind.rs.html">entry checker</a> defaults unconstrained value types to <code>()</code> and open effect tails to the empty row. The same default applies to unresolved local monomorphic variables. Without further context <code>@typeName(None)</code> returns <code>&quot;Option(())&quot;</code>. A remaining choice of protocol instance produces <code>E303</code>.</p>
+<p><a href="../source/src/check/local.rs.html">Local inference</a> checks names bound by a destructuring pattern together. A pure right-hand side allows generalization of variables unconstrained by the environment or numeric literals, for functions and data alike. When every use requires the same concrete type, the compiler can use it directly.</p>
+<h2 id="compare-generic-values">Compare generic values</h2>
+<p>The <a href="../source/src/world/comparison.rs.html">comparison checker</a> infers constraints from comparisons. Include them explicitly when writing a signature.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>same :: a -&gt; a -&gt; bool where Equatable(a) { (x,y) =&gt; x == y }
+before :: a -&gt; a -&gt; bool where Ordered(a) { (x,y) =&gt; x &lt; y || same(x,y) }
+equalArrays :: Array(a) -&gt; Array(a) -&gt; bool where StructuralEq(a) { (xs,ys) =&gt; same(xs,ys) }
+</code></pre></div><p>Numbers, text and booleans support <code>Ordered</code>, which implies <code>Equatable</code>. Equality on arrays, tuples and algebraic data examines the fields present in the current value. Fields require <code>StructuralEq</code>. A vector field compares equal only if every lane does.</p>
+<p><a href="../source/src/check/groups.rs.html">Recursive inference</a> checks the group before resolving numeric literals and generalizing signatures.</p>
+<h2 id="shared-callback-effects">Shared callback effects</h2>
+<p>The <a href="../source/src/effects/application.rs.html">application checker</a> collects effects from all callbacks in an application before resolving their shared effect variable.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>combine :: (i32 -&gt;{e} i32) -&gt; (i32 -&gt;{e} i32) -&gt; i32 -&gt;{e} i32 {
+    (f,g,x) =&gt; f(g(x))
+}
+inc :: (x) =&gt; x + 1;
+main :: () {
+    first := combine(inc);
+    second := combine(trace);
+    _ := trace(0);
+    (first(trace,1),second(inc,2))
+}
+</code></pre></div><p>Creating <code>first</code> and <code>second</code> supplies too few arguments to run <code>combine</code>. The program logs <code>0</code>, then <code>1</code> and <code>3</code> on full application, and returns <code>(2, 3)</code>. Both complete calls require <code>IO</code>.</p>
+<p>When branches return functions, the <a href="../source/src/effects/join.rs.html">checker</a> retains every possible effect. A callback passed to the resulting function must satisfy every branch. If one branch requires a pure callback and the other allows <code>IO</code>, the caller must supply a pure callback. The same rule applies to arrays of functions and <code>orelse</code>.</p>
+<p><a href="../source/tests/specialization.rs.html">Specialization tests</a> cover nested <code>forall</code> binders that reuse a name.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#run-a-source-file">Run a source file</a><a href="#inspect-generated-instructions">Inspect generated instructions</a><a href="#allocation-and-simd">Allocation and SIMD</a><a href="#closures-and-node-reuse">Closures and node reuse</a><a href="#diagnose-missed-vectorization">Diagnose missed vectorization</a><a href="#share-structures-with-c">Share structures with C</a><a href="#sample-programs">Sample programs</a><a href="#embed-the-compiler-in-rust">Embed the compiler in Rust</a><a href="#test-the-compiler">Test the compiler</a><a href="#entry-point-types">Entry point types</a><a href="#compare-generic-values">Compare generic values</a><a href="#shared-callback-effects">Shared callback effects</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,427 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/contracts.rs · Eidos</title><meta name="description" content="Eidos · src/ir/contracts.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/ir/contracts.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/ir/contracts.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/contracts.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Performance contracts are checked on all control-flow paths. A callee</span>
+<span id="L2">//! reached with different type arguments may select a different instance.</span>
+<span id="L3">use super::*;</span>
+<span id="L4"></span>
+<span id="L5">pub(super) fn check(w: &amp;World, m: &amp;mut Module) -&gt; Result&lt;()&gt; {</span>
+<span id="L6">    let mut tail_roots = vec![];</span>
+<span id="L7">    for (name, f) in &amp;w.functions {</span>
+<span id="L8">        if f.head.has(&quot;noalloc&quot;) {</span>
+<span id="L9">            noalloc(w, m, name)?;</span>
+<span id="L10">        }</span>
+<span id="L11">        if f.head.has(&quot;tailrec&quot;) {</span>
+<span id="L12">            tail_roots.push(name.as_str());</span>
+<span id="L13">        }</span>
+<span id="L14">    }</span>
+<span id="L15">    if !tail_roots.is_empty() {</span>
+<span id="L16">        tail_groups(w, m, &amp;tail_roots)?;</span>
+<span id="L17">    }</span>
+<span id="L18">    Ok(())</span>
+<span id="L19">}</span>
+<span id="L20"></span>
+<span id="L21">#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L22">struct Instance {</span>
+<span id="L23">    name: String,</span>
+<span id="L24">    signature: Ty,</span>
+<span id="L25">    captures: Vec&lt;Ty&gt;,</span>
+<span id="L26">}</span>
+<span id="L27"></span>
+<span id="L28">impl Instance {</span>
+<span id="L29">    fn function(name: String, signature: Ty) -&gt; Self {</span>
+<span id="L30">        Self {</span>
+<span id="L31">            name,</span>
+<span id="L32">            signature,</span>
+<span id="L33">            captures: vec![],</span>
+<span id="L34">        }</span>
+<span id="L35">    }</span>
+<span id="L36">    fn bindings(&amp;self, w: &amp;World, body: &amp;FunctionIr) -&gt; Result&lt;crate::solve::Solver&gt; {</span>
+<span id="L37">        let mut solver = w.solver.isolated();</span>
+<span id="L38">        solver.unify(&amp;body.signature, &amp;self.signature, body.at)?;</span>
+<span id="L39">        for (&amp;r, ty) in body.blocks[0].params.iter().zip(&amp;self.captures) {</span>
+<span id="L40">            solver.unify(&amp;body.types[r], ty, body.at)?;</span>
+<span id="L41">        }</span>
+<span id="L42">        Ok(solver)</span>
+<span id="L43">    }</span>
+<span id="L44">}</span>
+<span id="L45"></span>
+<span id="L46">fn direct_folds(</span>
+<span id="L47">    w: &amp;World,</span>
+<span id="L48">    m: &amp;Module,</span>
+<span id="L49">    body: &amp;FunctionIr,</span>
+<span id="L50">    solver: &amp;crate::solve::Solver,</span>
+<span id="L51">) -&gt; Map&lt;Reg, Option&lt;Instance&gt;&gt; {</span>
+<span id="L52">    let mut proven = Map::new();</span>
+<span id="L53">    for plan in body.loop_callbacks(w, m) {</span>
+<span id="L54">        let def = plan.definition;</span>
+<span id="L55">        if !plan.consumers.iter().all(</span>
+<span id="L56">            |i| matches!(&amp;i.op, Op::Direct(c) if matches!(c.name.as_str(),&quot;fold&quot;|&quot;#fold.range&quot;)),</span>
+<span id="L57">        ) {</span>
+<span id="L58">            continue;</span>
+<span id="L59">        }</span>
+<span id="L60">        let resolve = |r| solver.resolve(&amp;body.types[r]);</span>
+<span id="L61">        // A quantified adapter may require separate environments for</span>
+<span id="L62">        // different instantiations. The direct path does not use these slots.</span>
+<span id="L63">        let captures = def</span>
+<span id="L64">            .args</span>
+<span id="L65">            .iter()</span>
+<span id="L66">            .map(|v| resolve(v.reg()))</span>
+<span id="L67">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L68">        if captures</span>
+<span id="L69">            .iter()</span>
+<span id="L70">            .any(|t| matches!(t, Ty::Forall(..) | Ty::Fn(..)))</span>
+<span id="L71">        {</span>
+<span id="L72">            continue;</span>
+<span id="L73">        }</span>
+<span id="L74">        let callback = match &amp;def.op {</span>
+<span id="L75">            Op::Closure(n) =&gt; Instance {</span>
+<span id="L76">                name: n.clone(),</span>
+<span id="L77">                signature: resolve(def.dst),</span>
+<span id="L78">                captures,</span>
+<span id="L79">            },</span>
+<span id="L80">            Op::Partial(c) =&gt; {</span>
+<span id="L81">                Instance::function(plan.symbol.to_owned(), solver.resolve(&amp;c.signature))</span>
+<span id="L82">            }</span>
+<span id="L83">            _ =&gt; unreachable!(),</span>
+<span id="L84">        };</span>
+<span id="L85">        proven.insert(def.dst, None);</span>
+<span id="L86">        for call in plan.consumers {</span>
+<span id="L87">            proven.insert(call.dst, Some(callback.clone()));</span>
+<span id="L88">        }</span>
+<span id="L89">    }</span>
+<span id="L90">    proven</span>
+<span id="L91">}</span>
+<span id="L92"></span>
+<span id="L93">fn noalloc(w: &amp;World, m: &amp;Module, name: &amp;str) -&gt; Result&lt;()&gt; {</span>
+<span id="L94">    let root = Instance::function(name.to_owned(), w.names[name].ty.clone());</span>
+<span id="L95">    let mut parents = Map::from([(root.clone(), None)]);</span>
+<span id="L96">    let mut queue = std::collections::VecDeque::from([root]);</span>
+<span id="L97">    while let Some(key) = queue.pop_front() {</span>
+<span id="L98">        let wrapper;</span>
+<span id="L99">        let body = if let Some(body) = m.bodies.get(&amp;key.name) {</span>
+<span id="L100">            body</span>
+<span id="L101">        } else if w</span>
+<span id="L102">            .names</span>
+<span id="L103">            .get(&amp;key.name)</span>
+<span id="L104">            .is_some_and(|s| matches!(s.origin, Origin::Builtin | Origin::Constructor(_)))</span>
+<span id="L105">        {</span>
+<span id="L106">            wrapper = m.intrinsic(w, &amp;key.name, &amp;key.signature, w.functions[name].head.at)?;</span>
+<span id="L107">            &amp;wrapper</span>
+<span id="L108">        } else {</span>
+<span id="L109">            return Err(Error::new(</span>
+<span id="L110">                &quot;E601&quot;,</span>
+<span id="L111">                w.functions[name].head.at,</span>
+<span id="L112">                &quot;cannot verify external allocation behavior&quot;,</span>
+<span id="L113">            ));</span>
+<span id="L114">        };</span>
+<span id="L115">        let solver = key.bindings(w, body)?;</span>
+<span id="L116">        let mut folds = direct_folds(w, m, body, &amp;solver);</span>
+<span id="L117">        for i in body.blocks.iter().flat_map(|block| &amp;block.code) {</span>
+<span id="L118">            match folds.remove(&amp;i.dst).map_or_else(</span>
+<span id="L119">                || allocation(w, m, body, &amp;solver, i, &amp;w.names[name].bounds),</span>
+<span id="L120">                Ok,</span>
+<span id="L121">            ) {</span>
+<span id="L122">                Ok(None) =&gt; {}</span>
+<span id="L123">                Ok(Some(child)) =&gt; {</span>
+<span id="L124">                    if parents.contains_key(&amp;child) {</span>
+<span id="L125">                        continue;</span>
+<span id="L126">                    }</span>
+<span id="L127">                    if !child.signature.within_resolution_budget()</span>
+<span id="L128">                        || !child.captures.iter().all(Ty::within_resolution_budget)</span>
+<span id="L129">                    {</span>
+<span id="L130">                        return Err(Error::new(</span>
+<span id="L131">                            &quot;E601&quot;,</span>
+<span id="L132">                            i.at,</span>
+<span id="L133">                            format!(</span>
+<span id="L134">                                &quot;type expansion limit exceeded while proving {} allocation-free&quot;,</span>
+<span id="L135">                                child.name</span>
+<span id="L136">                            ),</span>
+<span id="L137">                        ));</span>
+<span id="L138">                    }</span>
+<span id="L139">                    parents.insert(child.clone(), Some(key.clone()));</span>
+<span id="L140">                    queue.push_back(child);</span>
+<span id="L141">                }</span>
+<span id="L142">                Err(reason) =&gt; {</span>
+<span id="L143">                    let mut path = vec![key.name.as_str()];</span>
+<span id="L144">                    let mut cursor = &amp;key;</span>
+<span id="L145">                    while let Some(parent) = &amp;parents[cursor] {</span>
+<span id="L146">                        path.push(&amp;parent.name);</span>
+<span id="L147">                        cursor = parent;</span>
+<span id="L148">                    }</span>
+<span id="L149">                    path.reverse();</span>
+<span id="L150">                    return Err(Error::new(</span>
+<span id="L151">                        &quot;E601&quot;,</span>
+<span id="L152">                        i.at,</span>
+<span id="L153">                        format!(</span>
+<span id="L154">                            &quot;allocation cannot be excluded in {}: {reason}&quot;,</span>
+<span id="L155">                            path.join(&quot; -&gt; &quot;)</span>
+<span id="L156">                        ),</span>
+<span id="L157">                    ));</span>
+<span id="L158">                }</span>
+<span id="L159">            }</span>
+<span id="L160">        }</span>
+<span id="L161">    }</span>
+<span id="L162">    Ok(())</span>
+<span id="L163">}</span>
+<span id="L164"></span>
+<span id="L165">fn allocation(</span>
+<span id="L166">    w: &amp;World,</span>
+<span id="L167">    m: &amp;Module,</span>
+<span id="L168">    body: &amp;FunctionIr,</span>
+<span id="L169">    solver: &amp;crate::solve::Solver,</span>
+<span id="L170">    i: &amp;Instruction,</span>
+<span id="L171">    bounds: &amp;[Bound],</span>
+<span id="L172">) -&gt; std::result::Result&lt;Option&lt;Instance&gt;, String&gt; {</span>
+<span id="L173">    match &amp;i.op {</span>
+<span id="L174">        Op::Invoke(n) =&gt; {</span>
+<span id="L175">            let child = &amp;m.bodies[n];</span>
+<span id="L176">            return Ok(Some(Instance {</span>
+<span id="L177">                name: n.clone(),</span>
+<span id="L178">                signature: solver.resolve(&amp;child.signature),</span>
+<span id="L179">                captures: i.args[..i.args.len() - child.arity]</span>
+<span id="L180">                    .iter()</span>
+<span id="L181">                    .map(|v| solver.resolve(&amp;body.types[v.reg()]))</span>
+<span id="L182">                    .collect(),</span>
+<span id="L183">            }));</span>
+<span id="L184">        }</span>
+<span id="L185">        Op::Direct(c) =&gt; {</span>
+<span id="L186">            let signature = solver.resolve(&amp;c.signature);</span>
+<span id="L187">            let key = c.specialized_target(w, &amp;signature).ok_or_else(|| {</span>
+<span id="L188">                if matches!(c.evidence, Evidence::Dynamic(_)) {</span>
+<span id="L189">                    format!(&quot;dynamic dispatch of {}&quot;, c.name)</span>
+<span id="L190">                } else {</span>
+<span id="L191">                    format!(&quot;unresolved method {}&quot;, c.name)</span>
+<span id="L192">                }</span>
+<span id="L193">            })?;</span>
+<span id="L194">            let Some(sym) = w.names.get(&amp;key) else {</span>
+<span id="L195">                return Err(key);</span>
+<span id="L196">            };</span>
+<span id="L197">            if sym.arity != i.args.len() {</span>
+<span id="L198">                return Err(format!(&quot;partial application of {key}&quot;));</span>
+<span id="L199">            }</span>
+<span id="L200">            match sym.origin {</span>
+<span id="L201">                Origin::Function =&gt; return Ok(Some(Instance::function(key, signature))),</span>
+<span id="L202">                Origin::Builtin</span>
+<span id="L203">                    if crate::numeric::Numeric::lookup(&amp;key).is_some()</span>
+<span id="L204">                        || crate::numeric::Scalar::lookup(&amp;key)</span>
+<span id="L205">                            .is_some_and(|op| !op.allocates()) =&gt; {}</span>
+<span id="L206">                Origin::Builtin</span>
+<span id="L207">                    if matches!(</span>
+<span id="L208">                        key.as_str(),</span>
+<span id="L209">                        &quot;splat&quot;</span>
+<span id="L210">                            | &quot;load&quot;</span>
+<span id="L211">                            | &quot;get&quot;</span>
+<span id="L212">                            | &quot;Array.get&quot;</span>
+<span id="L213">                            | &quot;select&quot;</span>
+<span id="L214">                            | &quot;len&quot;</span>
+<span id="L215">                            | &quot;Array.size&quot;</span>
+<span id="L216">                            | &quot;parseInt&quot;</span>
+<span id="L217">                            | &quot;Text.bytes&quot;</span>
+<span id="L218">                            | &quot;Text.fromBytes&quot;</span>
+<span id="L219">                            | &quot;Text.byteLength&quot;</span>
+<span id="L220">                            | &quot;Text.scalarCount&quot;</span>
+<span id="L221">                            | &quot;Text.startsWith&quot;</span>
+<span id="L222">                            | &quot;Text.endsWith&quot;</span>
+<span id="L223">                            | &quot;Text.contains&quot;</span>
+<span id="L224">                    ) =&gt; {}</span>
+<span id="L225">                _ =&gt; return Err(key),</span>
+<span id="L226">            }</span>
+<span id="L227">        }</span>
+<span id="L228">        Op::Construct { .. }</span>
+<span id="L229">            if !i.args.is_empty() &amp;&amp; w.data[body.types[i.dst].root()].recursive =&gt;</span>
+<span id="L230">        {</span>
+<span id="L231">            return Err(&quot;recursive constructor may allocate on shared input&quot;.into());</span>
+<span id="L232">        }</span>
+<span id="L233">        Op::Quantify =&gt; {</span>
+<span id="L234">            let from = solver.resolve(&amp;body.types[i.args[0].reg()]);</span>
+<span id="L235">            let mut probe = solver.isolated();</span>
+<span id="L236">            let to = probe.instantiate(&amp;from, &amp;[], &amp;Set::new()).0;</span>
+<span id="L237">            if crate::representation::InstanceShape::analyze(&amp;w.layouts(), &amp;from, &amp;to, i.at)</span>
+<span id="L238">                .map_err(|err| err.message)?</span>
+<span id="L239">                .allocates</span>
+<span id="L240">            {</span>
+<span id="L241">                return Err(&quot;quantified container storage&quot;.into());</span>
+<span id="L242">            }</span>
+<span id="L243">        }</span>
+<span id="L244">        Op::Instantiate =&gt; {</span>
+<span id="L245">            let from = solver.resolve(&amp;body.types[i.args[0].reg()]);</span>
+<span id="L246">            let to = solver.resolve(&amp;body.types[i.dst]);</span>
+<span id="L247">            let shape =</span>
+<span id="L248">                crate::representation::InstanceShape::analyze(&amp;w.layouts(), &amp;from, &amp;to, i.at)</span>
+<span id="L249">                    .map_err(|err| err.message)?;</span>
+<span id="L250">            if shape.allocates {</span>
+<span id="L251">                return Err(&quot;specialized container storage&quot;.into());</span>
+<span id="L252">            }</span>
+<span id="L253">        }</span>
+<span id="L254">        Op::Binary(op) if matches!(op.as_str(), &quot;==&quot; | &quot;!=&quot;) =&gt; {</span>
+<span id="L255">            let ty = solver.resolve(&amp;body.types[i.args[0].reg()]);</span>
+<span id="L256">            if w.equality_scratch(&amp;ty, bounds, i.at)</span>
+<span id="L257">                .map_err(|e| e.message)?</span>
+<span id="L258">            {</span>
+<span id="L259">                return Err(format!(</span>
+<span id="L260">                    &quot;structural comparison of {ty} may allocate temporary storage&quot;</span>
+<span id="L261">                ));</span>
+<span id="L262">            }</span>
+<span id="L263">        }</span>
+<span id="L264">        Op::Array =&gt; return Err(&quot;array storage&quot;.into()),</span>
+<span id="L265">        // Both operations lower to immortal UTF-8 constants, including</span>
+<span id="L266">        // names resolved while specializing generic functions.</span>
+<span id="L267">        Op::Literal(_) | Op::TypeName =&gt; {}</span>
+<span id="L268">        Op::Pack(_)</span>
+<span id="L269">            if solver.resolve(&amp;body.types[i.dst])</span>
+<span id="L270">                != solver.resolve(&amp;body.types[i.args[0].reg()]) =&gt;</span>
+<span id="L271">        {</span>
+<span id="L272">            return Err(&quot;dynamic protocol receiver&quot;.into());</span>
+<span id="L273">        }</span>
+<span id="L274">        Op::Apply =&gt; return Err(&quot;indirect call&quot;.into()),</span>
+<span id="L275">        Op::Partial(_) | Op::Closure(_) if !i.args.is_empty() =&gt; {</span>
+<span id="L276">            return Err(&quot;captured environment&quot;.into());</span>
+<span id="L277">        }</span>
+<span id="L278">        _ =&gt; {}</span>
+<span id="L279">    }</span>
+<span id="L280">    Ok(None)</span>
+<span id="L281">}</span>
+<span id="L282"></span>
+<span id="L283">fn static_target(i: &amp;Instruction) -&gt; Option&lt;&amp;str&gt; {</span>
+<span id="L284">    match &amp;i.op {</span>
+<span id="L285">        Op::Closure(n) | Op::Invoke(n) =&gt; Some(n),</span>
+<span id="L286">        Op::Partial(c) | Op::Direct(c) =&gt; c.static_target(),</span>
+<span id="L287">        _ =&gt; None,</span>
+<span id="L288">    }</span>
+<span id="L289">}</span>
+<span id="L290"></span>
+<span id="L291">fn tail_groups(w: &amp;World, m: &amp;mut Module, roots: &amp;[&amp;str]) -&gt; Result&lt;()&gt; {</span>
+<span id="L292">    let roots = roots.iter().copied().collect::&lt;Set&lt;_&gt;&gt;();</span>
+<span id="L293">    let edges = m</span>
+<span id="L294">        .bodies</span>
+<span id="L295">        .iter()</span>
+<span id="L296">        .map(|(name, body)| {</span>
+<span id="L297">            let calls = body</span>
+<span id="L298">                .blocks</span>
+<span id="L299">                .iter()</span>
+<span id="L300">                .flat_map(|b| &amp;b.code)</span>
+<span id="L301">                .filter_map(static_target)</span>
+<span id="L302">                .collect();</span>
+<span id="L303">            (name.as_str(), calls)</span>
+<span id="L304">        })</span>
+<span id="L305">        .collect();</span>
+<span id="L306">    let mut obligations = Map::new();</span>
+<span id="L307">    for group in crate::components::cycles(&amp;edges) {</span>
+<span id="L308">        if !group.is_disjoint(&amp;roots) {</span>
+<span id="L309">            for &amp;name in &amp;group {</span>
+<span id="L310">                obligations.insert(name.to_owned(), verify_tail_edges(w, m, name, &amp;group)?);</span>
+<span id="L311">            }</span>
+<span id="L312">        }</span>
+<span id="L313">    }</span>
+<span id="L314">    for (name, required) in obligations {</span>
+<span id="L315">        m.bodies.get_mut(&amp;name).unwrap().required_tails = required;</span>
+<span id="L316">    }</span>
+<span id="L317">    Ok(())</span>
+<span id="L318">}</span>
+<span id="L319">fn verify_tail_edges(w: &amp;World, m: &amp;Module, name: &amp;str, group: &amp;Set&lt;&amp;str&gt;) -&gt; Result&lt;Set&lt;Reg&gt;&gt; {</span>
+<span id="L320">    let mut required = Set::new();</span>
+<span id="L321">    let body = &amp;m.bodies[name];</span>
+<span id="L322">    let adapters = if body.blocks[0]</span>
+<span id="L323">        .params</span>
+<span id="L324">        .iter()</span>
+<span id="L325">        .any(|&amp;r| matches!(body.types[r], Ty::Forall(..)))</span>
+<span id="L326">    {</span>
+<span id="L327">        Adapters::infer(</span>
+<span id="L328">            &amp;w.layouts(),</span>
+<span id="L329">            m,</span>
+<span id="L330">            body,</span>
+<span id="L331">            &amp;w.solver.isolated(),</span>
+<span id="L332">            None,</span>
+<span id="L333">            &amp;Map::new(),</span>
+<span id="L334">            &amp;Indirect::default(),</span>
+<span id="L335">        )?</span>
+<span id="L336">    } else {</span>
+<span id="L337">        Adapters::default()</span>
+<span id="L338">    };</span>
+<span id="L339">    for block in &amp;body.blocks {</span>
+<span id="L340">        for i in &amp;block.code {</span>
+<span id="L341">            let Some(target) = static_target(i).filter(|key| group.contains(key)) else {</span>
+<span id="L342">                continue;</span>
+<span id="L343">            };</span>
+<span id="L344">            required.insert(i.dst);</span>
+<span id="L345">            let tail = matches!(block.end,End::Return(Operand::Take(r)) if r==i.dst)</span>
+<span id="L346">                &amp;&amp; block.code.last().is_some_and(|x| x.dst == i.dst);</span>
+<span id="L347">            if !tail</span>
+<span id="L348">                || !matches!(&amp;i.op,Op::Direct(c) if body.tail_compatible(w,&amp;body.signature,&amp;c.signature,i,&amp;adapters))</span>
+<span id="L349">            {</span>
+<span id="L350">                return Err(Error::new(</span>
+<span id="L351">                    &quot;E603&quot;,</span>
+<span id="L352">                    i.at,</span>
+<span id="L353">                    format!(&quot;cannot guarantee constant stack for {name} -&gt; {target}&quot;),</span>
+<span id="L354">                ));</span>
+<span id="L355">            }</span>
+<span id="L356">        }</span>
+<span id="L357">    }</span>
+<span id="L358">    Ok(required)</span>
+<span id="L359">}</span>
+<span id="L360"></span>
+<span id="L361">impl FunctionIr {</span>
+<span id="L362">    pub(crate) fn tail_compatible(</span>
+<span id="L363">        &amp;self,</span>
+<span id="L364">        w: &amp;World,</span>
+<span id="L365">        caller: &amp;Ty,</span>
+<span id="L366">        signature: &amp;Ty,</span>
+<span id="L367">        call: &amp;Instruction,</span>
+<span id="L368">        adapters: &amp;Adapters,</span>
+<span id="L369">    ) -&gt; bool {</span>
+<span id="L370">        use crate::representation::Layout;</span>
+<span id="L371">        let arity = call.args.len();</span>
+<span id="L372">        if self.blocks[0].params.len() != arity || self.arity != arity {</span>
+<span id="L373">            return false;</span>
+<span id="L374">        }</span>
+<span id="L375">        let (from, result) = caller.split(arity);</span>
+<span id="L376">        let (to, output) = signature.split(arity);</span>
+<span id="L377">        from.len() == arity</span>
+<span id="L378">            &amp;&amp; to.len() == arity</span>
+<span id="L379">            &amp;&amp; result == output</span>
+<span id="L380">            &amp;&amp; from.iter().zip(&amp;to).enumerate().all(|(index, (a, b))| {</span>
+<span id="L381">                let formal = self.blocks[0].params[index];</span>
+<span id="L382">                match (</span>
+<span id="L383">                    adapters.slots.get(&amp;formal),</span>
+<span id="L384">                    adapters</span>
+<span id="L385">                        .inputs</span>
+<span id="L386">                        .get(&amp;(call.dst, index, None))</span>
+<span id="L387">                        .or_else(|| adapters.slots.get(&amp;call.args[index].reg())),</span>
+<span id="L388">                ) {</span>
+<span id="L389">                    (Some(have), Some(need)) =&gt; {</span>
+<span id="L390">                        // A monomorphic adapter is always an entry/environment pair.</span>
+<span id="L391">                        // For open types specialization could collapse distinct uses,</span>
+<span id="L392">                        // so equal cardinality alone cannot prove the contract.</span>
+<span id="L393">                        have == need</span>
+<span id="L394">                            || have.len() == need.len()</span>
+<span id="L395">                                &amp;&amp; have.iter().chain(need).all(|t| t.vars().is_empty())</span>
+<span id="L396">                    }</span>
+<span id="L397">                    (None, None) =&gt; Layout::compatible(w, a, b, self.at),</span>
+<span id="L398">                    _ =&gt; false,</span>
+<span id="L399">                }</span>
+<span id="L400">            })</span>
+<span id="L401">    }</span>
+<span id="L402">}</span>
+<span id="L403"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,133 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/verify.py · Eidos</title><meta name="description" content="Eidos · benchmarks/verify.py">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/verify.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Independently check the archived native 5/31 benchmark suite, without executing any binaries.&quot;&quot;&quot;</span>
+<span id="L2"></span>
+<span id="L3">import argparse</span>
+<span id="L4">import csv</span>
+<span id="L5">import json</span>
+<span id="L6">import math</span>
+<span id="L7">from collections import defaultdict</span>
+<span id="L8">from itertools import product</span>
+<span id="L9">from pathlib import Path</span>
+<span id="L10"></span>
+<span id="L11"></span>
+<span id="L12">def require(condition, message):</span>
+<span id="L13">    if not condition:</span>
+<span id="L14">        raise ValueError(message)</span>
+<span id="L15"></span>
+<span id="L16"></span>
+<span id="L17">def rows(path):</span>
+<span id="L18">    with path.open(encoding=&quot;utf-8&quot;, newline=&quot;&quot;) as stream:</span>
+<span id="L19">        return list(csv.DictReader(stream, delimiter=&quot;\t&quot;))</span>
+<span id="L20"></span>
+<span id="L21"></span>
+<span id="L22">def experiment(root, prefix, arch):</span>
+<span id="L23">    matches = list(root.glob(prefix + &quot;-*/metadata.json&quot;))</span>
+<span id="L24">    require(len(matches) == 1, f&quot;expected one {prefix} run under {root}&quot;)</span>
+<span id="L25">    meta = json.loads(matches[0].read_text(encoding=&quot;utf-8&quot;))</span>
+<span id="L26">    require(meta[&quot;host&quot;].split(&quot;-&quot;)[0] == arch and &quot;guest&quot; not in meta, &quot;unexpected target&quot;)</span>
+<span id="L27">    require(meta[&quot;warmups&quot;] == 5 and meta[&quot;samples&quot;] == 31, &quot;expected 5 warmups and 31 samples&quot;)</span>
+<span id="L28">    require(meta[&quot;cpu&quot;] and meta[&quot;toolchains&quot;][&quot;clang&quot;] and meta[&quot;toolchains&quot;][&quot;rust&quot;], &quot;missing host data&quot;)</span>
+<span id="L29">    return matches[0].parent, meta</span>
+<span id="L30"></span>
+<span id="L31"></span>
+<span id="L32">def check_series(folder, raw, report, fields, expected, tolerance):</span>
+<span id="L33">    def key(row):</span>
+<span id="L34">        return tuple(row[name] for name in fields.split())</span>
+<span id="L35"></span>
+<span id="L36">    times = defaultdict(dict)</span>
+<span id="L37">    for row in rows(folder / raw):</span>
+<span id="L38">        index = int(row[&quot;index&quot; if raw == &quot;budget.tsv&quot; else &quot;sample&quot;])</span>
+<span id="L39">        series = times[key(row)]</span>
+<span id="L40">        require(index not in series, f&quot;{raw} duplicate sample {key(row)} {index}&quot;)</span>
+<span id="L41">        if raw == &quot;builds.tsv&quot;:</span>
+<span id="L42">            time = int(row[&quot;total_ns&quot;]) / 1e6</span>
+<span id="L43">        else:</span>
+<span id="L44">            ticks = int(row[&quot;ticks&quot;])</span>
+<span id="L45">            hz = int(row.get(&quot;frequency&quot;, row.get(&quot;hz&quot;)))</span>
+<span id="L46">            steps = int(row.get(&quot;iterations&quot;, 1))</span>
+<span id="L47">            require(min(ticks, hz, steps) &gt; 0, f&quot;{raw} invalid timer&quot;)</span>
+<span id="L48">            time = ticks * 1e9 / hz / steps</span>
+<span id="L49">        require(time &gt; 0, f&quot;{raw} invalid duration&quot;)</span>
+<span id="L50">        series[index] = time</span>
+<span id="L51"></span>
+<span id="L52">    summary = rows(folder / report)</span>
+<span id="L53">    require(len(summary) == len(expected) and set(map(key, summary)) == set(times) == expected,</span>
+<span id="L54">            f&quot;{report} unexpected example groups&quot;)</span>
+<span id="L55">    unit = &quot;ms&quot; if raw == &quot;builds.tsv&quot; else &quot;ns&quot;</span>
+<span id="L56">    for row in summary:</span>
+<span id="L57">        series = times[key(row)]</span>
+<span id="L58">        require(set(series) == set(range(31)), f&quot;{raw} incomplete samples for {key(row)}&quot;)</span>
+<span id="L59">        ordered = sorted(series.values())</span>
+<span id="L60">        for p, rank in [(50, 16), (95, 30)]:</span>
+<span id="L61">            value = float(row[f&quot;p{p}_{unit}&quot;])</span>
+<span id="L62">            require(math.isclose(value, ordered[rank - 1], abs_tol=tolerance, rel_tol=0),</span>
+<span id="L63">                    f&quot;{report} incorrect p{p} for {key(row)}&quot;)</span>
+<span id="L64">    print(f&quot;{report} verified {len(summary)} groups, {31 * len(summary)} measurements&quot;)</span>
+<span id="L65"></span>
+<span id="L66"></span>
+<span id="L67">def verify(root, arch):</span>
+<span id="L68">    kernels, meta = experiment(root, &quot;comparison&quot;, arch)</span>
+<span id="L69">    budget, budget_meta = experiment(root, &quot;budget&quot;, arch)</span>
+<span id="L70">    builds, build_meta = experiment(root, &quot;builds&quot;, arch)</span>
+<span id="L71">    for other in (build_meta, budget_meta):</span>
+<span id="L72">        for field in (&quot;host&quot;, &quot;cpu&quot;, &quot;kernel&quot;, &quot;cpu_affinity&quot;):</span>
+<span id="L73">            require(meta.get(field) == other.get(field), f&quot;inconsistent {field}&quot;)</span>
+<span id="L74">        for tool in (&quot;clang&quot;, &quot;rust&quot;, &quot;llvm-objdump&quot;, &quot;eidosc&quot;):</span>
+<span id="L75">            require(meta[&quot;toolchains&quot;][tool] == other[&quot;toolchains&quot;][tool], f&quot;inconsistent {tool}&quot;)</span>
+<span id="L76">    require(meta[&quot;elements&quot;] == 1048576, &quot;unexpected input length&quot;)</span>
+<span id="L77">    cases = [&quot;repeatTwice&quot;, &quot;repeatLocal&quot;, &quot;readings&quot;, &quot;readingsDirect&quot;, &quot;rangeChecksum&quot;]</span>
+<span id="L78">    languages = [&quot;eidos&quot;, &quot;rust&quot;, &quot;c&quot;, &quot;haskell&quot;]</span>
+<span id="L79">    check_series(kernels, &quot;samples.tsv&quot;, &quot;summary.tsv&quot;, &quot;language case&quot;,</span>
+<span id="L80">                 set(product(languages, cases)), 0.00051)</span>
+<span id="L81">    lengths = {0, 1, 2, 3, 4, 5, 9}</span>
+<span id="L82">    for n in (1024, 65536, 1048576):</span>
+<span id="L83">        lengths.update(range(n, n + 4))</span>
+<span id="L84">    modes = [&quot;auto&quot;, &quot;scalar&quot;, &quot;explicit&quot;]</span>
+<span id="L85">    check_series(kernels, &quot;vectors.tsv&quot;, &quot;vector_summary.tsv&quot;, &quot;mode elements&quot;,</span>
+<span id="L86">                 set(product(modes, map(str, lengths))), 0.00051)</span>
+<span id="L87">    check_series(budget, &quot;budget.tsv&quot;, &quot;budget_summary.tsv&quot;, &quot;budget&quot;,</span>
+<span id="L88">                 {(str(n),) for n in (0, 1, 16, 32)}, 0.0051)</span>
+<span id="L89">    check_series(builds, &quot;builds.tsv&quot;, &quot;build_summary.tsv&quot;, &quot;implementation instances phase&quot;,</span>
+<span id="L90">                 set(product([&quot;manual&quot;, &quot;derived&quot;], [&quot;1&quot;, &quot;5&quot;, &quot;32&quot;], [&quot;full&quot;, &quot;unchanged&quot;, &quot;edit&quot;])),</span>
+<span id="L91">                 0.000051)</span>
+<span id="L92">    memory = rows(kernels / &quot;memory.tsv&quot;)</span>
+<span id="L93">    require(len(memory) == 4 and {(r[&quot;reuse_enabled&quot;], r[&quot;input&quot;]) for r in memory} ==</span>
+<span id="L94">            set(product([&quot;0&quot;, &quot;1&quot;], [&quot;unique&quot;, &quot;shared&quot;])), &quot;incomplete allocation counters&quot;)</span>
+<span id="L95">    for row in memory:</span>
+<span id="L96">        require(int(row[&quot;elements&quot;]) == 1048576 and int(row[&quot;peak_live_bytes&quot;]) &gt; 0 and</span>
+<span id="L97">                int(row[&quot;allocations&quot;]) == int(row[&quot;frees&quot;]) &gt; 0, &quot;unbalanced allocation counters&quot;)</span>
+<span id="L98">    for name in languages + [&quot;nodes0&quot;, &quot;nodes1&quot;, &quot;driver&quot;] + [&quot;vector_&quot; + m for m in modes]:</span>
+<span id="L99">        require((kernels / (name + &quot;.asm&quot;)).stat().st_size &gt; 0, f&quot;empty disassembly for {name}&quot;)</span>
+<span id="L100">    print(f'{meta[&quot;host&quot;]} / {meta[&quot;cpu&quot;]} / allocation counters balanced')</span>
+<span id="L101"></span>
+<span id="L102"></span>
+<span id="L103">if __name__ == &quot;__main__&quot;:</span>
+<span id="L104">    parser = argparse.ArgumentParser(description=__doc__)</span>
+<span id="L105">    parser.add_argument(&quot;directory&quot;, type=Path)</span>
+<span id="L106">    parser.add_argument(&quot;arch&quot;, choices=(&quot;x86_64&quot;, &quot;aarch64&quot;))</span>
+<span id="L107">    args = parser.parse_args()</span>
+<span id="L108">    verify(args.directory, args.arch)</span>
+<span id="L109"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

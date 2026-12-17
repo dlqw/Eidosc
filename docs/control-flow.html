@@ -1,0 +1,218 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLVM 后端 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · LLVM 后端">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" aria-current="page">LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> LLVM 后端</div><h1 id="eidos-的控制流与直接编译">Eidos 的控制流与直接编译</h1>
+<p><a href="../source/src/lib.rs.html">前端</a>已经在完成类型检查后加入了<a href="../source/src/ir/mod.rs.html">中间表示</a>。解释器、<code>@eval</code> 的<a href="../source/src/eval/constants.rs.html">常量求值器</a>和独立的 LLVM 后端都会读取已经通过验证的基本块。<a href="../source/src/eval/execute.rs.html">宏求值器</a>也已经使用了这些基本块。测试会保留<a href="../source/src/eval/reference.rs.html">语法树解释器</a>作为对照。原有的 Rust 源码后端仍然会读取语法树。</p>
+<h2 id="如何检查一次调用的执行顺序">如何检查一次调用的执行顺序</h2>
+<p>我们接下来会先查看<a href="../source/examples/lists.eidos.html">链表程序</a>的基本块，再分别运行解释器与独立后端。因为独立后端会把 LLVM IR 交给 Clang 生成目标代码，所以本机需要安装 Clang 和链接器。程序员可以用环境变量 <code>CLANG</code> 指定 Clang 的路径。生成静态库时，编译器还会调用 <code>LLVM_AR</code> 指定的工具，默认名称为 <code>llvm-ar</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler ir examples/lists.eidos
+&amp; $compiler interpret examples/lists.eidos
+&amp; $compiler run examples/lists.eidos --backend llvm
+&amp; $compiler emit examples/lists.eidos --backend llvm -o target/lists.ll
+&amp; $compiler emit examples/lists.eidos --backend llvm --emit obj --target aarch64-unknown-linux-gnu -o target/lists.o
+</code></pre></div><p>解释器和本机上的原生程序都会打印 <code>(1, 2, 3, 1000000)</code>。命令行现在默认会选择 <code>--backend llvm</code>，并且会根据 <code>--emit</code> 选择输出格式。如果独立后端遇到了尚未支持的操作，编译器将会报告 <code>E620</code>，并且不会切换后端。我们已经在 Linux 容器内验证了两个目标的部分<a href="cross-linux.html">静态链接程序</a>，但是尚未在 AArch64 真机上运行这些程序。</p>
+<p>因为<a href="../source/build.rs.html">构建脚本</a>已经预编译了<a href="../source/runtime/format.rs.html">浮点数格式化、文本转义和命令行参数解码代码</a>，所以本机上的 Eidos 编译过程无需调用 Rust 编译器。使用这些操作的目标文件会引用相应的运行时符号。构建可执行文件和静态库时，编译器将会按目标三元组选择运行时目标文件。开发者可以在构建编译器时通过 <code>EIDOS_RUNTIME_TARGETS</code> 指定额外的目标，也可以在链接时通过 <code>EIDOS_FORMAT_OBJECT</code> 指定外部运行时。</p>
+<h2 id="多个回调的效果怎样合并">多个回调的效果怎样合并</h2>
+<p>如果两个回调的效果分别是 <code>a</code> 和 <code>b</code>，那么 <code>-&gt;{..a, ..b}</code> 会允许两者的并集。程序也可以在这些变量前面写出固定的效果标签。例如，<code>-&gt;{IO, ..a, ..b}</code> 会额外允许输入输出。因为<a href="../source/src/parse/mod.rs.html">解析器</a>和<a href="../source/src/effects.rs.html">推断器</a>都按集合处理效果，所以调换变量顺序或重复同一个标签不会改变效果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>combine :: (s -&gt;{a} t) -&gt; (t -&gt;{b} u) -&gt; s -&gt;{..a, ..b} u {
+    (first, second, x) =&gt; second(first(x)),
+}
+</code></pre></div><p><a href="../source/src/effects/application.rs.html">调用检查器</a>会分别核对每个回调的参数和返回类型，再一起检查效果的包含关系。如果一个回调会记录日志，并且它可以使用 <code>a</code> 和 <code>b</code> 的并集，那么两者至少有一个必须允许 <code>IO</code>。</p>
+<p><a href="../source/tests/fixtures/effect_union.eidos.html">多次应用示例</a>中的 <code>route(trace)</code> 只接收了第一个参数。因为另外两个参数仍然可以决定哪一行允许 <code>IO</code>，所以编译器会保留这个条件。随后，<code>pureInput</code> 会要求它接收的函数保持纯净，<code>ioInput</code> 则会允许这个函数执行输入输出。<a href="../source/src/effects/union.rs.html">效果求解器</a>会接受这两个参数的任一排列。如果两个参数都是 <code>pureInput</code>，编译器就会报告 <code>E304</code>。</p>
+<p>至于同一示例中的 <code>choose</code>，它会根据布尔值返回 <code>route(trace)</code> 或 <code>route(inc)</code>。因为调用者可能拿到其中的任何一个函数，所以传入的参数必须能被两个分支接受。即使调用者写了 <code>choose(false)</code>，编译器也会保留可能发生的 <code>IO</code> 效果。随后，<code>relay</code> 会把 <code>pureInput</code> 和 <code>ioInput</code> 传给所选函数。<a href="../source/tests/check.rs.html">回归测试</a>已经检查了这类调用，也已经检查了显式返回类型和局部类型标注能否限制效果。</p>
+<h2 id="编译器怎样传递多态函数">编译器怎样传递多态函数</h2>
+<p><a href="../source/src/check/groups.rs.html">类型推断器</a>会给带有完整多态签名的递归调用分配独立的类型变量。因此，递归调用可以交换两个参数的类型。对于没有签名的相互递归函数，检查器会先检查整个递归组，再统一推广类型变量和约束。</p>
+<p>当调用方需要在不同的类型上调用同一个函数值时，<a href="../source/src/ir/poly.rs.html">中间表示的分析器</a>会沿着参数、捕获和返回值追踪各处需要的类型。随后，<a href="../source/src/llvm/poly.rs.html">独立后端</a>会为这些类型分别生成一元调用入口。生成函数值的表达式仍然只会执行一次。</p>
+<p>例如下面的程序会先生成一个接收多态参数的函数值，然后将它传给另一个函数。因为 <code>invoke</code> 的函数体无法直接确定 <code>g</code> 的目标，所以<a href="../source/src/llvm/rank.rs.html">间接调用的代码生成器</a>会汇总可达目标需要的入口。各个目标会取出自己用到的入口，并且会释放其余入口持有的引用。编译器每发现一种新的具体类型，就会重新核对调用布局。只有入口集合不再变化时，编译器才会输出 LLVM IR。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>id :: (x) =&gt; x;
+both :: (forall a. a -&gt; a) -&gt; (i32, bool) {
+    (f) =&gt; (f(42), f(true)),
+}
+invoke :: ((forall a. a -&gt; a) -&gt; (i32, bool)) -&gt; (i32, bool) {
+    (g) =&gt; g(id),
+}
+main :: () =&gt; invoke(both);
+</code></pre></div><p>程序将会输出 <code>(42, true)</code>。如果程序把函数放进数组、元组或链表，<a href="../source/src/llvm/poly.rs.html">布局分析器</a>也会保留这个函数所需的入口。至于<a href="../source/src/llvm/partial.rs.html">部分应用</a>，编译器会先保存已经求值的参数，等调用方提供最后一个参数后再执行函数体。</p>
+<h2 id="函数怎样返回多态值">函数怎样返回多态值</h2>
+<p><a href="../source/tests/fixtures/quantified_results.eidos.html">返回值示例</a>中的 <code>pair</code> 会在首次调用时保存参数。调用者可以多次使用返回的闭包，并且每次都可以为第一个字段选择不同的类型。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">pair</b> <b class="op">::</b> t <b class="op">-&gt;</b> (<b class="key">forall</b> a. a <b class="op">-&gt;</b> (a, t)) {
+    (value) <b class="op">=&gt;</b> x <b class="op">=&gt;</b> (x, value),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    f <b class="op">:=</b> <b class="fn">pair</b>([<b class="value">40</b>, <b class="value">2</b>]);
+    (f(<b class="value">42</b>), f(true))
+}
+</code></pre></div><p>程序将会输出 <code>((42, [40, 2]), (true, [40, 2]))</code>。这里的 <code>t</code> 已经在调用 <code>pair</code> 时确定为 <code>Array(i32)</code>。至于 <code>a</code>，检查器会在每次调用 <code>f</code> 时重新推断它的类型。如果我们把函数体改成 <code>x =&gt; (value, value)</code>，那么检查器会拒绝这个实现，因为 <code>value</code> 的类型无法满足调用者对 <code>a</code> 的任意选择。</p>
+<p>当程序写出 <code>pair(42, true)</code> 时，<a href="../source/src/check/expression.rs.html">检查器</a>会先让 <code>pair(42)</code> 返回闭包，然后才会把 <code>true</code> 交给闭包。即使生成闭包的函数会执行输入输出操作，程序也只会在生成闭包时执行这些操作。<a href="../source/tests/specialization.rs.html">回归测试</a>已经分别检查了直接调用、间接调用和递归转交返回值时的求值顺序。</p>
+<h2 id="匿名函数和字段怎样保留量化参数">匿名函数和字段怎样保留量化参数</h2>
+<p><a href="../source/examples/consumers.eidos.html">匿名函数示例</a>中的 <code>useReader</code> 已经要求传入的函数接收 <code>forall x. x -&gt; x</code>。因此，我们可以直接写出 <code>useReader(copy =&gt; (copy(xs), copy(true)))</code>。检查器会在分析这个匿名函数的函数体之前把量化范围交给参数 <code>copy</code>，并且会分别推断两次调用的类型。函数体产生的效果仍然需要符合外层签名。至于直接调用的协议方法，分析器会根据实际选中的实现收集所需的类型。</p>
+<p>如果我们给局部变量写出 <code>copy: (forall a. a -&gt; a) = x =&gt; x;</code>，那么<a href="../source/src/check/expression.rs.html">检查器</a>会在声明处验证整个签名。即使程序只用整数调用这个函数，检查器也会拒绝只能返回整数的实现。因为局部绑定的初始化表达式只会求值一次，所以其中的日志也只会出现一次。</p>
+<p>至于 <code>forall a. (a, b) -&gt; (b, a)</code> 这样的返回值，显式量化只会约束 <code>a</code>。如果初始化表达式是纯计算，并且外层环境没有固定 <code>b</code>，那么<a href="../source/src/check/local.rs.html">局部绑定的检查器</a>也会推广 <code>b</code>。如果初始化时已经执行了带有 <code>IO</code> 效果的调用，那么各次使用可以分别选择 <code>a</code> 的类型，但是必须沿用同一个 <code>b</code>。</p>
+<p>如果局部类型标注使用了外层签名中的类型变量，那么<a href="../source/src/check/expression.rs.html">类型检查器</a>会沿用外层变量。对于只出现在这个标注中的其他自由变量，检查器会根据初始值和使用位置推断它们的类型。举例来说，<code>(fallback, n): ((forall a. f(a)), i32) = (None, 42);</code> 中的 <code>f</code> 已经由 <code>None</code> 确定为 <code>Option</code>。至于 <code>a</code>，它仍然会在每次使用 <code>fallback</code> 时独立实例化。</p>
+<p><a href="../source/tests/fixtures/quantified_tuple.eidos.html">元组示例</a>中的 <code>attach</code> 已经把闭包和它捕获的数组放在了同一个元组中。因为签名已经写明了第一个字段的量化范围，所以<a href="../source/src/check/patterns.rs.html">模式检查器</a>会在解构元组时保留这个范围。如果程序先创建了元组，随后才在局部声明或函数参数中写出量化类型，那么检查器会先绑定原来的元组，再对每个字段分别检查类型。这样，程序就只会计算一次原来的元组表达式。如果闭包始终返回某个外部变量，那么检查器会在标注处报告 <code>E303</code>。</p>
+<p><a href="../source/examples/quantified_fields.eidos.html">多态字段示例</a>中的 <code>Step</code> 已经把多态函数和递归数据存放在了同一个节点中。不同函数从这个节点取出字段时，可能会使用不同的参数类型。<a href="../source/src/llvm/rank.rs.html">原生后端</a>会合并这些使用位置所需的类型，并且会重新检查创建节点和读取节点的代码是否使用相同的布局。读取代码可以借用节点的字段，也可以在最后一次使用独占节点时接管这些字段。<a href="../source/tests/fixtures/open_fields.eidos.html">泛型记录示例</a>中的 <code>Record(b)</code> 同时保存了一个交换函数和一个可选值。两个字段都分别量化了 <code>a</code>，并且共用了记录的类型参数 <code>b</code>。程序会把同一条记录分别当作 <code>Record(i32)</code> 和 <code>Record(bool)</code> 使用。因此，<a href="../source/src/llvm/rank.rs.html">后端</a>会先收集两处调用所需的具体类型，再为原记录保存相应的函数入口和数据。至于从记录中读取的字段，调用方只会取得本次使用所需的部分。</p>
+<p>对于 <code>forall item. Option(item)</code> 这样的数据字段，即使程序只打印外层值，后端也会保留可以显示的值。</p>
+<p>我们接下来可以在仓库根目录运行下列命令，检查<a href="../source/tests/specialization.rs.html">多态函数和数据</a>在不同特化预算下的结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo test --locked --test specialization -- quantified universal explicit_nested free_constructor
+</code></pre></div><h2 id="编译器怎样检查尾调用">编译器怎样检查尾调用</h2>
+<p><a href="../source/src/ir/contracts.rs.html">尾调用检查器</a>会核对调用入口的数量和布局。对于还包含类型变量的入口，检查器还需要确认两边需要的类型相同。因为特化可能把多个入口合并为一个，所以只比较特化前的入口数量无法保证调用约定一致。编译器还会在间接调用的入口集合确定后复核每条递归边。检查器无法保证栈用量恒定时，带有 <code>@tailrec</code> 的函数会收到 <code>E603</code>。</p>
+<h2 id="编译器怎样传递多态数据">编译器怎样传递多态数据</h2>
+<p>下面的程序会把同一个局部值 <code>missing</code> 分别用作 <code>Option(i32)</code> 和 <code>Option(bool)</code>。因为 <code>both</code> 的参数也需要支持这两种用法，所以签名已经明确写出了 <code>forall</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>both :: (forall a. Option(a)) -&gt; (i32, bool) {
+    (x) =&gt; (x orelse 42, x orelse true),
+}
+main :: () {
+    missing := None;
+    (missing orelse 7, missing orelse false, both(missing))
+}
+</code></pre></div><p>程序将会返回 <code>(7, false, (42, true))</code>。如果我们把右侧表达式改成 <code>trace(None)</code>，检查器就会拒绝这个程序。因为 <code>trace</code> 会产生可观察的效果，所以这个局部绑定只能拥有一种类型。</p>
+<p><a href="../source/src/ir/mod.rs.html">中间表示</a>会用 <code>Instantiate</code> 标记一次实例化，并且会用 <code>Quantify</code> 把已经求值的数据传给需要全称量化的参数。<a href="../source/src/ir/poly/data.rs.html">类型分析器</a>会检查联合类型声明中的字段，并且会沿着闭包捕获和函数调用追踪各个字段所需的具体类型。</p>
+<p><a href="../source/src/llvm/reify.rs.html">原生后端</a>只会读取当前构造器的有效字段。如果程序在这里最后一次使用了独占的内联值，并且所有需要引用计数的字段都能沿用原来的布局，后端就会把这些字段的所有权转给结果。其他转换会借用原值，并且会为结果中共享的字段保留引用。例如 <code>None</code> 没有有效载荷，所以编译器无需为未知的元素类型构造任何值。数组和递归节点需要改变存储布局时，后端会分配新的存储空间。<a href="../source/src/ir/contracts.rs.html">分配检查器</a>会在核对 <code>@noalloc</code> 时考虑这类转换。</p>
+<p>至于递归数据，<a href="../source/src/llvm/reify.ll.html">运行时</a>会把尚未填充的目标节点连成工作列表。程序会在填充字段之前恢复目标节点的引用计数和析构函数，并且会在所有节点都已经填充后结束对原值的借用。<a href="../source/tests/specialization.rs.html">回归测试</a>已经覆盖了十万个节点的链表、嵌套函数、局部别名和提前返回。</p>
+<h2 id="泛型函数怎样共享机器代码">泛型函数怎样共享机器代码</h2>
+<p><a href="../source/src/llvm/shared.rs.html">独立后端</a>会为每个泛型定义单独计算特化次数。默认预算为 4096。我们接下来会将预算设为零，先生成<a href="../source/examples/readings.eidos.html">读数示例</a>的 LLVM IR，再运行同一个程序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler emit examples/readings.eidos --specialization-budget 0 -o target/readings.ll
+&amp; $compiler run examples/readings.eidos --specialization-budget 0
+</code></pre></div><p>超过预算之后，编译器仍然会解析每个调用所需的实例，并且会按具体布局生成调用表。只有同一个定义的参数布局、结果布局和生成的函数体完全一致时，编译器才会共享实现。调用表会分别保存每个实例所需的函数地址。因为不同类型的字段释放操作也可能不同，所以参数大小相同的两个实例仍然可能使用不同的实现。</p>
+<p>共享函数会把结果写到调用方提供的位置。具有相同签名和所有权约定的直接尾递归会被转换为循环。对于布局兼容的相互尾调用，调用方会把结果位置和下一个函数的调用表一起转交给被调用方。返回复合值的部分函数在特化预算充足时也会使用这个约定，以便正确转交结果位置。</p>
+<p>至于<a href="../source/src/ir/poly.rs.html">高阶多态参数的分析</a>和<a href="../source/src/ir/contracts.rs.html">分配约束的检查</a>，编译器已经取消了对独立函数总数的限制。<a href="../source/tests/specialization.rs.html">回归测试</a>已经验证了含有 4096 个叶函数的转发过程，并且确认了最后一个叶函数分配内存时，检查器会报告完整的调用路径。为了限制递归实例不断扩大类型所消耗的资源，编译器仍然会对单个生成的类型检查节点数和深度。当前上限分别为 4096 个节点和 128 层。命令行中的特化预算只会影响独立后端为普通泛型函数生成的专用实现。<a href="benchmarks.html#%E5%A6%82%E4%BD%95%E5%AF%B9%E7%85%A7%E4%B8%8D%E5%90%8C%E7%9A%84%E7%89%B9%E5%8C%96%E9%A2%84%E7%AE%97">预算实验</a>已经提供了目标文件大小、递推结果和反汇编的对照方法。</p>
+<h2 id="编译器怎样检查所有权">编译器怎样检查所有权</h2>
+<p><a href="../source/src/ir/lower.rs.html">转换器</a>会按照源码规定的顺序绑定实参。已知函数收齐形参时，编译器就会先发出调用指令，再计算后续实参。间接调用会逐个应用实参。每个匿名函数都会有独立的入口，并且只会捕获函数体实际引用的外部绑定。</p>
+<p><a href="../source/src/ir/ownership.rs.html">存活分析</a>会从返回位置反向计算每条路径仍然需要的值。因为递归在中间表示中仍然是函数调用，所以函数内部的基本块可以按逆拓扑顺序处理。随后，<a href="../source/src/ir/verify.rs.html">验证器</a>会沿相反的方向检查类型和所有权。验证失败时，编译器会在执行或生成代码之前报告 <code>E610</code>。</p>
+<p><a href="../source/src/ir/verify/effects.rs.html">效果检查器</a>会根据当前调用实际消耗的函数箭头重新计算效果。因为闭包捕获的变量只属于环境，所以检查器不会把这些变量计入实参数量。验证器还会逐一核对字面量的值和目标类型。</p>
+<p><a href="../source/src/check/patterns.rs.html">模式检查器</a>会用前面所有不带守卫的分支检查下一行是否还能匹配新值。如果整组分支仍然遗漏了值，检查器就会在 <code>E102</code> 中重建一个包含外层构造器的反例。随后，<a href="../source/src/ir/verify/coverage.rs.html">中间表示验证器</a>会从失败出口反向计算哪些输入能够到达该出口。验证器会把对同一字段的多次读取视为同一个值，但是会允许每个守卫独立失败。只有入口处已经排除了所有失败路径，后端才会把失败出口标记为不可达。</p>
+<p><a href="../source/src/ir/dictionary.rs.html">协议字典</a>会按协议声明的顺序保存方法。验证器会在特化前后核对接收者、方法类型和实现的约束。在<a href="../source/examples/dictionaries.eidos.html">测量值示例</a>中，<code>Reading</code> 已经封装了整数。程序再次按 <code>Reading</code> 封装该值时会直接沿用原对象。当程序按 <code>Display</code> 封装该值时，编译器会选择 <code>impl Display(dyn Reading)</code>，并且会让它通过原来的字典读取数值和单位。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>中间表示中的操作</th>
+<th>编译器和运行时会怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dup %0</code></td>
+<td>使用者会获得一份值，并且原有的绑定仍然有效。只读的分支检查和字段读取可以借用原值。</td>
+</tr>
+<tr>
+<td><code>take %0</code></td>
+<td>使用者会接收该值的所有权。验证器将会拒绝后续对同一寄存器的读取。</td>
+</tr>
+<tr>
+<td><code>drop %0</code></td>
+<td>当前路径将会释放这份所有权。控制流汇合时，各个前驱必须已经提供了一致的所有权集合。</td>
+</tr>
+<tr>
+<td><code>reuse(take %0)</code></td>
+<td>运行时会检查候选节点是否独占。只有类型相同的节点才会成为复用候选。连续的模式检查可以沿着只有一个前驱的成功分支传递候选。调用和控制流合并都会终止这项传递。</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/src/llvm/rc.ll.html">LLVM 运行时</a>已经为递归代数数据类型实现了本地计数和共享计数。计数归零时，运行时会把节点加入待释放的链表。<a href="../source/src/llvm/memory.rs.html">按类型生成的释放函数</a>会把子节点加入同一个链表，所以释放深链表时无需按节点递归调用函数。<a href="parallel.html">并行运行时</a>会在创建工作线程之前发布闭包捕获的对象。</p>
+<p><a href="../source/src/ir/borrow.rs.html">借用分析</a>会从当前函数的形参开始，沿着直接调用的实参和形参关系检查所有权。返回、捕获和存入其他值的行为都会阻止借用。只要相互递归的函数中有一个函数会转交该形参，分析器就会把这个要求传回所有相关的调用方。当调用方在调用结束后仍然持有原值时，后端会为只读形参生成内部借用入口。外部接口和间接调用仍然会遵循传递所有权的约定。</p>
+<p>当调用方持有的根值一直存活时，函数也可以借用其中的只读字段。对于 <code>len(x orelse y)</code>，如果两个分支都能借用数组，那么控制流合并后仍然可以借用数组。如果其中一个分支会新建数组，那么另一个分支就会在交出所借用的数组时取得一份引用。因此，合并后的代码将会在两条路径上都拥有可以释放的引用。</p>
+<p>如果一个模式依次拆开了多个嵌套节点，<a href="../source/src/ir/ownership/reuse.rs.html">存储复用分析器</a>会优先选择外层节点。因为外层节点在复用时会放弃对旧字段的引用，所以原来的子节点可能会在下一次分配时变成独占节点。如果其他值仍然引用着子节点，运行时就会为新值分配独立存储。<a href="../source/tests/direct_llvm.rs.html">原生测试</a>已经分别核对了独占链表、共享尾部和共享整条链表时的分配次数。</p>
+<p>说到<a href="../source/src/llvm/transfer.rs.html">字段提取</a>，后端会从最后一次使用父值的位置向前检查各个字段。独占节点会依次转交不再读取的字段，并且会在销毁或复用前清空已经转移的引用。对于内联元组，后端会在最后一次读取时扣除已经转交的字段，并且只释放剩下的引用。共享节点则会保留原来的字段，并且会为需要独立持有的提取结果增加引用计数。</p>
+<p><a href="../source/src/llvm/access.rs.html">数组读取器</a>也会根据结果的用途处理托管元素。下表中的操作会出现在 <code>--memory-report</code> 的输出中。<a href="../source/tests/fixtures/shared_read.eidos.html">跨线程示例</a>已经覆盖了四种操作。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>报告中的操作</th>
+<th>数组和元素的所有权将会怎样变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>borrow element</code></td>
+<td>因为外层调用方会保留数组，并且被调用函数只读取结果，所以读取器会借用元素。</td>
+</tr>
+<tr>
+<td><code>discard element</code></td>
+<td>程序会保留实参求值产生的效果，但是未使用的结果不会获得引用。</td>
+</tr>
+<tr>
+<td><code>retain element</code></td>
+<td>因为原数组仍然有效，并且结果需要自己的引用，所以读取器会为命中的托管字段增加引用计数。</td>
+</tr>
+<tr>
+<td><code>move element or retain if shared</code></td>
+<td>当程序最后一次使用数组时，读取器会检查引用计数。只有当前线程独占数组时，读取器才会转交元素并且把原位置清零。共享数组和已经发布给其他线程的数组都会保持原样。</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果下标越界，那么读取器就会返回 <code>None</code>，并且不会读取或修改任何元素。至于包含多个字段的元素，<a href="../source/tests/generated/ownership.rs.html">随机测试</a>会用独立的数组模型核对别名、越界、部分应用和更新后的结果。</p>
+<p><a href="../source/tests/direct_llvm.rs.html">原生测试</a>已经用同一条十万节点的链表核对了两次遍历。每个节点都包含一个独立数组。第一次调用会借用链表，第二次调用会消耗链表。计数器在整个程序中记录到了二十万次分配和二十万次释放，并且没有记录到额外的引用计数递增。</p>
+<h2 id="编译器何时能消除局部闭包">编译器何时能消除局部闭包</h2>
+<p>当调用方已经知道回调的实现时，<a href="../source/src/ir/lower/consumer.rs.html">控制流转换器</a>会尝试在调用位置展开接收回调的小型函数。转换器会先按照源码顺序计算每个实参，再让函数的各个分支读取这些结果。带有 <code>?</code> 的函数会把提前返回的结果送到调用后的代码。至于需要直接返回的结果，<a href="../source/src/ir/lower/returns.rs.html">返回位置分析器</a>会消除只转交返回值的跳转，因此解释器仍然能够识别尾调用。</p>
+<p>随后，<a href="../source/src/ir/local_calls.rs.html">局部调用分析器</a>会沿着控制流检查每个闭包和部分应用结果的用途。只有当所有用途都可以追溯到已知的函数体，并且函数值没有被返回、存入其他值或传给未知调用时，分析器才会移除中间闭包。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>@noalloc calc :: Array(i32) -&gt; i32 {
+    (xs) =&gt; {
+        f := fn(a,b) { len(xs)+a+b };
+        g := f(1);
+        g(2)+g(3)+f(4,5)
+    }
+}
+main :: () { xs := [2,3]; (calc(xs),xs) }
+</code></pre></div><p>上面的程序会输出 <code>(22, [2, 3])</code>。程序员使用 <code>eidosc ir</code> 检查 <code>calc</code> 时会看到三条 <code>invoke</code> 指令。每条指令都会把捕获的 <code>xs</code> 放在实参之前。因为 <code>main</code> 仍然拥有 <code>xs</code>，并且局部函数只会读取数组的长度，所以<a href="../source/src/ir/borrow.rs.html">借用分析器</a>可以让三次调用都借用这个数组。<a href="../source/tests/direct_llvm.rs.html">分配计数测试</a>已经在这个程序中记录到了一次分配、一次释放和零次引用计数增加。</p>
+<p>如果内层闭包调用了外层已经确定的回调，<a href="../source/src/ir/lower/captures.rs.html">闭包转换器</a>会把回调使用的字段和回调本身分别映射到内层参数。调用分析结束后，转换器会移除内层代码没有读取的参数。如果内层代码还需要把回调作为值返回，程序就会继续使用外层已经创建的闭包。</p>
+<p>至于部分应用中的实参，编译器会保留每个实参原来的求值位置。即使多个调用使用了同一个部分应用结果，程序也只会计算一次已经提供的实参。如果后面的 <code>?</code> 触发了提前返回，<a href="../source/src/ir/ownership.rs.html">存活分析器</a>会在退出路径上释放不再需要的值。随后，<a href="../source/src/ir/contracts.rs.html">尾调用检查器</a>会检查已经恢复成直接调用的递归边。</p>
+<h2 id="数组和图怎样保留旧值">数组和图怎样保留旧值</h2>
+<p><a href="../source/src/ir/local_calls.rs.html">局部调用分析</a>已经能把只在局部使用的部分应用转换成直接调用。分析器会按照所选协议实现实际接收的参数个数确定调用位置。如果该实现会返回另一个函数，那么后续实参仍然会在方法返回后才被计算。</p>
+<p><a href="../source/src/ir/callback.rs.html">中间表示的回调分析</a>会检查闭包的定义与使用。如果每个使用位置都是能提供全部参数的数组循环，那么这些循环会直接接收捕获的字段。循环会在迭代期间保留这些字段的所有权。只读回调会借用相应的字段。如果回调需要把字段交给其他值，那么循环就会在调用前为这个字段增加引用计数。循环结束时，程序会释放循环持有的引用。<a href="../source/src/ir/contracts.rs.html">分配检查器</a>会按同一份分析结果检查 <code>fold</code> 回调中的操作与调用路径。如果回调捕获了函数值，检查器仍然会保守地拒绝这项证明。对于分阶段执行的折叠函数，通用实现仍然会依次调用两个入口。</p>
+<p><a href="../source/src/llvm/array.rs.html">数组实现</a>在遇到共享输入时会分配独立的输出。独占数组的元素类型保持不变时，映射和筛选可以复用数组的存储。筛选操作会按原顺序压紧保留的元素，并且会释放被丢弃的元素。数组存活期间，运行时会在对象头中记录容量。最后一个引用被释放时，同一位置将会保存待释放链表的下一个节点。</p>
+<p><a href="../source/src/llvm/callback.rs.html">回调的代码生成器</a>已经支持内置函数、构造器和静态选定的协议方法。生成器会核对直接调用时捕获值、实参和返回值的布局。对于只读取当前元素的直接回调，数组循环会让回调借用这个元素。如果输入数组由循环独占，那么 <code>map</code> 和 <code>fold</code> 会在回调返回后释放刚刚读取的元素。对于共享的输入数组，原数组会继续持有这个元素。至于 <code>filter</code>，循环会在判断条件之后把选中的元素转入结果数组。只有当原数组仍然需要保留这个元素时，循环才会为结果增加引用计数。</p>
+<p>如果回调会保留或者转交元素，那么循环将会把独占数组中的元素转交给回调，或者为共享数组中的元素增加引用计数。筛选条件需要消费元素时，循环还会给条件函数单独提供一份引用。<a href="../source/tests/direct_llvm.rs.html">原生测试</a>会分别统计指定程序的分配次数、释放次数和动态引用计数的增加次数。这些计数只能说明被测程序采取了哪条所有权路径。</p>
+<p><a href="../source/stdlib/graph.eidos.html">图的实现</a>已经使用 Eidos 编写了插入、删除、连边和查询逻辑。<a href="../source/src/llvm/update.rs.html">存储更新函数</a>会在数组仍然被共享时复制元素。每条边只会保存目标槽位和版本号。节点被删除之后，空闲表会记录下次可用的版本。因为旧标识的版本与新节点的版本不同，所以旧边不会指向新节点。版本号耗尽时，程序将会停止复用该槽位。</p>
+<h2 id="程序怎样比较和显示深层数据">程序怎样比较和显示深层数据</h2>
+<p><a href="../source/src/world/comparison.rs.html">类型分析器</a>会检查实例化后的字段之间是否存在递归依赖。如果环内的每次比较都只剩最后一个指针字段，并且调用双方的参数表示一致，那么<a href="../source/src/llvm/equality.rs.html">原生后端</a>会用尾调用继续比较。相互递归的类型也可以使用这种方式。</p>
+<p>如果程序在比较一个子树后还需要比较其他字段，那么<a href="../source/src/llvm/equality/walk.rs.html">比较函数</a>会按字段的逆序保存待比较的地址。因此，程序会按声明顺序比较字段，并且在首次发现差异时释放剩余的临时页。即使两个地址相同，程序也会继续比较，因为共享的字段可能包含非数。</p>
+<p><a href="../source/tests/fixtures/nested_types.eidos.html">非规则递归类型示例</a>中的 <code>Nest(a)</code> 会在下一层存放 <code>Nest((a, a))</code>。如果编译器只根据声明展开所有可能的字段，那么每次展开都会得到新的类型。即使程序只构造了两个节点，这种展开也不会终止。</p>
+<p><a href="../source/src/world/comparison/parameters.rs.html">比较条件的推断器</a>会在声明中找出实际存放数据的类型参数。因为比较两个 <code>Nest(a)</code> 只要求 <code>a</code> 可以比较，所以推断器无需列出所有可能的嵌套元组。没有出现在任何有效字段中的参数不会增加比较条件。<a href="../source/tests/fixtures/nested_constructors.eidos.html">高阶类型示例</a>中的 <code>Nest(Result(Text), i32)</code> 会在每层增加一次 <code>Result(Text)</code> 的应用。因为检查器已经知道了类型构造器，所以它会分别检查错误值 <code>Text</code> 和成功值 <code>i32</code> 的比较条件。如果程序没有指定类型构造器，并且各层所需的约束一直增加，检查器会报告 <code>E303</code>。</p>
+<p><a href="../source/src/representation/constructors.rs.html">构造器分析器</a>会记录各个具体类型可能使用的构造器。如果程序把同一个值实例化为多种不同的类型，分析器还会沿着每次转换传播构造器的编号。等所有转换都已经得到处理后，后端才会生成各个具体节点的比较和显示代码。没有字段的构造器会继续使用只读常量。</p>
+<p><a href="../source/tests/fixtures/nested_functions.eidos.html">递归函数字段示例</a>中的每个节点都保存了一个函数。第一层函数会处理单个值，第二层函数会交换两个值，第三层函数会交换两组值。因为程序可以把同一个递归值保存在闭包里，并且可以用不同的类型多次调用它，所以<a href="../source/src/ir/poly/constructors.rs.html">中间表示的分析器</a>会先找出各层实际构造的节点，再为每层函数收集调用时需要的类型。显式量化的返回值也会参与这项分析。</p>
+<p>至于 <code>@noalloc</code> 对结构比较的要求，<a href="../source/src/world/comparison.rs.html">分配检查器</a>会分别检查递归声明和实际存储的类型参数。如果程序把参数存放在多个字段中，检查器就会检查通向该参数的每一条路径。只有当所有相关路径都允许尾调用时，检查器才会把经过这个参数的调用视为尾调用。<a href="../source/tests/direct_llvm.rs.html">回归测试</a>已经核对了递归元组和相互递归类型的分配次数。</p>
+<p><a href="../source/src/llvm/display/walk.rs.html">递归显示</a>和递归比较会共用<a href="../source/src/llvm/work.ll.html">分页存储的实现</a>。每次遍历都会在机器栈上预留一页。这一页能保存 64 项操作。只有待处理的操作超过当前页的容量时，运行时才会申请下一页。遍历期间，根值会一直持有这些字段，所以遍历函数只需要借用它们。显示函数还会合并相邻的右括号，因此显示普通链表时无需为每个节点分别保存一个右括号。</p>
+<p>因为比较任意深度的分支树时可能需要申请新页，所以 <a href="../source/src/ir/contracts.rs.html"><code>@noalloc</code> 检查器</a>会报告 <code>E601</code>。如果泛型约束无法排除这种输入，检查器也会拒绝该承诺。<a href="../source/tests/direct_llvm.rs.html">原生测试</a>已经核对了十万层分支树在比较成功和提前退出时的分配与释放次数。</p>
+<h2 id="如何复核结果">如何复核结果</h2>
+<p>我们会用<a href="../source/tests/direct_llvm.rs.html">独立后端测试</a>核对执行结果和目标指令，并且用<a href="../source/tests/fixtures/count_alloc.c.html">分配计数器</a>记录实际的分配与释放次数。<a href="../source/tests/control_flow.rs.html">控制流测试</a>会检查守卫、提前返回和短路求值。<a href="../source/src/ir/tests.rs.html">验证器测试</a>还会主动破坏有效的中间表示，检查验证器能否拒绝错误的所有权转移和字段读取。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo test --locked --lib --test control_flow --test direct_llvm
+</code></pre></div><p>在 Windows x86_64 上，我们可以先将 Clang 自带的 AddressSanitizer 动态库目录加入当前 PowerShell 进程的搜索路径，再运行下面的检查。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$env:PATH = &quot;$(clang -print-resource-dir)\lib\windows;$env:PATH&quot;
+&amp; $compiler run examples/graph.eidos --sanitize address
+cargo test --locked --features asan-tests --test direct_llvm --test specialization
+</code></pre></div><p>编译器会为生成的 LLVM 函数添加 <code>sanitize_address</code> 属性，并且会让 Clang 插入访问检查。测试配置会对公共执行辅助函数编译的程序启用这些检查。目标文件检查、命令行参数测试和预编译的格式化代码没有通过这个辅助函数执行。因为内存访问检查不能证明所有引用都已经释放，所以我们还会独立核对分配计数。</p>
+<p><a href="../source/tasklist.md.html">任务清单</a>已经列出了剩余的实现与验证工作。上述测试尚未覆盖完整的 Perceus 算法和跨平台性能验收。</p>
+<p>如果内层函数只把外层捕获的回调用于数组循环，<a href="../source/src/ir/lower/captures.rs.html">闭包转换器</a>会把已经求值的字段传给内层函数。随后，<a href="../source/src/ir/callback.rs.html">循环分析器</a>会检查每个使用位置是否提供了全部参数。编译器也会把这项检查用于<a href="files.html">文件的分块折叠</a>。当程序还需要把原回调作为值返回时，编译器会保留原有的回调环境。</p>
+<h2 id="编译器何时会省去区间数组">编译器何时会省去区间数组</h2>
+<p><a href="../source/examples/ranges.eidos.html">区间示例</a>会先求出上下界，再用 <code>fold</code> 从下界开始依次访问每个小于上界的整数。下界大于或等于上界时，程序会直接返回初始值。因为区间中的整数可以按需计算，所以<a href="../source/src/ir/fusion.rs.html">融合分析器</a>会检查区间数组在整个函数中的用途。如果它只被一次直接的 <code>fold</code>、<code>map</code> 或 <code>filter</code> 调用使用，编译器就会保留原有的上下界求值位置，并且会在调用位置生成整数循环。对于 <code>map</code>，编译器还会确认已经选中了数组的协议实现。映射和筛选仍然会为结果分配数组。如果程序还会读取原数组，编译器就会保留它。</p>
+<p><a href="../source/tests/direct_llvm.rs.html">分配计数测试</a>会对一万个整数执行数组推导式。只返回结果长度的程序会分配一个输出数组。随后还会读取原区间尾元素的程序会分配两个数组。计数器会分别记录初次分配和释放次数，数组扩容时调用的 <code>realloc</code> 不会被计入初次分配。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#如何检查一次调用的执行顺序">如何检查一次调用的执行顺序</a><a href="#多个回调的效果怎样合并">多个回调的效果怎样合并</a><a href="#编译器怎样传递多态函数">编译器怎样传递多态函数</a><a href="#函数怎样返回多态值">函数怎样返回多态值</a><a href="#匿名函数和字段怎样保留量化参数">匿名函数和字段怎样保留量化参数</a><a href="#编译器怎样检查尾调用">编译器怎样检查尾调用</a><a href="#编译器怎样传递多态数据">编译器怎样传递多态数据</a><a href="#泛型函数怎样共享机器代码">泛型函数怎样共享机器代码</a><a href="#编译器怎样检查所有权">编译器怎样检查所有权</a><a href="#编译器何时能消除局部闭包">编译器何时能消除局部闭包</a><a href="#数组和图怎样保留旧值">数组和图怎样保留旧值</a><a href="#程序怎样比较和显示深层数据">程序怎样比较和显示深层数据</a><a href="#如何复核结果">如何复核结果</a><a href="#编译器何时会省去区间数组">编译器何时会省去区间数组</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

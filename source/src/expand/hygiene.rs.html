@@ -1,0 +1,714 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/expand/hygiene.rs · Eidos</title><meta name="description" content="Eidos · src/expand/hygiene.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/expand/hygiene.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/expand/hygiene.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/expand/hygiene.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">mod build;</span>
+<span id="L3">mod schedule;</span>
+<span id="L4">use super::dependencies::Discovery;</span>
+<span id="L5">use std::{collections::BTreeSet, sync::Arc};</span>
+<span id="L6"></span>
+<span id="L7">type Names = BTreeMap&lt;String, String&gt;;</span>
+<span id="L8">const MAX_DEPTH: usize = 48;</span>
+<span id="L9"></span>
+<span id="L10">use super::stage::{Quote, Stage};</span>
+<span id="L11">use crate::eval::{self, SyntaxHost, Value};</span>
+<span id="L12">#[derive(Clone)]</span>
+<span id="L13">pub(crate) struct Expander {</span>
+<span id="L14">    resources: ResourcesByFile,</span>
+<span id="L15">    pub(super) graph: bool,</span>
+<span id="L16">    pub(super) callbacks: bool,</span>
+<span id="L17">    stage: Arc&lt;Stage&gt;,</span>
+<span id="L18">    globals: Arc&lt;BTreeSet&lt;String&gt;&gt;,</span>
+<span id="L19">    bindings: usize,</span>
+<span id="L20">    generated: Budget,</span>
+<span id="L21">    compile_only: BTreeSet&lt;usize&gt;,</span>
+<span id="L22">    pending: BTreeSet&lt;String&gt;,</span>
+<span id="L23">    deferred: bool,</span>
+<span id="L24">    discovery: Option&lt;Box&lt;Discovery&gt;&gt;,</span>
+<span id="L25">}</span>
+<span id="L26"></span>
+<span id="L27">impl Expander {</span>
+<span id="L28">    pub(super) fn new(p: &amp;Program, declarations: &amp;World, mut stage: Stage) -&gt; Result&lt;Self&gt; {</span>
+<span id="L29">        let functions = p</span>
+<span id="L30">            .functions</span>
+<span id="L31">            .iter()</span>
+<span id="L32">            .filter(|f| !matches!(f.body, Body::Macro(_)))</span>
+<span id="L33">            .map(|f| f.head.path());</span>
+<span id="L34">        let constructors = p.data.iter().flat_map(|d| {</span>
+<span id="L35">            d.variants</span>
+<span id="L36">                .iter()</span>
+<span id="L37">                .map(|(tag, _)| format!(&quot;{}{tag}&quot;, d.head.module))</span>
+<span id="L38">        });</span>
+<span id="L39">        let methods = p.protocols.iter().flat_map(|proto| {</span>
+<span id="L40">            proto</span>
+<span id="L41">                .methods</span>
+<span id="L42">                .keys()</span>
+<span id="L43">                .map(|name| format!(&quot;{}{name}&quot;, proto.head.module))</span>
+<span id="L44">        });</span>
+<span id="L45">        let quoted = |prefix: &amp;str| {</span>
+<span id="L46">            !stage.typed.is_empty()</span>
+<span id="L47">                &amp;&amp; stage.quotes.values().any(|q| {</span>
+<span id="L48">                    let mut pending = vec![&amp;q.body];</span>
+<span id="L49">                    while let Some(expr) = pending.pop() {</span>
+<span id="L50">                        if matches!(&amp;expr.node,Node::Var(n) if n.starts_with(prefix)) {</span>
+<span id="L51">                            return true;</span>
+<span id="L52">                        }</span>
+<span id="L53">                        pending.extend(expr.children());</span>
+<span id="L54">                    }</span>
+<span id="L55">                    false</span>
+<span id="L56">                })</span>
+<span id="L57">        };</span>
+<span id="L58">        let graph = quoted(&quot;Graph.&quot;);</span>
+<span id="L59">        let callbacks = quoted(&quot;Callback.with&quot;) || quoted(&quot;Callback.invokeScoped&quot;);</span>
+<span id="L60">        for (key, signature) in &amp;mut stage.typed {</span>
+<span id="L61">            let head = &amp;stage.entries[key];</span>
+<span id="L62">            *signature =</span>
+<span id="L63">                declarations.resolve_type(signature, &amp;head.module, head.public, head.at)?;</span>
+<span id="L64">            declarations.kind(signature, &amp;crate::kind::Kind::Type, &amp;[], head.at)?;</span>
+<span id="L65">        }</span>
+<span id="L66">        let pending = p</span>
+<span id="L67">            .functions</span>
+<span id="L68">            .iter()</span>
+<span id="L69">            .filter(|f| matches!(f.body, Body::Macro(_)))</span>
+<span id="L70">            .map(|f| f.head.path())</span>
+<span id="L71">            .filter(|k| !stage.entries.contains_key(k) &amp;&amp; !stage.derives.contains_key(k))</span>
+<span id="L72">            .collect();</span>
+<span id="L73">        Ok(Self {</span>
+<span id="L74">            pending,</span>
+<span id="L75">            deferred: false,</span>
+<span id="L76">            discovery: None,</span>
+<span id="L77">            resources: p.resources.clone(),</span>
+<span id="L78">            stage: Arc::new(stage),</span>
+<span id="L79">            globals: Arc::new(functions.chain(constructors).chain(methods).collect()),</span>
+<span id="L80">            bindings: 0,</span>
+<span id="L81">            generated: Budget::default(),</span>
+<span id="L82">            compile_only: BTreeSet::new(),</span>
+<span id="L83">            graph,</span>
+<span id="L84">            callbacks,</span>
+<span id="L85">        })</span>
+<span id="L86">    }</span>
+<span id="L87"></span>
+<span id="L88">    pub(crate) fn observe_typed(&amp;mut self, name: &amp;str, module: &amp;str, e: &amp;Expr) -&gt; Result&lt;()&gt; {</span>
+<span id="L89">        if let Some(discovery) = self.discovery.as_mut() {</span>
+<span id="L90">            discovery.typed(name, module, e);</span>
+<span id="L91">            if self.deferred {</span>
+<span id="L92">                return Err(</span>
+<span id="L93">                    Error::new(&quot;E502&quot;, e.at, &quot;unresolved compile-time dependency&quot;)</span>
+<span id="L94">                        .traced(&amp;e.expansion),</span>
+<span id="L95">                );</span>
+<span id="L96">            }</span>
+<span id="L97">        }</span>
+<span id="L98">        Ok(())</span>
+<span id="L99">    }</span>
+<span id="L100"></span>
+<span id="L101">    pub(super) fn retain_runtime(&amp;self, program: &amp;mut Program) {</span>
+<span id="L102">        let mut index = 0;</span>
+<span id="L103">        program.functions.retain(|_| {</span>
+<span id="L104">            let keep = !self.compile_only.contains(&amp;index);</span>
+<span id="L105">            index += 1;</span>
+<span id="L106">            keep</span>
+<span id="L107">        });</span>
+<span id="L108">    }</span>
+<span id="L109"></span>
+<span id="L110">    pub(super) fn derive(</span>
+<span id="L111">        &amp;mut self,</span>
+<span id="L112">        declarations: &amp;World,</span>
+<span id="L113">        d: &amp;Data,</span>
+<span id="L114">        name: &amp;str,</span>
+<span id="L115">    ) -&gt; Result&lt;declaration::Generated&gt; {</span>
+<span id="L116">        let caller = &amp;d.head.module;</span>
+<span id="L117">        let at = d.head.at;</span>
+<span id="L118">        let key = crate::world::resolve_path(caller, name, |k| self.stage.derives.contains_key(k));</span>
+<span id="L119">        declarations.packages.require(caller, &amp;key, at)?;</span>
+<span id="L120">        let head = self</span>
+<span id="L121">            .stage</span>
+<span id="L122">            .derives</span>
+<span id="L123">            .get(&amp;key)</span>
+<span id="L124">            .ok_or_else(|| Error::new(&quot;E501&quot;, at, format!(&quot;unknown derivation {name}&quot;)))?;</span>
+<span id="L125">        if !head.public &amp;&amp; !head.module.is_empty() &amp;&amp; &amp;head.module != caller {</span>
+<span id="L126">            return Err(Error::new(&quot;E401&quot;, at, format!(&quot;private macro {name}&quot;)));</span>
+<span id="L127">        }</span>
+<span id="L128">        let origin = Some(Arc::new(Expansion {</span>
+<span id="L129">            source: head.source,</span>
+<span id="L130">            name: head.path(),</span>
+<span id="L131">            module: head.module.clone(),</span>
+<span id="L132">            definition: head.at,</span>
+<span id="L133">            depth: 1,</span>
+<span id="L134">            parent: None,</span>
+<span id="L135">        }));</span>
+<span id="L136">        self.generated.enter(&amp;origin);</span>
+<span id="L137">        let input = reflect::inspect(</span>
+<span id="L138">            declarations,</span>
+<span id="L139">            caller,</span>
+<span id="L140">            &amp;Expr::var(at, &amp;d.head.name),</span>
+<span id="L141">            &amp;origin,</span>
+<span id="L142">            &amp;mut self.generated,</span>
+<span id="L143">        )</span>
+<span id="L144">        .map_err(|err| err.traced(&amp;origin))?;</span>
+<span id="L145">        let mut host = Host {</span>
+<span id="L146">            declarations,</span>
+<span id="L147">            caller,</span>
+<span id="L148">            globals: &amp;self.globals,</span>
+<span id="L149">            bindings: &amp;mut self.bindings,</span>
+<span id="L150">            generated: &amp;mut self.generated,</span>
+<span id="L151">            quotes: &amp;self.stage.quotes,</span>
+<span id="L152">            resources: &amp;self.resources,</span>
+<span id="L153">            origin: &amp;origin,</span>
+<span id="L154">            at,</span>
+<span id="L155">        };</span>
+<span id="L156">        eval::invoke_macro(</span>
+<span id="L157">            &amp;self.stage.world,</span>
+<span id="L158">            &amp;self.stage.module,</span>
+<span id="L159">            &amp;mut host,</span>
+<span id="L160">            &amp;head.path(),</span>
+<span id="L161">            vec![input],</span>
+<span id="L162">            at,</span>
+<span id="L163">        )</span>
+<span id="L164">        .and_then(|value| declaration::decode(declarations, d, &amp;value, &amp;mut self.generated))</span>
+<span id="L165">        .map_err(|mut err| {</span>
+<span id="L166">            if err.code == &quot;E503&quot; {</span>
+<span id="L167">                err.at = at;</span>
+<span id="L168">            }</span>
+<span id="L169">            err.traced(&amp;origin)</span>
+<span id="L170">        })</span>
+<span id="L171">    }</span>
+<span id="L172">    pub(super) fn expand(</span>
+<span id="L173">        &amp;mut self,</span>
+<span id="L174">        declarations: &amp;World,</span>
+<span id="L175">        e: &amp;mut Expr,</span>
+<span id="L176">        caller: &amp;str,</span>
+<span id="L177">        unsafe_scope: bool,</span>
+<span id="L178">        depth: usize,</span>
+<span id="L179">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L180">        crate::recurse(|| self.visit(declarations, e, caller, unsafe_scope, depth))</span>
+<span id="L181">            .map_err(|err| err.traced(&amp;e.expansion))</span>
+<span id="L182">    }</span>
+<span id="L183"></span>
+<span id="L184">    fn visit(</span>
+<span id="L185">        &amp;mut self,</span>
+<span id="L186">        declarations: &amp;World,</span>
+<span id="L187">        e: &amp;mut Expr,</span>
+<span id="L188">        caller: &amp;str,</span>
+<span id="L189">        unsafe_scope: bool,</span>
+<span id="L190">        depth: usize,</span>
+<span id="L191">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L192">        if self.discovery.is_some() &amp;&amp; self.stage.bind_resource(e) {</span>
+<span id="L193">            return Ok(());</span>
+<span id="L194">        }</span>
+<span id="L195">        if matches!(e.node, Node::Quote(_)) {</span>
+<span id="L196">            return Ok(());</span>
+<span id="L197">        }</span>
+<span id="L198">        if let Node::Var(n) = &amp;e.node</span>
+<span id="L199">            &amp;&amp; let Some(site) = &amp;e.expansion</span>
+<span id="L200">            &amp;&amp; let Some(key) = n.strip_prefix(&quot;::&quot;)</span>
+<span id="L201">        {</span>
+<span id="L202">            declarations.packages.require(&amp;site.module, key, e.at)?;</span>
+<span id="L203">        }</span>
+<span id="L204">        if matches!(&amp;e.node,Node::Var(n) if n.trim_start_matches(&quot;::&quot;).starts_with(&quot;Graph.&quot;)) {</span>
+<span id="L205">            self.graph = true;</span>
+<span id="L206">        }</span>
+<span id="L207">        if matches!(&amp;e.node,Node::Var(n) if matches!(n.trim_start_matches(&quot;::&quot;), &quot;Callback.withRegistered&quot; | &quot;Callback.withScoped&quot; | &quot;Callback.invokeScoped&quot;))</span>
+<span id="L208">        {</span>
+<span id="L209">            self.callbacks = true;</span>
+<span id="L210">        }</span>
+<span id="L211">        if let Node::Unsafe(body) = &amp;mut e.node {</span>
+<span id="L212">            if e.expansion.is_some() &amp;&amp; !unsafe_scope {</span>
+<span id="L213">                return Err(Error::new(</span>
+<span id="L214">                    &quot;E401&quot;,</span>
+<span id="L215">                    e.at,</span>
+<span id="L216">                    &quot;generated unsafe block requires an unsafe caller&quot;,</span>
+<span id="L217">                ));</span>
+<span id="L218">            }</span>
+<span id="L219">            return self.expand(declarations, body, caller, true, depth);</span>
+<span id="L220">        }</span>
+<span id="L221">        let Node::Macro(name, args) = &amp;mut e.node else {</span>
+<span id="L222">            return e.visit_mut(&amp;mut |x| self.expand(declarations, x, caller, unsafe_scope, depth));</span>
+<span id="L223">        };</span>
+<span id="L224">        if matches!(name.as_str(), &quot;typeName&quot; | &quot;pack&quot; | &quot;eval&quot;) {</span>
+<span id="L225">            return e.visit_mut(&amp;mut |x| self.expand(declarations, x, caller, unsafe_scope, depth));</span>
+<span id="L226">        }</span>
+<span id="L227">        let module = e.expansion.as_ref().map_or(caller, |x| x.module.as_str());</span>
+<span id="L228">        let local = crate::world::resolve_path(module, name, |k| {</span>
+<span id="L229">            self.stage.entries.contains_key(k) || self.pending.contains(k)</span>
+<span id="L230">        });</span>
+<span id="L231">        if self.pending.contains(&amp;local) {</span>
+<span id="L232">            // Earlier expansion exposed a call that was not visible in</span>
+<span id="L233">            // the unexpanded program. Reschedule its containing body.</span>
+<span id="L234">            self.deferred = true;</span>
+<span id="L235">            return Ok(());</span>
+<span id="L236">        }</span>
+<span id="L237">        declarations.packages.require(module, &amp;local, e.at)?;</span>
+<span id="L238">        let head = self</span>
+<span id="L239">            .stage</span>
+<span id="L240">            .entries</span>
+<span id="L241">            .get(&amp;local)</span>
+<span id="L242">            .or_else(|| self.stage.entries.get(name))</span>
+<span id="L243">            .ok_or_else(|| Error::new(&quot;E502&quot;, e.at, format!(&quot;unknown macro {name}&quot;)))?;</span>
+<span id="L244"></span>
+<span id="L245">        if !head.public &amp;&amp; !head.module.is_empty() &amp;&amp; head.module != caller {</span>
+<span id="L246">            return Err(Error::new(</span>
+<span id="L247">                &quot;E401&quot;,</span>
+<span id="L248">                e.at,</span>
+<span id="L249">                format!(&quot;private macro {}&quot;, head.path()),</span>
+<span id="L250">            ));</span>
+<span id="L251">        }</span>
+<span id="L252">        let signature = &amp;self.stage.world.names[&amp;head.path()];</span>
+<span id="L253">        if signature.arity != args.len() {</span>
+<span id="L254">            return Err(Error::new(&quot;E502&quot;, e.at, &quot;macro argument count mismatch&quot;));</span>
+<span id="L255">        }</span>
+<span id="L256">        for (arg, expected) in args.iter().zip(signature.ty.split(args.len()).0) {</span>
+<span id="L257">            let kind = if matches!(arg.node, Node::Tokens(_)) {</span>
+<span id="L258">                &quot;Tokens&quot;</span>
+<span id="L259">            } else {</span>
+<span id="L260">                &quot;Expr&quot;</span>
+<span id="L261">            };</span>
+<span id="L262">            if stage::syntax(kind) != expected {</span>
+<span id="L263">                return Err(Error::new(</span>
+<span id="L264">                    &quot;E502&quot;,</span>
+<span id="L265">                    arg.at,</span>
+<span id="L266">                    format!(&quot;macro expects {expected}&quot;),</span>
+<span id="L267">                ));</span>
+<span id="L268">            }</span>
+<span id="L269">        }</span>
+<span id="L270">        if self.stage.typed.contains_key(&amp;head.path()) {</span>
+<span id="L271">            *name = format!(&quot;::{}&quot;, head.path());</span>
+<span id="L272">            return e.visit_mut(&amp;mut |x| self.expand(declarations, x, caller, unsafe_scope, depth));</span>
+<span id="L273">        }</span>
+<span id="L274">        self.execute(declarations, e, caller, unsafe_scope, depth, &amp;head.clone())</span>
+<span id="L275">    }</span>
+<span id="L276"></span>
+<span id="L277">    pub(crate) fn signature(&amp;self, key: &amp;str) -&gt; &amp;Ty {</span>
+<span id="L278">        &amp;self.stage.typed[key]</span>
+<span id="L279">    }</span>
+<span id="L280"></span>
+<span id="L281">    pub(crate) fn fresh(&amp;mut self) -&gt; String {</span>
+<span id="L282">        self.bindings += 1;</span>
+<span id="L283">        format!(&quot;#argument{}&quot;, self.bindings)</span>
+<span id="L284">    }</span>
+<span id="L285"></span>
+<span id="L286">    pub(crate) fn typed(</span>
+<span id="L287">        &amp;mut self,</span>
+<span id="L288">        w: &amp;World,</span>
+<span id="L289">        e: &amp;mut Expr,</span>
+<span id="L290">        caller: &amp;str,</span>
+<span id="L291">        unsafe_scope: bool,</span>
+<span id="L292">        depth: usize,</span>
+<span id="L293">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L294">        let Node::Macro(key, _) = &amp;e.node else {</span>
+<span id="L295">            unreachable!()</span>
+<span id="L296">        };</span>
+<span id="L297">        let head = self.stage.entries[key.trim_start_matches(&quot;::&quot;)].clone();</span>
+<span id="L298">        self.execute(w, e, caller, unsafe_scope, depth, &amp;head)</span>
+<span id="L299">    }</span>
+<span id="L300"></span>
+<span id="L301">    fn execute(</span>
+<span id="L302">        &amp;mut self,</span>
+<span id="L303">        declarations: &amp;World,</span>
+<span id="L304">        e: &amp;mut Expr,</span>
+<span id="L305">        caller: &amp;str,</span>
+<span id="L306">        unsafe_scope: bool,</span>
+<span id="L307">        depth: usize,</span>
+<span id="L308">        head: &amp;Header,</span>
+<span id="L309">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L310">        let Node::Macro(_, args) = &amp;e.node else {</span>
+<span id="L311">            unreachable!()</span>
+<span id="L312">        };</span>
+<span id="L313">        let depth = depth.max(e.expansion.as_ref().map_or(0, |site| site.depth));</span>
+<span id="L314">        let origin = Some(Arc::new(Expansion {</span>
+<span id="L315">            source: head.source,</span>
+<span id="L316">            name: head.path(),</span>
+<span id="L317">            module: head.module.clone(),</span>
+<span id="L318">            definition: head.at,</span>
+<span id="L319">            depth: depth + 1,</span>
+<span id="L320">            parent: e.expansion.clone(),</span>
+<span id="L321">        }));</span>
+<span id="L322">        self.generated.enter(&amp;origin);</span>
+<span id="L323">        if depth &gt;= MAX_DEPTH {</span>
+<span id="L324">            return Err(self</span>
+<span id="L325">                .generated</span>
+<span id="L326">                .diagnostic(</span>
+<span id="L327">                    e.at,</span>
+<span id="L328">                    format_args!(&quot;macro expansion depth exceeds {MAX_DEPTH}&quot;),</span>
+<span id="L329">                )</span>
+<span id="L330">                .traced(&amp;origin));</span>
+<span id="L331">        }</span>
+<span id="L332">        if self.stage.typed.contains_key(&amp;head.path()) {</span>
+<span id="L333">            // By-value arguments generate a local, a binding and its pattern.</span>
+<span id="L334">            self.generated</span>
+<span id="L335">                .reserve(3 * args.len(), e.at)</span>
+<span id="L336">                .map_err(|err| err.traced(&amp;origin))?;</span>
+<span id="L337">        }</span>
+<span id="L338">        let mut host = Host {</span>
+<span id="L339">            declarations,</span>
+<span id="L340">            caller,</span>
+<span id="L341">            globals: &amp;self.globals,</span>
+<span id="L342">            bindings: &amp;mut self.bindings,</span>
+<span id="L343">            generated: &amp;mut self.generated,</span>
+<span id="L344">            quotes: &amp;self.stage.quotes,</span>
+<span id="L345">            resources: &amp;self.resources,</span>
+<span id="L346">            origin: &amp;origin,</span>
+<span id="L347">            at: e.at,</span>
+<span id="L348">        };</span>
+<span id="L349">        *e = eval::expand_macro(</span>
+<span id="L350">            &amp;self.stage.world,</span>
+<span id="L351">            &amp;self.stage.module,</span>
+<span id="L352">            &amp;mut host,</span>
+<span id="L353">            &amp;head.path(),</span>
+<span id="L354">            args,</span>
+<span id="L355">            e.at,</span>
+<span id="L356">        )</span>
+<span id="L357">        .map_err(|mut err| {</span>
+<span id="L358">            if err.code == &quot;E503&quot; {</span>
+<span id="L359">                err.at = e.at;</span>
+<span id="L360">            }</span>
+<span id="L361">            err.traced(&amp;origin)</span>
+<span id="L362">        })?;</span>
+<span id="L363">        self.expand(declarations, e, caller, unsafe_scope, depth + 1)</span>
+<span id="L364">    }</span>
+<span id="L365">}</span>
+<span id="L366"></span>
+<span id="L367">struct Host&lt;'a&gt; {</span>
+<span id="L368">    resources: &amp;'a ResourcesByFile,</span>
+<span id="L369">    declarations: &amp;'a World,</span>
+<span id="L370">    caller: &amp;'a str,</span>
+<span id="L371">    globals: &amp;'a BTreeSet&lt;String&gt;,</span>
+<span id="L372">    bindings: &amp;'a mut usize,</span>
+<span id="L373">    generated: &amp;'a mut Budget,</span>
+<span id="L374">    quotes: &amp;'a BTreeMap&lt;String, Quote&gt;,</span>
+<span id="L375">    origin: &amp;'a OriginTrace,</span>
+<span id="L376">    at: usize,</span>
+<span id="L377">}</span>
+<span id="L378"></span>
+<span id="L379">impl SyntaxHost for Host&lt;'_&gt; {</span>
+<span id="L380">    fn construct(&amp;mut self, op: &amp;str, args: &amp;[Value], at: usize) -&gt; Result&lt;Value&gt; {</span>
+<span id="L381">        match (op, args) {</span>
+<span id="L382">            (key, [Value::Text(name)]) if key.starts_with(&quot;Syntax.#resource&quot;) =&gt; {</span>
+<span id="L383">                let offset = key[&quot;Syntax.#resource&quot;.len()..].parse::&lt;usize&gt;().unwrap();</span>
+<span id="L384">                let contents = self</span>
+<span id="L385">                    .resources</span>
+<span id="L386">                    .get(&amp;offset)</span>
+<span id="L387">                    .and_then(|r| r.get(name.as_ref()))</span>
+<span id="L388">                    .ok_or_else(|| {</span>
+<span id="L389">                        Error::new(&quot;E502&quot;, at, format!(&quot;undeclared macro resource {name}&quot;))</span>
+<span id="L390">                    })?;</span>
+<span id="L391">                return Ok(Value::Text(contents.as_str().into()));</span>
+<span id="L392">            }</span>
+<span id="L393">            (&quot;Syntax.fail&quot;, [Value::Text(msg)]) =&gt; {</span>
+<span id="L394">                return Err(Error::new(&quot;E502&quot;, self.at, msg.as_ref()));</span>
+<span id="L395">            }</span>
+<span id="L396">            (&quot;Syntax.integer&quot; | &quot;Syntax.text&quot;, _) =&gt; return self.build(op, args),</span>
+<span id="L397">            (&quot;Syntax.failDeclaration&quot;, [Value::Text(msg)]) =&gt; {</span>
+<span id="L398">                return Err(Error::new(&quot;E501&quot;, self.at, msg.as_ref()));</span>
+<span id="L399">            }</span>
+<span id="L400">            (</span>
+<span id="L401">                &quot;Syntax.fresh&quot; | &quot;Syntax.tuple&quot; | &quot;Syntax.call&quot; | &quot;Syntax.cases&quot;</span>
+<span id="L402">                | &quot;Syntax.variants&quot; | &quot;Syntax.failField&quot; | &quot;Syntax.fieldName&quot; | &quot;Syntax.atField&quot;,</span>
+<span id="L403">                _,</span>
+<span id="L404">            ) =&gt; return self.build(op, args),</span>
+<span id="L405">            (&quot;Syntax.typeOf&quot;, [Value::Syntax(x)]) =&gt; {</span>
+<span id="L406">                if x.ty == Ty::Hole || !x.ty.vars().is_empty() {</span>
+<span id="L407">                    return Err(Error::new(</span>
+<span id="L408">                        &quot;E502&quot;,</span>
+<span id="L409">                        x.at,</span>
+<span id="L410">                        &quot;type information requires a determined by-value parameter&quot;,</span>
+<span id="L411">                    ));</span>
+<span id="L412">                }</span>
+<span id="L413">                return Ok(reflect::field(&amp;x.ty));</span>
+<span id="L414">            }</span>
+<span id="L415">            (&quot;Syntax.reflect&quot;, [Value::Syntax(x)]) =&gt; {</span>
+<span id="L416">                return reflect::inspect(</span>
+<span id="L417">                    self.declarations,</span>
+<span id="L418">                    self.caller,</span>
+<span id="L419">                    x,</span>
+<span id="L420">                    self.origin,</span>
+<span id="L421">                    self.generated,</span>
+<span id="L422">                );</span>
+<span id="L423">            }</span>
+<span id="L424">            (&quot;Syntax.isLiteral&quot;, [Value::Syntax(x)]) =&gt; {</span>
+<span id="L425">                return Ok(Value::Bool(matches!(x.node, Node::Lit(_))));</span>
+<span id="L426">            }</span>
+<span id="L427">            (&quot;Syntax.isIdentifier&quot;, [Value::Syntax(x)]) =&gt; {</span>
+<span id="L428">                return Ok(Value::Bool(matches!(x.node, Node::Var(_))));</span>
+<span id="L429">            }</span>
+<span id="L430">            (</span>
+<span id="L431">                &quot;Syntax.split&quot; | &quot;Syntax.isEmpty&quot; | &quot;Syntax.parse&quot; | &quot;Syntax.error&quot;,</span>
+<span id="L432">                [Value::Syntax(x), rest @ ..],</span>
+<span id="L433">            ) =&gt; {</span>
+<span id="L434">                return self.token_operation(op, x, rest);</span>
+<span id="L435">            }</span>
+<span id="L436">            _ =&gt; {}</span>
+<span id="L437">        }</span>
+<span id="L438">        let quote = self.quotes.get(op);</span>
+<span id="L439">        let mut origin = self.origin.clone();</span>
+<span id="L440">        if let Some(q) = quote</span>
+<span id="L441">            &amp;&amp; origin</span>
+<span id="L442">                .as_ref()</span>
+<span id="L443">                .is_some_and(|site| site.name != q.head.path())</span>
+<span id="L444">        {</span>
+<span id="L445">            origin = Some(Arc::new(Expansion {</span>
+<span id="L446">                source: q.head.source,</span>
+<span id="L447">                name: q.head.path(),</span>
+<span id="L448">                module: q.head.module.clone(),</span>
+<span id="L449">                definition: q.head.at,</span>
+<span id="L450">                depth: origin.as_ref().map_or(0, |site| site.depth),</span>
+<span id="L451">                parent: origin,</span>
+<span id="L452">            }));</span>
+<span id="L453">        }</span>
+<span id="L454">        let mut invocation = Invocation {</span>
+<span id="L455">            globals: self.globals,</span>
+<span id="L456">            bindings: self.bindings,</span>
+<span id="L457">            generated: self.generated,</span>
+<span id="L458">            origin: &amp;origin,</span>
+<span id="L459">            at: self.at,</span>
+<span id="L460">            module: quote.map_or(&quot;&quot;, |q| &amp;q.head.module),</span>
+<span id="L461">            inputs: BTreeMap::new(),</span>
+<span id="L462">        };</span>
+<span id="L463">        if let (&quot;Syntax.apply&quot;, [Value::Syntax(f), Value::Syntax(x)]) = (op, args) {</span>
+<span id="L464">            invocation.generated.reserve(1, self.at)?;</span>
+<span id="L465">            invocation.charge(f)?;</span>
+<span id="L466">            invocation.charge(x)?;</span>
+<span id="L467">            let mut e = f.as_ref().clone().call(vec![x.as_ref().clone()]);</span>
+<span id="L468">            e.at = self.at;</span>
+<span id="L469">            e.expansion = origin;</span>
+<span id="L470">            return Ok(Value::Syntax(Arc::new(e)));</span>
+<span id="L471">        }</span>
+<span id="L472">        if let (&quot;Syntax.lambda&quot;, [Value::Syntax(param), Value::Syntax(body)]) = (op, args) {</span>
+<span id="L473">            invocation.generated.reserve(2, self.at)?;</span>
+<span id="L474">            invocation.charge(body)?;</span>
+<span id="L475">            let mut e = bind(param, body, invocation.bindings)?;</span>
+<span id="L476">            e.expansion = origin;</span>
+<span id="L477">            return Ok(Value::Syntax(Arc::new(e)));</span>
+<span id="L478">        }</span>
+<span id="L479">        let q = quote.ok_or_else(|| Error::new(&quot;E502&quot;, at, &quot;invalid syntax operation&quot;))?;</span>
+<span id="L480">        for (param, arg) in q.params.iter().zip(args) {</span>
+<span id="L481">            let Value::Syntax(x) = arg else {</span>
+<span id="L482">                return Err(Error::new(&quot;E502&quot;, at, &quot;splice requires expression syntax&quot;));</span>
+<span id="L483">            };</span>
+<span id="L484">            invocation.inputs.insert(param, x);</span>
+<span id="L485">        }</span>
+<span id="L486">        invocation.charge(&amp;q.body)?;</span>
+<span id="L487">        let mut tree = q.body.clone();</span>
+<span id="L488">        invocation.instantiate(&amp;mut tree, &amp;Names::new())?;</span>
+<span id="L489">        Ok(Value::Syntax(Arc::new(tree)))</span>
+<span id="L490">    }</span>
+<span id="L491">}</span>
+<span id="L492">struct Invocation&lt;'a&gt; {</span>
+<span id="L493">    globals: &amp;'a BTreeSet&lt;String&gt;,</span>
+<span id="L494">    inputs: BTreeMap&lt;&amp;'a String, &amp;'a Expr&gt;,</span>
+<span id="L495">    bindings: &amp;'a mut usize,</span>
+<span id="L496">    generated: &amp;'a mut Budget,</span>
+<span id="L497">    module: &amp;'a str,</span>
+<span id="L498">    origin: &amp;'a OriginTrace,</span>
+<span id="L499">    at: usize,</span>
+<span id="L500">}</span>
+<span id="L501">impl Invocation&lt;'_&gt; {</span>
+<span id="L502">    // Charge splices before cloning them. A doubling template can otherwise</span>
+<span id="L503">    // exhaust memory before traversal reaches its first expanded leaf.</span>
+<span id="L504">    fn charge(&amp;mut self, root: &amp;Expr) -&gt; Result&lt;()&gt; {</span>
+<span id="L505">        self.generated</span>
+<span id="L506">            .tree(root, self.at)</span>
+<span id="L507">            .map_err(|err| err.traced(self.origin))</span>
+<span id="L508">    }</span>
+<span id="L509">    fn global(&amp;self, n: &amp;str) -&gt; String {</span>
+<span id="L510">        let key = crate::world::resolve_path(self.module, n, |key| self.globals.contains(key));</span>
+<span id="L511">        format!(&quot;::{key}&quot;)</span>
+<span id="L512">    }</span>
+<span id="L513">    fn rename(</span>
+<span id="L514">        &amp;mut self,</span>
+<span id="L515">        p: &amp;mut Pat,</span>
+<span id="L516">        local: &amp;mut Names,</span>
+<span id="L517">        seen: &amp;mut BTreeSet&lt;String&gt;,</span>
+<span id="L518">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L519">        match p {</span>
+<span id="L520">            Pat::Bind(n) if n != &quot;_&quot; =&gt; {</span>
+<span id="L521">                if !seen.insert(n.clone()) {</span>
+<span id="L522">                    return Err(</span>
+<span id="L523">                        Error::new(&quot;E103&quot;, self.at, format!(&quot;duplicate binding {n}&quot;))</span>
+<span id="L524">                            .traced(self.origin),</span>
+<span id="L525">                    );</span>
+<span id="L526">                }</span>
+<span id="L527">                *self.bindings += 1;</span>
+<span id="L528">                let new = format!(&quot;#macro{}_{n}&quot;, self.bindings);</span>
+<span id="L529">                local.insert(n.clone(), new.clone());</span>
+<span id="L530">                *n = new;</span>
+<span id="L531">            }</span>
+<span id="L532">            Pat::Tag(_, _) | Pat::Tuple(_) =&gt; {</span>
+<span id="L533">                let fields = match p {</span>
+<span id="L534">                    Pat::Tag(tag, xs) =&gt; {</span>
+<span id="L535">                        *tag = self.global(tag);</span>
+<span id="L536">                        xs</span>
+<span id="L537">                    }</span>
+<span id="L538">                    Pat::Tuple(xs) =&gt; xs,</span>
+<span id="L539">                    _ =&gt; unreachable!(),</span>
+<span id="L540">                };</span>
+<span id="L541">                for field in fields {</span>
+<span id="L542">                    self.rename(field, local, seen)?;</span>
+<span id="L543">                }</span>
+<span id="L544">            }</span>
+<span id="L545">            _ =&gt; {}</span>
+<span id="L546">        }</span>
+<span id="L547">        Ok(())</span>
+<span id="L548">    }</span>
+<span id="L549">    fn instantiate(&amp;mut self, e: &amp;mut Expr, env: &amp;Names) -&gt; Result&lt;()&gt; {</span>
+<span id="L550">        e.at = self.at;</span>
+<span id="L551">        e.expansion = self.origin.clone();</span>
+<span id="L552">        match &amp;mut e.node {</span>
+<span id="L553">            Node::Splice(n) =&gt; {</span>
+<span id="L554">                let input = *self</span>
+<span id="L555">                    .inputs</span>
+<span id="L556">                    .get(&amp;*n)</span>
+<span id="L557">                    .ok_or_else(|| Error::new(&quot;E502&quot;, self.at, &quot;unknown splice&quot;))?;</span>
+<span id="L558">                self.charge(input)?;</span>
+<span id="L559">                *e = input.clone();</span>
+<span id="L560">            }</span>
+<span id="L561">            Node::Tokens(t) =&gt; {</span>
+<span id="L562">                t.names = env.clone();</span>
+<span id="L563">                let mut splices = BTreeMap::new();</span>
+<span id="L564">                for (name, at) in t.splice_names() {</span>
+<span id="L565">                    let x = *self</span>
+<span id="L566">                        .inputs</span>
+<span id="L567">                        .get(name)</span>
+<span id="L568">                        .ok_or_else(|| Error::new(&quot;E502&quot;, at, &quot;unknown token splice&quot;))?;</span>
+<span id="L569">                    self.charge(x)?;</span>
+<span id="L570">                    splices.insert(name.clone(), x.clone());</span>
+<span id="L571">                }</span>
+<span id="L572">                t.splices = splices;</span>
+<span id="L573">            }</span>
+<span id="L574">            Node::Var(n) =&gt; *n = env.get(n).cloned().unwrap_or_else(|| self.global(n)),</span>
+<span id="L575">            Node::Let(p, _, x, b) =&gt; {</span>
+<span id="L576">                self.instantiate(x, env)?;</span>
+<span id="L577">                let mut local = env.clone();</span>
+<span id="L578">                self.rename(p, &amp;mut local, &amp;mut BTreeSet::new())?;</span>
+<span id="L579">                self.instantiate(b, &amp;local)?;</span>
+<span id="L580">            }</span>
+<span id="L581">            Node::Lambda(arms) =&gt; {</span>
+<span id="L582">                for a in arms {</span>
+<span id="L583">                    let mut local = env.clone();</span>
+<span id="L584">                    let mut seen = BTreeSet::new();</span>
+<span id="L585">                    for p in &amp;mut a.args {</span>
+<span id="L586">                        self.rename(p, &amp;mut local, &amp;mut seen)?;</span>
+<span id="L587">                    }</span>
+<span id="L588">                    for v in a.guard.iter_mut().chain([&amp;mut a.body]) {</span>
+<span id="L589">                        self.instantiate(v, &amp;local)?;</span>
+<span id="L590">                    }</span>
+<span id="L591">                }</span>
+<span id="L592">            }</span>
+<span id="L593">            Node::Macro(name, args) if name == &quot;pack&quot; =&gt; {</span>
+<span id="L594">                for (index, arg) in args.iter_mut().enumerate() {</span>
+<span id="L595">                    if index != 0 || !matches!(arg.node, Node::Var(_)) {</span>
+<span id="L596">                        self.instantiate(arg, env)?;</span>
+<span id="L597">                    }</span>
+<span id="L598">                }</span>
+<span id="L599">            }</span>
+<span id="L600">            _ =&gt; e.visit_mut(&amp;mut |x| self.instantiate(x, env))?,</span>
+<span id="L601">        }</span>
+<span id="L602">        Ok(())</span>
+<span id="L603">    }</span>
+<span id="L604">}</span>
+<span id="L605"></span>
+<span id="L606">impl Host&lt;'_&gt; {</span>
+<span id="L607">    fn token_operation(&amp;mut self, op: &amp;str, x: &amp;Expr, args: &amp;[Value]) -&gt; Result&lt;Value&gt; {</span>
+<span id="L608">        let Node::Tokens(group) = &amp;x.node else {</span>
+<span id="L609">            return Err(Error::new(&quot;E502&quot;, x.at, &quot;expected token tree&quot;));</span>
+<span id="L610">        };</span>
+<span id="L611">        let mut inv = Invocation {</span>
+<span id="L612">            globals: self.globals,</span>
+<span id="L613">            bindings: self.bindings,</span>
+<span id="L614">            generated: self.generated,</span>
+<span id="L615">            inputs: group.splices.iter().collect(),</span>
+<span id="L616">            at: x.at,</span>
+<span id="L617">            origin: &amp;x.expansion,</span>
+<span id="L618">            module: x.expansion.as_ref().map_or(&quot;&quot;, |site| &amp;site.module),</span>
+<span id="L619">        };</span>
+<span id="L620">        match (op, args) {</span>
+<span id="L621">            (&quot;Syntax.isEmpty&quot;, []) =&gt; Ok(Value::Bool(group.len() == 0)),</span>
+<span id="L622">            (&quot;Syntax.split&quot;, [Value::Text(separator)]) =&gt; {</span>
+<span id="L623">                // A split copies the splice map twice. The lexemes themselves</span>
+<span id="L624">                // remain shared and the two ranges partition the input.</span>
+<span id="L625">                inv.charge(x)?;</span>
+<span id="L626">                inv.generated.reserve(1, x.at)?;</span>
+<span id="L627">                for splice in group.splices.values() {</span>
+<span id="L628">                    inv.charge(splice)?;</span>
+<span id="L629">                }</span>
+<span id="L630">                let Some((a, b)) = group.split(separator) else {</span>
+<span id="L631">                    return Ok(Value::tag(&quot;None&quot;, vec![]));</span>
+<span id="L632">                };</span>
+<span id="L633">                let parts = [a, b]</span>
+<span id="L634">                    .into_iter()</span>
+<span id="L635">                    .map(|t| {</span>
+<span id="L636">                        let mut part = Expr::new(t.at(), Node::Tokens(Box::new(t)));</span>
+<span id="L637">                        part.expansion = x.expansion.clone();</span>
+<span id="L638">                        Value::Syntax(Arc::new(part))</span>
+<span id="L639">                    })</span>
+<span id="L640">                    .collect();</span>
+<span id="L641">                Ok(Value::tag(&quot;Some&quot;, vec![Value::Product(parts)]))</span>
+<span id="L642">            }</span>
+<span id="L643">            (&quot;Syntax.parse&quot;, []) =&gt; {</span>
+<span id="L644">                let mut parsed = group.expression()?;</span>
+<span id="L645">                inv.charge(&amp;parsed)?;</span>
+<span id="L646">                if x.expansion.is_some() {</span>
+<span id="L647">                    inv.instantiate(&amp;mut parsed, &amp;group.names)?;</span>
+<span id="L648">                }</span>
+<span id="L649">                Ok(Value::Syntax(Arc::new(parsed)))</span>
+<span id="L650">            }</span>
+<span id="L651">            (&quot;Syntax.error&quot;, [Value::Text(message)]) =&gt; {</span>
+<span id="L652">                Err(Error::new(&quot;E502&quot;, group.at(), message.as_ref()))</span>
+<span id="L653">            }</span>
+<span id="L654">            _ =&gt; Err(Error::new(&quot;E502&quot;, group.at(), &quot;invalid syntax operation&quot;)),</span>
+<span id="L655">        }</span>
+<span id="L656">    }</span>
+<span id="L657">}</span>
+<span id="L658"></span>
+<span id="L659">fn bind(param: &amp;Expr, body: &amp;Expr, bindings: &amp;mut usize) -&gt; Result&lt;Expr&gt; {</span>
+<span id="L660">    let Node::Var(name) = &amp;param.node else {</span>
+<span id="L661">        return Err(Error::new(&quot;E502&quot;, param.at, &quot;expected binding identifier&quot;));</span>
+<span id="L662">    };</span>
+<span id="L663">    let mut body = body.clone();</span>
+<span id="L664">    let bound = if let Some(site) = &amp;param.expansion {</span>
+<span id="L665">        *bindings += 1;</span>
+<span id="L666">        let fresh = format!(&quot;#macro{}_param&quot;, bindings);</span>
+<span id="L667">        // Only occurrences introduced by the same quote can be captured.</span>
+<span id="L668">        fn rename(x: &amp;mut Expr, site: &amp;Arc&lt;Expansion&gt;, name: &amp;str, fresh: &amp;str) -&gt; Result&lt;()&gt; {</span>
+<span id="L669">            if let Node::Var(n) = &amp;mut x.node</span>
+<span id="L670">                &amp;&amp; n == name</span>
+<span id="L671">                &amp;&amp; x.expansion.as_ref().is_some_and(|s| Arc::ptr_eq(site, s))</span>
+<span id="L672">            {</span>
+<span id="L673">                *n = fresh.into();</span>
+<span id="L674">            }</span>
+<span id="L675">            x.visit_mut(&amp;mut |child| rename(child, site, name, fresh))</span>
+<span id="L676">        }</span>
+<span id="L677">        rename(&amp;mut body, site, name, &amp;fresh)?;</span>
+<span id="L678">        fresh</span>
+<span id="L679">    } else if name.contains('.') {</span>
+<span id="L680">        return Err(Error::new(</span>
+<span id="L681">            &quot;E502&quot;,</span>
+<span id="L682">            param.at,</span>
+<span id="L683">            &quot;binding requires a local name&quot;,</span>
+<span id="L684">        ));</span>
+<span id="L685">    } else {</span>
+<span id="L686">        name.clone()</span>
+<span id="L687">    };</span>
+<span id="L688">    Ok(Expr::lambda(param.at, vec![Pat::Bind(bound)], body))</span>
+<span id="L689">}</span>
+<span id="L690"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

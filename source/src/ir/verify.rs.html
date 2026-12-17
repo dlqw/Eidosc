@@ -1,0 +1,453 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/verify.rs · Eidos</title><meta name="description" content="Eidos · src/ir/verify.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/verify.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Forward proof of the transfer plan, independent of backwards liveness.</span>
+<span id="L2">mod coverage;</span>
+<span id="L3">mod effects;</span>
+<span id="L4">use super::*;</span>
+<span id="L5">use crate::solve::Solver;</span>
+<span id="L6"></span>
+<span id="L7">#[derive(Clone, Default)]</span>
+<span id="L8">struct State {</span>
+<span id="L9">    owned: Set&lt;Reg&gt;,</span>
+<span id="L10">    tags: Map&lt;Reg, String&gt;,</span>
+<span id="L11">    // Projection still requires its tag proof after a call, but a pending</span>
+<span id="L12">    // storage candidate may not keep the cell alive across that call.</span>
+<span id="L13">    reusable: Set&lt;Reg&gt;,</span>
+<span id="L14">}</span>
+<span id="L15">impl State {</span>
+<span id="L16">    fn use_value(&amp;mut self, x: Operand, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L17">        let r = x.reg();</span>
+<span id="L18">        if !self.owned.contains(&amp;r) {</span>
+<span id="L19">            return Err(invalid(at, format!(&quot;use of unavailable register %{r}&quot;)));</span>
+<span id="L20">        }</span>
+<span id="L21">        if matches!(x, Operand::Take(_)) {</span>
+<span id="L22">            self.owned.remove(&amp;r);</span>
+<span id="L23">            self.tags.remove(&amp;r);</span>
+<span id="L24">            self.reusable.remove(&amp;r);</span>
+<span id="L25">        }</span>
+<span id="L26">        Ok(())</span>
+<span id="L27">    }</span>
+<span id="L28">    fn release(&amp;mut self, regs: &amp;[Reg], at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L29">        for &amp;r in regs {</span>
+<span id="L30">            self.use_value(Operand::Take(r), at)?</span>
+<span id="L31">        }</span>
+<span id="L32">        Ok(())</span>
+<span id="L33">    }</span>
+<span id="L34">    fn finish(&amp;self, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L35">        if self.owned.is_empty() {</span>
+<span id="L36">            Ok(())</span>
+<span id="L37">        } else {</span>
+<span id="L38">            Err(invalid(</span>
+<span id="L39">                at,</span>
+<span id="L40">                format!(&quot;live values on exit: {:?}&quot;, self.owned),</span>
+<span id="L41">            ))</span>
+<span id="L42">        }</span>
+<span id="L43">    }</span>
+<span id="L44">    fn send(mut self, e: &amp;Edge, f: &amp;FunctionIr, incoming: &amp;mut [Option&lt;State&gt;]) -&gt; Result&lt;()&gt; {</span>
+<span id="L45">        let params = &amp;f.blocks[e.target].params;</span>
+<span id="L46">        if params.len() != e.args.len() {</span>
+<span id="L47">            return Err(invalid(f.at, &quot;block argument count mismatch&quot;));</span>
+<span id="L48">        }</span>
+<span id="L49">        self.release(&amp;e.drops, f.at)?;</span>
+<span id="L50">        for (&amp;v, &amp;p) in e.args.iter().zip(params) {</span>
+<span id="L51">            self.use_value(v, f.at)?;</span>
+<span id="L52">            expect(&amp;f.types[p], &amp;f.types[v.reg()], f.at)?;</span>
+<span id="L53">        }</span>
+<span id="L54">        match &amp;mut incoming[e.target] {</span>
+<span id="L55">            None =&gt; incoming[e.target] = Some(self),</span>
+<span id="L56">            Some(other) =&gt; {</span>
+<span id="L57">                if other.owned != self.owned {</span>
+<span id="L58">                    return Err(invalid(f.at, &quot;inconsistent ownership at join&quot;));</span>
+<span id="L59">                }</span>
+<span id="L60">                other.tags.retain(|k, v| self.tags.get(k) == Some(v));</span>
+<span id="L61">                other.reusable.clear();</span>
+<span id="L62">            }</span>
+<span id="L63">        }</span>
+<span id="L64">        Ok(())</span>
+<span id="L65">    }</span>
+<span id="L66">}</span>
+<span id="L67">fn expect(t: &amp;Ty, actual: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L68">    if t.alpha_equivalent(actual) {</span>
+<span id="L69">        Ok(())</span>
+<span id="L70">    } else {</span>
+<span id="L71">        Err(invalid(at, format!(&quot;expected {t}, found {actual}&quot;)))</span>
+<span id="L72">    }</span>
+<span id="L73">}</span>
+<span id="L74">fn coerce(t: &amp;Ty, actual: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L75">    if crate::effects::compatible(t, actual) {</span>
+<span id="L76">        Ok(())</span>
+<span id="L77">    } else {</span>
+<span id="L78">        Err(invalid(at, format!(&quot;expected {t}, found {actual}&quot;)))</span>
+<span id="L79">    }</span>
+<span id="L80">}</span>
+<span id="L81">fn check_args(w: &amp;World, expected: &amp;[Ty], actual: &amp;[Ty], at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L82">    if expected.len() != actual.len() {</span>
+<span id="L83">        return Err(invalid(at, &quot;argument count mismatch&quot;));</span>
+<span id="L84">    }</span>
+<span id="L85">    for (t, a) in expected.iter().zip(actual) {</span>
+<span id="L86">        if matches!(t, Ty::Forall(..) | Ty::Fn(..)) {</span>
+<span id="L87">            w.solver.isolated().accept(t, a, at)?</span>
+<span id="L88">        } else {</span>
+<span id="L89">            expect(t, a, at)?</span>
+<span id="L90">        }</span>
+<span id="L91">    }</span>
+<span id="L92">    Ok(())</span>
+<span id="L93">}</span>
+<span id="L94"></span>
+<span id="L95">pub(super) fn evidence_arity(</span>
+<span id="L96">    w: &amp;World,</span>
+<span id="L97">    c: &amp;Callee,</span>
+<span id="L98">    specialization: Option&lt;&amp;Solver&gt;,</span>
+<span id="L99">) -&gt; Option&lt;usize&gt; {</span>
+<span id="L100">    let symbol = w.names.get(&amp;c.name)?;</span>
+<span id="L101">    if !matches!(symbol.origin, Origin::Method) {</span>
+<span id="L102">        return matches!(c.evidence, Evidence::Ordinary).then_some(symbol.arity);</span>
+<span id="L103">    }</span>
+<span id="L104">    let (class, _) = symbol.bounds.first()?;</span>
+<span id="L105">    let Ty::Fn(_, effect, result) = &amp;c.signature else {</span>
+<span id="L106">        return None;</span>
+<span id="L107">    };</span>
+<span id="L108">    match &amp;c.evidence {</span>
+<span id="L109">        Evidence::Dynamic(cls) if cls == class &amp;&amp; c.signature.dynamic_receiver(class) =&gt; {</span>
+<span id="L110">            let proto = w.dynamic(cls, 0).ok()?;</span>
+<span id="L111">            let method = c.name.strip_prefix(&amp;proto.head.module)?;</span>
+<span id="L112">            let Ty::Fn(_, declared_fx, declared_result) = &amp;proto.methods.get(method)?.signature</span>
+<span id="L113">            else {</span>
+<span id="L114">                return None;</span>
+<span id="L115">            };</span>
+<span id="L116">            (effect == declared_fx &amp;&amp; result == declared_result).then_some(1)</span>
+<span id="L117">        }</span>
+<span id="L118">        Evidence::Parameter(cls)</span>
+<span id="L119">            if cls == class</span>
+<span id="L120">                &amp;&amp; !c.signature.dynamic_receiver(class)</span>
+<span id="L121">                &amp;&amp; w.method(&amp;c.name, &amp;c.signature).is_none() =&gt;</span>
+<span id="L122">        {</span>
+<span id="L123">            Some(1)</span>
+<span id="L124">        }</span>
+<span id="L125">        Evidence::Static(key) =&gt; {</span>
+<span id="L126">            let resolved = specialization.map(|solver| solver.resolve(&amp;c.signature));</span>
+<span id="L127">            let signature = resolved.as_ref().unwrap_or(&amp;c.signature);</span>
+<span id="L128">            if signature.dynamic_receiver(class)</span>
+<span id="L129">                || w.method(&amp;c.name, signature).as_ref() != Some(key)</span>
+<span id="L130">            {</span>
+<span id="L131">                return None;</span>
+<span id="L132">            }</span>
+<span id="L133">            if key == &quot;#map_array&quot; {</span>
+<span id="L134">                Some(symbol.arity)</span>
+<span id="L135">            } else {</span>
+<span id="L136">                Some(w.names.get(key)?.arity)</span>
+<span id="L137">            }</span>
+<span id="L138">        }</span>
+<span id="L139">        _ =&gt; None,</span>
+<span id="L140">    }</span>
+<span id="L141">}</span>
+<span id="L142"></span>
+<span id="L143">fn literal(s: &amp;str, ty: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L144">    let valid = match ty {</span>
+<span id="L145">        Ty::Name(n) if n == &quot;Text&quot; =&gt; crate::parse::valid_text_literal(s),</span>
+<span id="L146">        Ty::Name(n) if n == &quot;bool&quot; =&gt; matches!(s, &quot;true&quot; | &quot;false&quot;),</span>
+<span id="L147">        Ty::Name(n)</span>
+<span id="L148">            if matches!(n.as_str(), &quot;f32&quot; | &quot;f64&quot;) &amp;&amp; matches!(s, &quot;NaN&quot; | &quot;inf&quot; | &quot;-inf&quot;) =&gt;</span>
+<span id="L149">        {</span>
+<span id="L150">            true</span>
+<span id="L151">        }</span>
+<span id="L152">        _ =&gt; crate::numeric::valid_literal(s, ty),</span>
+<span id="L153">    };</span>
+<span id="L154">    if valid {</span>
+<span id="L155">        Ok(())</span>
+<span id="L156">    } else {</span>
+<span id="L157">        Err(invalid(at, format!(&quot;invalid literal {s} for {ty}&quot;)))</span>
+<span id="L158">    }</span>
+<span id="L159">}</span>
+<span id="L160"></span>
+<span id="L161">fn operation(</span>
+<span id="L162">    w: &amp;World,</span>
+<span id="L163">    m: &amp;Module,</span>
+<span id="L164">    f: &amp;FunctionIr,</span>
+<span id="L165">    i: &amp;Instruction,</span>
+<span id="L166">    state: &amp;State,</span>
+<span id="L167">    specialization: Option&lt;&amp;Solver&gt;,</span>
+<span id="L168">) -&gt; Result&lt;()&gt; {</span>
+<span id="L169">    let at = i.at;</span>
+<span id="L170">    let ty = &amp;f.types[i.dst];</span>
+<span id="L171">    let args = i</span>
+<span id="L172">        .args</span>
+<span id="L173">        .iter()</span>
+<span id="L174">        .map(|x| f.types[x.reg()].clone())</span>
+<span id="L175">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L176">    let err = || invalid(at, format!(&quot;invalid {:?} with {args:?} -&gt; {ty}&quot;, i.op));</span>
+<span id="L177">    match (&amp;i.op, args.as_slice()) {</span>
+<span id="L178">        (Op::Literal(s), []) =&gt; literal(s, ty, at),</span>
+<span id="L179">        (Op::Tuple, _) =&gt; match ty {</span>
+<span id="L180">            Ty::Tuple(fields) =&gt; check_args(w, fields, &amp;args, at),</span>
+<span id="L181">            _ =&gt; Err(err()),</span>
+<span id="L182">        },</span>
+<span id="L183">        (Op::Vector, _) =&gt; {</span>
+<span id="L184">            let (element, width) = ty.vector_shape().ok_or_else(err)?;</span>
+<span id="L185">            if args.len() != width {</span>
+<span id="L186">                return Err(err());</span>
+<span id="L187">            }</span>
+<span id="L188">            args.iter().try_for_each(|a| expect(&amp;element, a, at))</span>
+<span id="L189">        }</span>
+<span id="L190">        (Op::Array, _) if ty.root() == &quot;Array&quot; &amp;&amp; ty.parts().1.len() == 1 =&gt; {</span>
+<span id="L191">            args.iter().try_for_each(|a| expect(ty.parts().1[0], a, at))</span>
+<span id="L192">        }</span>
+<span id="L193">        (Op::Binary(op), [a, b]) =&gt; {</span>
+<span id="L194">            expect(a, b, at)?;</span>
+<span id="L195">            if matches!(op.as_str(), &quot;==&quot; | &quot;!=&quot; | &quot;&lt;&quot; | &quot;&lt;=&quot; | &quot;&gt;&quot; | &quot;&gt;=&quot;) {</span>
+<span id="L196">                let out = if a.root() == &quot;Simd&quot; {</span>
+<span id="L197">                    Ty::name(&quot;Mask&quot;).app((*a.parts().1.get(1).ok_or_else(err)?).clone())</span>
+<span id="L198">                } else {</span>
+<span id="L199">                    let class = if matches!(op.as_str(), &quot;==&quot; | &quot;!=&quot;) {</span>
+<span id="L200">                        comparison::EQUALITY</span>
+<span id="L201">                    } else {</span>
+<span id="L202">                        comparison::ORDER</span>
+<span id="L203">                    };</span>
+<span id="L204">                    let operand = specialization.map_or_else(|| a.clone(), |s| s.resolve(a));</span>
+<span id="L205">                    w.comparison(class, &amp;operand, at)</span>
+<span id="L206">                        .map_err(|e| invalid(at, e.message))?;</span>
+<span id="L207">                    Ty::name(&quot;bool&quot;)</span>
+<span id="L208">                };</span>
+<span id="L209">                expect(&amp;out, ty, at)</span>
+<span id="L210">            } else {</span>
+<span id="L211">                if !matches!(op.as_str(), &quot;+&quot; | &quot;-&quot; | &quot;*&quot; | &quot;/&quot; | &quot;%&quot;) {</span>
+<span id="L212">                    return Err(err());</span>
+<span id="L213">                }</span>
+<span id="L214">                w.dictionary_requirements(&quot;Num&quot;, a, at)</span>
+<span id="L215">                    .map_err(|e| invalid(at, e.message))?;</span>
+<span id="L216">                expect(a, ty, at)</span>
+<span id="L217">            }</span>
+<span id="L218">        }</span>
+<span id="L219">        (Op::Project(tag, index), [t]) =&gt; {</span>
+<span id="L220">            if let Some(name) = tag</span>
+<span id="L221">                &amp;&amp; state.tags.get(&amp;i.args[0].reg()) != Some(name)</span>
+<span id="L222">            {</span>
+<span id="L223">                return Err(invalid(at, &quot;field access without a dominating tag check&quot;));</span>
+<span id="L224">            }</span>
+<span id="L225">            let types = fields(w, t, tag.as_deref(), at)?;</span>
+<span id="L226">            expect(types.get(*index).ok_or_else(err)?, ty, at)</span>
+<span id="L227">        }</span>
+<span id="L228">        (Op::Construct { tag, reuse }, _) =&gt; {</span>
+<span id="L229">            if let Some(r) = reuse {</span>
+<span id="L230">                if !matches!(r, Operand::Take(_)) || !state.reusable.contains(&amp;r.reg()) {</span>
+<span id="L231">                    return Err(invalid(at, &quot;storage reuse without a live decomposition&quot;));</span>
+<span id="L232">                }</span>
+<span id="L233">                if args.is_empty() || !w.data.get(ty.root()).is_some_and(|d| d.recursive) {</span>
+<span id="L234">                    return Err(invalid(at, &quot;reuse requires a heap-allocated constructor&quot;));</span>
+<span id="L235">                }</span>
+<span id="L236">                expect(ty, &amp;f.types[r.reg()], at)?</span>
+<span id="L237">            }</span>
+<span id="L238">            check_args(w, &amp;fields(w, ty, Some(tag), at)?, &amp;args, at)</span>
+<span id="L239">        }</span>
+<span id="L240">        (Op::Invoke(key), _) =&gt; {</span>
+<span id="L241">            let child = m.bodies.get(key).ok_or_else(err)?;</span>
+<span id="L242">            let params = child.blocks[0]</span>
+<span id="L243">                .params</span>
+<span id="L244">                .iter()</span>
+<span id="L245">                .map(|&amp;r| child.types[r].clone())</span>
+<span id="L246">                .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L247">            check_args(w, &amp;params, &amp;args, at)?;</span>
+<span id="L248">            expect(&amp;child.result, ty, at)</span>
+<span id="L249">        }</span>
+<span id="L250">        (Op::Closure(key), _) =&gt; {</span>
+<span id="L251">            let body = m.bodies.get(key).ok_or_else(err)?;</span>
+<span id="L252">            expect(&amp;body.signature, ty, at)?;</span>
+<span id="L253">            let p = &amp;body.blocks[0].params;</span>
+<span id="L254">            let captures = p[..p.len() - body.arity]</span>
+<span id="L255">                .iter()</span>
+<span id="L256">                .map(|&amp;j| body.types[j].clone())</span>
+<span id="L257">                .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L258">            check_args(w, &amp;captures, &amp;args, at)</span>
+<span id="L259">        }</span>
+<span id="L260">        (Op::Quantify, [t]) if matches!(ty, Ty::Forall(..)) =&gt; {</span>
+<span id="L261">            w.solver.isolated().check_argument(ty, t, Set::new(), at)</span>
+<span id="L262">        }</span>
+<span id="L263">        (Op::Widen, [t]) if matches!(ty, Ty::Fn(..)) =&gt; coerce(ty, t, at),</span>
+<span id="L264">        (Op::Instantiate, [t]) =&gt; {</span>
+<span id="L265">            let mut solver = w.solver.isolated();</span>
+<span id="L266">            let instance = match t {</span>
+<span id="L267">                Ty::Forall(_, body) =&gt; solver.named(body, &amp;mut Map::new()),</span>
+<span id="L268">                _ =&gt; solver.instantiate(t, &amp;[], &amp;Set::new()).0,</span>
+<span id="L269">            };</span>
+<span id="L270">            // A declared scheme can permit more effects than its implementation.</span>
+<span id="L271">            solver.accept(ty, &amp;instance, at)</span>
+<span id="L272">        }</span>
+<span id="L273">        (Op::Direct(c) | Op::Partial(c), _) =&gt; {</span>
+<span id="L274">            let s = w.names.get(&amp;c.name).ok_or_else(err)?;</span>
+<span id="L275">            let mut solver = w.solver.isolated();</span>
+<span id="L276">            let additional = if matches!(s.origin, Origin::Method) {</span>
+<span id="L277">                s.bounds.get(1..).ok_or_else(err)?</span>
+<span id="L278">            } else {</span>
+<span id="L279">                &amp;[]</span>
+<span id="L280">            };</span>
+<span id="L281">            let (sig, bounds) = solver.instantiate(&amp;s.ty, additional, &amp;Set::new());</span>
+<span id="L282">            solver.unify(&amp;sig, &amp;c.signature, at)?;</span>
+<span id="L283">            if !bounds.is_empty() {</span>
+<span id="L284">                let specialize =</span>
+<span id="L285">                    |ty: &amp;Ty| specialization.map_or_else(|| ty.clone(), |s| s.resolve(ty));</span>
+<span id="L286">                if !specialize(&amp;c.signature).dynamic_receiver(&amp;s.bounds[0].0) {</span>
+<span id="L287">                    for (class, target) in bounds {</span>
+<span id="L288">                        let target = specialize(&amp;solver.resolve(&amp;target));</span>
+<span id="L289">                        w.dictionary_requirements(&amp;class, &amp;target, at)</span>
+<span id="L290">                            .map_err(|e| invalid(at, e.message))?;</span>
+<span id="L291">                    }</span>
+<span id="L292">                }</span>
+<span id="L293">            }</span>
+<span id="L294">            let arity = evidence_arity(w, c, specialization).ok_or_else(err)?;</span>
+<span id="L295">            if args.len() &gt; arity || matches!(i.op, Op::Partial(_)) != (args.len() &lt; arity) {</span>
+<span id="L296">                return Err(err());</span>
+<span id="L297">            }</span>
+<span id="L298">            let (inputs, out) = c.signature.split(args.len());</span>
+<span id="L299">            check_args(w, &amp;inputs, &amp;args, at)?;</span>
+<span id="L300">            expect(&amp;out, ty, at)</span>
+<span id="L301">        }</span>
+<span id="L302">        (Op::Apply, [Ty::Fn(input, _, out), a]) =&gt; {</span>
+<span id="L303">            check_args(</span>
+<span id="L304">                w,</span>
+<span id="L305">                std::slice::from_ref(input.as_ref()),</span>
+<span id="L306">                std::slice::from_ref(a),</span>
+<span id="L307">                at,</span>
+<span id="L308">            )?;</span>
+<span id="L309">            expect(out, ty, at)</span>
+<span id="L310">        }</span>
+<span id="L311">        (Op::Pack(table), [receiver]) =&gt; table.verify(w, ty, receiver, specialization, at),</span>
+<span id="L312">        (Op::TypeName, [_]) =&gt; expect(&amp;Ty::name(&quot;Text&quot;), ty, at),</span>
+<span id="L313">        _ =&gt; Err(err()),</span>
+<span id="L314">    }</span>
+<span id="L315">}</span>
+<span id="L316"></span>
+<span id="L317">pub(super) fn verify(f: &amp;FunctionIr, w: &amp;World, m: &amp;Module) -&gt; Result&lt;()&gt; {</span>
+<span id="L318">    verify_in(f, w, m, None)</span>
+<span id="L319">}</span>
+<span id="L320"></span>
+<span id="L321">pub(super) fn verify_in(</span>
+<span id="L322">    f: &amp;FunctionIr,</span>
+<span id="L323">    w: &amp;World,</span>
+<span id="L324">    m: &amp;Module,</span>
+<span id="L325">    specialization: Option&lt;&amp;Solver&gt;,</span>
+<span id="L326">) -&gt; Result&lt;()&gt; {</span>
+<span id="L327">    let at = f.at;</span>
+<span id="L328">    if f.blocks.is_empty() {</span>
+<span id="L329">        return Err(invalid(at, &quot;missing entry block&quot;));</span>
+<span id="L330">    }</span>
+<span id="L331">    let permitted = effects::permitted(f)?;</span>
+<span id="L332">    let mut incoming = vec![None; f.blocks.len()];</span>
+<span id="L333">    incoming[0] = Some(State::default());</span>
+<span id="L334">    let mut defined = Set::new();</span>
+<span id="L335">    for b in &amp;f.blocks {</span>
+<span id="L336">        for &amp;r in b.params.iter().chain(b.code.iter().map(|i| &amp;i.dst)) {</span>
+<span id="L337">            if r &gt;= f.types.len() || !defined.insert(r) || f.types[r].contains(&amp;Ty::Hole) {</span>
+<span id="L338">                return Err(invalid(at, &quot;invalid SSA definition&quot;));</span>
+<span id="L339">            }</span>
+<span id="L340">        }</span>
+<span id="L341">    }</span>
+<span id="L342">    let entry = &amp;f.blocks[0].params;</span>
+<span id="L343">    let (params, result) = f.signature.split(f.arity);</span>
+<span id="L344">    let start = entry</span>
+<span id="L345">        .len()</span>
+<span id="L346">        .checked_sub(f.arity)</span>
+<span id="L347">        .ok_or_else(|| invalid(at, &quot;missing parameters&quot;))?;</span>
+<span id="L348">    for (&amp;v, t) in entry[start..].iter().zip(params) {</span>
+<span id="L349">        expect(&amp;t, &amp;f.types[v], at)?</span>
+<span id="L350">    }</span>
+<span id="L351">    expect(&amp;result, &amp;f.result, at)?;</span>
+<span id="L352">    let order = ownership::order(f)?;</span>
+<span id="L353">    for &amp;id in &amp;order {</span>
+<span id="L354">        let b = &amp;f.blocks[id];</span>
+<span id="L355">        let Some(mut state) = incoming[id].take() else {</span>
+<span id="L356">            if b.code.is_empty() &amp;&amp; matches!(b.end, End::Fail) {</span>
+<span id="L357">                continue;</span>
+<span id="L358">            }</span>
+<span id="L359">            return Err(invalid(at, &quot;unreachable executable block&quot;));</span>
+<span id="L360">        };</span>
+<span id="L361">        state.owned.extend(b.params.iter());</span>
+<span id="L362">        state.release(&amp;b.discard, at)?;</span>
+<span id="L363">        for i in &amp;b.code {</span>
+<span id="L364">            if i.args.iter().any(|x| !state.owned.contains(&amp;x.reg())) {</span>
+<span id="L365">                return Err(invalid(i.at, &quot;undefined operand&quot;));</span>
+<span id="L366">            }</span>
+<span id="L367">            if let Op::Construct { reuse: Some(x), .. } = &amp;i.op</span>
+<span id="L368">                &amp;&amp; !state.owned.contains(&amp;x.reg())</span>
+<span id="L369">            {</span>
+<span id="L370">                return Err(invalid(i.at, &quot;invalid reuse candidate&quot;));</span>
+<span id="L371">            }</span>
+<span id="L372">            operation(w, m, f, i, &amp;state, specialization)?;</span>
+<span id="L373">            effects::check(&amp;permitted, f, m, i)?;</span>
+<span id="L374">            match &amp;i.op {</span>
+<span id="L375">                Op::Direct(_) | Op::Invoke(_) | Op::Apply =&gt; state.reusable.clear(),</span>
+<span id="L376">                Op::Project(Some(_), _) =&gt; {</span>
+<span id="L377">                    state.reusable.insert(i.args[0].reg());</span>
+<span id="L378">                }</span>
+<span id="L379">                _ =&gt; {}</span>
+<span id="L380">            }</span>
+<span id="L381">            for &amp;v in &amp;i.args {</span>
+<span id="L382">                state.use_value(v, i.at)?</span>
+<span id="L383">            }</span>
+<span id="L384">            if let Op::Construct { reuse: Some(r), .. } = &amp;i.op {</span>
+<span id="L385">                state.use_value(*r, i.at)?</span>
+<span id="L386">            }</span>
+<span id="L387">            if !i.unused {</span>
+<span id="L388">                state.owned.insert(i.dst);</span>
+<span id="L389">            }</span>
+<span id="L390">        }</span>
+<span id="L391">        match &amp;b.end {</span>
+<span id="L392">            End::Unset =&gt; return Err(invalid(at, &quot;missing terminator&quot;)),</span>
+<span id="L393">            End::Fail =&gt; state.finish(at)?,</span>
+<span id="L394">            End::Return(v) =&gt; {</span>
+<span id="L395">                state.use_value(*v, at)?;</span>
+<span id="L396">                let actual = &amp;f.types[v.reg()];</span>
+<span id="L397">                coerce(&amp;f.result, actual, at)?;</span>
+<span id="L398">                state.finish(at)?</span>
+<span id="L399">            }</span>
+<span id="L400">            End::Jump(e) =&gt; {</span>
+<span id="L401">                state.reusable.clear();</span>
+<span id="L402">                state.send(e, f, &amp;mut incoming)?;</span>
+<span id="L403">            }</span>
+<span id="L404">            End::Branch(test, v, a, b) =&gt; {</span>
+<span id="L405">                state.use_value(*v, at)?;</span>
+<span id="L406">                let t = &amp;f.types[v.reg()];</span>
+<span id="L407">                let mut yes = state.clone();</span>
+<span id="L408">                match test {</span>
+<span id="L409">                    Test::True =&gt; expect(&amp;Ty::name(&quot;bool&quot;), t, at)?,</span>
+<span id="L410">                    Test::Tag(n) =&gt; {</span>
+<span id="L411">                        let fields = fields(w, t, Some(n), at)?;</span>
+<span id="L412">                        if yes.owned.contains(&amp;v.reg()) {</span>
+<span id="L413">                            yes.tags.insert(v.reg(), n.clone());</span>
+<span id="L414">                            if !fields.is_empty() {</span>
+<span id="L415">                                yes.reusable.insert(v.reg());</span>
+<span id="L416">                            }</span>
+<span id="L417">                        }</span>
+<span id="L418">                    }</span>
+<span id="L419">                    Test::Literal(s) =&gt; literal(s, t, at)?,</span>
+<span id="L420">                }</span>
+<span id="L421">                yes.send(a, f, &amp;mut incoming)?;</span>
+<span id="L422">                state.reusable.clear();</span>
+<span id="L423">                state.send(b, f, &amp;mut incoming)?</span>
+<span id="L424">            }</span>
+<span id="L425">        }</span>
+<span id="L426">    }</span>
+<span id="L427">    coverage::verify(f, w, &amp;order)</span>
+<span id="L428">}</span>
+<span id="L429"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

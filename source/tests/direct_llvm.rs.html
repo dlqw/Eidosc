@@ -1,0 +1,2519 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/direct_llvm.rs · Eidos</title><meta name="description" content="Eidos · tests/direct_llvm.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/direct_llvm.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">#[path = &quot;support/allocator.rs&quot;]</span>
+<span id="L2">mod allocator;</span>
+<span id="L3">use eidosc::{Build, CheckedProgram, Emit};</span>
+<span id="L4">use std::{fs, path::PathBuf, process::Command};</span>
+<span id="L5"></span>
+<span id="L6">fn build(output: PathBuf, emit: Emit) -&gt; Build {</span>
+<span id="L7">    Build {</span>
+<span id="L8">        emit,</span>
+<span id="L9">        output,</span>
+<span id="L10">        native_cpu: false,</span>
+<span id="L11">        scalar: false,</span>
+<span id="L12">        links: vec![],</span>
+<span id="L13">    }</span>
+<span id="L14">}</span>
+<span id="L15">fn run(source: &amp;str, allocations: Option&lt;usize&gt;) -&gt; String {</span>
+<span id="L16">    measured(source, allocations, None)</span>
+<span id="L17">}</span>
+<span id="L18">fn measured(source: &amp;str, allocations: Option&lt;usize&gt;, retains: Option&lt;usize&gt;) -&gt; String {</span>
+<span id="L19">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L20">    let file = dir.path().join(&quot;input.eidos&quot;);</span>
+<span id="L21">    fs::write(&amp;file, source).unwrap();</span>
+<span id="L22">    let mut cmd = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;));</span>
+<span id="L23">    cmd.env(&quot;RUSTC&quot;, dir.path().join(&quot;missing-rustc&quot;))</span>
+<span id="L24">        .arg(&quot;run&quot;)</span>
+<span id="L25">        .arg(file);</span>
+<span id="L26">    if cfg!(feature = &quot;asan-tests&quot;) {</span>
+<span id="L27">        cmd.args([&quot;--sanitize&quot;, &quot;address&quot;]);</span>
+<span id="L28">    }</span>
+<span id="L29">    if let Some(expected) = allocations {</span>
+<span id="L30">        // Observe allocator calls and, when requested, count each increment</span>
+<span id="L31">        // of a non-static reference. Keep the generated RC operations intact.</span>
+<span id="L32">        let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L33">        let mut unit = program.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L34">        if cfg!(feature = &quot;asan-tests&quot;) {</span>
+<span id="L35">            unit.enable_address_sanitizer().unwrap();</span>
+<span id="L36">        }</span>
+<span id="L37">        let obj = allocator::instrument(&amp;mut unit, dir.path(), retains.is_some());</span>
+<span id="L38">        let bin = dir</span>
+<span id="L39">            .path()</span>
+<span id="L40">            .join(&quot;test&quot;)</span>
+<span id="L41">            .with_extension(Emit::Exe.extension());</span>
+<span id="L42">        let mut config = build(bin.clone(), Emit::Exe);</span>
+<span id="L43">        config.links.push(obj);</span>
+<span id="L44">        config.write_llvm(&amp;unit).unwrap();</span>
+<span id="L45">        cmd = Command::new(bin);</span>
+<span id="L46">        let output = cmd.output().unwrap();</span>
+<span id="L47">        assert!(output.status.success(), &quot;{output:?}&quot;);</span>
+<span id="L48">        assert_eq!(</span>
+<span id="L49">            String::from_utf8(output.stderr).unwrap().trim(),</span>
+<span id="L50">            format!(</span>
+<span id="L51">                &quot;{expected} {expected}{}&quot;,</span>
+<span id="L52">                retains.map(|n| format!(&quot; {n}&quot;)).unwrap_or_default()</span>
+<span id="L53">            )</span>
+<span id="L54">        );</span>
+<span id="L55">        return String::from_utf8(output.stdout)</span>
+<span id="L56">            .unwrap()</span>
+<span id="L57">            .replace(&quot;\r\n&quot;, &quot;\n&quot;);</span>
+<span id="L58">    }</span>
+<span id="L59">    let out = cmd.output().unwrap();</span>
+<span id="L60">    assert!(</span>
+<span id="L61">        out.status.success(),</span>
+<span id="L62">        &quot;{}&quot;,</span>
+<span id="L63">        String::from_utf8_lossy(&amp;out.stderr)</span>
+<span id="L64">    );</span>
+<span id="L65">    String::from_utf8(out.stdout).unwrap().replace(&quot;\r\n&quot;, &quot;\n&quot;)</span>
+<span id="L66">}</span>
+<span id="L67"></span>
+<span id="L68">#[test]</span>
+<span id="L69">fn published_closures_share_nested_graphs_and_balance_concurrent_frees() {</span>
+<span id="L70">    observed_threads(</span>
+<span id="L71">        include_str!(&quot;fixtures/parallel.eidos&quot;),</span>
+<span id="L72">        &quot;tests/fixtures/parallel.c&quot;,</span>
+<span id="L73">        &quot;verify&quot;,</span>
+<span id="L74">    );</span>
+<span id="L75">}</span>
+<span id="L76"></span>
+<span id="L77">#[test]</span>
+<span id="L78">fn registered_callbacks_keep_an_inflight_reference_and_reject_stale_tokens() {</span>
+<span id="L79">    observed_threads(</span>
+<span id="L80">        include_str!(&quot;fixtures/callbacks.eidos&quot;),</span>
+<span id="L81">        &quot;tests/fixtures/callbacks.c&quot;,</span>
+<span id="L82">        &quot;main&quot;,</span>
+<span id="L83">    );</span>
+<span id="L84">}</span>
+<span id="L85"></span>
+<span id="L86">fn observed_threads(source: &amp;str, fixture: &amp;str, entry: &amp;str) {</span>
+<span id="L87">    observe_runtime(source, fixture, entry, |ir| ir)</span>
+<span id="L88">}</span>
+<span id="L89"></span>
+<span id="L90">#[test]</span>
+<span id="L91">fn nested_file_scopes_close_once_in_reverse_order_and_release_captures() {</span>
+<span id="L92">    observe_runtime(</span>
+<span id="L93">        include_str!(&quot;fixtures/scope_lifetime.eidos&quot;),</span>
+<span id="L94">        &quot;tests/fixtures/scope_lifetime.c&quot;,</span>
+<span id="L95">        &quot;main&quot;,</span>
+<span id="L96">        |ir| {</span>
+<span id="L97">            ir.replace(&quot;@eidos_rt_open(&quot;, &quot;@observed_open(&quot;)</span>
+<span id="L98">                .replace(&quot;@eidos_rt_close(&quot;, &quot;@observed_close(&quot;)</span>
+<span id="L99">        },</span>
+<span id="L100">    );</span>
+<span id="L101">}</span>
+<span id="L102"></span>
+<span id="L103">#[test]</span>
+<span id="L104">fn nested_joins_release_worker_permits_and_owners_on_launch_failure() {</span>
+<span id="L105">    observe_runtime(</span>
+<span id="L106">        include_str!(&quot;fixtures/nested.eidos&quot;),</span>
+<span id="L107">        &quot;tests/fixtures/nested.c&quot;,</span>
+<span id="L108">        &quot;verify&quot;,</span>
+<span id="L109">        |ir| {</span>
+<span id="L110">            let platform = if cfg!(windows) {</span>
+<span id="L111">                &quot;@_beginthreadex(&quot;</span>
+<span id="L112">            } else {</span>
+<span id="L113">                &quot;@pthread_create(&quot;</span>
+<span id="L114">            };</span>
+<span id="L115">            let mut checked = ir</span>
+<span id="L116">                .replace(platform, &quot;@observed_create(&quot;)</span>
+<span id="L117">                .replace(&quot;call i32 @parallel.cpus()&quot;, &quot;call i32 @observed_cpus()&quot;)</span>
+<span id="L118">                .replace(</span>
+<span id="L119">                    &quot;call void @parallel.wait(ptr %thread)&quot;,</span>
+<span id="L120">                    &quot;call void @parallel.wait(ptr %thread)\n  call void @observed_completion()&quot;,</span>
+<span id="L121">                );</span>
+<span id="L122">            checked.push_str(include_str!(&quot;fixtures/nested.ll&quot;));</span>
+<span id="L123">            checked</span>
+<span id="L124">        },</span>
+<span id="L125">    );</span>
+<span id="L126">}</span>
+<span id="L127"></span>
+<span id="L128">fn observe_runtime(</span>
+<span id="L129">    source: &amp;str,</span>
+<span id="L130">    fixture: &amp;str,</span>
+<span id="L131">    entry: &amp;str,</span>
+<span id="L132">    observe: impl FnOnce(String) -&gt; String,</span>
+<span id="L133">) {</span>
+<span id="L134">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L135">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L136">    let mut unit = program.compile_llvm(Some(entry), None).unwrap();</span>
+<span id="L137">    let obj = dir.path().join(&quot;reference.o&quot;);</span>
+<span id="L138">    let mut clang = Command::new(std::env::var_os(&quot;CLANG&quot;).unwrap_or_else(|| &quot;clang&quot;.into()));</span>
+<span id="L139">    if cfg!(all(feature = &quot;tsan-tests&quot;, target_os = &quot;linux&quot;)) {</span>
+<span id="L140">        unit.sanitize(eidosc::Sanitizer::Thread).unwrap();</span>
+<span id="L141">        clang.arg(&quot;-fsanitize=thread&quot;);</span>
+<span id="L142">    } else if cfg!(feature = &quot;asan-tests&quot;) {</span>
+<span id="L143">        unit.enable_address_sanitizer().unwrap();</span>
+<span id="L144">        clang.arg(&quot;-fsanitize=address&quot;);</span>
+<span id="L145">    }</span>
+<span id="L146">    unit.source = observe(</span>
+<span id="L147">        unit.source</span>
+<span id="L148">            .replace(&quot;@malloc(&quot;, &quot;@observed_alloc(&quot;)</span>
+<span id="L149">            .replace(&quot;@free(&quot;, &quot;@observed_free(&quot;),</span>
+<span id="L150">    );</span>
+<span id="L151">    let output = clang</span>
+<span id="L152">        .args([&quot;-O2&quot;, &quot;-std=c11&quot;, &quot;-DOBSERVE_RC&quot;, &quot;-c&quot;, fixture, &quot;-o&quot;])</span>
+<span id="L153">        .arg(&amp;obj)</span>
+<span id="L154">        .output()</span>
+<span id="L155">        .unwrap();</span>
+<span id="L156">    assert!(output.status.success(), &quot;{output:?}&quot;);</span>
+<span id="L157">    let path = dir</span>
+<span id="L158">        .path()</span>
+<span id="L159">        .join(&quot;publish&quot;)</span>
+<span id="L160">        .with_extension(Emit::Exe.extension());</span>
+<span id="L161">    let mut cfg = build(path.clone(), Emit::Exe);</span>
+<span id="L162">    cfg.links.push(obj);</span>
+<span id="L163">    cfg.write_llvm(&amp;unit).unwrap();</span>
+<span id="L164">    let output = Command::new(path).output().unwrap();</span>
+<span id="L165">    assert!(output.status.success(), &quot;{output:?}&quot;);</span>
+<span id="L166">    assert_eq!(</span>
+<span id="L167">        String::from_utf8_lossy(&amp;output.stdout).trim(),</span>
+<span id="L168">        &quot;1&quot;,</span>
+<span id="L169">        &quot;{output:?}&quot;</span>
+<span id="L170">    );</span>
+<span id="L171">}</span>
+<span id="L172"></span>
+<span id="L173">#[test]</span>
+<span id="L174">fn allocation_contract_follows_direct_fold_callbacks() {</span>
+<span id="L175">    let src = &quot;</span>
+<span id="L176">        scale :: i32 -&gt; i32 -&gt; i32 -&gt; i32 { (x,a,b) =&gt; a+x*b }</span>
+<span id="L177">        @noalloc sum :: i32 -&gt; Array(i32) -&gt; (i32,i32,i32) {</span>
+<span id="L178">            (x,xs) =&gt; (fold(fn(a,b){a+x*b},0,xs), fold(scale(x),0,xs),</span>
+<span id="L179">                       fold(fn(a,b){a+len(xs)+b},0,xs))</span>
+<span id="L180">        }</span>
+<span id="L181">        main :: () =&gt; sum(2,[1,2,3]);&quot;;</span>
+<span id="L182">    assert_eq!(run(src, Some(1)), &quot;(12, 12, 15)\n&quot;);</span>
+<span id="L183">    for (expr, body) in [(&quot;a+x*b}&quot;, &quot;sum$lambda&quot;), (&quot;a+x*b }&quot;, &quot;scale&quot;)] {</span>
+<span id="L184">        let bad = src.replace(expr, &quot;a+len([x,b]) }&quot;);</span>
+<span id="L185">        let error = eidosc::check(&amp;bad).unwrap_err();</span>
+<span id="L186">        assert_eq!(error.code, &quot;E601&quot;);</span>
+<span id="L187">        assert!(error.message.contains(&amp;format!(&quot;sum -&gt; {body}&quot;)), &quot;{error}&quot;);</span>
+<span id="L188">        assert_eq!(error.at, bad.find(&quot;[x,b]&quot;).unwrap());</span>
+<span id="L189">    }</span>
+<span id="L190">}</span>
+<span id="L191"></span>
+<span id="L192">#[test]</span>
+<span id="L193">fn explicit_library_entry_packs_the_matching_runtime_without_invoking_rustc() {</span>
+<span id="L194">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L195">    let archive = dir.path().join(&quot;bundle.a&quot;);</span>
+<span id="L196">    let exe = dir</span>
+<span id="L197">        .path()</span>
+<span id="L198">        .join(&quot;check&quot;)</span>
+<span id="L199">        .with_extension(Emit::Exe.extension());</span>
+<span id="L200">    let status = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L201">        .env(&quot;RUSTC&quot;, dir.path().join(&quot;missing-rustc&quot;))</span>
+<span id="L202">        .env_remove(&quot;EIDOS_FORMAT_OBJECT&quot;)</span>
+<span id="L203">        .args([</span>
+<span id="L204">            &quot;emit&quot;,</span>
+<span id="L205">            &quot;examples/simd.eidos&quot;,</span>
+<span id="L206">            &quot;--entry&quot;,</span>
+<span id="L207">            &quot;main&quot;,</span>
+<span id="L208">            &quot;--emit&quot;,</span>
+<span id="L209">            &quot;lib&quot;,</span>
+<span id="L210">            &quot;-o&quot;,</span>
+<span id="L211">        ])</span>
+<span id="L212">        .arg(&amp;archive)</span>
+<span id="L213">        .status()</span>
+<span id="L214">        .unwrap();</span>
+<span id="L215">    assert!(status.success());</span>
+<span id="L216">    let status = Command::new(std::env::var_os(&quot;CLANG&quot;).unwrap_or_else(|| &quot;clang&quot;.into()))</span>
+<span id="L217">        .arg(&amp;archive)</span>
+<span id="L218">        .arg(&quot;-o&quot;)</span>
+<span id="L219">        .arg(&amp;exe)</span>
+<span id="L220">        .status()</span>
+<span id="L221">        .unwrap();</span>
+<span id="L222">    assert!(status.success());</span>
+<span id="L223">    let result = Command::new(exe).output().unwrap();</span>
+<span id="L224">    assert!(result.status.success());</span>
+<span id="L225">    assert_eq!(</span>
+<span id="L226">        String::from_utf8(result.stdout).unwrap().trim(),</span>
+<span id="L227">        &quot;([3.0, 5.0, 7.0, 9.0], [3.0, 5.0, 7.0, 9.0, 11.0])&quot;</span>
+<span id="L228">    );</span>
+<span id="L229">}</span>
+<span id="L230"></span>
+<span id="L231">#[test]</span>
+<span id="L232">fn thread_sanitizer_instruments_the_generated_parallel_object() {</span>
+<span id="L233">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L234">    let output = dir.path().join(&quot;race.o&quot;);</span>
+<span id="L235">    let mut cmd = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;));</span>
+<span id="L236">    cmd.args([</span>
+<span id="L237">        &quot;emit&quot;,</span>
+<span id="L238">        &quot;examples/parallel.eidos&quot;,</span>
+<span id="L239">        &quot;--entry&quot;,</span>
+<span id="L240">        &quot;main&quot;,</span>
+<span id="L241">        &quot;--target&quot;,</span>
+<span id="L242">        &quot;x86_64-unknown-linux-gnu&quot;,</span>
+<span id="L243">        &quot;--emit&quot;,</span>
+<span id="L244">        &quot;obj&quot;,</span>
+<span id="L245">        &quot;--sanitize&quot;,</span>
+<span id="L246">        &quot;thread&quot;,</span>
+<span id="L247">        &quot;-o&quot;,</span>
+<span id="L248">    ])</span>
+<span id="L249">    .arg(&amp;output);</span>
+<span id="L250">    let result = cmd.output().unwrap();</span>
+<span id="L251">    assert!(result.status.success(), &quot;{result:?}&quot;);</span>
+<span id="L252">    let bytes = fs::read(&amp;output).unwrap();</span>
+<span id="L253">    let object = String::from_utf8_lossy(&amp;bytes);</span>
+<span id="L254">    for name in [</span>
+<span id="L255">        &quot;__tsan_atomic64_fetch_sub&quot;,</span>
+<span id="L256">        &quot;__tsan_atomic64_fetch_add&quot;,</span>
+<span id="L257">        &quot;__tsan_func_entry&quot;,</span>
+<span id="L258">    ] {</span>
+<span id="L259">        assert!(object.contains(name), &quot;{name}&quot;);</span>
+<span id="L260">    }</span>
+<span id="L261">    let duplicate = cmd.args([&quot;--sanitize&quot;, &quot;address&quot;]).output().unwrap();</span>
+<span id="L262">    assert!(!duplicate.status.success());</span>
+<span id="L263">    assert!(String::from_utf8_lossy(&amp;duplicate.stderr).contains(&quot;cannot be combined&quot;));</span>
+<span id="L264">    assert_eq!(fs::read(output).unwrap(), bytes);</span>
+<span id="L265">}</span>
+<span id="L266"></span>
+<span id="L267">#[test]</span>
+<span id="L268">fn parallel_runtime_is_selected_only_when_needed() {</span>
+<span id="L269">    let simple = CheckedProgram::analyze(&quot;main :: () =&gt; [1,2,3];&quot;)</span>
+<span id="L270">        .unwrap()</span>
+<span id="L271">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L272">        .unwrap();</span>
+<span id="L273">    assert!(!simple.source.contains(&quot;atomic&quot;) &amp;&amp; !simple.source.contains(&quot;parallel.start&quot;));</span>
+<span id="L274">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L275">    let p = CheckedProgram::analyze(include_str!(&quot;../examples/parallel.eidos&quot;)).unwrap();</span>
+<span id="L276">    for target in [</span>
+<span id="L277">        &quot;x86_64-unknown-linux-gnu&quot;,</span>
+<span id="L278">        &quot;aarch64-unknown-linux-gnu&quot;,</span>
+<span id="L279">        &quot;aarch64-apple-darwin&quot;,</span>
+<span id="L280">        &quot;x86_64-pc-windows-msvc&quot;,</span>
+<span id="L281">    ] {</span>
+<span id="L282">        let unit = p.compile_llvm(Some(&quot;main&quot;), Some(target)).unwrap();</span>
+<span id="L283">        assert!(unit.source.contains(&quot;atomicrmw sub ptr %p&quot;));</span>
+<span id="L284">        assert!(unit.source.contains(if target.contains(&quot;windows&quot;) {</span>
+<span id="L285">            &quot;@_beginthreadex&quot;</span>
+<span id="L286">        } else {</span>
+<span id="L287">            &quot;@pthread_create&quot;</span>
+<span id="L288">        }));</span>
+<span id="L289">        build(dir.path().join(&quot;parallel.o&quot;), Emit::Object)</span>
+<span id="L290">            .write_llvm(&amp;unit)</span>
+<span id="L291">            .unwrap();</span>
+<span id="L292">    }</span>
+<span id="L293">}</span>
+<span id="L294"></span>
+<span id="L295">#[test]</span>
+<span id="L296">fn unicode_command_line_is_shared_by_the_interpreter_and_native_entry() {</span>
+<span id="L297">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L298">    let file = dir.path().join(&quot;arguments.eidos&quot;);</span>
+<span id="L299">    fs::write(&amp;file, &quot;main :: () =&gt; (args(),len(args()));&quot;).unwrap();</span>
+<span id="L300">    for mode in [&quot;interpret&quot;, &quot;run&quot;] {</span>
+<span id="L301">        for arguments in [</span>
+<span id="L302">            vec![],</span>
+<span id="L303">            vec![&quot;&quot;, &quot;--native&quot;, &quot;two words&quot;, &quot;图形🥑&quot;, &quot;a\\\&quot;b&quot;],</span>
+<span id="L304">        ] {</span>
+<span id="L305">            let out = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L306">                .env(&quot;RUSTC&quot;, dir.path().join(&quot;missing-rustc&quot;))</span>
+<span id="L307">                .arg(mode)</span>
+<span id="L308">                .arg(&amp;file)</span>
+<span id="L309">                .args([&quot;--backend&quot;, &quot;llvm&quot;, &quot;--&quot;])</span>
+<span id="L310">                .args(&amp;arguments)</span>
+<span id="L311">                .output()</span>
+<span id="L312">                .unwrap();</span>
+<span id="L313">            assert!(</span>
+<span id="L314">                out.status.success(),</span>
+<span id="L315">                &quot;{}&quot;,</span>
+<span id="L316">                String::from_utf8_lossy(&amp;out.stderr)</span>
+<span id="L317">            );</span>
+<span id="L318">            assert_eq!(</span>
+<span id="L319">                String::from_utf8(out.stdout).unwrap().trim(),</span>
+<span id="L320">                format!(&quot;({arguments:?}, {})&quot;, arguments.len())</span>
+<span id="L321">            );</span>
+<span id="L322">        }</span>
+<span id="L323">    }</span>
+<span id="L324">}</span>
+<span id="L325">#[test]</span>
+<span id="L326">fn llvm_cli_executes_without_rustc() {</span>
+<span id="L327">    let src = &quot;</span>
+<span id="L328">        id :: (x) =&gt; x;</span>
+<span id="L329">        sum :: i32 -&gt; i32 -&gt; i32 { (0,a) =&gt; a, (n,a) =&gt; sum(n-1,a+n) }</span>
+<span id="L330">        lift :: Option(i32) -&gt; Option((i32,bool)) { (v) =&gt; Some((v?,true)) }</span>
+<span id="L331">        main :: () {</span>
+<span id="L332">            x := Some(40) orelse trace(1);</span>
+<span id="L333">            (sum(10,0), lift(None),lift(Some(id(x+2))),true || trace(false),trace(42/2),id(false))</span>
+<span id="L334">        }&quot;;</span>
+<span id="L335">    assert_eq!(run(src, None), eidosc::interpret(src, &quot;main&quot;).unwrap());</span>
+<span id="L336">}</span>
+<span id="L337">#[test]</span>
+<span id="L338">fn staged_calls_and_rank_two_parameters_agree() {</span>
+<span id="L339">    for src in [</span>
+<span id="L340">        include_str!(&quot;../examples/readings.eidos&quot;),</span>
+<span id="L341">        include_str!(&quot;../examples/options.eidos&quot;),</span>
+<span id="L342">        include_str!(&quot;../examples/results.eidos&quot;),</span>
+<span id="L343">        include_str!(&quot;../examples/dynamic.eidos&quot;),</span>
+<span id="L344">        include_str!(&quot;../examples/builder.eidos&quot;),</span>
+<span id="L345">        include_str!(&quot;../examples/simd.eidos&quot;),</span>
+<span id="L346">        include_str!(&quot;../examples/constants.eidos&quot;),</span>
+<span id="L347">        include_str!(&quot;../examples/graph.eidos&quot;),</span>
+<span id="L348">        include_str!(&quot;../examples/effects.eidos&quot;),</span>
+<span id="L349">        include_str!(&quot;../examples/polymorphism.eidos&quot;),</span>
+<span id="L350">        &quot;first :: (x,y) =&gt; x; main :: () { f := first(Cons(1,Nil)); (f(true), f(2)) }&quot;,</span>
+<span id="L351">        &quot;apply :: (i32 -&gt;{IO} i32) -&gt; i32 -&gt;{IO} i32 { (f,x) =&gt; f(x) }</span>
+<span id="L352">         main :: () { c := Cons(4); (apply(trace,2), c(Nil)) }&quot;,</span>
+<span id="L353">    ] {</span>
+<span id="L354">        assert_eq!(run(src, None), eidosc::interpret(src, &quot;main&quot;).unwrap());</span>
+<span id="L355">    }</span>
+<span id="L356">}</span>
+<span id="L357">#[test]</span>
+<span id="L358">fn graph_keys_and_edges_remain_valid_only_in_their_own_snapshot() {</span>
+<span id="L359">    let source = r#&quot;</span>
+<span id="L360">        main :: () {</span>
+<span id="L361">            (one,a) := Graph.insert(Graph.empty(),[show(10)]);</span>
+<span id="L362">            (two,b) := Graph.insert(one,[show(20)]);</span>
+<span id="L363">            (three,c) := Graph.insert(two,[show(30)]);</span>
+<span id="L364">            cycle := Graph.connect(Graph.connect(Graph.connect(three,a,b),a,a),b,a);</span>
+<span id="L365">            duplicate := Graph.connect(cycle,a,b);</span>
+<span id="L366">            removed := Graph.remove(Graph.remove(duplicate,a),a);</span>
+<span id="L367">            (newer,d) := Graph.insert(removed,[show(40)]);</span>
+<span id="L368">            stale := Graph.connect(Graph.connect(newer,a,d),b,a);</span>
+<span id="L369">            read := Graph.get(stale);</span>
+<span id="L370">            (a,d,a == d,Graph.neighbors(duplicate,a),Graph.neighbors(stale,b),</span>
+<span id="L371">             Graph.neighbors(one,c),Graph.neighbors(stale,a),Graph.get(cycle,a),</span>
+<span id="L372">             read(a),read(d),read(c),Graph.get(removed,d),show(stale))</span>
+<span id="L373">        }&quot;#;</span>
+<span id="L374">    assert_eq!(</span>
+<span id="L375">        run(source, None),</span>
+<span id="L376">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L377">    );</span>
+<span id="L378">}</span>
+<span id="L379">#[test]</span>
+<span id="L380">fn quantified_callbacks_forward_project_and_capture_typed_entries() {</span>
+<span id="L381">    for source in [</span>
+<span id="L382">        &quot;ignore :: (x,y) =&gt; x;</span>
+<span id="L383">         choose :: (forall a. a -&gt; b) -&gt; (b,b) { (f) =&gt; (f(1),f(false)) }</span>
+<span id="L384">         main :: () =&gt; choose(ignore(42));&quot;,</span>
+<span id="L385">        &quot;id :: (x) =&gt; x;</span>
+<span id="L386">         num :: (forall a. a -&gt; a) -&gt; i32 { (f) =&gt; f(42) }</span>
+<span id="L387">         flag :: (forall a. a -&gt; a) -&gt; bool { (f) =&gt; f(true) }</span>
+<span id="L388">         relay :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (num(f), flag(f)) }</span>
+<span id="L389">         main :: () =&gt; relay(id);&quot;,</span>
+<span id="L390">        &quot;id :: (x) =&gt; x;</span>
+<span id="L391">         capt :: (forall a. a -&gt; a) -&gt; i32 -&gt; (bool,i32) { (f) =&gt; x =&gt; (f(true),f(x)) }</span>
+<span id="L392">         main :: () =&gt; capt(id, 3);&quot;,</span>
+<span id="L393">        &quot;id :: (x) =&gt; x;</span>
+<span id="L394">         walk :: (forall a. a -&gt; a) -&gt; i32 -&gt; bool {</span>
+<span id="L395">            (f,0) =&gt; f(true),</span>
+<span id="L396">            (f,n) =&gt; walk(f,f(n-1)),</span>
+<span id="L397">         }</span>
+<span id="L398">         main :: () =&gt; walk(id,50);&quot;,</span>
+<span id="L399">        r#&quot;first :: (x,y) =&gt; x;</span>
+<span id="L400">        main :: () {</span>
+<span id="L401">            f := first(Cons(1,Nil));</span>
+<span id="L402">            use := x =&gt; (f(true),f(x));</span>
+<span id="L403">            (f(show(1)),use(2),use(&quot;ok&quot;),use(false))</span>
+<span id="L404">        }&quot;#,</span>
+<span id="L405">        r#&quot;keep :: (value,x) =&gt; value;</span>
+<span id="L406">        step :: (forall a. a -&gt; List(i32)) -&gt; i32 -&gt; (List(i32),List(i32)) {</span>
+<span id="L407">            (f, x) =&gt; (f(x), f(true))</span>
+<span id="L408">        }</span>
+<span id="L409">        dispatch :: (forall a. a -&gt; List(i32)) -&gt; (List(i32),List(i32),List(i32)) {</span>
+<span id="L410">            (f) =&gt; {</span>
+<span id="L411">                invoke := x =&gt; f(x);</span>
+<span id="L412">                (a,b) := step(f,3);</span>
+<span id="L413">                (invoke(&quot;example&quot;),a,b)</span>
+<span id="L414">            }</span>
+<span id="L415">        }</span>
+<span id="L416">        main :: () =&gt; dispatch(keep(trace(Cons(1,Nil))));&quot;#,</span>
+<span id="L417">    ] {</span>
+<span id="L418">        assert_eq!(</span>
+<span id="L419">            run(source, None),</span>
+<span id="L420">            eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L421">        );</span>
+<span id="L422">    }</span>
+<span id="L423">}</span>
+<span id="L424">#[test]</span>
+<span id="L425">fn fixed_width_arithmetic_and_integer_vectors_agree() {</span>
+<span id="L426">    let source = &quot;</span>
+<span id="L427">        square :: u64 -&gt; u64 { (x) =&gt; x*x }</span>
+<span id="L428">        signed :: Simd(i16,3) -&gt; Simd(i16,3) -&gt; (Array(i16),Array(i16)) {</span>
+<span id="L429">            (x,y) =&gt; (lanes(x/y),lanes(x%y))</span>
+<span id="L430">        }</span>
+<span id="L431">        unsigned :: Simd(u64,2) -&gt; Simd(u64,2) -&gt; Array(u64) {</span>
+<span id="L432">            (x,y) =&gt; lanes(x/y)</span>
+<span id="L433">        }</span>
+<span id="L434">        main :: () =&gt; (square(18446744073709551615),</span>
+<span id="L435">            signed(load([-11,0,32767],0) orelse splat(0),splat(3)),</span>
+<span id="L436">            unsigned(splat(18446744073709551615),splat(2)));&quot;;</span>
+<span id="L437">    let expected =</span>
+<span id="L438">        &quot;(1, ([-3, 0, 10922], [-2, 0, 1]), [9223372036854775807, 9223372036854775807])\n&quot;;</span>
+<span id="L439">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L440">    assert_eq!(run(source, None), expected);</span>
+<span id="L441">    let bad = &quot;div :: i8 -&gt; i8 -&gt; i8 { (x,y) =&gt; x/y } main :: () =&gt; div(-128,-1);&quot;;</span>
+<span id="L442">    assert_eq!(eidosc::interpret(bad, &quot;main&quot;).unwrap_err().code, &quot;E504&quot;);</span>
+<span id="L443">}</span>
+<span id="L444">#[test]</span>
+<span id="L445">fn single_use_callbacks_keep_captures_inline() {</span>
+<span id="L446">    let src = &quot;main :: () {</span>
+<span id="L447">        delta := trace(3);</span>
+<span id="L448">        xs := [1,2,3].map(x =&gt; x + delta);</span>
+<span id="L449">        fold(fn(acc,x) {acc+x+delta},0,xs)</span>
+<span id="L450">    }&quot;;</span>
+<span id="L451">    assert_eq!(run(src, Some(1)), &quot;3\n24\n&quot;);</span>
+<span id="L452">    let managed = &quot;main :: () {</span>
+<span id="L453">        v := show(42);</span>
+<span id="L454">        [1,2,3].map(x =&gt; (x,v))</span>
+<span id="L455">    }&quot;;</span>
+<span id="L456">    assert_eq!(</span>
+<span id="L457">        run(managed, Some(3)),</span>
+<span id="L458">        eidosc::interpret(managed, &quot;main&quot;).unwrap()</span>
+<span id="L459">    );</span>
+<span id="L460">}</span>
+<span id="L461">#[test]</span>
+<span id="L462">fn array_callbacks_preserve_aliases_and_accumulator_order() {</span>
+<span id="L463">    for src in [</span>
+<span id="L464">        &quot;sub :: (x,y) =&gt; x-y; main :: () { f := fold(sub,10); (f(range(2,2)), f([3,4,1])) }&quot;,</span>
+<span id="L465">        &quot;keep :: (x) =&gt; x != 2; main :: () { xs := [2,3,2,4]; (filter(keep,xs),xs,filter(keep,xs)) }&quot;,</span>
+<span id="L466">        &quot;prepend :: (xs,x) =&gt; Cons(x,xs); main :: () =&gt; fold(prepend,Nil,[show(1),show(2)]);&quot;,</span>
+<span id="L467">        &quot;main :: () { z := show(2); filter(x =&gt; x != z, [show(1),show(2),show(3)]) }&quot;,</span>
+<span id="L468">    ] {</span>
+<span id="L469">        assert_eq!(run(src, None), eidosc::interpret(src, &quot;main&quot;).unwrap());</span>
+<span id="L470">    }</span>
+<span id="L471">    let source =</span>
+<span id="L472">        r#&quot;keep :: (x) =&gt; x != &quot;2&quot;; main :: () =&gt; filter(keep,[show(1),show(2),show(3)]);&quot;#;</span>
+<span id="L473">    assert_eq!(</span>
+<span id="L474">        run(source, Some(4)),</span>
+<span id="L475">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L476">    );</span>
+<span id="L477">}</span>
+<span id="L478">#[test]</span>
+<span id="L479">fn decimal_parser_handles_signs_boundaries_and_embedded_zeros() {</span>
+<span id="L480">    let source = r#&quot;main :: () =&gt; [</span>
+<span id="L481">        parseInt(&quot;&quot;),parseInt(&quot;-&quot;),parseInt(&quot;+&quot;),parseInt(&quot;0&quot;),</span>
+<span id="L482">        parseInt(&quot;-0&quot;),parseInt(&quot;+007&quot;),parseInt(&quot; 1&quot;),parseInt(&quot;1 &quot;),</span>
+<span id="L483">        parseInt(&quot;2147483647&quot;),parseInt(&quot;2147483648&quot;),</span>
+<span id="L484">        parseInt(&quot;-2147483648&quot;),parseInt(&quot;-2147483649&quot;),</span>
+<span id="L485">        parseInt(&quot;1\02&quot;),parseInt(&quot;9999999999999999999999999&quot;)</span>
+<span id="L486">    ];&quot;#;</span>
+<span id="L487">    assert_eq!(</span>
+<span id="L488">        run(source, Some(1)),</span>
+<span id="L489">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L490">    )</span>
+<span id="L491">}</span>
+<span id="L492">#[test]</span>
+<span id="L493">fn output_and_patterns_share_text_encoding() {</span>
+<span id="L494">    let source = r#&quot;matchText :: Text -&gt; bool {</span>
+<span id="L495">        (&quot;abc\0文&quot;) =&gt; true,</span>
+<span id="L496">        (_) =&gt; false</span>
+<span id="L497">    }</span>
+<span id="L498">    main :: () {</span>
+<span id="L499">        t := show((&quot;中文\n\t\&quot;\\\0&quot;, true, 42));</span>
+<span id="L500">        (matchText(&quot;abc\0文&quot;),matchText(&quot;abc&quot;),show(t),t,</span>
+<span id="L501">         &quot;a\0x&quot; != &quot;a\0y&quot;, &quot;z&quot; &lt; &quot;中文&quot;, show(42) == &quot;42&quot;)</span>
+<span id="L502">    }&quot;#;</span>
+<span id="L503">    assert_eq!(</span>
+<span id="L504">        run(source, Some(3)),</span>
+<span id="L505">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L506">    )</span>
+<span id="L507">}</span>
+<span id="L508">#[test]</span>
+<span id="L509">fn builder_growth_preserves_owned_fields() {</span>
+<span id="L510">    let source = &quot;main :: () { v := Cons(2,Nil); buildArray(b =&gt; {</span>
+<span id="L511">        _ := push(b,v); _ := push(b,v); _ := push(b,v); _ := push(b,v); push(b,v)</span>
+<span id="L512">    }) }&quot;;</span>
+<span id="L513">    assert_eq!(</span>
+<span id="L514">        run(source, Some(3)),</span>
+<span id="L515">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L516">    )</span>
+<span id="L517">}</span>
+<span id="L518">#[test]</span>
+<span id="L519">fn packed_display_borrows_receivers_and_preserves_dispatch() {</span>
+<span id="L520">    let source = r#&quot;</span>
+<span id="L521">        Read :: protocol(a: Type) { read: a -&gt; i32; }</span>
+<span id="L522">        impl Read(i32) { read :: (x) =&gt; x; }</span>
+<span id="L523">        impl Read(List(i32)) { read :: match { (Nil) =&gt; 0, (Cons(x,_)) =&gt; x } }</span>
+<span id="L524">        main :: () {</span>
+<span id="L525">            v := @pack(Read,Cons(42,Nil));</span>
+<span id="L526">            w := @pack(Read,v);</span>
+<span id="L527">            (show(w), read(w), v, @pack(Read,7))</span>
+<span id="L528">        }&quot;#;</span>
+<span id="L529">    assert_eq!(</span>
+<span id="L530">        run(source, Some(4)),</span>
+<span id="L531">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L532">    );</span>
+<span id="L533">    let nested = r#&quot;</span>
+<span id="L534">        Read :: protocol(a: Type) { read: a -&gt; i32; }</span>
+<span id="L535">        Info :: protocol(a: Type) { info: a -&gt; bool; }</span>
+<span id="L536">        Wrapper :: union { Wrap(dyn Read) }</span>
+<span id="L537">        impl Read(i32) { read :: (x) =&gt; x; }</span>
+<span id="L538">        impl Info(Wrapper) { info :: (_) =&gt; true; }</span>
+<span id="L539">        main :: () =&gt; @pack(Info,Wrap(@pack(Read,42)));</span>
+<span id="L540">    &quot;#;</span>
+<span id="L541">    assert_eq!(run(nested, Some(2)), &quot;Wrap(42)\n&quot;);</span>
+<span id="L542">}</span>
+<span id="L543">#[test]</span>
+<span id="L544">fn dynamic_receiver_survives_repeated_and_partial_calls() {</span>
+<span id="L545">    let source = &quot;Scale :: protocol(a: Type) { scale: a -&gt; i32 -&gt; i32; peek: a -&gt; i32; }</span>
+<span id="L546">        impl Scale(List(i32)) {</span>
+<span id="L547">            peek :: match { (Nil) =&gt; 0, (Cons(x,_)) =&gt; x }</span>
+<span id="L548">            scale :: (v,y) =&gt; peek(v)*y;</span>
+<span id="L549">        }</span>
+<span id="L550">        calc :: (x) =&gt; scale(x,peek(x));</span>
+<span id="L551">        main :: () {</span>
+<span id="L552">            v := @pack(Scale,Cons(4,Nil));</span>
+<span id="L553">            f := scale(v);</span>
+<span id="L554">            (peek(v),f(3),calc(v))</span>
+<span id="L555">        }&quot;;</span>
+<span id="L556">    assert_eq!(run(source, Some(4)), &quot;(4, 12, 16)\n&quot;);</span>
+<span id="L557">}</span>
+<span id="L558">#[test]</span>
+<span id="L559">fn structural_equality_borrows_only_active_fields() {</span>
+<span id="L560">    let source = r#&quot;main :: () {</span>
+<span id="L561">        xs := [Some((&quot;one&quot;,Cons(2,Nil))),None];</span>
+<span id="L562">        ys := [Some((&quot;one&quot;,Cons(2,Nil))),None];</span>
+<span id="L563">        nan := 0.0 / 0.0;</span>
+<span id="L564">        zs := [nan];</span>
+<span id="L565">        (xs == ys, xs != [None],get(xs,0) == get(ys,1),zs == zs, xs)</span>
+<span id="L566">    }&quot;#;</span>
+<span id="L567">    assert_eq!(</span>
+<span id="L568">        run(source, Some(6)),</span>
+<span id="L569">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L570">    )</span>
+<span id="L571">}</span>
+<span id="L572">#[test]</span>
+<span id="L573">fn repeated_closure_calls_balance_the_captured_list() {</span>
+<span id="L574">    let src = &quot;head :: List(i32) -&gt; i32 { (Cons(x,_)) =&gt; x, (Nil) =&gt; 0 }</span>
+<span id="L575">        make :: List(i32) -&gt; i32 -&gt; i32 -&gt; i32 { (xs) =&gt; fn(a,b) { head(xs)+a+b } }</span>
+<span id="L576">        main :: () {</span>
+<span id="L577">            add := make(Cons(3,Nil));</span>
+<span id="L578">            inc := add(1);</span>
+<span id="L579">            (inc(2),inc(3),add(4,5))</span>
+<span id="L580">        }&quot;;</span>
+<span id="L581">    assert_eq!(run(src, Some(4)), &quot;(6, 7, 12)\n&quot;);</span>
+<span id="L582">}</span>
+<span id="L583">#[test]</span>
+<span id="L584">fn direct_mutual_tail_calls() {</span>
+<span id="L585">    let src = &quot;even :: i32 -&gt; bool { (0) =&gt; true, (n) =&gt; odd(n-1) }</span>
+<span id="L586">             odd :: i32 -&gt; bool { (0) =&gt; false, (n) =&gt; even(n-1) }</span>
+<span id="L587">             main :: () =&gt; odd(1000001);&quot;;</span>
+<span id="L588">    let unit = CheckedProgram::analyze(src)</span>
+<span id="L589">        .unwrap()</span>
+<span id="L590">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L591">        .unwrap();</span>
+<span id="L592">    assert_eq!(unit.source.matches(&quot;musttail call&quot;).count(), 2);</span>
+<span id="L593">    assert_eq!(run(src, None), &quot;true\n&quot;)</span>
+<span id="L594">}</span>
+<span id="L595">#[test]</span>
+<span id="L596">fn mutual_tail_calls_share_layouts_without_conflating_source_types() {</span>
+<span id="L597">    let source = r#&quot;</span>
+<span id="L598">        @tailrec</span>
+<span id="L599">        signed :: i32 -&gt; Text -&gt; i32 {</span>
+<span id="L600">            (0, _) =&gt; 1,</span>
+<span id="L601">            (n, _) =&gt; unsigned(n-1, [42]),</span>
+<span id="L602">        }</span>
+<span id="L603">        unsigned :: i32 -&gt; Array(i32) -&gt; i32 {</span>
+<span id="L604">            (0, xs) =&gt; get(xs, 0) orelse 0,</span>
+<span id="L605">            (n, _) =&gt; signed(n-1, &quot;repeat&quot;),</span>
+<span id="L606">        }</span>
+<span id="L607">        main :: () =&gt; signed(1000001, &quot;start&quot;);</span>
+<span id="L608">    &quot;#;</span>
+<span id="L609">    let unit = CheckedProgram::analyze(source)</span>
+<span id="L610">        .unwrap()</span>
+<span id="L611">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L612">        .unwrap();</span>
+<span id="L613">    assert_eq!(unit.source.matches(&quot;musttail call&quot;).count(), 2);</span>
+<span id="L614">    assert_eq!(run(source, Some(500001)), &quot;42\n&quot;);</span>
+<span id="L615">}</span>
+<span id="L616">#[test]</span>
+<span id="L617">fn recursive_storage_is_reused_only_when_exclusive() {</span>
+<span id="L618">    let defs = &quot;bump :: List(i32) -&gt; List(i32) { (Nil) =&gt; Nil, (Cons(x,xs)) =&gt; Cons(x+1,xs) }&quot;;</span>
+<span id="L619">    let exclusive = format!(&quot;{defs} main :: () =&gt; bump(Cons(1,Nil));&quot;);</span>
+<span id="L620">    let shared = format!(&quot;{defs} main :: () {{ xs := Cons(1,Nil); (bump(xs),xs) }}&quot;);</span>
+<span id="L621">    assert_eq!(measured(&amp;exclusive, Some(1), Some(0)), &quot;Cons(2, Nil)\n&quot;);</span>
+<span id="L622">    assert_eq!(</span>
+<span id="L623">        measured(&amp;shared, Some(2), Some(1)),</span>
+<span id="L624">        &quot;(Cons(2, Nil), Cons(1, Nil))\n&quot;</span>
+<span id="L625">    );</span>
+<span id="L626">}</span>
+<span id="L627">#[test]</span>
+<span id="L628">fn exclusive_projection_moves_only_the_selected_edge() {</span>
+<span id="L629">    let defs = &quot;Tree :: union { Empty, Node(Array(i32),Array(i32),Tree) }</span>
+<span id="L630">        selectChild :: Tree -&gt; Array(i32) { (Node(_,xs,_)) =&gt; xs, (Empty) =&gt; [] }&quot;;</span>
+<span id="L631">    let unique = format!(&quot;{defs} main :: () =&gt; selectChild(Node([1],[2],Empty));&quot;);</span>
+<span id="L632">    assert_eq!(measured(&amp;unique, Some(3), Some(0)), &quot;[2]\n&quot;);</span>
+<span id="L633">    let shared = format!(&quot;{defs} main :: () {{ t := Node([1],[2],Empty); (selectChild(t),t) }}&quot;);</span>
+<span id="L634">    assert_eq!(</span>
+<span id="L635">        measured(&amp;shared, Some(3), Some(1)),</span>
+<span id="L636">        eidosc::interpret(&amp;shared, &quot;main&quot;).unwrap()</span>
+<span id="L637">    );</span>
+<span id="L638">    // The parent itself has already been copied into a second owner. The</span>
+<span id="L639">    // consuming entry must retain the child before giving up its parent.</span>
+<span id="L640">    let held = format!(</span>
+<span id="L641">        &quot;{defs} main :: () {{ t := Node([1],[2],Empty); pair := Some(t); (selectChild(t),pair) }}&quot;</span>
+<span id="L642">    );</span>
+<span id="L643">    assert_eq!(</span>
+<span id="L644">        measured(&amp;held, Some(3), Some(2)),</span>
+<span id="L645">        eidosc::interpret(&amp;held, &quot;main&quot;).unwrap()</span>
+<span id="L646">    );</span>
+<span id="L647">    let alias = format!(&quot;{defs} main :: () {{ a := [42]; selectChild(Node(a,a,Empty)) }}&quot;);</span>
+<span id="L648">    assert_eq!(measured(&amp;alias, Some(2), Some(1)), &quot;[42]\n&quot;);</span>
+<span id="L649">}</span>
+<span id="L650">#[test]</span>
+<span id="L651">fn read_only_calls_and_inline_products_do_not_retain_live_inputs() {</span>
+<span id="L652">    let src = &quot;main :: () { xs := [40,42]; (len(xs),get(xs,1),xs==xs,xs) }&quot;;</span>
+<span id="L653">    assert_eq!(</span>
+<span id="L654">        measured(src, Some(1), Some(0)),</span>
+<span id="L655">        eidosc::interpret(src, &quot;main&quot;).unwrap()</span>
+<span id="L656">    );</span>
+<span id="L657">    let src = &quot;take :: (Array(i32),Array(i32)) -&gt; Array(i32) { ((a,_)) =&gt; a } main :: () =&gt; take(([1],[2]));&quot;;</span>
+<span id="L658">    assert_eq!(measured(src, Some(2), Some(0)), &quot;[1]\n&quot;);</span>
+<span id="L659">    let src = &quot;main :: () { xs := [[1],[2]]; at := get(xs); (at(1),get(xs,0)) }&quot;;</span>
+<span id="L660">    assert_eq!(run(src, None), eidosc::interpret(src, &quot;main&quot;).unwrap());</span>
+<span id="L661">}</span>
+<span id="L662">#[test]</span>
+<span id="L663">fn borrowed_inputs_survive_mutually_recursive_calls_and_branch_drops() {</span>
+<span id="L664">    let source = &quot;</span>
+<span id="L665">        inspect :: Array(i32) -&gt; i32 { (xs) =&gt; len(xs) }</span>
+<span id="L666">        ping :: Array(i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L667">            (xs,0) =&gt; inspect(xs),</span>
+<span id="L668">            (xs,n) =&gt; pong(xs,n-1),</span>
+<span id="L669">        }</span>
+<span id="L670">        pong :: Array(i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L671">            (_,0) =&gt; -1,</span>
+<span id="L672">            (xs,n) =&gt; ping(xs,n-1),</span>
+<span id="L673">        }</span>
+<span id="L674">        main :: () { xs := [40,41,42]; (ping(xs,1000000),ping(xs,1),xs) }&quot;;</span>
+<span id="L675">    assert_eq!(</span>
+<span id="L676">        measured(source, Some(1), Some(0)),</span>
+<span id="L677">        &quot;(3, -1, [40, 41, 42])\n&quot;</span>
+<span id="L678">    );</span>
+<span id="L679">}</span>
+<span id="L680">#[test]</span>
+<span id="L681">fn specialized_array_protocol_does_not_allocate_intermediate_closures() {</span>
+<span id="L682">    let src = format!(</span>
+<span id="L683">        &quot;{}\nmain :: () =&gt; (increment(40), direct(40), readings(10, 2));&quot;,</span>
+<span id="L684">        include_str!(&quot;../benchmarks/kernels.eidos&quot;)</span>
+<span id="L685">    );</span>
+<span id="L686">    assert_eq!(measured(&amp;src, Some(1), Some(0)), &quot;(42, 42, 65)\n&quot;);</span>
+<span id="L687">    let unit = CheckedProgram::analyze(&amp;src)</span>
+<span id="L688">        .unwrap()</span>
+<span id="L689">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L690">        .unwrap();</span>
+<span id="L691">    assert!(!unit.source.contains(&quot;@apply.&quot;));</span>
+<span id="L692">}</span>
+<span id="L693">#[test]</span>
+<span id="L694">fn containers_move_owned_elements_and_retain_shared_ones() {</span>
+<span id="L695">    let map = &quot;main :: () =&gt; map(x =&gt; len(x), [[1],[2,3]]);&quot;;</span>
+<span id="L696">    assert_eq!(measured(map, Some(4), Some(0)), &quot;[1, 2]\n&quot;);</span>
+<span id="L697">    let fold = &quot;main :: () =&gt; fold(fn(sum,x) { sum + len(x) },0,[[1],[2,3]]);&quot;;</span>
+<span id="L698">    assert_eq!(measured(fold, Some(3), Some(0)), &quot;3\n&quot;);</span>
+<span id="L699">    let shared = &quot;main :: () { xs := [[1],[2,3]]; (map(x =&gt; len(x),xs),fold(fn(a,b) { a + len(b) },0,xs),xs) }&quot;;</span>
+<span id="L700">    assert_eq!(</span>
+<span id="L701">        // Only the two calls acquire an array owner. Their callbacks</span>
+<span id="L702">        // borrow the elements even when the container is shared.</span>
+<span id="L703">        measured(shared, Some(4), Some(2)),</span>
+<span id="L704">        eidosc::interpret(shared, &quot;main&quot;).unwrap()</span>
+<span id="L705">    );</span>
+<span id="L706">    let closure = &quot;make :: (xs) =&gt; fn() { len(xs) }; main :: () { f := make([42]); (f(),f()) }&quot;;</span>
+<span id="L707">    assert_eq!(measured(closure, Some(2), Some(2)), &quot;(1, 1)\n&quot;);</span>
+<span id="L708">}</span>
+<span id="L709">#[test]</span>
+<span id="L710">fn escaping_or_repeated_inputs_preserve_the_last_owner() {</span>
+<span id="L711">    let repeated = &quot;both :: (xs,ys) =&gt; (len(ys),len(xs)); main :: () { xs := [1]; both(xs,xs) }&quot;;</span>
+<span id="L712">    assert_eq!(measured(repeated, Some(1), Some(1)), &quot;(1, 1)\n&quot;);</span>
+<span id="L713">    let escape = &quot;</span>
+<span id="L714">        save :: (xs) =&gt; fn() { len(xs) };</span>
+<span id="L715">        forward :: (xs) =&gt; save(xs);</span>
+<span id="L716">        main :: () { xs := [1]; later := forward(xs); (len(xs),later()) }&quot;;</span>
+<span id="L717">    assert_eq!(measured(escape, Some(2), Some(1)), &quot;(1, 1)\n&quot;);</span>
+<span id="L718">}</span>
+<span id="L719">#[test]</span>
+<span id="L720">fn failure_edges_release_nested_owners() {</span>
+<span id="L721">    let src = &quot;</span>
+<span id="L722">        guarded :: List(i32) -&gt; Option(i32) -&gt; Option((List(i32),i32)) {</span>
+<span id="L723">            (Cons(x,xs),v) if (x&gt;3) =&gt; Some((xs,v?)),</span>
+<span id="L724">            (xs,v) =&gt; Some((xs,v?))</span>
+<span id="L725">        }</span>
+<span id="L726">        main :: () {</span>
+<span id="L727">            xs := Cons(2,Nil);</span>
+<span id="L728">            _ := guarded(xs,None);</span>
+<span id="L729">            pair := (Some(xs),xs);</span>
+<span id="L730">            (a,b) := pair;</span>
+<span id="L731">            guarded(a orelse b,Some(4))</span>
+<span id="L732">        }&quot;;</span>
+<span id="L733">    assert_eq!(run(src, Some(1)), &quot;Some((Cons(2, Nil), 4))\n&quot;);</span>
+<span id="L734">}</span>
+<span id="L735">#[test]</span>
+<span id="L736">fn mutual_data_recursion_uses_a_single_iterative_release_queue() {</span>
+<span id="L737">    let types = &quot;</span>
+<span id="L738">        Forest :: union { Empty, More(Tree) }</span>
+<span id="L739">        Tree :: union { Leaf(i32), Branch(Forest) }</span>
+<span id="L740">    &quot;;</span>
+<span id="L741">    let small = format!(</span>
+<span id="L742">        &quot;{types}</span>
+<span id="L743">        main :: () {{</span>
+<span id="L744">            left := More(Branch(More(Leaf(7))));</span>
+<span id="L745">            right := More(Branch(More(Leaf(7))));</span>
+<span id="L746">            (left == right,left,More(Branch(Empty)))</span>
+<span id="L747">        }}&quot;</span>
+<span id="L748">    );</span>
+<span id="L749">    assert_eq!(</span>
+<span id="L750">        run(&amp;small, Some(10)),</span>
+<span id="L751">        eidosc::interpret(&amp;small, &quot;main&quot;).unwrap()</span>
+<span id="L752">    );</span>
+<span id="L753">    let deep = format!(</span>
+<span id="L754">        &quot;{types}</span>
+<span id="L755">        @tailrec build :: i32 -&gt; Forest -&gt; Forest {{</span>
+<span id="L756">            (0,f) =&gt; f,</span>
+<span id="L757">            (n,f) =&gt; build(n-1,More(Branch(f)))</span>
+<span id="L758">        }}</span>
+<span id="L759">        main :: () {{ _ := build(100000,Empty); 42 }}&quot;</span>
+<span id="L760">    );</span>
+<span id="L761">    assert_eq!(run(&amp;deep, Some(200000)), &quot;42\n&quot;);</span>
+<span id="L762">}</span>
+<span id="L763">#[test]</span>
+<span id="L764">fn list_walk_and_release_keep_the_same_stack_span_at_a_million_nodes() {</span>
+<span id="L765">    observe_runtime(</span>
+<span id="L766">        include_str!(&quot;fixtures/stack_usage.eidos&quot;),</span>
+<span id="L767">        &quot;tests/fixtures/stack_usage.c&quot;,</span>
+<span id="L768">        &quot;main&quot;,</span>
+<span id="L769">        |ir| ir,</span>
+<span id="L770">    );</span>
+<span id="L771">}</span>
+<span id="L772"></span>
+<span id="L773">#[test]</span>
+<span id="L774">fn deep_release_uses_a_work_list() {</span>
+<span id="L775">    let src =</span>
+<span id="L776">        &quot;build :: i32 -&gt; List(i32) -&gt; List(i32) { (0,xs) =&gt; xs, (n,xs) =&gt; build(n-1,Cons(n,xs)) }</span>
+<span id="L777">        main :: () { _ := build(1000000,Nil); 42 }&quot;;</span>
+<span id="L778">    assert_eq!(run(src, Some(1000000)), &quot;42\n&quot;);</span>
+<span id="L779">}</span>
+<span id="L780">#[test]</span>
+<span id="L781">fn simd_object_and_cross_target_assembly() {</span>
+<span id="L782">    let src = &quot;@noalloc @requireSimd pub affine :: f32 -&gt; f32 -&gt; Simd(f32,4) -&gt; Simd(f32,4) {</span>
+<span id="L783">        (gain,bias,v) =&gt; splat(gain)*v+splat(bias) }&quot;;</span>
+<span id="L784">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L785">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L786">    for (triple, instructions) in [</span>
+<span id="L787">        (&quot;x86_64-unknown-linux-gnu&quot;, [&quot;mulps&quot;, &quot;addps&quot;]),</span>
+<span id="L788">        (&quot;aarch64-unknown-linux-gnu&quot;, [&quot;fmul&quot;, &quot;fadd&quot;]),</span>
+<span id="L789">    ] {</span>
+<span id="L790">        let unit = p.compile_llvm(None, Some(triple)).unwrap();</span>
+<span id="L791">        assert!(unit.source.contains(&quot;fmul &lt;4 x float&gt;&quot;));</span>
+<span id="L792">        assert!(!unit.source.contains(&quot;@malloc&quot;));</span>
+<span id="L793">        let path = dir.path().join(&quot;vector.s&quot;);</span>
+<span id="L794">        let mut cfg = build(path.clone(), Emit::Assembly);</span>
+<span id="L795">        cfg.write_llvm(&amp;unit).unwrap();</span>
+<span id="L796">        let asm = fs::read_to_string(path).unwrap();</span>
+<span id="L797">        for op in instructions {</span>
+<span id="L798">            assert!(asm.contains(op), &quot;{asm}&quot;)</span>
+<span id="L799">        }</span>
+<span id="L800">        cfg.emit = Emit::Object;</span>
+<span id="L801">        cfg.output = dir.path().join(&quot;vector.o&quot;);</span>
+<span id="L802">        cfg.write_llvm(&amp;unit).unwrap();</span>
+<span id="L803">        assert!(fs::read(&amp;cfg.output).unwrap().starts_with(b&quot;\x7fELF&quot;));</span>
+<span id="L804">        cfg.scalar = true;</span>
+<span id="L805">        assert!(cfg.write_llvm(&amp;unit).unwrap_err().contains(&quot;E602&quot;));</span>
+<span id="L806">    }</span>
+<span id="L807">}</span>
+<span id="L808">#[test]</span>
+<span id="L809">fn simd_reuses_only_identical_arithmetic_on_the_same_path() {</span>
+<span id="L810">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L811">    let source = &quot;@requireSimd pub twice :: Simd(f32,4) -&gt; Simd(f32,4) -&gt; Simd(f32,4) {</span>
+<span id="L812">        (x,y) =&gt; (x*y)+(x*y) }&quot;;</span>
+<span id="L813">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L814">        let compile = |s: &amp;str| {</span>
+<span id="L815">            CheckedProgram::analyze(s)</span>
+<span id="L816">                .unwrap()</span>
+<span id="L817">                .compile_llvm(None, Some(target))</span>
+<span id="L818">                .unwrap()</span>
+<span id="L819">        };</span>
+<span id="L820">        let common = compile(source);</span>
+<span id="L821">        let explicit = compile(&amp;source.replace(&quot;(x*y)+(x*y)&quot;, &quot;{ v := x*y; v+v }&quot;));</span>
+<span id="L822">        let mut distinct = compile(&amp;source.replace(&quot;(x*y)+(x*y)&quot;, &quot;(x*y)+(y*y)&quot;));</span>
+<span id="L823">        distinct.source = common.source.clone();</span>
+<span id="L824">        for kind in [Emit::Assembly, Emit::Object] {</span>
+<span id="L825">            let cfg = build(dir.path().join(&quot;out&quot;), kind);</span>
+<span id="L826">            cfg.write_llvm(&amp;common).unwrap();</span>
+<span id="L827">            cfg.write_llvm(&amp;explicit).unwrap();</span>
+<span id="L828">            let err = cfg.write_llvm(&amp;distinct).unwrap_err();</span>
+<span id="L829">            assert!(err.contains(&quot;Mul(F32) 1/2&quot;), &quot;{err}&quot;);</span>
+<span id="L830">        }</span>
+<span id="L831">    }</span>
+<span id="L832">}</span>
+<span id="L833"></span>
+<span id="L834">#[test]</span>
+<span id="L835">fn simd_return_paths_are_checked_in_assembly_objects_and_cache_hits() {</span>
+<span id="L836">    let source = &quot;@requireSimd pub choose :: bool -&gt; Simd(f32,4) -&gt; Simd(f32,4) -&gt; Simd(f32,4) {</span>
+<span id="L837">        (true,x,y) =&gt; x*y, (false,x,y) =&gt; x+y }&quot;;</span>
+<span id="L838">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L839">    let cache = dir.path().join(&quot;cache&quot;);</span>
+<span id="L840">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L841">        let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L842">        let unit = program.compile_llvm(None, Some(target)).unwrap();</span>
+<span id="L843">        let mixed = CheckedProgram::analyze(&amp;source.replace(&quot;x+y&quot;, &quot;x&quot;))</span>
+<span id="L844">            .unwrap()</span>
+<span id="L845">            .compile_llvm(None, Some(target))</span>
+<span id="L846">            .unwrap();</span>
+<span id="L847">        for kind in [Emit::Assembly, Emit::Object] {</span>
+<span id="L848">            let cfg = build(dir.path().join(&quot;out&quot;), kind);</span>
+<span id="L849">            assert!(!cfg.write_llvm_cached(&amp;unit, &amp;cache).unwrap());</span>
+<span id="L850">            assert!(cfg.write_llvm_cached(&amp;unit, &amp;cache).unwrap());</span>
+<span id="L851">            let prior = fs::read(&amp;cfg.output).unwrap();</span>
+<span id="L852">            let err = cfg.write_llvm_cached(&amp;mixed, &amp;cache).unwrap_err();</span>
+<span id="L853">            assert!(err.contains(&quot;E602&quot;) &amp;&amp; err.contains(&quot;return path&quot;), &quot;{err}&quot;);</span>
+<span id="L854">            assert_eq!(fs::read(&amp;cfg.output).unwrap(), prior);</span>
+<span id="L855">        }</span>
+<span id="L856">    }</span>
+<span id="L857">}</span>
+<span id="L858"></span>
+<span id="L859">#[test]</span>
+<span id="L860">fn simd_checks_the_cached_object_and_preserves_prior_output_on_failure() {</span>
+<span id="L861">    let source = &quot;@requireSimd pub affine :: f32 -&gt; f32 -&gt; Simd(f32,4) -&gt; Simd(f32,4) {</span>
+<span id="L862">        (gain,bias,v) =&gt; splat(gain)*v+splat(bias) }&quot;;</span>
+<span id="L863">    let mut unit = CheckedProgram::analyze(source)</span>
+<span id="L864">        .unwrap()</span>
+<span id="L865">        .compile_llvm(None, None)</span>
+<span id="L866">        .unwrap();</span>
+<span id="L867">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L868">    let cache = dir.path().join(&quot;cache&quot;);</span>
+<span id="L869">    let cfg = build(dir.path().join(&quot;affine.o&quot;), Emit::Object);</span>
+<span id="L870">    assert!(!cfg.write_llvm_cached(&amp;unit, &amp;cache).unwrap());</span>
+<span id="L871">    let good = fs::read(&amp;cfg.output).unwrap();</span>
+<span id="L872">    assert!(cfg.write_llvm_cached(&amp;unit, &amp;cache).unwrap());</span>
+<span id="L873"></span>
+<span id="L874">    // Simulate the loss of an operation after collecting the source contract.</span>
+<span id="L875">    unit.source = unit.source.replace(&quot;fmul &lt;4 x float&gt;&quot;, &quot;fsub &lt;4 x float&gt;&quot;);</span>
+<span id="L876">    let error = cfg.write_llvm_cached(&amp;unit, &amp;cache).unwrap_err();</span>
+<span id="L877">    assert!(</span>
+<span id="L878">        error.contains(&quot;E602&quot;) &amp;&amp; error.contains(&quot;Mul(F32)&quot;),</span>
+<span id="L879">        &quot;{error}&quot;</span>
+<span id="L880">    );</span>
+<span id="L881">    assert_eq!(fs::read(&amp;cfg.output).unwrap(), good);</span>
+<span id="L882">    assert_eq!(fs::read_dir(&amp;cache).unwrap().count(), 1);</span>
+<span id="L883"></span>
+<span id="L884">    // An unannotated build can cache the same code. Its object must still be</span>
+<span id="L885">    // checked against the stronger contract when subsequently restored.</span>
+<span id="L886">    let mut plain = CheckedProgram::analyze(&amp;source.replace(&quot;@requireSimd&quot;, &quot;&quot;))</span>
+<span id="L887">        .unwrap()</span>
+<span id="L888">        .compile_llvm(None, None)</span>
+<span id="L889">        .unwrap();</span>
+<span id="L890">    plain.source.clone_from(&amp;unit.source);</span>
+<span id="L891">    let other = build(dir.path().join(&quot;other.o&quot;), Emit::Object);</span>
+<span id="L892">    assert!(!other.write_llvm_cached(&amp;plain, &amp;cache).unwrap());</span>
+<span id="L893">    assert!(other.write_llvm_cached(&amp;plain, &amp;cache).unwrap());</span>
+<span id="L894">    assert!(</span>
+<span id="L895">        cfg.write_llvm_cached(&amp;unit, &amp;cache)</span>
+<span id="L896">            .unwrap_err()</span>
+<span id="L897">            .contains(&quot;Mul(F32)&quot;)</span>
+<span id="L898">    );</span>
+<span id="L899">    assert_eq!(fs::read(&amp;cfg.output).unwrap(), good);</span>
+<span id="L900">}</span>
+<span id="L901">#[test]</span>
+<span id="L902">fn invalid_target_is_a_diagnostic() {</span>
+<span id="L903">    let p = CheckedProgram::analyze(include_str!(&quot;../examples/ffi/layout.eidos&quot;)).unwrap();</span>
+<span id="L904">    assert_eq!(</span>
+<span id="L905">        p.compile_llvm(Some(&quot;main&quot;), Some(&quot;not-a-target&quot;))</span>
+<span id="L906">            .err()</span>
+<span id="L907">            .unwrap()</span>
+<span id="L908">            .code,</span>
+<span id="L909">        &quot;E620&quot;</span>
+<span id="L910">    );</span>
+<span id="L911">}</span>
+<span id="L912">#[test]</span>
+<span id="L913">fn shared_and_unique_vector_inputs_match_independent_scalar_results() {</span>
+<span id="L914">    for width in [1usize, 3, 4, 8, 16] {</span>
+<span id="L915">        let mut calls = vec![];</span>
+<span id="L916">        let mut results = vec![];</span>
+<span id="L917">        for n in [0, 1, width - 1, width, width + 1, 2 * width + 1] {</span>
+<span id="L918">            let input = (1..=n).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L919">            let vector = if n &gt;= width {</span>
+<span id="L920">                (1..=width).map(|x| 3 * x + 7).collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L921">            } else {</span>
+<span id="L922">                vec![7; width]</span>
+<span id="L923">            };</span>
+<span id="L924">            calls.push(format!(</span>
+<span id="L925">                &quot;(compute(range(1,{})),shared(range(1,{})))&quot;,</span>
+<span id="L926">                n + 1,</span>
+<span id="L927">                n + 1</span>
+<span id="L928">            ));</span>
+<span id="L929">            results.push(format!(&quot;({vector:?}, ({vector:?}, {input:?}))&quot;));</span>
+<span id="L930">        }</span>
+<span id="L931">        let src = format!(</span>
+<span id="L932">            &quot;</span>
+<span id="L933">            compute :: Array(i32) -&gt; Array(i32) {{</span>
+<span id="L934">                (xs) =&gt; {{</span>
+<span id="L935">                    v: Simd(i32,{width}) = load(xs,0) orelse splat(0);</span>
+<span id="L936">                    lanes(v*splat(3)+splat(7))</span>
+<span id="L937">                }}</span>
+<span id="L938">            }}</span>
+<span id="L939">            shared :: (xs) =&gt; (compute(xs),xs);</span>
+<span id="L940">            main :: () =&gt; ({});&quot;,</span>
+<span id="L941">            calls.join(&quot;,&quot;)</span>
+<span id="L942">        );</span>
+<span id="L943">        let expected = format!(&quot;({})\n&quot;, results.join(&quot;, &quot;));</span>
+<span id="L944">        assert_eq!(eidosc::interpret(&amp;src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L945">        assert_eq!(run(&amp;src, None), expected);</span>
+<span id="L946">    }</span>
+<span id="L947">}</span>
+<span id="L948"></span>
+<span id="L949">#[test]</span>
+<span id="L950">fn cache_never_reuses_an_object_from_another_architecture() {</span>
+<span id="L951">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L952">    let cache = dir.path().join(&quot;cache&quot;);</span>
+<span id="L953">    let cfg = build(dir.path().join(&quot;out.o&quot;), Emit::Object);</span>
+<span id="L954">    let p = CheckedProgram::analyze(&quot;pub inc :: i32 -&gt; i32 { (x) =&gt; x+1 }&quot;).unwrap();</span>
+<span id="L955">    for hit in [false, true] {</span>
+<span id="L956">        for (target, machine) in [</span>
+<span id="L957">            (&quot;x86_64-unknown-linux-musl&quot;, 62u16),</span>
+<span id="L958">            (&quot;aarch64-unknown-linux-musl&quot;, 183),</span>
+<span id="L959">        ] {</span>
+<span id="L960">            let unit = p.compile_llvm(None, Some(target)).unwrap();</span>
+<span id="L961">            assert_eq!(cfg.write_llvm_cached(&amp;unit, &amp;cache).unwrap(), hit);</span>
+<span id="L962">            let bytes = fs::read(&amp;cfg.output).unwrap();</span>
+<span id="L963">            assert_eq!(&amp;bytes[..4], b&quot;\x7fELF&quot;);</span>
+<span id="L964">            assert_eq!(u16::from_le_bytes([bytes[18], bytes[19]]), machine);</span>
+<span id="L965">        }</span>
+<span id="L966">    }</span>
+<span id="L967">    assert_eq!(fs::read_dir(cache).unwrap().count(), 2);</span>
+<span id="L968">}</span>
+<span id="L969"></span>
+<span id="L970">#[test]</span>
+<span id="L971">fn array_access_checks_width_before_computing_an_address() {</span>
+<span id="L972">    for width in [1, 3, 4, 8] {</span>
+<span id="L973">        let values = [0, 1, width - 1, width, width + 1, 2 * width + 1]</span>
+<span id="L974">            .map(|n| format!(&quot;read(range(0,{n}),0)&quot;))</span>
+<span id="L975">            .join(&quot;, &quot;);</span>
+<span id="L976">        let source = format!(</span>
+<span id="L977">            &quot;read :: Array(i32) -&gt; usize -&gt; Array(i32) {{</span>
+<span id="L978">            (xs,start) =&gt; lanes(load(xs,start) orelse zero())</span>
+<span id="L979">        }}</span>
+<span id="L980">        zero :: () -&gt; Simd(i32,{width}) {{ () =&gt; splat(0) }}</span>
+<span id="L981">        main :: () =&gt; ({values},read(range(0,32),18446744073709551615),read(range(0,32),1));&quot;</span>
+<span id="L982">        );</span>
+<span id="L983">        assert_eq!(</span>
+<span id="L984">            run(&amp;source, None),</span>
+<span id="L985">            eidosc::interpret(&amp;source, &quot;main&quot;).unwrap()</span>
+<span id="L986">        );</span>
+<span id="L987">    }</span>
+<span id="L988">    let source = &quot;main :: () { xs := [Cons(1,Nil)]; (len(xs),get(xs,0-1),get(xs,0),get(xs,1)) }&quot;;</span>
+<span id="L989">    assert_eq!(</span>
+<span id="L990">        run(source, Some(2)),</span>
+<span id="L991">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L992">    );</span>
+<span id="L993">}</span>
+<span id="L994">#[test]</span>
+<span id="L995">fn mapped_arrays_share_elements_but_not_mutations() {</span>
+<span id="L996">    assert_eq!(</span>
+<span id="L997">        run(&quot;main :: () =&gt; [1,2,3].map(x =&gt; x+1);&quot;, Some(1)),</span>
+<span id="L998">        &quot;[2, 3, 4]\n&quot;</span>
+<span id="L999">    );</span>
+<span id="L1000">    let source = &quot;main :: () {</span>
+<span id="L1001">        xs := [Cons(1,Nil), Cons(2,Nil)];</span>
+<span id="L1002">        ys := xs.map(x =&gt; x);</span>
+<span id="L1003">        (xs,ys)</span>
+<span id="L1004">    }&quot;;</span>
+<span id="L1005">    assert_eq!(</span>
+<span id="L1006">        run(source, Some(4)),</span>
+<span id="L1007">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L1008">    );</span>
+<span id="L1009">    let different = &quot;main :: () =&gt; [Cons(1,Nil)].map(x =&gt; (x,x));&quot;;</span>
+<span id="L1010">    assert_eq!(</span>
+<span id="L1011">        run(different, Some(3)),</span>
+<span id="L1012">        eidosc::interpret(different, &quot;main&quot;).unwrap()</span>
+<span id="L1013">    );</span>
+<span id="L1014">}</span>
+<span id="L1015"></span>
+<span id="L1016">#[test]</span>
+<span id="L1017">fn structural_equality_reduces_lanes_and_orders_only_scalar_values() {</span>
+<span id="L1018">    let src = r#&quot;</span>
+<span id="L1019">        same :: (x,y) =&gt; x == y;</span>
+<span id="L1020">        less :: (x,y) =&gt; x &lt; y;</span>
+<span id="L1021">        test :: Simd(i32,4) -&gt; Simd(i32,4) -&gt; (bool,bool,bool,bool) {</span>
+<span id="L1022">            (x,y) =&gt; (same(Some([x]),Some([x])), same(Cons(x,Nil), Cons(y,Nil)),</span>
+<span id="L1023">                      same(x &lt; y, x != y), same((x,y), (y,x)))</span>
+<span id="L1024">        }</span>
+<span id="L1025">        main :: () =&gt; (test(splat(2),splat(4)), less(false,true), true &gt;= false, false &gt; true, false &lt;= false);</span>
+<span id="L1026">    &quot;#;</span>
+<span id="L1027">    let expected = &quot;((true, false, true, false), true, true, false, true)&quot;;</span>
+<span id="L1028">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1029">    assert_eq!(run(src, None).trim(), expected);</span>
+<span id="L1030">}</span>
+<span id="L1031"></span>
+<span id="L1032">#[test]</span>
+<span id="L1033">fn scoped_callbacks_release_captures_on_early_return_and_discard_invalid_arguments() {</span>
+<span id="L1034">    let src = &quot;</span>
+<span id="L1035">        test :: (x) =&gt; Callback.withRegistered(y =&gt; x+y, k =&gt; {</span>
+<span id="L1036">            got := Callback.invoke(k, 1)?;</span>
+<span id="L1037">            n := get([got], 2)?;</span>
+<span id="L1038">            Some(n)</span>
+<span id="L1039">        });</span>
+<span id="L1040">        main :: () =&gt; test(40);&quot;;</span>
+<span id="L1041">    assert_eq!(run(src, Some(3)), &quot;Some(None)\n&quot;);</span>
+<span id="L1042">    let src = &quot;</span>
+<span id="L1043">        main :: () =&gt; Callback.withRegistered(fn(x) { [x,x] }, k =&gt; {</span>
+<span id="L1044">            _ := Callback.unregister(k);</span>
+<span id="L1045">            Callback.invoke(k, [1,2])</span>
+<span id="L1046">        });&quot;;</span>
+<span id="L1047">    assert_eq!(run(src, Some(2)), &quot;Some(None)\n&quot;);</span>
+<span id="L1048">}</span>
+<span id="L1049"></span>
+<span id="L1050">#[test]</span>
+<span id="L1051">fn saturated_local_calls_pass_live_captures_as_borrowed_arguments() {</span>
+<span id="L1052">    let src = r#&quot;</span>
+<span id="L1053">        @noalloc calc :: Array(i32) -&gt; i32 {</span>
+<span id="L1054">            (xs) =&gt; {</span>
+<span id="L1055">                f := fn(a,b) { len(xs)+a+b };</span>
+<span id="L1056">                g := f(1);</span>
+<span id="L1057">                g(2)+g(3)+f(4,5)</span>
+<span id="L1058">            }</span>
+<span id="L1059">        }</span>
+<span id="L1060">        main :: () { xs := [2,3]; (calc(xs),xs) }</span>
+<span id="L1061">    &quot;#;</span>
+<span id="L1062">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1063">    assert_eq!(p.ir().matches(&quot;invoke @calc$lambda&quot;).count(), 3);</span>
+<span id="L1064">    assert!(!p.ir().contains(&quot;closure @calc$lambda&quot;));</span>
+<span id="L1065">    assert_eq!(measured(src, Some(1), Some(0)), &quot;(22, [2, 3])\n&quot;);</span>
+<span id="L1066">}</span>
+<span id="L1067"></span>
+<span id="L1068">#[test]</span>
+<span id="L1069">fn early_exit_after_partial_application_drops_the_unconsumed_prefix() {</span>
+<span id="L1070">    let src = r#&quot;</span>
+<span id="L1071">        run :: (xs,v) {</span>
+<span id="L1072">            f := fn(a,b) { trace(len(xs)+len(a)+b) };</span>
+<span id="L1073">            g := f(trace([1]));</span>
+<span id="L1074">            n := v?;</span>
+<span id="L1075">            Some(g(n)+g(3)+f([2,3,4,5],5))</span>
+<span id="L1076">        }</span>
+<span id="L1077">        main :: () { xs := [2,3]; (run(xs,None),run(xs,Some(2)),xs) }</span>
+<span id="L1078">    &quot;#;</span>
+<span id="L1079">    let output = &quot;[1]\n[1]\n5\n6\n11\n(None, Some(22), [2, 3])\n&quot;;</span>
+<span id="L1080">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), output);</span>
+<span id="L1081">    assert_eq!(measured(src, Some(4), Some(0)), output);</span>
+<span id="L1082">}</span>
+<span id="L1083"></span>
+<span id="L1084">#[test]</span>
+<span id="L1085">fn partial_self_calls_are_tail_checked_after_saturation() {</span>
+<span id="L1086">    let src = r#&quot;</span>
+<span id="L1087">        @noalloc @tailrec loop :: i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L1088">            (0,x) =&gt; x,</span>
+<span id="L1089">            (n,x) =&gt; { f := loop(n-1); f(x+1) }</span>
+<span id="L1090">        }</span>
+<span id="L1091">        main :: () =&gt; loop(1000000,0);</span>
+<span id="L1092">    &quot;#;</span>
+<span id="L1093">    assert_eq!(run(src, Some(0)), &quot;1000000\n&quot;);</span>
+<span id="L1094">    let bad = src.replace(&quot;f(x+1)&quot;, &quot;f(x+1)+1&quot;);</span>
+<span id="L1095">    assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E603&quot;);</span>
+<span id="L1096">    let bad = src.replace(&quot;f(x+1)&quot;, &quot;{ g:=Some(f) orelse f; g(x+1) }&quot;);</span>
+<span id="L1097">    assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E601&quot;);</span>
+<span id="L1098">    let bad = bad.replace(&quot;@noalloc&quot;, &quot;&quot;);</span>
+<span id="L1099">    assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E603&quot;);</span>
+<span id="L1100">}</span>
+<span id="L1101"></span>
+<span id="L1102">#[test]</span>
+<span id="L1103">fn allocation_proof_follows_lifted_bodies_and_rejects_escaping_captures() {</span>
+<span id="L1104">    let src = &quot;@noalloc bad :: (x) { f := fn(y){ [x,y] }; f(2) }&quot;;</span>
+<span id="L1105">    let error = eidosc::check(src).unwrap_err();</span>
+<span id="L1106">    assert_eq!(error.code, &quot;E601&quot;);</span>
+<span id="L1107">    assert_eq!(error.at, src.find(&quot;[x,y]&quot;).unwrap());</span>
+<span id="L1108">    assert!(error.message.contains(&quot;bad -&gt; bad$lambda&quot;));</span>
+<span id="L1109">    let both = &quot;bad :: (x) { f := y =&gt; x + y; (f(2),f) }&quot;;</span>
+<span id="L1110">    assert_eq!(</span>
+<span id="L1111">        eidosc::check(&amp;format!(&quot;@noalloc {both}&quot;)).unwrap_err().code,</span>
+<span id="L1112">        &quot;E601&quot;</span>
+<span id="L1113">    );</span>
+<span id="L1114">    let src = format!(&quot;{both} main :: () {{ (n,g):=bad(4); (n,g(5)) }}&quot;);</span>
+<span id="L1115">    assert_eq!(run(&amp;src, Some(1)), &quot;(6, 9)\n&quot;);</span>
+<span id="L1116">}</span>
+<span id="L1117"></span>
+<span id="L1118">#[test]</span>
+<span id="L1119">fn multiple_folds_borrow_captures_across_iterations_and_release_on_early_return() {</span>
+<span id="L1120">    let source = r#&quot;</span>
+<span id="L1121">        step :: (bias,a,b) =&gt; a+b+len(bias);</span>
+<span id="L1122">        @noalloc twice :: Array(i32) -&gt; Array(i32) -&gt; Option(i32) -&gt; Option(i32) {</span>
+<span id="L1123">            (bias,xs,v) =&gt; {</span>
+<span id="L1124">                f := fn(a,b) { a+b+len(bias) };</span>
+<span id="L1125">                n := v?;</span>
+<span id="L1126">                Some(fold(f,n,xs)+fold(f,0,xs))</span>
+<span id="L1127">            }</span>
+<span id="L1128">        }</span>
+<span id="L1129">        main :: () =&gt; (twice([9],[1,2,3],None),twice([9],[1,2,3],Some(1)));</span>
+<span id="L1130">    &quot;#;</span>
+<span id="L1131">    for callback in [&quot;fn(a,b) { a+b+len(bias) }&quot;, &quot;step(bias)&quot;] {</span>
+<span id="L1132">        let src = source.replace(&quot;fn(a,b) { a+b+len(bias) }&quot;, callback);</span>
+<span id="L1133">        // The first fold duplicates the environment and the input array.</span>
+<span id="L1134">        // A borrowed capture incurs no additional per-element increments.</span>
+<span id="L1135">        assert_eq!(measured(&amp;src, Some(4), Some(2)), &quot;(None, Some(19))\n&quot;);</span>
+<span id="L1136">        let bad = src.replace(&quot;len(bias)&quot;, &quot;len([bias])&quot;);</span>
+<span id="L1137">        assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E601&quot;);</span>
+<span id="L1138">    }</span>
+<span id="L1139">}</span>
+<span id="L1140"></span>
+<span id="L1141">#[test]</span>
+<span id="L1142">fn repeated_array_callbacks_distinguish_borrowed_and_escaping_fields() {</span>
+<span id="L1143">    let src = &quot;main :: () { bias := [1,2]; f := fn(n){n+len(bias)}; (map(f,[1,2]),map(f,[3,4])) }&quot;;</span>
+<span id="L1144">    assert_eq!(measured(src, Some(3), Some(1)), &quot;([3, 4], [5, 6])\n&quot;);</span>
+<span id="L1145">    let owner = src.replace(&quot;n+len(bias)&quot;, &quot;(n,bias)&quot;);</span>
+<span id="L1146">    assert_eq!(</span>
+<span id="L1147">        measured(&amp;owner, Some(5), Some(5)),</span>
+<span id="L1148">        eidosc::interpret(&amp;owner, &quot;main&quot;).unwrap()</span>
+<span id="L1149">    );</span>
+<span id="L1150">}</span>
+<span id="L1151"></span>
+<span id="L1152">#[test]</span>
+<span id="L1153">fn nested_partial_calls_allocate_only_the_demanded_environments() {</span>
+<span id="L1154">    let src = r#&quot;</span>
+<span id="L1155">        id :: (x) =&gt; x;</span>
+<span id="L1156">        apply :: (forall a. a -&gt; a) -&gt; i32 -&gt; i32 -&gt; a -&gt; a {</span>
+<span id="L1157">            (f,_,_,x) =&gt; f(x)</span>
+<span id="L1158">        }</span>
+<span id="L1159">        higher :: (forall b. (forall b. b -&gt; b) -&gt; i32 -&gt; i32 -&gt; b -&gt; b) -&gt; (i32,bool) {</span>
+<span id="L1160">            (k) =&gt; { q := k(id); r := q(1); p := r(2); (p(42),p(true)) }</span>
+<span id="L1161">        }</span>
+<span id="L1162">        main :: () =&gt; higher(apply);</span>
+<span id="L1163">    &quot;#;</span>
+<span id="L1164">    // q and r each have one entry. Only p needs two concrete environments.</span>
+<span id="L1165">    let unit = CheckedProgram::analyze(src)</span>
+<span id="L1166">        .unwrap()</span>
+<span id="L1167">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L1168">        .unwrap();</span>
+<span id="L1169">    assert!(!unit.source.contains(&quot;define internal {} @lifted.&quot;));</span>
+<span id="L1170">    assert_eq!(run(src, Some(4)), &quot;(42, true)\n&quot;);</span>
+<span id="L1171">}</span>
+<span id="L1172"></span>
+<span id="L1173">#[test]</span>
+<span id="L1174">fn comprehension_threads_one_output_array_through_all_selected_elements() {</span>
+<span id="L1175">    // Count malloc/free pairs. Growth through realloc is independent of</span>
+<span id="L1176">    // the number of live arrays and is checked separately by ASan.</span>
+<span id="L1177">    let source = &quot;main :: () =&gt; len(@collect{ x &lt;- range(0,10000); if x%2==0; x*x });&quot;;</span>
+<span id="L1178">    let ir = CheckedProgram::analyze(source).unwrap().ir();</span>
+<span id="L1179">    assert!(ir.contains(&quot;call @#fold.range&quot;));</span>
+<span id="L1180">    assert!(!ir.contains(&quot;call @range &quot;));</span>
+<span id="L1181">    assert_eq!(measured(source, Some(1), Some(0)), &quot;5000\n&quot;);</span>
+<span id="L1182">    // Reading the original range after the comprehension forces a real</span>
+<span id="L1183">    // input array as well as the output. Both must be released.</span>
+<span id="L1184">    let retained = r#&quot;</span>
+<span id="L1185">        main :: () {</span>
+<span id="L1186">            xs := range(0,10000);</span>
+<span id="L1187">            ys := @collect{ x &lt;- xs; if x%2==0; x*x };</span>
+<span id="L1188">            (len(ys),get(ys,4999),get(xs,9999))</span>
+<span id="L1189">        }</span>
+<span id="L1190">    &quot;#;</span>
+<span id="L1191">    let ir = CheckedProgram::analyze(retained).unwrap().ir();</span>
+<span id="L1192">    assert!(ir.contains(&quot;call @range &quot;));</span>
+<span id="L1193">    assert_eq!(</span>
+<span id="L1194">        measured(retained, Some(2), Some(1)),</span>
+<span id="L1195">        &quot;(5000, Some(99960004), Some(9999))\n&quot;</span>
+<span id="L1196">    );</span>
+<span id="L1197">    let shared = r#&quot;</span>
+<span id="L1198">        main :: () {</span>
+<span id="L1199">            xs := [[1],[2]];</span>
+<span id="L1200">            ys := Array.append(xs,[3]);</span>
+<span id="L1201">            zs := Array.append(ys,[4]);</span>
+<span id="L1202">            (xs,zs)</span>
+<span id="L1203">        }</span>
+<span id="L1204">    &quot;#;</span>
+<span id="L1205">    assert_eq!(run(shared, Some(6)), &quot;([[1], [2]], [[1], [2], [3], [4]])\n&quot;);</span>
+<span id="L1206">}</span>
+<span id="L1207"></span>
+<span id="L1208">#[test]</span>
+<span id="L1209">fn borrowed_elements_transfer_only_selected_references() {</span>
+<span id="L1210">    let unique = &quot;main :: () =&gt; filter(x =&gt; len(x)&gt;1, [[1],[2,3],[4]]);&quot;;</span>
+<span id="L1211">    assert_eq!(measured(unique, Some(4), Some(0)), &quot;[[2, 3]]\n&quot;);</span>
+<span id="L1212">    let shared = &quot;main :: () { xs := [[1],[2,3],[4]]; (filter(x =&gt; len(x)&gt;1,xs),xs) }&quot;;</span>
+<span id="L1213">    assert_eq!(</span>
+<span id="L1214">        measured(shared, Some(5), Some(2)),</span>
+<span id="L1215">        eidosc::interpret(shared, &quot;main&quot;).unwrap()</span>
+<span id="L1216">    );</span>
+<span id="L1217">    let consumed = &quot;main :: () { xs := [[1],[2,3],[4]]; (filter(x =&gt; len(trace(x))&gt;1,xs),xs) }&quot;;</span>
+<span id="L1218">    assert_eq!(</span>
+<span id="L1219">        measured(consumed, Some(5), Some(5)),</span>
+<span id="L1220">        eidosc::interpret(consumed, &quot;main&quot;).unwrap()</span>
+<span id="L1221">    );</span>
+<span id="L1222">    let same = &quot;main :: () =&gt; map(x =&gt; [len(x)], [[1],[2,3],[4]]);&quot;;</span>
+<span id="L1223">    assert_eq!(measured(same, Some(7), Some(0)), &quot;[[1], [2], [1]]\n&quot;);</span>
+<span id="L1224">}</span>
+<span id="L1225"></span>
+<span id="L1226">#[test]</span>
+<span id="L1227">fn recursive_display_borrows_spines_and_reclaims_pending_siblings() {</span>
+<span id="L1228">    let list = r#&quot;</span>
+<span id="L1229">        build :: i32 -&gt; List(i32) -&gt; List(i32) {</span>
+<span id="L1230">            (0,xs) =&gt; xs,</span>
+<span id="L1231">            (n,xs) =&gt; build(n-1,Cons(7,xs)),</span>
+<span id="L1232">        }</span>
+<span id="L1233">        main :: () =&gt; build(100000,Nil);</span>
+<span id="L1234">    &quot;#;</span>
+<span id="L1235">    let expected = format!(&quot;{}Nil{}\n&quot;, &quot;Cons(7, &quot;.repeat(100000), &quot;)&quot;.repeat(100000));</span>
+<span id="L1236">    assert_eq!(measured(list, Some(100000), Some(0)), expected);</span>
+<span id="L1237">    let tree = r#&quot;</span>
+<span id="L1238">        Tree :: union { Leaf, Branch(Tree,i32) }</span>
+<span id="L1239">        grow :: i32 -&gt; Tree -&gt; Tree { (0,t) =&gt; t, (n,t) =&gt; grow(n-1,Branch(t,7)) }</span>
+<span id="L1240">        main :: () =&gt; grow(16384,Leaf);</span>
+<span id="L1241">    &quot;#;</span>
+<span id="L1242">    let expected = format!(&quot;{}Leaf{}\n&quot;, &quot;Branch(&quot;.repeat(16384), &quot;, 7)&quot;.repeat(16384));</span>
+<span id="L1243">    // Three outstanding actions per level plus the current child.</span>
+<span id="L1244">    assert_eq!(</span>
+<span id="L1245">        measured(tree, Some(16384 + 3 * 16384 / 64), Some(0)),</span>
+<span id="L1246">        expected</span>
+<span id="L1247">    );</span>
+<span id="L1248">    assert_eq!(eidosc::interpret(tree, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1249">}</span>
+<span id="L1250"></span>
+<span id="L1251">#[test]</span>
+<span id="L1252">fn recursive_display_keeps_borrowed_fields_live_across_dynamic_and_array_frames() {</span>
+<span id="L1253">    let src = r#&quot;</span>
+<span id="L1254">        R :: protocol(a: Type) { r: a -&gt; i32; }</span>
+<span id="L1255">        Wrap :: union { W(dyn R) }</span>
+<span id="L1256">        impl R(i32) { r :: (x) =&gt; x; }</span>
+<span id="L1257">        impl R(Wrap) { r :: (_) =&gt; 2; }</span>
+<span id="L1258">        nest :: i32 -&gt; dyn R -&gt; dyn R {</span>
+<span id="L1259">            (0,x) =&gt; x,</span>
+<span id="L1260">            (n,x) =&gt; nest(n-1,@pack(R,W(x))),</span>
+<span id="L1261">        }</span>
+<span id="L1262">        main :: () =&gt; nest(20000,@pack(R,1));</span>
+<span id="L1263">    &quot;#;</span>
+<span id="L1264">    let expected = format!(&quot;{}1{}\n&quot;, &quot;W(&quot;.repeat(20000), &quot;)&quot;.repeat(20000));</span>
+<span id="L1265">    assert_eq!(measured(src, Some(20001), Some(0)), expected);</span>
+<span id="L1266">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1267">    let src = r#&quot;</span>
+<span id="L1268">        Tree :: union { Leaf(i32), Node(Array(Option(Tree)),(Tree,Text)) }</span>
+<span id="L1269">        deep :: i32 -&gt; Tree -&gt; Tree {</span>
+<span id="L1270">            (0,t) =&gt; t,</span>
+<span id="L1271">            (n,t) =&gt; deep(n-1,Node([Some(t),None],(Leaf(0),&quot;x&quot;))),</span>
+<span id="L1272">        }</span>
+<span id="L1273">        main :: () { t := deep(4096,Leaf(42)); (show(t),t) }</span>
+<span id="L1274">    &quot;#;</span>
+<span id="L1275">    let expected = eidosc::interpret(src, &quot;main&quot;).unwrap();</span>
+<span id="L1276">    assert_eq!(run(src, None), expected);</span>
+<span id="L1277">}</span>
+<span id="L1278"></span>
+<span id="L1279">#[test]</span>
+<span id="L1280">fn recursive_equality_releases_pages_on_success_and_early_exit() {</span>
+<span id="L1281">    let tree = r#&quot;</span>
+<span id="L1282">        Tree :: union { Leaf(i32), Branch(Tree,i32) }</span>
+<span id="L1283">        grow :: i32 -&gt; Tree -&gt; Tree { (0,t) =&gt; t, (n,t) =&gt; grow(n-1,Branch(t,7)) }</span>
+<span id="L1284">        main :: () =&gt; grow(100000,Leaf(1)) == grow(100000,Leaf(2));</span>
+<span id="L1285">    &quot;#;</span>
+<span id="L1286">    // Each step leaves one pending sibling while descending the left side.</span>
+<span id="L1287">    let allocs = Some(2 * 100001 + 100000 / 64);</span>
+<span id="L1288">    assert_eq!(measured(tree, allocs, Some(0)), &quot;false\n&quot;);</span>
+<span id="L1289">    let equal = tree.replace(&quot;Leaf(2)&quot;, &quot;Leaf(1)&quot;);</span>
+<span id="L1290">    assert_eq!(measured(&amp;equal, allocs, Some(0)), &quot;true\n&quot;);</span>
+<span id="L1291">    assert_eq!(eidosc::interpret(tree, &quot;main&quot;).unwrap(), &quot;false\n&quot;);</span>
+<span id="L1292">}</span>
+<span id="L1293"></span>
+<span id="L1294">#[test]</span>
+<span id="L1295">fn recursive_equality_handles_arrays_tags_shared_nan_and_inline_tuples() {</span>
+<span id="L1296">    let src = include_str!(&quot;fixtures/deep_compare.eidos&quot;);</span>
+<span id="L1297">    assert_eq!(run(src, None), &quot;(true, true, true)\n&quot;);</span>
+<span id="L1298">    assert_eq!(</span>
+<span id="L1299">        eidosc::interpret(src, &quot;main&quot;).unwrap(),</span>
+<span id="L1300">        &quot;(true, true, true)\n&quot;</span>
+<span id="L1301">    );</span>
+<span id="L1302">    let src = r#&quot;</span>
+<span id="L1303">        Tree :: union { Leaf(f64), Node(Array(Option((Tree,Text)))) }</span>
+<span id="L1304">        main :: () {</span>
+<span id="L1305">            t := Node([None,Some((Leaf(0.0 / 0.0),&quot;x&quot;))]);</span>
+<span id="L1306">            (t == t,t != t,Node([]) == Node([None]),Node([None]) == Node([Some((Leaf(1.0),&quot;x&quot;))]),Leaf(0.0) == t)</span>
+<span id="L1307">        }</span>
+<span id="L1308">    &quot;#;</span>
+<span id="L1309">    assert_eq!(run(src, None), &quot;(false, true, false, false, false)\n&quot;);</span>
+<span id="L1310">    assert_eq!(run(src, None), eidosc::interpret(src, &quot;main&quot;).unwrap());</span>
+<span id="L1311">}</span>
+<span id="L1312"></span>
+<span id="L1313">#[test]</span>
+<span id="L1314">fn recursive_equality_tail_transfers_across_mutual_types_without_scratch() {</span>
+<span id="L1315">    let src = r#&quot;</span>
+<span id="L1316">        Forest :: union { Empty, More(Tree) }</span>
+<span id="L1317">        Tree :: union { Leaf, Branch(i32,Forest) }</span>
+<span id="L1318">        grow :: i32 -&gt; Forest -&gt; Forest {</span>
+<span id="L1319">            (0,t) =&gt; t, (n,t) =&gt; grow(n-1,More(Branch(7,t)))</span>
+<span id="L1320">        }</span>
+<span id="L1321">        @noalloc same :: Forest -&gt; Forest -&gt; bool { (x,y) =&gt; x == y }</span>
+<span id="L1322">        main :: () =&gt; same(grow(50000,Empty),grow(50000,Empty));</span>
+<span id="L1323">    &quot;#;</span>
+<span id="L1324">    assert_eq!(measured(src, Some(200000), Some(0)), &quot;true\n&quot;);</span>
+<span id="L1325">}</span>
+<span id="L1326"></span>
+<span id="L1327">#[test]</span>
+<span id="L1328">fn recursive_equality_contract_covers_indirect_and_abstract_comparisons() {</span>
+<span id="L1329">    for source in [</span>
+<span id="L1330">        &quot;Tree :: union { Leaf, Node(Tree,Tree) } @noalloc eq :: Tree -&gt; Tree -&gt; bool { (x,y) =&gt; x == y }&quot;,</span>
+<span id="L1331">        &quot;Tree :: union { Leaf, Node(Array(Tree)) } same :: (a,b) =&gt; a != b; @noalloc eq :: Option(Tree) -&gt; Option(Tree) -&gt; bool { (a,b) =&gt; same(a,b) }&quot;,</span>
+<span id="L1332">        &quot;@noalloc eq :: (a,b) =&gt; a == b;&quot;,</span>
+<span id="L1333">    ] {</span>
+<span id="L1334">        let err = eidosc::check(source).unwrap_err();</span>
+<span id="L1335">        assert_eq!(err.code, &quot;E601&quot;, &quot;{err:?}&quot;);</span>
+<span id="L1336">        assert!(err.message.contains(&quot;structural comparison&quot;), &quot;{err:?}&quot;);</span>
+<span id="L1337">    }</span>
+<span id="L1338">    eidosc::check(&quot;@noalloc eq :: (x,y) =&gt; x &lt; y || x == y;&quot;).unwrap();</span>
+<span id="L1339">    eidosc::check(&quot;@noalloc eq :: (x,y) =&gt; x+y == y;&quot;).unwrap();</span>
+<span id="L1340">}</span>
+<span id="L1341"></span>
+<span id="L1342">#[test]</span>
+<span id="L1343">fn recursive_constants_have_full_aligned_layouts_without_heap_ownership() {</span>
+<span id="L1344">    let src = r#&quot;</span>
+<span id="L1345">        Tree :: union { Branch(Simd(f32,8), Tree), Empty, Closed }</span>
+<span id="L1346">        @noalloc empty :: () -&gt; Tree { () =&gt; Empty }</span>
+<span id="L1347">        @noalloc end :: Tree -&gt; Tree {</span>
+<span id="L1348">            (Branch(_, _)) =&gt; Empty,</span>
+<span id="L1349">            (Empty) =&gt; Closed,</span>
+<span id="L1350">            (Closed) =&gt; Empty,</span>
+<span id="L1351">        }</span>
+<span id="L1352">        main :: () { t := empty(); (t,end(t),end(Closed),t == Closed) }</span>
+<span id="L1353">    &quot;#;</span>
+<span id="L1354">    assert_eq!(</span>
+<span id="L1355">        measured(src, Some(0), Some(0)),</span>
+<span id="L1356">        &quot;(Empty, Closed, Empty, false)\n&quot;</span>
+<span id="L1357">    );</span>
+<span id="L1358">    let parallel = r#&quot;</span>
+<span id="L1359">        Tree :: union { Branch(Tree,Tree), Empty, Closed }</span>
+<span id="L1360">        main :: () {</span>
+<span id="L1361">            tree := Branch(Empty,Closed);</span>
+<span id="L1362">            Parallel.join(fn(){ tree == Branch(Empty,Closed) },fn(){ tree })</span>
+<span id="L1363">        }</span>
+<span id="L1364">    &quot;#;</span>
+<span id="L1365">    assert_eq!(run(parallel, None), &quot;(true, Branch(Empty, Closed))\n&quot;);</span>
+<span id="L1366">    let src = &quot;main :: () { nil := Nil; (Cons(1,nil),Cons(true,nil),Cons([1],nil)) }&quot;;</span>
+<span id="L1367">    assert_eq!(run(src, Some(4)), eidosc::interpret(src, &quot;main&quot;).unwrap());</span>
+<span id="L1368">}</span>
+<span id="L1369"></span>
+<span id="L1370">#[test]</span>
+<span id="L1371">fn list_traversals_preserve_effect_order_and_short_circuit() {</span>
+<span id="L1372">    let src = r#&quot;</span>
+<span id="L1373">        main :: () {</span>
+<span id="L1374">            xs := List.fromArray([1,2,3,4]);</span>
+<span id="L1375">            ys := List.mapReverse(trace,xs);</span>
+<span id="L1376">            hit := List.find(x=&gt;trace(x)==2,xs);</span>
+<span id="L1377">            code := List.foldLeft(fn(s,x){trace(s*10+x)},0,xs);</span>
+<span id="L1378">            (List.toArray(ys),hit,code,List.toArray(xs))</span>
+<span id="L1379">        }</span>
+<span id="L1380">    &quot;#;</span>
+<span id="L1381">    let expected =</span>
+<span id="L1382">        &quot;1\n2\n3\n4\n1\n2\n1\n12\n123\n1234\n([4, 3, 2, 1], Some(2), 1234, [1, 2, 3, 4])\n&quot;;</span>
+<span id="L1383">    assert_eq!(run(src, None), expected);</span>
+<span id="L1384">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1385">    let src = include_str!(&quot;../examples/collections.eidos&quot;);</span>
+<span id="L1386">    assert_eq!(</span>
+<span id="L1387">        run(src, None),</span>
+<span id="L1388">        &quot;([2, 4, 6, 8], Some(6), 20, [4, 3, 2, 1])\n&quot;</span>
+<span id="L1389">    );</span>
+<span id="L1390">}</span>
+<span id="L1391"></span>
+<span id="L1392">#[test]</span>
+<span id="L1393">fn list_mapping_and_search_are_stack_bounded_and_reverse_reuses_storage() {</span>
+<span id="L1394">    let src = r#&quot;</span>
+<span id="L1395">        @tailrec build :: i32 -&gt; List(i32) -&gt; List(i32) {</span>
+<span id="L1396">            (0,xs) =&gt; xs, (n,xs) =&gt; build(n-1,Cons(n,xs))</span>
+<span id="L1397">        }</span>
+<span id="L1398">        main :: () {</span>
+<span id="L1399">            xs := build(1000000,Nil).map(x=&gt;x+1);</span>
+<span id="L1400">            List.find(x=&gt;x&gt;1000000,xs)</span>
+<span id="L1401">        }</span>
+<span id="L1402">    &quot;#;</span>
+<span id="L1403">    // Unique input cells become the mapped spine without a reverse pass.</span>
+<span id="L1404">    assert_eq!(measured(src, Some(1000000), Some(0)), &quot;Some(1000001)\n&quot;);</span>
+<span id="L1405">}</span>
+<span id="L1406"></span>
+<span id="L1407">#[test]</span>
+<span id="L1408">fn immediate_return_matches_share_the_correct_failure_target_and_tail_edges() {</span>
+<span id="L1409">    let src = r#&quot;</span>
+<span id="L1410">        @tailrec loop :: i32 -&gt; Option(i32) -&gt; Option(i32) {</span>
+<span id="L1411">            (n,x) =&gt; {</span>
+<span id="L1412">                ok := n==0;</span>
+<span id="L1413">                match {</span>
+<span id="L1414">                    (true) =&gt; Some(x?+1),</span>
+<span id="L1415">                    (false) =&gt; loop(n-1,x),</span>
+<span id="L1416">                }(ok)</span>
+<span id="L1417">            }</span>
+<span id="L1418">        }</span>
+<span id="L1419">        inner :: Option(i32) -&gt;{IO} Option(i32) {</span>
+<span id="L1420">            (v) =&gt; match {</span>
+<span id="L1421">                (a,b) if (a&gt;0) =&gt; Some(b?+a),</span>
+<span id="L1422">                (_,_) =&gt; None,</span>
+<span id="L1423">            }(trace(1),trace(v))</span>
+<span id="L1424">        }</span>
+<span id="L1425">        main :: () =&gt; (loop(1000000,Some(41)),loop(1,None),inner(None),inner(Some(4)));</span>
+<span id="L1426">    &quot;#;</span>
+<span id="L1427">    assert_eq!(</span>
+<span id="L1428">        run(src, None),</span>
+<span id="L1429">        &quot;1\nNone\n1\nSome(4)\n(Some(42), None, None, Some(5))\n&quot;</span>
+<span id="L1430">    );</span>
+<span id="L1431">}</span>
+<span id="L1432"></span>
+<span id="L1433">#[test]</span>
+<span id="L1434">fn list_array_conversion_keeps_one_output_buffer() {</span>
+<span id="L1435">    let src = &quot;main :: () =&gt; len(List.toArray(List.fromArray(range(0,10000))));&quot;;</span>
+<span id="L1436">    assert_eq!(measured(src, Some(10002), Some(0)), &quot;10000\n&quot;);</span>
+<span id="L1437">}</span>
+<span id="L1438"></span>
+<span id="L1439">#[test]</span>
+<span id="L1440">fn text_conversion_transfers_storage_and_updates_preserve_aliases() {</span>
+<span id="L1441">    let src = r#&quot;</span>
+<span id="L1442">        @noalloc roundtrip :: Text -&gt; Option(Text) {</span>
+<span id="L1443">            (s) =&gt; Text.fromBytes(Text.bytes(s))</span>
+<span id="L1444">        }</span>
+<span id="L1445">        main :: () =&gt; (roundtrip(&quot;🌱&quot;), roundtrip(&quot;&quot;), Text.fromBytes([240,128,128,128]));</span>
+<span id="L1446">    &quot;#;</span>
+<span id="L1447">    assert_eq!(</span>
+<span id="L1448">        measured(src, Some(1), Some(0)),</span>
+<span id="L1449">        &quot;(Some(\&quot;🌱\&quot;), Some(\&quot;\&quot;), None)\n&quot;</span>
+<span id="L1450">    );</span>
+<span id="L1451">    let src = r#&quot;</span>
+<span id="L1452">        main :: () {</span>
+<span id="L1453">            s := Text.trim(&quot;  海 &quot;);</span>
+<span id="L1454">            bytes := Text.bytes(s);</span>
+<span id="L1455">            bad := Array.append(bytes,255);</span>
+<span id="L1456">            ok := Array.append(Text.bytes(&quot;a&quot;),0);</span>
+<span id="L1457">            (Text.fromBytes(bad), Text.fromBytes(ok), Text.fromBytes(bytes), s)</span>
+<span id="L1458">        }</span>
+<span id="L1459">    &quot;#;</span>
+<span id="L1460">    assert_eq!(</span>
+<span id="L1461">        run(src, Some(3)),</span>
+<span id="L1462">        &quot;(None, Some(\&quot;a\\0\&quot;), Some(\&quot;海\&quot;), \&quot;海\&quot;)\n&quot;</span>
+<span id="L1463">    );</span>
+<span id="L1464">}</span>
+<span id="L1465"></span>
+<span id="L1466">#[test]</span>
+<span id="L1467">fn text_readers_share_immutable_inputs_across_workers() {</span>
+<span id="L1468">    let src = r#&quot;</span>
+<span id="L1469">        main :: () {</span>
+<span id="L1470">            s := Text.join(&quot;,&quot;, [&quot;花&quot;, &quot;🌱&quot;, &quot;雨&quot;]);</span>
+<span id="L1471">            pair := Parallel.join(fn(){Text.split(&quot;,&quot;,s)},fn(){Text.fromBytes(Array.append(Text.bytes(s),33))});</span>
+<span id="L1472">            (pair,Text.trim(s),Text.slice(s,0,Text.byteLength(s)))</span>
+<span id="L1473">        }</span>
+<span id="L1474">    &quot;#;</span>
+<span id="L1475">    let expected =</span>
+<span id="L1476">        &quot;(([\&quot;花\&quot;, \&quot;🌱\&quot;, \&quot;雨\&quot;], Some(\&quot;花,🌱,雨!\&quot;)), \&quot;花,🌱,雨\&quot;, Some(\&quot;花,🌱,雨\&quot;))\n&quot;;</span>
+<span id="L1477">    assert_eq!(run(src, None), expected);</span>
+<span id="L1478">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1479">    assert_eq!(</span>
+<span id="L1480">        run(include_str!(&quot;../examples/text.eidos&quot;), None),</span>
+<span id="L1481">        &quot;(\&quot;海 风 / 🌱 雨\&quot;, Some(\&quot;海\&quot;), 9, 18, true)\n&quot;</span>
+<span id="L1482">    );</span>
+<span id="L1483">}</span>
+<span id="L1484"></span>
+<span id="L1485">#[test]</span>
+<span id="L1486">fn text_literals_and_type_names_have_static_storage() {</span>
+<span id="L1487">    let src = r#&quot;</span>
+<span id="L1488">        @noalloc words :: i32 -&gt; (Text,Text,Option(Text)) {</span>
+<span id="L1489">            (x) =&gt; (&quot;abc&quot;, @typeName(x), Text.fromBytes(Text.bytes(&quot;海&quot;)))</span>
+<span id="L1490">        }</span>
+<span id="L1491">        main :: () =&gt; words(7);</span>
+<span id="L1492">    &quot;#;</span>
+<span id="L1493">    assert_eq!(</span>
+<span id="L1494">        measured(src, Some(0), Some(0)),</span>
+<span id="L1495">        &quot;(\&quot;abc\&quot;, \&quot;i32\&quot;, Some(\&quot;海\&quot;))\n&quot;</span>
+<span id="L1496">    );</span>
+<span id="L1497">    let module = CheckedProgram::analyze(src)</span>
+<span id="L1498">        .unwrap()</span>
+<span id="L1499">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L1500">        .unwrap();</span>
+<span id="L1501">    assert!(!module.source.contains(&quot;@eidos_rt_split(&quot;));</span>
+<span id="L1502">    assert!(!module.source.contains(&quot;@Text.join(&quot;));</span>
+<span id="L1503">}</span>
+<span id="L1504"></span>
+<span id="L1505">#[test]</span>
+<span id="L1506">fn borrowed_fields_cross_recursive_calls_and_read_only_joins_without_retains() {</span>
+<span id="L1507">    let source = r#&quot;</span>
+<span id="L1508">        @tailrec build :: i32 -&gt; List(Array(i32)) -&gt; List(Array(i32)) {</span>
+<span id="L1509">            (0,xs) =&gt; xs, (n,xs) =&gt; build(n-1, Cons([n,n],xs))</span>
+<span id="L1510">        }</span>
+<span id="L1511">        @tailrec count :: List(Array(i32)) -&gt; i32 -&gt; i32 {</span>
+<span id="L1512">            (Nil,n) =&gt; n, (Cons(xs,tail),n) =&gt; count(tail,n+len(xs))</span>
+<span id="L1513">        }</span>
+<span id="L1514">        main :: () {</span>
+<span id="L1515">            xs := build(100000,Nil);</span>
+<span id="L1516">            (count(xs,0), count(xs,1))</span>
+<span id="L1517">        }</span>
+<span id="L1518">    &quot;#;</span>
+<span id="L1519">    assert_eq!(</span>
+<span id="L1520">        measured(source, Some(200000), Some(0)),</span>
+<span id="L1521">        &quot;(200000, 200001)\n&quot;</span>
+<span id="L1522">    );</span>
+<span id="L1523"></span>
+<span id="L1524">    let source = r#&quot;</span>
+<span id="L1525">        width :: (Option(Array(i32)),Array(i32)) -&gt; i32 { ((x,y)) =&gt; len(x orelse y) }</span>
+<span id="L1526">        size :: Option(Array(i32)) -&gt; Array(i32) -&gt; i32 { (x,y) =&gt; len(x orelse y) }</span>
+<span id="L1527">        missing :: () -&gt; Option(Array(i32)) { () =&gt; None }</span>
+<span id="L1528">        main :: () {</span>
+<span id="L1529">            a := (Some([1]),[2,3]);</span>
+<span id="L1530">            empty := missing();</span>
+<span id="L1531">            b := (empty,[4,5,6]);</span>
+<span id="L1532">            x := Some([7]);</span>
+<span id="L1533">            y := [8,9];</span>
+<span id="L1534">            (width(a),width(b),size(x,y),size(empty,y),a,b,x,y,empty)</span>
+<span id="L1535">        }</span>
+<span id="L1536">    &quot;#;</span>
+<span id="L1537">    assert_eq!(</span>
+<span id="L1538">        measured(source, Some(5), Some(0)),</span>
+<span id="L1539">        &quot;(1, 3, 1, 2, (Some([1]), [2, 3]), (None, [4, 5, 6]), Some([7]), [8, 9], None)\n&quot;</span>
+<span id="L1540">    );</span>
+<span id="L1541">}</span>
+<span id="L1542"></span>
+<span id="L1543">#[test]</span>
+<span id="L1544">fn borrowed_fields_acquire_owners_at_mixed_joins_and_escaping_uses() {</span>
+<span id="L1545">    let source = r#&quot;</span>
+<span id="L1546">        width :: Option(Array(i32)) -&gt; i32 { (x) =&gt; len(x orelse [1,2,3]) }</span>
+<span id="L1547">        main :: () {</span>
+<span id="L1548">            x := Some([42]);</span>
+<span id="L1549">            (width(x),width(None),x)</span>
+<span id="L1550">        }</span>
+<span id="L1551">    &quot;#;</span>
+<span id="L1552">    // The Some path borrows the field until it meets the allocated fallback.</span>
+<span id="L1553">    assert_eq!(measured(source, Some(2), Some(1)), &quot;(1, 3, Some([42]))\n&quot;);</span>
+<span id="L1554"></span>
+<span id="L1555">    let source = r#&quot;</span>
+<span id="L1556">        choose :: (Option(Array(i32)),Array(i32)) -&gt; Array(i32) { ((x,y)) =&gt; x orelse y }</span>
+<span id="L1557">        main :: () {</span>
+<span id="L1558">            a := (Some([1]),[2,3]);</span>
+<span id="L1559">            b := (None,[4,5,6]);</span>
+<span id="L1560">            (Array.append(choose(a),7), Array.append(choose(b),8),a,b)</span>
+<span id="L1561">        }</span>
+<span id="L1562">    &quot;#;</span>
+<span id="L1563">    assert_eq!(</span>
+<span id="L1564">        run(source, Some(5)),</span>
+<span id="L1565">        &quot;([1, 7], [4, 5, 6, 8], (Some([1]), [2, 3]), (None, [4, 5, 6]))\n&quot;</span>
+<span id="L1566">    );</span>
+<span id="L1567">}</span>
+<span id="L1568"></span>
+<span id="L1569">#[test]</span>
+<span id="L1570">fn disjoint_projections_move_only_live_fields_and_preserve_shared_nodes() {</span>
+<span id="L1571">    let inline = r#&quot;</span>
+<span id="L1572">        parts :: (Array(i32), Array(i32), Array(i32), i32) -&gt; (Array(i32), Array(i32), i32) {</span>
+<span id="L1573">            ((a,_,b,x)) =&gt; (b,a,x)</span>
+<span id="L1574">        }</span>
+<span id="L1575">        main :: () =&gt; parts(([1],[2],[3],4));</span>
+<span id="L1576">    &quot;#;</span>
+<span id="L1577">    assert_eq!(measured(inline, Some(3), Some(0)), &quot;([3], [1], 4)\n&quot;);</span>
+<span id="L1578"></span>
+<span id="L1579">    let source = r#&quot;</span>
+<span id="L1580">        Chain :: union { End, Link(Array(i32),Array(i32),Chain) }</span>
+<span id="L1581">        swap :: Chain -&gt; Chain {</span>
+<span id="L1582">            (End) =&gt; End,</span>
+<span id="L1583">            (Link(a,b,rest)) =&gt; Link(b,a,rest)</span>
+<span id="L1584">        }</span>
+<span id="L1585">        main :: () {</span>
+<span id="L1586">            x := Link([1],[2],Link([3],[4],End));</span>
+<span id="L1587">            swap(x)</span>
+<span id="L1588">        }</span>
+<span id="L1589">    &quot;#;</span>
+<span id="L1590">    assert_eq!(</span>
+<span id="L1591">        measured(source, Some(6), Some(0)),</span>
+<span id="L1592">        &quot;Link([2], [1], Link([3], [4], End))\n&quot;</span>
+<span id="L1593">    );</span>
+<span id="L1594">    let shared = source.replace(&quot;swap(x)&quot;, &quot;(swap(x),x)&quot;);</span>
+<span id="L1595">    // The borrowed fields escape into a different node. The original</span>
+<span id="L1596">    // remains owned by main and keeps its original field order.</span>
+<span id="L1597">    assert_eq!(</span>
+<span id="L1598">        measured(&amp;shared, Some(7), Some(4)),</span>
+<span id="L1599">        &quot;(Link([2], [1], Link([3], [4], End)), Link([1], [2], Link([3], [4], End)))\n&quot;</span>
+<span id="L1600">    );</span>
+<span id="L1601"></span>
+<span id="L1602">    let aliased = source.replace(&quot;x := Link([1],[2],&quot;, &quot;a := [1]; x := Link(a,a,&quot;);</span>
+<span id="L1603">    assert_eq!(</span>
+<span id="L1604">        measured(&amp;aliased, Some(5), Some(1)),</span>
+<span id="L1605">        &quot;Link([1], [1], Link([3], [4], End))\n&quot;</span>
+<span id="L1606">    );</span>
+<span id="L1607">}</span>
+<span id="L1608"></span>
+<span id="L1609">#[test]</span>
+<span id="L1610">fn polymorphic_and_owned_alternatives_keep_independent_join_lifetimes() {</span>
+<span id="L1611">    let src = r#&quot;</span>
+<span id="L1612">        width :: (Option(Array(i32)),Array(i32)) -&gt; i32 { ((x,y)) =&gt; len(x orelse y) }</span>
+<span id="L1613">        size :: Option(Array(i32)) -&gt; Array(i32) -&gt; i32 { (x,y) =&gt; len(x orelse y) }</span>
+<span id="L1614">        main :: () {</span>
+<span id="L1615">            a := (Some([1]),[2,3]);</span>
+<span id="L1616">            b := (None,[4,5,6]);</span>
+<span id="L1617">            x := Some([7]);</span>
+<span id="L1618">            y := [8,9];</span>
+<span id="L1619">            (width(a),width(b),size(x,y),size(None,y),a,b,x,y)</span>
+<span id="L1620">        }</span>
+<span id="L1621">    &quot;#;</span>
+<span id="L1622">    // The first instantiation shares b's array and the final one moves it.</span>
+<span id="L1623">    // The last size call borrows the fallback but owns its optional value.</span>
+<span id="L1624">    assert_eq!(</span>
+<span id="L1625">        measured(src, Some(5), Some(2)),</span>
+<span id="L1626">        &quot;(1, 3, 1, 2, (Some([1]), [2, 3]), (None, [4, 5, 6]), Some([7]), [8, 9])\n&quot;</span>
+<span id="L1627">    );</span>
+<span id="L1628">}</span>
+<span id="L1629"></span>
+<span id="L1630">#[test]</span>
+<span id="L1631">fn saturated_builtin_prefixes_and_constructors_do_not_allocate_closures() {</span>
+<span id="L1632">    let source = r#&quot;</span>
+<span id="L1633">        @noalloc check :: Text -&gt; Text -&gt; bool {</span>
+<span id="L1634">            (prefix,s) =&gt; { p := Text.startsWith(prefix); p(s) &amp;&amp; p(prefix) }</span>
+<span id="L1635">        }</span>
+<span id="L1636">        Pair :: union { Pair(Array(i32), Array(i32)) }</span>
+<span id="L1637">        main :: () {</span>
+<span id="L1638">            p := Pair([trace(1)]);</span>
+<span id="L1639">            a := Array.append([trace(2)]);</span>
+<span id="L1640">            (check(&quot;a&quot;,&quot;ab&quot;),p(a(trace(3))),p(a(trace(4))))</span>
+<span id="L1641">        }</span>
+<span id="L1642">    &quot;#;</span>
+<span id="L1643">    // Two arrays and one copy for the first append. The final append</span>
+<span id="L1644">    // grows the original buffer with realloc.</span>
+<span id="L1645">    assert_eq!(</span>
+<span id="L1646">        run(source, Some(3)),</span>
+<span id="L1647">        &quot;1\n2\n3\n4\n(true, Pair([1], [2, 3]), Pair([1], [2, 4]))\n&quot;</span>
+<span id="L1648">    );</span>
+<span id="L1649">    let source = r#&quot;</span>
+<span id="L1650">        main :: () {</span>
+<span id="L1651">            take := Text.slice(trace(&quot;abc&quot;));</span>
+<span id="L1652">            from := take(trace(0));</span>
+<span id="L1653">            (from(trace(1)),from(trace(3)))</span>
+<span id="L1654">        }</span>
+<span id="L1655">    &quot;#;</span>
+<span id="L1656">    assert_eq!(</span>
+<span id="L1657">        run(source, Some(1)),</span>
+<span id="L1658">        &quot;\&quot;abc\&quot;\n0\n1\n3\n(Some(\&quot;a\&quot;), Some(\&quot;abc\&quot;))\n&quot;</span>
+<span id="L1659">    );</span>
+<span id="L1660">}</span>
+<span id="L1661"></span>
+<span id="L1662">#[test]</span>
+<span id="L1663">fn saturated_static_methods_stop_before_the_returned_closure() {</span>
+<span id="L1664">    let src = r#&quot;</span>
+<span id="L1665">        P :: protocol(a: Type) { stage: a -&gt; i32 -&gt;{IO} (i32 -&gt;{IO} i32); }</span>
+<span id="L1666">        impl P(i32) { stage :: (x,y) { k := trace(x+y); z =&gt; trace(k+z) } }</span>
+<span id="L1667">        main :: () {</span>
+<span id="L1668">            f := stage(trace(1));</span>
+<span id="L1669">            g := f(trace(2));</span>
+<span id="L1670">            (g(trace(4)),g(trace(5)))</span>
+<span id="L1671">        }</span>
+<span id="L1672">    &quot;#;</span>
+<span id="L1673">    let expected = &quot;1\n2\n3\n4\n7\n5\n8\n(7, 8)\n&quot;;</span>
+<span id="L1674">    assert_eq!(run(src, Some(1)), expected);</span>
+<span id="L1675">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1676">}</span>
+<span id="L1677"></span>
+<span id="L1678">#[test]</span>
+<span id="L1679">fn direct_intrinsic_array_callbacks_obey_borrow_and_consume_contracts() {</span>
+<span id="L1680">    let src = r#&quot;</span>
+<span id="L1681">        main :: () {</span>
+<span id="L1682">            p := Text.startsWith(Text.trim(&quot; a &quot;));</span>
+<span id="L1683">            xs := [Text.trim(&quot; ab &quot;),Text.trim(&quot; z &quot;)];</span>
+<span id="L1684">            (xs.map(p),filter(p,xs),xs)</span>
+<span id="L1685">        }</span>
+<span id="L1686">    &quot;#;</span>
+<span id="L1687">    // One shared capture, two additional references to xs and a retained</span>
+<span id="L1688">    // accepted item. No retain of a per-iteration argument or environment.</span>
+<span id="L1689">    assert_eq!(</span>
+<span id="L1690">        measured(src, Some(6), Some(4)),</span>
+<span id="L1691">        &quot;([true, false], [\&quot;ab\&quot;], [\&quot;ab\&quot;, \&quot;z\&quot;])\n&quot;</span>
+<span id="L1692">    );</span>
+<span id="L1693">    let src = r#&quot;</span>
+<span id="L1694">        Pair :: union { Pair(Array(i32),i32) }</span>
+<span id="L1695">        main :: () =&gt; [1,2,3].map(Pair([trace(4)]));</span>
+<span id="L1696">    &quot;#;</span>
+<span id="L1697">    assert_eq!(</span>
+<span id="L1698">        measured(src, Some(3), Some(3)),</span>
+<span id="L1699">        &quot;4\n[Pair([4], 1), Pair([4], 2), Pair([4], 3)]\n&quot;</span>
+<span id="L1700">    );</span>
+<span id="L1701">    let src = r#&quot;main :: () =&gt; fold(Array.append,[],[&quot;x&quot;,&quot;y&quot;,&quot;z&quot;].map(Text.bytes));&quot;#;</span>
+<span id="L1702">    assert_eq!(run(src, Some(3)), &quot;[[120], [121], [122]]\n&quot;);</span>
+<span id="L1703">}</span>
+<span id="L1704"></span>
+<span id="L1705">#[test]</span>
+<span id="L1706">fn noalloc_fold_proofs_follow_intrinsic_and_selected_protocol_bodies() {</span>
+<span id="L1707">    let src = r#&quot;</span>
+<span id="L1708">        P :: protocol(a: Type) { add: a -&gt; i32 -&gt; i32; }</span>
+<span id="L1709">        impl P(i32) { add :: (x,y)=&gt;x+y; }</span>
+<span id="L1710">        @noalloc sum :: Array(i32) -&gt; (i32,i32) {</span>
+<span id="L1711">            (xs) =&gt; (fold(add,0,xs),fold(saturatingAdd,0,xs))</span>
+<span id="L1712">        }</span>
+<span id="L1713">        main :: () =&gt; (sum([1,2,3]),[1,2,3].map(add(3)));</span>
+<span id="L1714">    &quot;#;</span>
+<span id="L1715">    // Both input literals allocate. The second map updates in place.</span>
+<span id="L1716">    assert_eq!(run(src, Some(2)), &quot;((6, 6), [4, 5, 6])\n&quot;);</span>
+<span id="L1717">    for bad in [</span>
+<span id="L1718">        &quot;@noalloc grow :: Array(i32) -&gt; Array(i32) -&gt; Array(i32) { (x,y) =&gt; fold(Array.append,x,y) }&quot;,</span>
+<span id="L1719">        &quot;P :: protocol(a:Type){add:a -&gt; i32 -&gt; i32;} impl P(i32){add :: (x,y)=&gt;len([x,y]);} @noalloc sum :: Array(i32) -&gt; i32 { (xs) =&gt; fold(add,0,xs) }&quot;,</span>
+<span id="L1720">    ] {</span>
+<span id="L1721">        assert_eq!(eidosc::check(bad).unwrap_err().code, &quot;E601&quot;);</span>
+<span id="L1722">    }</span>
+<span id="L1723">}</span>
+<span id="L1724"></span>
+<span id="L1725">#[test]</span>
+<span id="L1726">fn final_instantiation_moves_unchanged_edges_and_discards_unselected_slots() {</span>
+<span id="L1727">    let source = r#&quot;</span>
+<span id="L1728">        keep :: (value,_) =&gt; value;</span>
+<span id="L1729">        run :: (forall a. a -&gt; Array(i32)) -&gt; Array(i32) {</span>
+<span id="L1730">            (f) =&gt; f(1)</span>
+<span id="L1731">        }</span>
+<span id="L1732">        main :: () =&gt; run(keep([42]));</span>
+<span id="L1733">    &quot;#;</span>
+<span id="L1734">    assert_eq!(measured(source, Some(2), Some(0)), &quot;[42]\n&quot;);</span>
+<span id="L1735">    let source = r#&quot;</span>
+<span id="L1736">        keep :: (value,_) =&gt; value;</span>
+<span id="L1737">        run :: (forall a. a -&gt; Array(i32)) -&gt; bool -&gt; Array(i32) {</span>
+<span id="L1738">            (f,true) =&gt; f(1),</span>
+<span id="L1739">            (f,false) =&gt; f(false)</span>
+<span id="L1740">        }</span>
+<span id="L1741">        main :: () =&gt; (run(keep([1]),true),run(keep([2]),false));</span>
+<span id="L1742">    &quot;#;</span>
+<span id="L1743">    // Each table has two closures holding one shared array. At the</span>
+<span id="L1744">    // branch's final invocation only the selected capture survives.</span>
+<span id="L1745">    assert_eq!(measured(source, Some(6), Some(2)), &quot;([1], [2])\n&quot;);</span>
+<span id="L1746">    let source = r#&quot;</span>
+<span id="L1747">        Box :: union(a) { Item(Array(i32), Option(a)), Missing }</span>
+<span id="L1748">        read :: Box(Text) -&gt; (Array(i32),Option(Text)) {</span>
+<span id="L1749">            (Item(xs,s)) =&gt; (xs,s), (Missing) =&gt; ([],None)</span>
+<span id="L1750">        }</span>
+<span id="L1751">        main :: () {</span>
+<span id="L1752">            x := Item([1,2,3],None);</span>
+<span id="L1753">            read(x)</span>
+<span id="L1754">        }</span>
+<span id="L1755">    &quot;#;</span>
+<span id="L1756">    assert_eq!(measured(source, Some(1), Some(0)), &quot;([1, 2, 3], None)\n&quot;);</span>
+<span id="L1757">}</span>
+<span id="L1758"></span>
+<span id="L1759">#[test]</span>
+<span id="L1760">fn known_higher_order_calls_share_evaluated_registers() {</span>
+<span id="L1761">    let source = r#&quot;</span>
+<span id="L1762">        inc :: (x) =&gt; x+1;</span>
+<span id="L1763">        add :: (x,y) =&gt; x+y;</span>
+<span id="L1764">        twice :: (f,x) =&gt; f(f(x));</span>
+<span id="L1765">        @noalloc test :: (x) {</span>
+<span id="L1766">            plus := add(1);</span>
+<span id="L1767">            next := y =&gt; y+x;</span>
+<span id="L1768">            (twice(inc,x),twice(y=&gt;y+1,x),twice(y=&gt;y+x,x),</span>
+<span id="L1769">             twice(plus,x),twice(next,x),twice(add(1),x))</span>
+<span id="L1770">        }</span>
+<span id="L1771">        main :: () =&gt; test(2);</span>
+<span id="L1772">    &quot;#;</span>
+<span id="L1773">    assert_eq!(measured(source, Some(0), Some(0)), &quot;(4, 4, 6, 4, 6, 4)\n&quot;);</span>
+<span id="L1774">    let source = r#&quot;</span>
+<span id="L1775">        twice :: (f,x) { y := f(x); f(y) }</span>
+<span id="L1776">        @noalloc test :: (xs) {</span>
+<span id="L1777">            f := n =&gt; n+len(xs);</span>
+<span id="L1778">            (twice(f,1),twice(f,3),len(xs))</span>
+<span id="L1779">        }</span>
+<span id="L1780">        main :: () =&gt; test([1,2,3]);</span>
+<span id="L1781">    &quot;#;</span>
+<span id="L1782">    assert_eq!(measured(source, Some(1), Some(0)), &quot;(7, 9, 3)\n&quot;);</span>
+<span id="L1783">    let bad = source.replace(&quot;n+len(xs)&quot;, &quot;n+len([xs])&quot;);</span>
+<span id="L1784">    let error = eidosc::check(&amp;bad).unwrap_err();</span>
+<span id="L1785">    assert_eq!(error.code, &quot;E601&quot;);</span>
+<span id="L1786">    assert_eq!(error.at, bad.find(&quot;[xs]&quot;).unwrap());</span>
+<span id="L1787">}</span>
+<span id="L1788"></span>
+<span id="L1789">#[test]</span>
+<span id="L1790">fn higher_order_expansion_preserves_prefix_and_argument_effects() {</span>
+<span id="L1791">    for (source, expected) in [</span>
+<span id="L1792">        (</span>
+<span id="L1793">            &quot;add :: (x,y)=&gt;trace(x+y); twice :: (f,x){ y:=f(x);f(y) }</span>
+<span id="L1794">          main :: () =&gt; twice(add(trace(1)),trace(40));&quot;,</span>
+<span id="L1795">            &quot;1\n40\n41\n42\n42\n&quot;,</span>
+<span id="L1796">        ),</span>
+<span id="L1797">        (</span>
+<span id="L1798">            &quot;call :: (f,x)=&gt;f(x); add :: (x,y)=&gt;x+y;</span>
+<span id="L1799">          main :: () =&gt; call(add,trace(1),trace(41));&quot;,</span>
+<span id="L1800">            &quot;1\n41\n42\n&quot;,</span>
+<span id="L1801">        ),</span>
+<span id="L1802">        (</span>
+<span id="L1803">            &quot;apply :: (f,x,y) { first := f(x); f(first+y) }</span>
+<span id="L1804">          main :: () { z := trace(1); apply(x=&gt;trace(x+z),trace(39),trace(1)) }&quot;,</span>
+<span id="L1805">            &quot;1\n39\n1\n40\n42\n42\n&quot;,</span>
+<span id="L1806">        ),</span>
+<span id="L1807">    ] {</span>
+<span id="L1808">        assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1809">        assert_eq!(run(source, Some(0)), expected);</span>
+<span id="L1810">    }</span>
+<span id="L1811">}</span>
+<span id="L1812"></span>
+<span id="L1813">#[test]</span>
+<span id="L1814">fn inlined_consumers_join_guarded_and_static_protocol_branches() {</span>
+<span id="L1815">    let source = r#&quot;</span>
+<span id="L1816">        guarded :: match { (f,Some(x)) if (x&gt;1) =&gt; f(x), (_,_) =&gt; 1 }</span>
+<span id="L1817">        @noalloc adjust :: i32 -&gt; Option(i32) -&gt; (Option(i32),i32) {</span>
+<span id="L1818">            (k,v) =&gt; { f := x =&gt; x+k; (map(f,v),guarded(f,v)+k) }</span>
+<span id="L1819">        }</span>
+<span id="L1820">        @noalloc checked :: i32 -&gt; Result(i32,i32) -&gt; Result(i32,i32) {</span>
+<span id="L1821">            (k,v) =&gt; bind(v,x =&gt; Ok(x+k))</span>
+<span id="L1822">        }</span>
+<span id="L1823">        main :: () =&gt; (adjust(2,Some(40)),adjust(2,Some(0)),adjust(2,None),</span>
+<span id="L1824">                       checked(2,Ok(40)),checked(2,Err(8)));</span>
+<span id="L1825">    &quot;#;</span>
+<span id="L1826">    let expected = &quot;((Some(42), 44), (Some(2), 3), (None, 3), Ok(42), Err(8))\n&quot;;</span>
+<span id="L1827">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1828">    assert_eq!(measured(source, Some(0), Some(0)), expected);</span>
+<span id="L1829">    let unknown = &quot;@noalloc adjust :: (n,x) =&gt; map(y =&gt; y+n,x);&quot;;</span>
+<span id="L1830">    assert_eq!(eidosc::check(unknown).unwrap_err().code, &quot;E601&quot;);</span>
+<span id="L1831">}</span>
+<span id="L1832"></span>
+<span id="L1833">#[test]</span>
+<span id="L1834">fn question_mark_inside_a_consumer_returns_to_the_call_site() {</span>
+<span id="L1835">    let src = r#&quot;</span>
+<span id="L1836">        each :: (f,value){ x:=value?; Some(f(x)) }</span>
+<span id="L1837">        @noalloc run :: (n,x) =&gt; (each(y=&gt;y+n,x) orelse 0)+n;</span>
+<span id="L1838">        main :: () =&gt; (run(2,Some(40)),run(2,None));</span>
+<span id="L1839">    &quot;#;</span>
+<span id="L1840">    assert_eq!(run(src, Some(0)), &quot;(44, 2)\n&quot;);</span>
+<span id="L1841">    let src = r#&quot;</span>
+<span id="L1842">        each :: (f,value){ x:=value?; Ok(f(x)) }</span>
+<span id="L1843">        run :: (n,x) =&gt; (each(y=&gt;trace(y+n),x),trace(n));</span>
+<span id="L1844">        main :: () =&gt; (run(2,Ok(40)),run(3,Err(9)));</span>
+<span id="L1845">    &quot;#;</span>
+<span id="L1846">    let expected = &quot;42\n2\n3\n((Ok(42), 2), (Err(9), 3))\n&quot;;</span>
+<span id="L1847">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1848">    assert_eq!(run(src, Some(0)), expected);</span>
+<span id="L1849">}</span>
+<span id="L1850"></span>
+<span id="L1851">#[test]</span>
+<span id="L1852">fn unused_environments_disappear_without_skipping_argument_effects() {</span>
+<span id="L1853">    let source = r#&quot;</span>
+<span id="L1854">        add :: (x,y) =&gt; x+y;</span>
+<span id="L1855">        ignore :: (f,x) =&gt; x;</span>
+<span id="L1856">        @noalloc unused :: (xs) {</span>
+<span id="L1857">            plus := add(len(xs));</span>
+<span id="L1858">            _ := y =&gt; plus(y);</span>
+<span id="L1859">            ignore(add(1),len(xs))</span>
+<span id="L1860">        }</span>
+<span id="L1861">        main :: () =&gt; unused([3,4]);</span>
+<span id="L1862">    &quot;#;</span>
+<span id="L1863">    assert_eq!(measured(source, Some(1), Some(0)), &quot;2\n&quot;);</span>
+<span id="L1864">    let source = r#&quot;</span>
+<span id="L1865">        sum :: (a,b,c) =&gt; trace(a+b+c);</span>
+<span id="L1866">        make :: (x) { _ := trace(x); y =&gt; x+y }</span>
+<span id="L1867">        main :: () {</span>
+<span id="L1868">            f := sum(trace(1));</span>
+<span id="L1869">            _ := f(trace(2));</span>
+<span id="L1870">            _ := make(3);</span>
+<span id="L1871">            _ := f(trace(4),trace(5));</span>
+<span id="L1872">            trace(42)</span>
+<span id="L1873">        }</span>
+<span id="L1874">    &quot;#;</span>
+<span id="L1875">    // make is saturated. Its effects and its escaping result survive.</span>
+<span id="L1876">    let expected = &quot;1\n2\n3\n4\n5\n10\n42\n42\n&quot;;</span>
+<span id="L1877">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1878">    assert_eq!(run(source, Some(1)), expected);</span>
+<span id="L1879">}</span>
+<span id="L1880"></span>
+<span id="L1881">#[test]</span>
+<span id="L1882">fn captured_callbacks_forward_fields_only_when_the_child_can_consume_them() {</span>
+<span id="L1883">    let src = include_str!(&quot;fixtures/higher_order.eidos&quot;);</span>
+<span id="L1884">    let expected = &quot;42\n2\n3\n(42, Some(42), None, Some(42), None, (Ok(42), 2), (Err(9), 3))\n&quot;;</span>
+<span id="L1885">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L1886">    assert_eq!(measured(src, Some(0), Some(0)), expected);</span>
+<span id="L1887">    let nested = r#&quot;</span>
+<span id="L1888">        @noalloc test :: i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L1889">            (k,x) =&gt; { f:=n=&gt;n+k; g:=y=&gt;f(y)+1; h:=n=&gt;g(f(n)); h(x) }</span>
+<span id="L1890">        }</span>
+<span id="L1891">        main :: () =&gt; test(1,39);</span>
+<span id="L1892">    &quot;#;</span>
+<span id="L1893">    assert_eq!(measured(nested, Some(0), Some(0)), &quot;42\n&quot;);</span>
+<span id="L1894">    let borrowed = r#&quot;</span>
+<span id="L1895">        adj :: (xs,x) =&gt; x+len(xs);</span>
+<span id="L1896">        @noalloc test :: Array(i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L1897">            (xs,x) =&gt; { f:=adj(xs); g:=y=&gt;f(y)+len(xs); g(x) }</span>
+<span id="L1898">        }</span>
+<span id="L1899">        main :: () { xs := [1]; (test(xs,40),xs) }</span>
+<span id="L1900">    &quot;#;</span>
+<span id="L1901">    assert_eq!(measured(borrowed, Some(1), Some(0)), &quot;(42, [1])\n&quot;);</span>
+<span id="L1902">    let escaping = r#&quot;</span>
+<span id="L1903">        add :: (x,y) =&gt; x+y;</span>
+<span id="L1904">        make :: (k) { f:=add(trace(k)); g:=n=&gt;(f(n),f); g }</span>
+<span id="L1905">        main :: () { g:=make(2); (a,h):=g(40); (b,j):=g(3); (a,h(10),b,j(20)) }</span>
+<span id="L1906">    &quot;#;</span>
+<span id="L1907">    assert_eq!(run(escaping, Some(2)), &quot;2\n(42, 12, 5, 22)\n&quot;);</span>
+<span id="L1908">}</span>
+<span id="L1909"></span>
+<span id="L1910">#[test]</span>
+<span id="L1911">fn captured_loops_forward_evaluated_fields_and_preserve_escaping_callbacks() {</span>
+<span id="L1912">    let borrowed = r#&quot;</span>
+<span id="L1913">        @noalloc sum :: Array(i32) -&gt; Array(i32) -&gt; Option(i32) -&gt; Option(i32) {</span>
+<span id="L1914">            (bias,xs,v) =&gt; {</span>
+<span id="L1915">                f := fn(a,b) { a+b+len(bias) };</span>
+<span id="L1916">                g := fn(ys,m) {</span>
+<span id="L1917">                    n := m?;</span>
+<span id="L1918">                    Some(fold(f,n,ys)+fold(f,0,ys))</span>
+<span id="L1919">                };</span>
+<span id="L1920">                g(xs,v)</span>
+<span id="L1921">            }</span>
+<span id="L1922">        }</span>
+<span id="L1923">        main :: () {</span>
+<span id="L1924">            b := [0];</span>
+<span id="L1925">            (sum(b,[18,1],Some(0)),sum(b,[40],None),b)</span>
+<span id="L1926">        }</span>
+<span id="L1927">    &quot;#;</span>
+<span id="L1928">    assert_eq!(run(borrowed, Some(3)), &quot;(Some(42), None, [0])\n&quot;);</span>
+<span id="L1929">    let partial = r#&quot;</span>
+<span id="L1930">        add :: (k,a,b) =&gt; k+a+b;</span>
+<span id="L1931">        @noalloc total :: i32 -&gt; Array(i32) -&gt; i32 {</span>
+<span id="L1932">            (k,xs) =&gt; { f:=add(k); g:=ys=&gt;fold(f,0,ys); g(xs) }</span>
+<span id="L1933">        }</span>
+<span id="L1934">        main :: () =&gt; total(trace(1),[19,21]);</span>
+<span id="L1935">    &quot;#;</span>
+<span id="L1936">    assert_eq!(measured(partial, Some(1), Some(0)), &quot;1\n42\n&quot;);</span>
+<span id="L1937">    let mapping = &quot;main :: () { ys:=[1]; f:=x=&gt;x+len(ys); g:=xs=&gt;map(f,xs); (g([2]),ys) }&quot;;</span>
+<span id="L1938">    assert_eq!(run(mapping, Some(2)), &quot;([3], [1])\n&quot;);</span>
+<span id="L1939">    let filter = &quot;main :: () { ys:=[1]; f:=x=&gt;x!=len(ys); g:=xs=&gt;filter(f,xs); (g([1,2]),ys) }&quot;;</span>
+<span id="L1940">    assert_eq!(run(filter, Some(2)), &quot;([2], [1])\n&quot;);</span>
+<span id="L1941">    let escape = r#&quot;</span>
+<span id="L1942">        main :: () {</span>
+<span id="L1943">            ys := [1];</span>
+<span id="L1944">            f := x=&gt;x!=len(ys);</span>
+<span id="L1945">            g := xs=&gt;(filter(f,xs),f);</span>
+<span id="L1946">            (a,h) := g([1,2]);</span>
+<span id="L1947">            (a,h(2),ys)</span>
+<span id="L1948">        }</span>
+<span id="L1949">    &quot;#;</span>
+<span id="L1950">    assert_eq!(run(escape, Some(3)), &quot;([2], true, [1])\n&quot;);</span>
+<span id="L1951">    let alloc = borrowed.replace(&quot;a+b+len(bias)&quot;, &quot;a+b+len([bias])&quot;);</span>
+<span id="L1952">    let err = eidosc::check(&amp;alloc).unwrap_err();</span>
+<span id="L1953">    assert_eq!(err.code, &quot;E601&quot;);</span>
+<span id="L1954">    assert!(err.to_string().contains(&quot;array storage&quot;));</span>
+<span id="L1955">}</span>
+<span id="L1956"></span>
+<span id="L1957">#[test]</span>
+<span id="L1958">fn nested_patterns_reuse_outer_nodes_first_without_mutating_shared_tails() {</span>
+<span id="L1959">    let defs = r#&quot;</span>
+<span id="L1960">        reverse3 :: List(i32) -&gt; List(i32) {</span>
+<span id="L1961">            (Cons(x,Cons(y,Cons(z,rest)))) =&gt; Cons(z,Cons(y,Cons(x,rest))),</span>
+<span id="L1962">            (xs) =&gt; xs</span>
+<span id="L1963">        }</span>
+<span id="L1964">    &quot;#;</span>
+<span id="L1965">    let cases = [</span>
+<span id="L1966">        (&quot;reverse3(Cons(1,Cons(2,Cons(3,Nil))))&quot;, 3),</span>
+<span id="L1967">        (&quot;reverse3(Cons(1,Cons(2,Nil)))&quot;, 2),</span>
+<span id="L1968">        (&quot;{ t:=Cons(2,Cons(3,Nil)); (reverse3(Cons(1,t)),t) }&quot;, 5),</span>
+<span id="L1969">        (&quot;{ t:=Cons(1,Cons(2,Cons(3,Nil))); (reverse3(t),t) }&quot;, 6),</span>
+<span id="L1970">        (&quot;reverse3(Cons(1,Cons(2,Cons(3,Cons(4,Nil)))))&quot;, 4),</span>
+<span id="L1971">    ];</span>
+<span id="L1972">    for (body, allocations) in cases {</span>
+<span id="L1973">        let source = format!(&quot;{defs} main :: () =&gt; {body};&quot;);</span>
+<span id="L1974">        let expected = eidosc::interpret(&amp;source, &quot;main&quot;).unwrap();</span>
+<span id="L1975">        assert_eq!(run(&amp;source, Some(allocations)), expected, &quot;{body}&quot;);</span>
+<span id="L1976">    }</span>
+<span id="L1977">    let wild = r#&quot;</span>
+<span id="L1978">        replace :: List(i32) -&gt; List(i32) {</span>
+<span id="L1979">            (Cons(_,_)) =&gt; Cons(1,Nil),</span>
+<span id="L1980">            (Nil) =&gt; Cons(0,Nil)</span>
+<span id="L1981">        }</span>
+<span id="L1982">        main :: () =&gt; (replace(Cons(9,Cons(2,Nil))),replace(Nil));</span>
+<span id="L1983">    &quot;#;</span>
+<span id="L1984">    assert_eq!(run(wild, Some(3)), &quot;(Cons(1, Nil), Cons(0, Nil))\n&quot;);</span>
+<span id="L1985">}</span>
+<span id="L1986"></span>
+<span id="L1987">#[test]</span>
+<span id="L1988">fn changing_the_constructor_releases_only_the_old_edges_and_installs_the_new_visitor() {</span>
+<span id="L1989">    let defs = r#&quot;</span>
+<span id="L1990">        Tree :: union { Empty, Leaf(Array(i32)), Branch(Array(i32),Tree,Tree), Mark(i32) }</span>
+<span id="L1991">        edit :: Tree -&gt; Tree {</span>
+<span id="L1992">            (Branch(_,_,_)) =&gt; Leaf([9]),</span>
+<span id="L1993">            (Leaf(xs)) =&gt; Branch(xs,Empty,Empty),</span>
+<span id="L1994">            (Mark(_)) =&gt; Leaf([8]),</span>
+<span id="L1995">            (Empty) =&gt; Mark(0)</span>
+<span id="L1996">        }</span>
+<span id="L1997">        discard :: Tree -&gt; Tree { (Leaf(_)) =&gt; Mark(7), (x) =&gt; x }</span>
+<span id="L1998">    &quot;#;</span>
+<span id="L1999">    for (body, allocations) in [</span>
+<span id="L2000">        (&quot;edit(Branch([1],Leaf([2]),Leaf([3])))&quot;, 7),</span>
+<span id="L2001">        (&quot;edit(Leaf([4]))&quot;, 2),</span>
+<span id="L2002">        (&quot;discard(edit(Mark(5)))&quot;, 2),</span>
+<span id="L2003">        (&quot;{ t:=Branch([1],Leaf([2]),Leaf([3])); (edit(t),t) }&quot;, 8),</span>
+<span id="L2004">        (&quot;{ t:=Leaf([4]); (edit(t),t) }&quot;, 3),</span>
+<span id="L2005">    ] {</span>
+<span id="L2006">        let source = format!(&quot;{defs} main :: () =&gt; {body};&quot;);</span>
+<span id="L2007">        let expected = eidosc::interpret(&amp;source, &quot;main&quot;).unwrap();</span>
+<span id="L2008">        assert_eq!(run(&amp;source, Some(allocations)), expected, &quot;{body}&quot;);</span>
+<span id="L2009">    }</span>
+<span id="L2010">    let source = format!(&quot;{defs} main :: () =&gt; discard(edit(Branch([1],Leaf([2]),Mark(3))));&quot;);</span>
+<span id="L2011">    let unit = CheckedProgram::analyze(&amp;source)</span>
+<span id="L2012">        .unwrap()</span>
+<span id="L2013">        .compile_llvm(Some(&quot;main&quot;), None)</span>
+<span id="L2014">        .unwrap();</span>
+<span id="L2015">    let mut counts = unit</span>
+<span id="L2016">        .source</span>
+<span id="L2017">        .split(&quot;define internal ptr @destroy.node.&quot;)</span>
+<span id="L2018">        .skip(1)</span>
+<span id="L2019">        .map(|body| {</span>
+<span id="L2020">            body.split_once(&quot;\n}&quot;)</span>
+<span id="L2021">                .unwrap()</span>
+<span id="L2022">                .0</span>
+<span id="L2023">                .matches(&quot;call ptr %visit(&quot;)</span>
+<span id="L2024">                .count()</span>
+<span id="L2025">        })</span>
+<span id="L2026">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L2027">    counts.sort_unstable();</span>
+<span id="L2028">    assert_eq!(counts, [0, 1, 3]);</span>
+<span id="L2029">}</span>
+<span id="L2030"></span>
+<span id="L2031">#[test]</span>
+<span id="L2032">fn fused_ranges_keep_bound_order_and_the_original_empty_interval_semantics() {</span>
+<span id="L2033">    let src = r#&quot;</span>
+<span id="L2034">        @noalloc sum :: i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L2035">            (lo,hi) =&gt; {</span>
+<span id="L2036">                xs := range(lo,hi);</span>
+<span id="L2037">                total := fold(fn(a,i){a+i},0);</span>
+<span id="L2038">                total(xs)</span>
+<span id="L2039">            }</span>
+<span id="L2040">        }</span>
+<span id="L2041">        main :: () =&gt; (sum(-3,3),sum(2,2),sum(2147483647,-2147483648),</span>
+<span id="L2042">            sum(-2147483648,-2147483646),sum(2147483645,2147483647));</span>
+<span id="L2043">    &quot;#;</span>
+<span id="L2044">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L2045">    assert!(p.ir().contains(&quot;call @#fold.range&quot;));</span>
+<span id="L2046">    let unit = p.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L2047">    assert!(unit.source.contains(&quot;@range.fold.&quot;));</span>
+<span id="L2048">    assert!(!unit.source.contains(&quot;@malloc(&quot;));</span>
+<span id="L2049">    assert_eq!(run(src, Some(0)), &quot;(-3, 0, 0, 1, -5)\n&quot;);</span>
+<span id="L2050">    let fx = r#&quot;</span>
+<span id="L2051">        main :: () =&gt; fold(fn(a,b){trace(a+b)},trace(10),range(trace(-1),trace(2)));</span>
+<span id="L2052">    &quot;#;</span>
+<span id="L2053">    assert_eq!(run(fx, Some(0)), &quot;10\n-1\n2\n9\n9\n10\n10\n&quot;);</span>
+<span id="L2054">    let shared = r#&quot;</span>
+<span id="L2055">        main :: () { xs:=range(-2,3); (fold(fn(a,b){a+b},0,xs),xs) }</span>
+<span id="L2056">    &quot;#;</span>
+<span id="L2057">    let p = CheckedProgram::analyze(shared).unwrap();</span>
+<span id="L2058">    assert!(!p.ir().contains(&quot;call @#fold.range&quot;));</span>
+<span id="L2059">    assert_eq!(run(shared, Some(1)), &quot;(0, [-2, -1, 0, 1, 2])\n&quot;);</span>
+<span id="L2060">}</span>
+<span id="L2061"></span>
+<span id="L2062">#[test]</span>
+<span id="L2063">fn fused_ranges_check_allocations_inside_the_callback_and_keep_captures_live() {</span>
+<span id="L2064">    let program = r#&quot;</span>
+<span id="L2065">        make :: (n) =&gt; fold(fn(a,x){Cons(x,a)},Nil,range(0,n));</span>
+<span id="L2066">        main :: () =&gt; make(3);</span>
+<span id="L2067">    &quot;#;</span>
+<span id="L2068">    assert_eq!(run(program, Some(3)), &quot;Cons(2, Cons(1, Cons(0, Nil)))\n&quot;);</span>
+<span id="L2069">    assert_eq!(</span>
+<span id="L2070">        eidosc::check(&amp;format!(&quot;@noalloc {program}&quot;))</span>
+<span id="L2071">            .unwrap_err()</span>
+<span id="L2072">            .code,</span>
+<span id="L2073">        &quot;E601&quot;</span>
+<span id="L2074">    );</span>
+<span id="L2075">    let captured = r#&quot;</span>
+<span id="L2076">        main :: () {</span>
+<span id="L2077">            bias := [9,10];</span>
+<span id="L2078">            step := fn(a,i){a+i+len(bias)};</span>
+<span id="L2079">            (fold(step,0,range(0,3)),fold(step,0,range(1,1)),fold(step,0,[0,1,2]))</span>
+<span id="L2080">        }</span>
+<span id="L2081">    &quot;#;</span>
+<span id="L2082">    assert_eq!(run(captured, Some(2)), &quot;(9, 0, 9)\n&quot;);</span>
+<span id="L2083">}</span>
+<span id="L2084"></span>
+<span id="L2085">#[test]</span>
+<span id="L2086">fn published_variants_keep_shared_children_alive_across_parallel_constructor_changes() {</span>
+<span id="L2087">    let src = include_str!(&quot;fixtures/shared_tree.eidos&quot;);</span>
+<span id="L2088">    let expected = &quot;(Branch([40, 2], Empty, Empty), Leaf([40, 2]), Branch([1], Leaf([40, 2]), Leaf([40, 2])))\n&quot;;</span>
+<span id="L2089">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L2090">    assert_eq!(run(src, None), expected);</span>
+<span id="L2091">}</span>
+<span id="L2092"></span>
+<span id="L2093">#[test]</span>
+<span id="L2094">fn fused_range_transforms_allocate_only_the_result_and_retain_its_managed_fields() {</span>
+<span id="L2095">    let cases = [</span>
+<span id="L2096">        (&quot;range(1,4).map(x =&gt; [x])&quot;, 4, &quot;[[1], [2], [3]]\n&quot;),</span>
+<span id="L2097">        (&quot;map(x =&gt; (),range(0,3))&quot;, 1, &quot;[(), (), ()]\n&quot;),</span>
+<span id="L2098">        (</span>
+<span id="L2099">            &quot;map(x=&gt;x,range(2147483645,2147483647))&quot;,</span>
+<span id="L2100">            1,</span>
+<span id="L2101">            &quot;[2147483645, 2147483646]\n&quot;,</span>
+<span id="L2102">        ),</span>
+<span id="L2103">        (</span>
+<span id="L2104">            &quot;map(x=&gt;x,range(-2147483648,-2147483646))&quot;,</span>
+<span id="L2105">            1,</span>
+<span id="L2106">            &quot;[-2147483648, -2147483647]\n&quot;,</span>
+<span id="L2107">        ),</span>
+<span id="L2108">        (</span>
+<span id="L2109">            &quot;{ z := [7]; (range(1,3).map(i=&gt;(i,z)),z) }&quot;,</span>
+<span id="L2110">            2,</span>
+<span id="L2111">            &quot;([(1, [7]), (2, [7])], [7])\n&quot;,</span>
+<span id="L2112">        ),</span>
+<span id="L2113">        (&quot;filter(x =&gt; trace(x)&gt;0,range(3,-2))&quot;, 1, &quot;[]\n&quot;),</span>
+<span id="L2114">        (</span>
+<span id="L2115">            &quot;filter(x =&gt; trace(x)&gt;0,range(trace(-2),trace(3)))&quot;,</span>
+<span id="L2116">            1,</span>
+<span id="L2117">            &quot;-2\n3\n-2\n-1\n0\n1\n2\n[1, 2]\n&quot;,</span>
+<span id="L2118">        ),</span>
+<span id="L2119">    ];</span>
+<span id="L2120">    for (expression, allocations, expected) in cases {</span>
+<span id="L2121">        let src = format!(&quot;main :: () =&gt; {expression};&quot;);</span>
+<span id="L2122">        let p = CheckedProgram::analyze(&amp;src).unwrap();</span>
+<span id="L2123">        assert!(!p.ir().contains(&quot;call @range &quot;));</span>
+<span id="L2124">        assert_eq!(p.interpret(&quot;main&quot;).unwrap(), expected);</span>
+<span id="L2125">        assert_eq!(run(&amp;src, Some(allocations)), expected);</span>
+<span id="L2126">    }</span>
+<span id="L2127">    let shared = &quot;main :: () {xs:=range(0,3);(xs.map(x=&gt;[x]),xs)}&quot;;</span>
+<span id="L2128">    assert_eq!(run(shared, Some(5)), &quot;([[0], [1], [2]], [0, 1, 2])\n&quot;);</span>
+<span id="L2129">}</span>
+<span id="L2130"></span>
+<span id="L2131">#[test]</span>
+<span id="L2132">fn managed_array_reads_borrow_through_patterns_or_move_a_last_owned_item() {</span>
+<span id="L2133">    let borrowed = r#&quot;</span>
+<span id="L2134">        width :: Array(Array(i32)) -&gt; Array(i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L2135">            (xs,alt,i) =&gt; len(get(xs,i) orelse (get(xs,0) orelse alt))</span>
+<span id="L2136">        }</span>
+<span id="L2137">        main :: () {</span>
+<span id="L2138">            xs := [[1,2],[3]];</span>
+<span id="L2139">            alt := [0];</span>
+<span id="L2140">            (width(xs,alt,1),width(xs,alt,-1),xs,alt)</span>
+<span id="L2141">        }</span>
+<span id="L2142">    &quot;#;</span>
+<span id="L2143">    assert_eq!(</span>
+<span id="L2144">        measured(borrowed, Some(4), Some(0)),</span>
+<span id="L2145">        &quot;(1, 2, [[1, 2], [3]], [0])\n&quot;</span>
+<span id="L2146">    );</span>
+<span id="L2147">    let owned = r#&quot;</span>
+<span id="L2148">        main :: () {</span>
+<span id="L2149">            xs := [([1],Some([2])),([3],None)];</span>
+<span id="L2150">            get(xs,0)</span>
+<span id="L2151">        }</span>
+<span id="L2152">    &quot;#;</span>
+<span id="L2153">    assert_eq!(</span>
+<span id="L2154">        measured(owned, Some(4), Some(0)),</span>
+<span id="L2155">        &quot;Some(([1], Some([2])))\n&quot;</span>
+<span id="L2156">    );</span>
+<span id="L2157">}</span>
+<span id="L2158"></span>
+<span id="L2159">#[test]</span>
+<span id="L2160">fn managed_array_reads_keep_shared_arrays_and_escaping_items_alive() {</span>
+<span id="L2161">    let source = r#&quot;</span>
+<span id="L2162">        selectOne :: Array(Array(i32)) -&gt; Option(Array(i32)) { (xs) =&gt; get(xs,0) }</span>
+<span id="L2163">        main :: () {</span>
+<span id="L2164">            xs := [[42],[7,8]];</span>
+<span id="L2165">            ys := xs;</span>
+<span id="L2166">            _ := get(xs,0);</span>
+<span id="L2167">            (get(xs,1),selectOne(ys),get(xs,2),xs)</span>
+<span id="L2168">        }</span>
+<span id="L2169">    &quot;#;</span>
+<span id="L2170">    assert_eq!(</span>
+<span id="L2171">        measured(source, Some(3), Some(2)),</span>
+<span id="L2172">        &quot;(Some([7, 8]), Some([42]), None, [[42], [7, 8]])\n&quot;</span>
+<span id="L2173">    );</span>
+<span id="L2174">}</span>
+<span id="L2175"></span>
+<span id="L2176">#[test]</span>
+<span id="L2177">fn tail_comparisons_keep_non_regular_declarations_allocation_free() {</span>
+<span id="L2178">    let source = r#&quot;</span>
+<span id="L2179">        Nest :: union(a) { Stop, Next(a, Nest((a,a))) }</span>
+<span id="L2180">        @noalloc same :: Nest(i32) -&gt; Nest(i32) -&gt; bool { (x,y) =&gt; x == y }</span>
+<span id="L2181">        main :: () =&gt; same(Next(42, Next((1,2), Stop)), Next(42, Next((1,3), Stop)));</span>
+<span id="L2182">    &quot;#;</span>
+<span id="L2183">    assert_eq!(measured(source, Some(4), Some(0)), &quot;false\n&quot;);</span>
+<span id="L2184"></span>
+<span id="L2185">    let source = r#&quot;</span>
+<span id="L2186">        Loop :: union { End, Start(Wrapper(Loop)) }</span>
+<span id="L2187">        Wrapper :: union(a) { Wrap(a), More(Wrapper(a)) }</span>
+<span id="L2188">        @noalloc same :: Loop -&gt; Loop -&gt; bool { (x,y) =&gt; x == y }</span>
+<span id="L2189">        main :: () =&gt; same(Start(More(Wrap(End))),Start(More(Wrap(End))));</span>
+<span id="L2190">    &quot;#;</span>
+<span id="L2191">    assert_eq!(measured(source, Some(6), Some(0)), &quot;true\n&quot;);</span>
+<span id="L2192">}</span>
+<span id="L2193"></span>
+<span id="L2194">#[test]</span>
+<span id="L2195">fn noalloc_checks_every_path_to_a_stored_type_parameter() {</span>
+<span id="L2196">    for source in [</span>
+<span id="L2197">        &quot;Nest :: union(a) { End, Step(Nest((a,a)),a) } @noalloc eq :: Nest(i32) -&gt; Nest(i32) -&gt; bool { (x,y) =&gt; x == y }&quot;,</span>
+<span id="L2198">        &quot;Loop :: union { End, Start(Wrapper(Loop)) } Wrapper :: union(a) { Hold(a,i32), More(Wrapper(a)), Wrap(a) } @noalloc eq :: Loop -&gt; Loop -&gt; bool { (x,y) =&gt; x == y }&quot;,</span>
+<span id="L2199">        &quot;Tree :: union(a) { Leaf(a), Branch(Tree(a),Tree(a)) } Nest :: union(a) { Stop, Next(a,Nest((a,a))) } @noalloc eq :: Nest(Tree(i32)) -&gt; Nest(Tree(i32)) -&gt; bool { (x,y) =&gt; x == y }&quot;,</span>
+<span id="L2200">    ] {</span>
+<span id="L2201">        let err = eidosc::check(source).unwrap_err();</span>
+<span id="L2202">        assert_eq!(err.code, &quot;E601&quot;);</span>
+<span id="L2203">        assert!(err.message.contains(&quot;structural comparison&quot;), &quot;{err:?}&quot;);</span>
+<span id="L2204">    }</span>
+<span id="L2205">}</span>
+<span id="L2206"></span>
+<span id="L2207">#[test]</span>
+<span id="L2208">fn array_try_map_uses_one_result_buffer_and_constant_stack_space() {</span>
+<span id="L2209">    let src = r#&quot;</span>
+<span id="L2210">        inc :: i32 -&gt; Result(Text,i32) { (x) =&gt; Ok(x+1) }</span>
+<span id="L2211">        last :: match { (Err(_)) =&gt; None, (Ok(xs)) =&gt; Array.get(xs,99999) }</span>
+<span id="L2212">        main :: () =&gt; last(Array.tryMap(inc,range(0,100000)));</span>
+<span id="L2213">    &quot;#;</span>
+<span id="L2214">    assert_eq!(measured(src, Some(2), Some(0)), &quot;Some(100000)\n&quot;);</span>
+<span id="L2215">}</span>
+<span id="L2216"></span>
+<span id="L2217">#[test]</span>
+<span id="L2218">fn indexed_replacement_skips_the_overwritten_edge_and_checks_before_copying() {</span>
+<span id="L2219">    let unique = &quot;main :: () =&gt; Array.replace([[1],[2],[3]],1,[42]);&quot;;</span>
+<span id="L2220">    assert_eq!(</span>
+<span id="L2221">        measured(unique, Some(5), Some(0)),</span>
+<span id="L2222">        &quot;Some([[1], [42], [3]])\n&quot;</span>
+<span id="L2223">    );</span>
+<span id="L2224">    let shared = &quot;main :: () { xs := [[1],[2],[3]]; (Array.replace(xs,1,[42]),xs) }&quot;;</span>
+<span id="L2225">    // One extra reference to xs and two to retained children. The child</span>
+<span id="L2226">    // being replaced must not be retained and immediately released.</span>
+<span id="L2227">    assert_eq!(</span>
+<span id="L2228">        measured(shared, Some(6), Some(3)),</span>
+<span id="L2229">        &quot;(Some([[1], [42], [3]]), [[1], [2], [3]])\n&quot;</span>
+<span id="L2230">    );</span>
+<span id="L2231">    for i in [&quot;3&quot;, &quot;18446744073709551615&quot;] {</span>
+<span id="L2232">        let source =</span>
+<span id="L2233">            format!(&quot;main :: () {{ xs := [[1],[2],[3]]; (Array.replace(xs,{i},[42]),xs) }}&quot;);</span>
+<span id="L2234">        assert_eq!(</span>
+<span id="L2235">            measured(&amp;source, Some(5), Some(1)),</span>
+<span id="L2236">            &quot;(None, [[1], [2], [3]])\n&quot;</span>
+<span id="L2237">        );</span>
+<span id="L2238">    }</span>
+<span id="L2239">}</span>
+<span id="L2240"></span>
+<span id="L2241">#[test]</span>
+<span id="L2242">fn plain_array_updates_preserve_element_stride_and_shared_storage() {</span>
+<span id="L2243">    for source in [</span>
+<span id="L2244">        r#&quot;main :: () { xs:=[(),()]; (Array.replace(xs,1,()),Array.append(xs,()),xs) }&quot;#,</span>
+<span id="L2245">        r#&quot;main :: () { xs:=[(true,1),(false,2),(true,42)]; (Array.replace(xs,0,(false,7)),Array.append(xs,(false,3)),xs) }&quot;#,</span>
+<span id="L2246">        r#&quot;main :: () { xs:Array(Simd(i32,4))=[splat(1),splat(2)]; ys:= Array.replace(xs,0,splat(42)) orelse []; (xs.map(lanes),ys.map(lanes)) }&quot;#,</span>
+<span id="L2247">        r#&quot;main :: () { xs:=[true,false,true]; (Array.replace(xs,1,true),Array.append(xs,false),xs) }&quot;#,</span>
+<span id="L2248">        r#&quot;main :: () { xs:=Text.bytes(&quot;hello&quot;); ys:=Array.replace(xs,0,72) orelse []; (Text.fromBytes(ys),Text.fromBytes(xs)) }&quot;#,</span>
+<span id="L2249">    ] {</span>
+<span id="L2250">        assert_eq!(</span>
+<span id="L2251">            run(source, None),</span>
+<span id="L2252">            eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L2253">        );</span>
+<span id="L2254">    }</span>
+<span id="L2255">}</span>
+<span id="L2256"></span>
+<span id="L2257">#[test]</span>
+<span id="L2258">fn same_index_update_can_move_an_exclusive_nested_array_across_failure_edges() {</span>
+<span id="L2259">    let source = &quot;main :: () =&gt; Array.modify(row=&gt;Array.append(row,42),0,[[1],[2]]);&quot;;</span>
+<span id="L2260">    assert_eq!(measured(source, Some(3), Some(0)), &quot;Some([[1, 42], [2]])\n&quot;);</span>
+<span id="L2261">    let missing = source.replace(&quot;,0,&quot;, &quot;,2,&quot;);</span>
+<span id="L2262">    assert_eq!(measured(&amp;missing, Some(3), Some(0)), &quot;None\n&quot;);</span>
+<span id="L2263">    let shared = r#&quot;</span>
+<span id="L2264">        main :: () {</span>
+<span id="L2265">            xs := [[1],[2]];</span>
+<span id="L2266">            (Array.modify(row=&gt;Array.append(row,42),0,xs),xs)</span>
+<span id="L2267">        }</span>
+<span id="L2268">    &quot;#;</span>
+<span id="L2269">    assert_eq!(</span>
+<span id="L2270">        measured(shared, Some(5), Some(3)),</span>
+<span id="L2271">        &quot;(Some([[1, 42], [2]]), [[1], [2]])\n&quot;</span>
+<span id="L2272">    );</span>
+<span id="L2273">}</span>
+<span id="L2274"></span>
+<span id="L2275">#[test]</span>
+<span id="L2276">fn early_element_transfer_requires_matching_indices_and_no_intervening_observer() {</span>
+<span id="L2277">    for action in [</span>
+<span id="L2278">        &quot;Array.replace(xs,j,new)&quot;,</span>
+<span id="L2279">        &quot;match { (true) =&gt; Array.replace(xs,i,new), (false) =&gt; Some(xs) }(b)&quot;,</span>
+<span id="L2280">        &quot;match { (true) =&gt; Array.replace(xs,i,new), (false) =&gt; Array.replace(xs,j,new) }(b)&quot;,</span>
+<span id="L2281">        &quot;Array.replace(xs,i,Array.append(new,len(Array.get(xs,i) orelse [])))&quot;,</span>
+<span id="L2282">        &quot;Array.replace(xs,i,Array.get(xs,i) orelse new)&quot;,</span>
+<span id="L2283">        &quot;match { (true) =&gt; Array.replace(xs,i,new), (false) =&gt; Array.replace(xs,i,old) }(b)&quot;,</span>
+<span id="L2284">        &quot;Some(match { (true) =&gt; (Array.replace(xs,i,new) orelse []), (false) =&gt; xs }(b))&quot;,</span>
+<span id="L2285">    ] {</span>
+<span id="L2286">        let source = format!(</span>
+<span id="L2287">            r#&quot;</span>
+<span id="L2288">            edit :: Array(Array(i32)) -&gt; usize -&gt; usize -&gt; bool -&gt; Option(Array(Array(i32))) {{</span>
+<span id="L2289">                (xs,i,j,b) =&gt; {{</span>
+<span id="L2290">                    old := Array.get(xs,i)?;</span>
+<span id="L2291">                    new := Array.append(old,42);</span>
+<span id="L2292">                    {action}</span>
+<span id="L2293">                }}</span>
+<span id="L2294">            }}</span>
+<span id="L2295">            main :: () =&gt; (edit([[1],[2]],0,1,true),edit([[1],[2]],0,1,false));</span>
+<span id="L2296">        &quot;#</span>
+<span id="L2297">        );</span>
+<span id="L2298">        let expected = eidosc::interpret(&amp;source, &quot;main&quot;).unwrap();</span>
+<span id="L2299">        assert_eq!(run(&amp;source, None), expected, &quot;{action}&quot;);</span>
+<span id="L2300">    }</span>
+<span id="L2301">}</span>
+<span id="L2302"></span>
+<span id="L2303">#[test]</span>
+<span id="L2304">fn noalloc_requires_a_single_proven_target_across_joins() {</span>
+<span id="L2305">    let source = r#&quot;</span>
+<span id="L2306">        inc :: i32 -&gt; i32 { (x) =&gt; x+1 }</span>
+<span id="L2307">        alloc :: i32 -&gt; i32 { (x) =&gt; get([x],0) orelse 0 }</span>
+<span id="L2308">        @noalloc pub useIt :: bool -&gt; i32 -&gt; i32 {</span>
+<span id="L2309">            (b,n) =&gt; {</span>
+<span id="L2310">                f := match { (true) =&gt; inc, (false) =&gt; inc }(b);</span>
+<span id="L2311">                f(n)</span>
+<span id="L2312">            }</span>
+<span id="L2313">        }</span>
+<span id="L2314">        main :: () =&gt; (useIt(true,41),useIt(false,1));</span>
+<span id="L2315">    &quot;#;</span>
+<span id="L2316">    assert_eq!(run(source, Some(0)), &quot;(42, 2)\n&quot;);</span>
+<span id="L2317">    for bad in [</span>
+<span id="L2318">        source.replace(&quot;(false) =&gt; inc&quot;, &quot;(false) =&gt; alloc&quot;),</span>
+<span id="L2319">        source.replace(&quot;=&gt; inc&quot;, &quot;=&gt; alloc&quot;),</span>
+<span id="L2320">        &quot;@noalloc pub invoke :: (i32 -&gt; i32) -&gt; i32 -&gt; i32 { (f,n) =&gt; f(n) }&quot;.into(),</span>
+<span id="L2321">        &quot;@noalloc pub same :: Queue.Queue(i32) -&gt; Queue.Queue(i32) -&gt; bool { (x,y) =&gt; x == y }&quot;</span>
+<span id="L2322">            .into(),</span>
+<span id="L2323">    ] {</span>
+<span id="L2324">        assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E601&quot;, &quot;{bad}&quot;);</span>
+<span id="L2325">    }</span>
+<span id="L2326">}</span>
+<span id="L2327"></span>
+<span id="L2328">#[test]</span>
+<span id="L2329">fn text_replace_allocates_only_the_modified_output() {</span>
+<span id="L2330">    assert_eq!(</span>
+<span id="L2331">        run(</span>
+<span id="L2332">            r#&quot;main :: () =&gt; (Text.replace(&quot;x&quot;,&quot;y&quot;,&quot;aaa&quot;), Text.replace(&quot;a&quot;,&quot;a&quot;,&quot;aaa&quot;));&quot;#,</span>
+<span id="L2333">            Some(0)</span>
+<span id="L2334">        ),</span>
+<span id="L2335">        &quot;(\&quot;aaa\&quot;, \&quot;aaa\&quot;)\n&quot;</span>
+<span id="L2336">    );</span>
+<span id="L2337">    for (pattern, replacement, original, expected) in [</span>
+<span id="L2338">        (&quot;a&quot;, &quot;::&quot;, &quot;aaaaaa&quot;, &quot;::::::::::::&quot;),</span>
+<span id="L2339">        (&quot;aa&quot;, &quot;b&quot;, &quot;aaaaa&quot;, &quot;bba&quot;),</span>
+<span id="L2340">        (&quot;&quot;, &quot;·&quot;, &quot;海🌱&quot;, &quot;·海·🌱·&quot;),</span>
+<span id="L2341">        (&quot;海&quot;, &quot;!&quot;, &quot;a海海&quot;, &quot;a!!&quot;),</span>
+<span id="L2342">        (&quot;,&quot;, &quot;&quot;, &quot;a,b,c&quot;, &quot;abc&quot;),</span>
+<span id="L2343">    ] {</span>
+<span id="L2344">        let source =</span>
+<span id="L2345">            format!(r#&quot;main :: () =&gt; Text.replace(&quot;{pattern}&quot;,&quot;{replacement}&quot;,&quot;{original}&quot;);&quot;#);</span>
+<span id="L2346">        assert_eq!(run(&amp;source, Some(1)), format!(&quot;\&quot;{expected}\&quot;\n&quot;));</span>
+<span id="L2347">    }</span>
+<span id="L2348">    assert_eq!(</span>
+<span id="L2349">        run(</span>
+<span id="L2350">            r#&quot;</span>
+<span id="L2351">        main :: () {</span>
+<span id="L2352">            x := Text.concat([&quot;a&quot;,&quot;b&quot;]);</span>
+<span id="L2353">            (Text.replace(&quot;missing&quot;, &quot;y&quot;,x), Text.replace(x,x,x),x)</span>
+<span id="L2354">        }</span>
+<span id="L2355">    &quot;#,</span>
+<span id="L2356">            Some(2)</span>
+<span id="L2357">        ),</span>
+<span id="L2358">        &quot;(\&quot;ab\&quot;, \&quot;ab\&quot;, \&quot;ab\&quot;)\n&quot;</span>
+<span id="L2359">    );</span>
+<span id="L2360">}</span>
+<span id="L2361"></span>
+<span id="L2362">#[test]</span>
+<span id="L2363">fn forward_list_map_borrows_shared_suffix_and_reuses_unique_cells() {</span>
+<span id="L2364">    let source = include_str!(&quot;fixtures/forward_list.eidos&quot;);</span>
+<span id="L2365">    let unique = source.replace(&quot;(checksum(ys), checksum(xs))&quot;, &quot;checksum(ys)&quot;);</span>
+<span id="L2366">    for (src, cells, expected) in [</span>
+<span id="L2367">        (source, 2097152, &quot;(839385088, 285736960)\n&quot;),</span>
+<span id="L2368">        (unique.as_str(), 1048576, &quot;839385088\n&quot;),</span>
+<span id="L2369">    ] {</span>
+<span id="L2370">        let program = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L2371">        let ir = program.compile_llvm(Some(&quot;main&quot;), None).unwrap().source;</span>
+<span id="L2372">        assert!(ir.contains(&quot;define internal ptr @list.map.&quot;));</span>
+<span id="L2373">        assert!(!ir.contains(&quot;List.mapInto&quot;));</span>
+<span id="L2374">        assert_eq!(measured(src, Some(cells), Some(0)), expected);</span>
+<span id="L2375">    }</span>
+<span id="L2376">}</span>
+<span id="L2377"></span>
+<span id="L2378">#[test]</span>
+<span id="L2379">fn forward_list_map_keeps_managed_payloads_and_callbacks_alive() {</span>
+<span id="L2380">    let source = include_str!(&quot;fixtures/forward_ownership.eidos&quot;);</span>
+<span id="L2381">    let expected =</span>
+<span id="L2382">        &quot;1\n2\n([[1, 2], [2, 2], [3, 4, 2]], [2, 2, 3], [1, 2], [[2], [3, 4]], [5, 6])\n&quot;;</span>
+<span id="L2383">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L2384">    assert_eq!(run(source, None), expected);</span>
+<span id="L2385">}</span>
+<span id="L2386"></span>
+<span id="L2387">#[test]</span>
+<span id="L2388">fn forward_list_map_handles_empty_and_borrowed_managed_values() {</span>
+<span id="L2389">    let source = r#&quot;</span>
+<span id="L2390">        empty :: () -&gt; List(Text) { () =&gt; Nil }</span>
+<span id="L2391">        main :: () {</span>
+<span id="L2392">            xs := Cons(&quot;a&quot;, Cons(&quot;海&quot;,Nil));</span>
+<span id="L2393">            a := xs.map(Text.bytes);</span>
+<span id="L2394">            b := xs.map(x =&gt; x);</span>
+<span id="L2395">            c := a.map(Array.size);</span>
+<span id="L2396">            d := empty().map(Text.byteLength);</span>
+<span id="L2397">            (List.toArray(b), List.toArray(c), List.toArray(d))</span>
+<span id="L2398">        }</span>
+<span id="L2399">    &quot;#;</span>
+<span id="L2400">    let expected = &quot;([\&quot;a\&quot;, \&quot;海\&quot;], [1, 3], [])\n&quot;;</span>
+<span id="L2401">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L2402">    assert_eq!(run(source, None), expected);</span>
+<span id="L2403">}</span>
+<span id="L2404"></span>
+<span id="L2405">#[test]</span>
+<span id="L2406">fn adjacent_scalar_maps_and_folds_eliminate_only_single_use_spines() {</span>
+<span id="L2407">    let source = r#&quot;</span>
+<span id="L2408">        @tailrec</span>
+<span id="L2409">        build :: i32 -&gt; List(i32) -&gt; List(i32) {</span>
+<span id="L2410">            (0, xs) =&gt; xs, (n, xs) =&gt; build(n-1,Cons(n,xs)),</span>
+<span id="L2411">        }</span>
+<span id="L2412">        count :: List(i32) -&gt; i32 {</span>
+<span id="L2413">            (xs) =&gt; List.foldLeft(fn(a,x){a + x},0,xs),</span>
+<span id="L2414">        }</span>
+<span id="L2415">        main :: () {</span>
+<span id="L2416">            xs := build(1000,Nil);</span>
+<span id="L2417">            sum := count(xs.map(x=&gt;x+1));</span>
+<span id="L2418">            squares := List.foldLeft(fn(a,x){a+x},0,xs.map(x=&gt;x*x));</span>
+<span id="L2419">            (sum,squares,count(xs))</span>
+<span id="L2420">        }</span>
+<span id="L2421">    &quot;#;</span>
+<span id="L2422">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L2423">    let ir = program.compile_llvm(Some(&quot;main&quot;), None).unwrap().source;</span>
+<span id="L2424">    assert!(ir.contains(&quot;define internal i32 @list.fold.&quot;));</span>
+<span id="L2425">    assert!(!ir.contains(&quot;@list.map.&quot;));</span>
+<span id="L2426">    let expected = &quot;(501500, 333833500, 500500)\n&quot;;</span>
+<span id="L2427">    assert_eq!(measured(source, Some(1000), Some(0)), expected);</span>
+<span id="L2428">    assert_eq!(program.interpret(&quot;main&quot;).unwrap(), expected);</span>
+<span id="L2429">}</span>
+<span id="L2430"></span>
+<span id="L2431">#[test]</span>
+<span id="L2432">fn list_fusion_preserves_separate_effectful_passes_and_escaping_maps() {</span>
+<span id="L2433">    let source = r#&quot;</span>
+<span id="L2434">        main :: () {</span>
+<span id="L2435">            xs := Cons(1,Cons(2,Nil));</span>
+<span id="L2436">            a := List.foldLeft(fn(s,x){trace(s+x)},10,mapEffect(x=&gt;trace(x+1),xs));</span>
+<span id="L2437">            ys := xs.map(x=&gt;x+1);</span>
+<span id="L2438">            b := List.foldLeft(fn(s,x){s+x},0,ys);</span>
+<span id="L2439">            (a,b,List.toArray(ys))</span>
+<span id="L2440">        }</span>
+<span id="L2441">    &quot;#;</span>
+<span id="L2442">    let expected = &quot;2\n3\n12\n15\n(15, 5, [2, 3])\n&quot;;</span>
+<span id="L2443">    assert_eq!(run(source, None), expected);</span>
+<span id="L2444">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L2445">}</span>
+<span id="L2446"></span>
+<span id="L2447">#[test]</span>
+<span id="L2448">fn forward_mapping_does_not_change_published_or_captured_nodes() {</span>
+<span id="L2449">    let source = include_str!(&quot;fixtures/parallel_list.eidos&quot;);</span>
+<span id="L2450">    let expected = &quot;([[0, 4], [1, 4], [2, 3, 4]], [[1, 5], [2, 3, 5]], [[1], [2, 3]])\n&quot;;</span>
+<span id="L2451">    assert_eq!(run(source, None), expected);</span>
+<span id="L2452">    assert_eq!(eidosc::interpret(source, &quot;main&quot;).unwrap(), expected);</span>
+<span id="L2453">}</span>
+<span id="L2454"></span>
+<span id="L2455">#[test]</span>
+<span id="L2456">fn borrow_test_queue_front_without_retaining_each_node() {</span>
+<span id="L2457">    let source = r#&quot;</span>
+<span id="L2458">        @tailrec</span>
+<span id="L2459">        enqueue :: i32 -&gt; Queue.Queue(i32) -&gt; Queue.Queue(i32) {</span>
+<span id="L2460">            (0, q) =&gt; q,</span>
+<span id="L2461">            (n, q) =&gt; enqueue(n - 1, Queue.enqueue(q, n)),</span>
+<span id="L2462">        }</span>
+<span id="L2463">        @tailrec</span>
+<span id="L2464">        drain :: Queue.Queue(i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L2465">            (q, s) =&gt; match {</span>
+<span id="L2466">                (None) =&gt; s,</span>
+<span id="L2467">                (Some((x, next))) =&gt; drain(next, s * 31 + x),</span>
+<span id="L2468">            }(Queue.dequeue(q)),</span>
+<span id="L2469">        }</span>
+<span id="L2470">        main :: () =&gt; drain(enqueue(131072, Queue.empty()), 0);</span>
+<span id="L2471">    &quot;#;</span>
+<span id="L2472">    assert_eq!(measured(source, Some(131072), Some(0)), &quot;33488896\n&quot;);</span>
+<span id="L2473">}</span>
+<span id="L2474"></span>
+<span id="L2475">#[test]</span>
+<span id="L2476">fn borrow_test_managed_patterns_keep_the_owner_until_the_branch() {</span>
+<span id="L2477">    let source = r#&quot;</span>
+<span id="L2478">        extract :: List(List(i32)) -&gt; Option(i32) -&gt; Option(List(i32)) {</span>
+<span id="L2479">            (Cons(Nil, _), _) =&gt; None,</span>
+<span id="L2480">            (Cons(xs, _), ok) =&gt; { _ := ok?; Some(xs) },</span>
+<span id="L2481">            (_, _) =&gt; None,</span>
+<span id="L2482">        }</span>
+<span id="L2483">        main :: () {</span>
+<span id="L2484">            xs := Cons(Cons(42, Nil), Nil);</span>
+<span id="L2485">            (extract(xs, None), extract(xs, Some(1)), extract(Cons(Nil, Nil), Some(2)), xs)</span>
+<span id="L2486">        }</span>
+<span id="L2487">    &quot;#;</span>
+<span id="L2488">    // Both calls that inspect xs may borrow the root. Each must acquire</span>
+<span id="L2489">    // the nested list before returning it or exiting through the failed ?.</span>
+<span id="L2490">    assert_eq!(</span>
+<span id="L2491">        measured(source, Some(3), Some(2)),</span>
+<span id="L2492">        eidosc::interpret(source, &quot;main&quot;).unwrap()</span>
+<span id="L2493">    );</span>
+<span id="L2494">}</span>
+<span id="L2495"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

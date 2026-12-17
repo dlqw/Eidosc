@@ -1,0 +1,397 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/memory.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/memory.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/llvm/memory.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/llvm/memory.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/memory.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Inline products own all their pointer fields. Inactive variant slots</span>
+<span id="L2">//! are zero-initialized and null is the identity for both RC operations.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">type ReachableVariant = (usize, (String, Vec&lt;Ty&gt;));</span>
+<span id="L5"></span>
+<span id="L6">pub(super) use crate::representation::{managed, payload};</span>
+<span id="L7">fn paths(</span>
+<span id="L8">    w: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L9">    t: &amp;Ty,</span>
+<span id="L10">    prefix: &amp;str,</span>
+<span id="L11">    at: usize,</span>
+<span id="L12">    out: &amp;mut Vec&lt;String&gt;,</span>
+<span id="L13">) -&gt; Result&lt;()&gt; {</span>
+<span id="L14">    if matches!(t.root(), &quot;Graph&quot; | &quot;NodeId&quot;) {</span>
+<span id="L15">        paths(w, &amp;layout::storage(w, t, at)?, prefix, at, out)?</span>
+<span id="L16">    } else if matches!(t, Ty::Fn(..)) || t.root() == &quot;dyn&quot; {</span>
+<span id="L17">        out.push(format!(&quot;{prefix}, 1&quot;));</span>
+<span id="L18">    } else if managed(w, t) {</span>
+<span id="L19">        out.push(prefix.into())</span>
+<span id="L20">    } else if let Some(entries) = t.adapter_fields() {</span>
+<span id="L21">        for (i, entry) in entries.iter().enumerate() {</span>
+<span id="L22">            paths(w, entry, &amp;format!(&quot;{prefix}, {i}&quot;), at, out)?</span>
+<span id="L23">        }</span>
+<span id="L24">    } else if let Ty::Tuple(fields) = t {</span>
+<span id="L25">        for (i, field) in fields.iter().enumerate() {</span>
+<span id="L26">            paths(w, field, &amp;format!(&quot;{prefix}, {i}&quot;), at, out)?</span>
+<span id="L27">        }</span>
+<span id="L28">    } else if w.data.contains_key(t.root()) {</span>
+<span id="L29">        paths(w, &amp;payload(w, t, at)?, prefix, at, out)?</span>
+<span id="L30">    }</span>
+<span id="L31">    Ok(())</span>
+<span id="L32">}</span>
+<span id="L33">fn extract(code: &amp;mut String, repr: &amp;str, path: &amp;str, index: usize) -&gt; String {</span>
+<span id="L34">    if path.is_empty() {</span>
+<span id="L35">        return &quot;%value&quot;.into();</span>
+<span id="L36">    }</span>
+<span id="L37">    writeln!(code, &quot;  %edge{index} = extractvalue {repr} %value{path}&quot;).unwrap();</span>
+<span id="L38">    format!(&quot;%edge{index}&quot;)</span>
+<span id="L39">}</span>
+<span id="L40">fn visit(code: &amp;mut String, visitor: &amp;str, repr: &amp;str, fields: &amp;[String], initial: &amp;str) -&gt; String {</span>
+<span id="L41">    let mut work = initial.to_owned();</span>
+<span id="L42">    for (i, path) in fields.iter().enumerate() {</span>
+<span id="L43">        let ptr = extract(code, repr, path, i);</span>
+<span id="L44">        writeln!(</span>
+<span id="L45">            code,</span>
+<span id="L46">            &quot;  %work{i} = call ptr {visitor}(ptr {ptr}, ptr {work})&quot;</span>
+<span id="L47">        )</span>
+<span id="L48">        .unwrap();</span>
+<span id="L49">        work = format!(&quot;%work{i}&quot;)</span>
+<span id="L50">    }</span>
+<span id="L51">    work</span>
+<span id="L52">}</span>
+<span id="L53">impl Backend&lt;'_&gt; {</span>
+<span id="L54">    /// A nullary variant owns no edges. Give it a full, zeroed payload</span>
+<span id="L55">    /// because a match may load the aggregate before testing its tag.</span>
+<span id="L56">    /// The packed outer struct puts the payload exactly one header after</span>
+<span id="L57">    /// the address, even if an inactive variant has wider SIMD alignment.</span>
+<span id="L58">    pub(super) fn static_variant(&amp;mut self, t: &amp;Ty, tag: usize, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L59">        let name = format!(&quot;variant.{}.{}&quot;, self.memory_id(t), tag);</span>
+<span id="L60">        if self.symbols.insert(name.clone()) {</span>
+<span id="L61">            let data = payload(self.world, t, at)?;</span>
+<span id="L62">            let repr = layout::payload(self.world, t, at)?;</span>
+<span id="L63">            let Ty::Tuple(fields) = data else {</span>
+<span id="L64">                unreachable!()</span>
+<span id="L65">            };</span>
+<span id="L66">            let mut init = format!(&quot;i32 {tag}&quot;);</span>
+<span id="L67">            for field in &amp;fields[1..] {</span>
+<span id="L68">                write!(</span>
+<span id="L69">                    init,</span>
+<span id="L70">                    &quot;, {} zeroinitializer&quot;,</span>
+<span id="L71">                    layout::slot(self.world, t, field, at)?</span>
+<span id="L72">                )</span>
+<span id="L73">                .unwrap();</span>
+<span id="L74">            }</span>
+<span id="L75">            writeln!(self.output,</span>
+<span id="L76">                &quot;@{name} = private unnamed_addr constant &lt;{{%header, {repr}}}&gt; &lt;{{%header {{i64 -1, ptr null, ptr null}}, {repr} {{{init}}}}}&gt;, align 8&quot;</span>
+<span id="L77">            ).unwrap();</span>
+<span id="L78">        }</span>
+<span id="L79">        Ok(name)</span>
+<span id="L80">    }</span>
+<span id="L81"></span>
+<span id="L82">    pub(super) fn ensure_work(&amp;mut self) {</span>
+<span id="L83">        if self.symbols.insert(&quot;work.push&quot;.into()) {</span>
+<span id="L84">            self.ensure_rc();</span>
+<span id="L85">            runtime_ir!(self, &quot;work.ll&quot;);</span>
+<span id="L86">        }</span>
+<span id="L87">    }</span>
+<span id="L88">    pub(super) fn ensure_rc(&amp;mut self) {</span>
+<span id="L89">        if self.symbols.insert(&quot;rc.allocate&quot;.into()) {</span>
+<span id="L90">            self.intrinsic(&quot;llvm.umul.with.overflow.i64&quot;, &quot;{ i64, i1 }&quot;, &quot;i64, i64&quot;);</span>
+<span id="L91">            runtime_ir!(self, &quot;rc.ll&quot;);</span>
+<span id="L92">        }</span>
+<span id="L93">    }</span>
+<span id="L94">    /// The header identifies the active variant even during publication.</span>
+<span id="L95">    /// Closure environments have a single tuple and no discriminant.</span>
+<span id="L96">    pub(super) fn destructor(&amp;mut self, t: &amp;Ty, tag: Option&lt;usize&gt;, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L97">        self.ensure_rc();</span>
+<span id="L98">        let id = self.memory_id(t);</span>
+<span id="L99">        let key = match tag {</span>
+<span id="L100">            Some(index) =&gt; format!(&quot;destroy.node.{id}.{index}&quot;),</span>
+<span id="L101">            None =&gt; format!(&quot;destroy.env.{id}&quot;),</span>
+<span id="L102">        };</span>
+<span id="L103">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L104">            return Ok(key);</span>
+<span id="L105">        }</span>
+<span id="L106">        // Each nonempty managed variant, including a reused cell or a</span>
+<span id="L107">        // reified value, installs the visitor for its concrete payload.</span>
+<span id="L108">        if let Some(index) = tag {</span>
+<span id="L109">            self.node_tags.register(t, index);</span>
+<span id="L110">        }</span>
+<span id="L111">        let storage = tag.map(|_| payload(self.world, t, at)).transpose()?;</span>
+<span id="L112">        let data = if let (Some(index), Some(Ty::Tuple(slots))) = (tag, &amp;storage) {</span>
+<span id="L113">            &amp;slots[index + 1]</span>
+<span id="L114">        } else {</span>
+<span id="L115">            debug_assert!(matches!(t, Ty::Tuple(_)));</span>
+<span id="L116">            t</span>
+<span id="L117">        };</span>
+<span id="L118">        let mut fields = vec![];</span>
+<span id="L119">        paths(self.world, data, &quot;&quot;, at, &amp;mut fields)?;</span>
+<span id="L120">        writeln!(</span>
+<span id="L121">            self.output,</span>
+<span id="L122">            &quot;define internal ptr @{key}(ptr %cell, ptr %rest, ptr %visit) {{&quot;</span>
+<span id="L123">        )</span>
+<span id="L124">        .unwrap();</span>
+<span id="L125">        if fields.is_empty() {</span>
+<span id="L126">            self.output.push_str(&quot;  ret ptr %rest\n}\n&quot;);</span>
+<span id="L127">            return Ok(key);</span>
+<span id="L128">        }</span>
+<span id="L129">        let repr = layout::slot(self.world, t, data, at)?;</span>
+<span id="L130">        self.output</span>
+<span id="L131">            .push_str(&quot;  %base = getelementptr %header, ptr %cell, i64 1\n&quot;);</span>
+<span id="L132">        let addr = if let Some(index) = tag {</span>
+<span id="L133">            let storage = layout::payload(self.world, t, at)?;</span>
+<span id="L134">            writeln!(</span>
+<span id="L135">                self.output,</span>
+<span id="L136">                &quot;  %addr = getelementptr {storage}, ptr %base, i32 0, i32 {}&quot;,</span>
+<span id="L137">                index + 1</span>
+<span id="L138">            )</span>
+<span id="L139">            .unwrap();</span>
+<span id="L140">            &quot;%addr&quot;</span>
+<span id="L141">        } else {</span>
+<span id="L142">            &quot;%base&quot;</span>
+<span id="L143">        };</span>
+<span id="L144">        writeln!(self.output, &quot;  %value = load {repr}, ptr {addr}, align 1&quot;).unwrap();</span>
+<span id="L145">        let work = visit(&amp;mut self.output, &quot;%visit&quot;, &amp;repr, &amp;fields, &quot;%rest&quot;);</span>
+<span id="L146">        writeln!(self.output, &quot;  ret ptr {work}\n}}&quot;).unwrap();</span>
+<span id="L147">        Ok(key)</span>
+<span id="L148">    }</span>
+<span id="L149">    /// Every nonempty managed variant requires a concrete visitor.</span>
+<span id="L150">    /// Static nullary variants have none. Inline products may also be</span>
+<span id="L151">    /// constructed at ABI boundaries and retain every alternative.</span>
+<span id="L152">    pub(super) fn has_payload(&amp;self, t: &amp;Ty, tag: usize) -&gt; bool {</span>
+<span id="L153">        !managed(self.world, t) || self.node_tags.contains(t, tag)</span>
+<span id="L154">    }</span>
+<span id="L155"></span>
+<span id="L156">    pub(super) fn reachable_variants(&amp;self, t: &amp;Ty, at: usize) -&gt; Result&lt;Vec&lt;ReachableVariant&gt;&gt; {</span>
+<span id="L157">        Ok(layout::variants(self.world, t, at)?</span>
+<span id="L158">            .into_iter()</span>
+<span id="L159">            .enumerate()</span>
+<span id="L160">            .filter(|(tag, (_, fields))| fields.is_empty() || self.has_payload(t, *tag))</span>
+<span id="L161">            .collect())</span>
+<span id="L162">    }</span>
+<span id="L163"></span>
+<span id="L164">    pub(super) fn memory_id(&amp;mut self, t: &amp;Ty) -&gt; usize {</span>
+<span id="L165">        let index = self.memory.len();</span>
+<span id="L166">        *self.memory.entry(t.clone()).or_insert(index)</span>
+<span id="L167">    }</span>
+<span id="L168">    pub(super) fn reference(</span>
+<span id="L169">        &amp;mut self,</span>
+<span id="L170">        code: &amp;mut String,</span>
+<span id="L171">        t: &amp;Ty,</span>
+<span id="L172">        arg: &amp;str,</span>
+<span id="L173">        dup: bool,</span>
+<span id="L174">        at: usize,</span>
+<span id="L175">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L176">        let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L177">        if !repr.contains(&quot;ptr&quot;) || matches!(t.root(), &quot;Builder&quot; | &quot;File.Reader&quot; | &quot;File.Writer&quot;) {</span>
+<span id="L178">            return Ok(());</span>
+<span id="L179">        }</span>
+<span id="L180">        self.ensure_rc();</span>
+<span id="L181">        let action = if dup { &quot;dup&quot; } else { &quot;drop&quot; };</span>
+<span id="L182">        // Reference helpers depend on physical paths, not nominal types.</span>
+<span id="L183">        // Each heap object already carries its own destructor.</span>
+<span id="L184">        let mut fields = vec![];</span>
+<span id="L185">        paths(self.world, t, &quot;&quot;, at, &amp;mut fields)?;</span>
+<span id="L186">        let next = self.references.len();</span>
+<span id="L187">        let entry = self.references.entry((repr, fields));</span>
+<span id="L188">        let (repr, fields) = entry.key();</span>
+<span id="L189">        let id = match &amp;entry {</span>
+<span id="L190">            std::collections::btree_map::Entry::Occupied(found) =&gt; *found.get(),</span>
+<span id="L191">            std::collections::btree_map::Entry::Vacant(_) =&gt; next,</span>
+<span id="L192">        };</span>
+<span id="L193">        let key = format!(&quot;{action}.{id}&quot;);</span>
+<span id="L194">        if self.symbols.insert(key.clone()) {</span>
+<span id="L195">            writeln!(self.output, &quot;define internal void @{key}({repr} %value) {{&quot;).unwrap();</span>
+<span id="L196">            if dup {</span>
+<span id="L197">                for (i, path) in fields.iter().enumerate() {</span>
+<span id="L198">                    let ptr = extract(&amp;mut self.output, repr, path, i);</span>
+<span id="L199">                    writeln!(self.output, &quot;  call void @rc.dup(ptr {ptr})&quot;).unwrap();</span>
+<span id="L200">                }</span>
+<span id="L201">            } else {</span>
+<span id="L202">                let work = visit(&amp;mut self.output, &quot;@rc.release&quot;, repr, fields, &quot;null&quot;);</span>
+<span id="L203">                writeln!(self.output, &quot;  call void @rc.drain(ptr {work})&quot;).unwrap();</span>
+<span id="L204">            }</span>
+<span id="L205">            self.output.push_str(&quot;  ret void\n}\n&quot;);</span>
+<span id="L206">        }</span>
+<span id="L207">        writeln!(code, &quot;  call void @{key}({repr} {arg})&quot;).unwrap();</span>
+<span id="L208">        entry.or_insert(next);</span>
+<span id="L209">        Ok(())</span>
+<span id="L210">    }</span>
+<span id="L211">}</span>
+<span id="L212">pub(super) fn array_edges(</span>
+<span id="L213">    w: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L214">    item: &amp;Ty,</span>
+<span id="L215">    out: &amp;mut String,</span>
+<span id="L216">    at: usize,</span>
+<span id="L217">) -&gt; Result&lt;()&gt; {</span>
+<span id="L218">    let repr = layout::ty(w, item, at)?;</span>
+<span id="L219">    let mut fields = vec![];</span>
+<span id="L220">    paths(w, item, &quot;&quot;, at, &amp;mut fields)?;</span>
+<span id="L221">    if fields.is_empty() {</span>
+<span id="L222">        out.push_str(&quot;  ret ptr %rest\n&quot;);</span>
+<span id="L223">        return Ok(());</span>
+<span id="L224">    }</span>
+<span id="L225">    let mut body = String::new();</span>
+<span id="L226">    let work = visit(&amp;mut body, &quot;%visit&quot;, &amp;repr, &amp;fields, &quot;%pending&quot;);</span>
+<span id="L227">    writeln!(</span>
+<span id="L228">        out,</span>
+<span id="L229">        r#&quot;entry:</span>
+<span id="L230">  %len = getelementptr %header, ptr %cell, i64 1</span>
+<span id="L231">  %n = load i64, ptr %len, align 1</span>
+<span id="L232">  %data = getelementptr i64, ptr %len, i64 1</span>
+<span id="L233">  br label %test</span>
+<span id="L234">test:</span>
+<span id="L235">  %i = phi i64 [ 0, %entry ], [ %next, %read ]</span>
+<span id="L236">  %pending = phi ptr [ %rest, %entry ], [ {work}, %read ]</span>
+<span id="L237">  %end = icmp eq i64 %i, %n</span>
+<span id="L238">  br i1 %end, label %done, label %read</span>
+<span id="L239">read:</span>
+<span id="L240">  %addr = getelementptr {repr}, ptr %data, i64 %i</span>
+<span id="L241">  %value = load {repr}, ptr %addr, align 1</span>
+<span id="L242">{body}  %next = add i64 %i, 1</span>
+<span id="L243">  br label %test</span>
+<span id="L244">done:</span>
+<span id="L245">  ret ptr %pending&quot;#</span>
+<span id="L246">    )</span>
+<span id="L247">    .unwrap();</span>
+<span id="L248">    Ok(())</span>
+<span id="L249">}</span>
+<span id="L250">impl emit::Function&lt;'_&gt; {</span>
+<span id="L251">    pub(super) fn rc(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, r: Reg, dup: bool) -&gt; Result&lt;()&gt; {</span>
+<span id="L252">        if !self.repr[r].contains(&quot;ptr&quot;) || !dup &amp;&amp; self.borrowed.contains(&amp;r) {</span>
+<span id="L253">            return Ok(());</span>
+<span id="L254">        }</span>
+<span id="L255">        let before = self.code.len();</span>
+<span id="L256">        b.reference(</span>
+<span id="L257">            &amp;mut self.code,</span>
+<span id="L258">            &amp;self.types[r],</span>
+<span id="L259">            &amp;format!(&quot;%r{r}&quot;),</span>
+<span id="L260">            dup,</span>
+<span id="L261">            self.body.at,</span>
+<span id="L262">        )?;</span>
+<span id="L263">        if self.code.len() != before</span>
+<span id="L264">            &amp;&amp; let Some(trace) = &amp;mut self.trace</span>
+<span id="L265">        {</span>
+<span id="L266">            trace.record(r, if dup { &quot;retain&quot; } else { &quot;release&quot; }, &amp;self.types[r]);</span>
+<span id="L267">        }</span>
+<span id="L268">        Ok(())</span>
+<span id="L269">    }</span>
+<span id="L270">    pub(super) fn before(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, i: &amp;Instruction) -&gt; Result&lt;()&gt; {</span>
+<span id="L271">        if !i.op.borrows_inputs() {</span>
+<span id="L272">            for (k, &amp;arg) in i.args.iter().enumerate() {</span>
+<span id="L273">                if let Operand::Dup(r) = arg</span>
+<span id="L274">                    &amp;&amp; !self</span>
+<span id="L275">                        .borrow_calls</span>
+<span id="L276">                        .get(&amp;i.dst)</span>
+<span id="L277">                        .is_some_and(|args| args.contains(&amp;k))</span>
+<span id="L278">                {</span>
+<span id="L279">                    self.rc(b, r, true)?</span>
+<span id="L280">                }</span>
+<span id="L281">            }</span>
+<span id="L282">        }</span>
+<span id="L283">        Ok(())</span>
+<span id="L284">    }</span>
+<span id="L285">    pub(super) fn after(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, i: &amp;Instruction) -&gt; Result&lt;()&gt; {</span>
+<span id="L286">        match &amp;i.op {</span>
+<span id="L287">            Op::Project(tag, field) =&gt; return self.project_ownership(b, i, tag.as_deref(), *field),</span>
+<span id="L288">            Op::Instantiate | Op::Quantify if self.transfers.instances.contains(&amp;i.dst) =&gt; {}</span>
+<span id="L289">            Op::Instantiate | Op::Quantify</span>
+<span id="L290">                if self.adapters.slots.contains_key(&amp;i.args[0].reg()) =&gt;</span>
+<span id="L291">            {</span>
+<span id="L292">                self.rc(b, i.dst, true)?;</span>
+<span id="L293">                if let Operand::Take(r) = i.args[0] {</span>
+<span id="L294">                    self.rc(b, r, false)?</span>
+<span id="L295">                }</span>
+<span id="L296">            }</span>
+<span id="L297">            op if op.borrows_inputs() =&gt; {</span>
+<span id="L298">                for v in &amp;i.args {</span>
+<span id="L299">                    if let Operand::Take(r) = v {</span>
+<span id="L300">                        self.rc(b, *r, false)?</span>
+<span id="L301">                    }</span>
+<span id="L302">                }</span>
+<span id="L303">            }</span>
+<span id="L304">            _ =&gt; {}</span>
+<span id="L305">        }</span>
+<span id="L306">        if i.unused &amp;&amp; !i.op.reads_element() {</span>
+<span id="L307">            self.rc(b, i.dst, false)?</span>
+<span id="L308">        }</span>
+<span id="L309">        Ok(())</span>
+<span id="L310">    }</span>
+<span id="L311">    pub(super) fn edge(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, e: &amp;Edge, label: &amp;str) -&gt; Result&lt;()&gt; {</span>
+<span id="L312">        writeln!(self.code, &quot;{label}:&quot;).unwrap();</span>
+<span id="L313">        if self.scope.is_some() {</span>
+<span id="L314">            for operand in &amp;e.args {</span>
+<span id="L315">                if let Operand::Take(r) = operand {</span>
+<span id="L316">                    self.debug_end(*r);</span>
+<span id="L317">                }</span>
+<span id="L318">            }</span>
+<span id="L319">        }</span>
+<span id="L320">        for &amp;r in &amp;e.drops {</span>
+<span id="L321">            self.debug_end(r);</span>
+<span id="L322">            self.rc(b, r, false)?</span>
+<span id="L323">        }</span>
+<span id="L324">        for (&amp;arg, param) in e.args.iter().zip(&amp;self.body.blocks[e.target].params) {</span>
+<span id="L325">            // Mixed joins need one owner on every path. A borrowed value</span>
+<span id="L326">            // has no local reference to transfer, even on its final use.</span>
+<span id="L327">            if !self.borrowed.contains(param)</span>
+<span id="L328">                &amp;&amp; (matches!(arg, Operand::Dup(_)) || self.borrowed.contains(&amp;arg.reg()))</span>
+<span id="L329">            {</span>
+<span id="L330">                self.rc(b, arg.reg(), true)?</span>
+<span id="L331">            }</span>
+<span id="L332">        }</span>
+<span id="L333">        writeln!(self.code, &quot;  br label %bb{}&quot;, e.target).unwrap();</span>
+<span id="L334">        Ok(())</span>
+<span id="L335">    }</span>
+<span id="L336">    pub(super) fn load(&amp;mut self, b: &amp;Backend&lt;'_&gt;, r: Reg, name: &amp;str) -&gt; Result&lt;String&gt; {</span>
+<span id="L337">        if self.repr[r] != &quot;ptr&quot; {</span>
+<span id="L338">            return Ok(format!(&quot;{} %r{r}&quot;, self.repr[r]));</span>
+<span id="L339">        }</span>
+<span id="L340">        let repr = layout::payload(b.world, &amp;self.types[r], self.body.at)?;</span>
+<span id="L341">        writeln!(self.code,&quot;  %{name}.addr = getelementptr %header, ptr %r{r}, i64 1\n  %{name} = load {repr}, ptr %{name}.addr, align 1&quot;).unwrap();</span>
+<span id="L342">        Ok(format!(&quot;{repr} %{name}&quot;))</span>
+<span id="L343">    }</span>
+<span id="L344">    pub(super) fn store(</span>
+<span id="L345">        &amp;mut self,</span>
+<span id="L346">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L347">        i: &amp;Instruction,</span>
+<span id="L348">        repr: &amp;str,</span>
+<span id="L349">        value: &amp;str,</span>
+<span id="L350">        tag: usize,</span>
+<span id="L351">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L352">        let d = i.dst;</span>
+<span id="L353">        let destroy = b.destructor(&amp;self.types[d], Some(tag), i.at)?;</span>
+<span id="L354">        let candidate = match i.op {</span>
+<span id="L355">            Op::Construct {</span>
+<span id="L356">                reuse: Some(Operand::Take(r)),</span>
+<span id="L357">                ..</span>
+<span id="L358">            } if self.types[r] == self.types[d] =&gt; format!(&quot;%r{r}&quot;),</span>
+<span id="L359">            Op::Construct {</span>
+<span id="L360">                reuse: Some(Operand::Take(r)),</span>
+<span id="L361">                ..</span>
+<span id="L362">            } =&gt; {</span>
+<span id="L363">                // A quantified field can have different physical adapter tables.</span>
+<span id="L364">                self.rc(b, r, false)?;</span>
+<span id="L365">                &quot;null&quot;.into()</span>
+<span id="L366">            }</span>
+<span id="L367">            _ =&gt; &quot;null&quot;.into(),</span>
+<span id="L368">        };</span>
+<span id="L369">        writeln!(self.code,&quot;  %size{d} = ptrtoint ptr getelementptr ({{%header, {repr}}}, ptr null, i64 1) to i64\n  %r{d} = call ptr @rc.allocate(ptr {candidate}, i64 %size{d}, ptr @{destroy})\n  %addr{d} = getelementptr %header, ptr %r{d}, i64 1\n  store {repr} {value}, ptr %addr{d}, align 1&quot;).unwrap();</span>
+<span id="L370">        Ok(())</span>
+<span id="L371">    }</span>
+<span id="L372">}</span>
+<span id="L373"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

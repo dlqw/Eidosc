@@ -1,0 +1,376 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/regex.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/regex.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/regex.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/regex.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/regex.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Regex :: module {</span>
+<span id="L2">    width :: u32 -&gt; usize {</span>
+<span id="L3">        (c) if (c &lt; 128) =&gt; 1,</span>
+<span id="L4">        (c) if (c &lt; 2048) =&gt; 2,</span>
+<span id="L5">        (c) if (c &lt; 65536) =&gt; 3,</span>
+<span id="L6">        (_) =&gt; 4,</span>
+<span id="L7">    }</span>
+<span id="L8">    advance :: usize -&gt; u32 -&gt; usize { (i, c) =&gt; i + width(c) }</span>
+<span id="L9">    point :: Array(u32) -&gt; usize -&gt; u32 { (xs, i) =&gt; Array.get(xs, i) orelse 1114112 }</span>
+<span id="L10">    decimal :: u32 -&gt; bool { (c) =&gt; c &gt;= 48 &amp;&amp; c &lt;= 57 }</span>
+<span id="L11">    word :: u32 -&gt; bool {</span>
+<span id="L12">        (c) =&gt; decimal(c) || c == 95 || (c &gt;= 65 &amp;&amp; c &lt;= 90) || (c &gt;= 97 &amp;&amp; c &lt;= 122),</span>
+<span id="L13">    }</span>
+<span id="L14">    accepts :: u32 -&gt; Item -&gt; bool {</span>
+<span id="L15">        (c, Range(a, b)) =&gt; c &gt;= a &amp;&amp; c &lt;= b,</span>
+<span id="L16">        (c, Digit(positive)) =&gt; positive == decimal(c),</span>
+<span id="L17">        (c, Word(positive)) =&gt; positive == word(c),</span>
+<span id="L18">        (c, Space(positive)) =&gt; positive == (c == 32 || (c &gt;= 9 &amp;&amp; c &lt;= 13)),</span>
+<span id="L19">    }</span>
+<span id="L20"></span>
+<span id="L21">    escaped :: u32 -&gt; usize -&gt; Result(Error, Item) {</span>
+<span id="L22">        (100, _) =&gt; Ok(Digit(true)),</span>
+<span id="L23">        (68, _) =&gt; Ok(Digit(false)),</span>
+<span id="L24">        (119, _) =&gt; Ok(Word(true)),</span>
+<span id="L25">        (87, _) =&gt; Ok(Word(false)),</span>
+<span id="L26">        (115, _) =&gt; Ok(Space(true)),</span>
+<span id="L27">        (83, _) =&gt; Ok(Space(false)),</span>
+<span id="L28">        (110, _) =&gt; Ok(Range(10, 10)),</span>
+<span id="L29">        (114, _) =&gt; Ok(Range(13, 13)),</span>
+<span id="L30">        (116, _) =&gt; Ok(Range(9, 9)),</span>
+<span id="L31">        (102, _) =&gt; Ok(Range(12, 12)),</span>
+<span id="L32">        (118, _) =&gt; Ok(Range(11, 11)),</span>
+<span id="L33">        (98, _) =&gt; Ok(Range(8, 8)),</span>
+<span id="L34">        (c, _) if (c &lt; 1114112 &amp;&amp; (word(c) == false || c == 95)) =&gt; Ok(Range(c, c)),</span>
+<span id="L35">        (_, i) =&gt; Err(At(i, InvalidEscape)),</span>
+<span id="L36">    }</span>
+<span id="L37">    item :: Array(u32) -&gt; usize -&gt; Result(Error, (Item, usize)) {</span>
+<span id="L38">        (xs, i) =&gt; match {</span>
+<span id="L39">            (92) =&gt; {</span>
+<span id="L40">                x := escaped(point(xs, i + 1), i)?;</span>
+<span id="L41">                Ok((x, i + 2))</span>
+<span id="L42">            },</span>
+<span id="L43">            (1114112) =&gt; Err(At(i, UnclosedClass)),</span>
+<span id="L44">            (c) =&gt; Ok((Range(c, c), i + 1)),</span>
+<span id="L45">        }(point(xs, i)),</span>
+<span id="L46">    }</span>
+<span id="L47">    interval :: Item -&gt; Item -&gt; usize -&gt; Result(Error, Item) {</span>
+<span id="L48">        (Range(a, _), Range(b, _), _) if (a &lt;= b) =&gt; Ok(Range(a, b)),</span>
+<span id="L49">        (_, _, i) =&gt; Err(At(i, InvalidRange)),</span>
+<span id="L50">    }</span>
+<span id="L51">    member :: Array(u32) -&gt; usize -&gt; Result(Error, (Item, usize)) {</span>
+<span id="L52">        (xs, i) =&gt; {</span>
+<span id="L53">            (first, j) := item(xs, i)?;</span>
+<span id="L54">            match {</span>
+<span id="L55">                (45) if (point(xs, j + 1) != 93) =&gt; {</span>
+<span id="L56">                    (last, next) := item(xs, j + 1)?;</span>
+<span id="L57">                    span := interval(first, last, j)?;</span>
+<span id="L58">                    Ok((span, next))</span>
+<span id="L59">                },</span>
+<span id="L60">                (_) =&gt; Ok((first, j)),</span>
+<span id="L61">            }(point(xs, j))</span>
+<span id="L62">        },</span>
+<span id="L63">    }</span>
+<span id="L64">    @tailrec</span>
+<span id="L65">    members :: Array(u32) -&gt; usize -&gt; bool -&gt; Array(Item) -&gt; Result(Error, (Op, usize)) {</span>
+<span id="L66">        (xs, i, positive, out) =&gt; match {</span>
+<span id="L67">            (93) if (Array.size(out) == 0) =&gt; Err(At(i, EmptyClass)),</span>
+<span id="L68">            (93) =&gt; Ok((Class(positive, out), i + 1)),</span>
+<span id="L69">            (1114112) =&gt; Err(At(i, UnclosedClass)),</span>
+<span id="L70">            (_) =&gt; match {</span>
+<span id="L71">                (Err(e)) =&gt; Err(e),</span>
+<span id="L72">                (Ok((x, next))) =&gt; members(xs, next, positive, Array.append(out, x)),</span>
+<span id="L73">            }(member(xs, i)),</span>
+<span id="L74">        }(point(xs, i)),</span>
+<span id="L75">    }</span>
+<span id="L76"></span>
+<span id="L77">    atom :: Array(u32) -&gt; usize -&gt; Result(Error, (Op, usize)) {</span>
+<span id="L78">        (xs, i) =&gt; match {</span>
+<span id="L79">            (46) =&gt; Ok((Dot, i + 1)),</span>
+<span id="L80">            (94) =&gt; Ok((Begin, i + 1)),</span>
+<span id="L81">            (36) =&gt; Ok((End, i + 1)),</span>
+<span id="L82">            (91) if (point(xs, i + 1) == 94) =&gt; members(xs, i + 2, false, []),</span>
+<span id="L83">            (91) =&gt; members(xs, i + 1, true, []),</span>
+<span id="L84">            (92) if (point(xs, i + 1) == 98) =&gt; Ok((Boundary(true), i + 2)),</span>
+<span id="L85">            (92) if (point(xs, i + 1) == 66) =&gt; Ok((Boundary(false), i + 2)),</span>
+<span id="L86">            (c) if (c == 42 || c == 43 || c == 63 || c == 123 || c == 125) =&gt; Err(At(i, MissingOperand)),</span>
+<span id="L87">            (_) =&gt; {</span>
+<span id="L88">                (x, next) := item(xs, i)?;</span>
+<span id="L89">                Ok((Test(x), next))</span>
+<span id="L90">            },</span>
+<span id="L91">        }(point(xs, i)),</span>
+<span id="L92">    }</span>
+<span id="L93"></span>
+<span id="L94">    append :: Array(Op) -&gt; Array(Op) -&gt; Array(Op) {</span>
+<span id="L95">        (out, ops) =&gt; Array.foldLeft(Array.append, out, ops),</span>
+<span id="L96">    }</span>
+<span id="L97">    @tailrec</span>
+<span id="L98">    natural :: Array(u32) -&gt; usize -&gt; usize -&gt; Result(Error, (usize, usize)) {</span>
+<span id="L99">        (_, i, n) if (n &gt; 65535) =&gt; Err(At(i - 1, TooLarge)),</span>
+<span id="L100">        (xs, i, n) =&gt; match {</span>
+<span id="L101">            (c) if (decimal(c)) =&gt; natural(xs, i + 1, n * 10 + Int.wrapCast(c - 48)),</span>
+<span id="L102">            (_) =&gt; Ok((n, i)),</span>
+<span id="L103">        }(point(xs, i)),</span>
+<span id="L104">    }</span>
+<span id="L105">    count :: Array(u32) -&gt; usize -&gt; Result(Error, (usize, usize)) {</span>
+<span id="L106">        (xs, i) if (decimal(point(xs, i))) =&gt; natural(xs, i, 0),</span>
+<span id="L107">        (_, i) =&gt; Err(At(i, InvalidRepeat)),</span>
+<span id="L108">    }</span>
+<span id="L109">    bounds :: Array(u32) -&gt; usize -&gt; Result(Error, (usize, Option(usize), usize)) {</span>
+<span id="L110">        (xs, i) =&gt; {</span>
+<span id="L111">            (lo, j) := count(xs, i + 1)?;</span>
+<span id="L112">            match {</span>
+<span id="L113">                (125) =&gt; Ok((lo, Some(lo), j + 1)),</span>
+<span id="L114">                (44) if (point(xs, j + 1) == 125) =&gt; Ok((lo, None, j + 2)),</span>
+<span id="L115">                (44) =&gt; {</span>
+<span id="L116">                    (hi, k) := count(xs, j + 1)?;</span>
+<span id="L117">                    match {</span>
+<span id="L118">                        (125) if (lo &lt;= hi) =&gt; Ok((lo, Some(hi), k + 1)),</span>
+<span id="L119">                        (_) =&gt; Err(At(k, InvalidRepeat)),</span>
+<span id="L120">                    }(point(xs, k))</span>
+<span id="L121">                },</span>
+<span id="L122">                (_) =&gt; Err(At(j, InvalidRepeat)),</span>
+<span id="L123">            }(point(xs, j))</span>
+<span id="L124">        },</span>
+<span id="L125">    }</span>
+<span id="L126"></span>
+<span id="L127">    @tailrec</span>
+<span id="L128">    copies :: Array(Op) -&gt; Array(Op) -&gt; usize -&gt; Array(Op) {</span>
+<span id="L129">        (out, _, 0) =&gt; out,</span>
+<span id="L130">        (out, body, n) =&gt; copies(append(out, body), body, n - 1),</span>
+<span id="L131">    }</span>
+<span id="L132">    // All offsets are relative. Repeating or moving a fragment preserves</span>
+<span id="L133">    // its jumps, including its branches to the end of the fragment.</span>
+<span id="L134">    expand :: Array(Op) -&gt; Array(Op) -&gt; usize -&gt; Option(usize) -&gt; usize -&gt; Result(Error, Array(Op)) {</span>
+<span id="L135">        (out, body, lo, Some(hi), i) if (Array.size(out) + hi * Array.size(body) + hi - lo &gt; 65535) =&gt; Err(At(i, TooLarge)),</span>
+<span id="L136">        (out, body, lo, None, i) if (Array.size(out) + (lo + 1) * Array.size(body) + 2 &gt; 65535) =&gt; Err(At(i, TooLarge)),</span>
+<span id="L137">        (out, body, lo, Some(hi), _) =&gt; {</span>
+<span id="L138">            prefix := copies(out, body, lo);</span>
+<span id="L139">            optional := append([Split(Array.size(body) + 1)], body);</span>
+<span id="L140">            Ok(copies(prefix, optional, hi - lo))</span>
+<span id="L141">        },</span>
+<span id="L142">        (out, body, lo, None, _) =&gt; {</span>
+<span id="L143">            prefix := Array.append(copies(out, body, lo), Split(Array.size(body) + 2));</span>
+<span id="L144">            Ok(Array.append(append(prefix, body), Cycle(Array.size(body))))</span>
+<span id="L145">        },</span>
+<span id="L146">    }</span>
+<span id="L147"></span>
+<span id="L148">    add :: Array(u32) -&gt; usize -&gt; Array(Op) -&gt; Array(Op) -&gt; Result(Error, (Array(Op), usize)) {</span>
+<span id="L149">        (xs, i, out, body) =&gt; match {</span>
+<span id="L150">            (42) =&gt; {</span>
+<span id="L151">                code := expand(out, body, 0, None, i)?;</span>
+<span id="L152">                Ok((code, i + 1))</span>
+<span id="L153">            },</span>
+<span id="L154">            (43) =&gt; Ok((Array.append(append(out, body), Cycle(Array.size(body))), i + 1)),</span>
+<span id="L155">            (63) =&gt; {</span>
+<span id="L156">                code := expand(out, body, 0, Some(1), i)?;</span>
+<span id="L157">                Ok((code, i + 1))</span>
+<span id="L158">            },</span>
+<span id="L159">            (123) =&gt; {</span>
+<span id="L160">                (lo, hi, next) := bounds(xs, i)?;</span>
+<span id="L161">                code := expand(out, body, lo, hi, i)?;</span>
+<span id="L162">                Ok((code, next))</span>
+<span id="L163">            },</span>
+<span id="L164">            (_) =&gt; Ok((append(out, body), i)),</span>
+<span id="L165">        }(point(xs, i)),</span>
+<span id="L166">    }</span>
+<span id="L167"></span>
+<span id="L168">    @tailrec</span>
+<span id="L169">    alternatives :: List(Array(Op)) -&gt; Array(Op) -&gt; usize -&gt; Array(Op) {</span>
+<span id="L170">        (Nil, out, _) =&gt; out,</span>
+<span id="L171">        (Cons(last, Nil), out, _) =&gt; append(out, last),</span>
+<span id="L172">        (Cons(first, rest), out, size) =&gt; {</span>
+<span id="L173">            skip := Array.size(first) + 2;</span>
+<span id="L174">            head := append(Array.append(out, Split(skip)), first);</span>
+<span id="L175">            alternatives(rest, Array.append(head, Jump(size - skip + 1)), size - skip)</span>
+<span id="L176">        },</span>
+<span id="L177">    }</span>
+<span id="L178">    finish :: Array(Op) -&gt; List(Array(Op)) -&gt; Array(Op) {</span>
+<span id="L179">        (out, Nil) =&gt; out,</span>
+<span id="L180">        (out, earlier) =&gt; {</span>
+<span id="L181">            size := List.foldLeft(fn(n, xs) { n + Array.size(xs) + 2 }, Array.size(out), earlier);</span>
+<span id="L182">            alternatives(List.reverse(Cons(out, earlier)), [], size)</span>
+<span id="L183">        },</span>
+<span id="L184">    }</span>
+<span id="L185">    branch :: Array(u32) -&gt; usize -&gt; Array(Op) -&gt; Result(Error, (Array(Op), usize)) {</span>
+<span id="L186">        (xs, i, out) =&gt; {</span>
+<span id="L187">            (op, next) := atom(xs, i)?;</span>
+<span id="L188">            add(xs, next, out, [op])</span>
+<span id="L189">        },</span>
+<span id="L190">    }</span>
+<span id="L191"></span>
+<span id="L192">    // The saved length includes unfinished alternatives and enclosing groups.</span>
+<span id="L193">    @tailrec</span>
+<span id="L194">    build :: Array(u32) -&gt; usize -&gt; Array(Op) -&gt; List(Array(Op)) -&gt; List(Group) -&gt; usize -&gt; Result(Error, Regex) {</span>
+<span id="L195">        (_, i, out, _, _, saved) if (saved + Array.size(out) &gt; 65535) =&gt; Err(At(i, TooLarge)),</span>
+<span id="L196">        (xs, i, out, alts, groups, saved) =&gt; match {</span>
+<span id="L197">            (1114112) =&gt; match {</span>
+<span id="L198">                (Nil) =&gt; Ok(Program(Array.append(finish(out, alts), Accept))),</span>
+<span id="L199">                (Cons(Save(start, _, _), _)) =&gt; Err(At(start, UnclosedGroup)),</span>
+<span id="L200">            }(groups),</span>
+<span id="L201">            (124) =&gt; build(xs, i + 1, [], Cons(out, alts), groups, saved + Array.size(out) + 2),</span>
+<span id="L202">            (40) =&gt; {</span>
+<span id="L203">                next := match {</span>
+<span id="L204">                    (63) if (point(xs, i + 2) == 58) =&gt; i + 3,</span>
+<span id="L205">                    (_) =&gt; i + 1,</span>
+<span id="L206">                }(point(xs, i + 1));</span>
+<span id="L207">                build(xs, next, [], Nil, Cons(Save(i, out, alts), groups), saved + Array.size(out))</span>
+<span id="L208">            },</span>
+<span id="L209">            (41) =&gt; match {</span>
+<span id="L210">                (Nil) =&gt; Err(At(i, UnexpectedClose)),</span>
+<span id="L211">                (Cons(Save(_, prefix, prior), rest)) =&gt; {</span>
+<span id="L212">                    body := finish(out, alts);</span>
+<span id="L213">                    before := saved + Array.size(out) - Array.size(body) - Array.size(prefix);</span>
+<span id="L214">                    match {</span>
+<span id="L215">                        (Err(e)) =&gt; Err(e),</span>
+<span id="L216">                        (Ok((code, next))) =&gt; build(xs, next, code, prior, rest, before),</span>
+<span id="L217">                    }(add(xs, i + 1, prefix, body))</span>
+<span id="L218">                },</span>
+<span id="L219">            }(groups),</span>
+<span id="L220">            (_) =&gt; match {</span>
+<span id="L221">                (Err(e)) =&gt; Err(e),</span>
+<span id="L222">                (Ok((code, next))) =&gt; build(xs, next, code, alts, groups, saved),</span>
+<span id="L223">            }(branch(xs, i, out)),</span>
+<span id="L224">        }(point(xs, i)),</span>
+<span id="L225">    }</span>
+<span id="L226">    pub compile :: Text -&gt; Result(Error, Regex) {</span>
+<span id="L227">        (pattern) =&gt; {</span>
+<span id="L228">            xs := Unicode.scalars(pattern);</span>
+<span id="L229">            match {</span>
+<span id="L230">                (Err(At(i, reason))) =&gt; Err(At(Array.foldLeft(advance, 0, Array.take(i, xs)), reason)),</span>
+<span id="L231">                (Ok(regex)) =&gt; Ok(regex),</span>
+<span id="L232">            }(build(xs, 0, [], Nil, Nil, 0))</span>
+<span id="L233">        },</span>
+<span id="L234">    }</span>
+<span id="L235"></span>
+<span id="L236">    consumes :: Op -&gt; u32 -&gt; bool {</span>
+<span id="L237">        (_, 1114112) =&gt; false,</span>
+<span id="L238">        (Dot, c) =&gt; c != 10,</span>
+<span id="L239">        (Test(test), c) =&gt; accepts(c, test),</span>
+<span id="L240">        (Class(positive, tests), c) =&gt; positive == Array.any(accepts(c), tests),</span>
+<span id="L241">        (_, _) =&gt; false,</span>
+<span id="L242">    }</span>
+<span id="L243">    better :: Option((usize, usize)) -&gt; usize -&gt; usize -&gt; Option((usize, usize)) {</span>
+<span id="L244">        (Some((a, b)), i, j) if (a &lt; i || (a == i &amp;&amp; b &gt; j)) =&gt; Some((a, b)),</span>
+<span id="L245">        (_, i, j) =&gt; Some((i, j)),</span>
+<span id="L246">    }</span>
+<span id="L247">    later :: Option((usize, usize)) -&gt; usize -&gt; bool {</span>
+<span id="L248">        (Some((a, _)), i) =&gt; i &gt; a,</span>
+<span id="L249">        (_, _) =&gt; false,</span>
+<span id="L250">    }</span>
+<span id="L251"></span>
+<span id="L252">    // Threads arrive in order of increasing start position. A later thread</span>
+<span id="L253">    // at the same instruction can never improve the leftmost-longest result.</span>
+<span id="L254">    @tailrec</span>
+<span id="L255">    step :: Array(Op) -&gt; (usize, u32, bool) -&gt; List((usize, usize)) -&gt; Set.Set(usize) -&gt;</span>
+<span id="L256">            List((usize, usize)) -&gt; Option((usize, usize)) -&gt; (List((usize, usize)), Option((usize, usize))) {</span>
+<span id="L257">        (_, _, Nil, _, next, best) =&gt; (next, best),</span>
+<span id="L258">        (_, _, Cons((_, start), _), _, next, best) if (later(best, start)) =&gt; (next, best),</span>
+<span id="L259">        (ops, context, Cons((pc, _), rest), seen, next, best) if (Set.contains(seen, pc)) =&gt;</span>
+<span id="L260">            step(ops, context, rest, seen, next, best),</span>
+<span id="L261">        (ops, context, Cons((pc, start), rest), seen, next, best) =&gt; {</span>
+<span id="L262">            (i, c, boundary) := context;</span>
+<span id="L263">            visited := Set.insert(seen, pc);</span>
+<span id="L264">            match {</span>
+<span id="L265">                (Accept) =&gt; step(ops, context, rest, visited, next, better(best, start, i)),</span>
+<span id="L266">                (Split(n)) =&gt; step(ops, context, Cons((pc + 1, start), Cons((pc + n, start), rest)), visited, next, best),</span>
+<span id="L267">                (Cycle(n)) =&gt; step(ops, context, Cons((pc - n, start), Cons((pc + 1, start), rest)), visited, next, best),</span>
+<span id="L268">                (Jump(n)) =&gt; step(ops, context, Cons((pc + n, start), rest), visited, next, best),</span>
+<span id="L269">                (Begin) if (i == 0) =&gt; step(ops, context, Cons((pc + 1, start), rest), visited, next, best),</span>
+<span id="L270">                (End) if (c == 1114112) =&gt; step(ops, context, Cons((pc + 1, start), rest), visited, next, best),</span>
+<span id="L271">                (Boundary(positive)) if (positive == boundary) =&gt;</span>
+<span id="L272">                    step(ops, context, Cons((pc + 1, start), rest), visited, next, best),</span>
+<span id="L273">                (op) if (consumes(op, c)) =&gt; step(ops, context, rest, visited, Cons((pc + 1, start), next), best),</span>
+<span id="L274">                (_) =&gt; step(ops, context, rest, visited, next, best),</span>
+<span id="L275">            }(Array.get(ops, pc) orelse Accept)</span>
+<span id="L276">        },</span>
+<span id="L277">    }</span>
+<span id="L278">    @tailrec</span>
+<span id="L279">    search :: Array(Op) -&gt; Array(u32) -&gt; usize -&gt; List((usize, usize)) -&gt; Option((usize, usize)) -&gt; Option((usize, usize)) {</span>
+<span id="L280">        (_, _, _, Nil, Some(hit)) =&gt; Some(hit),</span>
+<span id="L281">        (_, xs, i, _, best) if (i &gt; Array.size(xs)) =&gt; best,</span>
+<span id="L282">        (ops, xs, i, active, best) =&gt; {</span>
+<span id="L283">            c := point(xs, i);</span>
+<span id="L284">            before := i &gt; 0 &amp;&amp; word(point(xs, i - 1));</span>
+<span id="L285">            work := List.reverse(Cons((0, i), active));</span>
+<span id="L286">            (next, found) := step(ops, (i, c, before != word(c)), work, Set.empty(), Nil, best);</span>
+<span id="L287">            search(ops, xs, i + 1, next, found)</span>
+<span id="L288">        },</span>
+<span id="L289">    }</span>
+<span id="L290"></span>
+<span id="L291">    span :: Array(usize) -&gt; (usize, usize) -&gt; (usize, usize) {</span>
+<span id="L292">        (offsets, (start, end)) =&gt; (Array.get(offsets, start) orelse 0, Array.get(offsets, end) orelse 0),</span>
+<span id="L293">    }</span>
+<span id="L294">    pub find :: Regex -&gt; Text -&gt; Option((usize, usize)) {</span>
+<span id="L295">        (Program(ops), text) =&gt; {</span>
+<span id="L296">            xs := Unicode.scalars(text);</span>
+<span id="L297">            hit := search(ops, xs, 0, Nil, None)?;</span>
+<span id="L298">            Some(span(Array.scanLeft(advance, 0, xs), hit))</span>
+<span id="L299">        },</span>
+<span id="L300">    }</span>
+<span id="L301">    pub isMatch :: Regex -&gt; Text -&gt; bool {</span>
+<span id="L302">        (Program(ops), text) =&gt; Option.isSome(search(ops, Unicode.scalars(text), 0, Nil, None)),</span>
+<span id="L303">    }</span>
+<span id="L304">    pub matches :: Regex -&gt; Text -&gt; bool {</span>
+<span id="L305">        (Program(ops), text) =&gt; {</span>
+<span id="L306">            xs := Unicode.scalars(text);</span>
+<span id="L307">            search(ops, xs, 0, Nil, None) == Some((0, Array.size(xs)))</span>
+<span id="L308">        },</span>
+<span id="L309">    }</span>
+<span id="L310"></span>
+<span id="L311">    @tailrec</span>
+<span id="L312">    collect :: Array(Op) -&gt; Array(u32) -&gt; Array(usize) -&gt; usize -&gt; Array((usize, usize)) -&gt; Array((usize, usize)) {</span>
+<span id="L313">        (ops, xs, offsets, i, out) =&gt; match {</span>
+<span id="L314">            (None) =&gt; out,</span>
+<span id="L315">            (Some((a, b))) =&gt; {</span>
+<span id="L316">                next := match { (true) =&gt; b + 1, (false) =&gt; b }(a == b);</span>
+<span id="L317">                collect(ops, xs, offsets, next, Array.append(out, span(offsets, (a, b))))</span>
+<span id="L318">            },</span>
+<span id="L319">        }(search(ops, xs, i, Nil, None)),</span>
+<span id="L320">    }</span>
+<span id="L321">    pub findAll :: Regex -&gt; Text -&gt; Array((usize, usize)) {</span>
+<span id="L322">        (Program(ops), text) =&gt; {</span>
+<span id="L323">            xs := Unicode.scalars(text);</span>
+<span id="L324">            collect(ops, xs, Array.scanLeft(advance, 0, xs), 0, [])</span>
+<span id="L325">        },</span>
+<span id="L326">    }</span>
+<span id="L327"></span>
+<span id="L328">    pub split :: Regex -&gt; Text -&gt; Array(Text) {</span>
+<span id="L329">        (regex, text) =&gt; {</span>
+<span id="L330">            (end, parts) := Array.foldLeft(match {</span>
+<span id="L331">                ((i, out), (a, b)) =&gt; (b, Array.append(out, Text.slice(text, i, a) orelse &quot;&quot;)),</span>
+<span id="L332">            }, (0, []), findAll(regex, text));</span>
+<span id="L333">            Array.append(parts, Text.slice(text, end, Text.byteLength(text)) orelse &quot;&quot;)</span>
+<span id="L334">        },</span>
+<span id="L335">    }</span>
+<span id="L336">    pub replaceAll :: Regex -&gt; Text -&gt; Text -&gt; Text {</span>
+<span id="L337">        (regex, replacement, text) =&gt; Text.join(replacement, split(regex, text)),</span>
+<span id="L338">    }</span>
+<span id="L339">    pub replaceWith :: Regex -&gt; (Text -&gt;{e} Text) -&gt; Text -&gt;{e} Text {</span>
+<span id="L340">        (regex, replace, text) =&gt; {</span>
+<span id="L341">            (end, parts) := Array.foldLeft(match {</span>
+<span id="L342">                ((i, out), (a, b)) =&gt; {</span>
+<span id="L343">                    prefix := Array.append(out, Text.slice(text, i, a) orelse &quot;&quot;);</span>
+<span id="L344">                    value := replace(Text.slice(text, a, b) orelse &quot;&quot;);</span>
+<span id="L345">                    (b, Array.append(prefix, value))</span>
+<span id="L346">                },</span>
+<span id="L347">            }, (0, []), findAll(regex, text));</span>
+<span id="L348">            Text.concat(Array.append(parts, Text.slice(text, end, Text.byteLength(text)) orelse &quot;&quot;))</span>
+<span id="L349">        },</span>
+<span id="L350">    }</span>
+<span id="L351">}</span>
+<span id="L352"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

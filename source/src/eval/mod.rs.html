@@ -1,0 +1,205 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/eval/mod.rs · Eidos</title><meta name="description" content="Eidos · src/eval/mod.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/eval/mod.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">mod arithmetic;</span>
+<span id="L2">mod builtins;</span>
+<span id="L3">mod constants;</span>
+<span id="L4">#[path = &quot;../../runtime/deflate.rs&quot;]</span>
+<span id="L5">mod deflate;</span>
+<span id="L6">mod display;</span>
+<span id="L7">mod execute;</span>
+<span id="L8">#[path = &quot;../../runtime/locales_core.rs&quot;]</span>
+<span id="L9">mod locales_core;</span>
+<span id="L10">mod parallel;</span>
+<span id="L11">mod profile;</span>
+<span id="L12">#[cfg(test)]</span>
+<span id="L13">mod reference;</span>
+<span id="L14">mod scalar;</span>
+<span id="L15">pub use execute::interpret;</span>
+<span id="L16">#[cfg(test)]</span>
+<span id="L17">use reference::reference;</span>
+<span id="L18">mod text;</span>
+<span id="L19">#[path = &quot;../../runtime/unicode_core.rs&quot;]</span>
+<span id="L20">mod unicode_core;</span>
+<span id="L21">mod value;</span>
+<span id="L22">#[path = &quot;../../runtime/zones_core.rs&quot;]</span>
+<span id="L23">mod zones_core;</span>
+<span id="L24">use crate::{ast::*, types::Ty, world::*};</span>
+<span id="L25">use std::{collections::BTreeMap, sync::Arc};</span>
+<span id="L26">use value::Target;</span>
+<span id="L27">pub(crate) use value::Value;</span>
+<span id="L28"></span>
+<span id="L29">pub(crate) trait SyntaxHost {</span>
+<span id="L30">    fn construct(&amp;mut self, op: &amp;str, args: &amp;[Value], at: usize) -&gt; Result&lt;Value&gt;;</span>
+<span id="L31">}</span>
+<span id="L32"></span>
+<span id="L33">pub(crate) fn expand_macro(</span>
+<span id="L34">    world: &amp;World,</span>
+<span id="L35">    module: &amp;crate::ir::Module,</span>
+<span id="L36">    host: &amp;mut dyn SyntaxHost,</span>
+<span id="L37">    name: &amp;str,</span>
+<span id="L38">    args: &amp;[Expr],</span>
+<span id="L39">    at: usize,</span>
+<span id="L40">) -&gt; Result&lt;Expr&gt; {</span>
+<span id="L41">    let inputs = args</span>
+<span id="L42">        .iter()</span>
+<span id="L43">        .map(|e| Value::Syntax(Arc::new(e.clone())))</span>
+<span id="L44">        .collect();</span>
+<span id="L45">    let value = invoke_macro(world, module, host, name, inputs, at)?;</span>
+<span id="L46">    match value {</span>
+<span id="L47">        Value::Syntax(e) =&gt; Ok(Arc::unwrap_or_clone(e)),</span>
+<span id="L48">        _ =&gt; Err(Error::new(</span>
+<span id="L49">            &quot;E502&quot;,</span>
+<span id="L50">            at,</span>
+<span id="L51">            &quot;macro did not return expression syntax&quot;,</span>
+<span id="L52">        )),</span>
+<span id="L53">    }</span>
+<span id="L54">}</span>
+<span id="L55">pub(crate) fn invoke_macro(</span>
+<span id="L56">    world: &amp;World,</span>
+<span id="L57">    module: &amp;crate::ir::Module,</span>
+<span id="L58">    host: &amp;mut dyn SyntaxHost,</span>
+<span id="L59">    name: &amp;str,</span>
+<span id="L60">    inputs: Vec&lt;Value&gt;,</span>
+<span id="L61">    at: usize,</span>
+<span id="L62">) -&gt; Result&lt;Value&gt; {</span>
+<span id="L63">    let mut machine = Machine::new(world, true);</span>
+<span id="L64">    machine.syntax = Some(host);</span>
+<span id="L65">    machine.profile = Some(Box::default());</span>
+<span id="L66">    machine.module = Some(module);</span>
+<span id="L67">    execute::macro_value(&amp;mut machine, name, inputs, at)</span>
+<span id="L68">        .map_err(|err| machine.profile.as_ref().unwrap().report(err))</span>
+<span id="L69">}</span>
+<span id="L70">#[cfg(test)]</span>
+<span id="L71">type Env = BTreeMap&lt;String, Value&gt;;</span>
+<span id="L72">enum Exit {</span>
+<span id="L73">    Error(Error),</span>
+<span id="L74">    #[cfg(test)]</span>
+<span id="L75">    Return(Value),</span>
+<span id="L76">}</span>
+<span id="L77">type Flow&lt;T&gt; = std::result::Result&lt;T, Exit&gt;;</span>
+<span id="L78">fn fault(at: usize, message: &amp;str) -&gt; Exit {</span>
+<span id="L79">    Exit::Error(Error::new(&quot;E504&quot;, at, message))</span>
+<span id="L80">}</span>
+<span id="L81">fn finish(v: Flow&lt;Value&gt;) -&gt; Result&lt;Value&gt; {</span>
+<span id="L82">    match v {</span>
+<span id="L83">        Ok(v) =&gt; Ok(v),</span>
+<span id="L84">        #[cfg(test)]</span>
+<span id="L85">        Err(Exit::Return(v)) =&gt; Ok(v),</span>
+<span id="L86">        Err(Exit::Error(e)) =&gt; Err(e),</span>
+<span id="L87">    }</span>
+<span id="L88">}</span>
+<span id="L89">// Ordinary returns close sockets inside the Eidos scope. Interpreter</span>
+<span id="L90">// faults (including exhausted fuel) must also release all pending sockets.</span>
+<span id="L91">#[cfg(not(target_arch = &quot;wasm32&quot;))]</span>
+<span id="L92">#[derive(Default)]</span>
+<span id="L93">struct OpenSockets(Vec&lt;usize&gt;);</span>
+<span id="L94">#[cfg(not(target_arch = &quot;wasm32&quot;))]</span>
+<span id="L95">impl Drop for OpenSockets {</span>
+<span id="L96">    fn drop(&amp;mut self) {</span>
+<span id="L97">        for handle in self.0.drain(..).rev() {</span>
+<span id="L98">            crate::net::close(handle);</span>
+<span id="L99">        }</span>
+<span id="L100">    }</span>
+<span id="L101">}</span>
+<span id="L102"></span>
+<span id="L103">struct Machine&lt;'a&gt; {</span>
+<span id="L104">    #[cfg(not(target_arch = &quot;wasm32&quot;))]</span>
+<span id="L105">    sockets: OpenSockets,</span>
+<span id="L106">    profile: Option&lt;Box&lt;profile::Profile&gt;&gt;,</span>
+<span id="L107">    syntax: Option&lt;&amp;'a mut dyn SyntaxHost&gt;,</span>
+<span id="L108">    arguments: &amp;'a [String],</span>
+<span id="L109">    world: &amp;'a World,</span>
+<span id="L110">    module: Option&lt;&amp;'a crate::ir::Module&gt;,</span>
+<span id="L111">    constant: bool,</span>
+<span id="L112">    fuel: usize,</span>
+<span id="L113">    depth: usize,</span>
+<span id="L114">    callbacks: Arc&lt;std::sync::Mutex&lt;crate::registry::Registry&lt;Value&gt;&gt;&gt;,</span>
+<span id="L115">    output: Arc&lt;std::sync::Mutex&lt;String&gt;&gt;,</span>
+<span id="L116">    failure: Arc&lt;std::sync::OnceLock&lt;Error&gt;&gt;,</span>
+<span id="L117">}</span>
+<span id="L118">pub use constants::fold as constants;</span>
+<span id="L119">const CONSTANT_STEPS: usize = 100_000;</span>
+<span id="L120">const EVALUATION_DEPTH: usize = 96;</span>
+<span id="L121"></span>
+<span id="L122">impl&lt;'a&gt; Machine&lt;'a&gt; {</span>
+<span id="L123">    fn new(world: &amp;'a World, constant: bool) -&gt; Self {</span>
+<span id="L124">        Self {</span>
+<span id="L125">            #[cfg(not(target_arch = &quot;wasm32&quot;))]</span>
+<span id="L126">            sockets: Default::default(),</span>
+<span id="L127">            profile: None,</span>
+<span id="L128">            syntax: None,</span>
+<span id="L129">            arguments: &amp;[],</span>
+<span id="L130">            world,</span>
+<span id="L131">            module: None,</span>
+<span id="L132">            constant,</span>
+<span id="L133">            fuel: if constant { CONSTANT_STEPS } else { 50_000_000 },</span>
+<span id="L134">            depth: 0,</span>
+<span id="L135">            callbacks: Default::default(),</span>
+<span id="L136">            output: Default::default(),</span>
+<span id="L137">            failure: Default::default(),</span>
+<span id="L138">        }</span>
+<span id="L139">    }</span>
+<span id="L140">    fn step_budget(&amp;mut self, at: usize, n: usize) -&gt; Flow&lt;()&gt; {</span>
+<span id="L141">        self.fuel = self.fuel.checked_sub(n).ok_or_else(|| {</span>
+<span id="L142">            let message = if self.constant {</span>
+<span id="L143">                format!(&quot;evaluation budget exhausted after {} of {CONSTANT_STEPS} steps (requested {n})&quot;, CONSTANT_STEPS-self.fuel)</span>
+<span id="L144">            } else {</span>
+<span id="L145">                &quot;evaluation budget exhausted&quot;.into()</span>
+<span id="L146">            };</span>
+<span id="L147">            Exit::Error(Error::new(&quot;E503&quot;,at,message))</span>
+<span id="L148">        })?;</span>
+<span id="L149">        Ok(())</span>
+<span id="L150">    }</span>
+<span id="L151">    fn apply(&amp;mut self, callee: Value, arg: Value, at: usize, _t: &amp;Ty) -&gt; Flow&lt;Value&gt; {</span>
+<span id="L152">        let Value::Function(target, mut args) = callee else {</span>
+<span id="L153">            return Err(fault(at, &quot;expected function&quot;));</span>
+<span id="L154">        };</span>
+<span id="L155">        args.push(arg);</span>
+<span id="L156">        match target {</span>
+<span id="L157">            Target::Code(code) =&gt; self.invoke_code(code, args, at),</span>
+<span id="L158">            #[cfg(test)]</span>
+<span id="L159">            target =&gt; {</span>
+<span id="L160">                let arity = match &amp;target {</span>
+<span id="L161">                    Target::Code(_) =&gt; unreachable!(),</span>
+<span id="L162">                    Target::Anonymous(a, _) =&gt; a[0].args.len(),</span>
+<span id="L163">                    Target::Global(n) if n == &quot;#map_array&quot; =&gt; 2,</span>
+<span id="L164">                    Target::Global(n) =&gt; self.world.names[n].arity,</span>
+<span id="L165">                };</span>
+<span id="L166">                if args.len() &lt; arity {</span>
+<span id="L167">                    return Ok(Value::Function(target, args));</span>
+<span id="L168">                }</span>
+<span id="L169">                self.invoke(target, args, at, _t)</span>
+<span id="L170">            }</span>
+<span id="L171">        }</span>
+<span id="L172">    }</span>
+<span id="L173">}</span>
+<span id="L174">fn width(t: &amp;Ty, at: usize) -&gt; Flow&lt;usize&gt; {</span>
+<span id="L175">    t.parts()</span>
+<span id="L176">        .1</span>
+<span id="L177">        .last()</span>
+<span id="L178">        .and_then(|n| n.root().parse().ok())</span>
+<span id="L179">        .ok_or_else(|| fault(at, &quot;unknown vector width&quot;))</span>
+<span id="L180">}</span>
+<span id="L181"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

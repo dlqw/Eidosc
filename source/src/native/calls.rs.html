@@ -1,0 +1,527 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/native/calls.rs · Eidos</title><meta name="description" content="Eidos · src/native/calls.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/native/calls.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">impl Native&lt;'_&gt; {</span>
+<span id="L3">    pub(super) fn known(</span>
+<span id="L4">        &amp;mut self,</span>
+<span id="L5">        n: &amp;str,</span>
+<span id="L6">        ty: &amp;Ty,</span>
+<span id="L7">        args: &amp;[Expr],</span>
+<span id="L8">        env: &amp;Env,</span>
+<span id="L9">        at: usize,</span>
+<span id="L10">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L11">        let sym = self</span>
+<span id="L12">            .w</span>
+<span id="L13">            .names</span>
+<span id="L14">            .get(n)</span>
+<span id="L15">            .ok_or_else(|| Error::new(&quot;E600&quot;, at, format!(&quot;unbound value {n}&quot;)))?;</span>
+<span id="L16">        if matches!(sym.origin, Origin::Method) &amp;&amp; ty.dynamic_receiver(&amp;sym.bounds[0].0) {</span>
+<span id="L17">            let (inputs, _) = ty.split(1);</span>
+<span id="L18">            let n = label(n);</span>
+<span id="L19">            if args.is_empty() {</span>
+<span id="L20">                let id = self.fresh();</span>
+<span id="L21">                let body = format!(&quot;{id}.m_{n}.call(())&quot;);</span>
+<span id="L22">                return Ok(self.curry(&amp;inputs, &amp;[id], vec![], body));</span>
+<span id="L23">            }</span>
+<span id="L24">            let values = self.args(args, env)?;</span>
+<span id="L25">            return Ok(values[1..]</span>
+<span id="L26">                .iter()</span>
+<span id="L27">                .fold(format!(&quot;({}).m_{n}.call(())&quot;, values[0]), |s, x| {</span>
+<span id="L28">                    format!(&quot;({s}).call({x})&quot;)</span>
+<span id="L29">                }));</span>
+<span id="L30">        }</span>
+<span id="L31">        let key = if matches!(sym.origin, Origin::Method) {</span>
+<span id="L32">            self.w.method(n, ty).ok_or_else(|| {</span>
+<span id="L33">                Error::new(&quot;E303&quot;, at, format!(&quot;no implementation of {n} for {ty}&quot;))</span>
+<span id="L34">            })?</span>
+<span id="L35">        } else {</span>
+<span id="L36">            n.to_owned()</span>
+<span id="L37">        };</span>
+<span id="L38">        let arity = if key == &quot;#map_array&quot; {</span>
+<span id="L39">            2</span>
+<span id="L40">        } else {</span>
+<span id="L41">            self.w.names[&amp;key].arity</span>
+<span id="L42">        };</span>
+<span id="L43">        let (inputs, result) = ty.split(arity);</span>
+<span id="L44">        if inputs.len() != arity {</span>
+<span id="L45">            return Err(Error::new(</span>
+<span id="L46">                &quot;E600&quot;,</span>
+<span id="L47">                at,</span>
+<span id="L48">                format!(&quot;arity mismatch for {n}: {ty}&quot;),</span>
+<span id="L49">            ));</span>
+<span id="L50">        }</span>
+<span id="L51">        let k = args.len().min(arity);</span>
+<span id="L52">        if key == &quot;#map_array&quot;</span>
+<span id="L53">            &amp;&amp; args.len() == 2</span>
+<span id="L54">            &amp;&amp; let Node::Lambda(arms) = &amp;args[0].node</span>
+<span id="L55">            &amp;&amp; arms[0].args.len() == 1</span>
+<span id="L56">        {</span>
+<span id="L57">            let op = if inputs[1] == result {</span>
+<span id="L58">                &quot;array_update&quot;</span>
+<span id="L59">            } else {</span>
+<span id="L60">                &quot;array_map&quot;</span>
+<span id="L61">            };</span>
+<span id="L62">            let types = inputs[0].split(1).0;</span>
+<span id="L63">            let id = self.fresh();</span>
+<span id="L64">            let mut captured = env.clone();</span>
+<span id="L65">            captured.last.clear();</span>
+<span id="L66">            let body = self.branches(</span>
+<span id="L67">                arms,</span>
+<span id="L68">                &amp;types,</span>
+<span id="L69">                std::slice::from_ref(&amp;id),</span>
+<span id="L70">                &amp;captured,</span>
+<span id="L71">                None,</span>
+<span id="L72">                &amp;result,</span>
+<span id="L73">            )?;</span>
+<span id="L74">            let mut source = env.before(&amp;args[..1]);</span>
+<span id="L75">            let xs = self.expr(&amp;args[1], &amp;mut source)?;</span>
+<span id="L76">            return Ok(format!(&quot;{op}({xs},|{id}|{{{body}}})&quot;));</span>
+<span id="L77">        }</span>
+<span id="L78">        let actual = self.call_args(ty, args, env)?;</span>
+<span id="L79">        let mut captures = vec![];</span>
+<span id="L80">        let mut names = vec![];</span>
+<span id="L81">        let mut values = actual[..k].to_vec();</span>
+<span id="L82">        if k &lt; arity {</span>
+<span id="L83">            for v in &amp;mut values {</span>
+<span id="L84">                let id = self.fresh();</span>
+<span id="L85">                captures.push((id.clone(), v.clone()));</span>
+<span id="L86">                *v = format!(&quot;{id}.clone()&quot;)</span>
+<span id="L87">            }</span>
+<span id="L88">            names = (k..arity).map(|_| self.fresh()).collect();</span>
+<span id="L89">            for (i, id) in names.iter().enumerate() {</span>
+<span id="L90">                values.push(if i + 1 == names.len() {</span>
+<span id="L91">                    id.clone()</span>
+<span id="L92">                } else {</span>
+<span id="L93">                    format!(&quot;{id}.clone()&quot;)</span>
+<span id="L94">                })</span>
+<span id="L95">            }</span>
+<span id="L96">        }</span>
+<span id="L97">        let out = if matches!(sym.origin, Origin::Method)</span>
+<span id="L98">            &amp;&amp; matches!(n, &quot;map&quot; | &quot;mapEffect&quot;)</span>
+<span id="L99">            &amp;&amp; result.root() == &quot;List&quot;</span>
+<span id="L100">            &amp;&amp; arity == 2</span>
+<span id="L101">        {</span>
+<span id="L102">            self.forward_list(&amp;inputs[1], &amp;result, &amp;values)</span>
+<span id="L103">        } else if key == &quot;#map_array&quot; {</span>
+<span id="L104">            let a = self.fresh();</span>
+<span id="L105">            let op = if inputs[1] == result {</span>
+<span id="L106">                &quot;array_update&quot;</span>
+<span id="L107">            } else {</span>
+<span id="L108">                &quot;array_map&quot;</span>
+<span id="L109">            };</span>
+<span id="L110">            format!(</span>
+<span id="L111">                &quot;{{let {a}={};{op}({},move |item|{a}.call(item))}}&quot;,</span>
+<span id="L112">                values[0], values[1]</span>
+<span id="L113">            )</span>
+<span id="L114">        } else {</span>
+<span id="L115">            match &amp;self.w.names[&amp;key].origin {</span>
+<span id="L116">                Origin::Constructor(_) =&gt; {</span>
+<span id="L117">                    let (tag, shared) = self.variant(&amp;result, &amp;key);</span>
+<span id="L118">                    let value = if tag == &quot;None&quot; {</span>
+<span id="L119">                        &quot;None&quot;.to_owned()</span>
+<span id="L120">                    } else {</span>
+<span id="L121">                        format!(&quot;{tag}({})&quot;, join(values))</span>
+<span id="L122">                    };</span>
+<span id="L123">                    if shared {</span>
+<span id="L124">                        format!(&quot;Shared::new({value})&quot;)</span>
+<span id="L125">                    } else if matches!(result.root(), &quot;Option&quot; | &quot;Result&quot;) {</span>
+<span id="L126">                        format!(&quot;{{let v:{}={value};v}}&quot;, self.rust_ty(&amp;result))</span>
+<span id="L127">                    } else {</span>
+<span id="L128">                        value</span>
+<span id="L129">                    }</span>
+<span id="L130">                }</span>
+<span id="L131">                Origin::Function | Origin::Foreign =&gt; {</span>
+<span id="L132">                    if matches!(sym.origin, Origin::Foreign) &amp;&amp; inputs == [Ty::unit()] {</span>
+<span id="L133">                        values.clear()</span>
+<span id="L134">                    }</span>
+<span id="L135">                    let name = self.function(&amp;key, ty);</span>
+<span id="L136">                    format!(&quot;{name}({})&quot;, join(values))</span>
+<span id="L137">                }</span>
+<span id="L138">                Origin::Builtin if let Some(op) = crate::numeric::Scalar::lookup(&amp;key) =&gt; {</span>
+<span id="L139">                    self.scalar(op, &amp;inputs, &amp;values, &amp;result, at)?</span>
+<span id="L140">                }</span>
+<span id="L141">                Origin::Builtin =&gt; self.builtin(&amp;key, &amp;values, &amp;result, at)?,</span>
+<span id="L142">                Origin::Method =&gt; unreachable!(),</span>
+<span id="L143">            }</span>
+<span id="L144">        };</span>
+<span id="L145">        if k &lt; arity {</span>
+<span id="L146">            return Ok(self.curry(&amp;inputs[k..], &amp;names, captures, out));</span>
+<span id="L147">        }</span>
+<span id="L148">        Ok(actual[k..]</span>
+<span id="L149">            .iter()</span>
+<span id="L150">            .fold(out, |s, v| format!(&quot;({s}).call({v})&quot;)))</span>
+<span id="L151">    }</span>
+<span id="L152">    fn forward_list(&amp;mut self, input: &amp;Ty, output: &amp;Ty, values: &amp;[String]) -&gt; String {</span>
+<span id="L153">        let (cons, _) = self.variant(input, &quot;Cons&quot;);</span>
+<span id="L154">        let (nil, _) = self.variant(input, &quot;Nil&quot;);</span>
+<span id="L155">        let (mapped, _) = self.variant(output, &quot;Cons&quot;);</span>
+<span id="L156">        let (end, _) = self.variant(output, &quot;Nil&quot;);</span>
+<span id="L157">        let fresh = format!(&quot;{mapped}(value, Shared(None))&quot;);</span>
+<span id="L158">        let allocate = if input == output {</span>
+<span id="L159">            format!(&quot;source.reuse({fresh})&quot;)</span>
+<span id="L160">        } else {</span>
+<span id="L161">            format!(&quot;Shared::new({fresh})&quot;)</span>
+<span id="L162">        };</span>
+<span id="L163">        // The vacant link is private until the complete result is</span>
+<span id="L164">        // returned. Shared::drop treats it as an empty edge on unwind.</span>
+<span id="L165">        format!(</span>
+<span id="L166">            r#&quot;{{</span>
+<span id="L167">            let (f,mut source)=({},{});</span>
+<span id="L168">            let mut result=Shared(None);</span>
+<span id="L169">            let mut link=&amp;mut result;</span>
+<span id="L170">            while let Some(node)=source.0.as_mut().and_then(Arc::get_mut) {{</span>
+<span id="L171">                let {cons}(item,next)=std::mem::replace(node,{nil}()) else {{break}};</span>
+<span id="L172">                let value=f.call(item);</span>
+<span id="L173">                *link={allocate};</span>
+<span id="L174">                source=next;</span>
+<span id="L175">                let {mapped}(_,tail)=Arc::get_mut(link.0.as_mut().unwrap()).unwrap() else {{unreachable!()}};</span>
+<span id="L176">                link=tail;</span>
+<span id="L177">            }}</span>
+<span id="L178">            let mut cursor=&amp;source;</span>
+<span id="L179">            while let {cons}(item,next)=&amp;**cursor {{</span>
+<span id="L180">                let value=f.call(item.clone());</span>
+<span id="L181">                *link=Shared::new({fresh});</span>
+<span id="L182">                let {mapped}(_,tail)=Arc::get_mut(link.0.as_mut().unwrap()).unwrap() else {{unreachable!()}};</span>
+<span id="L183">                link=tail;</span>
+<span id="L184">                cursor=next;</span>
+<span id="L185">            }}</span>
+<span id="L186">            *link=Shared::new({end}());</span>
+<span id="L187">            result</span>
+<span id="L188">        }}&quot;#,</span>
+<span id="L189">            values[0], values[1]</span>
+<span id="L190">        )</span>
+<span id="L191">    }</span>
+<span id="L192"></span>
+<span id="L193">    fn file_error_mapper(&amp;mut self, ty: &amp;Ty) -&gt; String {</span>
+<span id="L194">        let mut arms = String::new();</span>
+<span id="L195">        for name in [</span>
+<span id="L196">            &quot;InvalidPath&quot;,</span>
+<span id="L197">            &quot;NotFound&quot;,</span>
+<span id="L198">            &quot;AlreadyExists&quot;,</span>
+<span id="L199">            &quot;PermissionDenied&quot;,</span>
+<span id="L200">            &quot;OpenFailed&quot;,</span>
+<span id="L201">            &quot;InvalidCount&quot;,</span>
+<span id="L202">            &quot;ReadFailed&quot;,</span>
+<span id="L203">            &quot;InvalidUtf8&quot;,</span>
+<span id="L204">            &quot;WriteFailed&quot;,</span>
+<span id="L205">            &quot;CloseFailed&quot;,</span>
+<span id="L206">        ] {</span>
+<span id="L207">            let tag = self.variant(ty.parts().1[0], &amp;format!(&quot;File.{name}&quot;)).0;</span>
+<span id="L208">            let (pattern, arg) = if name == &quot;InvalidUtf8&quot; {</span>
+<span id="L209">                (&quot;(i)&quot;, &quot;i&quot;)</span>
+<span id="L210">            } else {</span>
+<span id="L211">                (&quot;&quot;, &quot;&quot;)</span>
+<span id="L212">            };</span>
+<span id="L213">            arms.push_str(&amp;format!(&quot;file_io::Failure::{name}{pattern}=&gt;{tag}({arg}),&quot;));</span>
+<span id="L214">        }</span>
+<span id="L215">        format!(&quot;|err|match err{{{arms}}}&quot;)</span>
+<span id="L216">    }</span>
+<span id="L217">    fn builtin(&amp;mut self, n: &amp;str, xs: &amp;[String], ty: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L218">        if let Some(op) = crate::numeric::Numeric::lookup(n) {</span>
+<span id="L219">            return Ok(self.arithmetic(op, xs, ty));</span>
+<span id="L220">        }</span>
+<span id="L221">        let x = &amp;xs[0];</span>
+<span id="L222">        if let Some(action) = crate::system::Action::named(n) {</span>
+<span id="L223">            let input = if action == crate::system::Action::Current {</span>
+<span id="L224">                format!(&quot;{{let _={x};String::new()}}&quot;)</span>
+<span id="L225">            } else {</span>
+<span id="L226">                x.clone()</span>
+<span id="L227">            };</span>
+<span id="L228">            let success = if action.has_text() {</span>
+<span id="L229">                &quot;output&quot;</span>
+<span id="L230">            } else if action == crate::system::Action::Run {</span>
+<span id="L231">                &quot;code&quot;</span>
+<span id="L232">            } else {</span>
+<span id="L233">                &quot;()&quot;</span>
+<span id="L234">            };</span>
+<span id="L235">            let mut arms = String::new();</span>
+<span id="L236">            for reason in crate::system::ERRORS {</span>
+<span id="L237">                let target = self.variant(ty.parts().1[0], &amp;format!(&quot;System.{reason}&quot;)).0;</span>
+<span id="L238">                arms.push_str(&amp;format!(&quot;system::Failure::{reason}=&gt;{target}(),&quot;));</span>
+<span id="L239">            }</span>
+<span id="L240">            return Ok(format!(</span>
+<span id="L241">                &quot;{{let input={input};let mut output=String::new();system::request(system::Action::by_code({}).unwrap(),&amp;input,|s|output.push_str(s)).map(|code|{success}).map_err(|e|match e{{{arms}}})}}&quot;,</span>
+<span id="L242">                action as u32</span>
+<span id="L243">            ));</span>
+<span id="L244">        }</span>
+<span id="L245">        Ok(match n {</span>
+<span id="L246">            &quot;Callback.register&quot; =&gt; format!(&quot;&lt;{}&gt;::register({x})&quot;, self.rust_ty(ty.parts().1[0])),</span>
+<span id="L247">            &quot;Callback.invoke&quot; =&gt; format!(&quot;({x}).invoke({})&quot;, xs[1]),</span>
+<span id="L248">            &quot;Callback.unregister&quot; =&gt; format!(&quot;({x}).unregister()&quot;),</span>
+<span id="L249">            &quot;Random.systemSeed&quot; =&gt; format!(&quot;{{let _={x};random::seed()}}&quot;),</span>
+<span id="L250">            &quot;Clock.unixMillis&quot; =&gt; format!(&quot;{{let _={x};clock::read(false).map(|n|n as i64)}}&quot;),</span>
+<span id="L251">            &quot;Clock.monotonicNanos&quot; =&gt; format!(&quot;{{let _={x};clock::read(true)}}&quot;),</span>
+<span id="L252">            &quot;Async.create&quot; =&gt; format!(&quot;Arc::new(std::sync::Mutex::new(Some({x})))&quot;),</span>
+<span id="L253">            &quot;Async.change&quot; =&gt; format!(</span>
+<span id="L254">                &quot;{{let state={x};let f={};let mut guard=state.lock().unwrap();let (next,answer)=f.call(guard.take().unwrap());*guard=Some(next);answer}}&quot;,</span>
+<span id="L255">                xs[1]</span>
+<span id="L256">            ),</span>
+<span id="L257">            &quot;Async.pause&quot; =&gt; {</span>
+<span id="L258">                format!(&quot;{{let _={x};std::thread::sleep(std::time::Duration::from_millis(1))}}&quot;)</span>
+<span id="L259">            }</span>
+<span id="L260">            &quot;Async.fork&quot; =&gt; format!(</span>
+<span id="L261">                &quot;{{let worker={x};let body={};std::thread::scope(|s|{{let thread=std::thread::Builder::new().spawn_scoped(s,move ||worker.call(())).ok()?;let answer=body.call(());thread.join().unwrap_or_else(|e|std::panic::resume_unwind(e));Some(answer)}})}}&quot;,</span>
+<span id="L262">                xs[1]</span>
+<span id="L263">            ),</span>
+<span id="L264">            &quot;Parallel.join&quot; =&gt; format!(</span>
+<span id="L265">                &quot;{{let left={x};let right={};parallel::join(move ||left.call(()),move ||right.call(()))}}&quot;,</span>
+<span id="L266">                xs[1]</span>
+<span id="L267">            ),</span>
+<span id="L268">            &quot;File.tryWithRead&quot; | &quot;File.tryWithWrite&quot; | &quot;File.tryWithCreate&quot; =&gt; {</span>
+<span id="L269">                let mode = n.strip_prefix(&quot;File.tryWith&quot;).unwrap();</span>
+<span id="L270">                let mapper = self.file_error_mapper(ty);</span>
+<span id="L271">                format!(</span>
+<span id="L272">                    &quot;{{let path={x};let body={};file_io::open(&amp;path,file_io::Mode::{mode}).map_err({mapper}).and_then(|file|{{let answer=body.call(file.clone());let closed=file_io::close(file).map_err({mapper});answer.and_then(|v|closed.map(|_|v))}})}}&quot;,</span>
+<span id="L273">                    xs[1]</span>
+<span id="L274">                )</span>
+<span id="L275">            }</span>
+<span id="L276">            &quot;File.tryReadText&quot; =&gt; format!(</span>
+<span id="L277">                &quot;file_io::try_read_text(&amp;({x})).map_err({})&quot;,</span>
+<span id="L278">                self.file_error_mapper(ty)</span>
+<span id="L279">            ),</span>
+<span id="L280">            &quot;File.tryReadBytes&quot; =&gt; format!(</span>
+<span id="L281">                &quot;file_io::try_read_bytes(&amp;({x}),{}).map(Arc::new).map_err({})&quot;,</span>
+<span id="L282">                xs[1],</span>
+<span id="L283">                self.file_error_mapper(ty)</span>
+<span id="L284">            ),</span>
+<span id="L285">            &quot;File.tryWriteText&quot; =&gt; format!(</span>
+<span id="L286">                &quot;file_io::try_write_bytes(&amp;({x}),({}).as_bytes()).map_err({})&quot;,</span>
+<span id="L287">                xs[1],</span>
+<span id="L288">                self.file_error_mapper(ty)</span>
+<span id="L289">            ),</span>
+<span id="L290">            &quot;File.tryWriteBytes&quot; =&gt; format!(</span>
+<span id="L291">                &quot;file_io::try_write_bytes(&amp;({x}),&amp;({})).map_err({})&quot;,</span>
+<span id="L292">                xs[1],</span>
+<span id="L293">                self.file_error_mapper(ty)</span>
+<span id="L294">            ),</span>
+<span id="L295">            &quot;File.tryFoldBytes&quot; =&gt; format!(</span>
+<span id="L296">                &quot;{{let file={x};let size={};let step={};let init={};file_io::try_fold_bytes(&amp;file,size,|s,bytes|step.call(s).call(Arc::new(bytes)),init,{})}}&quot;,</span>
+<span id="L297">                xs[1],</span>
+<span id="L298">                xs[2],</span>
+<span id="L299">                xs[3],</span>
+<span id="L300">                self.file_error_mapper(ty)</span>
+<span id="L301">            ),</span>
+<span id="L302">            &quot;File.withRead&quot; | &quot;File.withWrite&quot; | &quot;File.withCreate&quot; =&gt; {</span>
+<span id="L303">                let action = if n == &quot;File.withRead&quot; {</span>
+<span id="L304">                    &quot;open&quot;</span>
+<span id="L305">                } else if n == &quot;File.withCreate&quot; {</span>
+<span id="L306">                    &quot;create_new&quot;</span>
+<span id="L307">                } else {</span>
+<span id="L308">                    &quot;create&quot;</span>
+<span id="L309">                };</span>
+<span id="L310">                format!(</span>
+<span id="L311">                    &quot;{{let path={x};let body={};std::fs::File::{action}(path).ok().map(|f|body.call(Arc::new(std::sync::Mutex::new(f))))}}&quot;,</span>
+<span id="L312">                    xs[1]</span>
+<span id="L313">                )</span>
+<span id="L314">            }</span>
+<span id="L315">            &quot;File.readText&quot; =&gt; format!(</span>
+<span id="L316">                &quot;{{use std::io::Read;let mut text=String::new();let result=({x}).lock().unwrap().read_to_string(&amp;mut text);result.ok().map(|_|text)}}&quot;</span>
+<span id="L317">            ),</span>
+<span id="L318">            &quot;File.readBytes&quot; =&gt; format!(&quot;file_io::read_bytes(&amp;({x}), {}).map(Arc::new)&quot;, xs[1]),</span>
+<span id="L319">            &quot;File.foldBytes&quot; =&gt; format!(</span>
+<span id="L320">                &quot;{{let file={x};let size={};let step={};let init={};file_io::fold_bytes(&amp;file,size,|s,bytes|Ok::&lt;_,std::convert::Infallible&gt;(step.call(s).call(Arc::new(bytes))),init).unwrap()}}&quot;,</span>
+<span id="L321">                xs[1], xs[2], xs[3]</span>
+<span id="L322">            ),</span>
+<span id="L323">            &quot;File.writeBytes&quot; =&gt; format!(&quot;file_io::write_bytes(&amp;({x}), &amp;({}))&quot;, xs[1]),</span>
+<span id="L324">            &quot;File.writeText&quot; =&gt; format!(&quot;file_io::write_bytes(&amp;({x}), ({}).as_bytes())&quot;, xs[1]),</span>
+<span id="L325">            &quot;buildArray&quot; =&gt; format!(</span>
+<span id="L326">                &quot;{{let fill={x};let data=Arc::new(std::sync::Mutex::new(Vec::new()));fill.call(data.clone());Arc::new(std::mem::take(&amp;mut *data.lock().unwrap()))}}&quot;</span>
+<span id="L327">            ),</span>
+<span id="L328">            &quot;push&quot; =&gt; format!(</span>
+<span id="L329">                &quot;{{let dst={x};let item={};dst.lock().unwrap().push(item);}}&quot;,</span>
+<span id="L330">                xs[1]</span>
+<span id="L331">            ),</span>
+<span id="L332">            &quot;Graph.empty&quot; =&gt; format!(&quot;{{let _={x};&lt;{}&gt;::empty()}}&quot;, self.rust_ty(ty)),</span>
+<span id="L333">            &quot;Graph.nodes&quot; =&gt; format!(&quot;Arc::new(({x}).nodes())&quot;),</span>
+<span id="L334">            &quot;Graph.neighbors&quot; =&gt; format!(&quot;Arc::new(({x}).neighbors({}))&quot;, xs[1]),</span>
+<span id="L335">            _ if n.starts_with(&quot;Graph.&quot;) =&gt; format!(&quot;({x}).{}({})&quot;, label(n), xs[1..].join(&quot;,&quot;)),</span>
+<span id="L336">            &quot;trace&quot; =&gt; format!(&quot;{{let v={x};println!(\&quot;{{:?}}\&quot;,v);v}}&quot;),</span>
+<span id="L337">            &quot;print&quot; | &quot;println&quot; =&gt; format!(&quot;{n}!(\&quot;{{:?}}\&quot;,{x})&quot;),</span>
+<span id="L338">            &quot;Text.bytes&quot; =&gt; format!(&quot;Arc::new(({x}).into_bytes())&quot;),</span>
+<span id="L339">            &quot;Text.fromBytes&quot; =&gt; format!(&quot;String::from_utf8(Arc::unwrap_or_clone({x})).ok()&quot;),</span>
+<span id="L340">            &quot;Text.byteLength&quot; | &quot;Array.size&quot; =&gt; format!(&quot;({x}).len()&quot;),</span>
+<span id="L341">            &quot;Text.scalarCount&quot; =&gt; format!(&quot;({x}).chars().count()&quot;),</span>
+<span id="L342">            &quot;Text.trim&quot; =&gt; format!(&quot;({x}).trim().to_owned()&quot;),</span>
+<span id="L343">            &quot;Text.slice&quot; =&gt; format!(&quot;({x}).get({}..{}).map(str::to_owned)&quot;, xs[1], xs[2]),</span>
+<span id="L344">            &quot;Text.join&quot; =&gt; format!(</span>
+<span id="L345">                &quot;{{let sep={x};let parts:Array&lt;String&gt;={};parts.join(sep.as_str())}}&quot;,</span>
+<span id="L346">                xs[1]</span>
+<span id="L347">            ),</span>
+<span id="L348">            &quot;Text.replace&quot; =&gt; format!(</span>
+<span id="L349">                &quot;{{let (pattern,replacement,s):(String,String,String)=({x},{},{}); s.replace(pattern.as_str(),replacement.as_str())}}&quot;,</span>
+<span id="L350">                xs[1], xs[2]</span>
+<span id="L351">            ),</span>
+<span id="L352">            &quot;Text.split&quot; =&gt; format!(</span>
+<span id="L353">                &quot;{{let sep={x};Arc::new(({}).split(sep.as_str()).map(str::to_owned).collect::&lt;Vec&lt;_&gt;&gt;())}}&quot;,</span>
+<span id="L354">                xs[1]</span>
+<span id="L355">            ),</span>
+<span id="L356">            &quot;Text.lines&quot; =&gt; {</span>
+<span id="L357">                format!(&quot;Arc::new(({x}).lines().map(str::to_owned).collect::&lt;Vec&lt;_&gt;&gt;())&quot;)</span>
+<span id="L358">            }</span>
+<span id="L359">            &quot;Text.startsWith&quot; | &quot;Text.endsWith&quot; | &quot;Text.contains&quot; =&gt; {</span>
+<span id="L360">                let op = match n {</span>
+<span id="L361">                    &quot;Text.startsWith&quot; =&gt; &quot;starts_with&quot;,</span>
+<span id="L362">                    &quot;Text.endsWith&quot; =&gt; &quot;ends_with&quot;,</span>
+<span id="L363">                    _ =&gt; &quot;contains&quot;,</span>
+<span id="L364">                };</span>
+<span id="L365">                format!(&quot;{{let pat={x};({}).{op}(pat.as_str())}}&quot;, xs[1])</span>
+<span id="L366">            }</span>
+<span id="L367">            &quot;show&quot; =&gt; format!(&quot;format!(\&quot;{{:?}}\&quot;,{x})&quot;),</span>
+<span id="L368">            &quot;args&quot; =&gt; {</span>
+<span id="L369">                format!(&quot;{{let _={x};Arc::new(std::env::args().skip(1).collect::&lt;Vec&lt;_&gt;&gt;())}}&quot;)</span>
+<span id="L370">            }</span>
+<span id="L371">            &quot;range&quot; =&gt; format!(&quot;Arc::new((({x})..({})).collect::&lt;Vec&lt;_&gt;&gt;())&quot;, xs[1]),</span>
+<span id="L372">            &quot;Array.replace&quot; =&gt; format!(</span>
+<span id="L373">                &quot;{{let mut array={x};let index={};let item={};if index&lt;array.len(){{Arc::make_mut(&amp;mut array)[index]=item;Some(array)}}else{{None}}}}&quot;,</span>
+<span id="L374">                xs[1], xs[2]</span>
+<span id="L375">            ),</span>
+<span id="L376">            &quot;Array.append&quot; =&gt; format!(</span>
+<span id="L377">                &quot;{{let mut array={x};let item={};Arc::make_mut(&amp;mut array).push(item);array}}&quot;,</span>
+<span id="L378">                xs[1]</span>
+<span id="L379">            ),</span>
+<span id="L380">            &quot;len&quot; =&gt; format!(&quot;(({x}).len() as i32)&quot;),</span>
+<span id="L381">            &quot;get&quot; | &quot;Array.get&quot; =&gt; format!(&quot;({x}).get(({}) as usize).cloned()&quot;, xs[1]),</span>
+<span id="L382">            &quot;Net.request&quot; =&gt; {</span>
+<span id="L383">                self.net = true;</span>
+<span id="L384">                format!(</span>
+<span id="L385">                    r#&quot;{{let mode={x};let handle={};let host={};let port={};let ms={};let limit={};let input={};</span>
+<span id="L386">                    let mut out=vec![0u8;net::capacity(mode,limit)];</span>
+<span id="L387">                    let reply=net::Request{{mode,handle,host:&amp;host,port,ms,limit,data:&amp;input}}.run(&amp;mut out);</span>
+<span id="L388">                    out.truncate(reply.used);</span>
+<span id="L389">                    (reply.code,reply.number,reply.peer.text().to_owned(),Arc::new(out))</span>
+<span id="L390">                }}&quot;#,</span>
+<span id="L391">                    xs[1], xs[2], xs[3], xs[4], xs[5], xs[6]</span>
+<span id="L392">                )</span>
+<span id="L393">            }</span>
+<span id="L394">            &quot;Locale.resolve&quot; =&gt; {</span>
+<span id="L395">                self.locales = true;</span>
+<span id="L396">                format!(&quot;locales_core::resolve(&amp;({x}))&quot;)</span>
+<span id="L397">            }</span>
+<span id="L398">            &quot;Locale.category&quot; =&gt; {</span>
+<span id="L399">                self.locales = true;</span>
+<span id="L400">                format!(&quot;locales_core::category({x},{},&amp;({}))&quot;, xs[1], xs[2])</span>
+<span id="L401">            }</span>
+<span id="L402">            &quot;Locale.render&quot; =&gt; {</span>
+<span id="L403">                self.locales = true;</span>
+<span id="L404">                format!(</span>
+<span id="L405">                    &quot;{{let mut out=String::new();locales_core::render({x},{},&amp;({}),|part|out.push_str(part));out}}&quot;,</span>
+<span id="L406">                    xs[1], xs[2]</span>
+<span id="L407">                )</span>
+<span id="L408">            }</span>
+<span id="L409">            &quot;TimeZone.resolve&quot; =&gt; {</span>
+<span id="L410">                self.zones = true;</span>
+<span id="L411">                format!(&quot;zones_core::resolve(&amp;({x}))&quot;)</span>
+<span id="L412">            }</span>
+<span id="L413">            &quot;TimeZone.namedOffset&quot; =&gt; {</span>
+<span id="L414">                self.zones = true;</span>
+<span id="L415">                format!(&quot;zones_core::offset({x}, {})&quot;, xs[1])</span>
+<span id="L416">            }</span>
+<span id="L417">            &quot;Compression.run&quot; =&gt; {</span>
+<span id="L418">                self.deflate = true;</span>
+<span id="L419">                format!(</span>
+<span id="L420">                    r#&quot;{{let mode={x}; let limit={}; let input={};</span>
+<span id="L421">                match deflate::plan(mode,&amp;input,limit).and_then(|n| {{</span>
+<span id="L422">                    let mut out=vec![0u8;n];</span>
+<span id="L423">                    deflate::run(mode,&amp;input,&amp;mut out).map(|_|out)</span>
+<span id="L424">                }}) {{</span>
+<span id="L425">                    Ok(out)=&gt;(0i32,0usize,Arc::new(out)),</span>
+<span id="L426">                    Err((status,offset))=&gt;(status,offset,Arc::new(Vec::&lt;u8&gt;::new()))</span>
+<span id="L427">                }}}}&quot;#,</span>
+<span id="L428">                    xs[1], xs[2]</span>
+<span id="L429">                )</span>
+<span id="L430">            }</span>
+<span id="L431">            &quot;Unicode.transform&quot; =&gt; {</span>
+<span id="L432">                self.unicode = true;</span>
+<span id="L433">                format!(</span>
+<span id="L434">                    &quot;{{let mode={x}; let text={}; let mut work=vec![0;unicode_core::workspace(mode,&amp;text)]; unicode_core::convert(mode,&amp;text,&amp;mut work).to_owned()}}&quot;,</span>
+<span id="L435">                    xs[1]</span>
+<span id="L436">                )</span>
+<span id="L437">            }</span>
+<span id="L438">            &quot;Unicode.graphemes&quot; =&gt; {</span>
+<span id="L439">                self.unicode = true;</span>
+<span id="L440">                format!(</span>
+<span id="L441">                    &quot;Arc::new(unicode_core::graphemes(&amp;({x})).map(str::to_owned).collect::&lt;Vec&lt;_&gt;&gt;())&quot;</span>
+<span id="L442">                )</span>
+<span id="L443">            }</span>
+<span id="L444">            &quot;Json.parseF32&quot; =&gt; format!(&quot;({x}).parse::&lt;f32&gt;().ok().filter(|v| v.is_finite())&quot;),</span>
+<span id="L445">            &quot;Json.parseF64&quot; =&gt; format!(&quot;({x}).parse::&lt;f64&gt;().ok().filter(|v| v.is_finite())&quot;),</span>
+<span id="L446">            &quot;parseInt&quot; =&gt; format!(&quot;({x}).parse::&lt;i32&gt;().ok()&quot;),</span>
+<span id="L447">            &quot;filter&quot; =&gt; format!(</span>
+<span id="L448">                &quot;{{let f={x};Arc::new(({}).iter().filter(|v|f.call((**v).clone())).cloned().collect::&lt;Vec&lt;_&gt;&gt;())}}&quot;,</span>
+<span id="L449">                xs[1]</span>
+<span id="L450">            ),</span>
+<span id="L451">            &quot;fold&quot; =&gt; format!(</span>
+<span id="L452">                &quot;{{let f={x};let init={};({}).iter().fold(init,|a,b|f.call(a).call(b.clone()))}}&quot;,</span>
+<span id="L453">                xs[1], xs[2]</span>
+<span id="L454">            ),</span>
+<span id="L455">            &quot;splat&quot; =&gt; format!(&quot;&lt;{}&gt;::splat({x})&quot;, self.rust_ty(ty)),</span>
+<span id="L456">            &quot;select&quot; =&gt; format!(&quot;select({})&quot;, xs.join(&quot;,&quot;)),</span>
+<span id="L457">            &quot;load&quot; =&gt; format!(</span>
+<span id="L458">                &quot;&lt;{}&gt;::load(&amp;({x}),{})&quot;,</span>
+<span id="L459">                self.rust_ty(ty.parts().1[0]),</span>
+<span id="L460">                xs[1]</span>
+<span id="L461">            ),</span>
+<span id="L462">            &quot;lanes&quot; =&gt; format!(&quot;Arc::new(({x}).0.to_vec())&quot;),</span>
+<span id="L463">            _ =&gt; return Err(Error::new(&quot;E600&quot;, at, format!(&quot;unknown builtin {n}&quot;))),</span>
+<span id="L464">        })</span>
+<span id="L465">    }</span>
+<span id="L466">    fn arithmetic(&amp;mut self, op: crate::numeric::Numeric, xs: &amp;[String], out: &amp;Ty) -&gt; String {</span>
+<span id="L467">        use crate::numeric::Numeric::*;</span>
+<span id="L468">        let ty = if op.checked() { out.parts().1[0] } else { out };</span>
+<span id="L469">        let t = self.rust_ty(ty);</span>
+<span id="L470">        let args = xs.join(&quot;,&quot;);</span>
+<span id="L471">        let method = match op {</span>
+<span id="L472">            Fma =&gt; &quot;mul_add&quot;.into(),</span>
+<span id="L473">            Checked(op) =&gt; format!(&quot;checked_{}&quot;, op.name()),</span>
+<span id="L474">            Saturating(op) =&gt; format!(&quot;saturating_{}&quot;, op.name()),</span>
+<span id="L475">        };</span>
+<span id="L476">        let vars = if xs.len() == 3 { &quot;a,b,c&quot; } else { &quot;a,b&quot; };</span>
+<span id="L477">        let types = std::iter::repeat_n(t.clone(), xs.len())</span>
+<span id="L478">            .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L479">            .join(&quot;,&quot;);</span>
+<span id="L480">        let body = if ty.root() == &quot;Simd&quot; {</span>
+<span id="L481">            if op.checked() {</span>
+<span id="L482">                format!(</span>
+<span id="L483">                    &quot;{{let mut v=a;for i in 0..v.0.len(){{v.0[i]=a.0[i].{method}(b.0[i])?;}}Some(v)}}&quot;</span>
+<span id="L484">                )</span>
+<span id="L485">            } else {</span>
+<span id="L486">                let extra = if xs.len() == 3 { &quot;,c.0[i]&quot; } else { &quot;&quot; };</span>
+<span id="L487">                format!(&quot;&lt;{t}&gt;::from_fn(|i|a.0[i].{method}(b.0[i]{extra}))&quot;)</span>
+<span id="L488">            }</span>
+<span id="L489">        } else {</span>
+<span id="L490">            let extra = if xs.len() == 3 { &quot;,c&quot; } else { &quot;&quot; };</span>
+<span id="L491">            format!(&quot;a.{method}(b{extra})&quot;)</span>
+<span id="L492">        };</span>
+<span id="L493">        // Isolate '?' from the enclosing function. Bind operands outside so</span>
+<span id="L494">        // all inputs, including an early return, are evaluated in source order.</span>
+<span id="L495">        let body = if op.checked() &amp;&amp; ty.root() == &quot;Simd&quot; {</span>
+<span id="L496">            format!(&quot;(||{body})()&quot;)</span>
+<span id="L497">        } else {</span>
+<span id="L498">            body</span>
+<span id="L499">        };</span>
+<span id="L500">        format!(&quot;{{let ({vars}):({types})=({args});{body}}}&quot;)</span>
+<span id="L501">    }</span>
+<span id="L502">}</span>
+<span id="L503"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

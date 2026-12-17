@@ -1,0 +1,352 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/generated/typed.rs · Eidos</title><meta name="description" content="Eidos · tests/generated/typed.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/tests/generated/typed.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/tests/generated/typed.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/generated/typed.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! A typed tree lets the shrinker replace any subexpression with another</span>
+<span id="L2">//! integer expression. Recompute the value and effect oracle after each edit.</span>
+<span id="L3">use super::Seed;</span>
+<span id="L4"></span>
+<span id="L5">#[derive(Clone, PartialEq)]</span>
+<span id="L6">pub(super) enum Expr {</span>
+<span id="L7">    Int(i32),</span>
+<span id="L8">    Trace(Box&lt;Self&gt;),</span>
+<span id="L9">    Binary(usize, Box&lt;Self&gt;, Box&lt;Self&gt;),</span>
+<span id="L10">}</span>
+<span id="L11">pub(super) struct Sample {</span>
+<span id="L12">    pub code: String,</span>
+<span id="L13">    pub result: i32,</span>
+<span id="L14">    pub events: Vec&lt;i32&gt;,</span>
+<span id="L15">}</span>
+<span id="L16">pub(super) fn expression(seed: &amp;mut Seed, depth: usize) -&gt; Expr {</span>
+<span id="L17">    if depth == 0 || seed.next(7) == 0 {</span>
+<span id="L18">        return Expr::Int(seed.next(65536) as i32 - 32768);</span>
+<span id="L19">    }</span>
+<span id="L20">    let left = Box::new(expression(seed, depth - 1));</span>
+<span id="L21">    match seed.next(51) {</span>
+<span id="L22">        0 =&gt; Expr::Trace(left),</span>
+<span id="L23">        op =&gt; Expr::Binary(op, left, Box::new(expression(seed, depth - 1))),</span>
+<span id="L24">    }</span>
+<span id="L25">}</span>
+<span id="L26"></span>
+<span id="L27">impl Expr {</span>
+<span id="L28">    pub fn sample(&amp;self) -&gt; Sample {</span>
+<span id="L29">        match self {</span>
+<span id="L30">            Self::Int(result) =&gt; Sample {</span>
+<span id="L31">                code: format!(&quot;({result})&quot;),</span>
+<span id="L32">                result: *result,</span>
+<span id="L33">                events: vec![],</span>
+<span id="L34">            },</span>
+<span id="L35">            Self::Trace(child) =&gt; {</span>
+<span id="L36">                let mut s = child.sample();</span>
+<span id="L37">                s.code = format!(&quot;trace({})&quot;, s.code);</span>
+<span id="L38">                s.events.push(s.result);</span>
+<span id="L39">                s</span>
+<span id="L40">            }</span>
+<span id="L41">            Self::Binary(op, left, right) =&gt; combine(*op, left.sample(), right.sample()),</span>
+<span id="L42">        }</span>
+<span id="L43">    }</span>
+<span id="L44"></span>
+<span id="L45">    // Each edit strictly reduces either the number of nodes or a literal's</span>
+<span id="L46">    // magnitude. Stop at a local minimum for this failure class.</span>
+<span id="L47">    pub fn shrink(&amp;mut self, accepts: &amp;mut dyn FnMut(&amp;Self) -&gt; bool) {</span>
+<span id="L48">        loop {</span>
+<span id="L49">            let candidates = match self {</span>
+<span id="L50">                Self::Int(0) =&gt; return,</span>
+<span id="L51">                Self::Int(v) =&gt; vec![Self::Int(0), Self::Int(*v / 2)],</span>
+<span id="L52">                Self::Trace(x) =&gt; vec![Self::Int(0), *x.clone()],</span>
+<span id="L53">                Self::Binary(_, x, y) =&gt; vec![Self::Int(0), *x.clone(), *y.clone()],</span>
+<span id="L54">            };</span>
+<span id="L55">            if let Some(smaller) = candidates.into_iter().find(|x| accepts(x)) {</span>
+<span id="L56">                *self = smaller;</span>
+<span id="L57">                continue;</span>
+<span id="L58">            }</span>
+<span id="L59">            let before = self.clone();</span>
+<span id="L60">            match self {</span>
+<span id="L61">                Self::Int(_) =&gt; return,</span>
+<span id="L62">                Self::Trace(x) =&gt; x.shrink(&amp;mut |v| accepts(&amp;Self::Trace(Box::new(v.clone())))),</span>
+<span id="L63">                Self::Binary(op, x, y) =&gt; {</span>
+<span id="L64">                    x.shrink(&amp;mut |v| accepts(&amp;Self::Binary(*op, Box::new(v.clone()), y.clone())));</span>
+<span id="L65">                    y.shrink(&amp;mut |v| accepts(&amp;Self::Binary(*op, x.clone(), Box::new(v.clone()))));</span>
+<span id="L66">                }</span>
+<span id="L67">            }</span>
+<span id="L68">            if *self == before {</span>
+<span id="L69">                return;</span>
+<span id="L70">            }</span>
+<span id="L71">        }</span>
+<span id="L72">    }</span>
+<span id="L73">}</span>
+<span id="L74">fn combine(op: usize, left: Sample, right: Sample) -&gt; Sample {</span>
+<span id="L75">    let Sample {</span>
+<span id="L76">        code: a,</span>
+<span id="L77">        result: x,</span>
+<span id="L78">        mut events,</span>
+<span id="L79">    } = left;</span>
+<span id="L80">    let Sample {</span>
+<span id="L81">        code: b,</span>
+<span id="L82">        result: y,</span>
+<span id="L83">        events: right,</span>
+<span id="L84">    } = right;</span>
+<span id="L85">    let mut after = Vec::new();</span>
+<span id="L86">    let (code, result, eager) = match op {</span>
+<span id="L87">        1 =&gt; (format!(&quot;({a}+{b})&quot;), x.wrapping_add(y), true),</span>
+<span id="L88">        2 =&gt; (format!(&quot;({a}-{b})&quot;), x.wrapping_sub(y), true),</span>
+<span id="L89">        3 =&gt; (format!(&quot;({a}*{b})&quot;), x.wrapping_mul(y), true),</span>
+<span id="L90">        4 =&gt; (format!(&quot;add({a})({b})&quot;), x.wrapping_add(y), true),</span>
+<span id="L91">        5 =&gt; (format!(&quot;(Some({a}) orelse {b})&quot;), x, false),</span>
+<span id="L92">        6 =&gt; (format!(&quot;(get([{a}],1) orelse {b})&quot;), y, true),</span>
+<span id="L93">        7 =&gt; (format!(&quot;(get([{a}],0) orelse {b})&quot;), x, false),</span>
+<span id="L94">        8 =&gt; (format!(&quot;fold(add,{a},[{b}])&quot;), x.wrapping_add(y), true),</span>
+<span id="L95">        9 =&gt; (format!(&quot;choose(id,{a},{b})&quot;), x.min(y), true),</span>
+<span id="L96">        10 =&gt; (</span>
+<span id="L97">            format!(&quot;total(Branch(Leaf({a}),Leaf({b})))&quot;),</span>
+<span id="L98">            x.wrapping_add(y),</span>
+<span id="L99">            true,</span>
+<span id="L100">        ),</span>
+<span id="L101">        11 =&gt; (format!(&quot;keep({a},fn() {{ {b} }})&quot;), x, false),</span>
+<span id="L102">        12 =&gt; (</span>
+<span id="L103">            format!(&quot;same(Cons({a},Nil),Cons({b},Nil))&quot;),</span>
+<span id="L104">            i32::from(x == y),</span>
+<span id="L105">            true,</span>
+<span id="L106">        ),</span>
+<span id="L107">        13 =&gt; (format!(&quot;local({a},{b})&quot;), x.max(y), true),</span>
+<span id="L108">        14 =&gt; (format!(&quot;unpack([None],{a},{b})&quot;), x.wrapping_sub(y), true),</span>
+<span id="L109">        15 =&gt; (format!(&quot;applyChoice(Some(id),{a},{b})&quot;), x.max(y), true),</span>
+<span id="L110">        16 =&gt; (format!(&quot;values({a},{b})&quot;), x.wrapping_add(y), true),</span>
+<span id="L111">        17 =&gt; (format!(&quot;through({a},{b})&quot;), x.max(y), true),</span>
+<span id="L112">        18 =&gt; {</span>
+<span id="L113">            let sum = x.wrapping_add(y);</span>
+<span id="L114">            after.extend([sum, y]);</span>
+<span id="L115">            (format!(&quot;logged({a},{b})&quot;), sum.wrapping_add(y), true)</span>
+<span id="L116">        }</span>
+<span id="L117">        19 =&gt; {</span>
+<span id="L118">            after.push(y);</span>
+<span id="L119">            (</span>
+<span id="L120">                format!(&quot;reuse({a},{b})&quot;),</span>
+<span id="L121">                x.wrapping_add(y).wrapping_mul(3),</span>
+<span id="L122">                true,</span>
+<span id="L123">            )</span>
+<span id="L124">        }</span>
+<span id="L125">        20 =&gt; (</span>
+<span id="L126">            format!(&quot;sums({a},{b})&quot;),</span>
+<span id="L127">            x.wrapping_add(y.wrapping_mul(2)).wrapping_add(2),</span>
+<span id="L128">            true,</span>
+<span id="L129">        ),</span>
+<span id="L130">        21 =&gt; {</span>
+<span id="L131">            let diff = x.wrapping_sub(y);</span>
+<span id="L132">            if x &lt; y {</span>
+<span id="L133">                after.push(diff);</span>
+<span id="L134">            }</span>
+<span id="L135">            (format!(&quot;when({a},{b})&quot;), diff, true)</span>
+<span id="L136">        }</span>
+<span id="L137">        22 =&gt; (format!(&quot;rank(call,{a},{b})&quot;), x.min(y), true),</span>
+<span id="L138">        23 =&gt; {</span>
+<span id="L139">            after.push(y);</span>
+<span id="L140">            let result = if x &lt; y {</span>
+<span id="L141">                let v = y.wrapping_sub(x);</span>
+<span id="L142">                after.push(v);</span>
+<span id="L143">                v</span>
+<span id="L144">            } else {</span>
+<span id="L145">                x</span>
+<span id="L146">            };</span>
+<span id="L147">            (format!(&quot;guarded({a},{b})&quot;), result, true)</span>
+<span id="L148">        }</span>
+<span id="L149">        24 =&gt; (</span>
+<span id="L150">            format!(&quot;@pipe{{ {a} | add({b}) }}&quot;),</span>
+<span id="L151">            x.wrapping_add(y),</span>
+<span id="L152">            true,</span>
+<span id="L153">        ),</span>
+<span id="L154">        25 =&gt; (</span>
+<span id="L155">            format!(&quot;@when({a}&lt;0,{b},0)&quot;),</span>
+<span id="L156">            if x &lt; 0 { y } else { 0 },</span>
+<span id="L157">            x &lt; 0,</span>
+<span id="L158">        ),</span>
+<span id="L159">        26 =&gt; {</span>
+<span id="L160">            after.extend([x, y].into_iter().filter(|v| *v &gt;= 0));</span>
+<span id="L161">            (</span>
+<span id="L162">                format!(&quot;fold(add,0,@collect{{ item &lt;- [{a},{b}]; if item&gt;=0; trace(item) }})&quot;),</span>
+<span id="L163">                x.max(0).wrapping_add(y.max(0)),</span>
+<span id="L164">                true,</span>
+<span id="L165">            )</span>
+<span id="L166">        }</span>
+<span id="L167">        27 =&gt; (</span>
+<span id="L168">            format!(&quot;fold(add,0,Array.append([{a}],{b}))&quot;),</span>
+<span id="L169">            x.wrapping_add(y),</span>
+<span id="L170">            true,</span>
+<span id="L171">        ),</span>
+<span id="L172">        28 =&gt; {</span>
+<span id="L173">            after.extend([x, y]);</span>
+<span id="L174">            (</span>
+<span id="L175">                format!(&quot;len(filter(fn(v){{trace(v)&lt;0}},[{a},{b}]))&quot;),</span>
+<span id="L176">                i32::from(x &lt; 0) + i32::from(y &lt; 0),</span>
+<span id="L177">                true,</span>
+<span id="L178">            )</span>
+<span id="L179">        }</span>
+<span id="L180">        29 =&gt; (</span>
+<span id="L181">            format!(&quot;@blend({a},{b})&quot;),</span>
+<span id="L182">            y.wrapping_mul(3).wrapping_add(x.wrapping_mul(2)),</span>
+<span id="L183">            true,</span>
+<span id="L184">        ),</span>
+<span id="L185">        30 =&gt; (</span>
+<span id="L186">            format!(&quot;@selectPositive({a},{b})&quot;),</span>
+<span id="L187">            if x &gt; 0 { y } else { x },</span>
+<span id="L188">            x &gt; 0,</span>
+<span id="L189">        ),</span>
+<span id="L190">        31 =&gt; {</span>
+<span id="L191">            after.push(x);</span>
+<span id="L192">            if x &lt;= 0 {</span>
+<span id="L193">                after.push(y);</span>
+<span id="L194">            }</span>
+<span id="L195">            (</span>
+<span id="L196">                format!(&quot;(List.find(item=&gt;trace(item)&gt;0,List.fromArray([{a},{b}])) orelse 0)&quot;),</span>
+<span id="L197">                if x &gt; 0 { x } else { y.max(0) },</span>
+<span id="L198">                true,</span>
+<span id="L199">            )</span>
+<span id="L200">        }</span>
+<span id="L201">        32 =&gt; {</span>
+<span id="L202">            after.extend([x, y]);</span>
+<span id="L203">            (</span>
+<span id="L204">                format!(&quot;List.foldLeft(fn(s,item){{s-trace(item)}},0,Cons({a},Cons({b},Nil)))&quot;),</span>
+<span id="L205">                0i32.wrapping_sub(x).wrapping_sub(y),</span>
+<span id="L206">                true,</span>
+<span id="L207">            )</span>
+<span id="L208">        }</span>
+<span id="L209">        33 =&gt; (</span>
+<span id="L210">            format!(&quot;(get(List.toArray(List.reverse(List.fromArray([{a},{b}]))),0) orelse 0)&quot;),</span>
+<span id="L211">            y,</span>
+<span id="L212">            true,</span>
+<span id="L213">        ),</span>
+<span id="L214">        34 =&gt; (</span>
+<span id="L215">            format!(&quot;(match {{ (true) =&gt; {b}, (false) =&gt; 0 }}({a}==0))&quot;),</span>
+<span id="L216">            if x == 0 { y } else { 0 },</span>
+<span id="L217">            x == 0,</span>
+<span id="L218">        ),</span>
+<span id="L219">        35 =&gt; (format!(&quot;fields({a},{b})&quot;), x.min(y).wrapping_mul(2), true),</span>
+<span id="L220">        36 =&gt; (format!(&quot;decodeSum({a},{b})&quot;), x.wrapping_add(y), true),</span>
+<span id="L221">        37 =&gt; (</span>
+<span id="L222">            format!(&quot;prefixCount({a},{b})&quot;),</span>
+<span id="L223">            i32::from(x &lt; 0) + i32::from(y &lt; 0),</span>
+<span id="L224">            true,</span>
+<span id="L225">        ),</span>
+<span id="L226">        38 =&gt; (</span>
+<span id="L227">            format!(&quot;appendPair({a},{b})&quot;),</span>
+<span id="L228">            x.wrapping_mul(3).wrapping_add(y),</span>
+<span id="L229">            true,</span>
+<span id="L230">        ),</span>
+<span id="L231">        39 =&gt; (</span>
+<span id="L232">            format!(&quot;fold(saturatingAdd,0,[{a},{b}])&quot;),</span>
+<span id="L233">            x.saturating_add(y),</span>
+<span id="L234">            true,</span>
+<span id="L235">        ),</span>
+<span id="L236">        40 =&gt; (</span>
+<span id="L237">            format!(&quot;viaPrefix({a},{b})&quot;),</span>
+<span id="L238">            y.wrapping_add(x.wrapping_mul(2)),</span>
+<span id="L239">            true,</span>
+<span id="L240">        ),</span>
+<span id="L241">        41 =&gt; (</span>
+<span id="L242">            format!(&quot;viaCapture({a},{b})&quot;),</span>
+<span id="L243">            y.wrapping_sub(x.wrapping_mul(2)),</span>
+<span id="L244">            true,</span>
+<span id="L245">        ),</span>
+<span id="L246">        42 =&gt; {</span>
+<span id="L247">            let first = x.wrapping_add(y);</span>
+<span id="L248">            let last = x.wrapping_add(first);</span>
+<span id="L249">            after.extend([first, last]);</span>
+<span id="L250">            (format!(&quot;twice(logSum({a}),{b})&quot;), last, true)</span>
+<span id="L251">        }</span>
+<span id="L252">        43 =&gt; (</span>
+<span id="L253">            format!(&quot;branchPair({a},{b})&quot;),</span>
+<span id="L254">            if x &lt; 0 { y } else { x.max(y) },</span>
+<span id="L255">            true,</span>
+<span id="L256">        ),</span>
+<span id="L257">        44 =&gt; (</span>
+<span id="L258">            format!(&quot;viaNested({a},{b})&quot;),</span>
+<span id="L259">            y.wrapping_add(x.wrapping_mul(2)),</span>
+<span id="L260">            true,</span>
+<span id="L261">        ),</span>
+<span id="L262">        45 =&gt; {</span>
+<span id="L263">            let first = x.wrapping_add(x);</span>
+<span id="L264">            let last = first.wrapping_add(y).wrapping_add(x);</span>
+<span id="L265">            after.extend([first, last]);</span>
+<span id="L266">            (format!(&quot;viaFold({a},{b})&quot;), last, true)</span>
+<span id="L267">        }</span>
+<span id="L268">        46 =&gt; (format!(&quot;viaReturn({a},{b})&quot;), y.wrapping_sub(x), true),</span>
+<span id="L269">        47 =&gt; (format!(&quot;viaPack({a},{b})&quot;), x.wrapping_sub(y), true),</span>
+<span id="L270">        48 =&gt; {</span>
+<span id="L271">            let mut value = x;</span>
+<span id="L272">            for i in -2..(y % 4) {</span>
+<span id="L273">                value = value.wrapping_add(i);</span>
+<span id="L274">                after.push(value);</span>
+<span id="L275">            }</span>
+<span id="L276">            (</span>
+<span id="L277">                format!(&quot;fold(fn(s,i){{trace(s+i)}},{a},range(-2,({b})%4))&quot;),</span>
+<span id="L278">                value,</span>
+<span id="L279">                true,</span>
+<span id="L280">            )</span>
+<span id="L281">        }</span>
+<span id="L282">        49 =&gt; {</span>
+<span id="L283">            let count = ((y % 5) + 2).max(0);</span>
+<span id="L284">            after.extend(-2..(y % 5));</span>
+<span id="L285">            (</span>
+<span id="L286">                format!(&quot;fold(add,{a},filter(i=&gt;trace(i)&lt;0,range(-2,({b})%5)))&quot;),</span>
+<span id="L287">                x.wrapping_add(match count {</span>
+<span id="L288">                    0 =&gt; 0,</span>
+<span id="L289">                    1 =&gt; -2,</span>
+<span id="L290">                    _ =&gt; -3,</span>
+<span id="L291">                }),</span>
+<span id="L292">                true,</span>
+<span id="L293">            )</span>
+<span id="L294">        }</span>
+<span id="L295">        50 =&gt; {</span>
+<span id="L296">            let delta = (-2..(y % 5)).map(|i| i * i).sum::&lt;i32&gt;();</span>
+<span id="L297">            (</span>
+<span id="L298">                format!(&quot;fold(add,{a},map(i=&gt;i*i,range(-2,({b})%5)))&quot;),</span>
+<span id="L299">                x.wrapping_add(delta),</span>
+<span id="L300">                true,</span>
+<span id="L301">            )</span>
+<span id="L302">        }</span>
+<span id="L303">        _ =&gt; unreachable!(),</span>
+<span id="L304">    };</span>
+<span id="L305">    if eager {</span>
+<span id="L306">        events.extend(right);</span>
+<span id="L307">        events.extend(after);</span>
+<span id="L308">    }</span>
+<span id="L309">    Sample {</span>
+<span id="L310">        code,</span>
+<span id="L311">        result,</span>
+<span id="L312">        events,</span>
+<span id="L313">    }</span>
+<span id="L314">}</span>
+<span id="L315"></span>
+<span id="L316">#[test]</span>
+<span id="L317">fn reduction_recomputes_branch_effects() {</span>
+<span id="L318">    let trace = |x| Expr::Trace(Box::new(Expr::Int(x)));</span>
+<span id="L319">    let mut tree = Expr::Binary(5, Box::new(trace(21)), Box::new(trace(42)));</span>
+<span id="L320">    assert_eq!(tree.sample().events, vec![21]);</span>
+<span id="L321">    tree.shrink(&amp;mut |candidate| !candidate.sample().events.is_empty());</span>
+<span id="L322">    let s = tree.sample();</span>
+<span id="L323">    assert_eq!(</span>
+<span id="L324">        (s.code.as_str(), s.result, s.events),</span>
+<span id="L325">        (&quot;trace((0))&quot;, 0, vec![0])</span>
+<span id="L326">    );</span>
+<span id="L327">}</span>
+<span id="L328"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

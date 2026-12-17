@@ -1,0 +1,554 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/eval/execute.rs · Eidos</title><meta name="description" content="Eidos · src/eval/execute.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/eval/execute.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/eval/execute.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/eval/execute.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Interpreter for verified IR. Each occupied slot owns exactly one value.</span>
+<span id="L2">//! Calls in return position replace the current frame, including mutual calls.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use crate::ir::*;</span>
+<span id="L5">use crate::solve::Solver;</span>
+<span id="L6">use value::Fields;</span>
+<span id="L7"></span>
+<span id="L8">#[derive(Clone)]</span>
+<span id="L9">pub(crate) struct Closure {</span>
+<span id="L10">    key: String,</span>
+<span id="L11">    signature: Ty,</span>
+<span id="L12">    pub(super) captures: Vec&lt;Value&gt;,</span>
+<span id="L13">    bindings: Solver,</span>
+<span id="L14">}</span>
+<span id="L15">struct Call {</span>
+<span id="L16">    code: Arc&lt;Closure&gt;,</span>
+<span id="L17">    args: Vec&lt;Value&gt;,</span>
+<span id="L18">    at: usize,</span>
+<span id="L19">}</span>
+<span id="L20">enum Step {</span>
+<span id="L21">    Done(Value),</span>
+<span id="L22">    Call(Call),</span>
+<span id="L23">}</span>
+<span id="L24">struct Frame&lt;'a&gt; {</span>
+<span id="L25">    body: &amp;'a FunctionIr,</span>
+<span id="L26">    slots: Vec&lt;Option&lt;Value&gt;&gt;,</span>
+<span id="L27">    types: Solver,</span>
+<span id="L28">}</span>
+<span id="L29">impl Frame&lt;'_&gt; {</span>
+<span id="L30">    fn read(&amp;mut self, x: Operand) -&gt; Value {</span>
+<span id="L31">        let slot = &amp;mut self.slots[x.reg()];</span>
+<span id="L32">        match x {</span>
+<span id="L33">            Operand::Dup(_) =&gt; slot.clone(),</span>
+<span id="L34">            Operand::Take(_) =&gt; slot.take(),</span>
+<span id="L35">        }</span>
+<span id="L36">        .expect(&quot;verified ownership&quot;)</span>
+<span id="L37">    }</span>
+<span id="L38">    fn args(&amp;mut self, xs: &amp;[Operand]) -&gt; Vec&lt;Value&gt; {</span>
+<span id="L39">        xs.iter().map(|&amp;v| self.read(v)).collect()</span>
+<span id="L40">    }</span>
+<span id="L41">    fn release(&amp;mut self, regs: &amp;[Reg]) {</span>
+<span id="L42">        for &amp;r in regs {</span>
+<span id="L43">            drop(self.slots[r].take().expect(&quot;verified drop&quot;))</span>
+<span id="L44">        }</span>
+<span id="L45">    }</span>
+<span id="L46">    fn ty(&amp;self, r: Reg) -&gt; Ty {</span>
+<span id="L47">        self.types.resolve(&amp;self.body.types[r])</span>
+<span id="L48">    }</span>
+<span id="L49">    fn jump(&amp;mut self, e: &amp;Edge) -&gt; Label {</span>
+<span id="L50">        self.release(&amp;e.drops);</span>
+<span id="L51">        for (&amp;v, &amp;p) in e.args.iter().zip(&amp;self.body.blocks[e.target].params) {</span>
+<span id="L52">            self.slots[p] = Some(self.read(v))</span>
+<span id="L53">        }</span>
+<span id="L54">        e.target</span>
+<span id="L55">    }</span>
+<span id="L56">    fn test(&amp;mut self, test: &amp;Test, x: Operand, machine: &amp;mut Machine&lt;'_&gt;) -&gt; Flow&lt;bool&gt; {</span>
+<span id="L57">        let value = self.read(x);</span>
+<span id="L58">        match test {</span>
+<span id="L59">            Test::True =&gt; Ok(matches!(value, Value::Bool(true))),</span>
+<span id="L60">            Test::Literal(s) =&gt; {</span>
+<span id="L61">                let t = self.ty(x.reg());</span>
+<span id="L62">                let lit = Value::lit(s, &amp;t, self.body.at)?;</span>
+<span id="L63">                Ok(matches!(</span>
+<span id="L64">                    value::binary(&quot;==&quot;, value, lit, &amp;t, self.body.at, machine)?,</span>
+<span id="L65">                    Value::Bool(true)</span>
+<span id="L66">                ))</span>
+<span id="L67">            }</span>
+<span id="L68">            Test::Tag(n) =&gt; Ok(matches!(value,Value::Tag(tag,_) if tag==*n)),</span>
+<span id="L69">        }</span>
+<span id="L70">    }</span>
+<span id="L71">    fn construct(&amp;mut self, tag: &amp;str, reuse: Option&lt;Operand&gt;, args: Vec&lt;Value&gt;) -&gt; Value {</span>
+<span id="L72">        if let Some(cell) = reuse</span>
+<span id="L73">            &amp;&amp; let Value::Tag(_, mut storage) = self.read(cell)</span>
+<span id="L74">            &amp;&amp; let Some(fields) = Arc::get_mut(&amp;mut storage)</span>
+<span id="L75">        {</span>
+<span id="L76">            *fields = Fields(args);</span>
+<span id="L77">            return Value::Tag(tag.into(), storage);</span>
+<span id="L78">        }</span>
+<span id="L79">        Value::tag(tag, args)</span>
+<span id="L80">    }</span>
+<span id="L81">}</span>
+<span id="L82"></span>
+<span id="L83">pub fn interpret(w: &amp;World, module: &amp;Module, entry: &amp;str, arguments: &amp;[String]) -&gt; Result&lt;String&gt; {</span>
+<span id="L84">    let mut m = Machine::new(w, false);</span>
+<span id="L85">    m.arguments = arguments;</span>
+<span id="L86">    let value = entry_value(&amp;mut m, module, entry)?;</span>
+<span id="L87">    if module.bodies[entry].result != Ty::unit() {</span>
+<span id="L88">        m.output</span>
+<span id="L89">            .lock()</span>
+<span id="L90">            .unwrap()</span>
+<span id="L91">            .push_str(&amp;format!(&quot;{}\n&quot;, display::Public(&amp;value, m.world)))</span>
+<span id="L92">    }</span>
+<span id="L93">    Ok(Arc::into_inner(m.output).unwrap().into_inner().unwrap())</span>
+<span id="L94">}</span>
+<span id="L95"></span>
+<span id="L96">pub(super) fn entry_value&lt;'a&gt;(</span>
+<span id="L97">    m: &amp;mut Machine&lt;'a&gt;,</span>
+<span id="L98">    module: &amp;'a Module,</span>
+<span id="L99">    entry: &amp;str,</span>
+<span id="L100">) -&gt; Result&lt;Value&gt; {</span>
+<span id="L101">    m.module = Some(module);</span>
+<span id="L102">    let f = module</span>
+<span id="L103">        .bodies</span>
+<span id="L104">        .get(entry)</span>
+<span id="L105">        .ok_or_else(|| Error::new(&quot;E200&quot;, 0, &quot;unknown entry&quot;))?;</span>
+<span id="L106">    if f.arity != 1 || f.signature.split(1).0 != [Ty::unit()] {</span>
+<span id="L107">        return Err(Error::new(&quot;E201&quot;, 0, &quot;entry must accept ()&quot;));</span>
+<span id="L108">    }</span>
+<span id="L109">    let code = Closure {</span>
+<span id="L110">        key: entry.into(),</span>
+<span id="L111">        signature: if m.constant {</span>
+<span id="L112">            f.signature.clone()</span>
+<span id="L113">        } else {</span>
+<span id="L114">            m.world.entry_signature(entry)?</span>
+<span id="L115">        },</span>
+<span id="L116">        captures: vec![],</span>
+<span id="L117">        bindings: m.world.solver.isolated(),</span>
+<span id="L118">    };</span>
+<span id="L119">    finish(m.invoke_code(Arc::new(code), vec![Value::Product(vec![])], f.at))</span>
+<span id="L120">}</span>
+<span id="L121">pub(super) fn macro_value(</span>
+<span id="L122">    m: &amp;mut Machine&lt;'_&gt;,</span>
+<span id="L123">    key: &amp;str,</span>
+<span id="L124">    args: Vec&lt;Value&gt;,</span>
+<span id="L125">    at: usize,</span>
+<span id="L126">) -&gt; Result&lt;Value&gt; {</span>
+<span id="L127">    let code = Closure {</span>
+<span id="L128">        key: key.into(),</span>
+<span id="L129">        signature: m.world.names[key].ty.clone(),</span>
+<span id="L130">        captures: vec![],</span>
+<span id="L131">        bindings: m.world.solver.isolated(),</span>
+<span id="L132">    };</span>
+<span id="L133">    finish(m.invoke_code(Arc::new(code), args, at))</span>
+<span id="L134">}</span>
+<span id="L135"></span>
+<span id="L136">impl Machine&lt;'_&gt; {</span>
+<span id="L137">    pub(super) fn invoke_code(</span>
+<span id="L138">        &amp;mut self,</span>
+<span id="L139">        code: Arc&lt;Closure&gt;,</span>
+<span id="L140">        args: Vec&lt;Value&gt;,</span>
+<span id="L141">        at: usize,</span>
+<span id="L142">    ) -&gt; Flow&lt;Value&gt; {</span>
+<span id="L143">        if self.depth &gt;= EVALUATION_DEPTH {</span>
+<span id="L144">            return Err(Exit::Error(Error::new(</span>
+<span id="L145">                &quot;E503&quot;,</span>
+<span id="L146">                at,</span>
+<span id="L147">                format!(&quot;evaluation depth exceeds {EVALUATION_DEPTH}&quot;),</span>
+<span id="L148">            )));</span>
+<span id="L149">        }</span>
+<span id="L150">        self.depth += 1;</span>
+<span id="L151">        let base = self.profile.as_ref().map_or(0, |p| p.mark());</span>
+<span id="L152">        let value = crate::recurse(|| self.dispatch(Call { code, args, at }, base));</span>
+<span id="L153">        if let Some(profile) = &amp;mut self.profile {</span>
+<span id="L154">            profile.leave(base, self.fuel);</span>
+<span id="L155">        }</span>
+<span id="L156">        self.depth -= 1;</span>
+<span id="L157">        value</span>
+<span id="L158">    }</span>
+<span id="L159">    fn dispatch(&amp;mut self, mut call: Call, base: usize) -&gt; Flow&lt;Value&gt; {</span>
+<span id="L160">        let module = self.module.expect(&quot;IR module&quot;);</span>
+<span id="L161">        loop {</span>
+<span id="L162">            self.step_budget(call.at, 1)?;</span>
+<span id="L163">            let Call {</span>
+<span id="L164">                mut code,</span>
+<span id="L165">                mut args,</span>
+<span id="L166">                at,</span>
+<span id="L167">            } = call;</span>
+<span id="L168">            if self</span>
+<span id="L169">                .world</span>
+<span id="L170">                .names</span>
+<span id="L171">                .get(&amp;code.key)</span>
+<span id="L172">                .is_some_and(|s| matches!(s.origin, Origin::Method))</span>
+<span id="L173">            {</span>
+<span id="L174">                let c = Arc::make_mut(&amp;mut code);</span>
+<span id="L175">                let class = &amp;self.world.names[&amp;c.key].bounds[0].0;</span>
+<span id="L176">                if c.signature.dynamic_receiver(class)</span>
+<span id="L177">                    &amp;&amp; let Some(Value::Pack(_, t)) = args.first()</span>
+<span id="L178">                    &amp;&amp; let Ty::Fn(input, _, _) = &amp;mut c.signature</span>
+<span id="L179">                {</span>
+<span id="L180">                    **input = (**t).clone();</span>
+<span id="L181">                    let Value::Pack(v, _) = args.remove(0) else {</span>
+<span id="L182">                        unreachable!()</span>
+<span id="L183">                    };</span>
+<span id="L184">                    args.insert(0, *v);</span>
+<span id="L185">                }</span>
+<span id="L186">                c.key = self</span>
+<span id="L187">                    .world</span>
+<span id="L188">                    .method(&amp;c.key, &amp;c.signature)</span>
+<span id="L189">                    .ok_or_else(|| fault(at, &quot;missing protocol evidence&quot;))?;</span>
+<span id="L190">            }</span>
+<span id="L191">            let body = module.bodies.get(&amp;code.key);</span>
+<span id="L192">            let arity = if let Some(f) = body {</span>
+<span id="L193">                f.arity</span>
+<span id="L194">            } else if code.key == &quot;#map_array&quot; {</span>
+<span id="L195">                2</span>
+<span id="L196">            } else {</span>
+<span id="L197">                self.world</span>
+<span id="L198">                    .names</span>
+<span id="L199">                    .get(&amp;code.key)</span>
+<span id="L200">                    .ok_or_else(|| fault(at, &quot;missing callable implementation&quot;))?</span>
+<span id="L201">                    .arity</span>
+<span id="L202">            };</span>
+<span id="L203">            if args.len() &lt; arity {</span>
+<span id="L204">                return Ok(Value::Function(Target::Code(code), args));</span>
+<span id="L205">            }</span>
+<span id="L206">            if args.len() != arity {</span>
+<span id="L207">                return Err(fault(at, &quot;invalid call boundary&quot;));</span>
+<span id="L208">            }</span>
+<span id="L209">            let Some(body) = body else {</span>
+<span id="L210">                let (_, out) = code.signature.split(arity);</span>
+<span id="L211">                return match self.world.names.get(&amp;code.key).map(|s| &amp;s.origin) {</span>
+<span id="L212">                    Some(Origin::Constructor(_)) =&gt; Ok(Value::tag(&amp;code.key, args)),</span>
+<span id="L213">                    Some(Origin::Foreign) =&gt; {</span>
+<span id="L214">                        Err(fault(at, &quot;foreign calls require native compilation&quot;))</span>
+<span id="L215">                    }</span>
+<span id="L216">                    _ =&gt; self.builtin(&amp;code.key, args, &amp;out, at),</span>
+<span id="L217">                };</span>
+<span id="L218">            };</span>
+<span id="L219">            if let Some(profile) = &amp;mut self.profile {</span>
+<span id="L220">                profile.enter(base, &amp;code.key, self.fuel);</span>
+<span id="L221">            }</span>
+<span id="L222">            let Closure {</span>
+<span id="L223">                captures,</span>
+<span id="L224">                mut bindings,</span>
+<span id="L225">                signature,</span>
+<span id="L226">                ..</span>
+<span id="L227">            } = Arc::unwrap_or_clone(code);</span>
+<span id="L228">            if body.signature != signature {</span>
+<span id="L229">                bindings</span>
+<span id="L230">                    .unify(&amp;body.signature, &amp;signature, at)</span>
+<span id="L231">                    .map_err(Exit::Error)?;</span>
+<span id="L232">            }</span>
+<span id="L233">            let mut slots = vec![None; body.types.len()];</span>
+<span id="L234">            for (&amp;p, v) in body.blocks[0]</span>
+<span id="L235">                .params</span>
+<span id="L236">                .iter()</span>
+<span id="L237">                .zip(captures.into_iter().chain(args))</span>
+<span id="L238">            {</span>
+<span id="L239">                slots[p] = Some(v)</span>
+<span id="L240">            }</span>
+<span id="L241">            let frame = Frame {</span>
+<span id="L242">                body,</span>
+<span id="L243">                types: bindings,</span>
+<span id="L244">                slots,</span>
+<span id="L245">            };</span>
+<span id="L246">            match self.run_frame(frame)? {</span>
+<span id="L247">                Step::Done(v) =&gt; return Ok(v),</span>
+<span id="L248">                Step::Call(next) =&gt; call = next,</span>
+<span id="L249">            }</span>
+<span id="L250">        }</span>
+<span id="L251">    }</span>
+<span id="L252">    // Reuse an owned prefix. After the first shared node, keep one</span>
+<span id="L253">    // strong reference to the suffix and borrow every node beneath it.</span>
+<span id="L254">    fn forward_map(&amp;mut self, callback: Value, mut input: Value, at: usize) -&gt; Flow&lt;Value&gt; {</span>
+<span id="L255">        use Value::{Product, Tag};</span>
+<span id="L256">        let mut head = Product(vec![]);</span>
+<span id="L257">        let mut cursor = &amp;mut head;</span>
+<span id="L258">        while let Tag(name, fields) = &amp;mut input {</span>
+<span id="L259">            if name != &quot;Cons&quot; {</span>
+<span id="L260">                break;</span>
+<span id="L261">            }</span>
+<span id="L262">            let Some(node) = Arc::get_mut(fields) else {</span>
+<span id="L263">                break;</span>
+<span id="L264">            };</span>
+<span id="L265">            self.step_budget(at, 1)?;</span>
+<span id="L266">            let next = std::mem::replace(&amp;mut node.0[1], Product(vec![]));</span>
+<span id="L267">            let item = std::mem::replace(&amp;mut node.0[0], Product(vec![]));</span>
+<span id="L268">            node.0[0] = self.apply(callback.clone(), item, at, &amp;Ty::unit())?;</span>
+<span id="L269">            *cursor = input;</span>
+<span id="L270">            input = next;</span>
+<span id="L271">            let Tag(_, cell) = cursor else { unreachable!() };</span>
+<span id="L272">            cursor = &amp;mut Arc::get_mut(cell).unwrap().0[1];</span>
+<span id="L273">        }</span>
+<span id="L274">        let mut current = &amp;input;</span>
+<span id="L275">        while let Tag(name, node) = current {</span>
+<span id="L276">            if name == &quot;Nil&quot; {</span>
+<span id="L277">                *cursor = current.clone();</span>
+<span id="L278">                return Ok(head);</span>
+<span id="L279">            }</span>
+<span id="L280">            if name != &quot;Cons&quot; {</span>
+<span id="L281">                break;</span>
+<span id="L282">            }</span>
+<span id="L283">            self.step_budget(at, 1)?;</span>
+<span id="L284">            let result = self.apply(callback.clone(), node[0].clone(), at, &amp;Ty::unit())?;</span>
+<span id="L285">            *cursor = Value::tag(&quot;Cons&quot;, vec![result, Product(vec![])]);</span>
+<span id="L286">            let Tag(_, cell) = cursor else { unreachable!() };</span>
+<span id="L287">            cursor = &amp;mut Arc::get_mut(cell).unwrap().0[1];</span>
+<span id="L288">            current = &amp;node[1];</span>
+<span id="L289">        }</span>
+<span id="L290">        Err(fault(at, &quot;invalid List in map&quot;))</span>
+<span id="L291">    }</span>
+<span id="L292"></span>
+<span id="L293">    fn run_frame(&amp;mut self, mut frame: Frame&lt;'_&gt;) -&gt; Flow&lt;Step&gt; {</span>
+<span id="L294">        let mut id = 0;</span>
+<span id="L295">        let body = frame.body;</span>
+<span id="L296">        loop {</span>
+<span id="L297">            let block = &amp;body.blocks[id];</span>
+<span id="L298">            frame.release(&amp;block.discard);</span>
+<span id="L299">            for (pos, i) in block.code.iter().enumerate() {</span>
+<span id="L300">                self.step_budget(i.at, 1)?;</span>
+<span id="L301">                let step = self.operation(&amp;mut frame, i)?;</span>
+<span id="L302">                let value = match step {</span>
+<span id="L303">                    Step::Call(call) =&gt; {</span>
+<span id="L304">                        if pos + 1 == block.code.len()</span>
+<span id="L305">                            &amp;&amp; matches!(block.end,End::Return(Operand::Take(r)) if r==i.dst)</span>
+<span id="L306">                        {</span>
+<span id="L307">                            return Ok(Step::Call(call));</span>
+<span id="L308">                        }</span>
+<span id="L309">                        self.invoke_code(call.code, call.args, call.at)?</span>
+<span id="L310">                    }</span>
+<span id="L311">                    Step::Done(v) =&gt; v,</span>
+<span id="L312">                };</span>
+<span id="L313">                if !i.unused {</span>
+<span id="L314">                    frame.slots[i.dst] = Some(value)</span>
+<span id="L315">                }</span>
+<span id="L316">            }</span>
+<span id="L317">            id = match &amp;block.end {</span>
+<span id="L318">                End::Return(x) =&gt; return Ok(Step::Done(frame.read(*x))),</span>
+<span id="L319">                End::Jump(edge) =&gt; frame.jump(edge),</span>
+<span id="L320">                End::Branch(test, x, a, b) =&gt; {</span>
+<span id="L321">                    let next = if frame.test(test, *x, self)? { a } else { b };</span>
+<span id="L322">                    frame.jump(next)</span>
+<span id="L323">                }</span>
+<span id="L324">                _ =&gt; return Err(fault(body.at, &quot;non-exhaustive match&quot;)),</span>
+<span id="L325">            };</span>
+<span id="L326">        }</span>
+<span id="L327">    }</span>
+<span id="L328">    fn operation(&amp;mut self, frame: &amp;mut Frame&lt;'_&gt;, i: &amp;Instruction) -&gt; Flow&lt;Step&gt; {</span>
+<span id="L329">        use Value::*;</span>
+<span id="L330">        let at = i.at;</span>
+<span id="L331">        let mut args = frame.args(&amp;i.args);</span>
+<span id="L332">        let input = || frame.ty(i.args[0].reg());</span>
+<span id="L333">        let result = match &amp;i.op {</span>
+<span id="L334">            Op::Literal(s) =&gt; {</span>
+<span id="L335">                if self.constant &amp;&amp; s.starts_with('&quot;') {</span>
+<span id="L336">                    self.step_budget(at, s.len() - 2)?;</span>
+<span id="L337">                }</span>
+<span id="L338">                Value::lit(s, &amp;frame.ty(i.dst), at)?</span>
+<span id="L339">            }</span>
+<span id="L340">            Op::Tuple =&gt; Product(args),</span>
+<span id="L341">            Op::Array =&gt; Array(Arc::new(args)),</span>
+<span id="L342">            Op::Vector =&gt; Vector(args),</span>
+<span id="L343">            Op::Construct { tag, reuse } =&gt; frame.construct(tag, *reuse, args),</span>
+<span id="L344">            Op::Binary(op) =&gt; {</span>
+<span id="L345">                let rhs = args.pop().unwrap();</span>
+<span id="L346">                value::binary(op, args.pop().unwrap(), rhs, &amp;input(), at, self)?</span>
+<span id="L347">            }</span>
+<span id="L348">            Op::Project(_, index) =&gt; match args.pop().unwrap() {</span>
+<span id="L349">                Tag(_, mut fields) =&gt; match Arc::get_mut(&amp;mut fields) {</span>
+<span id="L350">                    Some(fs) =&gt; fs.0.swap_remove(*index),</span>
+<span id="L351">                    None =&gt; fields[*index].clone(),</span>
+<span id="L352">                },</span>
+<span id="L353">                Product(mut xs) =&gt; xs.swap_remove(*index),</span>
+<span id="L354">                _ =&gt; return Err(fault(at, &quot;expected product&quot;)),</span>
+<span id="L355">            },</span>
+<span id="L356">            Op::Invoke(key) =&gt; {</span>
+<span id="L357">                let body = &amp;self.module.expect(&quot;IR module&quot;).bodies[key];</span>
+<span id="L358">                let params = args.split_off(args.len() - body.arity);</span>
+<span id="L359">                let code = Arc::new(Closure {</span>
+<span id="L360">                    key: key.clone(),</span>
+<span id="L361">                    signature: frame.types.resolve(&amp;body.signature),</span>
+<span id="L362">                    captures: args,</span>
+<span id="L363">                    bindings: frame.types.clone(),</span>
+<span id="L364">                });</span>
+<span id="L365">                return Ok(Step::Call(Call {</span>
+<span id="L366">                    code,</span>
+<span id="L367">                    args: params,</span>
+<span id="L368">                    at,</span>
+<span id="L369">                }));</span>
+<span id="L370">            }</span>
+<span id="L371">            Op::Closure(key) =&gt; Function(</span>
+<span id="L372">                Target::Code(Arc::new(Closure {</span>
+<span id="L373">                    key: key.clone(),</span>
+<span id="L374">                    signature: frame.ty(i.dst),</span>
+<span id="L375">                    captures: args,</span>
+<span id="L376">                    bindings: frame.types.clone(),</span>
+<span id="L377">                })),</span>
+<span id="L378">                vec![],</span>
+<span id="L379">            ),</span>
+<span id="L380">            Op::Widen | Op::Quantify =&gt; args.pop().unwrap(),</span>
+<span id="L381">            Op::Instantiate =&gt; {</span>
+<span id="L382">                let mut value = args.pop().unwrap();</span>
+<span id="L383">                let from = frame.ty(i.args[0].reg());</span>
+<span id="L384">                let to = frame.ty(i.dst);</span>
+<span id="L385">                let shape = crate::representation::InstanceShape::analyze(</span>
+<span id="L386">                    &amp;self.world.layouts(),</span>
+<span id="L387">                    &amp;from,</span>
+<span id="L388">                    &amp;to,</span>
+<span id="L389">                    at,</span>
+<span id="L390">                )</span>
+<span id="L391">                .map_err(Exit::Error)?;</span>
+<span id="L392">                if matches!(from, Ty::Fn(..) | Ty::Forall(..))</span>
+<span id="L393">                    || shape.deferred</span>
+<span id="L394">                    || !shape.arrows.is_empty()</span>
+<span id="L395">                {</span>
+<span id="L396">                    instantiate(self.world, &amp;mut value, to, at)?;</span>
+<span id="L397">                }</span>
+<span id="L398">                value</span>
+<span id="L399">            }</span>
+<span id="L400">            Op::Direct(_) if i.standard_list_map() =&gt; {</span>
+<span id="L401">                let list = args.pop().unwrap();</span>
+<span id="L402">                let callback = args.pop().unwrap();</span>
+<span id="L403">                self.forward_map(callback, list, at)?</span>
+<span id="L404">            }</span>
+<span id="L405">            Op::Partial(c) | Op::Direct(c) =&gt; {</span>
+<span id="L406">                let key = match &amp;c.evidence {</span>
+<span id="L407">                    Evidence::Static(k) =&gt; k,</span>
+<span id="L408">                    _ =&gt; &amp;c.name,</span>
+<span id="L409">                };</span>
+<span id="L410">                let code = Arc::new(Closure {</span>
+<span id="L411">                    key: key.clone(),</span>
+<span id="L412">                    signature: frame.types.resolve(&amp;c.signature),</span>
+<span id="L413">                    captures: vec![],</span>
+<span id="L414">                    bindings: self.world.solver.isolated(),</span>
+<span id="L415">                });</span>
+<span id="L416">                if matches!(i.op, Op::Partial(_)) {</span>
+<span id="L417">                    Function(Target::Code(code), args)</span>
+<span id="L418">                } else {</span>
+<span id="L419">                    return Ok(Step::Call(Call { code, args, at }));</span>
+<span id="L420">                }</span>
+<span id="L421">            }</span>
+<span id="L422">            Op::Apply =&gt; {</span>
+<span id="L423">                let arg = args.pop().unwrap();</span>
+<span id="L424">                let Function(Target::Code(code), mut args) = args.pop().unwrap() else {</span>
+<span id="L425">                    return Err(fault(at, &quot;expected function&quot;));</span>
+<span id="L426">                };</span>
+<span id="L427">                args.push(arg);</span>
+<span id="L428">                return Ok(Step::Call(Call { code, args, at }));</span>
+<span id="L429">            }</span>
+<span id="L430">            Op::Pack(_) if input() == frame.ty(i.dst) =&gt; args.pop().unwrap(),</span>
+<span id="L431">            Op::Pack(_) =&gt; Pack(Box::new(args.pop().unwrap()), Arc::new(input())),</span>
+<span id="L432">            Op::TypeName =&gt; Text(input().to_string().into()),</span>
+<span id="L433">        };</span>
+<span id="L434">        Ok(Step::Done(result))</span>
+<span id="L435">    }</span>
+<span id="L436">}</span>
+<span id="L437"></span>
+<span id="L438">/// Interpreter data has a uniform representation. Specialize just the</span>
+<span id="L439">/// executable entries and keep the original closure environments alive.</span>
+<span id="L440">fn instantiate(w: &amp;World, value: &amp;mut Value, ty: Ty, at: usize) -&gt; Flow&lt;()&gt; {</span>
+<span id="L441">    let mut work = vec![(value, ty)];</span>
+<span id="L442">    while let Some((value, ty)) = work.pop() {</span>
+<span id="L443">        match value {</span>
+<span id="L444">            Value::Function(Target::Code(code), held) =&gt; {</span>
+<span id="L445">                let c = Arc::make_mut(code);</span>
+<span id="L446">                let (_, rest) = c.signature.split(held.len());</span>
+<span id="L447">                c.bindings.accept(&amp;ty, &amp;rest, at).map_err(Exit::Error)?;</span>
+<span id="L448">                c.signature = c.bindings.resolve(&amp;c.signature);</span>
+<span id="L449">            }</span>
+<span id="L450">            Value::Tag(name, values) =&gt; {</span>
+<span id="L451">                let fields = w.constructor_fields(&amp;ty, name, at).map_err(Exit::Error)?;</span>
+<span id="L452">                work.extend(Arc::make_mut(values).0.iter_mut().zip(fields));</span>
+<span id="L453">            }</span>
+<span id="L454">            Value::Array(values) =&gt; {</span>
+<span id="L455">                let item = ty.parts().1[0].clone();</span>
+<span id="L456">                work.extend(Arc::make_mut(values).iter_mut().map(|x| (x, item.clone())));</span>
+<span id="L457">            }</span>
+<span id="L458">            Value::Product(values) =&gt; {</span>
+<span id="L459">                let Ty::Tuple(fields) = ty else {</span>
+<span id="L460">                    return Err(fault(at, &quot;expected a product type&quot;));</span>
+<span id="L461">                };</span>
+<span id="L462">                work.extend(values.iter_mut().zip(fields));</span>
+<span id="L463">            }</span>
+<span id="L464">            _ =&gt; {}</span>
+<span id="L465">        }</span>
+<span id="L466">    }</span>
+<span id="L467">    Ok(())</span>
+<span id="L468">}</span>
+<span id="L469"></span>
+<span id="L470">#[cfg(test)]</span>
+<span id="L471">mod tests {</span>
+<span id="L472">    use super::*;</span>
+<span id="L473">    fn cell(x: &amp;Value) -&gt; &amp;Arc&lt;Fields&gt; {</span>
+<span id="L474">        let Value::Tag(_, fields) = x else {</span>
+<span id="L475">            panic!(&quot;expected constructor&quot;)</span>
+<span id="L476">        };</span>
+<span id="L477">        fields</span>
+<span id="L478">    }</span>
+<span id="L479">    #[test]</span>
+<span id="L480">    fn exclusive_head_is_reused_and_shared_tail_is_preserved() {</span>
+<span id="L481">        let p = crate::CheckedProgram::analyze(include_str!(&quot;../../examples/lists.eidos&quot;)).unwrap();</span>
+<span id="L482">        for shared in [false, true] {</span>
+<span id="L483">            let mut m = Machine::new(&amp;p.0, false);</span>
+<span id="L484">            m.module = Some(&amp;p.1);</span>
+<span id="L485">            let code = Arc::new(Closure {</span>
+<span id="L486">                key: &quot;bumpHead&quot;.into(),</span>
+<span id="L487">                signature: p.1.bodies[&quot;bumpHead&quot;].signature.clone(),</span>
+<span id="L488">                captures: vec![],</span>
+<span id="L489">                bindings: p.0.solver.isolated(),</span>
+<span id="L490">            });</span>
+<span id="L491">            let tail = Value::tag(&quot;Nil&quot;, vec![]);</span>
+<span id="L492">            let leaf = Arc::downgrade(cell(&amp;tail));</span>
+<span id="L493">            let head = Value::tag(</span>
+<span id="L494">                &quot;Cons&quot;,</span>
+<span id="L495">                vec![Value::Int(1, crate::numeric::Integer::I32), tail],</span>
+<span id="L496">            );</span>
+<span id="L497">            let before = Arc::as_ptr(cell(&amp;head));</span>
+<span id="L498">            let alias = shared.then(|| head.clone());</span>
+<span id="L499">            let result = finish(m.invoke_code(code, vec![head], 0)).unwrap();</span>
+<span id="L500">            assert_eq!(before == Arc::as_ptr(cell(&amp;result)), !shared);</span>
+<span id="L501">            assert_eq!(result.to_string(), &quot;Cons(2, Nil)&quot;);</span>
+<span id="L502">            let after = Arc::downgrade(cell(&amp;result));</span>
+<span id="L503">            if let Some(old) = alias {</span>
+<span id="L504">                assert_eq!(old.to_string(), &quot;Cons(1, Nil)&quot;);</span>
+<span id="L505">                assert!(Arc::ptr_eq(cell(&amp;cell(&amp;old)[1]), cell(&amp;cell(&amp;result)[1])));</span>
+<span id="L506">            }</span>
+<span id="L507">            drop(result);</span>
+<span id="L508">            assert!(after.upgrade().is_none());</span>
+<span id="L509">            assert!(leaf.upgrade().is_none());</span>
+<span id="L510">        }</span>
+<span id="L511">    }</span>
+<span id="L512">    #[test]</span>
+<span id="L513">    fn reference_and_control_flow_agree() {</span>
+<span id="L514">        for src in [</span>
+<span id="L515">            include_str!(&quot;../../examples/effects.eidos&quot;),</span>
+<span id="L516">            include_str!(&quot;../../examples/options.eidos&quot;),</span>
+<span id="L517">            include_str!(&quot;../../examples/results.eidos&quot;),</span>
+<span id="L518">            include_str!(&quot;../../examples/polymorphism.eidos&quot;),</span>
+<span id="L519">            include_str!(&quot;../../examples/readings.eidos&quot;),</span>
+<span id="L520">            include_str!(&quot;../../examples/dynamic.eidos&quot;),</span>
+<span id="L521">        ] {</span>
+<span id="L522">            let p = crate::CheckedProgram::analyze(src).unwrap();</span>
+<span id="L523">            assert_eq!(</span>
+<span id="L524">                p.interpret(&quot;main&quot;).unwrap(),</span>
+<span id="L525">                reference(&amp;p.0, &quot;main&quot;).unwrap()</span>
+<span id="L526">            );</span>
+<span id="L527">        }</span>
+<span id="L528">    }</span>
+<span id="L529">}</span>
+<span id="L530"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/parse/relocate.rs · Eidos</title><meta name="description" content="Eidos · src/parse/relocate.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/parse/relocate.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/parse/relocate.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/parse/relocate.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Relocate the private working copy, never the published session snapshot.</span>
+<span id="L2">//! A parsed file has no expansion origins or resource ownership yet.</span>
+<span id="L3">use super::*;</span>
+<span id="L4"></span>
+<span id="L5">impl Program {</span>
+<span id="L6">    pub(crate) fn relocate_file(&amp;mut self, old: usize, new: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L7">        // The project loader checked the entire byte range for overflow.</span>
+<span id="L8">        let map = |at: usize| new + (at - old);</span>
+<span id="L9">        for at in self.modules.values_mut() {</span>
+<span id="L10">            *at = map(*at);</span>
+<span id="L11">        }</span>
+<span id="L12">        for data in &amp;mut self.data {</span>
+<span id="L13">            data.head.at = map(data.head.at);</span>
+<span id="L14">            for pos in data.field_positions.iter_mut().flatten() {</span>
+<span id="L15">                *pos = map(*pos);</span>
+<span id="L16">            }</span>
+<span id="L17">        }</span>
+<span id="L18">        for protocol in &amp;mut self.protocols {</span>
+<span id="L19">            protocol.head.at = map(protocol.head.at);</span>
+<span id="L20">        }</span>
+<span id="L21">        for instance in &amp;mut self.instances {</span>
+<span id="L22">            instance.at = map(instance.at);</span>
+<span id="L23">            for method in &amp;mut instance.methods {</span>
+<span id="L24">                method.relocate(&amp;map)?;</span>
+<span id="L25">            }</span>
+<span id="L26">        }</span>
+<span id="L27">        for function in &amp;mut self.functions {</span>
+<span id="L28">            function.relocate(&amp;map)?;</span>
+<span id="L29">        }</span>
+<span id="L30">        Ok(())</span>
+<span id="L31">    }</span>
+<span id="L32">}</span>
+<span id="L33"></span>
+<span id="L34">impl Function {</span>
+<span id="L35">    pub(crate) fn relocate(&amp;mut self, map: &amp;impl Fn(usize) -&gt; usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L36">        self.head.at = map(self.head.at);</span>
+<span id="L37">        if let Body::Arms(arms) | Body::Macro(arms) = &amp;mut self.body {</span>
+<span id="L38">            for arm in arms {</span>
+<span id="L39">                for expr in arm.guard.iter_mut().chain([&amp;mut arm.body]) {</span>
+<span id="L40">                    relocate(expr, map)?;</span>
+<span id="L41">                }</span>
+<span id="L42">            }</span>
+<span id="L43">        }</span>
+<span id="L44">        Ok(())</span>
+<span id="L45">    }</span>
+<span id="L46">}</span>
+<span id="L47"></span>
+<span id="L48">fn relocate(expr: &amp;mut Expr, map: &amp;impl Fn(usize) -&gt; usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L49">    crate::recurse(|| {</span>
+<span id="L50">        expr.at = map(expr.at);</span>
+<span id="L51">        match &amp;mut expr.node {</span>
+<span id="L52">            // Method syntax binds its receiver once under the dot's byte</span>
+<span id="L53">            // offset. The binding and the use must move together.</span>
+<span id="L54">            Node::Let(Pat::Bind(name), ..) | Node::Var(name) =&gt; {</span>
+<span id="L55">                if let Some(at) = name.strip_prefix(&quot;#source&quot;).and_then(|v| v.parse().ok()) {</span>
+<span id="L56">                    *name = format!(&quot;#source{}&quot;, map(at));</span>
+<span id="L57">                }</span>
+<span id="L58">            }</span>
+<span id="L59">            Node::Tokens(group) =&gt; {</span>
+<span id="L60">                group.relocate(map);</span>
+<span id="L61">                for splice in group.splices.values_mut() {</span>
+<span id="L62">                    relocate(splice, map)?;</span>
+<span id="L63">                }</span>
+<span id="L64">            }</span>
+<span id="L65">            _ =&gt; {}</span>
+<span id="L66">        }</span>
+<span id="L67">        expr.visit_mut(&amp;mut |child| relocate(child, map))</span>
+<span id="L68">    })</span>
+<span id="L69">}</span>
+<span id="L70"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

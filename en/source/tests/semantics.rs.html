@@ -1,0 +1,2257 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/semantics.rs · Eidos</title><meta name="description" content="Eidos · tests/semantics.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/tests/semantics.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/tests/semantics.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/semantics.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::{Build, CheckedProgram, Emit};</span>
+<span id="L2">use std::process::Command;</span>
+<span id="L3"></span>
+<span id="L4">#[test]</span>
+<span id="L5">fn numeric_mapping_preserves_aliases_and_non_vector_tails() {</span>
+<span id="L6">    agrees(</span>
+<span id="L7">        r#&quot;</span>
+<span id="L8">        transform :: Array(i32) -&gt; Array(i32) {</span>
+<span id="L9">            (xs) =&gt; xs.map(x =&gt; x * 2 + 1),</span>
+<span id="L10">        }</span>
+<span id="L11">        main :: () {</span>
+<span id="L12">            original := range(0,11);</span>
+<span id="L13">            shared := transform(original);</span>
+<span id="L14">            unique := transform(range(0,11));</span>
+<span id="L15">            (original, shared, unique == shared, transform([]), transform([42]))</span>
+<span id="L16">        }</span>
+<span id="L17">        &quot;#,</span>
+<span id="L18">        &quot;([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21], true, [], [85])&quot;,</span>
+<span id="L19">    );</span>
+<span id="L20">}</span>
+<span id="L21"></span>
+<span id="L22">#[test]</span>
+<span id="L23">fn persistent_containers_agree_at_compile_time_and_runtime() {</span>
+<span id="L24">    let src = include_str!(&quot;fixtures/containers.eidos&quot;).replace(</span>
+<span id="L25">        &quot;main :: () =&gt; sample();&quot;,</span>
+<span id="L26">        &quot;main :: () =&gt; (sample(), @eval(sample()));&quot;,</span>
+<span id="L27">    );</span>
+<span id="L28">    let expected =</span>
+<span id="L29">        &quot;([(1, 3), (2, 6), (3, 9), (5, 15), (6, 18)], Some(12), None, [2, 3, 4], true, [2, 3, 4])&quot;;</span>
+<span id="L30">    agrees(&amp;src, &amp;format!(&quot;({expected}, {expected})&quot;));</span>
+<span id="L31">    agrees(</span>
+<span id="L32">        r#&quot;</span>
+<span id="L33">        test :: Queue.Queue(i32) -&gt; (usize, Array(i32), bool) {</span>
+<span id="L34">            (q) =&gt; (Queue.size(q), Queue.toArray(q), Queue.dequeue(q) == None),</span>
+<span id="L35">        }</span>
+<span id="L36">        main :: () {</span>
+<span id="L37">            s := Set.insert(Set.empty(), &quot;海&quot;);</span>
+<span id="L38">            t := Set.remove(s, &quot;海&quot;);</span>
+<span id="L39">            m := Dict.insert(Dict.empty(), 1.0, &quot;a&quot;);</span>
+<span id="L40">            n := Dict.insert(m, 0.0 / 0.0, &quot;b&quot;);</span>
+<span id="L41">            (test(Queue.empty()), Set.size(s), Set.contains(t, &quot;海&quot;), Set.size(t), Dict.size(n), Dict.get(n, 1.0))</span>
+<span id="L42">        }</span>
+<span id="L43">        &quot;#,</span>
+<span id="L44">        r#&quot;((0, [], true), 1, false, 0, 1, Some(&quot;a&quot;))&quot;#,</span>
+<span id="L45">    );</span>
+<span id="L46">}</span>
+<span id="L47"></span>
+<span id="L48">#[test]</span>
+<span id="L49">fn ordered_map_matches_a_btree_after_mixed_updates_and_deletions() {</span>
+<span id="L50">    let mut model = std::collections::BTreeMap::new();</span>
+<span id="L51">    let mut steps = vec![];</span>
+<span id="L52">    let mut seed = 32_u32;</span>
+<span id="L53">    for i in 0..500 {</span>
+<span id="L54">        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);</span>
+<span id="L55">        let key = (seed &gt;&gt; 16) % 79;</span>
+<span id="L56">        if seed.is_multiple_of(3) {</span>
+<span id="L57">            model.remove(&amp;key);</span>
+<span id="L58">            steps.push(format!(&quot;({key},None)&quot;));</span>
+<span id="L59">        } else {</span>
+<span id="L60">            model.insert(key, i);</span>
+<span id="L61">            steps.push(format!(&quot;({key},Some({i}))&quot;));</span>
+<span id="L62">        }</span>
+<span id="L63">    }</span>
+<span id="L64">    let pairs: Vec&lt;_&gt; = model.into_iter().collect();</span>
+<span id="L65">    agrees(</span>
+<span id="L66">        &amp;format!(</span>
+<span id="L67">            r#&quot;</span>
+<span id="L68">        apply :: Dict.Map(i32,i32) -&gt; (i32,Option(i32)) -&gt; Dict.Map(i32,i32) {{</span>
+<span id="L69">            (m,(k,None)) =&gt; Dict.remove(m,k),</span>
+<span id="L70">            (m,(k,Some(v))) =&gt; Dict.insert(m,k,v),</span>
+<span id="L71">        }}</span>
+<span id="L72">        main :: () {{</span>
+<span id="L73">            tree := fold(apply, Dict.empty(), [{}]);</span>
+<span id="L74">            cleared := fold(Dict.remove, tree, range(0,79));</span>
+<span id="L75">            (Dict.size(tree), Dict.entries(tree), Dict.size(cleared), Dict.entries(cleared))</span>
+<span id="L76">        }}</span>
+<span id="L77">        &quot;#,</span>
+<span id="L78">            steps.join(&quot;,&quot;)</span>
+<span id="L79">        ),</span>
+<span id="L80">        &amp;format!(&quot;({}, {pairs:?}, 0, [])&quot;, pairs.len()),</span>
+<span id="L81">    );</span>
+<span id="L82">}</span>
+<span id="L83"></span>
+<span id="L84">#[test]</span>
+<span id="L85">fn checked_and_saturating_operations_preserve_width_and_signedness() {</span>
+<span id="L86">    let mut definitions = String::new();</span>
+<span id="L87">    let mut calls = vec![];</span>
+<span id="L88">    let mut expected = vec![];</span>
+<span id="L89">    for t in [</span>
+<span id="L90">        &quot;i8&quot;, &quot;i16&quot;, &quot;i32&quot;, &quot;i64&quot;, &quot;isize&quot;, &quot;u8&quot;, &quot;u16&quot;, &quot;u32&quot;, &quot;u64&quot;, &quot;usize&quot;,</span>
+<span id="L91">    ] {</span>
+<span id="L92">        let bits = t[1..].parse::&lt;u32&gt;().unwrap_or(64);</span>
+<span id="L93">        let signed = t.starts_with('i');</span>
+<span id="L94">        let top = 1i128 &lt;&lt; (bits - u32::from(signed));</span>
+<span id="L95">        let (min, max) = (if signed { -top } else { 0 }, top - 1);</span>
+<span id="L96">        definitions.push_str(&amp;format!(</span>
+<span id="L97">            &quot;@noalloc test{t} :: {t} -&gt; {t} -&gt; (Option({t}), Option({t}), Option({t}), {t}, {t}, {t}, Option({t})) {{</span>
+<span id="L98">                (lo,hi) =&gt; (checkedAdd(hi,1),checkedSub(lo,1),checkedMul(hi,hi),</span>
+<span id="L99">                saturatingAdd(hi,1),saturatingSub(lo,1),saturatingMul(hi,hi),checkedMul(hi,1))</span>
+<span id="L100">            }}\n&quot;));</span>
+<span id="L101">        calls.push(format!(&quot;test{t}({min},{max})&quot;));</span>
+<span id="L102">        expected.push(format!(</span>
+<span id="L103">            &quot;(None, None, None, {max}, {min}, {max}, Some({max}))&quot;</span>
+<span id="L104">        ));</span>
+<span id="L105">    }</span>
+<span id="L106">    agrees(</span>
+<span id="L107">        &amp;format!(&quot;{definitions} main :: () =&gt; ({});&quot;, calls.join(&quot;,&quot;)),</span>
+<span id="L108">        &amp;format!(&quot;({})&quot;, expected.join(&quot;, &quot;)),</span>
+<span id="L109">    );</span>
+<span id="L110">}</span>
+<span id="L111"></span>
+<span id="L112">#[test]</span>
+<span id="L113">fn checked_vectors_and_fused_rounding_agree_with_constant_evaluation() {</span>
+<span id="L114">    agrees(</span>
+<span id="L115">        r#&quot;</span>
+<span id="L116">        vectors :: Simd(i16,3) -&gt; Simd(i16,3) -&gt; (Array(i16),Array(i16),Array(i16)) {</span>
+<span id="L117">            (a,b) =&gt; (lanes(checkedAdd(a,b) orelse splat(1)),lanes(saturatingMul(a,b)),lanes(saturatingAdd(a,b)))</span>
+<span id="L118">        }</span>
+<span id="L119">        test :: () {</span>
+<span id="L120">            x := load([-32768,3,32767],0) orelse splat(0);</span>
+<span id="L121">            vectors(x,splat(2))</span>
+<span id="L122">        }</span>
+<span id="L123">        fused :: f32 -&gt; f32 -&gt; f32 -&gt; bool {</span>
+<span id="L124">            (x,y,z) =&gt; (x*y+z)==0.0 &amp;&amp; fma(x,y,z)&lt;0.0</span>
+<span id="L125">        }</span>
+<span id="L126">        check64 :: Simd(f64,2) -&gt; Array(f64) {</span>
+<span id="L127">            (x) =&gt; lanes(fma(x,splat(3.0),splat(1.0)))</span>
+<span id="L128">        }</span>
+<span id="L129">        main :: () =&gt; (test(), @eval(test()), fused(1.0000001192092896,0.9999998807907104,-1.0),</span>
+<span id="L130">                       check64(splat(2.0)), @eval(check64(splat(2.0))));</span>
+<span id="L131">    &quot;#,</span>
+<span id="L132">        &quot;(([1, 1, 1], [-32768, 6, 32767], [-32766, 5, 32767]), ([1, 1, 1], [-32768, 6, 32767], [-32766, 5, 32767]), true, [7.0, 7.0], [7.0, 7.0])&quot;,</span>
+<span id="L133">    );</span>
+<span id="L134">}</span>
+<span id="L135"></span>
+<span id="L136">#[test]</span>
+<span id="L137">fn scoped_parallelism_preserves_aliases_nested_joins_and_argument_order() {</span>
+<span id="L138">    agrees(</span>
+<span id="L139">        include_str!(&quot;../examples/parallel.eidos&quot;),</span>
+<span id="L140">        &quot;(49995000, 50005000, Some(0))&quot;,</span>
+<span id="L141">    );</span>
+<span id="L142">    agrees(</span>
+<span id="L143">        r#&quot;</span>
+<span id="L144">        make :: (n) { x := trace(n); fn() { x } }</span>
+<span id="L145">        main :: () {</span>
+<span id="L146">            task := Parallel.join(make(1));</span>
+<span id="L147">            (task(make(2)),Parallel.join(fn() { Parallel.join(fn(){3},fn(){4}) },fn(){&quot;five&quot;}),</span>
+<span id="L148">             @eval(Parallel.join(fn(){6},fn(){7})))</span>
+<span id="L149">        }</span>
+<span id="L150">    &quot;#,</span>
+<span id="L151">        &quot;1\n2\n((1, 2), ((3, 4), \&quot;five\&quot;), (6, 7))&quot;,</span>
+<span id="L152">    );</span>
+<span id="L153">    assert_eq!(</span>
+<span id="L154">        eidosc::check(&quot;main :: () =&gt; Parallel.join(fn(){ trace(1) },fn(){2});&quot;)</span>
+<span id="L155">            .unwrap_err()</span>
+<span id="L156">            .code,</span>
+<span id="L157">        &quot;E304&quot;</span>
+<span id="L158">    );</span>
+<span id="L159">}</span>
+<span id="L160"></span>
+<span id="L161">#[test]</span>
+<span id="L162">fn numeric_constraints_remain_distinct_from_user_protocols() {</span>
+<span id="L163">    let definitions = &quot;</span>
+<span id="L164">        Integer :: protocol(a: Type) { unwrap: a -&gt; i32; }</span>
+<span id="L165">        impl Integer(bool) { unwrap :: match { (true) =&gt; 1, (false) =&gt; 0 } }</span>
+<span id="L166">        fma :: (x,y,z) =&gt; x+y+z;&quot;;</span>
+<span id="L167">    agrees(</span>
+<span id="L168">        &amp;format!(&quot;{definitions} main :: () =&gt; (unwrap(true),fma(2,3,4),checkedAdd(2,3));&quot;),</span>
+<span id="L169">        &quot;(1, 9, Some(5))&quot;,</span>
+<span id="L170">    );</span>
+<span id="L171">    let bad = format!(&quot;{definitions} main :: () =&gt; checkedAdd(true,true);&quot;);</span>
+<span id="L172">    let error = eidosc::check(&amp;bad).unwrap_err();</span>
+<span id="L173">    assert!(error.message.contains(&quot;Integer(bool)&quot;) &amp;&amp; !error.message.contains('#'));</span>
+<span id="L174">    eidosc::check(&quot;mix :: a -&gt; a -&gt; a where Integer(a) { (x,y) =&gt; saturatingAdd(x,y)+y }&quot;).unwrap();</span>
+<span id="L175">}</span>
+<span id="L176"></span>
+<span id="L177">#[test]</span>
+<span id="L178">fn arithmetic_constraints_partial_application_and_effect_order() {</span>
+<span id="L179">    agrees(</span>
+<span id="L180">        r#&quot;</span>
+<span id="L181">        times :: a -&gt; a -&gt; a where Integer(a) { (x,y) =&gt; saturatingMul(x,y) }</span>
+<span id="L182">        narrow :: i8 -&gt; i8 -&gt; i8 { (x,y) =&gt; times(x,y) }</span>
+<span id="L183">        main :: () {</span>
+<span id="L184">            add := checkedAdd(trace(1));</span>
+<span id="L185">            (add(trace(2)),add(trace(3)),narrow(-128,-1),narrow(-128,2),fma(trace(1.0),trace(2.0),trace(3.0)))</span>
+<span id="L186">        }</span>
+<span id="L187">    &quot;#,</span>
+<span id="L188">        &quot;1\n2\n3\n1.0\n2.0\n3.0\n(Some(3), Some(4), 127, -128, 5.0)&quot;,</span>
+<span id="L189">    );</span>
+<span id="L190">    for expr in [</span>
+<span id="L191">        &quot;checkedAdd(1.0,2.0)&quot;,</span>
+<span id="L192">        &quot;saturatingMul(true,true)&quot;,</span>
+<span id="L193">        &quot;fma(1,2,3)&quot;,</span>
+<span id="L194">        &quot;checkedSub(\&quot;a\&quot;,\&quot;b\&quot;)&quot;,</span>
+<span id="L195">    ] {</span>
+<span id="L196">        assert_eq!(</span>
+<span id="L197">            eidosc::check(&amp;format!(&quot;main :: () =&gt; {expr};&quot;))</span>
+<span id="L198">                .unwrap_err()</span>
+<span id="L199">                .code,</span>
+<span id="L200">            &quot;E303&quot;</span>
+<span id="L201">        );</span>
+<span id="L202">    }</span>
+<span id="L203">}</span>
+<span id="L204"></span>
+<span id="L205">#[test]</span>
+<span id="L206">fn shadowed_globals_remain_distinct_during_inlining_and_macro_expansion() {</span>
+<span id="L207">    agrees(</span>
+<span id="L208">        r#&quot;</span>
+<span id="L209">        add :: (x,y) =&gt; x+y;</span>
+<span id="L210">        twice :: (f,x) =&gt; f(f(x));</span>
+<span id="L211">        g :: (twice) =&gt; twice(add(1),40);</span>
+<span id="L212">        apply :: (f,x) =&gt; add(1,f(x));</span>
+<span id="L213">        hidden :: macro Syntax(Expr) -&gt; Syntax(Expr) { (n) =&gt; quote { add(1,$n) } }</span>
+<span id="L214">        main :: () {</span>
+<span id="L215">            add := fn(x,y){ x-y };</span>
+<span id="L216">            (g(fn(f,x){f(x)}), @hidden(41), add(42,1), apply(add(40),1))</span>
+<span id="L217">        }</span>
+<span id="L218">    &quot;#,</span>
+<span id="L219">        &quot;(41, 42, 41, 40)&quot;,</span>
+<span id="L220">    );</span>
+<span id="L221">}</span>
+<span id="L222"></span>
+<span id="L223">fn agrees(source: &amp;str, expected: &amp;str) {</span>
+<span id="L224">    let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L225">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L226">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L227">    let path = dir</span>
+<span id="L228">        .path()</span>
+<span id="L229">        .join(&quot;test&quot;)</span>
+<span id="L230">        .with_extension(Emit::Exe.extension());</span>
+<span id="L231">    let build = Build {</span>
+<span id="L232">        emit: Emit::Exe,</span>
+<span id="L233">        output: path.clone(),</span>
+<span id="L234">        native_cpu: false,</span>
+<span id="L235">        scalar: false,</span>
+<span id="L236">        links: vec![],</span>
+<span id="L237">    };</span>
+<span id="L238">    for backend in [&quot;llvm&quot;, &quot;rust&quot;] {</span>
+<span id="L239">        if backend == &quot;llvm&quot; {</span>
+<span id="L240">            build</span>
+<span id="L241">                .write_llvm(&amp;p.compile_llvm(Some(&quot;main&quot;), None).unwrap())</span>
+<span id="L242">                .unwrap();</span>
+<span id="L243">        } else {</span>
+<span id="L244">            build.write(&amp;p.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L245">        }</span>
+<span id="L246">        let native = Command::new(&amp;path).output().unwrap();</span>
+<span id="L247">        assert!(native.status.success());</span>
+<span id="L248">        assert_eq!(</span>
+<span id="L249">            String::from_utf8(native.stdout)</span>
+<span id="L250">                .unwrap()</span>
+<span id="L251">                .replace(&quot;\r\n&quot;, &quot;\n&quot;)</span>
+<span id="L252">                .trim(),</span>
+<span id="L253">            expected,</span>
+<span id="L254">            &quot;{backend}&quot;</span>
+<span id="L255">        );</span>
+<span id="L256">    }</span>
+<span id="L257">}</span>
+<span id="L258">#[test]</span>
+<span id="L259">fn independent_effect_rows_merge_without_equating_the_callbacks() {</span>
+<span id="L260">    agrees(</span>
+<span id="L261">        &quot;fuse :: (f,g,x) =&gt; g(f(x));</span>
+<span id="L262">        inc :: (x) =&gt; x + 1;</span>
+<span id="L263">        main :: () =&gt; (fuse(trace,inc,41),fuse(inc,trace,41));&quot;,</span>
+<span id="L264">        &quot;41\n42\n(42, 42)&quot;,</span>
+<span id="L265">    );</span>
+<span id="L266">    agrees(</span>
+<span id="L267">        &quot;call :: (i32 -&gt;{IO} i32) -&gt; i32 -&gt;{IO} i32 { (f,n) =&gt; f(n) }</span>
+<span id="L268">        inc :: (x) =&gt; x+1;</span>
+<span id="L269">        main :: () =&gt; call(inc, 2);&quot;,</span>
+<span id="L270">        &quot;3&quot;,</span>
+<span id="L271">    );</span>
+<span id="L272">    agrees(</span>
+<span id="L273">        &quot;run :: (i32 -&gt;{IO, ..e} i32) -&gt; i32 -&gt;{IO, ..e} i32 { (f,n) =&gt; f(n) }</span>
+<span id="L274">        main :: () =&gt; run(trace,1);&quot;,</span>
+<span id="L275">        &quot;1\n1&quot;,</span>
+<span id="L276">    );</span>
+<span id="L277">    agrees(</span>
+<span id="L278">        &quot;ignore :: (i32 -&gt;{e} i32) -&gt; i32 -&gt;{e} i32 { (_,n) =&gt; n }</span>
+<span id="L279">        main :: () =&gt; ignore(trace,1);&quot;,</span>
+<span id="L280">        &quot;1&quot;,</span>
+<span id="L281">    );</span>
+<span id="L282">    for source in [</span>
+<span id="L283">        &quot;fuse :: (f,g,x) =&gt; g(f(x)); inc :: (x) =&gt; x+1; pure :: () -&gt; i32 { () =&gt; fuse(inc,trace,1) }&quot;,</span>
+<span id="L284">        &quot;call :: (i32 -&gt; i32) -&gt; i32 { (f) =&gt; f(2) } main :: () =&gt; call(trace);&quot;,</span>
+<span id="L285">        &quot;call :: (i32 -&gt;{FFI} i32) -&gt; i32 -&gt;{FFI} i32 { (f,x) =&gt; f(x) } main :: () =&gt; call(trace,3);&quot;,</span>
+<span id="L286">    ] {</span>
+<span id="L287">        assert_eq!(eidosc::check(source).unwrap_err().code, &quot;E304&quot;);</span>
+<span id="L288">    }</span>
+<span id="L289">}</span>
+<span id="L290"></span>
+<span id="L291">#[test]</span>
+<span id="L292">fn quantified_callbacks_share_effects_across_argument_groups() {</span>
+<span id="L293">    let source = r#&quot;</span>
+<span id="L294">        use :: (forall a. a -&gt;{e} a) -&gt; (forall b. b -&gt;{e} b) -&gt;{e} (i32, bool) {</span>
+<span id="L295">            (f,g) =&gt; (f(42),g(true))</span>
+<span id="L296">        }</span>
+<span id="L297">        three :: (forall f,a. (forall b. b -&gt;{e} b) -&gt; f(a) -&gt;{e} f(a)) -&gt;</span>
+<span id="L298">            (forall c. c -&gt;{e} c) -&gt;{e} (Array(i32),Option(bool)) {</span>
+<span id="L299">            (k,f) =&gt; (k(f,[42]),k(f,Some(true)))</span>
+<span id="L300">        }</span>
+<span id="L301">    &quot;#;</span>
+<span id="L302">    agrees(</span>
+<span id="L303">        &amp;format!(</span>
+<span id="L304">            &quot;{source} main :: () {{</span>
+<span id="L305">        a := use(x=&gt;x);</span>
+<span id="L306">        b := use(trace);</span>
+<span id="L307">        (use(x=&gt;x,trace),use(trace,x=&gt;x),a(trace),b(x=&gt;x),use(x=&gt;x)(trace),</span>
+<span id="L308">            three(fn(id,x){{id(x)}})(trace))</span>
+<span id="L309">    }}&quot;</span>
+<span id="L310">        ),</span>
+<span id="L311">        &quot;true\n42\ntrue\n42\ntrue\n[42]\nSome(true)\n((42, true), (42, true), (42, true), (42, true), (42, true), ([42], Some(true)))&quot;,</span>
+<span id="L312">    );</span>
+<span id="L313">    for call in [&quot;use(x=&gt;x,trace)&quot;, &quot;use(trace,x=&gt;x)&quot;, &quot;use(x=&gt;x)(trace)&quot;] {</span>
+<span id="L314">        let bad = format!(&quot;{source} main :: () -&gt; (i32,bool) {{ () =&gt; {call} }}&quot;);</span>
+<span id="L315">        assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E304&quot;);</span>
+<span id="L316">    }</span>
+<span id="L317">}</span>
+<span id="L318"></span>
+<span id="L319">#[test]</span>
+<span id="L320">fn direct_and_passed_functions_agree_on_grouping_and_effect_order() {</span>
+<span id="L321">    agrees(</span>
+<span id="L322">        r#&quot;</span>
+<span id="L323">        add :: i32 -&gt; i32 -&gt; i32 { (x,y) =&gt; x+y }</span>
+<span id="L324">        answer :: () =&gt; 42;</span>
+<span id="L325">        zipWith :: (a -&gt; b -&gt; c) -&gt; List(a) -&gt; List(b) -&gt; List(c) {</span>
+<span id="L326">            (_,Nil,_) =&gt; Nil,</span>
+<span id="L327">            (_,Cons(_,_),Nil) =&gt; Nil,</span>
+<span id="L328">            (f,Cons(x,xs),Cons(y,ys)) =&gt; Cons(f(x,y),zipWith(f,xs,ys)),</span>
+<span id="L329">        }</span>
+<span id="L330">        pairSum :: i32 -&gt; i32 -&gt;{IO} i32 { (x,y) =&gt; trace(x+y) }</span>
+<span id="L331">        stage :: i32 -&gt;{IO} i32 -&gt; i32 { (x) =&gt; add(trace(x)) }</span>
+<span id="L332">        invoke :: (f) =&gt; f(trace(2),trace(3));</span>
+<span id="L333">        main :: () {</span>
+<span id="L334">            saved := answer;</span>
+<span id="L335">            (saved(),answer(),answer(()),zipWith(add,Cons(1,Nil),Cons(2,Nil)),</span>
+<span id="L336">             pairSum(trace(2),trace(3)),stage(trace(2),trace(3)),</span>
+<span id="L337">             invoke(pairSum),invoke(stage))</span>
+<span id="L338">        }</span>
+<span id="L339">        &quot;#,</span>
+<span id="L340">        &quot;2\n3\n5\n2\n2\n3\n2\n3\n5\n2\n2\n3\n(42, 42, 42, Cons(3, Nil), 5, 5, 5, 5)&quot;,</span>
+<span id="L341">    );</span>
+<span id="L342">}</span>
+<span id="L343"></span>
+<span id="L344">#[test]</span>
+<span id="L345">fn chained_sugar_and_explicit_bindings_keep_the_same_trace() {</span>
+<span id="L346">    agrees(</span>
+<span id="L347">        r#&quot;</span>
+<span id="L348">        add :: (x,y) =&gt; x+y;</span>
+<span id="L349">        measure :: (x) =&gt; ((x-1,x+1),0);</span>
+<span id="L350">        step :: () { _ := trace(9); add(1) }</span>
+<span id="L351">        example :: () {</span>
+<span id="L352">            ((lo,hi),_) := measure(trace(2));</span>
+<span id="L353">            [lo,hi].map(x=&gt;x*2).map(step())</span>
+<span id="L354">        }</span>
+<span id="L355">        expanded :: () {</span>
+<span id="L356">            unpack := match {</span>
+<span id="L357">                (((lo,hi),_)) =&gt; {</span>
+<span id="L358">                    input := [lo,hi];</span>
+<span id="L359">                    doubled := map(fn(x) { x*2 }, input);</span>
+<span id="L360">                    map(step(),doubled)</span>
+<span id="L361">                },</span>
+<span id="L362">            };</span>
+<span id="L363">            unpack(measure(trace(2)))</span>
+<span id="L364">        }</span>
+<span id="L365">        main :: () =&gt; (example(),expanded());</span>
+<span id="L366">        &quot;#,</span>
+<span id="L367">        &quot;2\n9\n2\n9\n([3, 7], [3, 7])&quot;,</span>
+<span id="L368">    );</span>
+<span id="L369">}</span>
+<span id="L370"></span>
+<span id="L371">#[test]</span>
+<span id="L372">fn partial_argument_groups_do_not_start_any_of_the_three_bodies() {</span>
+<span id="L373">    agrees(</span>
+<span id="L374">        r#&quot;</span>
+<span id="L375">        short :: (x,y) =&gt; trace(x+y);</span>
+<span id="L376">        block :: (x,y) { trace(x+y) }</span>
+<span id="L377">        branch :: match { (x,y) =&gt; trace(x+y) }</span>
+<span id="L378">        main :: () {</span>
+<span id="L379">            a := short(trace(1));</span>
+<span id="L380">            b := block(trace(2));</span>
+<span id="L381">            c := branch(trace(3));</span>
+<span id="L382">            _ := trace(0);</span>
+<span id="L383">            (a(10),b(20),c(30),a(40))</span>
+<span id="L384">        }</span>
+<span id="L385">        &quot;#,</span>
+<span id="L386">        &quot;1\n2\n3\n0\n11\n22\n33\n41\n(11, 22, 33, 41)&quot;,</span>
+<span id="L387">    )</span>
+<span id="L388">}</span>
+<span id="L389"></span>
+<span id="L390">#[test]</span>
+<span id="L391">fn parser_combinators_preserve_results_at_compile_time() {</span>
+<span id="L392">    agrees(</span>
+<span id="L393">        r#&quot;</span>
+<span id="L394">        decode :: (xs) =&gt; Parser.parseAll(Parser.many(Parser.token(3)),xs);</span>
+<span id="L395">        main :: () =&gt; (@eval(decode([3,3])),decode([3,3]),@eval(decode([3,4])),decode([3,4]));</span>
+<span id="L396">        &quot;#,</span>
+<span id="L397">        &quot;(Some([3, 3]), Some([3, 3]), None, None)&quot;,</span>
+<span id="L398">    );</span>
+<span id="L399">    let impure = &quot;main :: () =&gt; Parser.parseAll(Parser.satisfy(x=&gt;trace(x)&gt;0),[3]);&quot;;</span>
+<span id="L400">    assert_eq!(eidosc::check(impure).unwrap_err().code, &quot;E304&quot;);</span>
+<span id="L401">}</span>
+<span id="L402"></span>
+<span id="L403">#[test]</span>
+<span id="L404">fn chains_evaluate_receiver_first() {</span>
+<span id="L405">    agrees(</span>
+<span id="L406">        &quot;read :: () { _ := trace(1); [40] } step :: () { _ := trace(2); x =&gt; x + 2 } main :: () =&gt; read().map(step());&quot;,</span>
+<span id="L407">        &quot;1\n2\n[42]&quot;,</span>
+<span id="L408">    )</span>
+<span id="L409">}</span>
+<span id="L410">#[test]</span>
+<span id="L411">fn local_polymorphic_partial() {</span>
+<span id="L412">    agrees(</span>
+<span id="L413">        &quot;first :: (x,y) =&gt; x; main :: () { f := first(42); (f(1), f(true)) }&quot;,</span>
+<span id="L414">        &quot;(42, 42)&quot;,</span>
+<span id="L415">    )</span>
+<span id="L416">}</span>
+<span id="L417">#[test]</span>
+<span id="L418">fn open_effect_row() {</span>
+<span id="L419">    agrees(</span>
+<span id="L420">        &quot;observe :: (i32 -&gt;{e} i32) -&gt; i32 -&gt;{IO, ..e} i32 { (f, x) =&gt; trace(f(x)) } main :: () =&gt; observe(trace,3);&quot;,</span>
+<span id="L421">        &quot;3\n3\n3&quot;,</span>
+<span id="L422">    )</span>
+<span id="L423">}</span>
+<span id="L424">#[test]</span>
+<span id="L425">fn nested_derivation() {</span>
+<span id="L426">    agrees(</span>
+<span id="L427">        &quot;@derive(Functor) Wrap :: union(a) { Wrap(List(Option(a))) } main :: () =&gt; map(x =&gt; x+1, Wrap(Cons(Some(1), Nil)));&quot;,</span>
+<span id="L428">        &quot;Wrap(Cons(Some(2), Nil))&quot;,</span>
+<span id="L429">    )</span>
+<span id="L430">}</span>
+<span id="L431">#[test]</span>
+<span id="L432">fn macro_hygiene() {</span>
+<span id="L433">    agrees(</span>
+<span id="L434">        &quot;dup :: macro Syntax(Expr) -&gt; Syntax(Expr) { (input) =&gt; quote { saved := $input; (saved,saved) } } main :: () { saved := 7; @dup(trace(saved)) }&quot;,</span>
+<span id="L435">        &quot;7\n(7, 7)&quot;,</span>
+<span id="L436">    )</span>
+<span id="L437">}</span>
+<span id="L438">#[test]</span>
+<span id="L439">fn saturation_runs_body_before_next_argument() {</span>
+<span id="L440">    agrees(</span>
+<span id="L441">        &quot;add :: (x,y) =&gt; x+y; stage :: (x) =&gt; add(trace(x)); pair :: (x,y) =&gt; trace(x+y); main :: () =&gt; (stage(trace(2),trace(3)), pair(trace(2))(trace(3)));&quot;,</span>
+<span id="L442">        &quot;2\n2\n3\n2\n3\n5\n(5, 5)&quot;,</span>
+<span id="L443">    )</span>
+<span id="L444">}</span>
+<span id="L445">#[test]</span>
+<span id="L446">fn masks_select_each_lane() {</span>
+<span id="L447">    agrees(</span>
+<span id="L448">        &quot;choose :: Simd(i32,4) -&gt; Simd(i32,4) -&gt; Simd(i32,4) { (x,y) =&gt; select(x &lt; y, x, y) } main :: () =&gt; lanes(choose(load([2,4,1,6],0) orelse splat(0),splat(3)));&quot;,</span>
+<span id="L449">        &quot;[2, 3, 1, 3]&quot;,</span>
+<span id="L450">    )</span>
+<span id="L451">}</span>
+<span id="L452"></span>
+<span id="L453">#[test]</span>
+<span id="L454">fn macro_resolves_nested_calls_and_patterns_at_definition_site() {</span>
+<span id="L455">    agrees(</span>
+<span id="L456">        r#&quot;</span>
+<span id="L457">        M :: module {</span>
+<span id="L458">            pub Item :: union { Item(i32) }</span>
+<span id="L459">            pub adjust :: i32 -&gt; i32 { (x) =&gt; x+10 }</span>
+<span id="L460">            pub helper :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L461">                (x) =&gt; quote { match { (Item(z)) =&gt; adjust(z) }(Item($x)) }</span>
+<span id="L462">            }</span>
+<span id="L463">            pub outer :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L464">                (x) =&gt; quote { saved := @helper($x); (saved, $x) }</span>
+<span id="L465">            }</span>
+<span id="L466">        }</span>
+<span id="L467">        Item :: union { Item(Text) }</span>
+<span id="L468">        helper :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { 0 } }</span>
+<span id="L469">        adjust :: (x) =&gt; x+1;</span>
+<span id="L470">        main :: () { saved := 5; @M.outer(adjust(saved)) }</span>
+<span id="L471">    &quot;#,</span>
+<span id="L472">        &quot;(16, 6)&quot;,</span>
+<span id="L473">    );</span>
+<span id="L474">}</span>
+<span id="L475"></span>
+<span id="L476">#[test]</span>
+<span id="L477">fn derive_maps_every_occurrence_in_visible_products_and_sums() {</span>
+<span id="L478">    agrees(</span>
+<span id="L479">        r#&quot;</span>
+<span id="L480">        Pair :: union(a,b) { Both(a,b), Left(a), EmptyPair }</span>
+<span id="L481">        @derive(Functor) Frame :: union(a) { Frame(Pair(a,Option(a)), (a,Text,a), Option(Pair(a,a))) }</span>
+<span id="L482">        main :: () =&gt; map(x =&gt; x+1, Frame(Both(1,Some(2)), (3,&quot;tag&quot;,4), Some(Left(5))));</span>
+<span id="L483">    &quot;#,</span>
+<span id="L484">        &quot;Frame(Both(2, Some(3)), (4, \&quot;tag\&quot;, 5), Some(Left(6)))&quot;,</span>
+<span id="L485">    );</span>
+<span id="L486">}</span>
+<span id="L487"></span>
+<span id="L488">#[test]</span>
+<span id="L489">fn derive_maps_recursive_fields_and_constrained_constructors() {</span>
+<span id="L490">    agrees(</span>
+<span id="L491">        r#&quot;</span>
+<span id="L492">        @derive(Functor) Tree :: union(a) { Leaf(a), Fork(Tree(a),Tree(a)) }</span>
+<span id="L493">        @derive(Functor) Branch :: union(f,a) { Branch(f(a), f(a)) }</span>
+<span id="L494">        main :: () =&gt; map(x =&gt; x+1, Branch(Leaf(1),Fork(Leaf(2), Leaf(3))));</span>
+<span id="L495">    &quot;#,</span>
+<span id="L496">        &quot;Branch(Leaf(2), Fork(Leaf(3), Leaf(4)))&quot;,</span>
+<span id="L497">    );</span>
+<span id="L498">}</span>
+<span id="L499"></span>
+<span id="L500">#[test]</span>
+<span id="L501">fn syntax_functions_compose_checked_quotes_before_runtime() {</span>
+<span id="L502">    agrees(</span>
+<span id="L503">        r#&quot;</span>
+<span id="L504">        plusOne :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L505">            (x) =&gt; quote { $x + 1 }</span>
+<span id="L506">        }</span>
+<span id="L507">        choose :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L508">            (x) if (Syntax.isLiteral(x)) =&gt; plusOne(x),</span>
+<span id="L509">            (x) =&gt; { f := quote { fn(y) { y * 2 } }; Syntax.apply(f, x) }</span>
+<span id="L510">        }</span>
+<span id="L511">        main :: () =&gt; (@choose(4), @choose(trace(5)));</span>
+<span id="L512">    &quot;#,</span>
+<span id="L513">        &quot;5\n(5, 10)&quot;,</span>
+<span id="L514">    );</span>
+<span id="L515">}</span>
+<span id="L516"></span>
+<span id="L517">#[test]</span>
+<span id="L518">fn token_macros_split_top_level_groups_and_keep_caller_scope() {</span>
+<span id="L519">    agrees(</span>
+<span id="L520">        r#&quot;</span>
+<span id="L521">        pair :: macro Syntax(Tokens) -&gt; Syntax(Expr) {</span>
+<span id="L522">            (tokens) =&gt; match {</span>
+<span id="L523">                (None) =&gt; Syntax.error(tokens, &quot;expected a semicolon&quot;),</span>
+<span id="L524">                (Some((l,r))) =&gt; {</span>
+<span id="L525">                    x := Syntax.parse(l);</span>
+<span id="L526">                    y := Syntax.parse(r);</span>
+<span id="L527">                    quote { ($x,$y) }</span>
+<span id="L528">                },</span>
+<span id="L529">            }(Syntax.split(tokens,&quot;;&quot;))</span>
+<span id="L530">        }</span>
+<span id="L531">        main :: () {</span>
+<span id="L532">            x := 12;</span>
+<span id="L533">            @pair{ { x := 7; (x, &quot;a;b&quot;) }; @pair{ x; (x+1) * 2 } }</span>
+<span id="L534">        }</span>
+<span id="L535">    &quot;#,</span>
+<span id="L536">        r#&quot;((7, &quot;a;b&quot;), (12, 26))&quot;#,</span>
+<span id="L537">    );</span>
+<span id="L538">}</span>
+<span id="L539"></span>
+<span id="L540">#[test]</span>
+<span id="L541">fn standard_do_uses_protocol_short_circuit_and_lexical_shadowing() {</span>
+<span id="L542">    agrees(</span>
+<span id="L543">        r#&quot;</span>
+<span id="L544">        step :: (x) =&gt; @do{</span>
+<span id="L545">            n &lt;- parseInt(x);</span>
+<span id="L546">            n &lt;- Some(n+2);</span>
+<span id="L547">            Some(n*3)</span>
+<span id="L548">        };</span>
+<span id="L549">        main :: () =&gt; (step(&quot;4&quot;),step(&quot;invalid&quot;),@do{</span>
+<span id="L550">            n &lt;- Err(&quot;failed&quot;);</span>
+<span id="L551">            Ok(n/0)</span>
+<span id="L552">        });</span>
+<span id="L553">    &quot;#,</span>
+<span id="L554">        r#&quot;(Some(18), None, Err(&quot;failed&quot;))&quot;#,</span>
+<span id="L555">    );</span>
+<span id="L556">}</span>
+<span id="L557"></span>
+<span id="L558">#[test]</span>
+<span id="L559">fn quoted_token_groups_keep_spliced_identifiers_hygienic() {</span>
+<span id="L560">    agrees(</span>
+<span id="L561">        r#&quot;</span>
+<span id="L562">        add :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L563">            (x) =&gt; quote { @do{ n &lt;- Some(2); Some(n+$x) } }</span>
+<span id="L564">        }</span>
+<span id="L565">        main :: () { n := 40; @add(n) }</span>
+<span id="L566">    &quot;#,</span>
+<span id="L567">        &quot;Some(42)&quot;,</span>
+<span id="L568">    );</span>
+<span id="L569">}</span>
+<span id="L570"></span>
+<span id="L571">#[test]</span>
+<span id="L572">fn reflected_kinds_and_fields_select_the_qualified_constructor() {</span>
+<span id="L573">    agrees(</span>
+<span id="L574">        r#&quot;</span>
+<span id="L575">        Data :: module {</span>
+<span id="L576">            pub Box :: union(f,a) { Value(f(a)), Empty }</span>
+<span id="L577">        }</span>
+<span id="L578">        Value :: union { Value(Text) }</span>
+<span id="L579">        wrap :: macro Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L580">            (ty, x) =&gt; match {</span>
+<span id="L581">                (Declaration(_, Cons((_, ArrowKind(ValueKind, ValueKind)), _),</span>
+<span id="L582">                    Cons(Constructor(_, make, Cons(AppliedType(NamedType(_),NamedType(_)),Nil)),_)))</span>
+<span id="L583">                    =&gt; Syntax.apply(make,x),</span>
+<span id="L584">                (_) =&gt; quote { 0 },</span>
+<span id="L585">            }(Syntax.reflect(ty))</span>
+<span id="L586">        }</span>
+<span id="L587">        main :: () =&gt; @wrap(Data.Box, Some(trace(21)));</span>
+<span id="L588">    &quot;#,</span>
+<span id="L589">        &quot;21\nValue(Some(21))&quot;,</span>
+<span id="L590">    );</span>
+<span id="L591">}</span>
+<span id="L592"></span>
+<span id="L593">#[test]</span>
+<span id="L594">fn a_user_declaration_macro_registers_a_checked_instance() {</span>
+<span id="L595">    agrees(</span>
+<span id="L596">        r#&quot;</span>
+<span id="L597">        Label :: protocol(a: Type) { label: a -&gt; Text; }</span>
+<span id="L598">        autoLabel :: macro Declaration(Syntax(Expr)) -&gt; Implementation(Syntax(Expr)) {</span>
+<span id="L599">            (Declaration(_,_,_)) =&gt; {</span>
+<span id="L600">                method := quote { fn(x) { @typeName(x) } };</span>
+<span id="L601">                Implementation(&quot;Label&quot;,Nil,Cons((&quot;label&quot;,method),Nil))</span>
+<span id="L602">            }</span>
+<span id="L603">        }</span>
+<span id="L604">        @derive(autoLabel) Packet :: union(a) { Packet(a) }</span>
+<span id="L605">        main :: () =&gt; label(Packet(1));</span>
+<span id="L606">    &quot;#,</span>
+<span id="L607">        r#&quot;&quot;Packet(i32)&quot;&quot;#,</span>
+<span id="L608">    );</span>
+<span id="L609">}</span>
+<span id="L610"></span>
+<span id="L611">#[test]</span>
+<span id="L612">fn protocol_parameters_do_not_capture_instance_parameters() {</span>
+<span id="L613">    for implementation in [</span>
+<span id="L614">        &quot;@derive(Functor) Pair :: union(a,b) { Pair(a,b) }&quot;,</span>
+<span id="L615">        &quot;Pair :: union(a,b) { Pair(a,b) } impl Functor(Pair(a)) { map :: match { (g,Pair(v,x)) =&gt; Pair(v,g(x)) } }&quot;,</span>
+<span id="L616">    ] {</span>
+<span id="L617">        agrees(</span>
+<span id="L618">            &amp;format!(r#&quot;{implementation} main :: () =&gt; map(x =&gt; x+1, Pair(&quot;tag&quot;,1));&quot;#),</span>
+<span id="L619">            r#&quot;Pair(&quot;tag&quot;, 2)&quot;#,</span>
+<span id="L620">        );</span>
+<span id="L621">    }</span>
+<span id="L622">}</span>
+<span id="L623"></span>
+<span id="L624">#[test]</span>
+<span id="L625">fn typed_macros_receive_bound_values_in_source_order() {</span>
+<span id="L626">    agrees(</span>
+<span id="L627">        r#&quot;</span>
+<span id="L628">        selectTyped :: macro Typed(a) -&gt; Typed(i32) -&gt; Typed(i32) {</span>
+<span id="L629">            (x,y) =&gt; match {</span>
+<span id="L630">                (NamedType(&quot;Text&quot;)) =&gt; quote { $y + $y },</span>
+<span id="L631">                (_) =&gt; quote { 0 }</span>
+<span id="L632">            }(Syntax.typeOf(x))</span>
+<span id="L633">        }</span>
+<span id="L634">        main :: () =&gt; (@selectTyped(trace(&quot;a&quot;),trace(3)), @selectTyped(trace(4),trace(5)));</span>
+<span id="L635">    &quot;#,</span>
+<span id="L636">        &quot;\&quot;a\&quot;\n3\n4\n5\n(6, 0)&quot;,</span>
+<span id="L637">    );</span>
+<span id="L638">}</span>
+<span id="L639"></span>
+<span id="L640">#[test]</span>
+<span id="L641">fn standard_typed_macro_eliminates_reflection_but_keeps_the_argument() {</span>
+<span id="L642">    let s = r#&quot;</span>
+<span id="L643">        make :: i32 -&gt;{IO} Simd(i32,8) { (x) =&gt; splat(trace(x)) }</span>
+<span id="L644">        main :: () =&gt; @lanesOf(make(2));</span>
+<span id="L645">    &quot;#;</span>
+<span id="L646">    agrees(s, &quot;2\n8&quot;);</span>
+<span id="L647">    let p = CheckedProgram::analyze(s).unwrap();</span>
+<span id="L648">    assert!(!p.expanded().contains(&quot;@lanesOf&quot;));</span>
+<span id="L649">    assert!(!p.ir().contains(&quot;Syntax.&quot;));</span>
+<span id="L650">    for source in [</span>
+<span id="L651">        &quot;main :: () =&gt; @lanesOf(7);&quot;,</span>
+<span id="L652">        &quot;main :: () =&gt; @lanesOf(splat(1));&quot;,</span>
+<span id="L653">    ] {</span>
+<span id="L654">        assert_eq!(eidosc::check(source).unwrap_err().code, &quot;E502&quot;);</span>
+<span id="L655">    }</span>
+<span id="L656">}</span>
+<span id="L657"></span>
+<span id="L658">#[test]</span>
+<span id="L659">fn constants_reify_only_the_active_variant_and_nested_fields() {</span>
+<span id="L660">    let s = r#&quot;</span>
+<span id="L661">        M :: module {</span>
+<span id="L662">            pub Tree :: opaque union(a) { End, Fork(a, Tree(a)) }</span>
+<span id="L663">            pub make :: i32 -&gt; Tree(Option(i32)) {</span>
+<span id="L664">                (n) =&gt; Fork(Some(n),Fork(None,End))</span>
+<span id="L665">            }</span>
+<span id="L666">            pub inspect :: Tree(Option(i32)) -&gt; Option(i32) {</span>
+<span id="L667">                (Fork(Some(n),Fork(None,End))) =&gt; Some(n),</span>
+<span id="L668">                (_) =&gt; None</span>
+<span id="L669">            }</span>
+<span id="L670">        }</span>
+<span id="L671">        main :: () {</span>
+<span id="L672">            (tree, values) := @eval((M.make(7), [parseInt(&quot;1&quot;), parseInt(&quot;bad&quot;)]));</span>
+<span id="L673">            (tree, M.inspect(tree), values)</span>
+<span id="L674">        }</span>
+<span id="L675">    &quot;#;</span>
+<span id="L676">    agrees(s, &quot;(&lt;opaque&gt;, Some(7), [Some(1), None])&quot;);</span>
+<span id="L677">    let p = CheckedProgram::analyze(s).unwrap();</span>
+<span id="L678">    assert!(!p.ir().contains(&quot;call @M.make&quot;));</span>
+<span id="L679">}</span>
+<span id="L680"></span>
+<span id="L681">#[test]</span>
+<span id="L682">fn vector_and_mask_constants_are_materialized_without_runtime_loads() {</span>
+<span id="L683">    let s = r#&quot;</span>
+<span id="L684">        make :: i32 -&gt; Simd(i32,4) {</span>
+<span id="L685">            (n) =&gt; load([n,2,3,4],0) orelse splat(0)</span>
+<span id="L686">        }</span>
+<span id="L687">        main :: () {</span>
+<span id="L688">            xs := @eval(make(1));</span>
+<span id="L689">            m := @eval(make(1) &lt; splat(3));</span>
+<span id="L690">            lanes(select(m,xs,splat(0)))</span>
+<span id="L691">        }</span>
+<span id="L692">    &quot;#;</span>
+<span id="L693">    agrees(s, &quot;[1, 2, 0, 0]&quot;);</span>
+<span id="L694">    let p = CheckedProgram::analyze(s).unwrap();</span>
+<span id="L695">    let ir = p.compile_llvm(Some(&quot;main&quot;), None).unwrap().source;</span>
+<span id="L696">    assert!(ir.contains(&quot;insertelement &lt;4 x i1&gt;&quot;));</span>
+<span id="L697">}</span>
+<span id="L698"></span>
+<span id="L699">#[test]</span>
+<span id="L700">fn compile_time_and_runtime_calls_share_generic_specializations() {</span>
+<span id="L701">    agrees(</span>
+<span id="L702">        r#&quot;</span>
+<span id="L703">        twice :: (x) =&gt; x+x;</span>
+<span id="L704">        narrow :: i8 -&gt; i8 { (x) =&gt; twice(x) }</span>
+<span id="L705">        describe :: (x) =&gt; @typeName(x);</span>
+<span id="L706">        main :: () =&gt; (@eval(narrow(100)), narrow(100),</span>
+<span id="L707">                       @eval(describe(1)),describe(1),</span>
+<span id="L708">                       @eval(@eval(2+3)*2));</span>
+<span id="L709">    &quot;#,</span>
+<span id="L710">        r#&quot;(-56, -56, &quot;i32&quot;, &quot;i32&quot;, 10)&quot;#,</span>
+<span id="L711">    );</span>
+<span id="L712">}</span>
+<span id="L713"></span>
+<span id="L714">#[test]</span>
+<span id="L715">fn constant_non_finite_numbers_and_signed_zero_survive_reification() {</span>
+<span id="L716">    agrees(</span>
+<span id="L717">        r#&quot;</span>
+<span id="L718">        main :: () =&gt; (@eval(1.0/0.0), @eval(0.0/0.0), @eval(-0.0));</span>
+<span id="L719">    &quot;#,</span>
+<span id="L720">        &quot;(inf, NaN, -0.0)&quot;,</span>
+<span id="L721">    );</span>
+<span id="L722">}</span>
+<span id="L723"></span>
+<span id="L724">#[test]</span>
+<span id="L725">fn nested_declarations_cannot_suppress_the_prelude_instance() {</span>
+<span id="L726">    agrees(</span>
+<span id="L727">        r#&quot;</span>
+<span id="L728">        Local :: module {</span>
+<span id="L729">            pub Functor :: protocol(f: Type -&gt; Type) { size: f(i32) -&gt; i32; }</span>
+<span id="L730">            impl Functor(Option) {</span>
+<span id="L731">                size :: match { (Some(n)) =&gt; n, (None) =&gt; 0 }</span>
+<span id="L732">            }</span>
+<span id="L733">        }</span>
+<span id="L734">        Other :: module {</span>
+<span id="L735">            pub Option :: union(a) { Value(a) }</span>
+<span id="L736">            impl Functor(Option) {</span>
+<span id="L737">                map :: match { (f, Value(x)) =&gt; Value(f(x)) }</span>
+<span id="L738">            }</span>
+<span id="L739">        }</span>
+<span id="L740">        main :: () =&gt; (Local.size(Some(7)), map(x =&gt; x+1, Some(2)), map(x =&gt; x+2, Other.Value(3)));</span>
+<span id="L741">        &quot;#,</span>
+<span id="L742">        &quot;(7, Some(3), Value(5))&quot;,</span>
+<span id="L743">    );</span>
+<span id="L744">}</span>
+<span id="L745"></span>
+<span id="L746">#[test]</span>
+<span id="L747">fn module_qualified_methods_have_distinct_dictionaries_and_dynamic_slots() {</span>
+<span id="L748">    agrees(</span>
+<span id="L749">        r#&quot;</span>
+<span id="L750">        A :: module {</span>
+<span id="L751">            pub Score :: protocol(a: Type) { score: a -&gt; i32; }</span>
+<span id="L752">            impl Score(i32) { score :: (n) =&gt; n+10; }</span>
+<span id="L753">            pub run :: dyn Score -&gt; i32 { (value) =&gt; score(value) }</span>
+<span id="L754">        }</span>
+<span id="L755">        B :: module {</span>
+<span id="L756">            pub Score :: protocol(a: Type) { score: a -&gt; i32; }</span>
+<span id="L757">            impl Score(i32) { score :: (n) =&gt; n+20; }</span>
+<span id="L758">        }</span>
+<span id="L759">        main :: () =&gt; (A.score(1), B.score(2), A.run(@pack(A.Score,3)), B.score(@pack(B.Score,4)));</span>
+<span id="L760">    &quot;#,</span>
+<span id="L761">        &quot;(11, 22, 13, 24)&quot;,</span>
+<span id="L762">    );</span>
+<span id="L763">}</span>
+<span id="L764"></span>
+<span id="L765">#[test]</span>
+<span id="L766">fn recursive_comparisons_agree_on_booleans_records_and_vector_fields() {</span>
+<span id="L767">    agrees(</span>
+<span id="L768">        r#&quot;</span>
+<span id="L769">        a :: match { (x,y,true) =&gt; x == y, (x,y,false) =&gt; b(x,y,true) }</span>
+<span id="L770">        b :: (x,y,z) =&gt; a(x,y,z);</span>
+<span id="L771">        smaller :: (x,y) =&gt; x &lt; y;</span>
+<span id="L772">        test :: Simd(i32,4) -&gt; Simd(i32,4) -&gt; (bool,bool,bool) {</span>
+<span id="L773">            (x,y) =&gt; (a(Some([x]),Some([x]),false),b((x,y),(y,x),true),a(x&lt;y,x!=y,true))</span>
+<span id="L774">        }</span>
+<span id="L775">        main :: () =&gt; (test(splat(1),splat(2)), smaller(false,true), true &gt;= false);</span>
+<span id="L776">        &quot;#,</span>
+<span id="L777">        &quot;((true, false, true), true, true)&quot;,</span>
+<span id="L778">    );</span>
+<span id="L779">}</span>
+<span id="L780"></span>
+<span id="L781">#[test]</span>
+<span id="L782">fn callbacks_preserve_effects_and_do_not_reuse_closed_handles() {</span>
+<span id="L783">    agrees(</span>
+<span id="L784">        r#&quot;</span>
+<span id="L785">        test :: i32 -&gt;{FFI} Option((Option(i32),bool,Option(i32),bool)) {</span>
+<span id="L786">            (n) =&gt; {</span>
+<span id="L787">                k := Callback.register(x =&gt; x+n)?;</span>
+<span id="L788">                before := Callback.invoke(k,2);</span>
+<span id="L789">                done := Callback.unregister(k);</span>
+<span id="L790">                after := Callback.invoke(k,3);</span>
+<span id="L791">                Some((before,done,after,Callback.unregister(k)))</span>
+<span id="L792">            }</span>
+<span id="L793">        }</span>
+<span id="L794">        main :: () =&gt; (test(40), Callback.withRegistered(x =&gt; trace(x), k =&gt; Callback.invoke(k,7)));</span>
+<span id="L795">    &quot;#,</span>
+<span id="L796">        &quot;7\n(Some((Some(42), true, None, false)), Some(Some(7)))&quot;,</span>
+<span id="L797">    );</span>
+<span id="L798">}</span>
+<span id="L799"></span>
+<span id="L800">#[test]</span>
+<span id="L801">fn polymorphic_recursion_uses_a_fresh_instance_for_declared_signatures() {</span>
+<span id="L802">    agrees(</span>
+<span id="L803">        r#&quot;</span>
+<span id="L804">        rotate :: a -&gt; b -&gt; i32 -&gt; Text {</span>
+<span id="L805">            (x,_,0) =&gt; show(x),</span>
+<span id="L806">            (x,y,n) =&gt; rotate(y,x,n-1)</span>
+<span id="L807">        }</span>
+<span id="L808">        forward :: (x,y,n) =&gt; through(x,y,n);</span>
+<span id="L809">        through :: a -&gt; b -&gt; i32 -&gt; Text {</span>
+<span id="L810">            (x,_,0) =&gt; show(x),</span>
+<span id="L811">            (x,y,n) =&gt; forward(y,x,n-1)</span>
+<span id="L812">        }</span>
+<span id="L813">        main :: () =&gt; (rotate(1,true,2),rotate(1,true,3),through([2],false,3),forward([2],false,4));</span>
+<span id="L814">    &quot;#,</span>
+<span id="L815">        r#&quot;(&quot;1&quot;, &quot;true&quot;, &quot;false&quot;, &quot;[2]&quot;)&quot;#,</span>
+<span id="L816">    );</span>
+<span id="L817">    let err = eidosc::check(</span>
+<span id="L818">        &quot;</span>
+<span id="L819">        flip :: a -&gt; b -&gt; i32 -&gt; bool where Equatable(a) {</span>
+<span id="L820">            (x,_,0) =&gt; x==x,</span>
+<span id="L821">            (x,y,n) =&gt; flip(y,x,n-1)</span>
+<span id="L822">        }&quot;,</span>
+<span id="L823">    )</span>
+<span id="L824">    .unwrap_err();</span>
+<span id="L825">    assert_eq!(err.code, &quot;E303&quot;);</span>
+<span id="L826">    assert!(err.message.contains(&quot;Equatable&quot;));</span>
+<span id="L827">}</span>
+<span id="L828"></span>
+<span id="L829">#[test]</span>
+<span id="L830">fn shared_callback_rows_accumulate_effects_in_both_argument_orders() {</span>
+<span id="L831">    let support = r#&quot;</span>
+<span id="L832">        combine :: (i32 -&gt;{e} i32) -&gt; (i32 -&gt;{e} i32) -&gt; i32 -&gt;{e} i32 {</span>
+<span id="L833">            (f,g,x) =&gt; f(g(x))</span>
+<span id="L834">        }</span>
+<span id="L835">        inc :: (x) =&gt; x+1;</span>
+<span id="L836">        foreignFx :: i32 -&gt;{FFI} i32 { (x) =&gt; x+3 }</span>
+<span id="L837">        viaFirst :: (f,x) =&gt; combine(f,trace,x);</span>
+<span id="L838">        viaLast :: (f,x) =&gt; combine(trace,f,x);</span>
+<span id="L839">        viaPartial :: (f,x) =&gt; { p := combine(f); p(trace,x) };</span>
+<span id="L840">        viaDeclared :: (i32 -&gt;{e} i32) -&gt; i32 -&gt;{IO,..e} i32 {</span>
+<span id="L841">            (f,x) =&gt; { p := combine(f); p(trace,x) }</span>
+<span id="L842">        }</span>
+<span id="L843">    &quot;#;</span>
+<span id="L844">    let main = r#&quot;</span>
+<span id="L845">        main :: () {</span>
+<span id="L846">            f := combine(inc);</span>
+<span id="L847">            g := combine(trace);</span>
+<span id="L848">            (combine(inc,trace,1),combine(trace,inc,2),</span>
+<span id="L849">             f(trace,3),f(inc,4),g(foreignFx,5),g(inc,6),</span>
+<span id="L850">             viaFirst(foreignFx,7),viaLast(foreignFx,8),</span>
+<span id="L851">             viaPartial(foreignFx,9),viaDeclared(foreignFx,10),</span>
+<span id="L852">             combine(inc)(trace)(11))</span>
+<span id="L853">        }</span>
+<span id="L854">    &quot;#;</span>
+<span id="L855">    agrees(</span>
+<span id="L856">        &amp;format!(&quot;{support}{main}&quot;),</span>
+<span id="L857">        &quot;1\n3\n3\n8\n7\n7\n11\n9\n10\n11\n(2, 3, 4, 6, 8, 7, 10, 11, 12, 13, 12)&quot;,</span>
+<span id="L858">    );</span>
+<span id="L859">    for body in [</span>
+<span id="L860">        &quot;bad :: () -&gt; i32 { () =&gt; combine(inc,trace,1) }&quot;,</span>
+<span id="L861">        &quot;bad :: () -&gt;{IO} i32 { () =&gt; combine(trace,foreignFx,1) }&quot;,</span>
+<span id="L862">        &quot;bad :: () -&gt;{FFI} i32 { () =&gt; combine(foreignFx,trace,1) }&quot;,</span>
+<span id="L863">        &quot;bad :: () -&gt;{IO} i32 { () =&gt; viaPartial(foreignFx,1) }&quot;,</span>
+<span id="L864">        &quot;bad :: () -&gt; i32 { () =&gt; { g := combine(inc); g(trace,1) } }&quot;,</span>
+<span id="L865">    ] {</span>
+<span id="L866">        assert_eq!(</span>
+<span id="L867">            eidosc::check(&amp;format!(&quot;{support}{body}&quot;)).unwrap_err().code,</span>
+<span id="L868">            &quot;E304&quot;,</span>
+<span id="L869">            &quot;{body}&quot;</span>
+<span id="L870">        );</span>
+<span id="L871">    }</span>
+<span id="L872">}</span>
+<span id="L873"></span>
+<span id="L874">#[test]</span>
+<span id="L875">fn quantified_rows_are_fresh_in_direct_and_indirect_calls() {</span>
+<span id="L876">    let source = r#&quot;</span>
+<span id="L877">        apply :: (i32 -&gt;{r} i32) -&gt; i32 -&gt;{r} i32 { (f,x) =&gt; f(x) }</span>
+<span id="L878">        observe :: (i32 -&gt;{q} i32) -&gt; i32 -&gt;{IO, ..q} i32 { (f,x) =&gt; trace(f(x)) }</span>
+<span id="L879">        inc :: (n) =&gt; n+1;</span>
+<span id="L880">        use :: (forall e. (i32 -&gt;{e} i32) -&gt; i32 -&gt;{e} i32) -&gt;{IO} (i32,i32) {</span>
+<span id="L881">            (h) =&gt; (h(inc,1),h(trace,41))</span>
+<span id="L882">        }</span>
+<span id="L883">        read :: (forall e. (i32 -&gt;{e} i32) -&gt; i32 -&gt;{IO, ..e} i32) -&gt;{IO} (i32,i32) {</span>
+<span id="L884">            (h) =&gt; (h(inc,2),h(trace,42))</span>
+<span id="L885">        }</span>
+<span id="L886">        main :: () {</span>
+<span id="L887">            run := use;</span>
+<span id="L888">            (use(apply),run(apply),read(observe))</span>
+<span id="L889">        }</span>
+<span id="L890">    &quot;#;</span>
+<span id="L891">    agrees(source, &quot;41\n41\n3\n42\n42\n((2, 41), (2, 41), (3, 42))&quot;);</span>
+<span id="L892">    assert_eq!(</span>
+<span id="L893">        eidosc::check(&amp;source.replace(&quot;-&gt;{r}&quot;, &quot;-&gt;{IO}&quot;))</span>
+<span id="L894">            .unwrap_err()</span>
+<span id="L895">            .code,</span>
+<span id="L896">        &quot;E303&quot;</span>
+<span id="L897">    );</span>
+<span id="L898">    assert_eq!(</span>
+<span id="L899">        eidosc::check(&amp;source.replace(&quot;-&gt;{IO} (i32,i32)&quot;, &quot;-&gt; (i32,i32)&quot;))</span>
+<span id="L900">            .unwrap_err()</span>
+<span id="L901">            .code,</span>
+<span id="L902">        &quot;E304&quot;</span>
+<span id="L903">    );</span>
+<span id="L904">}</span>
+<span id="L905"></span>
+<span id="L906">#[test]</span>
+<span id="L907">fn returned_functions_join_effects_without_running_either_branch_early() {</span>
+<span id="L908">    let defs = r#&quot;</span>
+<span id="L909">        id :: (x) =&gt; x;</span>
+<span id="L910">        inc :: (x) =&gt; x+1;</span>
+<span id="L911">        declared :: bool -&gt; i32 -&gt;{IO} i32 {</span>
+<span id="L912">            (true) =&gt; trace,</span>
+<span id="L913">            (false) =&gt; inc</span>
+<span id="L914">        }</span>
+<span id="L915">        inferred :: match { (false) =&gt; id, (true) =&gt; trace }</span>
+<span id="L916">    &quot;#;</span>
+<span id="L917">    agrees(</span>
+<span id="L918">        &amp;format!(</span>
+<span id="L919">            &quot;{defs} {}&quot;,</span>
+<span id="L920">            r#&quot;</span>
+<span id="L921">        main :: () {</span>
+<span id="L922">            f := inferred(false);</span>
+<span id="L923">            g := inferred(true);</span>
+<span id="L924">            _ := trace(0);</span>
+<span id="L925">            (f(true),f(1),g(42),g(false),declared(false,1),declared(true,2))</span>
+<span id="L926">        }</span>
+<span id="L927">    &quot;#</span>
+<span id="L928">        ),</span>
+<span id="L929">        &quot;0\n42\nfalse\n2\n(true, 1, 42, false, 2, 2)&quot;,</span>
+<span id="L930">    );</span>
+<span id="L931">    for main in [</span>
+<span id="L932">        &quot;bad :: () -&gt; i32 { () =&gt; inferred(false,1) }&quot;,</span>
+<span id="L933">        &quot;bad :: () -&gt; i32 -&gt; i32 { () =&gt; trace }&quot;,</span>
+<span id="L934">        &quot;bad :: () -&gt; i32 -&gt;{FFI} i32 { () =&gt; trace }&quot;,</span>
+<span id="L935">    ] {</span>
+<span id="L936">        assert_eq!(</span>
+<span id="L937">            eidosc::check(&amp;format!(&quot;{defs} {main}&quot;)).unwrap_err().code,</span>
+<span id="L938">            &quot;E304&quot;</span>
+<span id="L939">        );</span>
+<span id="L940">    }</span>
+<span id="L941">}</span>
+<span id="L942"></span>
+<span id="L943">#[test]</span>
+<span id="L944">fn higher_order_branch_arguments_must_be_valid_for_all_alternatives() {</span>
+<span id="L945">    let defs = r#&quot;</span>
+<span id="L946">        pure :: (i32 -&gt; i32) -&gt; i32 { (f) =&gt; f(1) }</span>
+<span id="L947">        noisy :: (i32 -&gt;{IO} i32) -&gt;{IO} i32 { (f) =&gt; trace(f(2)) }</span>
+<span id="L948">        inc :: (x) =&gt; x+1;</span>
+<span id="L949">        left :: match { (true) =&gt; noisy, (false) =&gt; pure }</span>
+<span id="L950">        right :: match { (false) =&gt; pure, (true) =&gt; noisy }</span>
+<span id="L951">    &quot;#;</span>
+<span id="L952">    agrees(</span>
+<span id="L953">        &amp;format!(</span>
+<span id="L954">            &quot;{defs} main :: () =&gt; (left(false,inc),left(true,inc),right(false,inc),right(true,inc));&quot;</span>
+<span id="L955">        ),</span>
+<span id="L956">        &quot;3\n3\n(2, 3, 2, 3)&quot;,</span>
+<span id="L957">    );</span>
+<span id="L958">    for bad in [</span>
+<span id="L959">        &quot;bad :: () =&gt; left(true,trace);&quot;,</span>
+<span id="L960">        &quot;bad :: () =&gt; right(false,trace);&quot;,</span>
+<span id="L961">        &quot;bad :: () -&gt; i32 { () =&gt; left(false,inc) }&quot;,</span>
+<span id="L962">        &quot;bad :: () -&gt; i32 { () =&gt; { f := Some(inc) orelse trace; f(1) } }&quot;,</span>
+<span id="L963">        &quot;bad :: () -&gt; i32 { () =&gt; { f := get([inc,trace],0) orelse inc; f(1) } }&quot;,</span>
+<span id="L964">        &quot;bad :: () -&gt; i32 { () =&gt; { f : i32 -&gt;{IO} i32 = inc; f(1) } }&quot;,</span>
+<span id="L965">        &quot;bad :: () { f : i32 -&gt; i32 = trace; f(1) }&quot;,</span>
+<span id="L966">    ] {</span>
+<span id="L967">        assert_eq!(</span>
+<span id="L968">            eidosc::check(&amp;format!(&quot;{defs} {bad}&quot;)).unwrap_err().code,</span>
+<span id="L969">            &quot;E304&quot;,</span>
+<span id="L970">            &quot;{bad}&quot;</span>
+<span id="L971">        );</span>
+<span id="L972">    }</span>
+<span id="L973">}</span>
+<span id="L974"></span>
+<span id="L975">#[test]</span>
+<span id="L976">fn quantified_effect_inclusion_never_solves_a_rigid_tail() {</span>
+<span id="L977">    let defs = r#&quot;</span>
+<span id="L978">        id :: (x) =&gt; x;</span>
+<span id="L979">        both :: (forall a. a -&gt;{IO} a) -&gt;{IO} (i32,bool) { (f) =&gt; (f(42),f(true)) }</span>
+<span id="L980">        every :: (forall e. i32 -&gt;{e} i32) -&gt; i32 { (f) =&gt; f(1) }</span>
+<span id="L981">    &quot;#;</span>
+<span id="L982">    agrees(</span>
+<span id="L983">        &amp;format!(&quot;{defs} main :: () =&gt; (both(id),both(trace),every(id));&quot;),</span>
+<span id="L984">        &quot;42\ntrue\n((42, true), (42, true), 1)&quot;,</span>
+<span id="L985">    );</span>
+<span id="L986">    for arg in [&quot;trace&quot;, &quot;fn(x) { trace(x) }&quot;] {</span>
+<span id="L987">        let bad = format!(&quot;{defs} main :: () =&gt; every({arg});&quot;);</span>
+<span id="L988">        assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E303&quot;);</span>
+<span id="L989">    }</span>
+<span id="L990">}</span>
+<span id="L991"></span>
+<span id="L992">#[test]</span>
+<span id="L993">fn alternative_polymorphic_functions_keep_the_effect_of_the_supplied_callback() {</span>
+<span id="L994">    let defs = r#&quot;</span>
+<span id="L995">        first :: (f,x) =&gt; f(x);</span>
+<span id="L996">        second :: (f,x) =&gt; f(x);</span>
+<span id="L997">        choose :: match { (true) =&gt; first, (false) =&gt; second }</span>
+<span id="L998">        inc :: (x) =&gt; x+1;</span>
+<span id="L999">        pure :: (i32 -&gt; i32) -&gt; i32 -&gt; i32 { (f,x) =&gt; f(x) }</span>
+<span id="L1000">        logger :: (i32 -&gt;{IO} i32) -&gt; i32 -&gt;{IO} i32 { (f,x) =&gt; f(x) }</span>
+<span id="L1001">        quiet :: () -&gt; i32 { () =&gt; choose(true,inc,41) }</span>
+<span id="L1002">    &quot;#;</span>
+<span id="L1003">    let main = r#&quot;</span>
+<span id="L1004">        main :: () {</span>
+<span id="L1005">            a := get([first,second],1) orelse first;</span>
+<span id="L1006">            b := Some(second) orelse first;</span>
+<span id="L1007">            c := Some(first) orelse logger;</span>
+<span id="L1008">            (quiet(),choose(false,trace,1),a(trace,2),b(trace,3),c(trace,4),a(inc,5))</span>
+<span id="L1009">        }</span>
+<span id="L1010">    &quot;#;</span>
+<span id="L1011">    agrees(&amp;format!(&quot;{defs} {main}&quot;), &quot;1\n2\n3\n4\n(42, 1, 2, 3, 4, 6)&quot;);</span>
+<span id="L1012">    for bad in [</span>
+<span id="L1013">        &quot;bad :: () -&gt; i32 { () =&gt; choose(false,trace,1) }&quot;,</span>
+<span id="L1014">        &quot;bad :: () { f := Some(first) orelse pure; f(trace,1) }&quot;,</span>
+<span id="L1015">        &quot;bad :: () { f := Some(pure) orelse second; f(trace,1) }&quot;,</span>
+<span id="L1016">        &quot;bad :: () -&gt; i32 { () =&gt; { f := get([first,second],0) orelse first; f(trace,1) } }&quot;,</span>
+<span id="L1017">    ] {</span>
+<span id="L1018">        assert_eq!(</span>
+<span id="L1019">            eidosc::check(&amp;format!(&quot;{defs} {bad}&quot;)).unwrap_err().code,</span>
+<span id="L1020">            &quot;E304&quot;,</span>
+<span id="L1021">            &quot;{bad}&quot;</span>
+<span id="L1022">        );</span>
+<span id="L1023">    }</span>
+<span id="L1024">}</span>
+<span id="L1025"></span>
+<span id="L1026">#[test]</span>
+<span id="L1027">fn standard_syntax_macros_preserve_order_hygiene_and_short_circuiting() {</span>
+<span id="L1028">    agrees(</span>
+<span id="L1029">        include_str!(&quot;../examples/comprehensions.eidos&quot;),</span>
+<span id="L1030">        &quot;1\n2\n[(2, 1), (3, 1), (3, 2)]&quot;,</span>
+<span id="L1031">    );</span>
+<span id="L1032">    agrees(</span>
+<span id="L1033">        r#&quot;</span>
+<span id="L1034">        capture :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L1035">            (input) =&gt; quote { @collect{ x &lt;- [1,2]; $input + x } }</span>
+<span id="L1036">        }</span>
+<span id="L1037">        main :: () {</span>
+<span id="L1038">            x := 40;</span>
+<span id="L1039">            acc := 0;</span>
+<span id="L1040">            xs := @capture(x);</span>
+<span id="L1041">            append := Array.append(xs);</span>
+<span id="L1042">            ys := @collect{ x &lt;- [1,2]; x &lt;- range(x,x+2); x+acc };</span>
+<span id="L1043">            (@when(trace(false), 1/0, trace(x)),ys,xs,append(43),append(44),</span>
+<span id="L1044">             @eval(@collect{ x &lt;- range(0,5); if x%2==0; x*x }))</span>
+<span id="L1045">        }</span>
+<span id="L1046">    &quot;#,</span>
+<span id="L1047">        &quot;false\n40\n(40, [1, 2, 2, 3], [41, 42], [41, 42, 43], [41, 42, 44], [0, 4, 16])&quot;,</span>
+<span id="L1048">    );</span>
+<span id="L1049">}</span>
+<span id="L1050"></span>
+<span id="L1051">#[test]</span>
+<span id="L1052">fn sequential_folds_and_filters_propagate_effects_only_at_saturation() {</span>
+<span id="L1053">    agrees(</span>
+<span id="L1054">        r#&quot;</span>
+<span id="L1055">        main :: () {</span>
+<span id="L1056">            keep := filter(fn(x){ trace(x)&gt;0 });</span>
+<span id="L1057">            sum := fold(fn(acc,x){trace(acc+x)},0);</span>
+<span id="L1058">            _ := trace(9);</span>
+<span id="L1059">            total := sum(keep([1,0,2]));</span>
+<span id="L1060">            (total,@collect{ x &lt;- [1,2]; if trace(x&gt;1); trace(x+40) })</span>
+<span id="L1061">        }</span>
+<span id="L1062">    &quot;#,</span>
+<span id="L1063">        &quot;9\n1\n0\n2\n1\n3\nfalse\ntrue\n42\n(3, [42])&quot;,</span>
+<span id="L1064">    );</span>
+<span id="L1065">    for source in [</span>
+<span id="L1066">        &quot;pure :: () -&gt; Array(i32) { () =&gt; @collect{ x &lt;- [1,2]; trace(x) } }&quot;,</span>
+<span id="L1067">        &quot;main :: () =&gt; @eval(@collect{ x &lt;- [1,2]; trace(x) });&quot;,</span>
+<span id="L1068">        &quot;main :: () =&gt; Parallel.join(fn(){filter(fn(x){trace(x)&gt;0},[1])},fn(){0});&quot;,</span>
+<span id="L1069">    ] {</span>
+<span id="L1070">        assert_eq!(eidosc::check(source).unwrap_err().code, &quot;E304&quot;, &quot;{source}&quot;);</span>
+<span id="L1071">    }</span>
+<span id="L1072">}</span>
+<span id="L1073"></span>
+<span id="L1074">#[test]</span>
+<span id="L1075">fn text_unicode_boundaries_and_empty_patterns_agree_at_both_stages() {</span>
+<span id="L1076">    agrees(</span>
+<span id="L1077">        r#&quot;</span>
+<span id="L1078">        cut :: Text -&gt; Array(Option(Text)) {</span>
+<span id="L1079">            (s) =&gt; [Text.slice(s,0,0), Text.slice(s,0,1), Text.slice(s,2,3), Text.slice(s,3,7),</span>
+<span id="L1080">                Text.slice(s,7,7), Text.slice(s,7,3), Text.slice(s,0,8),</span>
+<span id="L1081">                Text.slice(s,18446744073709551615,18446744073709551615)]</span>
+<span id="L1082">        }</span>
+<span id="L1083">        main :: () {</span>
+<span id="L1084">            s := &quot;海🌱&quot;;</span>
+<span id="L1085">            (cut(s), cut(s) == @eval(cut(&quot;海🌱&quot;)), Text.split(&quot;&quot;, s), Text.split(&quot;&quot;, &quot;&quot;),</span>
+<span id="L1086">             Text.lines(&quot;&quot;), Text.lines(&quot;a\r\n\nb\r&quot;), Text.join(&quot;,&quot;, []), Text.isEmpty(Text.trim(&quot;　 \t&quot;)),</span>
+<span id="L1087">             @eval(Text.replace(&quot;aa&quot;, &quot;c&quot;,&quot;aaaaa&quot;)), Text.concat([&quot;x&quot;, &quot;\0&quot;, &quot;y&quot;]),</span>
+<span id="L1088">             Text.scalarCount(&quot;é&quot;), Text.byteLength(&quot;é&quot;),</span>
+<span id="L1089">             @eval(Text.fromBytes([0,10,226,152,128])), @eval(Text.fromBytes([237,160,128])))</span>
+<span id="L1090">        }</span>
+<span id="L1091">    &quot;#,</span>
+<span id="L1092">        r#&quot;([Some(&quot;&quot;), None, None, Some(&quot;🌱&quot;), Some(&quot;&quot;), None, None, None], true, [&quot;&quot;, &quot;海&quot;, &quot;🌱&quot;, &quot;&quot;], [&quot;&quot;, &quot;&quot;], [], [&quot;a&quot;, &quot;&quot;, &quot;b\r&quot;], &quot;&quot;, true, &quot;cca&quot;, &quot;x\0y&quot;, 2, 3, Some(&quot;\0\n☀&quot;), None)&quot;#,</span>
+<span id="L1093">    );</span>
+<span id="L1094">}</span>
+<span id="L1095"></span>
+<span id="L1096">#[test]</span>
+<span id="L1097">fn text_predicates_and_join_keep_argument_order() {</span>
+<span id="L1098">    agrees(</span>
+<span id="L1099">        r#&quot;</span>
+<span id="L1100">        @noalloc check :: Text -&gt; (bool,bool,bool,bool,usize,usize) {</span>
+<span id="L1101">            (s) =&gt; (Text.startsWith(&quot;a&quot;,s), Text.endsWith(&quot;海&quot;,s), Text.contains(&quot;🌱&quot;,s),</span>
+<span id="L1102">                    Text.contains(&quot;🪴&quot;,s), Text.byteLength(s), Text.scalarCount(s))</span>
+<span id="L1103">        }</span>
+<span id="L1104">        main :: () {</span>
+<span id="L1105">            s := Text.join(trace(&quot;🌱&quot;), [trace(&quot;a&quot;),trace(&quot;海&quot;)]);</span>
+<span id="L1106">            (check(s), Text.split(trace(&quot;🌱&quot;), trace(s)), Text.slice(trace(s),trace(1),trace(5)))</span>
+<span id="L1107">        }</span>
+<span id="L1108">    &quot;#,</span>
+<span id="L1109">        &quot;\&quot;🌱\&quot;\n\&quot;a\&quot;\n\&quot;海\&quot;\n\&quot;🌱\&quot;\n\&quot;a🌱海\&quot;\n\&quot;a🌱海\&quot;\n1\n5\n((true, true, true, false, 8, 3), [\&quot;a\&quot;, \&quot;海\&quot;], Some(\&quot;🌱\&quot;))&quot;,</span>
+<span id="L1110">    );</span>
+<span id="L1111">}</span>
+<span id="L1112"></span>
+<span id="L1113">#[test]</span>
+<span id="L1114">fn text_join_accounts_for_separators_before_allocating_at_compile_time() {</span>
+<span id="L1115">    let src =</span>
+<span id="L1116">        r#&quot;main :: () =&gt; @eval(Text.join(&quot;abcdefghijklmnopqrst&quot;,range(0,6000).map(x=&gt;&quot;x&quot;)));&quot;#;</span>
+<span id="L1117">    let error = CheckedProgram::analyze(src).err().unwrap();</span>
+<span id="L1118">    assert_eq!(error.code, &quot;E503&quot;);</span>
+<span id="L1119">    assert!(error.message.contains(&quot;125980&quot;), &quot;{}&quot;, error.message);</span>
+<span id="L1120">}</span>
+<span id="L1121"></span>
+<span id="L1122">#[test]</span>
+<span id="L1123">fn unrelated_protocol_implementations_can_receive_a_dynamic_object() {</span>
+<span id="L1124">    agrees(</span>
+<span id="L1125">        r#&quot;</span>
+<span id="L1126">        P :: protocol(a: Type){ read:a -&gt; i32; }</span>
+<span id="L1127">        Q :: protocol(a: Type){ next:a -&gt; i32; }</span>
+<span id="L1128">        impl P(i32){ read :: (x)=&gt;x; }</span>
+<span id="L1129">        impl Q(dyn P){ next :: (p)=&gt;read(p)+1; }</span>
+<span id="L1130">        go :: (x) =&gt; next(x);</span>
+<span id="L1131">        repack :: (x) =&gt; @pack(Q,x);</span>
+<span id="L1132">        @noalloc same :: dyn P -&gt; dyn P { (x) =&gt; @pack(P,x) }</span>
+<span id="L1133">        main :: () {</span>
+<span id="L1134">            p := @pack(P,41);</span>
+<span id="L1135">            (next(p),go(p),next(@pack(Q,p)),next(repack(p)),read(same(p)), @eval(next(@pack(P,41))))</span>
+<span id="L1136">        }</span>
+<span id="L1137">    &quot;#,</span>
+<span id="L1138">        &quot;(42, 42, 42, 42, 41, 42)&quot;,</span>
+<span id="L1139">    );</span>
+<span id="L1140">}</span>
+<span id="L1141"></span>
+<span id="L1142">#[test]</span>
+<span id="L1143">fn dynamic_protocol_methods_require_closed_receiver_effects() {</span>
+<span id="L1144">    let src = &quot;P :: protocol(a:Type){ read:a -&gt;{e} i32; } impl P(i32){read :: (x)=&gt;x;} main :: () =&gt; read(@pack(P,7));&quot;;</span>
+<span id="L1145">    let error = eidosc::check(src).unwrap_err();</span>
+<span id="L1146">    assert_eq!(error.code, &quot;E301&quot;);</span>
+<span id="L1147">    assert!(error.message.contains(&quot;closed effects&quot;));</span>
+<span id="L1148">    agrees(</span>
+<span id="L1149">        &amp;src.replace(&quot;{e}&quot;, &quot;{IO}&quot;).replace(&quot;=&gt;x;&quot;, &quot;=&gt;trace(x);&quot;),</span>
+<span id="L1150">        &quot;7\n7&quot;,</span>
+<span id="L1151">    );</span>
+<span id="L1152">}</span>
+<span id="L1153"></span>
+<span id="L1154">#[test]</span>
+<span id="L1155">fn derived_accessors_and_json_agree_in_all_execution_modes() {</span>
+<span id="L1156">    agrees(</span>
+<span id="L1157">        r#&quot;</span>
+<span id="L1158">        @derive(Accessors, Serialize)</span>
+<span id="L1159">        Row :: union(a) { Row(label: Text, items: Array(a)) }</span>
+<span id="L1160">        @derive(Serialize)</span>
+<span id="L1161">        Tree :: union { Leaf(i32), Node(Tree,Tree) }</span>
+<span id="L1162">        make :: () =&gt; Row(&quot;海\n\&quot;\\\0&quot;, [Node(Leaf(1), Leaf(2))]);</span>
+<span id="L1163">        main :: () {</span>
+<span id="L1164">            value := make();</span>
+<span id="L1165">            expected := &quot;{\&quot;Row\&quot;:{\&quot;label\&quot;:\&quot;海\\u000a\\\&quot;\\\\\\u0000\&quot;,\&quot;items\&quot;:[{\&quot;Node\&quot;:{\&quot;field0\&quot;:{\&quot;Leaf\&quot;:{\&quot;field0\&quot;:1}},\&quot;field1\&quot;:{\&quot;Leaf\&quot;:{\&quot;field0\&quot;:2}}}}]}}&quot;;</span>
+<span id="L1166">            (Row.label(value) == &quot;海\n\&quot;\\\0&quot;, len(Row.items(value)),</span>
+<span id="L1167">              serialize(value) == expected, @eval(serialize(make())) == expected,</span>
+<span id="L1168">              serialize([true,false]) == &quot;[true,false]&quot;,serialize(1.25) == &quot;1.25&quot;)</span>
+<span id="L1169">        }</span>
+<span id="L1170">    &quot;#,</span>
+<span id="L1171">        &quot;(true, 1, true, true, true, true)&quot;,</span>
+<span id="L1172">    );</span>
+<span id="L1173">}</span>
+<span id="L1174"></span>
+<span id="L1175">#[test]</span>
+<span id="L1176">fn opaque_values_are_hidden_even_in_nested_results_and_traces() {</span>
+<span id="L1177">    agrees(</span>
+<span id="L1178">        r#&quot;</span>
+<span id="L1179">        Port :: module {</span>
+<span id="L1180">            pub Port :: opaque union { Port(u16) }</span>
+<span id="L1181">            pub create :: () -&gt; Port { () =&gt; Port(80) }</span>
+<span id="L1182">        }</span>
+<span id="L1183">        main :: () {</span>
+<span id="L1184">            p := trace(Port.create());</span>
+<span id="L1185">            (Some(p), show([p]), show(Set.insert(Set.empty(), 4)), @eval(show(Port.create())))</span>
+<span id="L1186">        }</span>
+<span id="L1187">    &quot;#,</span>
+<span id="L1188">        &quot;&lt;opaque&gt;\n(Some(&lt;opaque&gt;), \&quot;[&lt;opaque&gt;]\&quot;, \&quot;&lt;opaque&gt;\&quot;, \&quot;&lt;opaque&gt;\&quot;)&quot;,</span>
+<span id="L1189">    );</span>
+<span id="L1190">}</span>
+<span id="L1191"></span>
+<span id="L1192">#[test]</span>
+<span id="L1193">fn logical_container_equality_ignores_shape_and_preserves_values() {</span>
+<span id="L1194">    agrees(</span>
+<span id="L1195">        r#&quot;</span>
+<span id="L1196">        sample :: () {</span>
+<span id="L1197">            a := fold(Set.insert, Set.empty(), [1,2,3,4]);</span>
+<span id="L1198">            b := fold(Set.insert, Set.empty(), [4,3,2,1]);</span>
+<span id="L1199">            m := fold(fn(t,k) { Dict.insert(t,k,k) }, Dict.empty(), [1,2,3,4]);</span>
+<span id="L1200">            n := fold(fn(t,k) { Dict.insert(t,k,k) }, Dict.empty(), [4,3,2,1]);</span>
+<span id="L1201">            q := fold(Queue.enqueue, Queue.empty(), [1,2,3]);</span>
+<span id="L1202">            r := match {</span>
+<span id="L1203">                (None) =&gt; Queue.empty(),</span>
+<span id="L1204">                (Some((_, rest))) =&gt; Queue.enqueue(rest,3),</span>
+<span id="L1205">            }(Queue.dequeue(fold(Queue.enqueue, Queue.empty(), [0,1,2])));</span>
+<span id="L1206">            (a == b, m == n, q == r, [Some(q)] == [Some(r)], Set.insert(Set.remove(a,2),2) == b,</span>
+<span id="L1207">             m != Dict.insert(n,2,0), a != Set.remove(b,1), q != fold(Queue.enqueue,Queue.empty(),[1,3,2]))</span>
+<span id="L1208">        }</span>
+<span id="L1209">        main :: () =&gt; (sample(), @eval(sample()));</span>
+<span id="L1210">    &quot;#,</span>
+<span id="L1211">        &amp;format!(</span>
+<span id="L1212">            &quot;({0}, {0})&quot;,</span>
+<span id="L1213">            &quot;(true, true, true, true, true, true, true, true)&quot;</span>
+<span id="L1214">        ),</span>
+<span id="L1215">    );</span>
+<span id="L1216">}</span>
+<span id="L1217"></span>
+<span id="L1218">#[test]</span>
+<span id="L1219">fn scoped_callback_tokens_cannot_be_stored_captured_or_returned() {</span>
+<span id="L1220">    for body in [&quot;k&quot;, &quot;Some(k)&quot;, &quot;x =&gt; Callback.invokeScoped(k,x)&quot;, &quot;show(k)&quot;] {</span>
+<span id="L1221">        let src = format!(&quot;main :: () =&gt; Callback.withScoped(x =&gt; x+1, k =&gt; {body});&quot;);</span>
+<span id="L1222">        assert_eq!(eidosc::check(&amp;src).unwrap_err().code, &quot;E402&quot;, &quot;{src}&quot;);</span>
+<span id="L1223">    }</span>
+<span id="L1224">    agrees(</span>
+<span id="L1225">        r#&quot;</span>
+<span id="L1226">        main :: () =&gt; Callback.withScoped(x =&gt; x+1, k =&gt; {</span>
+<span id="L1227">            v := Callback.invokeScoped(k,41)?;</span>
+<span id="L1228">            Callback.withScoped(x =&gt; x+v, inner =&gt; Callback.invokeScoped(inner,0))</span>
+<span id="L1229">        });</span>
+<span id="L1230">    &quot;#,</span>
+<span id="L1231">        &quot;Some(Some(Some(42)))&quot;,</span>
+<span id="L1232">    );</span>
+<span id="L1233">}</span>
+<span id="L1234"></span>
+<span id="L1235">#[test]</span>
+<span id="L1236">fn recursive_constraints_preserve_nested_quantified_effects() {</span>
+<span id="L1237">    let defs = r#&quot;</span>
+<span id="L1238">        run :: (forall a. a -&gt;{e} a) -&gt; i32 -&gt; List(i32) -&gt;{e} bool {</span>
+<span id="L1239">            (_,0,xs) =&gt; xs == Nil,</span>
+<span id="L1240">            (f,n,xs) =&gt; step(f,n,xs)</span>
+<span id="L1241">        }</span>
+<span id="L1242">        step :: (forall b. b -&gt;{e} b) -&gt; i32 -&gt; List(i32) -&gt;{e} bool {</span>
+<span id="L1243">            (f,n,xs) =&gt; {</span>
+<span id="L1244">                _ := f(n);</span>
+<span id="L1245">                _ := f(xs == Nil);</span>
+<span id="L1246">                run(f,n-1,xs)</span>
+<span id="L1247">            }</span>
+<span id="L1248">        }</span>
+<span id="L1249">    &quot;#;</span>
+<span id="L1250">    for call in [&quot;run(trace,2,Nil)&quot;, &quot;run(trace)(2,Nil)&quot;, &quot;run(trace,2)(Nil)&quot;] {</span>
+<span id="L1251">        agrees(</span>
+<span id="L1252">            &amp;format!(&quot;{defs} main :: () =&gt; {call};&quot;),</span>
+<span id="L1253">            &quot;2\ntrue\n1\ntrue\ntrue&quot;,</span>
+<span id="L1254">        );</span>
+<span id="L1255">        let bad = format!(&quot;{defs} main :: () -&gt; bool {{ () =&gt; {call} }}&quot;);</span>
+<span id="L1256">        let error = eidosc::check(&amp;bad).unwrap_err();</span>
+<span id="L1257">        assert_eq!(error.code, &quot;E304&quot;);</span>
+<span id="L1258">        assert!(error.at &gt;= defs.len());</span>
+<span id="L1259">    }</span>
+<span id="L1260">}</span>
+<span id="L1261"></span>
+<span id="L1262">#[test]</span>
+<span id="L1263">fn container_equality_handles_empty_large_and_nonreflexive_values() {</span>
+<span id="L1264">    agrees(</span>
+<span id="L1265">        r#&quot;</span>
+<span id="L1266">        main :: () {</span>
+<span id="L1267">            q := fold(Queue.enqueue, Queue.empty(), range(0,256));</span>
+<span id="L1268">            m := fold(fn(tree,x) { Dict.insert(tree,x,x) }, Dict.empty(),range(0,128));</span>
+<span id="L1269">            nan := Queue.enqueue(Queue.empty(),0.0/0.0);</span>
+<span id="L1270">            (q == q, m != Dict.insert(m,0,7), m != Dict.empty(), q != Queue.empty(),</span>
+<span id="L1271">             nan == nan, [m] == [m], [q] == [q])</span>
+<span id="L1272">        }</span>
+<span id="L1273">    &quot;#,</span>
+<span id="L1274">        &quot;(true, true, true, true, false, true, true)&quot;,</span>
+<span id="L1275">    );</span>
+<span id="L1276">}</span>
+<span id="L1277"></span>
+<span id="L1278">#[test]</span>
+<span id="L1279">fn integer_widths_across_native_backends() {</span>
+<span id="L1280">    agrees(&quot;</span>
+<span id="L1281">        twice :: UInt(n) -&gt; UInt(n) { (x) =&gt; x + x }</span>
+<span id="L1282">        next :: u24 -&gt; u24 { (x) =&gt; x + 1 }</span>
+<span id="L1283">        lower :: i7 -&gt; i7 { (x) =&gt; x - 1 }</span>
+<span id="L1284">        sample :: u257 -&gt; (u257,u257,u257,Option(u257),u257) {</span>
+<span id="L1285">            (x) =&gt; (x*x, x/3, x%3, checkedMul(x,x), saturatingMul(x,x))</span>
+<span id="L1286">        }</span>
+<span id="L1287">        f :: UInt(7) -&gt; u7 { (x) =&gt; twice(x) }</span>
+<span id="L1288">        main :: () =&gt; (f(100),next(16777215), lower(-64), sample(340282366920938463463374607431768211456));&quot;,</span>
+<span id="L1289">        &quot;(72, 0, 63, (115792089237316195423570985008687907853269984665640564039457584007913129639936, 113427455640312821154458202477256070485, 1, Some(115792089237316195423570985008687907853269984665640564039457584007913129639936), 115792089237316195423570985008687907853269984665640564039457584007913129639936))&quot;);</span>
+<span id="L1290">}</span>
+<span id="L1291"></span>
+<span id="L1292">#[test]</span>
+<span id="L1293">fn signed_wide_and_unaligned_integer_storage() {</span>
+<span id="L1294">    agrees(&quot;</span>
+<span id="L1295">        min :: i65 -&gt; bool { (-18446744073709551616) =&gt; true, (_) =&gt; false }</span>
+<span id="L1296">        signed :: i65 -&gt; (i65,i65,i65,Option(i65),i65,bool) {</span>
+<span id="L1297">            (x) =&gt; (x / 3, x % 3, x * 2, checkedMul(x,2), saturatingMul(x,2), min(x))</span>
+<span id="L1298">        }</span>
+<span id="L1299">        sum :: i1 -&gt; i1 { (x) =&gt; x + x }</span>
+<span id="L1300">        array :: Array((u7, i65)) -&gt; Array((u7, i65)) {</span>
+<span id="L1301">            (xs) =&gt; xs.map(match { ((x,y)) =&gt; (x+1, y-1) })</span>
+<span id="L1302">        }</span>
+<span id="L1303">        main :: () =&gt; (signed(-18446744073709551616), sum(-1), array([(127,0), (1,18446744073709551615)]));&quot;,</span>
+<span id="L1304">        &quot;((-6148914691236517205, -1, 0, None, -18446744073709551616, true), 0, [(0, -1), (2, 18446744073709551614)])&quot;);</span>
+<span id="L1305">}</span>
+<span id="L1306"></span>
+<span id="L1307">#[test]</span>
+<span id="L1308">fn integer_literals_at_an_abstract_width_must_fit_every_instance() {</span>
+<span id="L1309">    agrees(</span>
+<span id="L1310">        &quot;</span>
+<span id="L1311">        inc :: UInt(n) -&gt; UInt(n) { (x) =&gt; x + 1 }</span>
+<span id="L1312">        negative :: Int(n) -&gt; bool { (x) =&gt; x &lt; 0 }</span>
+<span id="L1313">        one :: u1 -&gt; u1 { (x) =&gt; inc(x) }</span>
+<span id="L1314">        many :: u257 -&gt; u257 { (x) =&gt; inc(x) }</span>
+<span id="L1315">        test :: i65 -&gt; bool { (x) =&gt; negative(x) }</span>
+<span id="L1316">        main :: () =&gt; (one(1), many(41), test(-1), @eval(many(9)));&quot;,</span>
+<span id="L1317">        &quot;(0, 42, true, 10)&quot;,</span>
+<span id="L1318">    );</span>
+<span id="L1319">    assert!(eidosc::check(&quot;inc :: Int(n) -&gt; Int(n) { (x) =&gt; x + 1 }&quot;).is_err());</span>
+<span id="L1320">    assert!(eidosc::check(&quot;inc :: UInt(n) -&gt; UInt(n) { (x) =&gt; x + 2 }&quot;).is_err());</span>
+<span id="L1321">}</span>
+<span id="L1322"></span>
+<span id="L1323">#[test]</span>
+<span id="L1324">fn maximum_width_wraps_and_formats_in_all_backends() {</span>
+<span id="L1325">    let maximum = (num_bigint::BigInt::from(1) &lt;&lt; 65535usize) - 1;</span>
+<span id="L1326">    agrees(</span>
+<span id="L1327">        &quot;</span>
+<span id="L1328">        previous :: u65535 -&gt; u65535 { (x) =&gt; x - 1 }</span>
+<span id="L1329">        main :: () =&gt; previous(0);&quot;,</span>
+<span id="L1330">        &amp;format!(&quot;{maximum}&quot;),</span>
+<span id="L1331">    );</span>
+<span id="L1332">}</span>
+<span id="L1333"></span>
+<span id="L1334">#[test]</span>
+<span id="L1335">fn scalar_conversion_and_endian_roundtrips() {</span>
+<span id="L1336">    agrees(</span>
+<span id="L1337">        include_str!(&quot;fixtures/scalars.eidos&quot;),</span>
+<span id="L1338">        &quot;((1, -25, -26, 30, -62, -8, 0, -1, 7), (None, 16777087, 0, -129, -64), (None, 0, 16777215, 16777216, 63), ([86, 52, 18], [18, 52, 86], Some(1193046), Some(1193046), Some(-1), None), (-18446744073709551616, 127, 63, 0), (-18446744073709551616, 127, 63, 0))&quot;,</span>
+<span id="L1339">    );</span>
+<span id="L1340">}</span>
+<span id="L1341"></span>
+<span id="L1342">#[test]</span>
+<span id="L1343">fn scalar_generic_casts_and_partial_application() {</span>
+<span id="L1344">    agrees(</span>
+<span id="L1345">        include_str!(&quot;fixtures/generic_bits.eidos&quot;),</span>
+<span id="L1346">        &quot;((-18, None, 8, [1, 247], -5, 0), (246, Some(123), -124, [0, 123], 61, 0))&quot;,</span>
+<span id="L1347">    );</span>
+<span id="L1348">}</span>
+<span id="L1349"></span>
+<span id="L1350">#[test]</span>
+<span id="L1351">fn scalar_shift_sign_padding_and_conversion_limits() {</span>
+<span id="L1352">    agrees(&quot;</span>
+<span id="L1353">    @noalloc</span>
+<span id="L1354">    wide :: i257 -&gt; usize -&gt; (i257, i257, u7, Option(i65), u65) {</span>
+<span id="L1355">        (x,n) =&gt; (Int.shiftLeft(x,n), Int.shiftRight(x,n), Int.wrapCast(x), Int.checkedCast(x), Int.saturatingCast(x))</span>
+<span id="L1356">    }</span>
+<span id="L1357">    native :: i32 -&gt; (i32,u8,Option(u64),i64,i32,i32) {</span>
+<span id="L1358">        (x) =&gt; (Int.bitNot(x), Int.wrapCast(x), Int.checkedCast(x), Int.wrapCast(x), Int.shiftLeft(x, 32), Int.shiftRight(x, 32))</span>
+<span id="L1359">    }</span>
+<span id="L1360">    narrow :: u1 -&gt; (u1,u1,u1) {</span>
+<span id="L1361">        (x) =&gt; (Int.shiftLeft(x,0), Int.shiftRight(x,1), Int.bitNot(x))</span>
+<span id="L1362">    }</span>
+<span id="L1363">    main :: () =&gt; (wide(-18446744073709551617,3), wide(-1,257), native(-3), narrow(1));&quot;,</span>
+<span id="L1364">    &quot;((-147573952589676412936, -2305843009213693953, 127, None, 0), (0, -1, 127, Some(-1), 0), (2, 253, None, -3, 0, -1), (1, 0, 0))&quot;);</span>
+<span id="L1365">}</span>
+<span id="L1366"></span>
+<span id="L1367">#[test]</span>
+<span id="L1368">fn scalar_decoding_validates_size_and_padding_before_use() {</span>
+<span id="L1369">    agrees(&quot;</span>
+<span id="L1370">    parse :: Array(u8) -&gt; (Option(i9),Option(u9), Array(u8)) {</span>
+<span id="L1371">        (xs) =&gt; (Int.fromBytesBE(xs), Int.fromBytesLE(xs), xs)</span>
+<span id="L1372">    }</span>
+<span id="L1373">    decode :: Array(u8) -&gt; Option(i65) {</span>
+<span id="L1374">        (xs) =&gt; Int.fromBytesLE(xs)</span>
+<span id="L1375">    }</span>
+<span id="L1376">    main :: () =&gt; (parse([]), parse([0]), parse([1,1]), parse([2,0]), parse([1,2]), parse([1,2,0]), decode([0,0,0,0,0,0,0,0,1]));&quot;,</span>
+<span id="L1377">    &quot;((None, None, []), (None, None, [0]), (Some(-255), Some(257), [1, 1]), (None, Some(2), [2, 0]), (Some(-254), None, [1, 2]), (None, None, [1, 2, 0]), Some(-18446744073709551616))&quot;);</span>
+<span id="L1378">}</span>
+<span id="L1379"></span>
+<span id="L1380">#[test]</span>
+<span id="L1381">fn scalar_cast_preserves_the_sign_across_machine_word_boundaries() {</span>
+<span id="L1382">    agrees(</span>
+<span id="L1383">        &quot;</span>
+<span id="L1384">    cast :: u128 -&gt; (Option(i128),i128,i128,u257) {</span>
+<span id="L1385">        (x) =&gt; (Int.checkedCast(x),Int.wrapCast(x),Int.saturatingCast(x),Int.wrapCast(x))</span>
+<span id="L1386">    }</span>
+<span id="L1387">    main :: () =&gt; cast(340282366920938463463374607431768211455);&quot;,</span>
+<span id="L1388">        &quot;(None, -1, 170141183460469231731687303715884105727, 340282366920938463463374607431768211455)&quot;,</span>
+<span id="L1389">    );</span>
+<span id="L1390">}</span>
+<span id="L1391"></span>
+<span id="L1392">#[test]</span>
+<span id="L1393">fn scalar_decimal_result_matches_constant_evaluation() {</span>
+<span id="L1394">    let values = &quot;(Ok(-64), Err(Overflow(2)), Err(Overflow(2)), Err(EmptyInput), Err(InvalidDigit(1)), Err(InvalidDigit(1)), Err(NegativeUnsigned), Ok(63), Ok(340282366920938463463374607431768211456))&quot;;</span>
+<span id="L1395">    agrees(</span>
+<span id="L1396">        include_str!(&quot;fixtures/parse_integer.eidos&quot;),</span>
+<span id="L1397">        &amp;format!(&quot;({values}, {values})&quot;),</span>
+<span id="L1398">    );</span>
+<span id="L1399">}</span>
+<span id="L1400"></span>
+<span id="L1401">#[test]</span>
+<span id="L1402">fn scalar_parse_error_patterns_and_preserved_input() {</span>
+<span id="L1403">    agrees(</span>
+<span id="L1404">        r#&quot;</span>
+<span id="L1405">    parse :: Text -&gt; Result(Int.ParseError,u24) { (s) =&gt; Int.parse(s) }</span>
+<span id="L1406">    describe :: Result(Int.ParseError,u24) -&gt; usize {</span>
+<span id="L1407">        (result) =&gt; match {</span>
+<span id="L1408">            (Ok(x)) =&gt; Int.wrapCast(x),</span>
+<span id="L1409">            (Err(Int.EmptyInput)) =&gt; 10,</span>
+<span id="L1410">            (Err(Int.InvalidDigit(index))) =&gt; index,</span>
+<span id="L1411">            (Err(Int.Overflow(index))) =&gt; 100 + index,</span>
+<span id="L1412">            (Err(Int.NegativeUnsigned)) =&gt; 11</span>
+<span id="L1413">        }(result)</span>
+<span id="L1414">    }</span>
+<span id="L1415">    test :: Text -&gt; (usize,Text) { (s) =&gt; (describe(parse(s)),s) }</span>
+<span id="L1416">    main :: () =&gt; (test(&quot;16777216&quot;), test(&quot;12!&quot;),test(&quot;-2&quot;),test(&quot;&quot;),test(&quot;+00042&quot;));</span>
+<span id="L1417">    &quot;#,</span>
+<span id="L1418">        r#&quot;((107, &quot;16777216&quot;), (2, &quot;12!&quot;), (11, &quot;-2&quot;), (10, &quot;&quot;), (42, &quot;+00042&quot;))&quot;#,</span>
+<span id="L1419">    );</span>
+<span id="L1420">}</span>
+<span id="L1421"></span>
+<span id="L1422">#[test]</span>
+<span id="L1423">fn scalar_derived_serialization_preserves_all_decimal_digits() {</span>
+<span id="L1424">    agrees(</span>
+<span id="L1425">        r#&quot;</span>
+<span id="L1426">    @derive(Serialize)</span>
+<span id="L1427">    Packet :: union { Packet(lo:i7, hi:Array(u257), offset:isize, count:usize) }</span>
+<span id="L1428">    packet :: () -&gt; Packet { () =&gt; Packet(-64,[340282366920938463463374607431768211456], -1, 1) }</span>
+<span id="L1429">    main :: () {</span>
+<span id="L1430">        expected := &quot;{\&quot;Packet\&quot;:{\&quot;lo\&quot;:-64,\&quot;hi\&quot;:[340282366920938463463374607431768211456],\&quot;offset\&quot;:-1,\&quot;count\&quot;:1}}&quot;;</span>
+<span id="L1431">        (serialize(packet()) == expected, @eval(serialize(packet())) == expected)</span>
+<span id="L1432">    }</span>
+<span id="L1433">    &quot;#,</span>
+<span id="L1434">        &quot;(true, true)&quot;,</span>
+<span id="L1435">    );</span>
+<span id="L1436">}</span>
+<span id="L1437"></span>
+<span id="L1438">#[test]</span>
+<span id="L1439">fn scalar_reflection_uses_the_concrete_canonical_name() {</span>
+<span id="L1440">    agrees(</span>
+<span id="L1441">        r#&quot;</span>
+<span id="L1442">        inspect :: macro Typed(a) -&gt; Typed(bool) {</span>
+<span id="L1443">            (x) =&gt; match {</span>
+<span id="L1444">                (NamedType(&quot;u257&quot;)) =&gt; quote { true },</span>
+<span id="L1445">                (_) =&gt; quote { false }</span>
+<span id="L1446">            }(Syntax.typeOf(x))</span>
+<span id="L1447">        }</span>
+<span id="L1448">        describe :: UInt(n) -&gt; Text { (x) =&gt; @typeName(x) }</span>
+<span id="L1449">        wide :: () -&gt; UInt(257) { () =&gt; 42 }</span>
+<span id="L1450">        narrow :: () -&gt; u7 { () =&gt; 7 }</span>
+<span id="L1451">        main :: () =&gt; (@inspect(wide()), @inspect(narrow()), describe(wide()), @eval(describe(narrow())));</span>
+<span id="L1452">    &quot;#,</span>
+<span id="L1453">        r#&quot;(true, false, &quot;u257&quot;, &quot;u7&quot;)&quot;#,</span>
+<span id="L1454">    );</span>
+<span id="L1455">}</span>
+<span id="L1456"></span>
+<span id="L1457">#[test]</span>
+<span id="L1458">fn scalar_maximum_width_shift_and_wire_representation() {</span>
+<span id="L1459">    agrees(</span>
+<span id="L1460">        include_str!(&quot;fixtures/max_integer.eidos&quot;),</span>
+<span id="L1461">        &quot;((65535, 8192, Some(-1), Some(-1)), (65535, 8192, Some(-1), Some(-1)))&quot;,</span>
+<span id="L1462">    );</span>
+<span id="L1463">}</span>
+<span id="L1464"></span>
+<span id="L1465">#[test]</span>
+<span id="L1466">fn mixed_integer_record_in_union_array_across_modules() {</span>
+<span id="L1467">    agrees(</span>
+<span id="L1468">        include_str!(&quot;fixtures/integer_layout.eidos&quot;),</span>
+<span id="L1469">        &quot;(([false, false, true], true, false), ([false, false, true], true, false))&quot;,</span>
+<span id="L1470">    );</span>
+<span id="L1471">}</span>
+<span id="L1472"></span>
+<span id="L1473">#[test]</span>
+<span id="L1474">fn scalar_maximum_width_signed_division() {</span>
+<span id="L1475">    agrees(</span>
+<span id="L1476">        include_str!(&quot;fixtures/wide_division.eidos&quot;),</span>
+<span id="L1477">        &quot;((true, Some(-1), true, Some(0)), (true, Some(-1), true, Some(0)))&quot;,</span>
+<span id="L1478">    );</span>
+<span id="L1479">}</span>
+<span id="L1480"></span>
+<span id="L1481">#[test]</span>
+<span id="L1482">fn scalar_integer_bytes_example_matches_documentation() {</span>
+<span id="L1483">    agrees(</span>
+<span id="L1484">        include_str!(&quot;../examples/integer_bytes.eidos&quot;),</span>
+<span id="L1485">        &quot;([18, 52, 86], Some(1193046), (None, 86, 255))&quot;,</span>
+<span id="L1486">    );</span>
+<span id="L1487">}</span>
+<span id="L1488"></span>
+<span id="L1489">#[test]</span>
+<span id="L1490">fn bigint_runtime_exceeds_the_largest_fixed_width() {</span>
+<span id="L1491">    let source = format!(</span>
+<span id="L1492">        r#&quot;</span>
+<span id="L1493">        main :: () {{</span>
+<span id="L1494">            match {{</span>
+<span id="L1495">                (Ok(x)) =&gt; {{</span>
+<span id="L1496">                    y := BigInt.add(x,BigInt.fromInt(1));</span>
+<span id="L1497">                    (Text.byteLength(BigInt.toText(y)), serialize(y) == &quot;1{}&quot;,</span>
+<span id="L1498">                     BigInt.isZero(BigInt.subtract(y,y)), BigInt.toText(x) == &quot;{}&quot;)</span>
+<span id="L1499">                }},</span>
+<span id="L1500">                (Err(_)) =&gt; (0,false,false,false)</span>
+<span id="L1501">            }}(BigInt.parse(&quot;{}&quot;))</span>
+<span id="L1502">        }}&quot;#,</span>
+<span id="L1503">        &quot;0&quot;.repeat(20000),</span>
+<span id="L1504">        &quot;9&quot;.repeat(20000),</span>
+<span id="L1505">        &quot;9&quot;.repeat(20000)</span>
+<span id="L1506">    );</span>
+<span id="L1507">    agrees(&amp;source, &quot;(20001, true, true, true)&quot;);</span>
+<span id="L1508">}</span>
+<span id="L1509"></span>
+<span id="L1510">#[test]</span>
+<span id="L1511">fn bigint_signed_arithmetic_matches_independent_reference() {</span>
+<span id="L1512">    use num_bigint::BigInt;</span>
+<span id="L1513">    let mut pairs = vec![];</span>
+<span id="L1514">    for (x, y) in [</span>
+<span id="L1515">        (0, 0i64),</span>
+<span id="L1516">        (0, -1),</span>
+<span id="L1517">        (1, 0),</span>
+<span id="L1518">        (2, 3),</span>
+<span id="L1519">        (1_000_000_000, 1),</span>
+<span id="L1520">        (-5, 2),</span>
+<span id="L1521">        (i64::MIN, -1),</span>
+<span id="L1522">        (1_000_000_000_000_000_001, -1_000_000_000_000_000_000),</span>
+<span id="L1523">    ] {</span>
+<span id="L1524">        pairs.push((BigInt::from(x), BigInt::from(y)));</span>
+<span id="L1525">    }</span>
+<span id="L1526">    // Divisors near a normalization boundary can overestimate a quotient</span>
+<span id="L1527">    // digit by two. Also exercise prefixes shorter than the divisor.</span>
+<span id="L1528">    let base = BigInt::from(1_000_000_000u64);</span>
+<span id="L1529">    for leading in [1u64, 2, 499_999_999, 500_000_000, 999_999_999] {</span>
+<span id="L1530">        let divisor = BigInt::from(leading) * &amp;base + (&amp;base - 1u8);</span>
+<span id="L1531">        for offset in [-1, 0, 1] {</span>
+<span id="L1532">            let dividend = &amp;divisor * (&amp;base - 1u8) + BigInt::from(offset);</span>
+<span id="L1533">            pairs.push((dividend.clone(), divisor.clone()));</span>
+<span id="L1534">            pairs.push((-dividend, -divisor.clone()));</span>
+<span id="L1535">        }</span>
+<span id="L1536">        pairs.push((divisor.clone(), &amp;divisor * &amp;base));</span>
+<span id="L1537">    }</span>
+<span id="L1538">    let mut state = 0xd52a5b0468ad0ce3u64;</span>
+<span id="L1539">    let mut next = || {</span>
+<span id="L1540">        state ^= state &lt;&lt; 13;</span>
+<span id="L1541">        state ^= state &gt;&gt; 7;</span>
+<span id="L1542">        state ^= state &lt;&lt; 17;</span>
+<span id="L1543">        BigInt::from(state as i64)</span>
+<span id="L1544">    };</span>
+<span id="L1545">    for i in 0..24 {</span>
+<span id="L1546">        let a = (next() &lt;&lt; (i * 13usize)) + next();</span>
+<span id="L1547">        let b = (next() &lt;&lt; (i * 3usize)) + next();</span>
+<span id="L1548">        pairs.push((a, b));</span>
+<span id="L1549">    }</span>
+<span id="L1550">    let mut values = Vec::new();</span>
+<span id="L1551">    let mut expected = Vec::new();</span>
+<span id="L1552">    for (a, b) in pairs {</span>
+<span id="L1553">        values.push(format!(&quot;(\&quot;{a}\&quot;,\&quot;{b}\&quot;)&quot;));</span>
+<span id="L1554">        let (q, r) = if b == BigInt::from(0) {</span>
+<span id="L1555">            (&quot;zero&quot;.to_string(), &quot;zero&quot;.to_string())</span>
+<span id="L1556">        } else {</span>
+<span id="L1557">            ((&amp;a / &amp;b).to_string(), (&amp;a % &amp;b).to_string())</span>
+<span id="L1558">        };</span>
+<span id="L1559">        expected.push(format!(</span>
+<span id="L1560">            &quot;(\&quot;{}\&quot;, \&quot;{}\&quot;, \&quot;{}\&quot;, \&quot;{q}\&quot;, \&quot;{r}\&quot;, {})&quot;,</span>
+<span id="L1561">            &amp;a + &amp;b,</span>
+<span id="L1562">            &amp;a - &amp;b,</span>
+<span id="L1563">            &amp;a * &amp;b,</span>
+<span id="L1564">            a.cmp(&amp;b) as i32</span>
+<span id="L1565">        ));</span>
+<span id="L1566">    }</span>
+<span id="L1567">    let source = format!(</span>
+<span id="L1568">        &quot;{}\nmain :: () =&gt; map(calculate, [{}]);&quot;,</span>
+<span id="L1569">        include_str!(&quot;fixtures/bigint_math.eidos&quot;),</span>
+<span id="L1570">        values.join(&quot;,&quot;)</span>
+<span id="L1571">    );</span>
+<span id="L1572">    agrees(&amp;source, &amp;format!(&quot;[{}]&quot;, expected.join(&quot;, &quot;)));</span>
+<span id="L1573">}</span>
+<span id="L1574"></span>
+<span id="L1575">#[test]</span>
+<span id="L1576">fn bigint_casts_and_constant_evaluation_preserve_signed_minima() {</span>
+<span id="L1577">    agrees(</span>
+<span id="L1578">        r#&quot;</span>
+<span id="L1579">    test :: i65 -&gt; (Text,Option(i65),Option(u7),u7,i7) {</span>
+<span id="L1580">        (v) =&gt; {</span>
+<span id="L1581">            x := BigInt.fromInt(v);</span>
+<span id="L1582">            (BigInt.toText(x), BigInt.checkedCast(x), BigInt.checkedCast(x), BigInt.saturatingCast(x), BigInt.wrapCast(x))</span>
+<span id="L1583">        }</span>
+<span id="L1584">    }</span>
+<span id="L1585">    main :: () =&gt; (test(-18446744073709551616), test(16777215), @eval(test(-3)),test(0));&quot;#,</span>
+<span id="L1586">        r#&quot;((&quot;-18446744073709551616&quot;, Some(-18446744073709551616), None, 0, 0), (&quot;16777215&quot;, Some(16777215), None, 127, -1), (&quot;-3&quot;, Some(-3), None, 0, -3), (&quot;0&quot;, Some(0), Some(0), 0, 0))&quot;#,</span>
+<span id="L1587">    );</span>
+<span id="L1588">}</span>
+<span id="L1589"></span>
+<span id="L1590">#[test]</span>
+<span id="L1591">fn bigint_example_and_errors_are_portable() {</span>
+<span id="L1592">    agrees(</span>
+<span id="L1593">        include_str!(&quot;../examples/bigint.eidos&quot;),</span>
+<span id="L1594">        r#&quot;Ok((&quot;10000000000000000000200000000000000000001&quot;, Ok((&quot;3333333333333333333400000000000000000000&quot;, &quot;1&quot;))))&quot;#,</span>
+<span id="L1595">    );</span>
+<span id="L1596">    agrees(</span>
+<span id="L1597">        r#&quot;</span>
+<span id="L1598">    main :: () {</span>
+<span id="L1599">        x := BigInt.fromInt(-5);</span>
+<span id="L1600">        y := BigInt.fromInt(2);</span>
+<span id="L1601">        (map(BigInt.toText, BigInt.parse(&quot;-00000&quot;)), BigInt.parse(&quot;&quot;), BigInt.parse(&quot;1+&quot;), BigInt.parse(&quot;-&quot;),</span>
+<span id="L1602">            map(BigInt.toText, BigInt.divide(x,y)),map(BigInt.toText, BigInt.remainder(x,y)),</span>
+<span id="L1603">            BigInt.isNegative(BigInt.negate(BigInt.zero())), BigInt.toText(BigInt.abs(x)))</span>
+<span id="L1604">    }&quot;#,</span>
+<span id="L1605">        r#&quot;(Ok(&quot;0&quot;), Err(EmptyInput), Err(InvalidDigit(1)), Err(InvalidDigit(1)), Ok(&quot;-2&quot;), Ok(&quot;-1&quot;), false, &quot;5&quot;)&quot;#,</span>
+<span id="L1606">    );</span>
+<span id="L1607">    assert!(eidosc::check(&quot;main :: () =&gt; BigInt.Parts(true,[]);&quot;).is_err());</span>
+<span id="L1608">}</span>
+<span id="L1609"></span>
+<span id="L1610">#[test]</span>
+<span id="L1611">fn bigint_roundtrip_at_the_maximum_fixed_width() {</span>
+<span id="L1612">    agrees(</span>
+<span id="L1613">        r#&quot;</span>
+<span id="L1614">        high :: () -&gt; u65535 { () =&gt; Int.maxValue() }</span>
+<span id="L1615">        low :: () -&gt; i65535 { () =&gt; Int.minValue() }</span>
+<span id="L1616">        test :: a -&gt; bool where ScalarInteger(a) {</span>
+<span id="L1617">            (x) =&gt; match {</span>
+<span id="L1618">                (Some(y)) =&gt; x == y,</span>
+<span id="L1619">                (None) =&gt; false,</span>
+<span id="L1620">            }(BigInt.checkedCast(BigInt.fromInt(x)))</span>
+<span id="L1621">        }</span>
+<span id="L1622">        main :: () =&gt; (test(high()), test(low()));</span>
+<span id="L1623">    &quot;#,</span>
+<span id="L1624">        &quot;(true, true)&quot;,</span>
+<span id="L1625">    );</span>
+<span id="L1626">}</span>
+<span id="L1627"></span>
+<span id="L1628">#[test]</span>
+<span id="L1629">fn decimal_precision_and_integer_casts() {</span>
+<span id="L1630">    agrees(</span>
+<span id="L1631">        include_str!(&quot;fixtures/decimal_precision.eidos&quot;),</span>
+<span id="L1632">        r#&quot;(Ok(&quot;-0.00012&quot;), Ok(&quot;-12000&quot;), Ok(&quot;1000000&quot;), Err(ZeroPrecision), Ok(-64), Err(Overflow))&quot;#,</span>
+<span id="L1633">    );</span>
+<span id="L1634">    agrees(</span>
+<span id="L1635">        include_str!(&quot;fixtures/decimal_rounding.eidos&quot;),</span>
+<span id="L1636">        r#&quot;(Ok(&quot;-2.34&quot;), Ok(&quot;-2.36&quot;), Ok(&quot;-0.01&quot;), Ok(&quot;0.00&quot;), Err(Inexact), Ok(&quot;0.666666666666667&quot;), Ok(&quot;-66.6&quot;), Err(DivisionByZero))&quot;#,</span>
+<span id="L1637">    );</span>
+<span id="L1638">    agrees(</span>
+<span id="L1639">        include_str!(&quot;../examples/decimal.eidos&quot;),</span>
+<span id="L1640">        r#&quot;(Ok(&quot;3.33&quot;), Ok(&quot;-0.01&quot;), Err(InvalidDigit(3)))&quot;#,</span>
+<span id="L1641">    );</span>
+<span id="L1642">}</span>
+<span id="L1643"></span>
+<span id="L1644">#[test]</span>
+<span id="L1645">fn decimal_large_scales_serialization_and_errors() {</span>
+<span id="L1646">    agrees(</span>
+<span id="L1647">        r#&quot;</span>
+<span id="L1648">        test :: Text -&gt; Text -&gt; Result(Decimal.Error, (Text,Text,Text,Text,i32,usize,Text)) {</span>
+<span id="L1649">            (a,b) =&gt; {</span>
+<span id="L1650">                x := Decimal.parse(a)?;</span>
+<span id="L1651">                y := Decimal.parse(b)?;</span>
+<span id="L1652">                product := Decimal.multiply(x,y)?;</span>
+<span id="L1653">                Ok((serialize(Decimal.add(x,y)), serialize(Decimal.subtract(x,y)), serialize(product),</span>
+<span id="L1654">                    BigInt.toText(Decimal.coefficient(product)), Decimal.compare(x,y), Decimal.scale(product),</span>
+<span id="L1655">                    serialize(Decimal.abs(Decimal.negate(x)))))</span>
+<span id="L1656">            }</span>
+<span id="L1657">        }</span>
+<span id="L1658">        main :: () =&gt; (test(&quot;00010000000000000000000000000000.000&quot;, &quot;-0.00000000000000000000000000010&quot;),</span>
+<span id="L1659">            @eval(test(&quot;-0.00&quot;,&quot;0.0&quot;)),Decimal.parse(&quot;&quot;), Decimal.parse(&quot;-&quot;), Decimal.parse(&quot;2.&quot;),</span>
+<span id="L1660">            Decimal.parse(&quot;.1&quot;), Decimal.parse(&quot;12海&quot;), Decimal.parse(&quot;1..4&quot;),</span>
+<span id="L1661">            Decimal.rescale(Decimal.fromInt(0), Int.maxValue(), Decimal.Exact));</span>
+<span id="L1662">    &quot;#,</span>
+<span id="L1663">        r#&quot;(Ok((&quot;9999999999999999999999999999.99999999999999999999999999990&quot;, &quot;10000000000000000000000000000.00000000000000000000000000010&quot;, &quot;-1.00000000000000000000000000000000&quot;, &quot;-100000000000000000000000000000000&quot;, 1, 32, &quot;10000000000000000000000000000.000&quot;)), Ok((&quot;0.00&quot;, &quot;0.00&quot;, &quot;0.000&quot;, &quot;0&quot;, 0, 3, &quot;0.00&quot;)), Err(EmptyInput), Err(InvalidDigit(1)), Err(InvalidDigit(2)), Err(InvalidDigit(0)), Err(InvalidDigit(2)), Err(InvalidDigit(2)), Err(ScaleOverflow))&quot;#,</span>
+<span id="L1664">    );</span>
+<span id="L1665">}</span>
+<span id="L1666"></span>
+<span id="L1667">#[test]</span>
+<span id="L1668">fn decimal_rounding_modes_match_signed_rational_oracle() {</span>
+<span id="L1669">    let cases = [</span>
+<span id="L1670">        (-21i32, 10),</span>
+<span id="L1671">        (-15, 10),</span>
+<span id="L1672">        (-5, 10),</span>
+<span id="L1673">        (0, 10),</span>
+<span id="L1674">        (5, 10),</span>
+<span id="L1675">        (15, 10),</span>
+<span id="L1676">        (25, 10),</span>
+<span id="L1677">        (9, -10),</span>
+<span id="L1678">        (-30, -10),</span>
+<span id="L1679">        (999, 10),</span>
+<span id="L1680">        (13, 7),</span>
+<span id="L1681">        (-33, -13),</span>
+<span id="L1682">    ];</span>
+<span id="L1683">    let mut expected = Vec::new();</span>
+<span id="L1684">    let mut inputs = Vec::new();</span>
+<span id="L1685">    for (n, d) in cases {</span>
+<span id="L1686">        inputs.push(format!(&quot;({n},{d})&quot;));</span>
+<span id="L1687">        let q = n / d;</span>
+<span id="L1688">        let rem = (n % d).abs();</span>
+<span id="L1689">        let sign = n.signum() * d.signum();</span>
+<span id="L1690">        let mut row = Vec::new();</span>
+<span id="L1691">        for increment in [</span>
+<span id="L1692">            false,</span>
+<span id="L1693">            true,</span>
+<span id="L1694">            sign &lt; 0,</span>
+<span id="L1695">            sign &gt; 0,</span>
+<span id="L1696">            rem * 2 &gt;= d.abs(),</span>
+<span id="L1697">            rem * 2 &gt; d.abs(),</span>
+<span id="L1698">            rem * 2 &gt; d.abs() || (rem * 2 == d.abs() &amp;&amp; q % 2 != 0),</span>
+<span id="L1699">            false,</span>
+<span id="L1700">        ] {</span>
+<span id="L1701">            if row.len() == 7 &amp;&amp; rem != 0 {</span>
+<span id="L1702">                row.push(&quot;Err(Inexact)&quot;.to_string());</span>
+<span id="L1703">                continue;</span>
+<span id="L1704">            }</span>
+<span id="L1705">            let value = if increment &amp;&amp; rem != 0 { q + sign } else { q };</span>
+<span id="L1706">            row.push(format!(&quot;Ok(\&quot;{value}\&quot;)&quot;));</span>
+<span id="L1707">        }</span>
+<span id="L1708">        expected.push(format!(&quot;[{}]&quot;, row.join(&quot;, &quot;)));</span>
+<span id="L1709">    }</span>
+<span id="L1710">    let mut source = r#&quot;</span>
+<span id="L1711">        test :: (i32, i32) -&gt; Array(Result(Decimal.Error,Text)) {</span>
+<span id="L1712">            ((a,b)) =&gt; {</span>
+<span id="L1713">                x := Decimal.fromInt(a);</span>
+<span id="L1714">                y := Decimal.fromInt(b);</span>
+<span id="L1715">                modes := [Decimal.TowardZero, Decimal.AwayFromZero, Decimal.Floor, Decimal.Ceiling,</span>
+<span id="L1716">                          Decimal.HalfUp, Decimal.HalfDown, Decimal.HalfEven, Decimal.Exact];</span>
+<span id="L1717">                map(mode =&gt; map(Decimal.toText,Decimal.divide(x,y,0,mode)), modes)</span>
+<span id="L1718">            }</span>
+<span id="L1719">        }</span>
+<span id="L1720">        main :: () =&gt; map(test, [&quot;#</span>
+<span id="L1721">        .to_string();</span>
+<span id="L1722">    source.push_str(&amp;inputs.join(&quot;,&quot;));</span>
+<span id="L1723">    source.push_str(&quot;]);&quot;);</span>
+<span id="L1724">    agrees(&amp;source, &amp;format!(&quot;[{}]&quot;, expected.join(&quot;, &quot;)));</span>
+<span id="L1725">}</span>
+<span id="L1726"></span>
+<span id="L1727">#[test]</span>
+<span id="L1728">fn combinators_propagate_effects_only_on_the_selected_branch() {</span>
+<span id="L1729">    agrees(</span>
+<span id="L1730">        include_str!(&quot;fixtures/option_result.eidos&quot;),</span>
+<span id="L1731">        &quot;12\n7\n4\n\&quot;missing\&quot;\n7\n(0, 12, None, Some(7), Err(\&quot;missing\&quot;), Ok(4), Ok(4), Err(\&quot;missing\&quot;), 4, 7)&quot;,</span>
+<span id="L1732">    );</span>
+<span id="L1733">    agrees(</span>
+<span id="L1734">        include_str!(&quot;../examples/traverse.eidos&quot;),</span>
+<span id="L1735">        &quot;1\n2\n3\n4\n5\n([1, 2], Cons(3, Cons(4, Nil)), Some(5), Err(\&quot;missing\&quot;), [6, 7])&quot;,</span>
+<span id="L1736">    );</span>
+<span id="L1737">    assert!(eidosc::check(&quot;main :: () =&gt; map(trace, [1,2]);&quot;).is_err());</span>
+<span id="L1738">    assert!(</span>
+<span id="L1739">        eidosc::check(&quot;f :: Array(i32) -&gt; Array(i32) { (xs) =&gt; mapEffect(trace, xs) }&quot;).is_err()</span>
+<span id="L1740">    );</span>
+<span id="L1741">}</span>
+<span id="L1742"></span>
+<span id="L1743">#[test]</span>
+<span id="L1744">fn combinators_preserve_error_order_and_transpose_nested_shapes() {</span>
+<span id="L1745">    agrees(</span>
+<span id="L1746">        r#&quot;</span>
+<span id="L1747">        ok :: i32 -&gt; Result(Text,i32) { (n) =&gt; Ok(n) }</span>
+<span id="L1748">        err :: Text -&gt; Result(Text,i32) { (s) =&gt; Err(s) }</span>
+<span id="L1749">        none :: () -&gt; Option(i32) { () =&gt; None }</span>
+<span id="L1750">        data :: () =&gt; (Option.zip(Some(1), Some(&quot;x&quot;)), Option.zipWith(fn(x,y) {x+y}, Some(1),none()),</span>
+<span id="L1751">            Result.zip(err(&quot;left&quot;),err(&quot;right&quot;)), Result.zipWith(fn(x,y) {x+y}, ok(4), ok(5)),</span>
+<span id="L1752">            Option.transpose(Some(err(&quot;bad&quot;))), Result.transpose(Option.toResult(&quot;bad&quot;,Some(none()))),</span>
+<span id="L1753">            Result.error(err(&quot;missing&quot;)), Result.toOption(err(&quot;missing&quot;)),</span>
+<span id="L1754">            Result.flatten(Ok(ok(3))), Option.flatten(Some(Some(4))),</span>
+<span id="L1755">            Option.isNone(none()), Option.isSome(none()), Result.isOk(ok(1)), Result.isErr(err(&quot;e&quot;)),</span>
+<span id="L1756">            Option.unwrapOr(5,none()), Result.unwrapOr(6,err(&quot;e&quot;)));</span>
+<span id="L1757">        main :: () =&gt; (data(),@eval(data()));</span>
+<span id="L1758">    &quot;#,</span>
+<span id="L1759">        &amp;{</span>
+<span id="L1760">            let expected = r#&quot;(Some((1, &quot;x&quot;)), None, Err(&quot;left&quot;), Ok(9), Err(&quot;bad&quot;), None, Some(&quot;missing&quot;), None, Ok(3), Some(4), true, false, true, true, 5, 6)&quot;#;</span>
+<span id="L1761">            format!(&quot;({expected}, {expected})&quot;)</span>
+<span id="L1762">        },</span>
+<span id="L1763">    );</span>
+<span id="L1764">}</span>
+<span id="L1765"></span>
+<span id="L1766">#[test]</span>
+<span id="L1767">fn combinators_compose_with_question_mark_and_lazy_recovery() {</span>
+<span id="L1768">    agrees(</span>
+<span id="L1769">        r#&quot;</span>
+<span id="L1770">        step :: i32 -&gt;{IO} Option(i32) { (x) =&gt; Some(trace(x+1)) }</span>
+<span id="L1771">        test :: Option(i32) -&gt;{IO} Result(Text,i32) {</span>
+<span id="L1772">            (input) =&gt; {</span>
+<span id="L1773">                x := Option.andThen(step, Option.filter(x =&gt; trace(x)&gt;0,input));</span>
+<span id="L1774">                n := Option.toResultElse(fn() { trace(&quot;empty&quot;) },x)?;</span>
+<span id="L1775">                Result.andThen(fn(y) { Ok(trace(y+1)) },Ok(n))</span>
+<span id="L1776">            }</span>
+<span id="L1777">        }</span>
+<span id="L1778">        fallback :: Text -&gt;{IO} Result(Text,i32) { (msg) =&gt; { message := trace(msg); Ok(0) } }</span>
+<span id="L1779">        main :: () =&gt; (test(Some(1)),test(Some(0)),Result.orElse(fallback,test(None)),</span>
+<span id="L1780">            Option.orElse(fn() { Some(trace(7)) },Some(5)));</span>
+<span id="L1781">    &quot;#,</span>
+<span id="L1782">        &quot;1\n2\n3\n0\n\&quot;empty\&quot;\n\&quot;empty\&quot;\n\&quot;empty\&quot;\n(Ok(3), Err(\&quot;empty\&quot;), Ok(0), Some(5))&quot;,</span>
+<span id="L1783">    );</span>
+<span id="L1784">}</span>
+<span id="L1785"></span>
+<span id="L1786">#[test]</span>
+<span id="L1787">fn sequence_arrays_and_lists_agree_across_empty_and_unequal_inputs() {</span>
+<span id="L1788">    let row = format!(&quot;[{}]&quot;, [&quot;true&quot;; 21].join(&quot;, &quot;));</span>
+<span id="L1789">    agrees(</span>
+<span id="L1790">        include_str!(&quot;fixtures/sequence.eidos&quot;),</span>
+<span id="L1791">        &amp;format!(&quot;({row}, {row}, {row})&quot;),</span>
+<span id="L1792">    );</span>
+<span id="L1793">}</span>
+<span id="L1794"></span>
+<span id="L1795">#[test]</span>
+<span id="L1796">fn sequence_stability_and_single_evaluation_order() {</span>
+<span id="L1797">    agrees(</span>
+<span id="L1798">        include_str!(&quot;../examples/sequence.eidos&quot;),</span>
+<span id="L1799">        &quot;(([3, 2], [1, 4, 1, 0]), [0, 3, 5, 6, 10, 11, 11], [(1, [3, 1, 1]), (0, [2, 4, 0])], [2, 4, 0, 3, 1, 1], [0, 1, 1, 2, 3, 4])&quot;,</span>
+<span id="L1800">    );</span>
+<span id="L1801">    agrees(</span>
+<span id="L1802">        include_str!(&quot;fixtures/sequence_effects.eidos&quot;),</span>
+<span id="L1803">        &quot;1\n2\n3\n1\n1\n2\n3\n1\n2\n3\n4\n4\n3\n2\n1\n1\n2\n3\n4\n1\n2\n3\n(([1, 2], [3, 4]), true, false, [2, 4, 1, 3], [-2, 3, -1, 4, 0], [(1, [1, 3]), (0, [2, 4])], [1, 2])&quot;,</span>
+<span id="L1804">    );</span>
+<span id="L1805">}</span>
+<span id="L1806"></span>
+<span id="L1807">#[test]</span>
+<span id="L1808">fn sequence_nan_keys_and_duplicate_keys_do_not_lose_inputs() {</span>
+<span id="L1809">    agrees(</span>
+<span id="L1810">        r#&quot;</span>
+<span id="L1811">        key :: i32 -&gt; f64 {</span>
+<span id="L1812">            (0) =&gt; 0.0/0.0,</span>
+<span id="L1813">            (3) =&gt; 0.0/0.0,</span>
+<span id="L1814">            (2) =&gt; -0.0,</span>
+<span id="L1815">            (1) =&gt; 0.0,</span>
+<span id="L1816">            (_) =&gt; -1.0,</span>
+<span id="L1817">        }</span>
+<span id="L1818">        test :: () {</span>
+<span id="L1819">            xs := [0,1,2,3,4,1];</span>
+<span id="L1820">            (Array.sortBy(key,xs),map(match { ((_,items)) =&gt; items }, Array.groupBy(key,xs)))</span>
+<span id="L1821">        }</span>
+<span id="L1822">        main :: () =&gt; (test(), @eval(test()));</span>
+<span id="L1823">    &quot;#,</span>
+<span id="L1824">        &quot;(([4, 1, 2, 1, 0, 3], [[0], [1, 2, 1], [3], [4]]), ([4, 1, 2, 1, 0, 3], [[0], [1, 2, 1], [3], [4]]))&quot;,</span>
+<span id="L1825">    );</span>
+<span id="L1826">}</span>
+<span id="L1827"></span>
+<span id="L1828">#[test]</span>
+<span id="L1829">fn sequence_sort_and_group_match_a_stable_host_reference() {</span>
+<span id="L1830">    let mut seed = 0x11f9075u32;</span>
+<span id="L1831">    let xs = (0..193i32)</span>
+<span id="L1832">        .map(|i| {</span>
+<span id="L1833">            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);</span>
+<span id="L1834">            ((seed % 17) as i32 - 8, i)</span>
+<span id="L1835">        })</span>
+<span id="L1836">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L1837">    let mut groups: Vec&lt;(i32, Vec&lt;i32&gt;)&gt; = vec![];</span>
+<span id="L1838">    for &amp;(key, index) in &amp;xs {</span>
+<span id="L1839">        if let Some((_, items)) = groups.iter_mut().find(|(k, _)| *k == key) {</span>
+<span id="L1840">            items.push(index);</span>
+<span id="L1841">        } else {</span>
+<span id="L1842">            groups.push((key, vec![index]));</span>
+<span id="L1843">        }</span>
+<span id="L1844">    }</span>
+<span id="L1845">    let mut sorted = xs.clone();</span>
+<span id="L1846">    sorted.sort_by_key(|&amp;(k, _)| k);</span>
+<span id="L1847">    let source = format!(</span>
+<span id="L1848">        r#&quot;</span>
+<span id="L1849">        key :: (i32,i32) -&gt; i32 {{ ((k,_)) =&gt; k }}</span>
+<span id="L1850">        main :: () {{</span>
+<span id="L1851">            xs := {xs:?};</span>
+<span id="L1852">            groups := Array.groupBy(key,xs);</span>
+<span id="L1853">            (Array.sortBy(key,xs),map(match {{ ((k,items)) =&gt; (k,map(match {{ ((_,i)) =&gt; i }},items)) }}, groups))</span>
+<span id="L1854">        }}</span>
+<span id="L1855">    &quot;#</span>
+<span id="L1856">    );</span>
+<span id="L1857">    agrees(&amp;source, &amp;format!(&quot;({sorted:?}, {groups:?})&quot;));</span>
+<span id="L1858">}</span>
+<span id="L1859"></span>
+<span id="L1860">#[test]</span>
+<span id="L1861">fn text_replace_preserves_non_overlapping_utf8_and_argument_effects() {</span>
+<span id="L1862">    agrees(</span>
+<span id="L1863">        r#&quot;</span>
+<span id="L1864">        compare :: Text -&gt; Text -&gt; Text -&gt; bool {</span>
+<span id="L1865">            (p,r,s) =&gt; Text.replace(p,r,s) == Text.join(r,Text.split(p,s))</span>
+<span id="L1866">        }</span>
+<span id="L1867">        cases :: () =&gt; (compare(&quot;&quot;,&quot;&quot;,&quot;&quot;),compare(&quot;&quot;, &quot;0&quot;,&quot;&quot;),compare(&quot;&quot;, &quot;·&quot;,&quot;海🌱&quot;),</span>
+<span id="L1868">            compare(&quot;a&quot;, &quot;&quot;,&quot;aaaa&quot;),compare(&quot;\0&quot;, &quot;🪴&quot;,&quot;a\0x\0&quot;),compare(&quot;海&quot;,&quot;海&quot;,&quot;海&quot;),</span>
+<span id="L1869">            compare(&quot;aa&quot;,&quot;cc&quot;,&quot;aaa&quot;),compare(&quot;ab&quot;,&quot;c&quot;,&quot;xx&quot;),compare(&quot;🌱&quot;,&quot;蓝&quot;,&quot;🌱🌱海&quot;));</span>
+<span id="L1870">        main :: () {</span>
+<span id="L1871">            s := Text.concat([&quot;a&quot;,&quot;aaa&quot;,&quot;a&quot;]);</span>
+<span id="L1872">            f := Text.replace(&quot;aa&quot;,&quot;b&quot;);</span>
+<span id="L1873">            (cases(), @eval(cases()), Text.replace(trace(&quot;a&quot;),trace(&quot;b&quot;),trace(s)), f(s), s)</span>
+<span id="L1874">        }</span>
+<span id="L1875">    &quot;#,</span>
+<span id="L1876">        &quot;\&quot;a\&quot;\n\&quot;b\&quot;\n\&quot;aaaaa\&quot;\n((true, true, true, true, true, true, true, true, true), (true, true, true, true, true, true, true, true, true), \&quot;bbbbb\&quot;, \&quot;bba\&quot;, \&quot;aaaaa\&quot;)&quot;,</span>
+<span id="L1877">    );</span>
+<span id="L1878">    let source = format!(</span>
+<span id="L1879">        r#&quot;main :: () =&gt; @eval(Text.replace(&quot;&quot;, &quot;{}&quot;, &quot;{}&quot;));&quot;#,</span>
+<span id="L1880">        &quot;a&quot;.repeat(500),</span>
+<span id="L1881">        &quot;b&quot;.repeat(500)</span>
+<span id="L1882">    );</span>
+<span id="L1883">    assert_eq!(eidosc::check(&amp;source).unwrap_err().code, &quot;E503&quot;);</span>
+<span id="L1884">    assert!(</span>
+<span id="L1885">        eidosc::check(r#&quot;@noalloc f :: Text -&gt; Text { (s) =&gt; Text.replace(&quot;a&quot;,&quot;b&quot;,s) }&quot;#).is_err()</span>
+<span id="L1886">    );</span>
+<span id="L1887">}</span>
+<span id="L1888"></span>
+<span id="L1889">#[test]</span>
+<span id="L1890">fn parser_errors_retain_farthest_position_and_labels_during_backtracking() {</span>
+<span id="L1891">    agrees(</span>
+<span id="L1892">        r#&quot;</span>
+<span id="L1893">        parse :: (xs) =&gt; Parser.tryParseAll(Parser.tryMany(Parser.tryChoice(</span>
+<span id="L1894">            Parser.tryPair(Parser.tryToken(1),Parser.label(&quot;two&quot;,Parser.tryToken(2))),</span>
+<span id="L1895">            Parser.tryPair(Parser.tryToken(1),Parser.label(&quot;three&quot;,Parser.tryToken(3)))</span>
+<span id="L1896">        )),xs);</span>
+<span id="L1897">        main :: () =&gt; (parse([1,3,1,2]),parse([1,3,1,4]),@eval(parse([1,3,1,4])),</span>
+<span id="L1898">            parse([1]),parse([4]),Parser.tryRun(Parser.tryToken(2),[1],1),</span>
+<span id="L1899">            Parser.tryParseAll(Parser.tryChoice(Parser.tryToken(2),Parser.tryBind(Parser.tryToken(1),x=&gt;Parser.tryToken(x+1))),[1,4]));</span>
+<span id="L1900">    &quot;#,</span>
+<span id="L1901">        &quot;(Ok([(1, 3), (1, 2)]), Err(At(3, Expected(\&quot;two\&quot;))), Err(At(3, Expected(\&quot;two\&quot;))), Err(At(1, Expected(\&quot;two\&quot;))), Err(At(0, TrailingInput)), Err(At(1, EndOfInput)), Err(At(1, UnexpectedToken)))&quot;,</span>
+<span id="L1902">    );</span>
+<span id="L1903">}</span>
+<span id="L1904"></span>
+<span id="L1905">#[test]</span>
+<span id="L1906">fn parser_invalid_cursors_are_fatal_even_inside_choice_and_repetition() {</span>
+<span id="L1907">    agrees(</span>
+<span id="L1908">        r#&quot;</span>
+<span id="L1909">        stuck :: (xs,i) =&gt; Ok((42,i));</span>
+<span id="L1910">        past :: (xs,i) =&gt; Ok((42,Array.size(xs)+1));</span>
+<span id="L1911">        back :: Array(i32) -&gt; usize -&gt; Result(Parser.Error,(i32,usize)) { (xs,i) =&gt; Ok((42,0)) }</span>
+<span id="L1912">        bad :: Array(i32) -&gt; usize -&gt; Result(Parser.Error,(i32,usize)) {</span>
+<span id="L1913">            (xs,i) =&gt; Err(Parser.At(i+7,Parser.UnexpectedToken))</span>
+<span id="L1914">        }</span>
+<span id="L1915">        main :: () =&gt; (</span>
+<span id="L1916">            Parser.tryRun(Parser.tryMany(stuck),[1],0),</span>
+<span id="L1917">            Parser.tryChoice(past,Parser.tryToken(1),[1],0),</span>
+<span id="L1918">            Parser.tryRun(back,[1],1),</span>
+<span id="L1919">            Parser.tryRun(bad,[1],0),</span>
+<span id="L1920">            Parser.tryRun(Parser.tryToken(1),[1],2),</span>
+<span id="L1921">            Parser.tryParseAll(Parser.tryMap(x=&gt;x+2,Parser.tryBind(Parser.tryToken(2),x=&gt;Parser.tryToken(x+1))),[2,3]),</span>
+<span id="L1922">            Parser.tryParseAll(Parser.fromOption(&quot;legacy&quot;,Parser.token(1)),[0]));</span>
+<span id="L1923">    &quot;#,</span>
+<span id="L1924">        &quot;(Err(At(0, NoProgress)), Err(At(0, InvalidCursor(2))), Err(At(1, InvalidCursor(0))), Err(At(0, InvalidCursor(7))), Err(At(2, InvalidPosition)), Ok(5), Err(At(0, Expected(\&quot;legacy\&quot;))))&quot;,</span>
+<span id="L1925">    );</span>
+<span id="L1926">    assert_eq!(</span>
+<span id="L1927">        eidosc::check(&quot;main :: () =&gt; Parser.tryParseAll(Parser.trySatisfy(x=&gt;trace(x)&gt;0),[3]);&quot;)</span>
+<span id="L1928">            .unwrap_err()</span>
+<span id="L1929">            .code,</span>
+<span id="L1930">        &quot;E304&quot;</span>
+<span id="L1931">    );</span>
+<span id="L1932">}</span>
+<span id="L1933"></span>
+<span id="L1934">#[test]</span>
+<span id="L1935">fn collection_checked_keys_distinguish_nan_missing_and_signed_zero() {</span>
+<span id="L1936">    let program = CheckedProgram::analyze(</span>
+<span id="L1937">        r#&quot;</span>
+<span id="L1938">        main :: () {</span>
+<span id="L1939">            m := Dict.insert(Dict.empty(),0.0,&quot;ok&quot;);</span>
+<span id="L1940">            s := fold(Set.insert,Set.empty(),[1.0,2.0]);</span>
+<span id="L1941">            t := Dict.insert(Dict.empty(),3,true);</span>
+<span id="L1942">            (Dict.size(m),Set.size(s),Dict.size(t))</span>
+<span id="L1943">        }</span>
+<span id="L1944">    &quot;#,</span>
+<span id="L1945">    )</span>
+<span id="L1946">    .unwrap();</span>
+<span id="L1947">    let warnings = program.warnings();</span>
+<span id="L1948">    assert_eq!(warnings.len(), 2, &quot;{warnings:?}&quot;);</span>
+<span id="L1949">    assert!(warnings.iter().all(|w| w.code == &quot;W104&quot;));</span>
+<span id="L1950">    assert!(warnings.iter().any(|w| w.message.contains(&quot;Set.tryInsert&quot;)));</span>
+<span id="L1951">    assert!(</span>
+<span id="L1952">        warnings</span>
+<span id="L1953">            .iter()</span>
+<span id="L1954">            .any(|w| w.message.contains(&quot;Dict.tryInsert&quot;))</span>
+<span id="L1955">    );</span>
+<span id="L1956">    agrees(</span>
+<span id="L1957">        r#&quot;</span>
+<span id="L1958">        main :: () {</span>
+<span id="L1959">            nan := 0.0 / 0.0;</span>
+<span id="L1960">            m := Result.unwrapOr(Dict.empty(), Dict.fromArray([(0.0,&quot;first&quot;),(-0.0,&quot;second&quot;)]));</span>
+<span id="L1961">            s := Result.unwrapOr(Set.empty(), Set.fromArray([1.0,2.0]));</span>
+<span id="L1962">            ((Dict.tryGet(m,0.0), Dict.tryGet(m,1.0), Dict.tryGet(m,nan), Dict.size(m)),</span>
+<span id="L1963">             (Result.map(Dict.size,Dict.tryInsert(m,nan,&quot;x&quot;)), Result.map(Dict.size,Dict.tryRemove(m,nan)),</span>
+<span id="L1964">              Result.map(Set.size,Set.tryInsert(s,nan)), Set.tryContains(s,nan), Result.map(Set.size,Set.tryRemove(s,nan))),</span>
+<span id="L1965">             (Result.map(Dict.size,Dict.fromArray([(1.0,3),(nan,4)])), Result.map(Set.size,Set.fromArray([nan])), Set.size(s)))</span>
+<span id="L1966">        }</span>
+<span id="L1967">    &quot;#,</span>
+<span id="L1968">        r#&quot;((Ok(Some(&quot;second&quot;)), Ok(None), Err(InvalidKey), 1), (Err(InvalidKey), Err(InvalidKey), Err(InvalidKey), Err(InvalidKey), Err(InvalidKey)), (Err(InvalidKey), Err(InvalidKey), 2))&quot;#,</span>
+<span id="L1969">    );</span>
+<span id="L1970">}</span>
+<span id="L1971"></span>
+<span id="L1972">#[test]</span>
+<span id="L1973">fn collection_ordered_operations_preserve_inputs_and_effect_order() {</span>
+<span id="L1974">    agrees(</span>
+<span id="L1975">        r#&quot;</span>
+<span id="L1976">        main :: () {</span>
+<span id="L1977">            a := Result.unwrapOr(Dict.empty(), Dict.fromArray([(3,30),(1,10),(2,20)]));</span>
+<span id="L1978">            b := Result.unwrapOr(Dict.empty(), Dict.fromArray([(2,22),(4,44)]));</span>
+<span id="L1979">            c := Dict.unionWith(fn(x,y){ x-y },a,b);</span>
+<span id="L1980">            d := Dict.mapValues(fn(k,v){ trace(k)+v },a);</span>
+<span id="L1981">            l := Result.unwrapOr(Set.empty(), Set.fromArray([3,1,2,1]));</span>
+<span id="L1982">            r := Result.unwrapOr(Set.empty(), Set.fromArray([2,4]));</span>
+<span id="L1983">            both := Set.intersection(l,r);</span>
+<span id="L1984">            ((Dict.keys(c),Dict.values(c),Dict.values(Dict.unite(a,b)),Dict.values(d)),</span>
+<span id="L1985">             (Dict.entries(Dict.intersection(a,b)),Dict.keys(Dict.difference(a,b)),Dict.values(a)),</span>
+<span id="L1986">             (Set.toArray(Set.unite(l,r)),Set.toArray(both),Set.toArray(Set.difference(l,r)),</span>
+<span id="L1987">              Set.toArray(Set.symmetricDifference(l,r)),Set.isSubset(both,l),Set.isSubset(l,r),Set.toArray(l)))</span>
+<span id="L1988">        }</span>
+<span id="L1989">    &quot;#,</span>
+<span id="L1990">        &quot;1\n2\n3\n(([1, 2, 3, 4], [10, -2, 30, 44], [10, 22, 30, 44], [11, 22, 33]), ([(2, 20)], [1, 3], [10, 20, 30]), ([1, 2, 3, 4], [2], [1, 3], [1, 3, 4], true, false, [1, 2, 3]))&quot;,</span>
+<span id="L1991">    );</span>
+<span id="L1992">}</span>
+<span id="L1993"></span>
+<span id="L1994">#[test]</span>
+<span id="L1995">fn collection_queue_and_list_indexing_agree_at_compile_time() {</span>
+<span id="L1996">    agrees(</span>
+<span id="L1997">        r#&quot;</span>
+<span id="L1998">        sample :: () {</span>
+<span id="L1999">            q := Queue.enqueue(Queue.fromArray([1,2]),3);</span>
+<span id="L2000">            onlyBack := Queue.enqueue(Queue.enqueue(Queue.empty(),4),5);</span>
+<span id="L2001">            values := Queue.toArray(Queue.map(x=&gt;x*2,q));</span>
+<span id="L2002">            xs := List.fromArray(values);</span>
+<span id="L2003">            ((Queue.isEmpty(q),Queue.peek(q),Queue.peek(onlyBack),Queue.toArray(q),values),</span>
+<span id="L2004">             (List.isEmpty(xs),Array.isEmpty(values),List.size(xs),List.get(xs,1),List.get(xs,3)))</span>
+<span id="L2005">        }</span>
+<span id="L2006">        main :: () =&gt; (sample(),@eval(sample()));</span>
+<span id="L2007">    &quot;#,</span>
+<span id="L2008">        &amp;format!(</span>
+<span id="L2009">            &quot;({0}, {0})&quot;,</span>
+<span id="L2010">            &quot;((false, Some(1), Some(4), [1, 2, 3], [2, 4, 6]), (false, false, 3, Some(4), None))&quot;</span>
+<span id="L2011">        ),</span>
+<span id="L2012">    );</span>
+<span id="L2013">}</span>
+<span id="L2014"></span>
+<span id="L2015">#[test]</span>
+<span id="L2016">fn collection_graph_operations_check_generations_and_keep_snapshot_edges() {</span>
+<span id="L2017">    agrees(</span>
+<span id="L2018">        r#&quot;</span>
+<span id="L2019">        main :: () {</span>
+<span id="L2020">            (g1,a) := Graph.insert(Graph.empty(),1);</span>
+<span id="L2021">            (g2,b) := Graph.insert(g1,2);</span>
+<span id="L2022">            (g3,c) := Graph.insert(g2,3);</span>
+<span id="L2023">            g := Graph.connect(Graph.connect(Graph.connect(g3,a,b),a,c),c,c);</span>
+<span id="L2024">            (g4,d) := Graph.insert(Graph.remove(g,b),4);</span>
+<span id="L2025">            changed := Graph.update(Graph.update(Graph.connect(g4,a,d),b,99),c,33);</span>
+<span id="L2026">            cut := Graph.disconnect(Graph.disconnect(changed,a,b),a,c);</span>
+<span id="L2027">            flipped := Graph.transpose(cut);</span>
+<span id="L2028">            ((Graph.size(g),Graph.get(g,c),Graph.contains(g,b),Graph.hasEdge(g,a,c)),</span>
+<span id="L2029">             (Graph.nodes(cut) == [a,d,c],Graph.contains(cut,b),Graph.get(cut,d),Graph.get(cut,c),Graph.hasEdge(cut,a,d)),</span>
+<span id="L2030">             (Graph.edges(cut) == [(a,d),(c,c)], Graph.hasEdge(flipped,d,a),Graph.hasEdge(flipped,a,d),</span>
+<span id="L2031">              Graph.foldLeft(fn(n,id,v){ n+v },0,flipped)))</span>
+<span id="L2032">        }</span>
+<span id="L2033">    &quot;#,</span>
+<span id="L2034">        &quot;((3, Some(3), true, true), (true, false, Some(4), Some(33), true), (true, true, false, 38))&quot;,</span>
+<span id="L2035">    );</span>
+<span id="L2036">}</span>
+<span id="L2037"></span>
+<span id="L2038">#[test]</span>
+<span id="L2039">fn collection_hash_collisions_update_one_key_and_retain_old_versions() {</span>
+<span id="L2040">    agrees(</span>
+<span id="L2041">        r#&quot;</span>
+<span id="L2042">        fixed :: Text -&gt; u64 { (_) =&gt; 7 }</span>
+<span id="L2043">        sample :: () {</span>
+<span id="L2044">            a := HashMap.tryInsert(HashMap.withHasher(fixed),&quot;a&quot;,1)?;</span>
+<span id="L2045">            b := HashMap.tryInsert(a,&quot;b&quot;,2)?;</span>
+<span id="L2046">            c := HashMap.tryInsert(b,&quot;a&quot;,3)?;</span>
+<span id="L2047">            d := HashMap.tryRemove(c,&quot;b&quot;)?;</span>
+<span id="L2048">            e := HashMap.tryRemove(d,&quot;missing&quot;)?;</span>
+<span id="L2049">            normal := HashMap.fromArray([(&quot;a&quot;,3),(&quot;b&quot;,2)])?;</span>
+<span id="L2050">            l := HashSet.tryInsert(HashSet.withHasher(fixed),&quot;a&quot;)?;</span>
+<span id="L2051">            r := HashSet.tryInsert(l,&quot;b&quot;)?;</span>
+<span id="L2052">            t := HashSet.fromArray([&quot;b&quot;,&quot;a&quot;,&quot;b&quot;])?;</span>
+<span id="L2053">            u := HashSet.tryRemove(r,&quot;a&quot;)?;</span>
+<span id="L2054">            Ok(((HashMap.size(b),HashMap.get(b,&quot;a&quot;),HashMap.get(c,&quot;a&quot;),HashMap.get(c,&quot;b&quot;)),</span>
+<span id="L2055">                (HashMap.size(e),HashMap.get(e,&quot;b&quot;),HashMap.equal(c,normal)),</span>
+<span id="L2056">                (HashSet.size(t),HashSet.equal(r,t),HashSet.toArray(u),HashSet.contains(l,&quot;b&quot;))))</span>
+<span id="L2057">        }</span>
+<span id="L2058">        main :: () =&gt; (sample(),@eval(sample()));</span>
+<span id="L2059">    &quot;#,</span>
+<span id="L2060">        &amp;format!(</span>
+<span id="L2061">            &quot;({0}, {0})&quot;,</span>
+<span id="L2062">            r#&quot;Ok(((2, Some(1), Some(3), Some(2)), (1, None, true), (2, true, [&quot;b&quot;], false)))&quot;#</span>
+<span id="L2063">        ),</span>
+<span id="L2064">    );</span>
+<span id="L2065">}</span>
+<span id="L2066"></span>
+<span id="L2067">#[test]</span>
+<span id="L2068">fn collection_hash_signed_zero_nan_and_high_bits() {</span>
+<span id="L2069">    agrees(</span>
+<span id="L2070">        r#&quot;</span>
+<span id="L2071">        wide :: u257 -&gt; u257 { (x) =&gt; x }</span>
+<span id="L2072">        high :: u64 -&gt; u64 { (x) =&gt; x }</span>
+<span id="L2073">        sample :: () {</span>
+<span id="L2074">            zeros := HashSet.fromArray([-0.0,0.0])?;</span>
+<span id="L2075">            huge := Int.shiftLeft(wide(1),256);</span>
+<span id="L2076">            values := HashMap.fromArray([(wide(1),2),(huge,3),(wide(0),4)])?;</span>
+<span id="L2077">            sign := HashMap.fromArray([(high(0),1),(high(9223372036854775808),2),(high(1),3)])?;</span>
+<span id="L2078">            rest := HashMap.tryRemove(sign,high(0))?;</span>
+<span id="L2079">            nan := 0.0 / 0.0;</span>
+<span id="L2080">            Ok(((HashSet.size(zeros),HashSet.tryContains(zeros,nan),Result.map(HashSet.size,HashSet.tryInsert(zeros,nan))),</span>
+<span id="L2081">                (HashMap.size(values),HashMap.get(values,huge),HashMap.get(values,wide(1))),</span>
+<span id="L2082">                (HashMap.size(rest),HashMap.get(rest,high(9223372036854775808)),HashMap.get(rest,high(0)))))</span>
+<span id="L2083">        }</span>
+<span id="L2084">        main :: () =&gt; sample();</span>
+<span id="L2085">    &quot;#,</span>
+<span id="L2086">        &quot;Ok(((1, Err(InvalidKey), Err(InvalidKey)), (3, Some(3), Some(2)), (2, Some(2), None)))&quot;,</span>
+<span id="L2087">    );</span>
+<span id="L2088">}</span>
+<span id="L2089"></span>
+<span id="L2090">#[test]</span>
+<span id="L2091">fn collection_hash_randomized_operations_match_independent_map() {</span>
+<span id="L2092">    let mut seed = 79_u32;</span>
+<span id="L2093">    let mut model = std::collections::BTreeMap::new();</span>
+<span id="L2094">    let mut steps = Vec::new();</span>
+<span id="L2095">    for i in 0..480 {</span>
+<span id="L2096">        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);</span>
+<span id="L2097">        let key = ((seed &gt;&gt; 16) % 111) as i32 - 55;</span>
+<span id="L2098">        if seed.is_multiple_of(3) {</span>
+<span id="L2099">            model.remove(&amp;key);</span>
+<span id="L2100">            steps.push(format!(&quot;({key},None)&quot;));</span>
+<span id="L2101">        } else {</span>
+<span id="L2102">            model.insert(key, i);</span>
+<span id="L2103">            steps.push(format!(&quot;({key},Some({i}))&quot;));</span>
+<span id="L2104">        }</span>
+<span id="L2105">    }</span>
+<span id="L2106">    let expected = model.into_iter().collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L2107">    let source = format!(</span>
+<span id="L2108">        r#&quot;</span>
+<span id="L2109">        update :: HashMap.Map(i32,i32) -&gt; (i32,Option(i32)) -&gt; Result(Dict.KeyError,HashMap.Map(i32,i32)) {{</span>
+<span id="L2110">            (table,(k,Some(v))) =&gt; HashMap.tryInsert(table,k,v),</span>
+<span id="L2111">            (table,(k,None)) =&gt; HashMap.tryRemove(table,k),</span>
+<span id="L2112">        }}</span>
+<span id="L2113">        main :: () {{</span>
+<span id="L2114">            items := [{}];</span>
+<span id="L2115">            table := Array.tryFold(update,HashMap.empty(),items)?;</span>
+<span id="L2116">            colliding := Array.tryFold(update,HashMap.withHasher(x=&gt;Int.bitAnd(hash(x),7)),items)?;</span>
+<span id="L2117">            Ok((HashMap.equal(table,colliding),HashMap.size(table),Array.sortBy(match {{ ((k,_))=&gt;k, }},HashMap.entries(table))))</span>
+<span id="L2118">        }}</span>
+<span id="L2119">    &quot;#,</span>
+<span id="L2120">        steps.join(&quot;,&quot;)</span>
+<span id="L2121">    );</span>
+<span id="L2122">    agrees(</span>
+<span id="L2123">        &amp;source,</span>
+<span id="L2124">        &amp;format!(&quot;Ok((true, {}, {expected:?}))&quot;, expected.len()),</span>
+<span id="L2125">    );</span>
+<span id="L2126">}</span>
+<span id="L2127"></span>
+<span id="L2128">#[test]</span>
+<span id="L2129">fn collection_hash_set_operations_and_sorted_search_boundaries() {</span>
+<span id="L2130">    agrees(</span>
+<span id="L2131">        r#&quot;</span>
+<span id="L2132">        constant :: i32 -&gt; u64 { (x) =&gt; 0 }</span>
+<span id="L2133">        sample :: () {</span>
+<span id="L2134">            a := Array.tryFold(HashSet.tryInsert, HashSet.withHasher(constant), [3,2,1,1])?;</span>
+<span id="L2135">            b := HashSet.fromArray([2,4])?;</span>
+<span id="L2136">            c := HashSet.unite(a,b);</span>
+<span id="L2137">            sorted := Array.sort([1,4,2,2,0]);</span>
+<span id="L2138">            nan := 0.0/0.0;</span>
+<span id="L2139">            Ok(((Array.sort(HashSet.toArray(c)),Array.sort(HashSet.toArray(HashSet.symmetricDifference(a,b))),</span>
+<span id="L2140">                HashSet.isSubset(b,c),HashSet.toArray(HashSet.intersection(a,b))),</span>
+<span id="L2141">                (Array.distinct([3,1,3,2,1]),Array.distinct([1.0,nan]),Array.reverse(sorted)),</span>
+<span id="L2142">                (Array.lowerBound(2,sorted),Array.upperBound(2,sorted),Array.binarySearch(2,sorted),</span>
+<span id="L2143">                Array.binarySearch(3,sorted),Array.lowerBound(nan,[1.0,nan]),Array.upperBound(nan,[1.0,nan]))))</span>
+<span id="L2144">        }</span>
+<span id="L2145">        main :: () =&gt; sample();</span>
+<span id="L2146">    &quot;#,</span>
+<span id="L2147">        &quot;Ok((([1, 2, 3, 4], [1, 3, 4], true, [2]), (Ok([3, 1, 2]), Err(InvalidKey), [4, 2, 2, 1, 0]), (2, 4, Some(2), None, 1, 2)))&quot;,</span>
+<span id="L2148">    );</span>
+<span id="L2149">}</span>
+<span id="L2150"></span>
+<span id="L2151">#[test]</span>
+<span id="L2152">fn collection_integer_algorithms_preserve_checked_and_wrapping_rules() {</span>
+<span id="L2153">    agrees(</span>
+<span id="L2154">        r#&quot;</span>
+<span id="L2155">        bit :: i1 -&gt; i1 { (x) =&gt; x }</span>
+<span id="L2156">        small :: i7 -&gt; i7 { (x) =&gt; x }</span>
+<span id="L2157">        wide :: u257 -&gt; u257 { (x) =&gt; x }</span>
+<span id="L2158">        sample :: () =&gt; (</span>
+<span id="L2159">            (Int.gcd(-24,18),Int.gcd(small(-64),small(-1)),Int.gcd(small(-64),small(0)),Int.gcd(0,0)),</span>
+<span id="L2160">            (Int.lcm(-12,15),Int.lcm(small(33),small(2)),Int.lcm(0,0),Int.checkedAbs(small(-64))),</span>
+<span id="L2161">            (Int.pow(small(4),3),Int.checkedPow(small(4),3),Int.checkedPow(small(-4),3),Int.checkedPow(0,0)),</span>
+<span id="L2162">            (Int.checkedPow(bit(-1),3),Int.checkedPow(bit(-1),2),Int.checkedPow(bit(0),1),Int.checkedPow(bit(0),0)),</span>
+<span id="L2163">            (Int.sqrt(-1),Int.sqrt(0),Int.sqrt(15),Int.sqrt(16),Int.sqrt(Int.shiftLeft(wide(1),256))),</span>
+<span id="L2164">            (Ord.clamp(0,2,8),Ord.clamp(3,2,1),Ord.min(2,3),Ord.max(2,3)));</span>
+<span id="L2165">        main :: () =&gt; (sample(),@eval(sample()));</span>
+<span id="L2166">    &quot;#,</span>
+<span id="L2167">        &amp;format!(</span>
+<span id="L2168">            &quot;({0}, {0})&quot;,</span>
+<span id="L2169">            &quot;((Some(6), Some(1), None, Some(0)), (Some(60), None, Some(0), None), (-64, None, Some(-64), Some(1)), (Some(-1), None, Some(0), None), (None, Some(0), Some(3), Some(4), Some(340282366920938463463374607431768211456)), (Some(2), None, 2, 3))&quot;</span>
+<span id="L2170">        ),</span>
+<span id="L2171">    );</span>
+<span id="L2172">}</span>
+<span id="L2173"></span>
+<span id="L2174">#[test]</span>
+<span id="L2175">fn collection_integer_square_roots_match_host_across_boundaries() {</span>
+<span id="L2176">    let values = (0..=255_u128).chain([u64::MAX as u128, 1_u128 &lt;&lt; 127, u128::MAX - 1, u128::MAX]);</span>
+<span id="L2177">    let mut inputs = vec![];</span>
+<span id="L2178">    let mut expected = vec![];</span>
+<span id="L2179">    for x in values {</span>
+<span id="L2180">        inputs.push(x.to_string());</span>
+<span id="L2181">        expected.push(format!(&quot;Some({})&quot;, x.isqrt()));</span>
+<span id="L2182">    }</span>
+<span id="L2183">    let source = format!(</span>
+<span id="L2184">        r#&quot;</span>
+<span id="L2185">        roots :: Array(u128) -&gt; Array(Option(u128)) {{ (xs) =&gt; map(Int.sqrt, xs) }}</span>
+<span id="L2186">        tiny :: u1 -&gt; Option(u1) {{ (x) =&gt; Int.sqrt(x) }}</span>
+<span id="L2187">        main :: () =&gt; (tiny(0),tiny(1),roots([{}]));</span>
+<span id="L2188">    &quot;#,</span>
+<span id="L2189">        inputs.join(&quot;,&quot;)</span>
+<span id="L2190">    );</span>
+<span id="L2191">    agrees(</span>
+<span id="L2192">        &amp;source,</span>
+<span id="L2193">        &amp;format!(&quot;(Some(0), Some(1), [{}])&quot;, expected.join(&quot;, &quot;)),</span>
+<span id="L2194">    );</span>
+<span id="L2195">}</span>
+<span id="L2196"></span>
+<span id="L2197">#[test]</span>
+<span id="L2198">fn path_lexical_rules_are_independent_of_host_platform() {</span>
+<span id="L2199">    agrees(</span>
+<span id="L2200">        r#&quot;</span>
+<span id="L2201">        sample :: () =&gt; (</span>
+<span id="L2202">            (Path.normalize(Path.Posix,&quot;/a/../../b//./c/&quot;),Path.join(Path.Posix,&quot;a/b&quot;,&quot;../../..&quot;),</span>
+<span id="L2203">             Path.join(Path.Posix,&quot;base&quot;,&quot;/other&quot;),Path.normalize(Path.Posix,&quot;&quot;)),</span>
+<span id="L2204">            (Path.fileName(Path.Windows,&quot;C:\\资料/天气.csv&quot;),Path.parent(Path.Windows,&quot;C:\\资料/天气.csv&quot;),</span>
+<span id="L2205">             Path.extension(Path.Posix,&quot;.gitignore&quot;),Path.extension(Path.Posix,&quot;archive.tar.gz&quot;)),</span>
+<span id="L2206">            (Path.isAbsolute(Path.Windows,&quot;C:file&quot;),Path.isAbsolute(Path.Windows,&quot;C:/file&quot;),</span>
+<span id="L2207">             Path.isAbsolute(Path.Windows,&quot;\\file&quot;),Path.isAbsolute(Path.Posix,&quot;C:/file&quot;)),</span>
+<span id="L2208">            (Path.join(Path.Windows,&quot;C:/base/a&quot;,&quot;../b&quot;),Path.join(Path.Windows,&quot;C:/a&quot;,&quot;/b&quot;),</span>
+<span id="L2209">             Path.join(Path.Windows,&quot;C:/a&quot;,&quot;D:other&quot;),Path.normalize(Path.Windows,&quot;C:foo\\..\\bar&quot;)));</span>
+<span id="L2210">        main :: () =&gt; (sample(),@eval(sample()));</span>
+<span id="L2211">    &quot;#,</span>
+<span id="L2212">        &amp;format!(</span>
+<span id="L2213">            &quot;({0}, {0})&quot;,</span>
+<span id="L2214">            r#&quot;((Ok(&quot;/b/c&quot;), Ok(&quot;..&quot;), Ok(&quot;/other&quot;), Ok(&quot;.&quot;)), (Ok(Some(&quot;天气.csv&quot;)), Ok(Some(&quot;C:\\资料&quot;)), Ok(None), Ok(Some(&quot;gz&quot;))), (Ok(false), Ok(true), Ok(false), Ok(false)), (Ok(&quot;C:\\base\\b&quot;), Ok(&quot;C:\\b&quot;), Ok(&quot;D:other&quot;), Ok(&quot;C:bar&quot;)))&quot;#</span>
+<span id="L2215">        ),</span>
+<span id="L2216">    );</span>
+<span id="L2217">}</span>
+<span id="L2218"></span>
+<span id="L2219">#[test]</span>
+<span id="L2220">fn path_share_roots_and_invalid_input_are_explicit() {</span>
+<span id="L2221">    agrees(</span>
+<span id="L2222">        r#&quot;</span>
+<span id="L2223">        main :: () =&gt; (</span>
+<span id="L2224">            (Path.normalize(Path.Windows,&quot;//host/share/../../a&quot;),Path.parent(Path.Windows,&quot;//host/share/&quot;),</span>
+<span id="L2225">             Path.join(Path.Windows,&quot;//host/share/a&quot;,&quot;/b&quot;),Path.fileName(Path.Posix,&quot;/&quot;)),</span>
+<span id="L2226">            (Path.normalize(Path.Windows,&quot;//host&quot;),Path.normalize(Path.Windows,&quot;//?/C:/file&quot;),</span>
+<span id="L2227">             Path.normalize(Path.Posix,&quot;bad\0name&quot;),Path.normalize(Path.Windows,&quot;9:/x&quot;),</span>
+<span id="L2228">             Path.normalize(Path.Windows,&quot;//host/share/a:b&quot;)));</span>
+<span id="L2229">    &quot;#,</span>
+<span id="L2230">        r#&quot;((Ok(&quot;\\\\host\\share\\a&quot;), Ok(None), Ok(&quot;\\\\host\\share\\b&quot;), Ok(None)), (Err(InvalidShare), Err(DevicePath), Err(InvalidPath), Err(InvalidPath), Err(InvalidPath)))&quot;#,</span>
+<span id="L2231">    );</span>
+<span id="L2232">}</span>
+<span id="L2233"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

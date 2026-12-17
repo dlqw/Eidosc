@@ -1,0 +1,359 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/array.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/array.eidos">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/stdlib/array.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/stdlib/array.eidos.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/array.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Array :: module {</span>
+<span id="L2">    pub isEmpty :: Array(a) -&gt; bool {</span>
+<span id="L3">        (xs) =&gt; Array.size(xs) == 0,</span>
+<span id="L4">    }</span>
+<span id="L5"></span>
+<span id="L6">    pub reverse :: Array(a) -&gt; Array(a) {</span>
+<span id="L7">        (xs) =&gt; foldRight(fn(x, out) { Array.append(out, x) }, [], xs),</span>
+<span id="L8">    }</span>
+<span id="L9"></span>
+<span id="L10">    pub lowerBound :: a -&gt; Array(a) -&gt; usize where Ordered(a) {</span>
+<span id="L11">        (key, xs) =&gt; partitionPoint(x =&gt; x &lt; key || (key != key &amp;&amp; x == x), xs),</span>
+<span id="L12">    }</span>
+<span id="L13"></span>
+<span id="L14">    pub upperBound :: a -&gt; Array(a) -&gt; usize where Ordered(a) {</span>
+<span id="L15">        (key, xs) =&gt; partitionPoint(x =&gt; x &lt;= key || key != key, xs),</span>
+<span id="L16">    }</span>
+<span id="L17"></span>
+<span id="L18">    pub binarySearch :: a -&gt; Array(a) -&gt; Option(usize) where Ordered(a) {</span>
+<span id="L19">        (key, xs) =&gt; {</span>
+<span id="L20">            i := lowerBound(key, xs);</span>
+<span id="L21">            match {</span>
+<span id="L22">                (Some(x)) if (x == key) =&gt; Some(i),</span>
+<span id="L23">                (_) =&gt; None,</span>
+<span id="L24">            }(Array.get(xs, i))</span>
+<span id="L25">        },</span>
+<span id="L26">    }</span>
+<span id="L27"></span>
+<span id="L28">    pub distinct :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a) {</span>
+<span id="L29">        (xs) =&gt; {</span>
+<span id="L30">            (_, values) := tryFold(match {</span>
+<span id="L31">                ((seen, out), x) if (HashSet.contains(seen, x)) =&gt; Ok((seen, out)),</span>
+<span id="L32">                ((seen, out), x) =&gt; {</span>
+<span id="L33">                    next := HashSet.tryInsert(seen, x)?;</span>
+<span id="L34">                    Ok((next, Array.append(out, x)))</span>
+<span id="L35">                },</span>
+<span id="L36">            }, (HashSet.empty(), []), xs)?;</span>
+<span id="L37">            Ok(values)</span>
+<span id="L38">        },</span>
+<span id="L39">    }</span>
+<span id="L40"></span>
+<span id="L41">    pub modify :: (a -&gt;{e} a) -&gt; usize -&gt; Array(a) -&gt;{e} Option(Array(a)) {</span>
+<span id="L42">        (edit, index, xs) =&gt; {</span>
+<span id="L43">            item := Array.get(xs, index)?;</span>
+<span id="L44">            Array.replace(xs, index, edit(item))</span>
+<span id="L45">        },</span>
+<span id="L46">    }</span>
+<span id="L47"></span>
+<span id="L48">    @tailrec</span>
+<span id="L49">    tryFoldFrom :: (s -&gt; a -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt; usize -&gt;{e} Result(err, s) {</span>
+<span id="L50">        (step, state, xs, i) =&gt; match {</span>
+<span id="L51">            (None) =&gt; Ok(state),</span>
+<span id="L52">            (Some(item)) =&gt; {</span>
+<span id="L53">                next := step(state, item)?;</span>
+<span id="L54">                tryFoldFrom(step, next, xs, i + 1)</span>
+<span id="L55">            },</span>
+<span id="L56">        }(Array.get(xs, i)),</span>
+<span id="L57">    }</span>
+<span id="L58"></span>
+<span id="L59">    pub tryFold :: (s -&gt; a -&gt;{e} Result(err, s)) -&gt; s -&gt; Array(a) -&gt;{e} Result(err, s) {</span>
+<span id="L60">        (step, state, xs) =&gt; tryFoldFrom(step, state, xs, 0),</span>
+<span id="L61">    }</span>
+<span id="L62"></span>
+<span id="L63">    @tailrec</span>
+<span id="L64">    tryMapFrom :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Result(err, Array(b)) {</span>
+<span id="L65">        (f, xs, i, out) =&gt; match {</span>
+<span id="L66">            (None) =&gt; Ok(out),</span>
+<span id="L67">            (Some(item)) =&gt; {</span>
+<span id="L68">                value := f(item)?;</span>
+<span id="L69">                tryMapFrom(f, xs, i + 1, Array.append(out, value))</span>
+<span id="L70">            },</span>
+<span id="L71">        }(Array.get(xs, i)),</span>
+<span id="L72">    }</span>
+<span id="L73"></span>
+<span id="L74">    pub tryMap :: (a -&gt;{e} Result(err, b)) -&gt; Array(a) -&gt;{e} Result(err, Array(b)) {</span>
+<span id="L75">        (f, xs) =&gt; tryMapFrom(f, xs, 0, []),</span>
+<span id="L76">    }</span>
+<span id="L77"></span>
+<span id="L78">    @tailrec</span>
+<span id="L79">    findFrom :: (a -&gt;{e} bool) -&gt; Array(a) -&gt; usize -&gt;{e} Option(a) {</span>
+<span id="L80">        (p, xs, i) =&gt; match {</span>
+<span id="L81">            (None) =&gt; None,</span>
+<span id="L82">            (Some(x)) =&gt; match {</span>
+<span id="L83">                (true) =&gt; Some(x),</span>
+<span id="L84">                (false) =&gt; findFrom(p, xs, i + 1),</span>
+<span id="L85">            }(p(x)),</span>
+<span id="L86">        }(Array.get(xs, i)),</span>
+<span id="L87">    }</span>
+<span id="L88"></span>
+<span id="L89">    pub find :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Option(a) {</span>
+<span id="L90">        (p, xs) =&gt; findFrom(p, xs, 0),</span>
+<span id="L91">    }</span>
+<span id="L92"></span>
+<span id="L93">    @tailrec</span>
+<span id="L94">    partitionSearch :: (a -&gt; bool) -&gt; Array(a) -&gt; usize -&gt; usize -&gt; usize {</span>
+<span id="L95">        (_, _, lo, hi) if (lo == hi) =&gt; lo,</span>
+<span id="L96">        (p, xs, lo, hi) =&gt; {</span>
+<span id="L97">            mid := lo + (hi - lo) / 2;</span>
+<span id="L98">            match {</span>
+<span id="L99">                (Some(x)) if (p(x)) =&gt; partitionSearch(p, xs, mid + 1, hi),</span>
+<span id="L100">                (_) =&gt; partitionSearch(p, xs, lo, mid),</span>
+<span id="L101">            }(Array.get(xs, mid))</span>
+<span id="L102">        },</span>
+<span id="L103">    }</span>
+<span id="L104"></span>
+<span id="L105">    pub partitionPoint :: (a -&gt; bool) -&gt; Array(a) -&gt; usize {</span>
+<span id="L106">        (p, xs) =&gt; partitionSearch(p, xs, 0, Array.size(xs)),</span>
+<span id="L107">    }</span>
+<span id="L108"></span>
+<span id="L109">    @tailrec</span>
+<span id="L110">    copyInto :: Array(a) -&gt; usize -&gt; usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L111">        (_, i, end, out) if (i &gt;= end) =&gt; out,</span>
+<span id="L112">        (xs, i, end, out) =&gt; match {</span>
+<span id="L113">            (None) =&gt; out,</span>
+<span id="L114">            (Some(x)) =&gt; copyInto(xs, i + 1, end, Array.append(out, x)),</span>
+<span id="L115">        }(Array.get(xs, i)),</span>
+<span id="L116">    }</span>
+<span id="L117"></span>
+<span id="L118">    pub take :: usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L119">        (n, xs) if (n &gt;= Array.size(xs)) =&gt; xs,</span>
+<span id="L120">        (n, xs) =&gt; copyInto(xs, 0, n, []),</span>
+<span id="L121">    }</span>
+<span id="L122"></span>
+<span id="L123">    pub drop :: usize -&gt; Array(a) -&gt; Array(a) {</span>
+<span id="L124">        (0, xs) =&gt; xs,</span>
+<span id="L125">        (n, xs) =&gt; copyInto(xs, n, Array.size(xs), []),</span>
+<span id="L126">    }</span>
+<span id="L127"></span>
+<span id="L128">    @tailrec</span>
+<span id="L129">    prefixLength :: (a -&gt;{e} bool) -&gt; Array(a) -&gt; usize -&gt;{e} usize {</span>
+<span id="L130">        (p, xs, i) =&gt; match {</span>
+<span id="L131">            (None) =&gt; i,</span>
+<span id="L132">            (Some(x)) =&gt; match {</span>
+<span id="L133">                (true) =&gt; prefixLength(p, xs, i + 1),</span>
+<span id="L134">                (false) =&gt; i,</span>
+<span id="L135">            }(p(x)),</span>
+<span id="L136">        }(Array.get(xs, i)),</span>
+<span id="L137">    }</span>
+<span id="L138"></span>
+<span id="L139">    pub takeWhile :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Array(a) {</span>
+<span id="L140">        (p, xs) =&gt; take(prefixLength(p, xs, 0), xs),</span>
+<span id="L141">    }</span>
+<span id="L142"></span>
+<span id="L143">    pub dropWhile :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} Array(a) {</span>
+<span id="L144">        (p, xs) =&gt; drop(prefixLength(p, xs, 0), xs),</span>
+<span id="L145">    }</span>
+<span id="L146"></span>
+<span id="L147">    pub span :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} (Array(a), Array(a)) {</span>
+<span id="L148">        (p, xs) =&gt; {</span>
+<span id="L149">            n := prefixLength(p, xs, 0);</span>
+<span id="L150">            (take(n, xs), drop(n, xs))</span>
+<span id="L151">        },</span>
+<span id="L152">    }</span>
+<span id="L153"></span>
+<span id="L154">    @tailrec</span>
+<span id="L155">    zipFrom :: (a -&gt; b -&gt;{e} c) -&gt; Array(a) -&gt; Array(b) -&gt; usize -&gt; Array(c) -&gt;{e} Array(c) {</span>
+<span id="L156">        (f, xs, ys, i, out) =&gt; match {</span>
+<span id="L157">            (Some(a), Some(b)) =&gt; zipFrom(f, xs, ys, i + 1, Array.append(out, f(a,b))),</span>
+<span id="L158">            (_, _) =&gt; out,</span>
+<span id="L159">        }(Array.get(xs, i), Array.get(ys, i)),</span>
+<span id="L160">    }</span>
+<span id="L161"></span>
+<span id="L162">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; Array(a) -&gt; Array(b) -&gt;{e} Array(c) {</span>
+<span id="L163">        (f, xs, ys) =&gt; zipFrom(f, xs, ys, 0, []),</span>
+<span id="L164">    }</span>
+<span id="L165"></span>
+<span id="L166">    pub zip :: Array(a) -&gt; Array(b) -&gt; Array((a,b)) {</span>
+<span id="L167">        (xs, ys) =&gt; zipWith(fn(a,b) { (a,b) }, xs, ys),</span>
+<span id="L168">    }</span>
+<span id="L169"></span>
+<span id="L170">    pub unzip :: Array((a,b)) -&gt; (Array(a), Array(b)) {</span>
+<span id="L171">        (xs) =&gt; fold(match {</span>
+<span id="L172">            ((left,right), (a,b)) =&gt; (Array.append(left,a), Array.append(right,b)),</span>
+<span id="L173">        }, ([], []), xs),</span>
+<span id="L174">    }</span>
+<span id="L175"></span>
+<span id="L176">    pub flatMap :: (a -&gt;{e} Array(b)) -&gt; Array(a) -&gt;{e} Array(b) {</span>
+<span id="L177">        (f, xs) =&gt; fold(fn(out,x) { fold(Array.append, out, f(x)) }, [], xs),</span>
+<span id="L178">    }</span>
+<span id="L179"></span>
+<span id="L180">    pub filterMap :: (a -&gt;{e} Option(b)) -&gt; Array(a) -&gt;{e} Array(b) {</span>
+<span id="L181">        (f, xs) =&gt; fold(fn(out,x) {</span>
+<span id="L182">            match {</span>
+<span id="L183">                (None) =&gt; out,</span>
+<span id="L184">                (Some(y)) =&gt; Array.append(out, y),</span>
+<span id="L185">            }(f(x))</span>
+<span id="L186">        }, [], xs),</span>
+<span id="L187">    }</span>
+<span id="L188"></span>
+<span id="L189">    @tailrec</span>
+<span id="L190">    indexedFrom :: (usize -&gt; a -&gt;{e} b) -&gt; Array(a) -&gt; usize -&gt; Array(b) -&gt;{e} Array(b) {</span>
+<span id="L191">        (f, xs, i, out) =&gt; match {</span>
+<span id="L192">            (None) =&gt; out,</span>
+<span id="L193">            (Some(x)) =&gt; indexedFrom(f, xs, i + 1, Array.append(out, f(i,x))),</span>
+<span id="L194">        }(Array.get(xs, i)),</span>
+<span id="L195">    }</span>
+<span id="L196"></span>
+<span id="L197">    pub mapIndexed :: (usize -&gt; a -&gt;{e} b) -&gt; Array(a) -&gt;{e} Array(b) {</span>
+<span id="L198">        (f, xs) =&gt; indexedFrom(f, xs, 0, []),</span>
+<span id="L199">    }</span>
+<span id="L200"></span>
+<span id="L201">    pub any :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} bool {</span>
+<span id="L202">        (p, xs) =&gt; Option.isSome(Array.find(p, xs)),</span>
+<span id="L203">    }</span>
+<span id="L204"></span>
+<span id="L205">    pub all :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} bool {</span>
+<span id="L206">        (p, xs) =&gt; Option.isNone(Array.find(x =&gt; p(x) == false, xs)),</span>
+<span id="L207">    }</span>
+<span id="L208"></span>
+<span id="L209">    pub partition :: (a -&gt;{e} bool) -&gt; Array(a) -&gt;{e} (Array(a), Array(a)) {</span>
+<span id="L210">        (p, xs) =&gt; fold(match {</span>
+<span id="L211">            ((yes,no), x) =&gt; match {</span>
+<span id="L212">                (true) =&gt; (Array.append(yes,x), no),</span>
+<span id="L213">                (false) =&gt; (yes, Array.append(no,x)),</span>
+<span id="L214">            }(p(x)),</span>
+<span id="L215">        }, ([], []), xs),</span>
+<span id="L216">    }</span>
+<span id="L217"></span>
+<span id="L218">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} s {</span>
+<span id="L219">        (step, initial, xs) =&gt; fold(step, initial, xs),</span>
+<span id="L220">    }</span>
+<span id="L221"></span>
+<span id="L222">    @tailrec</span>
+<span id="L223">    foldBack :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt; usize -&gt;{e} s {</span>
+<span id="L224">        (_, state, _, 0) =&gt; state,</span>
+<span id="L225">        (step, state, xs, i) =&gt; match {</span>
+<span id="L226">            (Some(x)) =&gt; foldBack(step, step(x,state), xs, i - 1),</span>
+<span id="L227">            (None) =&gt; state,</span>
+<span id="L228">        }(Array.get(xs, i - 1)),</span>
+<span id="L229">    }</span>
+<span id="L230"></span>
+<span id="L231">    pub foldRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} s {</span>
+<span id="L232">        (step, initial, xs) =&gt; foldBack(step, initial, xs, Array.size(xs)),</span>
+<span id="L233">    }</span>
+<span id="L234"></span>
+<span id="L235">    pub scanLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array(s) {</span>
+<span id="L236">        (step, initial, xs) =&gt; {</span>
+<span id="L237">            (_, out) := fold(match {</span>
+<span id="L238">                ((state, values), x) =&gt; {</span>
+<span id="L239">                    next := step(state, x);</span>
+<span id="L240">                    (next, Array.append(values, next))</span>
+<span id="L241">                },</span>
+<span id="L242">            }, (initial, [initial]), xs);</span>
+<span id="L243">            out</span>
+<span id="L244">        },</span>
+<span id="L245">    }</span>
+<span id="L246"></span>
+<span id="L247">    pub scanRight :: (a -&gt; s -&gt;{e} s) -&gt; s -&gt; Array(a) -&gt;{e} Array(s) {</span>
+<span id="L248">        (step, initial, xs) =&gt; {</span>
+<span id="L249">            (_, out) := foldRight(match {</span>
+<span id="L250">                (x, (state, values)) =&gt; {</span>
+<span id="L251">                    next := step(x, state);</span>
+<span id="L252">                    (next, Cons(next, values))</span>
+<span id="L253">                },</span>
+<span id="L254">            }, (initial, Cons(initial, Nil)), xs);</span>
+<span id="L255">            List.toArray(out)</span>
+<span id="L256">        },</span>
+<span id="L257">    }</span>
+<span id="L258"></span>
+<span id="L259">    // Accumulate each group backwards. Prefixing a list preserves every</span>
+<span id="L260">    // shared version without copying the growing group at each insertion.</span>
+<span id="L261">    // Position keys preserve first occurrence order independently of</span>
+<span id="L262">    // key order. A non-reflexive key has its own position for each input.</span>
+<span id="L263">    @tailrec</span>
+<span id="L264">    groupFrom :: (a -&gt;{e} k) -&gt; Array(a) -&gt; usize -&gt; Dict.Map(k,usize) -&gt; Dict.Map(usize,(k,List(a))) -&gt;{e} Dict.Map(usize,(k,List(a))) where Ordered(k) {</span>
+<span id="L265">        (key, xs, i, positions, groups) =&gt; match {</span>
+<span id="L266">            (None) =&gt; groups,</span>
+<span id="L267">            (Some(x)) =&gt; {</span>
+<span id="L268">                k := key(x);</span>
+<span id="L269">                index := Dict.get(positions,k) orelse i;</span>
+<span id="L270">                match {</span>
+<span id="L271">                    (None) =&gt; {</span>
+<span id="L272">                        next := match {</span>
+<span id="L273">                            (true) =&gt; Dict.insert(positions,k,i),</span>
+<span id="L274">                            (false) =&gt; positions,</span>
+<span id="L275">                        }(k == k);</span>
+<span id="L276">                        groupFrom(key, xs, i + 1, next, Dict.insert(groups,i,(k,Cons(x,Nil))))</span>
+<span id="L277">                    },</span>
+<span id="L278">                    (Some((first,values))) =&gt; groupFrom(key, xs, i + 1, positions, Dict.insert(groups,index,(first,Cons(x,values)))),</span>
+<span id="L279">                }(Dict.get(groups,index))</span>
+<span id="L280">            },</span>
+<span id="L281">        }(Array.get(xs,i)),</span>
+<span id="L282">    }</span>
+<span id="L283"></span>
+<span id="L284">    pub groupBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array((k, Array(a))) where Ordered(k) {</span>
+<span id="L285">        (key, xs) =&gt; map(match {</span>
+<span id="L286">            ((_,(k, values))) =&gt; (k, List.toArray(List.reverse(values))),</span>
+<span id="L287">        }, Dict.entries(groupFrom(key, xs, 0, Dict.empty(), Dict.empty()))),</span>
+<span id="L288">    }</span>
+<span id="L289"></span>
+<span id="L290">    // Use the left run on ties. Unordered floating-point keys sort</span>
+<span id="L291">    // after ordered keys, retaining their original order.</span>
+<span id="L292">    beforeHead :: (k, a) -&gt; List((k,a)) -&gt; bool where Ordered(k) {</span>
+<span id="L293">        (_, Nil) =&gt; false,</span>
+<span id="L294">        ((b,_), Cons((a,_),_)) =&gt; b &lt; a || (a != a &amp;&amp; b == b),</span>
+<span id="L295">    }</span>
+<span id="L296"></span>
+<span id="L297">    @tailrec</span>
+<span id="L298">    merge :: List((k,a)) -&gt; List((k,a)) -&gt; List((k,a)) -&gt; List((k,a)) where Ordered(k) {</span>
+<span id="L299">        (Nil, ys, out) =&gt; restore(out, ys),</span>
+<span id="L300">        (xs, Nil, out) =&gt; restore(out, xs),</span>
+<span id="L301">        (xs, Cons(y, ys), out) if (beforeHead(y, xs)) =&gt; merge(xs, ys, Cons(y,out)),</span>
+<span id="L302">        (Cons(x, xs), ys, out) =&gt; merge(xs, ys, Cons(x,out)),</span>
+<span id="L303">    }</span>
+<span id="L304"></span>
+<span id="L305">    @tailrec</span>
+<span id="L306">    restore :: List(a) -&gt; List(a) -&gt; List(a) {</span>
+<span id="L307">        (Nil, out) =&gt; out,</span>
+<span id="L308">        (Cons(x, xs), out) =&gt; restore(xs, Cons(x,out)),</span>
+<span id="L309">    }</span>
+<span id="L310"></span>
+<span id="L311">    sortRange :: Array((k,a)) -&gt; usize -&gt; usize -&gt; List((k,a)) where Ordered(k) {</span>
+<span id="L312">        (_, lo, hi) if (lo == hi) =&gt; Nil,</span>
+<span id="L313">        (xs, lo, hi) if (lo + 1 == hi) =&gt; match {</span>
+<span id="L314">            (Some(x)) =&gt; Cons(x,Nil),</span>
+<span id="L315">            (None) =&gt; Nil,</span>
+<span id="L316">        }(Array.get(xs,lo)),</span>
+<span id="L317">        (xs, lo, hi) =&gt; {</span>
+<span id="L318">            mid := lo + (hi-lo) / 2;</span>
+<span id="L319">            merge(sortRange(xs, lo, mid),sortRange(xs, mid, hi),Nil)</span>
+<span id="L320">        },</span>
+<span id="L321">    }</span>
+<span id="L322"></span>
+<span id="L323">    pub sortBy :: (a -&gt;{e} k) -&gt; Array(a) -&gt;{e} Array(a) where Ordered(k) {</span>
+<span id="L324">        (key, xs) =&gt; {</span>
+<span id="L325">            pairs := mapEffect(x =&gt; (key(x),x), xs);</span>
+<span id="L326">            sorted := sortRange(pairs,0,Array.size(pairs));</span>
+<span id="L327">            List.foldLeft(match { (out,(_,x)) =&gt; Array.append(out,x) }, [], sorted)</span>
+<span id="L328">        },</span>
+<span id="L329">    }</span>
+<span id="L330"></span>
+<span id="L331">    pub sort :: Array(a) -&gt; Array(a) where Ordered(a) {</span>
+<span id="L332">        (xs) =&gt; sortBy(x =&gt; x, xs),</span>
+<span id="L333">    }</span>
+<span id="L334">}</span>
+<span id="L335"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,163 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/budget.rs · Eidos</title><meta name="description" content="Eidos · benchmarks/budget.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/budget.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Compare independently linked objects with the same nominal types,</span>
+<span id="L2">//! protocol implementations, external ABI and inputs at every budget.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use eidosc::{CheckedProgram, LlvmOptions};</span>
+<span id="L5">use std::{collections::BTreeSet, fmt::Write as _};</span>
+<span id="L6"></span>
+<span id="L7">fn source(count: usize) -&gt; String {</span>
+<span id="L8">    let mut s = String::from(</span>
+<span id="L9">        &quot;Step :: protocol(a: Type) { step: a -&gt; u32 -&gt; u32; }</span>
+<span id="L10">        @tailrec</span>
+<span id="L11">        repeat :: i32 -&gt; a -&gt; u32 -&gt; u32 where Step(a) {</span>
+<span id="L12">            (0,_,x) =&gt; x,</span>
+<span id="L13">            (n,f,x) =&gt; repeat(n-1,f,step(f,x)),</span>
+<span id="L14">        }\n&quot;,</span>
+<span id="L15">    );</span>
+<span id="L16">    for i in 0..count {</span>
+<span id="L17">        let factor = 2 * i + 3;</span>
+<span id="L18">        writeln!(</span>
+<span id="L19">            s,</span>
+<span id="L20">            &quot;Op{i} :: union {{ Op{i}(u32) }}</span>
+<span id="L21">            impl Step(Op{i}) {{</span>
+<span id="L22">                step :: match {{ (Op{i}(seed),x) =&gt; x * {factor} + seed + {i} }}</span>
+<span id="L23">            }}&quot;</span>
+<span id="L24">        )</span>
+<span id="L25">        .unwrap();</span>
+<span id="L26">    }</span>
+<span id="L27">    let sum = (0..count)</span>
+<span id="L28">        .map(|i| format!(&quot;repeat(n,Op{i}(seed),seed)&quot;))</span>
+<span id="L29">        .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L30">        .join(&quot; + &quot;);</span>
+<span id="L31">    writeln!(</span>
+<span id="L32">        s,</span>
+<span id="L33">        &quot;@export pub sample :: u32 -&gt; i32 -&gt; u32 {{ (seed,n) =&gt; {sum} }}&quot;</span>
+<span id="L34">    )</span>
+<span id="L35">    .unwrap();</span>
+<span id="L36">    s</span>
+<span id="L37">}</span>
+<span id="L38"></span>
+<span id="L39">impl Settings {</span>
+<span id="L40">    pub(super) fn budget(&amp;self) -&gt; Result&lt;()&gt; {</span>
+<span id="L41">        let budgets = BTreeSet::from([0, 1, self.n / 2, self.n]);</span>
+<span id="L42">        let mut meta = self.identity()?;</span>
+<span id="L43">        meta[&quot;budgets&quot;] = json!(budgets);</span>
+<span id="L44">        meta[&quot;instances&quot;] = json!(self.n);</span>
+<span id="L45">        for (name, contents) in [</span>
+<span id="L46">            (&quot;budget.eidos&quot;, source(self.n)),</span>
+<span id="L47">            (&quot;budget.c&quot;, include_str!(&quot;budget.c&quot;).into()),</span>
+<span id="L48">            (&quot;timing.h&quot;, include_str!(&quot;timing.h&quot;).into()),</span>
+<span id="L49">        ] {</span>
+<span id="L50">            fs::write(self.dir.join(name), &amp;contents)?;</span>
+<span id="L51">            meta[&quot;inputs&quot;][name] = json!(blake3::hash(contents.as_bytes()).to_hex().to_string());</span>
+<span id="L52">        }</span>
+<span id="L53">        fs::write(</span>
+<span id="L54">            self.dir.join(&quot;metadata.json&quot;),</span>
+<span id="L55">            serde_json::to_vec_pretty(&amp;meta)?,</span>
+<span id="L56">        )?;</span>
+<span id="L57">        let program = Project::open(self.dir.join(&quot;budget.eidos&quot;))?.analyze()?;</span>
+<span id="L58">        let mut raw = String::from(&quot;budget\tindex\tseed\tsteps\tresult\tticks\thz\n&quot;);</span>
+<span id="L59">        let mut summary =</span>
+<span id="L60">            String::from(&quot;budget\tworkers\tdescriptors\tir_bytes\tobject_bytes\tp50_ns\tp95_ns\n&quot;);</span>
+<span id="L61">        for limit in budgets {</span>
+<span id="L62">            self.measure_budget(&amp;program, limit, &amp;mut raw, &amp;mut summary)?;</span>
+<span id="L63">        }</span>
+<span id="L64">        fs::write(self.dir.join(&quot;budget.tsv&quot;), raw)?;</span>
+<span id="L65">        fs::write(self.dir.join(&quot;budget_summary.tsv&quot;), &amp;summary)?;</span>
+<span id="L66">        print!(&quot;{summary}&quot;);</span>
+<span id="L67">        Ok(())</span>
+<span id="L68">    }</span>
+<span id="L69"></span>
+<span id="L70">    fn measure_budget(</span>
+<span id="L71">        &amp;self,</span>
+<span id="L72">        program: &amp;CheckedProgram,</span>
+<span id="L73">        limit: usize,</span>
+<span id="L74">        raw: &amp;mut String,</span>
+<span id="L75">        summary: &amp;mut String,</span>
+<span id="L76">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L77">        let unit = program.compile_llvm_with(</span>
+<span id="L78">            None,</span>
+<span id="L79">            LlvmOptions {</span>
+<span id="L80">                specialization_budget: limit,</span>
+<span id="L81">                ..Default::default()</span>
+<span id="L82">            },</span>
+<span id="L83">        )?;</span>
+<span id="L84">        let stem = format!(&quot;budget-{limit}&quot;);</span>
+<span id="L85">        let object = format!(&quot;{stem}.o&quot;);</span>
+<span id="L86">        let exe = executable(&amp;stem);</span>
+<span id="L87">        fs::write(self.dir.join(format!(&quot;{stem}.ll&quot;)), &amp;unit.source)?;</span>
+<span id="L88">        let build = Build {</span>
+<span id="L89">            output: self.dir.join(&amp;object),</span>
+<span id="L90">            emit: Emit::Object,</span>
+<span id="L91">            links: vec![],</span>
+<span id="L92">            native_cpu: false,</span>
+<span id="L93">            scalar: false,</span>
+<span id="L94">        };</span>
+<span id="L95">        build.write_llvm(&amp;unit)?;</span>
+<span id="L96">        let bytes = fs::metadata(&amp;build.output)?.len();</span>
+<span id="L97">        let listing = self.tool(&quot;llvm-objdump&quot;, &amp;[&quot;-dr&quot;, &quot;--no-show-raw-insn&quot;, &amp;object])?;</span>
+<span id="L98">        fs::write(self.dir.join(format!(&quot;{stem}.asm&quot;)), listing)?;</span>
+<span id="L99">        let clang = env::var(&quot;CLANG&quot;).unwrap_or_else(|_| &quot;clang&quot;.into());</span>
+<span id="L100">        self.tool(&amp;clang, &amp;[&quot;-O3&quot;, &quot;budget.c&quot;, &amp;object, &quot;-o&quot;, &amp;exe])?;</span>
+<span id="L101">        let output = self.invoke(</span>
+<span id="L102">            Command::new(self.dir.join(exe).canonicalize()?)</span>
+<span id="L103">                .env(&quot;EIDOS_BENCH_N&quot;, self.n.to_string())</span>
+<span id="L104">                .env(&quot;EIDOS_BENCH_WARMUP&quot;, self.warm.to_string())</span>
+<span id="L105">                .env(&quot;EIDOS_BENCH_REPEATS&quot;, self.count.to_string()),</span>
+<span id="L106">        )?;</span>
+<span id="L107">        let mut times = vec![];</span>
+<span id="L108">        for line in output.lines() {</span>
+<span id="L109">            let parts = line.split_whitespace().collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L110">            let [index, _, _, _, ticks, hz] = parts.as_slice() else {</span>
+<span id="L111">                return Err(&quot;invalid budget sample&quot;.into());</span>
+<span id="L112">            };</span>
+<span id="L113">            if index.parse::&lt;usize&gt;()? != times.len() {</span>
+<span id="L114">                return Err(&quot;incorrect sample index&quot;.into());</span>
+<span id="L115">            }</span>
+<span id="L116">            times.push(ticks.parse::&lt;u64&gt;()? as f64 * 1e9 / hz.parse::&lt;u64&gt;()? as f64);</span>
+<span id="L117">            writeln!(raw, &quot;{limit}\t{line}&quot;)?;</span>
+<span id="L118">        }</span>
+<span id="L119">        if times.len() != self.count {</span>
+<span id="L120">            return Err(&quot;missing budget samples&quot;.into());</span>
+<span id="L121">        }</span>
+<span id="L122">        times.sort_by(f64::total_cmp);</span>
+<span id="L123">        let workers = unit.source.matches(&quot;define internal void @worker.&quot;).count();</span>
+<span id="L124">        let descriptors = unit</span>
+<span id="L125">            .source</span>
+<span id="L126">            .lines()</span>
+<span id="L127">            .filter(|line| line.starts_with(&quot;@dict.&quot;))</span>
+<span id="L128">            .count();</span>
+<span id="L129">        writeln!(</span>
+<span id="L130">            summary,</span>
+<span id="L131">            &quot;{limit}\t{workers}\t{descriptors}\t{}\t{bytes}\t{:.2}\t{:.2}&quot;,</span>
+<span id="L132">            unit.source.len(),</span>
+<span id="L133">            rank(&amp;times, 50),</span>
+<span id="L134">            rank(&amp;times, 95)</span>
+<span id="L135">        )?;</span>
+<span id="L136">        Ok(())</span>
+<span id="L137">    }</span>
+<span id="L138">}</span>
+<span id="L139"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

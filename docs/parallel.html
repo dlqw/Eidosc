@@ -1,0 +1,126 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>并行计算 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 并行计算">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" aria-current="page">并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 并行计算</div><h1 id="如何并行执行两项纯计算">如何并行执行两项纯计算</h1>
+<p><a href="../source/examples/parallel.eidos.html">示例程序</a>会分别求出数组的元素总和以及每个元素加一之后的总和。两个回调都会读取同一个数组。调用方随后还会读取原数组的首项。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">sum</b> <b class="op">::</b> <b class="type">Array</b>(<b class="type">i32</b>) <b class="op">-&gt;</b> <b class="type">i32</b> {
+    (xs) <b class="op">=&gt;</b> fold(<b class="key">fn</b>(a, b) { a + b }, <b class="value">0</b>, xs),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    xs <b class="op">:=</b> range(<b class="value">0</b>, <b class="value">10000</b>);
+    (total, shifted) <b class="op">:=</b> <b class="type">Parallel</b>.join(<b class="key">fn</b>() { <b class="fn">sum</b>(xs) }, <b class="key">fn</b>() { <b class="fn">sum</b>(xs.<b class="fn">map</b>(x <b class="op">=&gt;</b> x + <b class="value">1</b>)) });
+    (total, shifted, get(xs, <b class="value">0</b>))
+}
+</code></pre></div><p>我们接下来会在仓库根目录构建编译器，再分别使用解释器和原生程序核对结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler interpret examples/parallel.eidos
+&amp; $compiler run examples/parallel.eidos
+</code></pre></div><p>两次运行都会输出 <code>(49995000, 50005000, Some(0))</code>。</p>
+<h2 id="程序会按什么顺序执行">程序会按什么顺序执行</h2>
+<p><a href="../source/src/builtins.txt.html">标准库接口</a>已经把 <code>Parallel.join</code> 的签名定义为 <code>(() -&gt; a) -&gt; (() -&gt; b) -&gt; (a, b)</code>。程序会按从左到右的顺序求出两个函数值。随后，运行时会尝试让工作线程调用左侧的函数，并且让调用线程执行右侧的函数。调用方会等到两项计算都结束之后再取得结果。元组中的位置将由实参顺序决定。</p>
+<p>因为两个函数的执行顺序可能发生变化，所以类型检查器会拒绝带有可观察效果的回调。例如，回调直接调用 <code>trace</code> 时，编译器会报告 <code>E304</code>。<a href="../source/src/check/regions.rs.html">作用域检查器</a>也会阻止普通闭包捕获数组构建器和文件句柄。至于编译期求值，<a href="../source/src/eval/parallel.rs.html">解释器</a>会依次执行两个回调，并且会从同一份求值预算中扣除它们的开销。</p>
+<p><a href="../source/src/llvm/parallel_budget.ll.html">原生调度代码</a>会根据系统报告的处理器数量限制同时借出的工作线程名额。运行时会用原子比较交换操作申请名额。只有申请成功的线程才会增加计数，启动失败后运行时会立即归还这一名额。因为嵌套调用可能已经占用了所有名额，所以运行时在名额用尽或者线程创建失败时会在当前线程依次执行两个回调。Windows 实现会在等待完成后关闭线程句柄。<a href="../source/src/llvm/parallel_posix.ll.html">POSIX 实现</a>会调用 <code>pthread_join</code> 回收工作线程。</p>
+<h2 id="共享对象会怎样被释放">共享对象会怎样被释放</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>对象的状态</th>
+<th>独立后端生成的操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>程序没有使用并行入口。</td>
+<td><a href="../source/src/llvm/rc_local.ll.html">本地计数代码</a>会使用普通的整数读写。</td>
+</tr>
+<tr>
+<td>程序即将创建工作线程。</td>
+<td><a href="../source/src/llvm/rc_parallel.ll.html">发布代码</a>会从左侧闭包的环境开始，沿着托管字段逐个访问对象，并且会设置每个动态对象计数的最高位。同一对象只会入队一次。</td>
+</tr>
+<tr>
+<td>两个线程正在读取共享对象。</td>
+<td>运行时会用原子操作增加和减少共享对象的引用计数。已经发布的对象会保留共享标记。数组操作需要改写共享数据时，运行时会分配独立的输出。</td>
+</tr>
+<tr>
+<td>共享对象的最后一个引用已经被释放。</td>
+<td><a href="../source/src/llvm/rc.ll.html">释放代码</a>会把对象加入当前线程的工作队列，并且会迭代处理它的子对象。发布和释放会使用<a href="../source/src/llvm/memory.rs.html">同一份托管字段描述</a>。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="如何验证并发行为">如何验证并发行为</h2>
+<p><a href="../source/tests/fixtures/parallel.eidos.html">测试程序</a>会让两个任务调用同一个闭包。闭包捕获的数组会两次引用同一条链表。首轮会构造一百万个节点，随后还会运行六十四轮较短的用例。<a href="../source/tests/fixtures/parallel.c.html">计数程序</a>会核对每轮的结果与分配释放次数，并且会确认其他线程确实执行过分配。</p>
+<p><a href="../source/tests/fixtures/nested.eidos.html">嵌套并行程序</a>会在六层递归中创建 63 个并行调用。每个叶节点都会映射同一个数组。父任务随后会读取两个子任务返回的数组，并且调用方会再次读取原数组。</p>
+<p><a href="../source/tests/direct_llvm.rs.html">测试程序</a>会把处理器数量固定为两个，并且会在操作系统的线程创建接口处注入失败。每轮测试都会分别让全部创建请求失败、让偶数次创建请求失败和正常创建线程。成功的请求都会启动真实的工作线程。<a href="../source/tests/fixtures/nested.c.html">计数程序</a>会核对并发上限、已完成的等待次数、尚未归还的名额、返回结果和内存的分配释放次数。因为失败发生在发布捕获值之后，所以测试也会检查已经发布的对象能否在本地执行路径上正常释放。</p>
+<p><a href="../source/tests/fixtures/republish.eidos.html">闭包共享测试</a>会先让两个任务分别返回一个动态协议值和一个捕获了该值的闭包。随后，调用方会把两个闭包放进同一个数组，并且会把这个数组交给下一轮的两个任务。因为数组中的两个位置还会引用同一个闭包，所以<a href="../source/tests/generated/ownership.rs.html">随机测试</a>会用独立的数组模型检查重复读取、下标越界和追加元素后的结果。测试结束前，调用方还会再次读取原数组并且调用两个闭包。</p>
+<p>我们接下来会在具有 Clang 和相应 ThreadSanitizer 运行时的 Linux 环境中执行以下测试。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo test --locked --features tsan-tests --test direct_llvm -- published_closures nested_joins
+cargo run --locked --bin eidosc -- run examples/parallel.eidos --sanitize thread
+</code></pre></div><p>编译器会为生成的 LLVM 函数添加 <code>sanitize_thread</code> 属性。因为预编译的运行时目标文件已经单独生成，所以这一步不会为其中的文件读写和文本格式化代码添加检查。使用者需要分开运行线程检查和<a href="control-flow.html">地址检查</a>。这些测试仍然不能证明所有线程交错下的内存安全。</p>
+<p>如果开发机已经安装了 Clang、Python 和 Docker，并且本地已有 <code>rust:1.83-bookworm</code> 镜像，那么我们也可以通过<a href="../source/tests/cross_linux.py.html">跨平台测试脚本</a>在 x86_64 Linux 容器中运行线程检查。脚本会在容器中使用镜像自带的 ThreadSanitizer 运行时链接程序，并且会同时核对五个程序的输出和退出状态。<a href="../source/tests/fixtures/callbacks.c.html">外部回调测试</a>还会为参与调用的 C 程序启用线程检查。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python tests/cross_linux.py target/debug/eidosc.exe --tsan
+</code></pre></div><h2 id="如何在任务之间传递数据">如何在任务之间传递数据</h2>
+<p><a href="../source/examples/async_tasks.eidos.html">异步示例</a>会先创建容量为一的通道，再在工作线程中发送两个字节数组。调用线程会依次接收这两个数组，并且会读取任务的返回值。因为通道只能容纳一个元素，所以工作线程可能需要等到调用线程取走第一个数组才能发送第二个数组。</p>
+<p><code>Async.withTask</code> 的第二个回调会在调用线程上执行。如果工作线程先完成，调用者就能多次读取结果。如果 <code>Async.cancel</code> 先把任务的状态从等待改成了取消，后续的 <code>Async.await</code> 就会返回 <code>Err(Async.Cancelled)</code>。只有第一次成功取消的调用才会返回 <code>true</code>。<a href="../source/tests/fixtures/async_race.eidos.html">竞争测试</a>已经检查了这两种情况。</p>
+<p>离开任务作用域时，运行时会清除已经保存的结果，并且会通知尚未结束的工作线程取消任务。调用线程会等待工作线程退出，然后才会返回。离开作用域后，保留下来的任务句柄只能观察到取消状态。因为运行时不会强行终止工作线程，所以工作线程必须在长时间的计算中检查 <code>Async.cancelled</code>，并且应当给网络操作设置超时。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>调用者选择的等待方式</th>
+<th>等待期间会发生什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Async.NoWait</code></td>
+<td>操作无法立即完成时，程序会返回 <code>WouldBlock</code>。</td>
+</tr>
+<tr>
+<td><code>Async.Forever</code></td>
+<td>程序会等待结果或关闭通知。调用者需要保证其他线程能够结束等待。</td>
+</tr>
+<tr>
+<td><code>Async.ForMillis(ms)</code></td>
+<td>程序会按照单调时钟计算等待时间，并且会在无法继续等待时返回 <code>Timeout</code>。</td>
+</tr>
+<tr>
+<td><code>Async.UntilCancelled(token)</code></td>
+<td>程序在每次尝试操作前都会检查取消状态。</td>
+</tr>
+<tr>
+<td><code>Async.ForTask(token, ms)</code></td>
+<td>程序会同时检查取消状态和等待时间。</td>
+</tr>
+</tbody>
+</table></div>
+<p>当前实现会在重试前请求系统休眠一毫秒。因为系统调度和资源清理也会花费时间，所以等待时间无法保证整个函数的返回时刻。取消检查和通道操作分别使用了独立的共享状态。如果取消请求恰好在本次检查后到达，本次操作仍有可能成功。</p>
+<p><a href="../source/src/llvm/parallel.rs.html">LLVM 后端</a>会在工作线程启动前把闭包引用的数据标记为线程共享。通道每次写入新值时也会先完成共享标记，再允许其他线程读取。解释器和 Rust 后端会使用互斥锁保护状态。因为异步任务可以互相等待，所以线程创建失败时 <code>Async.withTask</code> 会直接返回 <code>SpawnFailed</code>。<code>Parallel.join</code> 仍然可以在当前线程依次完成两项纯计算。</p>
+<p><a href="../source/src/check/regions.rs.html">作用域检查器</a>会阻止工作线程捕获文件句柄、网络套接字和数组构建器。开发者可以在工作线程内打开资源，并且可以通过通道传递已经读出的数据。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#程序会按什么顺序执行">程序会按什么顺序执行</a><a href="#共享对象会怎样被释放">共享对象会怎样被释放</a><a href="#如何验证并发行为">如何验证并发行为</a><a href="#如何在任务之间传递数据">如何在任务之间传递数据</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

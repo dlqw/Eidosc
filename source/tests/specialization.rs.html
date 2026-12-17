@@ -1,0 +1,1674 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/specialization.rs · Eidos</title><meta name="description" content="Eidos · tests/specialization.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/tests/specialization.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/tests/specialization.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/specialization.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">#[path = &quot;support/allocator.rs&quot;]</span>
+<span id="L2">mod allocator;</span>
+<span id="L3">use eidosc::{Build, CheckedProgram, Emit, LlvmOptions, LlvmUnit, Project};</span>
+<span id="L4">use std::process::Command;</span>
+<span id="L5"></span>
+<span id="L6">fn unit(program: &amp;CheckedProgram, budget: usize) -&gt; LlvmUnit {</span>
+<span id="L7">    program</span>
+<span id="L8">        .compile_llvm_with(</span>
+<span id="L9">            Some(&quot;main&quot;),</span>
+<span id="L10">            LlvmOptions {</span>
+<span id="L11">                specialization_budget: budget,</span>
+<span id="L12">                ..Default::default()</span>
+<span id="L13">            },</span>
+<span id="L14">        )</span>
+<span id="L15">        .unwrap()</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">fn run(unit: LlvmUnit, expected: &amp;str) {</span>
+<span id="L19">    execute(unit, expected, false)</span>
+<span id="L20">}</span>
+<span id="L21">fn balanced(unit: LlvmUnit, expected: &amp;str) {</span>
+<span id="L22">    execute(unit, expected, true)</span>
+<span id="L23">}</span>
+<span id="L24">fn execute(mut unit: LlvmUnit, expected: &amp;str, count: bool) {</span>
+<span id="L25">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L26">    let exe = dir</span>
+<span id="L27">        .path()</span>
+<span id="L28">        .join(&quot;program&quot;)</span>
+<span id="L29">        .with_extension(Emit::Exe.extension());</span>
+<span id="L30">    if cfg!(feature = &quot;asan-tests&quot;) {</span>
+<span id="L31">        unit.enable_address_sanitizer().unwrap();</span>
+<span id="L32">    }</span>
+<span id="L33">    Build {</span>
+<span id="L34">        output: exe.clone(),</span>
+<span id="L35">        emit: Emit::Exe,</span>
+<span id="L36">        links: if count {</span>
+<span id="L37">            vec![allocator::instrument(&amp;mut unit, dir.path(), false)]</span>
+<span id="L38">        } else {</span>
+<span id="L39">            vec![]</span>
+<span id="L40">        },</span>
+<span id="L41">        native_cpu: false,</span>
+<span id="L42">        scalar: false,</span>
+<span id="L43">    }</span>
+<span id="L44">    .write_llvm(&amp;unit)</span>
+<span id="L45">    .unwrap();</span>
+<span id="L46">    let result = Command::new(exe).output().unwrap();</span>
+<span id="L47">    assert!(result.status.success(), &quot;{result:?}&quot;);</span>
+<span id="L48">    if count {</span>
+<span id="L49">        let report = String::from_utf8(result.stderr).unwrap();</span>
+<span id="L50">        let counts = report</span>
+<span id="L51">            .split_whitespace()</span>
+<span id="L52">            .map(|s| s.parse::&lt;usize&gt;().unwrap())</span>
+<span id="L53">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L54">        assert!(</span>
+<span id="L55">            matches!(counts.as_slice(),[allocated,released] if *allocated&gt;0 &amp;&amp; allocated==released),</span>
+<span id="L56">            &quot;{report}&quot;</span>
+<span id="L57">        );</span>
+<span id="L58">    }</span>
+<span id="L59">    assert_eq!(</span>
+<span id="L60">        String::from_utf8(result.stdout)</span>
+<span id="L61">            .unwrap()</span>
+<span id="L62">            .replace(&quot;\r\n&quot;, &quot;\n&quot;)</span>
+<span id="L63">            .trim(),</span>
+<span id="L64">        expected.trim()</span>
+<span id="L65">    );</span>
+<span id="L66">}</span>
+<span id="L67"></span>
+<span id="L68">#[test]</span>
+<span id="L69">fn quantified_effect_variance_preserves_the_indirect_calling_convention() {</span>
+<span id="L70">    let source = include_str!(&quot;fixtures/ranked_effects.eidos&quot;);</span>
+<span id="L71">    let expected = &quot;true\n42\n(11, 42, 42, 11, 42, ([42], Some(true)))&quot;;</span>
+<span id="L72">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L73">    assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L74">    reference_backend(&amp;program, expected);</span>
+<span id="L75">    for budget in [0, 4096] {</span>
+<span id="L76">        balanced(unit(&amp;program, budget), expected);</span>
+<span id="L77">    }</span>
+<span id="L78">}</span>
+<span id="L79"></span>
+<span id="L80">#[test]</span>
+<span id="L81">fn indirect_callbacks_drop_shared_captures_on_failed_guards_and_early_returns() {</span>
+<span id="L82">    let src = r#&quot;</span>
+<span id="L83">        project :: (xs,position) =&gt; fn(fallback) { get(xs,position) orelse fallback };</span>
+<span id="L84">        attempt :: (actions,index,extra) {</span>
+<span id="L85">            f := get(actions,index)?;</span>
+<span id="L86">            item := f(Nil);</span>
+<span id="L87">            match {</span>
+<span id="L88">                (Cons(x,tail)) if (x&gt;0) =&gt; {</span>
+<span id="L89">                    n := extra?;</span>
+<span id="L90">                    Some(Cons(x+n,tail))</span>
+<span id="L91">                },</span>
+<span id="L92">                (_) =&gt; None,</span>
+<span id="L93">            }(item)</span>
+<span id="L94">        }</span>
+<span id="L95">        main :: () {</span>
+<span id="L96">            tail := Cons(7,Nil);</span>
+<span id="L97">            values := [Cons(2,tail), Cons(0,tail)];</span>
+<span id="L98">            left := project(values,0);</span>
+<span id="L99">            right := project(values,1);</span>
+<span id="L100">            calls := [left,right,left];</span>
+<span id="L101">            (attempt(calls,3,Some(1)),attempt(calls,1,Some(1)),</span>
+<span id="L102">             attempt(calls,0,None),attempt(calls,2,Some(40)),left(Nil),values)</span>
+<span id="L103">        }</span>
+<span id="L104">    &quot;#;</span>
+<span id="L105">    let expected = &quot;(None, None, None, Some(Cons(42, Cons(7, Nil))), Cons(2, Cons(7, Nil)), [Cons(2, Cons(7, Nil)), Cons(0, Cons(7, Nil))])&quot;;</span>
+<span id="L106">    assert_eq!(eidosc::interpret(src, &quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L107">    let program = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L108">    reference_backend(&amp;program, expected);</span>
+<span id="L109">    for budget in [0, 4096] {</span>
+<span id="L110">        balanced(unit(&amp;program, budget), expected);</span>
+<span id="L111">    }</span>
+<span id="L112">}</span>
+<span id="L113"></span>
+<span id="L114">#[test]</span>
+<span id="L115">fn equal_layouts_share_code_but_select_their_own_protocol_entries() {</span>
+<span id="L116">    let program = CheckedProgram::analyze(</span>
+<span id="L117">        r#&quot;</span>
+<span id="L118">        Scale :: protocol(a: Type) { scale: a -&gt; i32; }</span>
+<span id="L119">        One :: union { One(i32) }</span>
+<span id="L120">        Two :: union { Two(i32) }</span>
+<span id="L121">        Three :: union { Three(i32) }</span>
+<span id="L122">        impl Scale(One) { scale :: match { (One(n)) =&gt; n + 1 } }</span>
+<span id="L123">        impl Scale(Two) { scale :: match { (Two(n)) =&gt; n + 2 } }</span>
+<span id="L124">        impl Scale(Three) { scale :: match { (Three(n)) =&gt; n + 3 } }</span>
+<span id="L125">        sum :: a -&gt; i32 where Scale(a) { (x) =&gt; scale(x) + scale(x) }</span>
+<span id="L126">        main :: () =&gt; (sum(One(5)),sum(Two(5)),sum(Three(5)));</span>
+<span id="L127">    &quot;#,</span>
+<span id="L128">    )</span>
+<span id="L129">    .unwrap();</span>
+<span id="L130">    let expected = program.interpret(&quot;main&quot;).unwrap();</span>
+<span id="L131">    assert_eq!(expected.trim(), &quot;(12, 14, 16)&quot;);</span>
+<span id="L132">    for budget in [0, 1, 3] {</span>
+<span id="L133">        let unit = unit(&amp;program, budget);</span>
+<span id="L134">        let ir = &amp;unit.source;</span>
+<span id="L135">        assert_eq!(</span>
+<span id="L136">            ir.matches(&quot;define internal void @worker.&quot;).count(),</span>
+<span id="L137">            usize::from(budget &lt; 3)</span>
+<span id="L138">        );</span>
+<span id="L139">        assert_eq!(</span>
+<span id="L140">            ir.matches(&quot; = private constant [3 x ptr]&quot;).count(),</span>
+<span id="L141">            3 - budget</span>
+<span id="L142">        );</span>
+<span id="L143">        run(unit, &amp;expected);</span>
+<span id="L144">    }</span>
+<span id="L145">}</span>
+<span id="L146"></span>
+<span id="L147">#[test]</span>
+<span id="L148">fn descriptors_preserve_constant_stack_and_reference_ownership_for_wide_returns() {</span>
+<span id="L149">    let program = CheckedProgram::analyze(</span>
+<span id="L150">        r#&quot;</span>
+<span id="L151">        @tailrec</span>
+<span id="L152">        loop :: i32 -&gt; a -&gt; (a,a,a,a) {</span>
+<span id="L153">            (0,x) =&gt; (x,x,x,x),</span>
+<span id="L154">            (n,x) =&gt; loop(n-1,x),</span>
+<span id="L155">        }</span>
+<span id="L156">        main :: () =&gt; (loop(1000000,[1,2]),loop(1000000,&quot;abc&quot;));</span>
+<span id="L157">    &quot;#,</span>
+<span id="L158">    )</span>
+<span id="L159">    .unwrap();</span>
+<span id="L160">    for budget in [0, 1, 4096] {</span>
+<span id="L161">        let unit = unit(&amp;program, budget);</span>
+<span id="L162">        assert_eq!(</span>
+<span id="L163">            unit.source.matches(&quot;define internal void @worker.&quot;).count(),</span>
+<span id="L164">            1</span>
+<span id="L165">        );</span>
+<span id="L166">        assert!(unit.source.contains(&quot;br label %again&quot;));</span>
+<span id="L167">        run(</span>
+<span id="L168">            unit,</span>
+<span id="L169">            r#&quot;(([1, 2], [1, 2], [1, 2], [1, 2]), (&quot;abc&quot;, &quot;abc&quot;, &quot;abc&quot;, &quot;abc&quot;))&quot;#,</span>
+<span id="L170">        );</span>
+<span id="L171">    }</span>
+<span id="L172">}</span>
+<span id="L173"></span>
+<span id="L174">#[test]</span>
+<span id="L175">fn mutual_tail_calls_forward_result_storage_and_the_next_dictionary() {</span>
+<span id="L176">    let program = CheckedProgram::analyze(</span>
+<span id="L177">        r#&quot;</span>
+<span id="L178">        @tailrec</span>
+<span id="L179">        first :: i32 -&gt; a -&gt; (bool,a,a,a) {</span>
+<span id="L180">            (0,x) =&gt; (true,x,x,x),</span>
+<span id="L181">            (n,x) =&gt; second(n-1,x),</span>
+<span id="L182">        }</span>
+<span id="L183">        second :: i32 -&gt; a -&gt; (bool,a,a,a) {</span>
+<span id="L184">            (0,x) =&gt; (false,x,x,x),</span>
+<span id="L185">            (n,x) =&gt; first(n-1,x),</span>
+<span id="L186">        }</span>
+<span id="L187">        main :: () =&gt; (first(1000001,[2]), second(1000001,&quot;x&quot;));</span>
+<span id="L188">    &quot;#,</span>
+<span id="L189">    )</span>
+<span id="L190">    .unwrap();</span>
+<span id="L191">    for budget in [0, 4096] {</span>
+<span id="L192">        let unit = unit(&amp;program, budget);</span>
+<span id="L193">        assert_eq!(unit.source.matches(&quot;musttail call void&quot;).count(), 2);</span>
+<span id="L194">        run(unit, r#&quot;((false, [2], [2], [2]), (true, &quot;x&quot;, &quot;x&quot;, &quot;x&quot;))&quot;#);</span>
+<span id="L195">    }</span>
+<span id="L196">}</span>
+<span id="L197"></span>
+<span id="L198">#[test]</span>
+<span id="L199">fn zero_budget_preserves_effects_higher_rank_arguments_and_debug_builds() {</span>
+<span id="L200">    for source in [</span>
+<span id="L201">        include_str!(&quot;../examples/effects.eidos&quot;),</span>
+<span id="L202">        include_str!(&quot;../examples/polymorphism.eidos&quot;),</span>
+<span id="L203">        include_str!(&quot;../examples/readings.eidos&quot;),</span>
+<span id="L204">        include_str!(&quot;../examples/parallel.eidos&quot;),</span>
+<span id="L205">        &quot;twice :: (f,x) =&gt; f(f(x)); main :: () =&gt; twice(x =&gt; trace(x+1),40);&quot;,</span>
+<span id="L206">    ] {</span>
+<span id="L207">        let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L208">        run(unit(&amp;program, 0), &amp;program.interpret(&quot;main&quot;).unwrap());</span>
+<span id="L209">    }</span>
+<span id="L210">    let project = Project::open(&quot;examples/graph.eidos&quot;).unwrap();</span>
+<span id="L211">    let program = project.analyze().unwrap();</span>
+<span id="L212">    for specialization_budget in [0, 4096] {</span>
+<span id="L213">        let artifact = program</span>
+<span id="L214">            .compile_llvm_with(</span>
+<span id="L215">                Some(&quot;main&quot;),</span>
+<span id="L216">                LlvmOptions {</span>
+<span id="L217">                    specialization_budget,</span>
+<span id="L218">                    debug_sources: Some(&amp;project),</span>
+<span id="L219">                    ..Default::default()</span>
+<span id="L220">                },</span>
+<span id="L221">            )</span>
+<span id="L222">            .unwrap();</span>
+<span id="L223">        run(artifact, &amp;program.interpret(&quot;main&quot;).unwrap());</span>
+<span id="L224">    }</span>
+<span id="L225">}</span>
+<span id="L226"></span>
+<span id="L227">#[test]</span>
+<span id="L228">fn allocation_proofs_and_quantified_forwarding_scale_across_independent_definitions() {</span>
+<span id="L229">    use std::fmt::Write;</span>
+<span id="L230">    let mut src = String::new();</span>
+<span id="L231">    let sig = &quot;(forall a. a -&gt; a) -&gt; i32&quot;;</span>
+<span id="L232">    for i in 0..4096 {</span>
+<span id="L233">        writeln!(src, &quot;leaf{i} :: {sig} {{ (_) =&gt; 1 }}&quot;).unwrap();</span>
+<span id="L234">    }</span>
+<span id="L235">    for (source, target, count) in [</span>
+<span id="L236">        (&quot;leaf&quot;, &quot;group&quot;, 256),</span>
+<span id="L237">        (&quot;group&quot;, &quot;branch&quot;, 16),</span>
+<span id="L238">        (&quot;branch&quot;, &quot;root&quot;, 1),</span>
+<span id="L239">    ] {</span>
+<span id="L240">        for i in 0..count {</span>
+<span id="L241">            let sum = (i * 16..i * 16 + 16)</span>
+<span id="L242">                .map(|k| format!(&quot;{source}{k}(f)&quot;))</span>
+<span id="L243">                .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L244">                .join(&quot;+&quot;);</span>
+<span id="L245">            writeln!(src, &quot;{target}{i} :: {sig} {{ (f) =&gt; {sum} }}&quot;).unwrap();</span>
+<span id="L246">        }</span>
+<span id="L247">    }</span>
+<span id="L248">    writeln!(</span>
+<span id="L249">        src,</span>
+<span id="L250">        &quot;@noalloc total :: {sig} {{ (f) =&gt; root0(f) }}</span>
+<span id="L251">        id :: (x) =&gt; x; main :: () =&gt; total(id);&quot;</span>
+<span id="L252">    )</span>
+<span id="L253">    .unwrap();</span>
+<span id="L254">    let p = CheckedProgram::analyze(&amp;src).unwrap();</span>
+<span id="L255">    run(unit(&amp;p, 0), &quot;4096&quot;);</span>
+<span id="L256">    let bad = src.replace(</span>
+<span id="L257">        &quot;leaf4095 :: (forall a. a -&gt; a) -&gt; i32 { (_) =&gt; 1 }&quot;,</span>
+<span id="L258">        &quot;leaf4095 :: (forall a. a -&gt; a) -&gt; i32 { (_) =&gt; len([1]) }&quot;,</span>
+<span id="L259">    );</span>
+<span id="L260">    let error = eidosc::check(&amp;bad).unwrap_err();</span>
+<span id="L261">    assert_eq!(error.code, &quot;E601&quot;);</span>
+<span id="L262">    assert!(error.message.contains(&quot;leaf4095&quot;), &quot;{error:?}&quot;);</span>
+<span id="L263">}</span>
+<span id="L264"></span>
+<span id="L265">#[test]</span>
+<span id="L266">fn expanding_protocol_calls_diagnose_the_offending_instantiation() {</span>
+<span id="L267">    let src = &quot;Step :: protocol(a: Type) { advance: a -&gt; bool; }</span>
+<span id="L268">        Wrap :: union(a) { Wrap(a) }</span>
+<span id="L269">        impl Step(Wrap(a)) { advance :: (x) =&gt; advance(Wrap((x,x))); }</span>
+<span id="L270">        main :: () =&gt; advance(Wrap(1));&quot;;</span>
+<span id="L271">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L272">    for specialization_budget in [0, 4096] {</span>
+<span id="L273">        let error = p</span>
+<span id="L274">            .compile_llvm_with(</span>
+<span id="L275">                Some(&quot;main&quot;),</span>
+<span id="L276">                LlvmOptions {</span>
+<span id="L277">                    specialization_budget,</span>
+<span id="L278">                    ..Default::default()</span>
+<span id="L279">                },</span>
+<span id="L280">            )</span>
+<span id="L281">            .err()</span>
+<span id="L282">            .unwrap();</span>
+<span id="L283">        assert_eq!(error.code, &quot;E600&quot;);</span>
+<span id="L284">        assert!(error.message.contains(&quot;advance&quot;));</span>
+<span id="L285">    }</span>
+<span id="L286">    let error = eidosc::check(&amp;src.replace(&quot;main ::&quot;, &quot;@noalloc main ::&quot;)).unwrap_err();</span>
+<span id="L287">    assert_eq!(error.code, &quot;E601&quot;);</span>
+<span id="L288">    assert!(error.message.contains(&quot;advance&quot;));</span>
+<span id="L289">}</span>
+<span id="L290"></span>
+<span id="L291">#[test]</span>
+<span id="L292">fn quantified_tail_calls_preserve_adapter_layout_and_captures() {</span>
+<span id="L293">    let src = r#&quot;</span>
+<span id="L294">        @tailrec</span>
+<span id="L295">        left :: (forall a. a -&gt; a) -&gt; i32 -&gt; (i32, bool) {</span>
+<span id="L296">            (f, 0) =&gt; (f(42), false),</span>
+<span id="L297">            (f, n) =&gt; right(f, n - 1)</span>
+<span id="L298">        }</span>
+<span id="L299">        right :: (forall b. b -&gt; b) -&gt; i32 -&gt; (i32, bool) {</span>
+<span id="L300">            (f, 0) =&gt; (17, f(true)),</span>
+<span id="L301">            (f, n) =&gt; left(f, n - 1)</span>
+<span id="L302">        }</span>
+<span id="L303">        main :: () {</span>
+<span id="L304">            keep := [1,2,3];</span>
+<span id="L305">            identity := x =&gt; { _ := len(keep); x };</span>
+<span id="L306">            (left(identity, 1000001), right(identity, 1000001))</span>
+<span id="L307">        }</span>
+<span id="L308">    &quot;#;</span>
+<span id="L309">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L310">    for limit in [0, 4096] {</span>
+<span id="L311">        let u = unit(&amp;p, limit);</span>
+<span id="L312">        assert!(u.source.matches(&quot;musttail call void&quot;).count() &gt;= 2);</span>
+<span id="L313">        run(u, &quot;((17, true), (42, false))&quot;);</span>
+<span id="L314">    }</span>
+<span id="L315">    let mismatch = src</span>
+<span id="L316">        .replace(&quot;right(f, n - 1)&quot;, &quot;right(x =&gt; x, n - 1)&quot;)</span>
+<span id="L317">        .replace(&quot;left(f, n - 1)&quot;, &quot;left(x =&gt; x, n - 1)&quot;)</span>
+<span id="L318">        .replace(&quot;(17, f(true))&quot;, &quot;(f(17), f(true))&quot;);</span>
+<span id="L319">    assert_eq!(eidosc::check(&amp;mismatch).unwrap_err().code, &quot;E603&quot;);</span>
+<span id="L320">}</span>
+<span id="L321"></span>
+<span id="L322">#[test]</span>
+<span id="L323">fn polymorphic_results_evaluate_the_producer_once_and_forward_all_requested_entries() {</span>
+<span id="L324">    let src = r#&quot;</span>
+<span id="L325">        make :: (x) =&gt; y =&gt; { _ := len(x); y };</span>
+<span id="L326">        id :: (x) =&gt; x;</span>
+<span id="L327">        relay :: (forall a. a -&gt; a) -&gt; b -&gt; b { (f) =&gt; y =&gt; f(y) }</span>
+<span id="L328">        both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1),f(true)) }</span>
+<span id="L329">        loop :: match { (0,x) =&gt; y =&gt; (x,y), (n,x) =&gt; loop(n-1,x) }</span>
+<span id="L330">        main :: () {</span>
+<span id="L331">            pair := loop(100, [42]);</span>
+<span id="L332">            f := id(id(make([1])));</span>
+<span id="L333">            g := relay(id);</span>
+<span id="L334">            (pair(1),pair(true),f(3),f(false),g(9),g(true),both(trace(make(trace([7])))))</span>
+<span id="L335">        }</span>
+<span id="L336">    &quot;#;</span>
+<span id="L337">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L338">    let expected = &quot;[7]\n&lt;function&gt;\n(([42], 1), ([42], true), 3, false, 9, true, (1, true))&quot;;</span>
+<span id="L339">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L340">    for budget in [0, 1, 4096] {</span>
+<span id="L341">        run(unit(&amp;p, budget), expected);</span>
+<span id="L342">    }</span>
+<span id="L343">}</span>
+<span id="L344"></span>
+<span id="L345">#[test]</span>
+<span id="L346">fn executable_entry_instantiates_only_unconstrained_result_parameters() {</span>
+<span id="L347">    let p = CheckedProgram::analyze(</span>
+<span id="L348">        &quot;id :: (x) =&gt; x; empty :: () -&gt; Array(a) { () =&gt; [] } main :: () =&gt; (x =&gt; id, None, Nil, empty(), trace(42));&quot;,</span>
+<span id="L349">    )</span>
+<span id="L350">    .unwrap();</span>
+<span id="L351">    let sig = p.signature(&quot;main&quot;).unwrap();</span>
+<span id="L352">    let expected = &quot;42\n(&lt;function&gt;, None, Nil, [], 42)&quot;;</span>
+<span id="L353">    p.check_entry(&quot;main&quot;).unwrap();</span>
+<span id="L354">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L355">    for budget in [0, 4096] {</span>
+<span id="L356">        run(unit(&amp;p, budget), expected);</span>
+<span id="L357">    }</span>
+<span id="L358">    assert_eq!(p.signature(&quot;main&quot;).unwrap(), sig);</span>
+<span id="L359">    let p = CheckedProgram::analyze(&quot;main :: () =&gt; x =&gt; x + x;&quot;).unwrap();</span>
+<span id="L360">    for err in [</span>
+<span id="L361">        p.check_entry(&quot;main&quot;).unwrap_err(),</span>
+<span id="L362">        p.interpret(&quot;main&quot;).unwrap_err(),</span>
+<span id="L363">        p.compile(Some(&quot;main&quot;)).err().unwrap(),</span>
+<span id="L364">        p.compile_llvm(Some(&quot;main&quot;), None).err().unwrap(),</span>
+<span id="L365">    ] {</span>
+<span id="L366">        assert_eq!(err.code, &quot;E303&quot;);</span>
+<span id="L367">        assert!(err.message.contains(&quot;main&quot;));</span>
+<span id="L368">    }</span>
+<span id="L369">}</span>
+<span id="L370"></span>
+<span id="L371">#[test]</span>
+<span id="L372">fn polymorphic_results_cross_indirect_calls_and_composite_storage() {</span>
+<span id="L373">    let src = r#&quot;</span>
+<span id="L374">        make :: (x) =&gt; y =&gt; (x,y);</span>
+<span id="L375">        pass :: (f,x) =&gt; f(x);</span>
+<span id="L376">        first :: match { ((x,_)) =&gt; x }</span>
+<span id="L377">        head :: match { (Cons(x,_),_) =&gt; x, (Nil,f) =&gt; f }</span>
+<span id="L378">        through :: (x,index) =&gt; get([x],index) orelse x;</span>
+<span id="L379">        id :: (x) =&gt; x;</span>
+<span id="L380">        both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1),f(true)) }</span>
+<span id="L381">        main :: () {</span>
+<span id="L382">            build := make;</span>
+<span id="L383">            p := build([10]);</span>
+<span id="L384">            q := pass(make,[20]);</span>
+<span id="L385">            r := pass(x =&gt; y =&gt; (x,y),[30]);</span>
+<span id="L386">            s := first((make([40]),&quot;unused&quot;));</span>
+<span id="L387">            t := through(make([50]), 1);</span>
+<span id="L388">            u := get([make([60]),make([70])], 1) orelse make([80]);</span>
+<span id="L389">            v := head(Cons(make([90]),Nil),make([100]));</span>
+<span id="L390">            (p(1),p(false),q(2),q(true),r(3),r(false),s(4),s(true),</span>
+<span id="L391">             t(5),t(false),u(6),u(true),v(7),v(false),</span>
+<span id="L392">             both(get(trace([id]),0) orelse id))</span>
+<span id="L393">        }</span>
+<span id="L394">    &quot;#;</span>
+<span id="L395">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L396">    let expected = concat!(</span>
+<span id="L397">        &quot;[&lt;function&gt;]\n(([10], 1), ([10], false), ([20], 2), ([20], true), &quot;,</span>
+<span id="L398">        &quot;([30], 3), ([30], false), ([40], 4), ([40], true), ([50], 5), &quot;,</span>
+<span id="L399">        &quot;([50], false), ([70], 6), ([70], true), ([90], 7), ([90], false), (1, true))&quot;</span>
+<span id="L400">    );</span>
+<span id="L401">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L402">    for budget in [0, 1, 4096] {</span>
+<span id="L403">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L404">    }</span>
+<span id="L405">}</span>
+<span id="L406"></span>
+<span id="L407">#[test]</span>
+<span id="L408">fn tuple_bindings_generalize_functions_and_keep_the_producer_shared() {</span>
+<span id="L409">    let src = r#&quot;</span>
+<span id="L410">        make :: (x) =&gt; y =&gt; (x,y);</span>
+<span id="L411">        pair :: (xs) =&gt; (make(xs), (x =&gt; x+x, x =&gt; x));</span>
+<span id="L412">        main :: () {</span>
+<span id="L413">            data := trace([1,2]);</span>
+<span id="L414">            (f,(twice,id)) := pair(data);</span>
+<span id="L415">            (f(1), f(true), twice(21),twice(1.25), id(false),id(5))</span>
+<span id="L416">        }</span>
+<span id="L417">    &quot;#;</span>
+<span id="L418">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L419">    let expected = &quot;[1, 2]\n(([1, 2], 1), ([1, 2], true), 42, 2.5, false, 5)&quot;;</span>
+<span id="L420">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L421">    for budget in [0, 4096] {</span>
+<span id="L422">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L423">    }</span>
+<span id="L424">    let bad = src.replace(&quot;twice(21)&quot;, &quot;twice(true)&quot;);</span>
+<span id="L425">    assert_eq!(eidosc::check(&amp;bad).unwrap_err().code, &quot;E303&quot;);</span>
+<span id="L426">    let effectful = src.replace(&quot;pair(data)&quot;, &quot;trace(pair(data))&quot;);</span>
+<span id="L427">    assert!(eidosc::check(&amp;effectful).is_err());</span>
+<span id="L428">}</span>
+<span id="L429"></span>
+<span id="L430">#[test]</span>
+<span id="L431">fn local_witnesses_do_not_default_quantified_uses_or_ambiguous_bounds() {</span>
+<span id="L432">    let src = r#&quot;</span>
+<span id="L433">        main :: () {</span>
+<span id="L434">            a := None;</span>
+<span id="L435">            discard := x =&gt; x+x;</span>
+<span id="L436">            f := x =&gt; { _ := trace(a); x };</span>
+<span id="L437">            (f(1), f(true),len([None]), (x =&gt; true)(Nil), @typeName(None))</span>
+<span id="L438">        }</span>
+<span id="L439">    &quot;#;</span>
+<span id="L440">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L441">    let expected = &quot;None\nNone\n(1, true, 1, true, \&quot;Option(())\&quot;)&quot;;</span>
+<span id="L442">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L443">    for budget in [0, 4096] {</span>
+<span id="L444">        run(unit(&amp;p, budget), expected);</span>
+<span id="L445">    }</span>
+<span id="L446">    assert_eq!(</span>
+<span id="L447">        eidosc::check(&quot;main :: () =&gt; None == None;&quot;)</span>
+<span id="L448">            .unwrap_err()</span>
+<span id="L449">            .code,</span>
+<span id="L450">        &quot;E303&quot;</span>
+<span id="L451">    );</span>
+<span id="L452">}</span>
+<span id="L453"></span>
+<span id="L454">#[test]</span>
+<span id="L455">fn nested_captures_distinguish_ordinary_factories_from_generalized_functions() {</span>
+<span id="L456">    let src = r#&quot;</span>
+<span id="L457">        make :: (x) =&gt; y =&gt; (x,y);</span>
+<span id="L458">        pass :: (f,x) { g := fn(){ f(x) }; g() }</span>
+<span id="L459">        main :: () {</span>
+<span id="L460">            unused := x =&gt; x+x;</span>
+<span id="L461">            unusedWrapper := y =&gt; unused(y);</span>
+<span id="L462">            p := pass(make,[42]);</span>
+<span id="L463">            xs := trace([1]);</span>
+<span id="L464">            f := y =&gt; (xs,y);</span>
+<span id="L465">            selectOne := fn() { get([f],0) orelse f };</span>
+<span id="L466">            g := selectOne();</span>
+<span id="L467">            (a,b) := (f,f);</span>
+<span id="L468">            (p(1),p(true),g(false),g(2),a(4),a(false),b(&quot;z&quot;),b(2.5))</span>
+<span id="L469">        }</span>
+<span id="L470">    &quot;#;</span>
+<span id="L471">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L472">    let expected = &quot;[1]\n(([42], 1), ([42], true), ([1], false), ([1], 2), ([1], 4), ([1], false), ([1], \&quot;z\&quot;), ([1], 2.5))&quot;;</span>
+<span id="L473">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L474">    for budget in [0, 1, 4096] {</span>
+<span id="L475">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L476">    }</span>
+<span id="L477">}</span>
+<span id="L478"></span>
+<span id="L479">#[test]</span>
+<span id="L480">fn curried_prefixes_build_tables_before_running_saturated_bodies() {</span>
+<span id="L481">    let src = r#&quot;</span>
+<span id="L482">        triple :: (x,y,z) =&gt; trace((x,y,z));</span>
+<span id="L483">        pass :: (f,x) =&gt; f(x);</span>
+<span id="L484">        main :: () {</span>
+<span id="L485">            data := trace([42]);</span>
+<span id="L486">            p := triple;</span>
+<span id="L487">            f := pass(p,data);</span>
+<span id="L488">            g := f(1);</span>
+<span id="L489">            h := f(false);</span>
+<span id="L490">            withCapture := fn(x,y) { trace((x,y,data)) };</span>
+<span id="L491">            k := withCapture([1]);</span>
+<span id="L492">            _ := trace(0);</span>
+<span id="L493">            (g(1),g(true),h(2.5),h(&quot;hi&quot;),k(3),k(false))</span>
+<span id="L494">        }</span>
+<span id="L495">    &quot;#;</span>
+<span id="L496">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L497">    let expected = concat!(</span>
+<span id="L498">        &quot;[42]\n0\n([42], 1, 1)\n([42], 1, true)\n([42], false, 2.5)\n([42], false, \&quot;hi\&quot;)\n&quot;,</span>
+<span id="L499">        &quot;([1], 3, [42])\n([1], false, [42])\n&quot;,</span>
+<span id="L500">        &quot;(([42], 1, 1), ([42], 1, true), ([42], false, 2.5), &quot;,</span>
+<span id="L501">        &quot;([42], false, \&quot;hi\&quot;), ([1], 3, [42]), ([1], false, [42]))&quot;</span>
+<span id="L502">    );</span>
+<span id="L503">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L504">    for budget in [0, 1, 4096] {</span>
+<span id="L505">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L506">    }</span>
+<span id="L507">}</span>
+<span id="L508"></span>
+<span id="L509">#[test]</span>
+<span id="L510">fn first_class_quantified_consumers_select_their_own_inputs() {</span>
+<span id="L511">    let src = r#&quot;</span>
+<span id="L512">        one :: (forall a. a -&gt; a) -&gt; i32 { (f)=&gt;f(12) }</span>
+<span id="L513">        two :: (forall t. t -&gt; t) -&gt; i32 { (f)=&gt;{ _ := f(&quot;z&quot;); f(42) } }</span>
+<span id="L514">        ignore :: (forall t. t -&gt; t) -&gt; i32 { (_)=&gt;17 }</span>
+<span id="L515">        invoke :: ((forall a. a -&gt; a) -&gt; i32) -&gt; (forall y. y -&gt; y) -&gt; i32 {</span>
+<span id="L516">            (g,f) =&gt; g(f)</span>
+<span id="L517">        }</span>
+<span id="L518">        supply :: (forall a. a -&gt; a) -&gt; b -&gt; b { (f,x)=&gt;f(x) }</span>
+<span id="L519">        selectBoth :: (forall a. a -&gt; a) -&gt; (forall b. b -&gt; b) -&gt; (i32,bool) {</span>
+<span id="L520">            (f,g) =&gt; (f(42),g(false))</span>
+<span id="L521">        }</span>
+<span id="L522">        main :: () {</span>
+<span id="L523">            xs := trace([7]);</span>
+<span id="L524">            id := y =&gt; { _ := len(xs); y };</span>
+<span id="L525">            take := supply;</span>
+<span id="L526">            partial := take(id);</span>
+<span id="L527">            direct := supply(id);</span>
+<span id="L528">            pair := selectBoth(id);</span>
+<span id="L529">            skip := ignore;</span>
+<span id="L530">            (invoke(one,id),invoke(two,id),skip(id),pair(id),</span>
+<span id="L531">             partial(1),partial(true),direct([42]),direct(2.5))</span>
+<span id="L532">        }</span>
+<span id="L533">    &quot;#;</span>
+<span id="L534">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L535">    let expected = &quot;[7]\n(12, 42, 17, (42, false), 1, true, [42], 2.5)&quot;;</span>
+<span id="L536">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L537">    for budget in [0, 1, 4096] {</span>
+<span id="L538">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L539">    }</span>
+<span id="L540">}</span>
+<span id="L541"></span>
+<span id="L542">#[test]</span>
+<span id="L543">fn recursive_contract_is_rechecked_after_indirect_consumers_widen_the_table() {</span>
+<span id="L544">    let src = r#&quot;</span>
+<span id="L545">        id :: (x) =&gt; x;</span>
+<span id="L546">        one :: (forall a. a -&gt; a) -&gt; i32 { (f) =&gt; f(42) }</span>
+<span id="L547">        @tailrec</span>
+<span id="L548">        left :: (forall a. a -&gt; a) -&gt; ((forall a. a -&gt; a) -&gt; i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L549">            (f,g,0) =&gt; g(f),</span>
+<span id="L550">            (_,g,n) =&gt; right(id,g,n-1)</span>
+<span id="L551">        }</span>
+<span id="L552">        right :: (forall a. a -&gt; a) -&gt; ((forall a. a -&gt; a) -&gt; i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L553">            (_,_,0) =&gt; 0,</span>
+<span id="L554">            (_,g,n) =&gt; left(id,g,n-1)</span>
+<span id="L555">        }</span>
+<span id="L556">        main :: () =&gt; left(id,one,1000001);</span>
+<span id="L557">    &quot;#;</span>
+<span id="L558">    let mismatch = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L559">    let matching =</span>
+<span id="L560">        CheckedProgram::analyze(&amp;src.replace(&quot;(_,_,0) =&gt; 0&quot;, &quot;(f,g,0) =&gt; g(f)&quot;)).unwrap();</span>
+<span id="L561">    for budget in [0, 4096] {</span>
+<span id="L562">        let options = LlvmOptions {</span>
+<span id="L563">            specialization_budget: budget,</span>
+<span id="L564">            ..Default::default()</span>
+<span id="L565">        };</span>
+<span id="L566">        let err = mismatch</span>
+<span id="L567">            .compile_llvm_with(Some(&quot;main&quot;), options)</span>
+<span id="L568">            .err()</span>
+<span id="L569">            .unwrap();</span>
+<span id="L570">        assert_eq!(err.code, &quot;E603&quot;);</span>
+<span id="L571">        let module = unit(&amp;matching, budget);</span>
+<span id="L572">        assert!(module.source.matches(&quot;musttail call&quot;).count() &gt;= 2);</span>
+<span id="L573">        run(module, &quot;42&quot;);</span>
+<span id="L574">    }</span>
+<span id="L575">}</span>
+<span id="L576"></span>
+<span id="L577">fn reference_backend(program: &amp;CheckedProgram, expected: &amp;str) {</span>
+<span id="L578">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L579">    let output = dir</span>
+<span id="L580">        .path()</span>
+<span id="L581">        .join(&quot;reference&quot;)</span>
+<span id="L582">        .with_extension(Emit::Exe.extension());</span>
+<span id="L583">    let build = Build {</span>
+<span id="L584">        output: output.clone(),</span>
+<span id="L585">        emit: Emit::Exe,</span>
+<span id="L586">        links: vec![],</span>
+<span id="L587">        native_cpu: false,</span>
+<span id="L588">        scalar: false,</span>
+<span id="L589">    };</span>
+<span id="L590">    build</span>
+<span id="L591">        .write(&amp;program.compile(Some(&quot;main&quot;)).unwrap())</span>
+<span id="L592">        .unwrap();</span>
+<span id="L593">    let run = Command::new(output).output().unwrap();</span>
+<span id="L594">    assert!(run.status.success(), &quot;{run:?}&quot;);</span>
+<span id="L595">    assert_eq!(</span>
+<span id="L596">        String::from_utf8(run.stdout)</span>
+<span id="L597">            .unwrap()</span>
+<span id="L598">            .replace(&quot;\r\n&quot;, &quot;\n&quot;)</span>
+<span id="L599">            .trim(),</span>
+<span id="L600">        expected</span>
+<span id="L601">    );</span>
+<span id="L602">}</span>
+<span id="L603"></span>
+<span id="L604">#[test]</span>
+<span id="L605">fn pure_values_are_instantiated_without_repeating_their_producers() {</span>
+<span id="L606">    let src = r#&quot;</span>
+<span id="L607">        missing :: () -&gt; Option(a) { () =&gt; None }</span>
+<span id="L608">        build :: (data) =&gt; (missing(), [None], Some(x =&gt; (data,x)));</span>
+<span id="L609">        main :: () {</span>
+<span id="L610">            source := trace([10]);</span>
+<span id="L611">            p := build(source);</span>
+<span id="L612">            (m,items,k) := p;</span>
+<span id="L613">            empty := [];</span>
+<span id="L614">            alias := empty;</span>
+<span id="L615">            nil := Nil;</span>
+<span id="L616">            f := k orelse (x =&gt; (source,x));</span>
+<span id="L617">            (m orelse 7,m orelse false,f(1),f(true),</span>
+<span id="L618">             Cons(1,nil),Cons(true,nil),</span>
+<span id="L619">             get(items,0) orelse Some(1),get(items,0) orelse Some(true),</span>
+<span id="L620">             get(alias,0) orelse 42,get(alias,0) orelse true)</span>
+<span id="L621">        }</span>
+<span id="L622">    &quot;#;</span>
+<span id="L623">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L624">    let expected = &quot;[10]\n(7, false, ([10], 1), ([10], true), Cons(1, Nil), Cons(true, Nil), None, None, 42, true)&quot;;</span>
+<span id="L625">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L626">    reference_backend(&amp;p, expected);</span>
+<span id="L627">    for budget in [0, 4096] {</span>
+<span id="L628">        let u = unit(&amp;p, budget);</span>
+<span id="L629">        balanced(u, expected);</span>
+<span id="L630">    }</span>
+<span id="L631">    assert!(eidosc::check(&amp;src.replace(&quot;build(source)&quot;, &quot;trace(build(source))&quot;)).is_err());</span>
+<span id="L632">    assert_eq!(</span>
+<span id="L633">        eidosc::check(&quot;main :: () { xs := []; len(xs) }&quot;)</span>
+<span id="L634">            .unwrap_err()</span>
+<span id="L635">            .code,</span>
+<span id="L636">        &quot;E303&quot;</span>
+<span id="L637">    );</span>
+<span id="L638">}</span>
+<span id="L639"></span>
+<span id="L640">#[test]</span>
+<span id="L641">fn generalized_fields_preserve_constraints_captures_and_private_layouts() {</span>
+<span id="L642">    let src = r#&quot;</span>
+<span id="L643">        Wrap :: union(a) { W(a -&gt; a) }</span>
+<span id="L644">        un :: match { (W(f)) =&gt; f }</span>
+<span id="L645">        make :: (data) =&gt; W(x =&gt; { _ := len(data); x });</span>
+<span id="L646">        main :: () {</span>
+<span id="L647">            data := trace([1,2]);</span>
+<span id="L648">            w := make(data);</span>
+<span id="L649">            use := x =&gt; un(w,x);</span>
+<span id="L650">            actions := [x =&gt; x+x];</span>
+<span id="L651">            twice := get(actions,0) orelse (x =&gt; x);</span>
+<span id="L652">            (use(42),use(false),twice(21),twice(1.25))</span>
+<span id="L653">        }</span>
+<span id="L654">    &quot;#;</span>
+<span id="L655">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L656">    let expected = &quot;[1, 2]\n(42, false, 42, 2.5)&quot;;</span>
+<span id="L657">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L658">    reference_backend(&amp;p, expected);</span>
+<span id="L659">    for budget in [0, 4096] {</span>
+<span id="L660">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L661">    }</span>
+<span id="L662">    assert_eq!(</span>
+<span id="L663">        eidosc::check(&amp;src.replace(&quot;twice(21)&quot;, &quot;twice(true)&quot;))</span>
+<span id="L664">            .unwrap_err()</span>
+<span id="L665">            .code,</span>
+<span id="L666">        &quot;E303&quot;</span>
+<span id="L667">    );</span>
+<span id="L668">}</span>
+<span id="L669"></span>
+<span id="L670">#[test]</span>
+<span id="L671">fn recursive_value_conversion_uses_bounded_stack_and_balances_edges() {</span>
+<span id="L672">    let src = r#&quot;</span>
+<span id="L673">        @tailrec fill :: match {</span>
+<span id="L674">            (0,xs) =&gt; xs,</span>
+<span id="L675">            (n,xs) =&gt; fill(n-1, Cons(None,xs))</span>
+<span id="L676">        }</span>
+<span id="L677">        @tailrec count :: match {</span>
+<span id="L678">            (Nil,_,n) =&gt; n,</span>
+<span id="L679">            (Cons(x,xs),z,n) =&gt; count(xs,x orelse z,n+1)</span>
+<span id="L680">        }</span>
+<span id="L681">        main :: () {</span>
+<span id="L682">            xs := fill(100000,Nil);</span>
+<span id="L683">            (count(xs,true,0),count(xs,42,0))</span>
+<span id="L684">        }</span>
+<span id="L685">    &quot;#;</span>
+<span id="L686">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L687">    reference_backend(&amp;p, &quot;(100000, 100000)&quot;);</span>
+<span id="L688">    for budget in [0, 4096] {</span>
+<span id="L689">        balanced(unit(&amp;p, budget), &quot;(100000, 100000)&quot;);</span>
+<span id="L690">    }</span>
+<span id="L691">    let small = CheckedProgram::analyze(&amp;src.replace(&quot;100000&quot;, &quot;128&quot;)).unwrap();</span>
+<span id="L692">    assert_eq!(small.interpret(&quot;main&quot;).unwrap().trim(), &quot;(128, 128)&quot;);</span>
+<span id="L693">}</span>
+<span id="L694"></span>
+<span id="L695">#[test]</span>
+<span id="L696">fn local_schemes_respect_outer_variables_and_early_exit() {</span>
+<span id="L697">    let src = r#&quot;</span>
+<span id="L698">        selectValue :: (v) =&gt; {</span>
+<span id="L699">            a := v?;</span>
+<span id="L700">            b := Some(None)?;</span>
+<span id="L701">            Some((a,b orelse 42,b orelse true))</span>
+<span id="L702">        };</span>
+<span id="L703">        main :: () =&gt; (selectValue(Some(9)),selectValue(None));</span>
+<span id="L704">    &quot;#;</span>
+<span id="L705">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L706">    let expected = &quot;(Some((9, 42, true)), None)&quot;;</span>
+<span id="L707">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L708">    reference_backend(&amp;p, expected);</span>
+<span id="L709">    for budget in [0, 4096] {</span>
+<span id="L710">        run(unit(&amp;p, budget), expected);</span>
+<span id="L711">    }</span>
+<span id="L712">    for bad in [</span>
+<span id="L713">        &quot;bad :: (x) =&gt; { a := Some(x); (a orelse 1,a orelse true) };&quot;,</span>
+<span id="L714">        &quot;bad :: (x) =&gt; { p := (x,None); (a,b) := p; (a(1),a(true),b) };&quot;,</span>
+<span id="L715">        &quot;bad :: () { x := trace(None); (x orelse 42,x orelse true) }&quot;,</span>
+<span id="L716">    ] {</span>
+<span id="L717">        assert!(eidosc::check(bad).is_err(), &quot;{bad}&quot;);</span>
+<span id="L718">    }</span>
+<span id="L719">}</span>
+<span id="L720"></span>
+<span id="L721">#[test]</span>
+<span id="L722">fn quantified_data_is_evaluated_once_and_projects_each_consumers_fields() {</span>
+<span id="L723">    let src = r#&quot;</span>
+<span id="L724">        head :: (forall a. Array(Option(a))) -&gt; i32 {</span>
+<span id="L725">            (xs) =&gt; (get(xs,0) orelse None) orelse 42</span>
+<span id="L726">        }</span>
+<span id="L727">        flag :: (forall b. Array(Option(b))) -&gt; bool {</span>
+<span id="L728">            (xs) =&gt; (get(xs,0) orelse None) orelse true</span>
+<span id="L729">        }</span>
+<span id="L730">        forward :: (forall c. Array(Option(c))) -&gt; (i32,bool) {</span>
+<span id="L731">            (ys) =&gt; (head(ys),flag(ys))</span>
+<span id="L732">        }</span>
+<span id="L733">        pick :: (forall a. Array(Option(a))) -&gt; i32 -&gt; i32 {</span>
+<span id="L734">            (xs,n) =&gt; (get(xs,0) orelse None) orelse n</span>
+<span id="L735">        }</span>
+<span id="L736">        use :: (forall a. Option(a -&gt; a)) -&gt; (i32,bool) {</span>
+<span id="L737">            (v) =&gt; { k := v orelse (x =&gt; x); (k(42),k(false)) }</span>
+<span id="L738">        }</span>
+<span id="L739">        main :: () {</span>
+<span id="L740">            i := head;</span>
+<span id="L741">            b := flag;</span>
+<span id="L742">            g := use;</span>
+<span id="L743">            data := trace([1]);</span>
+<span id="L744">            f := pick(trace([None]));</span>
+<span id="L745">            (i(trace([None])), b([None]), forward([None]), f(2), f(42),</span>
+<span id="L746">             g(Some(x =&gt; { _ := len(data); x })))</span>
+<span id="L747">        }</span>
+<span id="L748">    &quot;#;</span>
+<span id="L749">    let expected = &quot;[1]\n[None]\n[None]\n(42, true, (42, true), 2, 42, (42, false))&quot;;</span>
+<span id="L750">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L751">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L752">    reference_backend(&amp;p, expected);</span>
+<span id="L753">    for budget in [0, 4096] {</span>
+<span id="L754">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L755">    }</span>
+<span id="L756">    assert_eq!(</span>
+<span id="L757">        eidosc::check(&amp;src.replace(&quot;b([None])&quot;, &quot;b([Some(true)])&quot;))</span>
+<span id="L758">            .unwrap_err()</span>
+<span id="L759">            .code,</span>
+<span id="L760">        &quot;E303&quot;</span>
+<span id="L761">    );</span>
+<span id="L762">}</span>
+<span id="L763"></span>
+<span id="L764">#[test]</span>
+<span id="L765">fn effect_widening_preserves_polymorphic_arrays_joins_and_closed_values() {</span>
+<span id="L766">    let src = r#&quot;</span>
+<span id="L767">        id :: (x) =&gt; x;</span>
+<span id="L768">        keep :: (f) =&gt; f;</span>
+<span id="L769">        main :: () {</span>
+<span id="L770">            a := [trace,id];</span>
+<span id="L771">            b := get(a,0) orelse id;</span>
+<span id="L772">            c := Some(id) orelse trace;</span>
+<span id="L773">            d := Some(trace) orelse id;</span>
+<span id="L774">            f : i32 -&gt;{IO} i32 = keep(id);</span>
+<span id="L775">            _ := trace(0);</span>
+<span id="L776">            (b(4),b(false),c(true),c(5),d(6),d(true),f(42))</span>
+<span id="L777">        }</span>
+<span id="L778">    &quot;#;</span>
+<span id="L779">    let expected = &quot;0\n4\nfalse\n6\ntrue\n(4, false, true, 5, 6, true, 42)&quot;;</span>
+<span id="L780">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L781">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L782">    for budget in [0, 4096] {</span>
+<span id="L783">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L784">    }</span>
+<span id="L785">    reference_backend(&amp;p, expected);</span>
+<span id="L786">}</span>
+<span id="L787"></span>
+<span id="L788">#[test]</span>
+<span id="L789">fn nested_quantifiers_keep_partial_result_tables_across_each_prefix() {</span>
+<span id="L790">    let src = r#&quot;</span>
+<span id="L791">        id :: (x) =&gt; x;</span>
+<span id="L792">        invoke :: (forall a. a -&gt; a) -&gt; i32 -&gt; a -&gt;{IO} a {</span>
+<span id="L793">            (f,n,x) =&gt; { _ := trace(n); f(x) }</span>
+<span id="L794">        }</span>
+<span id="L795">        higher :: (forall b. (forall b. b -&gt; b) -&gt; i32 -&gt; b -&gt;{IO} b) -&gt;{IO} (i32,bool) {</span>
+<span id="L796">            (k) =&gt; { q := k(id); p := q(7); _ := trace(0); (p(42),p(true)) }</span>
+<span id="L797">        }</span>
+<span id="L798">        factory :: (forall a. a -&gt; a) -&gt; a -&gt; a { (f) =&gt; fn(x) { f(x) } }</span>
+<span id="L799">        use :: (forall b. (forall c. c -&gt; c) -&gt; b -&gt; b) -&gt; (i32,bool) {</span>
+<span id="L800">            (k) =&gt; { f := k(id); (f(1),f(false)) }</span>
+<span id="L801">        }</span>
+<span id="L802">        main :: () {</span>
+<span id="L803">            indirect := higher;</span>
+<span id="L804">            (indirect(invoke),use(factory))</span>
+<span id="L805">        }</span>
+<span id="L806">    &quot;#;</span>
+<span id="L807">    let expected = &quot;0\n7\n7\n((42, true), (1, false))&quot;;</span>
+<span id="L808">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L809">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L810">    for budget in [0, 4096] {</span>
+<span id="L811">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L812">    }</span>
+<span id="L813">    reference_backend(&amp;p, expected);</span>
+<span id="L814">}</span>
+<span id="L815"></span>
+<span id="L816">#[test]</span>
+<span id="L817">fn self_tail_call_through_partial_alias_keeps_constant_stack_in_both_backends() {</span>
+<span id="L818">    let p = CheckedProgram::analyze(</span>
+<span id="L819">        r#&quot;</span>
+<span id="L820">        @tailrec loop :: match {</span>
+<span id="L821">            (0,x) =&gt; x,</span>
+<span id="L822">            (n,x) =&gt; { f := loop(n-1); f(x+1) }</span>
+<span id="L823">        }</span>
+<span id="L824">        main :: () =&gt; loop(1000000,0);</span>
+<span id="L825">    &quot;#,</span>
+<span id="L826">    )</span>
+<span id="L827">    .unwrap();</span>
+<span id="L828">    run(unit(&amp;p, 0), &quot;1000000&quot;);</span>
+<span id="L829">    reference_backend(&amp;p, &quot;1000000&quot;);</span>
+<span id="L830">}</span>
+<span id="L831"></span>
+<span id="L832">#[test]</span>
+<span id="L833">fn curried_lambdas_own_each_argument_on_every_invocation() {</span>
+<span id="L834">    let src = r#&quot;</span>
+<span id="L835">        main :: () {</span>
+<span id="L836">            extend := fn(xs,x) { Array.append(xs,x) };</span>
+<span id="L837">            f := extend([1,2]);</span>
+<span id="L838">            xs := List.fromArray([&quot;a&quot;,&quot;b&quot;]);</span>
+<span id="L839">            (f(3), f(4),List.toArray(xs),List.find(x=&gt;x==&quot;b&quot;,xs),xs.map(x=&gt;[x]))</span>
+<span id="L840">        }</span>
+<span id="L841">    &quot;#;</span>
+<span id="L842">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L843">    let expected = p.interpret(&quot;main&quot;).unwrap();</span>
+<span id="L844">    reference_backend(&amp;p, expected.trim_end());</span>
+<span id="L845">    for budget in [0, 4096] {</span>
+<span id="L846">        balanced(unit(&amp;p, budget), &amp;expected);</span>
+<span id="L847">    }</span>
+<span id="L848">}</span>
+<span id="L849"></span>
+<span id="L850">#[test]</span>
+<span id="L851">fn nested_anonymous_match_returns_to_the_enclosing_tail_loop() {</span>
+<span id="L852">    let p = CheckedProgram::analyze(</span>
+<span id="L853">        r#&quot;</span>
+<span id="L854">        @tailrec loop :: i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L855">            (n,x) =&gt; {</span>
+<span id="L856">                again := loop(n-1);</span>
+<span id="L857">                match {</span>
+<span id="L858">                    (true) =&gt; x,</span>
+<span id="L859">                    (false) =&gt; again(x+1),</span>
+<span id="L860">                }(n==0)</span>
+<span id="L861">            }</span>
+<span id="L862">        }</span>
+<span id="L863">        main :: () =&gt; loop(1000000,0);</span>
+<span id="L864">    &quot;#,</span>
+<span id="L865">    )</span>
+<span id="L866">    .unwrap();</span>
+<span id="L867">    run(unit(&amp;p, 0), &quot;1000000&quot;);</span>
+<span id="L868">    reference_backend(&amp;p, &quot;1000000&quot;);</span>
+<span id="L869">}</span>
+<span id="L870"></span>
+<span id="L871">#[test]</span>
+<span id="L872">fn fused_range_callbacks_preserve_open_effects_function_results_and_indirect_calls() {</span>
+<span id="L873">    let src = r#&quot;</span>
+<span id="L874">        reduce :: (step,init) =&gt; fold(step,init,range(0,3));</span>
+<span id="L875">        main :: () {</span>
+<span id="L876">            bias := [20,22];</span>
+<span id="L877">            step := a =&gt; b =&gt; trace(a+b+len(bias));</span>
+<span id="L878">            a := reduce(step,1);</span>
+<span id="L879">            k := fold(fn(f,i){x =&gt; f(x)+i}, x=&gt;x, range(0,3));</span>
+<span id="L880">            (a,k(39))</span>
+<span id="L881">        }</span>
+<span id="L882">    &quot;#;</span>
+<span id="L883">    let program = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L884">    let expected = &quot;3\n6\n10\n(10, 42)&quot;;</span>
+<span id="L885">    assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L886">    reference_backend(&amp;program, expected);</span>
+<span id="L887">    for budget in [0, 4096] {</span>
+<span id="L888">        balanced(unit(&amp;program, budget), expected);</span>
+<span id="L889">    }</span>
+<span id="L890">}</span>
+<span id="L891"></span>
+<span id="L892">#[test]</span>
+<span id="L893">fn fused_range_transforms_support_indirect_callbacks_and_returned_closures() {</span>
+<span id="L894">    let src = r#&quot;</span>
+<span id="L895">        collectRange :: (f,lo,hi) =&gt; map(f,range(lo,hi));</span>
+<span id="L896">        selectRange :: (p,hi) =&gt; filter(p,range(0,hi));</span>
+<span id="L897">        main :: () {</span>
+<span id="L898">            offset := [1,2];</span>
+<span id="L899">            actions := collectRange(x =&gt; y =&gt; x+y+len(offset),1,3);</span>
+<span id="L900">            (actions.map(f=&gt;f(2)),collectRange(x=&gt;[x],0,3),selectRange(x=&gt;trace(x)&gt;0,3))</span>
+<span id="L901">        }</span>
+<span id="L902">    &quot;#;</span>
+<span id="L903">    let program = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L904">    let expected = &quot;0\n1\n2\n([5, 6], [[0], [1], [2]], [1, 2])&quot;;</span>
+<span id="L905">    assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L906">    reference_backend(&amp;program, expected);</span>
+<span id="L907">    for budget in [0, 4096] {</span>
+<span id="L908">        balanced(unit(&amp;program, budget), expected);</span>
+<span id="L909">    }</span>
+<span id="L910">}</span>
+<span id="L911"></span>
+<span id="L912">#[test]</span>
+<span id="L913">fn method_constraints_survive_forwarding_local_aliases_and_repacking() {</span>
+<span id="L914">    let p = CheckedProgram::analyze(include_str!(&quot;../examples/constraints.eidos&quot;)).unwrap();</span>
+<span id="L915">    let expected = &quot;(42, 24, 42, 6, true, 42, 2.5)&quot;;</span>
+<span id="L916">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L917">    reference_backend(&amp;p, expected);</span>
+<span id="L918">    for budget in [0, 4096] {</span>
+<span id="L919">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L920">    }</span>
+<span id="L921">}</span>
+<span id="L922"></span>
+<span id="L923">#[test]</span>
+<span id="L924">fn managed_array_reads_preserve_published_aliases_and_captured_inputs() {</span>
+<span id="L925">    for (source, expected) in [</span>
+<span id="L926">        (</span>
+<span id="L927">            include_str!(&quot;fixtures/republish.eidos&quot;),</span>
+<span id="L928">            &quot;(([[40, 2, 1, 1], [40, 2, 2, 3]], [40, 2, 2, 1]), ([[40, 2, 1, 3], [40, 2, 2, 5]], [40, 2, 1, 2]), [40, 2], [40, 2, 1, 3], [40, 2, 2, 3])&quot;,</span>
+<span id="L929">        ),</span>
+<span id="L930">        (</span>
+<span id="L931">            include_str!(&quot;fixtures/shared_read.eidos&quot;),</span>
+<span id="L932">            &quot;(2, [40, 2, 0], [7, 1], Some([40, 2]), [[40, 2], [7]], [0])&quot;,</span>
+<span id="L933">        ),</span>
+<span id="L934">        (</span>
+<span id="L935">            r#&quot;</span>
+<span id="L936">            main :: () {</span>
+<span id="L937">                xs := [[40,2],[7]];</span>
+<span id="L938">                selectItem := get(xs);</span>
+<span id="L939">                (map(selectItem,[0,1,0,-1,2]),selectItem(1),xs)</span>
+<span id="L940">            }</span>
+<span id="L941">        &quot;#,</span>
+<span id="L942">            &quot;([Some([40, 2]), Some([7]), Some([40, 2]), None, None], Some([7]), [[40, 2], [7]])&quot;,</span>
+<span id="L943">        ),</span>
+<span id="L944">        (</span>
+<span id="L945">            r#&quot;</span>
+<span id="L946">            update :: (xs) =&gt; Array.append(get(xs,1) orelse [],8);</span>
+<span id="L947">            main :: () {</span>
+<span id="L948">                xs := [[42],[7]];</span>
+<span id="L949">                (update(xs), xs, update([[1],[9]]))</span>
+<span id="L950">            }</span>
+<span id="L951">        &quot;#,</span>
+<span id="L952">            &quot;([7, 8], [[42], [7]], [9, 8])&quot;,</span>
+<span id="L953">        ),</span>
+<span id="L954">    ] {</span>
+<span id="L955">        let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L956">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L957">        reference_backend(&amp;p, expected);</span>
+<span id="L958">        for budget in [0, 4096] {</span>
+<span id="L959">            balanced(unit(&amp;p, budget), expected);</span>
+<span id="L960">        }</span>
+<span id="L961">    }</span>
+<span id="L962">}</span>
+<span id="L963"></span>
+<span id="L964">#[test]</span>
+<span id="L965">fn quantified_method_parameters_follow_the_implementation_and_anonymous_consumers() {</span>
+<span id="L966">    let source = include_str!(&quot;../examples/consumers.eidos&quot;);</span>
+<span id="L967">    let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L968">    let expected = &quot;(([41, 42], true), ([41, 42], true), ([0], false), ([40, 2], true), ([40, 2], false), ([40, 2], true))&quot;;</span>
+<span id="L969">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L970">    reference_backend(&amp;p, expected);</span>
+<span id="L971">    for budget in [0, 4096] {</span>
+<span id="L972">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L973">    }</span>
+<span id="L974">}</span>
+<span id="L975"></span>
+<span id="L976">#[test]</span>
+<span id="L977">fn explicit_nested_quantifiers_contextualize_each_lambda_without_changing_effects() {</span>
+<span id="L978">    for (source, expected) in [</span>
+<span id="L979">        (</span>
+<span id="L980">            r#&quot;</span>
+<span id="L981">            go :: ((forall a. a-&gt;a) -&gt;{IO} (i32,bool)) -&gt;{IO} (i32,bool) { (k) =&gt; k(x=&gt;x) }</span>
+<span id="L982">            main :: () =&gt; go({ n:=trace(42); fn(f){ g:=f; (g(n),trace(g(true))) } });</span>
+<span id="L983">        &quot;#,</span>
+<span id="L984">            &quot;42\ntrue\n(42, true)&quot;,</span>
+<span id="L985">        ),</span>
+<span id="L986">        (</span>
+<span id="L987">            r#&quot;</span>
+<span id="L988">            go :: (i32 -&gt; (forall a. a-&gt;a) -&gt; (i32,bool)) -&gt; (i32,bool) { (k) =&gt; k(42,x=&gt;x) }</span>
+<span id="L989">            main :: () =&gt; go(n=&gt;f=&gt;(f(n),f(false)));</span>
+<span id="L990">        &quot;#,</span>
+<span id="L991">            &quot;(42, false)&quot;,</span>
+<span id="L992">        ),</span>
+<span id="L993">        (</span>
+<span id="L994">            r#&quot;</span>
+<span id="L995">            go :: (forall b. (forall a. a-&gt;a) -&gt; b -&gt; b) -&gt; (i32,bool) {</span>
+<span id="L996">                (k) =&gt; (k(x=&gt;x,42),k(x=&gt;x,true))</span>
+<span id="L997">            }</span>
+<span id="L998">            main :: () =&gt; go(fn(f,x){ _:= f(1); _:= f(true); f(x) });</span>
+<span id="L999">        &quot;#,</span>
+<span id="L1000">            &quot;(42, true)&quot;,</span>
+<span id="L1001">        ),</span>
+<span id="L1002">        (</span>
+<span id="L1003">            r#&quot;</span>
+<span id="L1004">            Run :: protocol(t:Type) { runIt: (forall a. a-&gt;a) -&gt; t -&gt; (i32,bool); }</span>
+<span id="L1005">            impl Run(bool) { runIt :: (f,b) =&gt; (f(1),f(b)); }</span>
+<span id="L1006">            impl Run(i32) { runIt :: (f,n) =&gt; (f(n),false); }</span>
+<span id="L1007">            id :: (x)=&gt;x;</span>
+<span id="L1008">            forward :: (forall b. b-&gt;b) -&gt; t -&gt; (i32,bool) where Run(t) { (f,x) =&gt; runIt(f,x) }</span>
+<span id="L1009">            main :: () =&gt; (forward(id,true),forward(id,42));</span>
+<span id="L1010">        &quot;#,</span>
+<span id="L1011">            &quot;((1, true), (42, false))&quot;,</span>
+<span id="L1012">        ),</span>
+<span id="L1013">    ] {</span>
+<span id="L1014">        let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1015">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1016">        reference_backend(&amp;p, expected);</span>
+<span id="L1017">        for budget in [0, 4096] {</span>
+<span id="L1018">            run(unit(&amp;p, budget), expected);</span>
+<span id="L1019">        }</span>
+<span id="L1020">    }</span>
+<span id="L1021">}</span>
+<span id="L1022"></span>
+<span id="L1023">#[test]</span>
+<span id="L1024">fn quantified_fields_share_storage_across_recursive_data_patterns_and_partial_constructors() {</span>
+<span id="L1025">    for (src, expected, allocates) in [</span>
+<span id="L1026">        (</span>
+<span id="L1027">            include_str!(&quot;../examples/quantified_fields.eidos&quot;),</span>
+<span id="L1028">            &quot;((42, true), 42, [40, 2], Box(42, &lt;function&gt;, None), Step(&lt;function&gt;, Step(&lt;function&gt;, Stop)))&quot;,</span>
+<span id="L1029">            true,</span>
+<span id="L1030">        ),</span>
+<span id="L1031">        (</span>
+<span id="L1032">            r#&quot;</span>
+<span id="L1033">            Store :: union { Store((forall a. a-&gt;a),i32) }</span>
+<span id="L1034">            first :: Store -&gt; i32 { (Store(f,n)) =&gt; f(n) }</span>
+<span id="L1035">            second :: Store -&gt; bool { (Store(f,_)) =&gt; f(true) }</span>
+<span id="L1036">            main :: () {</span>
+<span id="L1037">                xs := [1];</span>
+<span id="L1038">                make := Store(x=&gt;{ _:=len(xs);x });</span>
+<span id="L1039">                value := make(42);</span>
+<span id="L1040">                (first(value),second(value),value,xs)</span>
+<span id="L1041">            }</span>
+<span id="L1042">        &quot;#,</span>
+<span id="L1043">            &quot;(42, true, Store(&lt;function&gt;, 42), [1])&quot;,</span>
+<span id="L1044">            true,</span>
+<span id="L1045">        ),</span>
+<span id="L1046">        (</span>
+<span id="L1047">            r#&quot;</span>
+<span id="L1048">            Store :: union { Store((forall a. Option(a)),(forall b. b-&gt;b)) }</span>
+<span id="L1049">            main :: () =&gt; Store(None,x=&gt;x);</span>
+<span id="L1050">        &quot;#,</span>
+<span id="L1051">            &quot;Store(None, &lt;function&gt;)&quot;,</span>
+<span id="L1052">            false,</span>
+<span id="L1053">        ),</span>
+<span id="L1054">        (</span>
+<span id="L1055">            r#&quot;</span>
+<span id="L1056">            Box :: union(t) { Box((forall a. a-&gt;(a,t))) }</span>
+<span id="L1057">            apply :: Box(Array(i32)) -&gt; ((i32,Array(i32)),(bool,Array(i32))) {</span>
+<span id="L1058">                (Box(k)) =&gt; (k(1),k(true))</span>
+<span id="L1059">            }</span>
+<span id="L1060">            main :: () { xs := [42]; apply(Box(x=&gt;(x,xs))) }</span>
+<span id="L1061">        &quot;#,</span>
+<span id="L1062">            &quot;((1, [42]), (true, [42]))&quot;,</span>
+<span id="L1063">            true,</span>
+<span id="L1064">        ),</span>
+<span id="L1065">    ] {</span>
+<span id="L1066">        let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1067">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1068">        reference_backend(&amp;p, expected);</span>
+<span id="L1069">        for budget in [0, 4096] {</span>
+<span id="L1070">            if allocates {</span>
+<span id="L1071">                balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1072">            } else {</span>
+<span id="L1073">                run(unit(&amp;p, budget), expected);</span>
+<span id="L1074">            }</span>
+<span id="L1075">        }</span>
+<span id="L1076">    }</span>
+<span id="L1077">}</span>
+<span id="L1078"></span>
+<span id="L1079">#[test]</span>
+<span id="L1080">fn local_universal_annotations_instantiate_values_without_repeating_effects() {</span>
+<span id="L1081">    let src = r#&quot;</span>
+<span id="L1082">        apply :: (forall a. a-&gt;a) -&gt; (i32,bool) { (f)=&gt;(f(42),f(true)) }</span>
+<span id="L1083">        main :: () {</span>
+<span id="L1084">            id : (forall a. a-&gt;a) = { _:=trace(1); x=&gt;x };</span>
+<span id="L1085">            wider : (forall a. a-&gt;{IO} a) = x=&gt;x;</span>
+<span id="L1086">            report : (forall a. a-&gt;{IO} a) = x=&gt;trace(x);</span>
+<span id="L1087">            missing : (forall a. Option(a)) = None;</span>
+<span id="L1088">            (apply(id),id(7),wider(42),wider(false),report(missing orelse 3),report(missing orelse true))</span>
+<span id="L1089">        }</span>
+<span id="L1090">    &quot;#;</span>
+<span id="L1091">    let expected = &quot;1\n3\ntrue\n((42, true), 7, 42, false, 3, true)&quot;;</span>
+<span id="L1092">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1093">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1094">    reference_backend(&amp;p, expected);</span>
+<span id="L1095">    for budget in [0, 4096] {</span>
+<span id="L1096">        run(unit(&amp;p, budget), expected);</span>
+<span id="L1097">    }</span>
+<span id="L1098">}</span>
+<span id="L1099"></span>
+<span id="L1100">#[test]</span>
+<span id="L1101">fn quantified_tuples_keep_their_explicit_fields_through_destructuring_and_return() {</span>
+<span id="L1102">    let source = include_str!(&quot;fixtures/quantified_tuple.eidos&quot;);</span>
+<span id="L1103">    let expected = &quot;(([40, 2], true), 42, false, (&lt;function&gt;, [40, 2]))&quot;;</span>
+<span id="L1104">    let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1105">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1106">    reference_backend(&amp;p, expected);</span>
+<span id="L1107">    for budget in [0, 4096] {</span>
+<span id="L1108">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1109">    }</span>
+<span id="L1110">    for (source, expected) in [</span>
+<span id="L1111">        (</span>
+<span id="L1112">            &quot;apply :: ((forall a. a-&gt;a) -&gt; (i32,bool), i32) -&gt; (i32,bool) { ((k,_))=&gt;k(x=&gt;x) }</span>
+<span id="L1113">          main :: () =&gt; apply((f=&gt;(f(1),f(true)),42));&quot;,</span>
+<span id="L1114">            &quot;(1, true)&quot;,</span>
+<span id="L1115">        ),</span>
+<span id="L1116">        (</span>
+<span id="L1117">            &quot;Wrapped :: union { Wrapped(((forall a. a-&gt;a),i32)) }</span>
+<span id="L1118">          apply :: Wrapped -&gt; (i32,bool) { (Wrapped((k,n)))=&gt;(k(n),k(true)) }</span>
+<span id="L1119">          main :: () =&gt; apply(Wrapped((x=&gt;x,42)));&quot;,</span>
+<span id="L1120">            &quot;(42, true)&quot;,</span>
+<span id="L1121">        ),</span>
+<span id="L1122">        (</span>
+<span id="L1123">            &quot;make :: i32 -&gt; ((forall a. Option(a)),i32) { (n) =&gt; (None,n) }</span>
+<span id="L1124">          main :: () -&gt; ((forall b. Option(b)),i32) { () =&gt; make(42) }&quot;,</span>
+<span id="L1125">            &quot;(None, 42)&quot;,</span>
+<span id="L1126">        ),</span>
+<span id="L1127">    ] {</span>
+<span id="L1128">        let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1129">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1130">        reference_backend(&amp;p, expected);</span>
+<span id="L1131">        for budget in [0, 4096] {</span>
+<span id="L1132">            run(unit(&amp;p, budget), expected);</span>
+<span id="L1133">        }</span>
+<span id="L1134">    }</span>
+<span id="L1135">}</span>
+<span id="L1136"></span>
+<span id="L1137">#[test]</span>
+<span id="L1138">fn generalized_products_preserve_free_parameters_in_quantified_fields() {</span>
+<span id="L1139">    let tuple =</span>
+<span id="L1140">        include_str!(&quot;fixtures/quantified_tuple.eidos&quot;).replace(&quot;forall item.&quot;, &quot;forall unused.&quot;);</span>
+<span id="L1141">    for (source, expected) in [</span>
+<span id="L1142">        (</span>
+<span id="L1143">            tuple.as_str(),</span>
+<span id="L1144">            &quot;(([40, 2], true), 42, false, (&lt;function&gt;, [40, 2]))&quot;,</span>
+<span id="L1145">        ),</span>
+<span id="L1146">        (</span>
+<span id="L1147">            include_str!(&quot;fixtures/open_fields.eidos&quot;),</span>
+<span id="L1148">            &quot;((42, true), (false, [40, 2]), (42, true))&quot;,</span>
+<span id="L1149">        ),</span>
+<span id="L1150">    ] {</span>
+<span id="L1151">        let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1152">        assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1153">        reference_backend(&amp;program, expected);</span>
+<span id="L1154">        for budget in [0, 4096] {</span>
+<span id="L1155">            balanced(unit(&amp;program, budget), expected);</span>
+<span id="L1156">        }</span>
+<span id="L1157">    }</span>
+<span id="L1158">}</span>
+<span id="L1159"></span>
+<span id="L1160">#[test]</span>
+<span id="L1161">fn quantified_tuple_aliases_are_packaged_once_before_projection() {</span>
+<span id="L1162">    let src = r#&quot;</span>
+<span id="L1163">        usePair :: ((forall x.x-&gt;x),i32) -&gt; (i32,bool) { ((f,n)) =&gt; (f(n),f(false)) }</span>
+<span id="L1164">        duplicate :: (x) =&gt; (x,x);</span>
+<span id="L1165">        main :: () {</span>
+<span id="L1166">            t := (x=&gt;x,42);</span>
+<span id="L1167">            (f,n) : ((forall a.a-&gt;{IO}a),i32) = t;</span>
+<span id="L1168">            s := ((x=&gt;x,None),n);</span>
+<span id="L1169">            ((g,v),m) : (((forall a.a-&gt;a),(forall a.Option(a))),i32) = s;</span>
+<span id="L1170">            (id,k) : ((forall a.a-&gt;a),i32-&gt;i32) = duplicate(x=&gt;x);</span>
+<span id="L1171">            (usePair({_:=trace(1);t}), f(m), f(true), g(v orelse m), g(v orelse false), id(true), k(m))</span>
+<span id="L1172">        }</span>
+<span id="L1173">    &quot;#;</span>
+<span id="L1174">    let expected = &quot;1\n((42, false), 42, true, 42, false, true, 42)&quot;;</span>
+<span id="L1175">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1176">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1177">    reference_backend(&amp;p, expected);</span>
+<span id="L1178">    for budget in [0, 4096] {</span>
+<span id="L1179">        run(unit(&amp;p, budget), expected);</span>
+<span id="L1180">    }</span>
+<span id="L1181">}</span>
+<span id="L1182"></span>
+<span id="L1183">#[test]</span>
+<span id="L1184">fn quantified_results_retain_captures_and_open_at_each_use() {</span>
+<span id="L1185">    let p = CheckedProgram::analyze(include_str!(&quot;fixtures/quantified_results.eidos&quot;)).unwrap();</span>
+<span id="L1186">    let expected = &quot;((42, [40, 2]), (true, [40, 2]), (42, false), 42, true, 2, false, (true, 42))&quot;;</span>
+<span id="L1187">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1188">    reference_backend(&amp;p, expected);</span>
+<span id="L1189">    for budget in [0, 4096] {</span>
+<span id="L1190">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1191">    }</span>
+<span id="L1192">}</span>
+<span id="L1193"></span>
+<span id="L1194">#[test]</span>
+<span id="L1195">fn universal_results_preserve_evaluation_order_and_tail_forwarding() {</span>
+<span id="L1196">    for (src, expected) in [</span>
+<span id="L1197">        (</span>
+<span id="L1198">            &quot;make :: i32 -&gt;{IO} (forall a.a-&gt;a) { (n) =&gt; { _:=trace(n); x=&gt;x } } main :: () { f := make(1); (f(42),f(true),make(2,trace(3)),make(4)(trace(5))) }&quot;,</span>
+<span id="L1199">            &quot;1\n2\n3\n4\n5\n(42, true, 3, 5)&quot;,</span>
+<span id="L1200">        ),</span>
+<span id="L1201">        (</span>
+<span id="L1202">            &quot;a :: i32 -&gt; (forall x.x-&gt;x) { (0)=&gt;x=&gt;x, (n)=&gt;a(n-1) } main :: () { k:=a(100000);(k(42),k(false)) }&quot;,</span>
+<span id="L1203">            &quot;(42, false)&quot;,</span>
+<span id="L1204">        ),</span>
+<span id="L1205">        (</span>
+<span id="L1206">            &quot;none :: () -&gt; (forall a.Option(a)) { () =&gt; None } main :: () -&gt; (forall b.Option(b)) { () =&gt; none() }&quot;,</span>
+<span id="L1207">            &quot;None&quot;,</span>
+<span id="L1208">        ),</span>
+<span id="L1209">        (</span>
+<span id="L1210">            &quot;choose :: bool -&gt; (forall t.t-&gt;{IO}t) { (true)=&gt;trace,(false)=&gt;x=&gt;x } main :: () { f:=choose(true); g:=choose(false); (f(42),g(true)) }&quot;,</span>
+<span id="L1211">            &quot;42\n(42, true)&quot;,</span>
+<span id="L1212">        ),</span>
+<span id="L1213">        (</span>
+<span id="L1214">            &quot;make :: i32 -&gt; (forall a.a-&gt;a) { (n)=&gt;x=&gt;x } use :: (forall a.a-&gt;a)-&gt;i32 { (f)=&gt;f(42) } main :: () {f:=make(1); (use(make(2)),f(true))}&quot;,</span>
+<span id="L1215">            &quot;(42, true)&quot;,</span>
+<span id="L1216">        ),</span>
+<span id="L1217">        (</span>
+<span id="L1218">            &quot;head :: (forall a.Array(a))-&gt;(i32,bool){(xs)=&gt;(get(xs,0) orelse 42,get(xs,0) orelse true)} main :: () =&gt; head([]);&quot;,</span>
+<span id="L1219">            &quot;(42, true)&quot;,</span>
+<span id="L1220">        ),</span>
+<span id="L1221">        (</span>
+<span id="L1222">            &quot;main :: () { xs:(forall a.Array(a))=[]; (get(xs,0) orelse 42,get(xs,0) orelse true) }&quot;,</span>
+<span id="L1223">            &quot;(42, true)&quot;,</span>
+<span id="L1224">        ),</span>
+<span id="L1225">    ] {</span>
+<span id="L1226">        let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1227">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1228">        reference_backend(&amp;p, expected);</span>
+<span id="L1229">        for budget in [0, 4096] {</span>
+<span id="L1230">            run(unit(&amp;p, budget), expected);</span>
+<span id="L1231">        }</span>
+<span id="L1232">    }</span>
+<span id="L1233">}</span>
+<span id="L1234"></span>
+<span id="L1235">#[test]</span>
+<span id="L1236">fn quantified_nominal_layouts_do_not_depend_on_local_variable_numbers() {</span>
+<span id="L1237">    for (src, expected) in [</span>
+<span id="L1238">        (</span>
+<span id="L1239">            &quot;Holder :: union(t) { Wrap(t-&gt;t) } bundle :: () -&gt; (forall a.Holder(a)) { () =&gt; Wrap(x=&gt;x) } read :: match { (Wrap(f),x)=&gt;f(x) } use :: (forall a.Holder(a)) -&gt; (i32,bool) { (v)=&gt;{ h:=v; (read(h,42),read(h,true)) } } main :: () { t:=bundle(); (use(t),use(bundle())) }&quot;,</span>
+<span id="L1240">            &quot;((42, true), (42, true))&quot;,</span>
+<span id="L1241">        ),</span>
+<span id="L1242">        (</span>
+<span id="L1243">            &quot;Chain :: union(a){ End, Link(a-&gt;a,Chain(a)) } chain :: () -&gt; (forall a.Chain(a)) { () =&gt; Link(x=&gt;x,Link(x=&gt;x,End)) } run :: match { (End,n)=&gt;n,(Link(f,xs),n)=&gt;run(xs,f(n)) } main :: () { t:=chain();v:=t;(run(v,[42]),run(v,true)) }&quot;,</span>
+<span id="L1244">            &quot;([42], true)&quot;,</span>
+<span id="L1245">        ),</span>
+<span id="L1246">        (</span>
+<span id="L1247">            &quot;Pair :: union(a,b) { P(a-&gt;b,b-&gt;a) } make :: () -&gt; (forall a.Pair(a,a)) { () =&gt; P(x=&gt;x,x=&gt;x) } run :: match { (P(f,g),x)=&gt;g(f(x)) } main :: () { t:=make();v:=t;(run(v,42),run(v,true)) }&quot;,</span>
+<span id="L1248">            &quot;(42, true)&quot;,</span>
+<span id="L1249">        ),</span>
+<span id="L1250">        (</span>
+<span id="L1251">            &quot;Maker :: union(a,b){ Wrap(a-&gt;a,b-&gt;b) } make :: () -&gt; (forall a,b.Maker(a,b)) { () =&gt; Wrap(x=&gt;x,x=&gt;x) } run :: match { (Wrap(f,g),x,y)=&gt;(f(x),g(y)) } main :: () { t:=make();v:=t;(run(v,42,true),run(v,false,[1,2])) }&quot;,</span>
+<span id="L1252">            &quot;((42, true), (false, [1, 2]))&quot;,</span>
+<span id="L1253">        ),</span>
+<span id="L1254">    ] {</span>
+<span id="L1255">        let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1256">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1257">        reference_backend(&amp;p, expected);</span>
+<span id="L1258">        for budget in [0, 4096] {</span>
+<span id="L1259">            run(unit(&amp;p, budget), expected);</span>
+<span id="L1260">        }</span>
+<span id="L1261">    }</span>
+<span id="L1262">}</span>
+<span id="L1263"></span>
+<span id="L1264">#[test]</span>
+<span id="L1265">fn non_regular_nodes_generate_only_concrete_display_and_comparison_steps() {</span>
+<span id="L1266">    let src = include_str!(&quot;fixtures/nested_types.eidos&quot;);</span>
+<span id="L1267">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1268">    let expected = &quot;(Next([1], Next(([2], [3]), Stop)), Earlier(Earlier(Earlier(Start, Some(None)), Some(20)), 22), true, false, true, true)&quot;;</span>
+<span id="L1269">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1270">    reference_backend(&amp;p, expected);</span>
+<span id="L1271">    for budget in [0, 4096] {</span>
+<span id="L1272">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1273">    }</span>
+<span id="L1274">    let p = CheckedProgram::analyze(</span>
+<span id="L1275">        &quot;Nest :: union(a) { Stop, Next(a,Nest((a,a))) } main :: () -&gt; Nest(i32) { () =&gt; Stop }&quot;,</span>
+<span id="L1276">    )</span>
+<span id="L1277">    .unwrap();</span>
+<span id="L1278">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), &quot;Stop&quot;);</span>
+<span id="L1279">    reference_backend(&amp;p, &quot;Stop&quot;);</span>
+<span id="L1280">    run(unit(&amp;p, 0), &quot;Stop&quot;);</span>
+<span id="L1281">}</span>
+<span id="L1282"></span>
+<span id="L1283">#[test]</span>
+<span id="L1284">fn free_constructor_names_inside_local_schemes_are_resolved_before_codegen() {</span>
+<span id="L1285">    // A mutation of Option in the tuple fixture left a free unary constructor.</span>
+<span id="L1286">    let src = r#&quot;</span>
+<span id="L1287">        keep :: t -&gt; t { (x) =&gt; { y:t=x; y } }</span>
+<span id="L1288">        main :: () {</span>
+<span id="L1289">            (fallback,n): ((forall a. f(a)), i32) = (None,42);</span>
+<span id="L1290">            identity: a -&gt; a = x=&gt;x;</span>
+<span id="L1291">            (identity(keep(fallback orelse n)),identity(fallback orelse true))</span>
+<span id="L1292">        }</span>
+<span id="L1293">    &quot;#;</span>
+<span id="L1294">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1295">    let expected = &quot;(42, true)&quot;;</span>
+<span id="L1296">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1297">    reference_backend(&amp;p, expected);</span>
+<span id="L1298">    for budget in [0, 4096] {</span>
+<span id="L1299">        run(unit(&amp;p, budget), expected);</span>
+<span id="L1300">    }</span>
+<span id="L1301">}</span>
+<span id="L1302"></span>
+<span id="L1303">#[test]</span>
+<span id="L1304">fn growing_phantom_types_compare_by_shape() {</span>
+<span id="L1305">    let p = CheckedProgram::analyze(</span>
+<span id="L1306">        r#&quot;</span>
+<span id="L1307">        Nest :: union(a) { Empty, More(Nest(Array(a))) }</span>
+<span id="L1308">        test :: Nest(i32) -&gt; bool { (v) =&gt; v == v }</span>
+<span id="L1309">        different :: Nest(i32) -&gt; Nest(i32) -&gt; bool { (a,b) =&gt; a != b }</span>
+<span id="L1310">        main :: () =&gt; (test(More(Empty)),different(More(Empty),More(More(Empty))));</span>
+<span id="L1311">    &quot;#,</span>
+<span id="L1312">    )</span>
+<span id="L1313">    .unwrap();</span>
+<span id="L1314">    let expected = &quot;(true, true)&quot;;</span>
+<span id="L1315">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1316">    reference_backend(&amp;p, expected);</span>
+<span id="L1317">    for budget in [0, 4096] {</span>
+<span id="L1318">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1319">    }</span>
+<span id="L1320">}</span>
+<span id="L1321"></span>
+<span id="L1322">#[test]</span>
+<span id="L1323">fn non_regular_conversions_propagate_tags_through_aliases() {</span>
+<span id="L1324">    for (src, expected) in [</span>
+<span id="L1325">        (</span>
+<span id="L1326">            &quot;Nest :: union(a,b) { Stop, Next(a,Nest((a,a),b-&gt;b)) } main :: () -&gt; (Nest(i32,bool),Nest(i32,Text)) { () =&gt; {v:=Next(1,Stop); (v,v)} }&quot;,</span>
+<span id="L1327">            &quot;(Next(1, Stop), Next(1, Stop))&quot;,</span>
+<span id="L1328">        ),</span>
+<span id="L1329">        (</span>
+<span id="L1330">            &quot;Nest :: union(a) { Stop, Next(a,Nest((a,a))) } main :: () -&gt; (Nest(Option(i32)),Nest(Option(bool))) { () =&gt; { v:=Next(None,Next((None,None),Stop)); w:=v; (w,w) } }&quot;,</span>
+<span id="L1331">            &quot;(Next(None, Next((None, None), Stop)), Next(None, Next((None, None), Stop)))&quot;,</span>
+<span id="L1332">        ),</span>
+<span id="L1333">    ] {</span>
+<span id="L1334">        let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1335">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1336">        reference_backend(&amp;p, expected);</span>
+<span id="L1337">        for budget in [0, 4096] {</span>
+<span id="L1338">            balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1339">        }</span>
+<span id="L1340">    }</span>
+<span id="L1341">}</span>
+<span id="L1342"></span>
+<span id="L1343">#[test]</span>
+<span id="L1344">fn recursive_function_fields_follow_captures_and_quantified_results() {</span>
+<span id="L1345">    let src = include_str!(&quot;fixtures/nested_functions.eidos&quot;);</span>
+<span id="L1346">    let inferred = src.replace(&quot;() -&gt; (forall a. Stages(a))&quot;, &quot;match&quot;);</span>
+<span id="L1347">    let free = src.replace(&quot;forall a. Stages(a)&quot;, &quot;forall a. Stages(b)&quot;);</span>
+<span id="L1348">    let expected =</span>
+<span id="L1349">        &quot;(((40, 2), (2, 40)), ((true, false), (false, true)), (([1], [2, 3]), ([2, 3], [1])))&quot;;</span>
+<span id="L1350">    for text in [src, inferred.as_str(), free.as_str()] {</span>
+<span id="L1351">        let p = CheckedProgram::analyze(text).unwrap();</span>
+<span id="L1352">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1353">        reference_backend(&amp;p, expected);</span>
+<span id="L1354">        for budget in [0, 4096] {</span>
+<span id="L1355">            balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1356">        }</span>
+<span id="L1357">    }</span>
+<span id="L1358">}</span>
+<span id="L1359"></span>
+<span id="L1360">#[test]</span>
+<span id="L1361">fn parser_combinators_backtrack_and_release_captured_tokens() {</span>
+<span id="L1362">    let checks = r#&quot;</span>
+<span id="L1363">        stuck :: Array(i32) -&gt; usize -&gt; Option((i32,usize)) { (_,i) =&gt; Some((3,i)) }</span>
+<span id="L1364">        past :: Array(i32) -&gt; usize -&gt; Option((i32,usize)) { (_,_) =&gt; Some((3,9)) }</span>
+<span id="L1365">        back :: Array(i32) -&gt; usize -&gt; Option((i32,usize)) { (_,_) =&gt; Some((3,0)) }</span>
+<span id="L1366">        main :: () {</span>
+<span id="L1367">            input := [7,7,8];</span>
+<span id="L1368">            sevens := Parser.many(Parser.token(7));</span>
+<span id="L1369">            (Parser.run(sevens,input,0),Parser.parseAll(sevens,[]),</span>
+<span id="L1370">             Parser.parseAll(sevens,input),Parser.run(stuck,input,4),</span>
+<span id="L1371">             Parser.many(stuck,input,0),Parser.many(past,input,0),</span>
+<span id="L1372">             Parser.many(back,input,1),Parser.run(back,input,1),Parser.run(past,input,0))</span>
+<span id="L1373">        }</span>
+<span id="L1374">    &quot;#;</span>
+<span id="L1375">    for (src, expected) in [</span>
+<span id="L1376">        (</span>
+<span id="L1377">            include_str!(&quot;../examples/parsers.eidos&quot;),</span>
+<span id="L1378">            r#&quot;(Some([&quot;b&quot;, &quot;c&quot;]), None, Some(42), None)&quot;#,</span>
+<span id="L1379">        ),</span>
+<span id="L1380">        (</span>
+<span id="L1381">            checks,</span>
+<span id="L1382">            &quot;(Some(([7, 7], 2)), Some([]), None, None, None, None, None, None, None)&quot;,</span>
+<span id="L1383">        ),</span>
+<span id="L1384">    ] {</span>
+<span id="L1385">        let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1386">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1387">        reference_backend(&amp;p, expected);</span>
+<span id="L1388">        for budget in [0, 4096] {</span>
+<span id="L1389">            balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1390">        }</span>
+<span id="L1391">    }</span>
+<span id="L1392">    let long = &quot;main :: () =&gt; match { (Some(xs)) =&gt; len(xs), (None) =&gt; 0 }(Parser.parseAll(Parser.many(Parser.satisfy(x=&gt;x&gt;=0)),range(0,100000)));&quot;;</span>
+<span id="L1393">    balanced(</span>
+<span id="L1394">        unit(&amp;CheckedProgram::analyze(long).unwrap(), 4096),</span>
+<span id="L1395">        &quot;100000&quot;,</span>
+<span id="L1396">    );</span>
+<span id="L1397">}</span>
+<span id="L1398"></span>
+<span id="L1399">#[test]</span>
+<span id="L1400">fn changing_recursive_arguments_survive_cross_module_partial_application() {</span>
+<span id="L1401">    let p = CheckedProgram::analyze(include_str!(&quot;fixtures/open_recursion.eidos&quot;)).unwrap();</span>
+<span id="L1402">    let expected = &quot;(true, false, false, false)&quot;;</span>
+<span id="L1403">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1404">    reference_backend(&amp;p, expected);</span>
+<span id="L1405">    for budget in [0, 4096] {</span>
+<span id="L1406">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1407">    }</span>
+<span id="L1408">}</span>
+<span id="L1409"></span>
+<span id="L1410">#[test]</span>
+<span id="L1411">fn non_regular_higher_kinds_preserve_fixed_and_varying_arguments() {</span>
+<span id="L1412">    let src = include_str!(&quot;fixtures/nested_constructors.eidos&quot;);</span>
+<span id="L1413">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1414">    let expected = &quot;(false, true, false, true)&quot;;</span>
+<span id="L1415">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1416">    reference_backend(&amp;p, expected);</span>
+<span id="L1417">    for budget in [0, 4096] {</span>
+<span id="L1418">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1419">    }</span>
+<span id="L1420">}</span>
+<span id="L1421"></span>
+<span id="L1422">#[test]</span>
+<span id="L1423">fn array_visitors_short_circuit_without_leaking_partial_output() {</span>
+<span id="L1424">    let p = CheckedProgram::analyze(include_str!(&quot;fixtures/array_effects.eidos&quot;)).unwrap();</span>
+<span id="L1425">    let expected = &quot;1\n2\n0\n1\n2\n0\n1\n2\n(Err(0), Err(13), Some(2), Ok([]), Ok(10), None)&quot;;</span>
+<span id="L1426">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1427">    reference_backend(&amp;p, expected);</span>
+<span id="L1428">    for budget in [0, 4096] {</span>
+<span id="L1429">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1430">    }</span>
+<span id="L1431">}</span>
+<span id="L1432"></span>
+<span id="L1433">#[test]</span>
+<span id="L1434">fn array_indices_are_pointer_sized_and_search_respects_both_boundaries() {</span>
+<span id="L1435">    let src = r#&quot;</span>
+<span id="L1436">        @noalloc pick :: Array(Array(Text)) -&gt; usize -&gt; Option(Array(Text)) {</span>
+<span id="L1437">            (xs,i) =&gt; Array.get(xs,i)</span>
+<span id="L1438">        }</span>
+<span id="L1439">        main :: () {</span>
+<span id="L1440">            xs := [[&quot;a&quot;],[&quot;b&quot;]];</span>
+<span id="L1441">            (</span>
+<span id="L1442">                pick(xs,0),pick(xs,4294967296),pick(xs,18446744073709551615),pick(xs,1),</span>
+<span id="L1443">                Array.partitionPoint(x=&gt;x&lt;5, []),</span>
+<span id="L1444">                Array.partitionPoint(x=&gt;x&lt;5, [1,3,4]),</span>
+<span id="L1445">                Array.partitionPoint(x=&gt;x&lt;5, [7,8]),</span>
+<span id="L1446">                Array.partitionPoint(x=&gt;x&lt;=2, [1,2,2,2,3,4]),</span>
+<span id="L1447">                @eval(Array.get([42],18446744073709551615)),</span>
+<span id="L1448">                @eval(Array.partitionPoint(x=&gt;x&lt;2, [1,2,2,2,3,4]))</span>
+<span id="L1449">            )</span>
+<span id="L1450">        }</span>
+<span id="L1451">    &quot;#;</span>
+<span id="L1452">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1453">    let expected = r#&quot;(Some([&quot;a&quot;]), None, None, Some([&quot;b&quot;]), 0, 3, 0, 4, None, 1)&quot;#;</span>
+<span id="L1454">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1455">    reference_backend(&amp;p, expected);</span>
+<span id="L1456">    for budget in [0, 4096] {</span>
+<span id="L1457">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1458">    }</span>
+<span id="L1459">}</span>
+<span id="L1460"></span>
+<span id="L1461">#[test]</span>
+<span id="L1462">fn pure_universal_results_generalize_free_parameters_independently() {</span>
+<span id="L1463">    let src = r#&quot;</span>
+<span id="L1464">        make :: () -&gt; (forall a. (a,b) -&gt; (b,a)) {</span>
+<span id="L1465">            () =&gt; match { ((x,y)) =&gt; (y,x) }</span>
+<span id="L1466">        }</span>
+<span id="L1467">        missing :: () -&gt; (forall a. Option(b)) { () =&gt; None }</span>
+<span id="L1468">        main :: () {</span>
+<span id="L1469">            f := make();</span>
+<span id="L1470">            opt := missing();</span>
+<span id="L1471">            (f((42,true)), f((false,7)), opt orelse 42, opt orelse true)</span>
+<span id="L1472">        }</span>
+<span id="L1473">    &quot;#;</span>
+<span id="L1474">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L1475">    let expected = &quot;((true, 42), (7, false), 42, true)&quot;;</span>
+<span id="L1476">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1477">    reference_backend(&amp;p, expected);</span>
+<span id="L1478">    for budget in [0, 4096] {</span>
+<span id="L1479">        run(unit(&amp;p, budget), expected);</span>
+<span id="L1480">    }</span>
+<span id="L1481">}</span>
+<span id="L1482"></span>
+<span id="L1483">#[test]</span>
+<span id="L1484">fn multiple_effect_tails_keep_partial_application_constraints() {</span>
+<span id="L1485">    let source = include_str!(&quot;fixtures/effect_union.eidos&quot;);</span>
+<span id="L1486">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1487">    let expected = &quot;42\n43\n44\n45\n46\n47\n49\n50\n(42, 43, 44, 45, 46, 47, 49, 49, 50)&quot;;</span>
+<span id="L1488">    assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1489">    reference_backend(&amp;program, expected);</span>
+<span id="L1490">    for budget in [0, 4096] {</span>
+<span id="L1491">        balanced(unit(&amp;program, budget), expected);</span>
+<span id="L1492">    }</span>
+<span id="L1493">}</span>
+<span id="L1494"></span>
+<span id="L1495">#[test]</span>
+<span id="L1496">fn derived_functions_run_only_at_their_original_application_boundaries() {</span>
+<span id="L1497">    for (source, expected) in [</span>
+<span id="L1498">        (</span>
+<span id="L1499">            include_str!(&quot;../examples/derived_functions.eidos&quot;),</span>
+<span id="L1500">            &quot;7\n1\n9\n0\n(Some(40), None, 42, Some(10))&quot;,</span>
+<span id="L1501">        ),</span>
+<span id="L1502">        (</span>
+<span id="L1503">            r#&quot;</span>
+<span id="L1504">            @derive(Functor)</span>
+<span id="L1505">            Staged :: union(a) { Staged(i32 -&gt;{IO} i32 -&gt;{IO} a) }</span>
+<span id="L1506">            call :: match { (Staged(f),x) =&gt; f(x) }</span>
+<span id="L1507">            main :: () {</span>
+<span id="L1508">                w := Staged(x =&gt; { n := trace(x); y =&gt; trace(n+y) });</span>
+<span id="L1509">                t := map(v =&gt; v + 1,w);</span>
+<span id="L1510">                _ := trace(0);</span>
+<span id="L1511">                p := call(t,40);</span>
+<span id="L1512">                _ := trace(1);</span>
+<span id="L1513">                (p(1),p(2))</span>
+<span id="L1514">            }</span>
+<span id="L1515">        &quot;#,</span>
+<span id="L1516">            &quot;0\n40\n1\n41\n42\n(42, 43)&quot;,</span>
+<span id="L1517">        ),</span>
+<span id="L1518">    ] {</span>
+<span id="L1519">        let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1520">        assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1521">        reference_backend(&amp;program, expected);</span>
+<span id="L1522">        for budget in [0, 4096] {</span>
+<span id="L1523">            balanced(unit(&amp;program, budget), expected);</span>
+<span id="L1524">        }</span>
+<span id="L1525">    }</span>
+<span id="L1526">}</span>
+<span id="L1527"></span>
+<span id="L1528">#[test]</span>
+<span id="L1529">fn indexed_replacement_handles_partial_application_publication_and_evaluation_order() {</span>
+<span id="L1530">    for (source, expected) in [</span>
+<span id="L1531">        (</span>
+<span id="L1532">            include_str!(&quot;../examples/updates.eidos&quot;),</span>
+<span id="L1533">            &quot;42\n(Some([[10], [20, 42]]), None, Some([[41], [20]]), Some([[10], [20, 7]]), [[10], [20]])&quot;,</span>
+<span id="L1534">        ),</span>
+<span id="L1535">        (</span>
+<span id="L1536">            &quot;main :: () { update := Array.replace([[1],[2]],0); (update([40]), update([42])) }&quot;,</span>
+<span id="L1537">            &quot;(Some([[40], [2]]), Some([[42], [2]]))&quot;,</span>
+<span id="L1538">        ),</span>
+<span id="L1539">        (</span>
+<span id="L1540">            &quot;main :: () =&gt; Array.replace([trace(1)],trace(1),trace(42));&quot;,</span>
+<span id="L1541">            &quot;1\n1\n42\nNone&quot;,</span>
+<span id="L1542">        ),</span>
+<span id="L1543">        (</span>
+<span id="L1544">            &quot;main :: () { fs:=[x=&gt;x+1,x=&gt;x+2]; r:=Array.replace(fs,1,x=&gt;x*2) orelse []; ((get(r,1) orelse (x=&gt;0))(21),(get(fs,1) orelse (x=&gt;0))(21)) }&quot;,</span>
+<span id="L1545">            &quot;(42, 23)&quot;,</span>
+<span id="L1546">        ),</span>
+<span id="L1547">    ] {</span>
+<span id="L1548">        let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1549">        assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1550">        reference_backend(&amp;program, expected);</span>
+<span id="L1551">        for budget in [0, 4096] {</span>
+<span id="L1552">            balanced(unit(&amp;program, budget), expected);</span>
+<span id="L1553">        }</span>
+<span id="L1554">    }</span>
+<span id="L1555">}</span>
+<span id="L1556"></span>
+<span id="L1557">#[test]</span>
+<span id="L1558">fn cross_module_ranked_indirect_calls_preserve_both_layouts() {</span>
+<span id="L1559">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L1560">    let write = |path: &amp;str, source: &amp;str| std::fs::write(dir.path().join(path), source).unwrap();</span>
+<span id="L1561">    write(</span>
+<span id="L1562">        &quot;Eidos.toml&quot;,</span>
+<span id="L1563">        &quot;[package]\nname='ranked'\nversion='1.0.0'\nentry='main.eidos'\n[modules]\nLib='lib.eidos'\n&quot;,</span>
+<span id="L1564">    );</span>
+<span id="L1565">    write(</span>
+<span id="L1566">        &quot;lib.eidos&quot;,</span>
+<span id="L1567">        r#&quot;</span>
+<span id="L1568">        pub left :: (forall a. a -&gt; a) -&gt; (Array(i32),Option(bool)) {</span>
+<span id="L1569">            (f) =&gt; (f([1,2]), Some(f(true)))</span>
+<span id="L1570">        }</span>
+<span id="L1571">        pub right :: (forall a. a -&gt; a) -&gt; (Array(i32),Option(bool)) {</span>
+<span id="L1572">            (f) =&gt; ([f(3),4],f(Some(false)))</span>
+<span id="L1573">        }</span>
+<span id="L1574">    &quot;#,</span>
+<span id="L1575">    );</span>
+<span id="L1576">    write(</span>
+<span id="L1577">        &quot;main.eidos&quot;,</span>
+<span id="L1578">        r#&quot;</span>
+<span id="L1579">        choose :: bool -&gt; (forall a. a -&gt; a) -&gt; (Array(i32),Option(bool)) {</span>
+<span id="L1580">            (true) =&gt; Lib.left,</span>
+<span id="L1581">            (false) =&gt; Lib.right,</span>
+<span id="L1582">        }</span>
+<span id="L1583">        main :: () =&gt; (choose(true,x =&gt; x),choose(false,x =&gt; x));</span>
+<span id="L1584">    &quot;#,</span>
+<span id="L1585">    );</span>
+<span id="L1586">    let program = Project::open(dir.path()).unwrap().analyze().unwrap();</span>
+<span id="L1587">    let expected = &quot;(([1, 2], Some(true)), ([3, 4], Some(false)))&quot;;</span>
+<span id="L1588">    assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1589">    reference_backend(&amp;program, expected);</span>
+<span id="L1590">    for budget in [0, 4096] {</span>
+<span id="L1591">        let start = std::time::Instant::now();</span>
+<span id="L1592">        let llvm = unit(&amp;program, budget);</span>
+<span id="L1593">        eprintln!(</span>
+<span id="L1594">            &quot;budget={budget} llvm_bytes={} compile_us={}&quot;,</span>
+<span id="L1595">            llvm.source.len(),</span>
+<span id="L1596">            start.elapsed().as_micros()</span>
+<span id="L1597">        );</span>
+<span id="L1598">        balanced(llvm, expected);</span>
+<span id="L1599">    }</span>
+<span id="L1600">}</span>
+<span id="L1601"></span>
+<span id="L1602">#[test]</span>
+<span id="L1603">fn arbitrary_precision_shared_values_and_early_returns_balance_allocations() {</span>
+<span id="L1604">    let source = r#&quot;</span>
+<span id="L1605">        scaled :: Text -&gt; Result(Decimal.Error,(Text,Text,Text)) {</span>
+<span id="L1606">            (s) =&gt; {</span>
+<span id="L1607">                a := Decimal.parse(s)?;</span>
+<span id="L1608">                b := Decimal.multiply(a, Decimal.fromInt(2))?;</span>
+<span id="L1609">                c := Decimal.divide(a, Decimal.fromInt(8), 3, Decimal.Exact)?;</span>
+<span id="L1610">                Ok((serialize(a),serialize(b),serialize(c)))</span>
+<span id="L1611">            }</span>
+<span id="L1612">        }</span>
+<span id="L1613">        check :: Text -&gt; Result(Int.ParseError, (Text,Text,Result(BigInt.DivisionError,Text))) {</span>
+<span id="L1614">            (s) =&gt; {</span>
+<span id="L1615">                x := BigInt.parse(s)?;</span>
+<span id="L1616">                y := BigInt.add(x, BigInt.fromInt(1));</span>
+<span id="L1617">                Ok((serialize(x), serialize(y), map(serialize, BigInt.divide(y,BigInt.zero()))))</span>
+<span id="L1618">            }</span>
+<span id="L1619">        }</span>
+<span id="L1620">        main :: () =&gt; (scaled(&quot;12.504&quot;),scaled(&quot;0.001&quot;),scaled(&quot;-123456789012345678901.2!&quot;),</span>
+<span id="L1621">                       check(&quot;999999999999999999999999999&quot;),check(&quot;1234567890123456789012345678!&quot;));</span>
+<span id="L1622">    &quot;#;</span>
+<span id="L1623">    let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1624">    let expected = r#&quot;(Ok((&quot;12.504&quot;, &quot;25.008&quot;, &quot;1.563&quot;)), Err(Inexact), Err(InvalidDigit(24)), Ok((&quot;999999999999999999999999999&quot;, &quot;1000000000000000000000000000&quot;, Err(DivisionByZero))), Err(InvalidDigit(28)))&quot;#;</span>
+<span id="L1625">    assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1626">    for budget in [0, usize::MAX] {</span>
+<span id="L1627">        balanced(unit(&amp;p, budget), expected);</span>
+<span id="L1628">    }</span>
+<span id="L1629">}</span>
+<span id="L1630"></span>
+<span id="L1631">#[test]</span>
+<span id="L1632">fn sequence_grouping_and_stable_sort_preserve_shared_values() {</span>
+<span id="L1633">    let source = r#&quot;</span>
+<span id="L1634">        key :: Text -&gt; usize { (s) =&gt; Text.byteLength(s) }</span>
+<span id="L1635">        main :: () {</span>
+<span id="L1636">            x := Text.concat([&quot;a&quot;,&quot;b&quot;]);</span>
+<span id="L1637">            xs := [x, &quot;c&quot;, &quot;de&quot;, x];</span>
+<span id="L1638">            ys := List.fromArray(xs);</span>
+<span id="L1639">            (Array.sortBy(key,xs), Array.groupBy(key,xs), List.toArray(List.sortBy(key,ys)),</span>
+<span id="L1640">             List.toArray(List.drop(1,ys)), xs)</span>
+<span id="L1641">        }</span>
+<span id="L1642">    &quot;#;</span>
+<span id="L1643">    let expected = r#&quot;([&quot;c&quot;, &quot;ab&quot;, &quot;de&quot;, &quot;ab&quot;], [(2, [&quot;ab&quot;, &quot;de&quot;, &quot;ab&quot;]), (1, [&quot;c&quot;])], [&quot;c&quot;, &quot;ab&quot;, &quot;de&quot;, &quot;ab&quot;], [&quot;c&quot;, &quot;de&quot;, &quot;ab&quot;], [&quot;ab&quot;, &quot;c&quot;, &quot;de&quot;, &quot;ab&quot;])&quot;#;</span>
+<span id="L1644">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L1645">    assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1646">    for budget in [0, usize::MAX] {</span>
+<span id="L1647">        balanced(unit(&amp;program, budget), expected);</span>
+<span id="L1648">    }</span>
+<span id="L1649">}</span>
+<span id="L1650"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

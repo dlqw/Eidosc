@@ -1,0 +1,253 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/array/transform.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/array/transform.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/array/transform.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Mapping and filtering share traversal and ownership rules. A range</span>
+<span id="L2">//! supplies integers directly, so it has no source allocation to release.</span>
+<span id="L3">use super::*;</span>
+<span id="L4"></span>
+<span id="L5">pub(in crate::llvm) enum Transform {</span>
+<span id="L6">    Map,</span>
+<span id="L7">    Filter,</span>
+<span id="L8">    MapRange,</span>
+<span id="L9">    FilterRange,</span>
+<span id="L10">}</span>
+<span id="L11"></span>
+<span id="L12">struct Input {</span>
+<span id="L13">    parameters: &amp;'static str,</span>
+<span id="L14">    open: String,</span>
+<span id="L15">    read: String,</span>
+<span id="L16">    close: &amp;'static str,</span>
+<span id="L17">}</span>
+<span id="L18"></span>
+<span id="L19">impl Input {</span>
+<span id="L20">    const ARRAY_HEADER: &amp;str = r#&quot;  %len = getelementptr %header, ptr %xs, i64 1</span>
+<span id="L21">  %n = load i64, ptr %len, align 1</span>
+<span id="L22">  %data = getelementptr i64, ptr %len, i64 1</span>
+<span id="L23">  %rc = call i64 @rc.count(ptr %xs)</span>
+<span id="L24">  %unique = icmp eq i64 %rc, 1</span>
+<span id="L25">&quot;#;</span>
+<span id="L26"></span>
+<span id="L27">    // With a single destination phi, LLVM versions the loop on the distance</span>
+<span id="L28">    // between input and output. Equal addresses then take the scalar fallback.</span>
+<span id="L29">    // Give the optimizer a loop with one address for both load and store.</span>
+<span id="L30">    fn numeric_map(a: &amp;str, alloc: &amp;str, prefix: &amp;str) -&gt; Self {</span>
+<span id="L31">        Self {</span>
+<span id="L32">            parameters: &quot;ptr %xs&quot;,</span>
+<span id="L33">            open: format!(</span>
+<span id="L34">                r#&quot;{}  br i1 %unique, label %inplace.test, label %start</span>
+<span id="L35">inplace.test:</span>
+<span id="L36">  %index = phi i64 [ 0, %entry ], [ %inc, %inplace.body ]</span>
+<span id="L37">  %complete = icmp eq i64 %index, %n</span>
+<span id="L38">  br i1 %complete, label %inplace.done, label %inplace.body</span>
+<span id="L39">inplace.body:</span>
+<span id="L40">  %slot = getelementptr {a}, ptr %data, i64 %index</span>
+<span id="L41">  %item = load {a}, ptr %slot, align 1</span>
+<span id="L42">  %updated = call {a} {prefix}{a} %item)</span>
+<span id="L43">  store {a} %updated, ptr %slot, align 1</span>
+<span id="L44">  %inc = add i64 %index, 1</span>
+<span id="L45">  br label %inplace.test</span>
+<span id="L46">inplace.done:</span>
+<span id="L47">  ret ptr %xs</span>
+<span id="L48">start:</span>
+<span id="L49">  %result = call ptr @{alloc}(i64 %n)</span>
+<span id="L50">&quot;#,</span>
+<span id="L51">                Self::ARRAY_HEADER</span>
+<span id="L52">            ),</span>
+<span id="L53">            read: Self::read_element(a),</span>
+<span id="L54">            close: &quot;  call void @array.consumed(ptr %xs, i1 false)\n&quot;,</span>
+<span id="L55">        }</span>
+<span id="L56">    }</span>
+<span id="L57"></span>
+<span id="L58">    fn read_element(a: &amp;str) -&gt; String {</span>
+<span id="L59">        format!(</span>
+<span id="L60">            &quot;  %addr = getelementptr {a}, ptr %data, i64 %i\n  %value = load {a}, ptr %addr, align 1\n&quot;</span>
+<span id="L61">        )</span>
+<span id="L62">    }</span>
+<span id="L63"></span>
+<span id="L64">    fn array(a: &amp;str, alloc: &amp;str, reuse: bool) -&gt; Self {</span>
+<span id="L65">        Self {</span>
+<span id="L66">            parameters: &quot;ptr %xs&quot;,</span>
+<span id="L67">            open: format!(</span>
+<span id="L68">                r#&quot;{}  %inplace = and i1 %unique, {reuse}</span>
+<span id="L69">  br i1 %inplace, label %start, label %copy</span>
+<span id="L70">copy:</span>
+<span id="L71">  %new = call ptr @{alloc}(i64 %n)</span>
+<span id="L72">  br label %start</span>
+<span id="L73">start:</span>
+<span id="L74">  %result = phi ptr [ %xs, %entry ], [ %new, %copy ]</span>
+<span id="L75">&quot;#,</span>
+<span id="L76">                Self::ARRAY_HEADER</span>
+<span id="L77">            ),</span>
+<span id="L78">            read: Self::read_element(a),</span>
+<span id="L79">            close: r#&quot;  br i1 %inplace, label %finish, label %consume</span>
+<span id="L80">consume:</span>
+<span id="L81">  call void @array.consumed(ptr %xs, i1 %unique)</span>
+<span id="L82">  br label %finish</span>
+<span id="L83">finish:</span>
+<span id="L84">&quot;#,</span>
+<span id="L85">        }</span>
+<span id="L86">    }</span>
+<span id="L87">    fn range(alloc: &amp;str) -&gt; Self {</span>
+<span id="L88">        Self {</span>
+<span id="L89">            parameters: &quot;i32 %lo, i32 %hi&quot;,</span>
+<span id="L90">            open: format!(</span>
+<span id="L91">                &quot;{RANGE_LENGTH}  br label %start\nstart:\n  %result = call ptr @{alloc}(i64 %n)\n&quot;</span>
+<span id="L92">            ),</span>
+<span id="L93">            read: RANGE_VALUE.into(),</span>
+<span id="L94">            close: &quot;&quot;,</span>
+<span id="L95">        }</span>
+<span id="L96">    }</span>
+<span id="L97">}</span>
+<span id="L98"></span>
+<span id="L99">impl Backend&lt;'_&gt; {</span>
+<span id="L100">    pub(in crate::llvm) fn array_map(&amp;mut self, sig: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L101">        self.transform(sig, at, Transform::Map, None)</span>
+<span id="L102">    }</span>
+<span id="L103">    pub(in crate::llvm) fn transform(</span>
+<span id="L104">        &amp;mut self,</span>
+<span id="L105">        sig: &amp;Ty,</span>
+<span id="L106">        at: usize,</span>
+<span id="L107">        kind: Transform,</span>
+<span id="L108">        cb: Option&lt;&amp;callback::Callback&gt;,</span>
+<span id="L109">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L110">        let dynamic = callback::Callback::indirect();</span>
+<span id="L111">        let cb = cb.unwrap_or(&amp;dynamic);</span>
+<span id="L112">        let callback::Callback {</span>
+<span id="L113">            repr,</span>
+<span id="L114">            setup,</span>
+<span id="L115">            retain: duplicate,</span>
+<span id="L116">            release,</span>
+<span id="L117">            prefix,</span>
+<span id="L118">            ..</span>
+<span id="L119">        } = cb;</span>
+<span id="L120">        let filter = matches!(kind, Transform::Filter | Transform::FilterRange);</span>
+<span id="L121">        let range = matches!(kind, Transform::MapRange | Transform::FilterRange);</span>
+<span id="L122">        let (args, out) = sig.split(if range { 3 } else { 2 });</span>
+<span id="L123">        let source = &amp;args[1];</span>
+<span id="L124">        let input = if range { source } else { element(source, at)? };</span>
+<span id="L125">        let a = layout::ty(self.world, input, at)?;</span>
+<span id="L126">        let z = layout::ty(self.world, element(&amp;out, at)?, at)?;</span>
+<span id="L127">        let name = cb.check(self, &amp;[&amp;a], if filter { &quot;i1&quot; } else { &amp;z }, at)?;</span>
+<span id="L128">        let alloc = self.array_allocator(&amp;out, at)?;</span>
+<span id="L129">        let op = if filter { &quot;filter&quot; } else { &quot;map&quot; };</span>
+<span id="L130">        let origin = if range { &quot;range&quot; } else { &quot;array&quot; };</span>
+<span id="L131">        let key = format!(&quot;{origin}.{op}.{}{name}&quot;, self.memory_id(sig));</span>
+<span id="L132">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L133">            return Ok(key);</span>
+<span id="L134">        }</span>
+<span id="L135">        let (before, step) = if filter {</span>
+<span id="L136">            (String::new(), self.filter_step(input, &amp;a, cb, at)?)</span>
+<span id="L137">        } else {</span>
+<span id="L138">            let Item { before, after } = Item::transfer(self, input, cb.borrows_item, at)?;</span>
+<span id="L139">            (</span>
+<span id="L140">                before,</span>
+<span id="L141">                format!(</span>
+<span id="L142">                    r#&quot;  %mapped = call {z} {prefix}{a} %value)</span>
+<span id="L143">{after}  %dest = getelementptr {z}, ptr %target, i64 %i</span>
+<span id="L144">  store {z} %mapped, ptr %dest, align 1</span>
+<span id="L145">  br label %advance</span>
+<span id="L146">advance:</span>
+<span id="L147">  %count = add i64 %used, 1&quot;#</span>
+<span id="L148">                ),</span>
+<span id="L149">            )</span>
+<span id="L150">        };</span>
+<span id="L151">        let Input {</span>
+<span id="L152">            parameters,</span>
+<span id="L153">            open,</span>
+<span id="L154">            read,</span>
+<span id="L155">            close,</span>
+<span id="L156">        } = if range {</span>
+<span id="L157">            Input::range(&amp;alloc)</span>
+<span id="L158">        } else if !filter</span>
+<span id="L159">            &amp;&amp; source == &amp;out</span>
+<span id="L160">            &amp;&amp; (matches!(input.root(), &quot;f32&quot; | &quot;f64&quot;)</span>
+<span id="L161">                || crate::numeric::Integer::of(input).is_some())</span>
+<span id="L162">            &amp;&amp; duplicate.is_empty()</span>
+<span id="L163">            &amp;&amp; release.is_empty()</span>
+<span id="L164">        {</span>
+<span id="L165">            Input::numeric_map(&amp;a, &amp;alloc, prefix)</span>
+<span id="L166">        } else {</span>
+<span id="L167">            Input::array(&amp;a, &amp;alloc, source == &amp;out)</span>
+<span id="L168">        };</span>
+<span id="L169">        writeln!(</span>
+<span id="L170">            self.output,</span>
+<span id="L171">            r#&quot;define internal ptr @{key}({repr} %f, {parameters}) {{</span>
+<span id="L172">entry:</span>
+<span id="L173">{setup}{open}  %size = getelementptr %header, ptr %result, i64 1</span>
+<span id="L174">  %target = getelementptr i64, ptr %size, i64 1</span>
+<span id="L175">  br label %test</span>
+<span id="L176">test:</span>
+<span id="L177">  %i = phi i64 [ 0, %start ], [ %next, %advance ]</span>
+<span id="L178">  %used = phi i64 [ 0, %start ], [ %count, %advance ]</span>
+<span id="L179">  %end = icmp eq i64 %i, %n</span>
+<span id="L180">  br i1 %end, label %done, label %read</span>
+<span id="L181">read:</span>
+<span id="L182">{read}{before}{duplicate}{step}</span>
+<span id="L183">  %next = add i64 %i, 1</span>
+<span id="L184">  br label %test</span>
+<span id="L185">done:</span>
+<span id="L186">  store i64 %used, ptr %size, align 1</span>
+<span id="L187">{close}{release}  ret ptr %result</span>
+<span id="L188">}}&quot;#</span>
+<span id="L189">        )</span>
+<span id="L190">        .unwrap();</span>
+<span id="L191">        Ok(key)</span>
+<span id="L192">    }</span>
+<span id="L193">    // Filtering keeps the original live until the predicate decides.</span>
+<span id="L194">    // Shared inputs need a result reference only for accepted elements.</span>
+<span id="L195">    fn filter_step(</span>
+<span id="L196">        &amp;mut self,</span>
+<span id="L197">        item: &amp;Ty,</span>
+<span id="L198">        a: &amp;str,</span>
+<span id="L199">        cb: &amp;callback::Callback,</span>
+<span id="L200">        at: usize,</span>
+<span id="L201">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L202">        let mut retain = String::new();</span>
+<span id="L203">        let mut release = String::new();</span>
+<span id="L204">        self.reference(&amp;mut retain, item, &quot;%value&quot;, true, at)?;</span>
+<span id="L205">        self.reference(&amp;mut release, item, &quot;%value&quot;, false, at)?;</span>
+<span id="L206">        let predicate = if cb.borrows_item { &quot;&quot; } else { &amp;retain };</span>
+<span id="L207">        let drop = conditional(&amp;release, true, &quot;rejected&quot;);</span>
+<span id="L208">        let copy = conditional(&amp;retain, false, &quot;accepted&quot;);</span>
+<span id="L209">        let prefix = &amp;cb.prefix;</span>
+<span id="L210">        Ok(format!(</span>
+<span id="L211">            r#&quot;{predicate}  %keep = call i1 {prefix}{a} %value)</span>
+<span id="L212">  br i1 %keep, label %accept, label %reject</span>
+<span id="L213">reject:</span>
+<span id="L214">{drop}  br label %discard</span>
+<span id="L215">discard:</span>
+<span id="L216">  br label %advance</span>
+<span id="L217">accept:</span>
+<span id="L218">{copy}  br label %write</span>
+<span id="L219">write:</span>
+<span id="L220">  %dest = getelementptr {a}, ptr %target, i64 %used</span>
+<span id="L221">  store {a} %value, ptr %dest, align 1</span>
+<span id="L222">  %more = add i64 %used, 1</span>
+<span id="L223">  br label %advance</span>
+<span id="L224">advance:</span>
+<span id="L225">  %count = phi i64 [ %more, %write ], [ %used, %discard ]&quot;#</span>
+<span id="L226">        ))</span>
+<span id="L227">    }</span>
+<span id="L228">}</span>
+<span id="L229"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/measure.py · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/measure.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/measure.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Run the same validated workloads in rotating order. Python 3.10+.&quot;&quot;&quot;</span>
+<span id="L2">import argparse</span>
+<span id="L3">import csv</span>
+<span id="L4">import hashlib</span>
+<span id="L5">import json</span>
+<span id="L6">import math</span>
+<span id="L7">import os</span>
+<span id="L8">from pathlib import Path</span>
+<span id="L9">import platform</span>
+<span id="L10">import statistics</span>
+<span id="L11">import struct</span>
+<span id="L12">import subprocess</span>
+<span id="L13"></span>
+<span id="L14"></span>
+<span id="L15">def expected(n):</span>
+<span id="L16">    # The checksums are over 0..n-1 mapped to 1..n for the array,</span>
+<span id="L17">    # 1..n mapped to 2..n+1 for the list. Shared reads the original too.</span>
+<span id="L18">    original = mapped = 0</span>
+<span id="L19">    for i in range(n):</span>
+<span id="L20">        original = (31 * original + i + 1) &amp; 0xFFFFFFFF</span>
+<span id="L21">        mapped = (31 * mapped + i + 2) &amp; 0xFFFFFFFF</span>
+<span id="L22">    return tuple((x + 2**31) % 2**32 - 2**31</span>
+<span id="L23">                 for x in (original, mapped, original + mapped))</span>
+<span id="L24"></span>
+<span id="L25"></span>
+<span id="L26">def describe(path):</span>
+<span id="L27">    data = path.read_bytes()</span>
+<span id="L28">    info = {&quot;sha256&quot;: hashlib.sha256(data).hexdigest()}</span>
+<span id="L29">    if data.startswith(b&quot;MZ&quot;):</span>
+<span id="L30">        header = struct.unpack_from(&quot;&lt;I&quot;, data, 60)[0] + 24</span>
+<span id="L31">        magic = struct.unpack_from(&quot;&lt;H&quot;, data, header)[0]</span>
+<span id="L32">        info[&quot;stack_reserve&quot;] = struct.unpack_from(</span>
+<span id="L33">            &quot;&lt;Q&quot; if magic == 0x20B else &quot;&lt;I&quot;, data, header + 72)[0]</span>
+<span id="L34">    return info</span>
+<span id="L35"></span>
+<span id="L36"></span>
+<span id="L37">def main():</span>
+<span id="L38">    cli = argparse.ArgumentParser(description=__doc__)</span>
+<span id="L39">    for name in (&quot;before&quot;, &quot;current&quot;, &quot;koka&quot;, &quot;out&quot;):</span>
+<span id="L40">        cli.add_argument(&quot;--&quot; + name, type=Path, required=True)</span>
+<span id="L41">    cli.add_argument(&quot;--prior&quot;, type=Path, help=&quot;optional extra Eidos revision for paired comparisons&quot;)</span>
+<span id="L42">    cli.add_argument(&quot;--warmup&quot;, type=int, default=3)</span>
+<span id="L43">    cli.add_argument(&quot;--runs&quot;, type=int, default=15)</span>
+<span id="L44">    args = cli.parse_args()</span>
+<span id="L45">    if args.warmup &lt; 0 or args.runs &lt; 1:</span>
+<span id="L46">        cli.error(&quot;warmup must be nonnegative and runs must be positive&quot;)</span>
+<span id="L47">    programs = [(name, getattr(args, name).resolve(strict=True))</span>
+<span id="L48">                for name in (&quot;before&quot;, &quot;current&quot;, &quot;koka&quot;)]</span>
+<span id="L49">    if args.prior:</span>
+<span id="L50">        programs.insert(1, (&quot;prior&quot;, args.prior.resolve(strict=True)))</span>
+<span id="L51">    out = args.out.resolve()</span>
+<span id="L52">    out.mkdir(parents=True, exist_ok=False)</span>
+<span id="L53">    metadata = {&quot;platform&quot;: platform.platform(), &quot;cpu&quot;: platform.processor(),</span>
+<span id="L54">                &quot;logical_cpus&quot;: os.cpu_count(), &quot;warmup&quot;: args.warmup, &quot;runs&quot;: args.runs,</span>
+<span id="L55">                &quot;programs&quot;: {name: describe(path) for name, path in programs}}</span>
+<span id="L56">    (out / &quot;host.json&quot;).write_text(json.dumps(metadata, indent=2), encoding=&quot;utf-8&quot;)</span>
+<span id="L57">    data = b&quot;abcdefgh,123456\n&quot; * 1048576</span>
+<span id="L58">    (out / &quot;input.txt&quot;).write_bytes(data)</span>
+<span id="L59">    array, _, _ = expected(8388608)</span>
+<span id="L60">    _, unique, shared = expected(1048576)</span>
+<span id="L61">    cases = [(&quot;array&quot;, &quot;8388608&quot;, array), (&quot;unique&quot;, &quot;1048576&quot;, unique),</span>
+<span id="L62">             (&quot;shared&quot;, &quot;1048576&quot;, shared), (&quot;text&quot;, &quot;input.txt&quot;, len(data.replace(b&quot;,&quot;, b&quot;::&quot;)))]</span>
+<span id="L63">    with (out / &quot;times.csv&quot;).open(&quot;w&quot;, newline=&quot;&quot;, encoding=&quot;utf-8&quot;) as file:</span>
+<span id="L64">        writer = csv.writer(file)</span>
+<span id="L65">        writer.writerow([&quot;case&quot;, &quot;input&quot;, &quot;round&quot;, &quot;position&quot;, &quot;program&quot;, &quot;us&quot;, &quot;result&quot;])</span>
+<span id="L66">        for case, size, oracle in cases:</span>
+<span id="L67">            timings = {name: [] for name, _ in programs}</span>
+<span id="L68">            for trial in range(-args.warmup, args.runs):</span>
+<span id="L69">                offset = trial % len(programs)</span>
+<span id="L70">                order = programs[offset:] + programs[:offset]</span>
+<span id="L71">                for position, (name, binary) in enumerate(order):</span>
+<span id="L72">                    raw = subprocess.check_output([binary, case, size], cwd=out, timeout=120)</span>
+<span id="L73">                    result, us = map(int, raw.split())</span>
+<span id="L74">                    if result != oracle or us &lt;= 0:</span>
+<span id="L75">                        raise ValueError((case, size, name, result, oracle, us))</span>
+<span id="L76">                    writer.writerow([case, size, trial, position, name, us, result])</span>
+<span id="L77">                    if trial &gt;= 0:</span>
+<span id="L78">                        timings[name].append(us / 1000)</span>
+<span id="L79">            file.flush()</span>
+<span id="L80">            for name, times in timings.items():</span>
+<span id="L81">                p95 = sorted(times)[math.ceil(0.95 * len(times)) - 1]</span>
+<span id="L82">                print(case, name, oracle, f&quot;median={statistics.median(times):.3f}ms&quot;,</span>
+<span id="L83">                      f&quot;p95={p95:.3f}ms&quot;, flush=True)</span>
+<span id="L84"></span>
+<span id="L85"></span>
+<span id="L86">if __name__ == &quot;__main__&quot;:</span>
+<span id="L87">    main()</span>
+<span id="L88"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

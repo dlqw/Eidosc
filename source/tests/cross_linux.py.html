@@ -1,0 +1,327 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/cross_linux.py · Eidos</title><meta name="description" content="Eidos · tests/cross_linux.py">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/cross_linux.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Build Linux executables from Eidos archives and verify them in Docker.&quot;&quot;&quot;</span>
+<span id="L2"></span>
+<span id="L3">import argparse</span>
+<span id="L4">import json</span>
+<span id="L5">from pathlib import Path</span>
+<span id="L6">import subprocess</span>
+<span id="L7">from tempfile import TemporaryDirectory</span>
+<span id="L8"></span>
+<span id="L9"></span>
+<span id="L10">def serialized_packet():</span>
+<span id="L11">    tree = {&quot;Branch&quot;: {&quot;field0&quot;: {&quot;Leaf&quot;: {&quot;value&quot;: 41}}, &quot;field1&quot;: {&quot;Leaf&quot;: {&quot;value&quot;: 42}}}}</span>
+<span id="L12">    label = 'a&quot;b\n海'</span>
+<span id="L13">    packet = {&quot;Packet&quot;: {&quot;label&quot;: label, &quot;payload&quot;: tree}}</span>
+<span id="L14"></span>
+<span id="L15">    def encode(value):</span>
+<span id="L16">        return json.dumps(value, ensure_ascii=False, separators=(&quot;,&quot;, &quot;:&quot;)).replace(&quot;\\n&quot;, &quot;\\u000a&quot;)</span>
+<span id="L17"></span>
+<span id="L18">    values = [label, encode(tree), encode(packet)]</span>
+<span id="L19">    return &quot;(&quot; + &quot;, &quot;.join(json.dumps(v, ensure_ascii=False) for v in values) + &quot;)&quot;</span>
+<span id="L20"></span>
+<span id="L21"></span>
+<span id="L22">SEQUENCE_ROW = &quot;[&quot; + &quot;, &quot;.join([&quot;true&quot;] * 21) + &quot;]&quot;</span>
+<span id="L23">PARSED_VALUES = (</span>
+<span id="L24">    &quot;(Ok(-64), Err(Overflow(2)), Err(Overflow(2)), Err(EmptyInput), Err(InvalidDigit(1)), &quot;</span>
+<span id="L25">    &quot;Err(InvalidDigit(1)), Err(NegativeUnsigned), Ok(63), Ok(340282366920938463463374607431768211456))&quot;</span>
+<span id="L26">)</span>
+<span id="L27"></span>
+<span id="L28">CASES = {</span>
+<span id="L29">    &quot;tests/fixtures/sequence&quot;: f&quot;({SEQUENCE_ROW}, {SEQUENCE_ROW}, {SEQUENCE_ROW})&quot;,</span>
+<span id="L30">    &quot;tests/fixtures/parse_integer&quot;: f&quot;({PARSED_VALUES}, {PARSED_VALUES})&quot;,</span>
+<span id="L31">    &quot;tests/fixtures/scalars&quot;: '((1, -25, -26, 30, -62, -8, 0, -1, 7), (None, 16777087, 0, -129, -64), (None, 0, 16777215, 16777216, 63), ([86, 52, 18], [18, 52, 86], Some(1193046), Some(1193046), Some(-1), None), (-18446744073709551616, 127, 63, 0), (-18446744073709551616, 127, 63, 0))',</span>
+<span id="L32">    &quot;tests/fixtures/generic_bits&quot;: '((-18, None, 8, [1, 247], -5, 0), (246, Some(123), -124, [0, 123], 61, 0))',</span>
+<span id="L33">    &quot;tests/fixtures/integer_layout&quot;: '(([false, false, true], true, false), ([false, false, true], true, false))',</span>
+<span id="L34">    &quot;tests/fixtures/wide_division&quot;: '((true, Some(-1), true, Some(0)), (true, Some(-1), true, Some(0)))',</span>
+<span id="L35">    &quot;tests/fixtures/max_integer&quot;: '((65535, 8192, Some(-1), Some(-1)), (65535, 8192, Some(-1), Some(-1)))',</span>
+<span id="L36">    &quot;tests/fixtures/decimal_precision&quot;: '(Ok(&quot;-0.00012&quot;), Ok(&quot;-12000&quot;), Ok(&quot;1000000&quot;), Err(ZeroPrecision), Ok(-64), Err(Overflow))',</span>
+<span id="L37">    &quot;tests/fixtures/decimal_rounding&quot;: '(Ok(&quot;-2.34&quot;), Ok(&quot;-2.36&quot;), Ok(&quot;-0.01&quot;), Ok(&quot;0.00&quot;), Err(Inexact), Ok(&quot;0.666666666666667&quot;), Ok(&quot;-66.6&quot;), Err(DivisionByZero))',</span>
+<span id="L38">    &quot;tests/fixtures/option_result&quot;: '12\n7\n4\n&quot;missing&quot;\n7\n(0, 12, None, Some(7), Err(&quot;missing&quot;), Ok(4), Ok(4), Err(&quot;missing&quot;), 4, 7)',</span>
+<span id="L39">    &quot;examples/integer_bytes&quot;: '([18, 52, 86], Some(1193046), (None, 86, 255))',</span>
+<span id="L40">    &quot;examples/bigint&quot;: 'Ok((&quot;10000000000000000000200000000000000000001&quot;, Ok((&quot;3333333333333333333400000000000000000000&quot;, &quot;1&quot;))))',</span>
+<span id="L41">    &quot;examples/decimal&quot;: '(Ok(&quot;3.33&quot;), Ok(&quot;-0.01&quot;), Err(InvalidDigit(3)))',</span>
+<span id="L42">    &quot;examples/calendar&quot;: &quot;Ok(((1970, 1, 1), (8, 0, 0, 0, 28800), 4, (1970, 1, 2)))&quot;,</span>
+<span id="L43">    &quot;examples/hash_collections&quot;: &quot;Ok((Some(2), Some(3), 2))&quot;,</span>
+<span id="L44">    &quot;examples/parser_errors&quot;: '(Ok([(&quot;a&quot;, &quot;b&quot;), (&quot;a&quot;, &quot;c&quot;)]), Err(At(3, Expected(&quot;b or c&quot;))))',</span>
+<span id="L45">    &quot;tests/fixtures/host_services&quot;: 'Ok((Ok(()), [&quot;天气.txt&quot;], Ok(&quot;雪&quot;), Ok(Ok(Exited(0))), Exited(0), Some(&quot;ok&quot;), true, true))',</span>
+<span id="L46">    &quot;tests/fixtures/containers&quot;: &quot;([(1, 3), (2, 6), (3, 9), (5, 15), (6, 18)], Some(12), None, [2, 3, 4], true, [2, 3, 4])&quot;,</span>
+<span id="L47">    &quot;tests/fixtures/parallel_list&quot;: &quot;([[0, 4], [1, 4], [2, 3, 4]], [[1, 5], [2, 3, 5]], [[1], [2, 3]])&quot;,</span>
+<span id="L48">    &quot;tests/fixtures/forward_ownership&quot;: &quot;1\n2\n([[1, 2], [2, 2], [3, 4, 2]], [2, 2, 3], [1, 2], [[2], [3, 4]], [5, 6])&quot;,</span>
+<span id="L49">    &quot;tests/fixtures/pattern_borrow&quot;: &quot;Some(([2], [[3]], [[2], [3]], [[1], [2], [3]], None, Some(Cons(5, Nil)), Some(Cons(5, Nil)), Cons(5, Nil)))&quot;,</span>
+<span id="L50">    &quot;tests/fixtures/mixed_list&quot;: &quot;(Cons(65535, Cons(-65536, Nil)), Cons(16777215, Cons(404, Nil)), [16777215, 404], Cons(404, Cons(16777215, Nil)), true, true, [1.25, -3.5], Cons(65535, Nil), Cons(8589934591, Nil))&quot;,</span>
+<span id="L51">    &quot;tests/fixtures/forward_list&quot;: &quot;(839385088, 285736960)&quot;,</span>
+<span id="L52">    &quot;examples/time_zones&quot;: &quot;(&quot; + &quot;, &quot;.join(['Some((&quot;2026f&quot;, -18000, -14400, 27000, 28800, 39600, -18000, true))'] * 2) + &quot;)&quot;,</span>
+<span id="L53">    &quot;examples/async_datagram&quot;: &quot;Ok(true)&quot;,</span>
+<span id="L54">    &quot;examples/network&quot;: &quot;(Ok(true), Ok(true))&quot;,</span>
+<span id="L55">    &quot;examples/async_tasks&quot;: 'Ok(Ok(Ok((Some(&quot;task&quot;), Some(&quot;task!&quot;), Ok(4), true))))',</span>
+<span id="L56">    &quot;tests/fixtures/async_race&quot;: &quot;true&quot;,</span>
+<span id="L57">    &quot;examples/locale&quot;: &quot;(&quot; + &quot;, &quot;.join(['Some((&quot;-12,34,567.80&quot;, &quot;-1\\u{202f}234\\u{202f}567,80&quot;, &quot;2026/3/4&quot;, &quot;3/4/26&quot;, true))'] * 2) + &quot;)&quot;,</span>
+<span id="L58">    &quot;examples/compression&quot;: &quot;(Ok(true), Ok(true))&quot;,</span>
+<span id="L59">    &quot;examples/encoding&quot;: &quot;(&quot; + &quot;, &quot;.join(['Ok((&quot;%E6%B5%B7%20%2B%2F&quot;, true, Some(&quot;foobar&quot;), true))'] * 2) + &quot;)&quot;,</span>
+<span id="L60">    &quot;examples/unicode&quot;: &quot;(&quot; + &quot;, &quot;.join([&quot;(&quot; + &quot;, &quot;.join([&quot;true&quot;] * 10) + &quot;)&quot;] * 2) + &quot;)&quot;,</span>
+<span id="L61">    &quot;examples/regex&quot;: 'Ok(([(4, 9), (11, 16)], &quot;海 #, #&quot;))',</span>
+<span id="L62">    &quot;examples/json_decode&quot;: &quot;Ok(true)&quot;,</span>
+<span id="L63">    &quot;tests/fixtures/json_numbers&quot;: &quot;(Ok((true, true, true, true, true, Err(At(0, Nil, OutOfRange)), Err(At(0, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)))), Ok((true, true, true, true, true, Err(At(0, Nil, OutOfRange)), Err(At(0, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)), Some(At(2, Nil, OutOfRange)))))&quot;,</span>
+<span id="L64">    &quot;examples/serialization&quot;: serialized_packet(),</span>
+<span id="L65">    &quot;tests/fixtures/stack_usage&quot;: &quot;1&quot;,</span>
+<span id="L66">    &quot;examples/parsers&quot;: '(Some([&quot;b&quot;, &quot;c&quot;]), None, Some(42), None)',</span>
+<span id="L67">    &quot;tests/fixtures/open_recursion&quot;: &quot;(true, false, false, false)&quot;,</span>
+<span id="L68">    &quot;tests/fixtures/ranked_effects&quot;: &quot;true\n42\n(11, 42, 42, 11, 42, ([42], Some(true)))&quot;,</span>
+<span id="L69">    &quot;tests/fixtures/higher_order&quot;: &quot;42\n2\n3\n(42, Some(42), None, Some(42), None, (Ok(42), 2), (Err(9), 3))&quot;,</span>
+<span id="L70">    &quot;examples/derived_functions&quot;: &quot;7\n1\n9\n0\n(Some(40), None, 42, Some(10))&quot;,</span>
+<span id="L71">    &quot;tests/fixtures/open_fields&quot;: &quot;((42, true), (false, [40, 2]), (42, true))&quot;,</span>
+<span id="L72">    &quot;examples/updates&quot;: &quot;42\n(Some([[10], [20, 42]]), None, Some([[41], [20]]), Some([[10], [20, 7]]), [[10], [20]])&quot;,</span>
+<span id="L73">    &quot;examples/arrays&quot;: &quot;((1, 3), Some(4), Some(7), Err(-2), Ok([1, 2, 2, 4, 7]))&quot;,</span>
+<span id="L74">    &quot;tests/fixtures/effect_union&quot;: &quot;42\n43\n44\n45\n46\n47\n49\n50\n(42, 43, 44, 45, 46, 47, 49, 49, 50)&quot;,</span>
+<span id="L75">    &quot;tests/fixtures/array_effects&quot;: &quot;1\n2\n0\n1\n2\n0\n1\n2\n(Err(0), Err(13), Some(2), Ok([]), Ok(10), None)&quot;,</span>
+<span id="L76">    &quot;tests/fixtures/nested_constructors&quot;: &quot;(false, true, false, true)&quot;,</span>
+<span id="L77">    &quot;tests/fixtures/nested_functions&quot;: &quot;(((40, 2), (2, 40)), ((true, false), (false, true)), (([1], [2, 3]), ([2, 3], [1])))&quot;,</span>
+<span id="L78">    &quot;tests/fixtures/nested_types&quot;: &quot;(Next([1], Next(([2], [3]), Stop)), Earlier(Earlier(Earlier(Start, Some(None)), Some(20)), 22), true, false, true, true)&quot;,</span>
+<span id="L79">    &quot;tests/fixtures/quantified_results&quot;: &quot;((42, [40, 2]), (true, [40, 2]), (42, false), 42, true, 2, false, (true, 42))&quot;,</span>
+<span id="L80">    &quot;tests/fixtures/quantified_tuple&quot;: &quot;(([40, 2], true), 42, false, (&lt;function&gt;, [40, 2]))&quot;,</span>
+<span id="L81">    &quot;examples/quantified_fields&quot;: &quot;((42, true), 42, [40, 2], Box(42, &lt;function&gt;, None), Step(&lt;function&gt;, Step(&lt;function&gt;, Stop)))&quot;,</span>
+<span id="L82">    &quot;examples/consumers&quot;: &quot;(([41, 42], true), ([41, 42], true), ([0], false), ([40, 2], true), ([40, 2], false), ([40, 2], true))&quot;,</span>
+<span id="L83">    &quot;examples/constraints&quot;: &quot;(42, 24, 42, 6, true, 42, 2.5)&quot;,</span>
+<span id="L84">    &quot;examples/dictionaries&quot;: '(&quot;42ms&quot;, &quot;42ms&quot;, 42)',</span>
+<span id="L85">    &quot;examples/text&quot;: '(&quot;海 风 / 🌱 雨&quot;, Some(&quot;海&quot;), 9, 18, true)',</span>
+<span id="L86">    &quot;examples/collections&quot;: &quot;([2, 4, 6, 8], Some(6), 20, [4, 3, 2, 1])&quot;,</span>
+<span id="L87">    &quot;examples/staged&quot;: &quot;1\n(42, 6)&quot;,</span>
+<span id="L88">    &quot;examples/reflection&quot;: &quot;(Constructor(42), 7, Raw(Expr(5)), Declaration)&quot;,</span>
+<span id="L89">    &quot;tests/fixtures/deep_compare&quot;: &quot;(true, true, true)&quot;,</span>
+<span id="L90">    &quot;examples/nested_calls&quot;: &quot;0\n7\n7\n((42, true), (9, 10))&quot;,</span>
+<span id="L91">    &quot;examples/ranges&quot;: &quot;(9, 0, Cons(1, Cons(0, Cons(-1, Nil))), [[-1, 1], [0, 0], [1, 1]], [1, 2])&quot;,</span>
+<span id="L92">    &quot;tests/fixtures/shared_read&quot;: &quot;(2, [40, 2, 0], [7, 1], Some([40, 2]), [[40, 2], [7]], [0])&quot;,</span>
+<span id="L93">    &quot;tests/fixtures/republish&quot;: &quot;(([[40, 2, 1, 1], [40, 2, 2, 3]], [40, 2, 2, 1]), ([[40, 2, 1, 3], [40, 2, 2, 5]], [40, 2, 1, 2]), [40, 2], [40, 2, 1, 3], [40, 2, 2, 3])&quot;,</span>
+<span id="L94">    &quot;tests/fixtures/shared_tree&quot;: (</span>
+<span id="L95">        &quot;(Branch([40, 2], Empty, Empty), Leaf([40, 2]), &quot;</span>
+<span id="L96">        &quot;Branch([1], Leaf([40, 2]), Leaf([40, 2])))&quot;</span>
+<span id="L97">    ),</span>
+<span id="L98">    &quot;examples/parallel&quot;: &quot;(49995000, 50005000, Some(0))&quot;,</span>
+<span id="L99">    &quot;examples/simd&quot;: &quot;([3.0, 5.0, 7.0, 9.0], [3.0, 5.0, 7.0, 9.0, 11.0])&quot;,</span>
+<span id="L100">    &quot;examples/ffi/layout&quot;: &quot;(7, 42)&quot;,</span>
+<span id="L101">    &quot;tests/fixtures/abi_records&quot;: &quot;1&quot;,</span>
+<span id="L102">    &quot;tests/fixtures/callbacks&quot;: &quot;1&quot;,</span>
+<span id="L103">    &quot;tests/fixtures/rounding&quot;: &quot;1&quot;,</span>
+<span id="L104">    &quot;examples/dynamic&quot;: '[&quot;42&quot;, &quot;true&quot;]',</span>
+<span id="L105">    &quot;examples/graph&quot;: &quot;(Some(10), None, Some(30), 0)&quot;,</span>
+<span id="L106">    &quot;tests/fixtures/roundtrip&quot;: r'(Some(true), Some(Some(&quot;天气 ☀\u{fe0f}&quot;)))',</span>
+<span id="L107">    &quot;tests/fixtures/bytes&quot;: &quot;Some(Some(Some((None, 0, 4097, 4096, 0, true, true, true))))&quot;,</span>
+<span id="L108">    &quot;tests/fixtures/stream&quot;: &quot;Some(Some(Some((true, 8193))))&quot;,</span>
+<span id="L109">}</span>
+<span id="L110"></span>
+<span id="L111"></span>
+<span id="L112">def build(compiler, arch, source, folder):</span>
+<span id="L113">    name = Path(source).name</span>
+<span id="L114">    archive = folder / (name + &quot;.a&quot;)</span>
+<span id="L115">    module = Path(source + &quot;.eidos&quot;)</span>
+<span id="L116">    entry = &quot;main&quot;</span>
+<span id="L117">    if name == &quot;rounding&quot;:</span>
+<span id="L118">        entry = &quot;verify&quot;</span>
+<span id="L119">        joined = folder / module.name</span>
+<span id="L120">        joined.write_bytes(Path(&quot;examples/simd.eidos&quot;).read_bytes() + b&quot;\n&quot; + module.read_bytes())</span>
+<span id="L121">        module = joined</span>
+<span id="L122">    subprocess.run(</span>
+<span id="L123">        [compiler, &quot;emit&quot;, module, &quot;--target&quot;, arch + &quot;-unknown-linux-musl&quot;,</span>
+<span id="L124">         &quot;--emit&quot;, &quot;lib&quot;, &quot;--entry&quot;, entry, &quot;-o&quot;, archive],</span>
+<span id="L125">        check=True,</span>
+<span id="L126">    )</span>
+<span id="L127">    native = Path(source + &quot;.c&quot;)</span>
+<span id="L128">    subprocess.run(</span>
+<span id="L129">        [&quot;zig&quot;, &quot;cc&quot;, &quot;-target&quot;, arch + &quot;-linux-musl&quot;, &quot;-static&quot;, &quot;-O2&quot;, &quot;-ffp-contract=off&quot;,</span>
+<span id="L130">         *([native] if native.is_file() else []), archive, &quot;-lm&quot;, &quot;-pthread&quot;, &quot;-o&quot;, folder / name],</span>
+<span id="L131">        check=True,</span>
+<span id="L132">    )</span>
+<span id="L133"></span>
+<span id="L134"></span>
+<span id="L135">def verify(image, folder):</span>
+<span id="L136">    commands = []</span>
+<span id="L137">    for source in CASES:</span>
+<span id="L138">        program = &quot;./&quot; + Path(source).name</span>
+<span id="L139">        if program == &quot;./roundtrip&quot;:</span>
+<span id="L140">            program += &quot; '/tmp/测试 文件.txt' '天气 ☀️'&quot;</span>
+<span id="L141">        if program == &quot;./bytes&quot;:</span>
+<span id="L142">            commands.append(r&quot;&quot;&quot;dd if=/dev/zero of=/tmp/in bs=4096 count=2 2&gt;/dev/null &amp;&amp; printf '\377' &gt;&gt; /tmp/in&quot;&quot;&quot;)</span>
+<span id="L143">            program += &quot; /tmp/in /tmp/out&quot;</span>
+<span id="L144">        if program == &quot;./stream&quot;:</span>
+<span id="L145">            program += &quot; /tmp/out /tmp/copy&quot;</span>
+<span id="L146">        if program == &quot;./host_services&quot;:</span>
+<span id="L147">            program = &quot;EIDOS_HOST_TEST=ok &quot; + program</span>
+<span id="L148">        commands.append(program)</span>
+<span id="L149">    commands.append(&quot;printf '%s' '天气 ☀️' | cmp - '/tmp/测试 文件.txt'&quot;)</span>
+<span id="L150">    commands.append(&quot;cmp /tmp/in /tmp/out &amp;&amp; cmp /tmp/in /tmp/copy&quot;)</span>
+<span id="L151">    result = subprocess.run(</span>
+<span id="L152">        [&quot;docker&quot;, &quot;run&quot;, &quot;--rm&quot;, &quot;--pull=never&quot;, &quot;--network&quot;, &quot;none&quot;, &quot;--read-only&quot;,</span>
+<span id="L153">         &quot;--tmpfs&quot;, &quot;/tmp&quot;, &quot;-v&quot;, f&quot;{folder.resolve()}:/case:ro&quot;, &quot;-w&quot;, &quot;/case&quot;,</span>
+<span id="L154">         image, &quot;sh&quot;, &quot;-ec&quot;, &quot;\n&quot;.join(commands)],</span>
+<span id="L155">        stdout=subprocess.PIPE, check=True,</span>
+<span id="L156">    )</span>
+<span id="L157">    actual = result.stdout.decode(&quot;utf-8&quot;)</span>
+<span id="L158">    expected = &quot;&quot;.join(line + &quot;\n&quot; for line in CASES.values())</span>
+<span id="L159">    if actual != expected:</span>
+<span id="L160">        raise AssertionError(f&quot;{actual!r} != {expected!r}&quot;)</span>
+<span id="L161"></span>
+<span id="L162"></span>
+<span id="L163">def verify_permissions(image, folder):</span>
+<span id="L164">    &quot;&quot;&quot;Use a private tmpfs and an unprivileged UID, even on a root-run daemon.&quot;&quot;&quot;</span>
+<span id="L165">    script = r&quot;&quot;&quot;touch &quot;/invalid/$(printf '\377')&quot;; ./host_permissions&quot;&quot;&quot;</span>
+<span id="L166">    result = subprocess.run(</span>
+<span id="L167">        [&quot;docker&quot;, &quot;run&quot;, &quot;--rm&quot;, &quot;--pull=never&quot;, &quot;--network&quot;, &quot;none&quot;, &quot;--read-only&quot;,</span>
+<span id="L168">         &quot;--tmpfs&quot;, &quot;/denied:mode=000&quot;, &quot;--tmpfs&quot;, &quot;/invalid:mode=1777&quot;, &quot;--user&quot;, &quot;65534:65534&quot;,</span>
+<span id="L169">         &quot;-v&quot;, f&quot;{folder.resolve()}:/case:ro&quot;, &quot;-w&quot;, &quot;/case&quot;, image, &quot;sh&quot;, &quot;-ec&quot;, script],</span>
+<span id="L170">        stdout=subprocess.PIPE, check=True,</span>
+<span id="L171">    )</span>
+<span id="L172">    expected = (b&quot;(Err(PermissionDenied), Err(PermissionDenied), Err(PermissionDenied), &quot;</span>
+<span id="L173">                b&quot;Err(NotFound), Err(InvalidEncoding))\n&quot;)</span>
+<span id="L174">    if result.stdout != expected:</span>
+<span id="L175">        raise AssertionError(f&quot;{result.stdout!r} != {expected!r}&quot;)</span>
+<span id="L176"></span>
+<span id="L177"></span>
+<span id="L178">def verify_addresses(compiler, image, folder):</span>
+<span id="L179">    &quot;&quot;&quot;Use the compiler's x86_64 GNU runtime and the image's ASan and LSan.&quot;&quot;&quot;</span>
+<span id="L180">    cases = (</span>
+<span id="L181">        &quot;examples/calendar&quot;, &quot;examples/parser_errors&quot;, &quot;examples/hash_collections&quot;,</span>
+<span id="L182">        &quot;tests/fixtures/host_services&quot;, &quot;tests/fixtures/forward_ownership&quot;,</span>
+<span id="L183">        &quot;tests/fixtures/forward_list&quot;, &quot;tests/fixtures/parallel_list&quot;, &quot;tests/fixtures/pattern_borrow&quot;,</span>
+<span id="L184">        &quot;tests/fixtures/mixed_list&quot;, &quot;tests/fixtures/wide_division&quot;, &quot;tests/fixtures/integer_layout&quot;,</span>
+<span id="L185">        &quot;examples/async_datagram&quot;, &quot;examples/network&quot;, &quot;examples/async_tasks&quot;, &quot;tests/fixtures/async_race&quot;,</span>
+<span id="L186">        &quot;examples/time_zones&quot;, &quot;examples/locale&quot;, &quot;examples/compression&quot;, &quot;examples/encoding&quot;, &quot;examples/unicode&quot;,</span>
+<span id="L187">        &quot;examples/regex&quot;, &quot;examples/json_decode&quot;, &quot;tests/fixtures/json_numbers&quot;,</span>
+<span id="L188">        &quot;examples/file_results&quot;,</span>
+<span id="L189">    )</span>
+<span id="L190">    names = []</span>
+<span id="L191">    for case in cases:</span>
+<span id="L192">        name = Path(case).name</span>
+<span id="L193">        names.append(name)</span>
+<span id="L194">        subprocess.run(</span>
+<span id="L195">            [compiler, &quot;emit&quot;, case + &quot;.eidos&quot;, &quot;--target&quot;, &quot;x86_64-unknown-linux-gnu&quot;,</span>
+<span id="L196">             &quot;--entry&quot;, &quot;main&quot;, &quot;--emit&quot;, &quot;lib&quot;, &quot;--sanitize&quot;, &quot;address&quot;, &quot;-o&quot;, folder / (name + &quot;.a&quot;)],</span>
+<span id="L197">            check=True,</span>
+<span id="L198">        )</span>
+<span id="L199">    script = r&quot;&quot;&quot;</span>
+<span id="L200">        export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1</span>
+<span id="L201">        export EIDOS_HOST_TEST=ok</span>
+<span id="L202">        for program do</span>
+<span id="L203">            gcc -no-pie -fsanitize=address &quot;$program.a&quot; -lm -lpthread -o /tmp/test</span>
+<span id="L204">            if [ &quot;$program&quot; = file_results ]; then</span>
+<span id="L205">                printf 'example' &gt;/tmp/input</span>
+<span id="L206">                /tmp/test /tmp/input /tmp/out</span>
+<span id="L207">                cmp /tmp/input /tmp/out</span>
+<span id="L208">            else</span>
+<span id="L209">                /tmp/test</span>
+<span id="L210">            fi</span>
+<span id="L211">        done</span>
+<span id="L212">    &quot;&quot;&quot;</span>
+<span id="L213">    result = subprocess.run(</span>
+<span id="L214">        [&quot;docker&quot;, &quot;run&quot;, &quot;--rm&quot;, &quot;--pull=never&quot;, &quot;--network&quot;, &quot;none&quot;, &quot;--read-only&quot;,</span>
+<span id="L215">         &quot;--tmpfs&quot;, &quot;/tmp:exec&quot;, &quot;-v&quot;, f&quot;{folder.resolve()}:/case:ro&quot;, &quot;-w&quot;, &quot;/case&quot;,</span>
+<span id="L216">         image, &quot;sh&quot;, &quot;-ec&quot;, script, &quot;check&quot;, *names], stdout=subprocess.PIPE, check=True,</span>
+<span id="L217">    )</span>
+<span id="L218">    expected = &quot;&quot;.join(CASES[key] + &quot;\n&quot; for key in cases[:-1]) + &quot;Ok(7)\n&quot;</span>
+<span id="L219">    actual = result.stdout.decode(&quot;utf-8&quot;)</span>
+<span id="L220">    if actual != expected:</span>
+<span id="L221">        raise AssertionError(f&quot;{actual!r} != {expected!r}&quot;)</span>
+<span id="L222">    print(f&quot;x86_64 Linux AddressSanitizer and LeakSanitizer: {len(cases)} passed&quot;)</span>
+<span id="L223"></span>
+<span id="L224"></span>
+<span id="L225">def verify_threads(compiler, image, folder):</span>
+<span id="L226">    &quot;&quot;&quot;Link instrumented Linux objects against the Rust image's matching TSan runtime.&quot;&quot;&quot;</span>
+<span id="L227">    cases = (&quot;examples/parallel&quot;, &quot;tests/fixtures/republish&quot;, &quot;examples/async_datagram&quot;, &quot;examples/async_tasks&quot;, &quot;tests/fixtures/async_race&quot;,</span>
+<span id="L228">             &quot;tests/fixtures/shared_tree&quot;, &quot;tests/fixtures/parallel_list&quot;, &quot;tests/fixtures/mixed_list&quot;, &quot;examples/updates&quot;, &quot;tests/fixtures/callbacks&quot;)</span>
+<span id="L229">    objects = []</span>
+<span id="L230">    for case in cases:</span>
+<span id="L231">        # Ask the compiler to package precisely the runtime dependencies</span>
+<span id="L232">        # of this case. Even a list test can need wide integer formatting.</span>
+<span id="L233">        obj = Path(case).name + &quot;.a&quot;</span>
+<span id="L234">        subprocess.run(</span>
+<span id="L235">            [compiler, &quot;emit&quot;, case + &quot;.eidos&quot;, &quot;--target&quot;, &quot;x86_64-unknown-linux-gnu&quot;,</span>
+<span id="L236">             &quot;--entry&quot;, &quot;main&quot;, &quot;--emit&quot;, &quot;lib&quot;, &quot;--sanitize&quot;, &quot;thread&quot;, &quot;-o&quot;, folder / obj],</span>
+<span id="L237">            check=True,</span>
+<span id="L238">        )</span>
+<span id="L239">        objects.append(obj)</span>
+<span id="L240">        host = Path(case + &quot;.c&quot;)</span>
+<span id="L241">        if host.is_file():</span>
+<span id="L242">            (folder / host.name).write_bytes(host.read_bytes())</span>
+<span id="L243">    script = &quot;&quot;&quot;</span>
+<span id="L244">        test &quot;$(uname -m)&quot; = x86_64</span>
+<span id="L245">        rt=$(find /usr/local/rustup -path '*/x86_64-unknown-linux-gnu/lib/librustc-stable_rt.tsan.a' -print -quit)</span>
+<span id="L246">        test -f &quot;$rt&quot;</span>
+<span id="L247">        for obj in &quot;$@&quot;; do</span>
+<span id="L248">            echo &quot;checking $obj&quot; &gt;&amp;2</span>
+<span id="L249">            host=${obj%.*}.c</span>
+<span id="L250">            extra=</span>
+<span id="L251">            if test -f &quot;$host&quot;; then</span>
+<span id="L252">                gcc -std=c11 -O1 -fsanitize=thread -c &quot;$host&quot; -o /tmp/host.o</span>
+<span id="L253">                extra=/tmp/host.o</span>
+<span id="L254">            fi</span>
+<span id="L255">            gcc -no-pie -o /tmp/test &quot;$obj&quot; $extra -Wl,--whole-archive &quot;$rt&quot; -Wl,--no-whole-archive -lpthread -ldl -lm -lrt</span>
+<span id="L256">            TSAN_OPTIONS=halt_on_error=1 /tmp/test</span>
+<span id="L257">        done</span>
+<span id="L258">    &quot;&quot;&quot;</span>
+<span id="L259">    run = subprocess.run(</span>
+<span id="L260">        [&quot;docker&quot;, &quot;run&quot;, &quot;--rm&quot;, &quot;--pull=never&quot;, &quot;--network&quot;, &quot;none&quot;, &quot;--read-only&quot;,</span>
+<span id="L261">         &quot;--tmpfs&quot;, &quot;/tmp:exec&quot;, &quot;-v&quot;, f&quot;{folder.resolve()}:/case:ro&quot;, &quot;-w&quot;, &quot;/case&quot;,</span>
+<span id="L262">         image, &quot;sh&quot;, &quot;-ec&quot;, script, &quot;check&quot;, *objects], stdout=subprocess.PIPE, check=True,</span>
+<span id="L263">    )</span>
+<span id="L264">    expected = &quot;&quot;.join(CASES[key] + &quot;\n&quot; for key in cases)</span>
+<span id="L265">    actual = run.stdout.decode(&quot;utf-8&quot;)</span>
+<span id="L266">    if actual != expected:</span>
+<span id="L267">        raise AssertionError(f&quot;{actual!r} != {expected!r}&quot;)</span>
+<span id="L268">    print(f&quot;x86_64 Linux ThreadSanitizer: {len(cases)} passed&quot;)</span>
+<span id="L269"></span>
+<span id="L270"></span>
+<span id="L271">def main():</span>
+<span id="L272">    cli = argparse.ArgumentParser(description=__doc__)</span>
+<span id="L273">    cli.add_argument(&quot;compiler&quot;, type=Path)</span>
+<span id="L274">    cli.add_argument(&quot;--image&quot;, default=&quot;rust:1.83-bookworm&quot;)</span>
+<span id="L275">    cli.add_argument(&quot;--out&quot;, type=Path, default=Path(&quot;target&quot;))</span>
+<span id="L276">    modes = cli.add_mutually_exclusive_group()</span>
+<span id="L277">    modes.add_argument(&quot;--asan&quot;, action=&quot;store_true&quot;,</span>
+<span id="L278">                       help=&quot;run the x86_64 Linux AddressSanitizer and LeakSanitizer suite&quot;)</span>
+<span id="L279">    modes.add_argument(&quot;--tsan&quot;, action=&quot;store_true&quot;,</span>
+<span id="L280">                     help=&quot;run the x86_64 Linux ThreadSanitizer suite instead of the musl suite&quot;)</span>
+<span id="L281">    args = cli.parse_args()</span>
+<span id="L282">    args.out.mkdir(exist_ok=True, parents=True)</span>
+<span id="L283">    if args.asan:</span>
+<span id="L284">        with TemporaryDirectory(dir=args.out) as tmp:</span>
+<span id="L285">            verify_addresses(args.compiler.resolve(), args.image, Path(tmp))</span>
+<span id="L286">        return</span>
+<span id="L287">    if args.tsan:</span>
+<span id="L288">        with TemporaryDirectory(dir=args.out) as tmp:</span>
+<span id="L289">            verify_threads(args.compiler.resolve(), args.image, Path(tmp))</span>
+<span id="L290">        return</span>
+<span id="L291">    for arch in (&quot;x86_64&quot;, &quot;aarch64&quot;):</span>
+<span id="L292">        with TemporaryDirectory(dir=args.out) as tmp:</span>
+<span id="L293">            for source in CASES:</span>
+<span id="L294">                build(args.compiler.resolve(), arch, source, Path(tmp))</span>
+<span id="L295">            build(args.compiler.resolve(), arch, &quot;tests/fixtures/host_permissions&quot;, Path(tmp))</span>
+<span id="L296">            verify(args.image, Path(tmp))</span>
+<span id="L297">            verify_permissions(args.image, Path(tmp))</span>
+<span id="L298">            print(f&quot;{arch} Linux musl: {len(CASES) + 1} passed&quot;)</span>
+<span id="L299"></span>
+<span id="L300"></span>
+<span id="L301">if __name__ == &quot;__main__&quot;:</span>
+<span id="L302">    main()</span>
+<span id="L303"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

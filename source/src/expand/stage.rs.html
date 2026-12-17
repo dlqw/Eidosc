@@ -1,0 +1,454 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/expand/stage.rs · Eidos</title><meta name="description" content="Eidos · src/expand/stage.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/expand/stage.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/expand/stage.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/expand/stage.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Macro code is type checked in a separate world. Only a quote's splices</span>
+<span id="L2">//! are evaluated in that world. Its syntax is checked later in the caller.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">mod namespace;</span>
+<span id="L5">use crate::{</span>
+<span id="L6">    kind::Kind,</span>
+<span id="L7">    world::{Origin, Symbol, World},</span>
+<span id="L8">};</span>
+<span id="L9">use namespace::meta;</span>
+<span id="L10">use std::collections::BTreeMap;</span>
+<span id="L11"></span>
+<span id="L12">pub(super) struct Quote {</span>
+<span id="L13">    pub head: Header,</span>
+<span id="L14">    pub params: Vec&lt;String&gt;,</span>
+<span id="L15">    pub body: Expr,</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">#[derive(Default)]</span>
+<span id="L19">pub(super) struct Stage {</span>
+<span id="L20">    pub world: World,</span>
+<span id="L21">    pub module: crate::ir::Module,</span>
+<span id="L22">    resource_sites: std::collections::BTreeSet&lt;usize&gt;,</span>
+<span id="L23">    pub quotes: BTreeMap&lt;String, Quote&gt;,</span>
+<span id="L24">    pub entries: BTreeMap&lt;String, Header&gt;,</span>
+<span id="L25">    pub derives: BTreeMap&lt;String, Header&gt;,</span>
+<span id="L26">    pub typed: BTreeMap&lt;String, Ty&gt;,</span>
+<span id="L27">}</span>
+<span id="L28">pub(super) fn syntax(kind: &amp;str) -&gt; Ty {</span>
+<span id="L29">    meta(&quot;Syntax&quot;).app(meta(kind))</span>
+<span id="L30">}</span>
+<span id="L31"></span>
+<span id="L32">#[test]</span>
+<span id="L33">fn reference_covers_standard_and_macro_signatures() {</span>
+<span id="L34">    let checked = crate::CheckedProgram::analyze(</span>
+<span id="L35">        &quot;main :: () =&gt; Callback.withRegistered(x =&gt; x, k =&gt; Callback.invoke(k,7));&quot;,</span>
+<span id="L36">    )</span>
+<span id="L37">    .unwrap();</span>
+<span id="L38">    let mut stage = Stage::default();</span>
+<span id="L39">    stage.syntax_api().unwrap();</span>
+<span id="L40">    let mut signatures = Vec::new();</span>
+<span id="L41">    for (name, symbol) in checked.0.names.iter().chain(&amp;stage.world.names) {</span>
+<span id="L42">        if !name.contains('#') &amp;&amp; (symbol.public || matches!(symbol.origin, Origin::Method)) {</span>
+<span id="L43">            signatures.push(format!(</span>
+<span id="L44">                &quot;{name} :: {}&quot;,</span>
+<span id="L45">                symbol.signature().replace(&quot;#reflection.&quot;, &quot;&quot;)</span>
+<span id="L46">            ));</span>
+<span id="L47">        }</span>
+<span id="L48">    }</span>
+<span id="L49">    signatures.push(&quot;Syntax.resource :: Text -&gt; Text&quot;.into());</span>
+<span id="L50">    signatures.sort();</span>
+<span id="L51">    let mut published: Vec&lt;_&gt; = include_str!(&quot;../../docs/api.md&quot;)</span>
+<span id="L52">        .lines()</span>
+<span id="L53">        .filter(|line| line.contains(&quot; :: &quot;))</span>
+<span id="L54">        .map(str::to_owned)</span>
+<span id="L55">        .collect();</span>
+<span id="L56">    published.sort();</span>
+<span id="L57">    assert_eq!(published, signatures, &quot;{}&quot;, signatures.join(&quot;\n&quot;));</span>
+<span id="L58">}</span>
+<span id="L59"></span>
+<span id="L60">impl Stage {</span>
+<span id="L61">    pub fn required(p: &amp;Program) -&gt; bool {</span>
+<span id="L62">        if p.data.iter().any(|d| d.head.has(&quot;derive&quot;))</span>
+<span id="L63">            || p.functions.iter().any(|f| matches!(f.body, Body::Macro(_)))</span>
+<span id="L64">        {</span>
+<span id="L65">            return true;</span>
+<span id="L66">        }</span>
+<span id="L67">        p</span>
+<span id="L68">            .functions</span>
+<span id="L69">            .iter()</span>
+<span id="L70">            .chain(p.instances.iter().flat_map(|i| &amp;i.methods))</span>
+<span id="L71">            .any(|f| {</span>
+<span id="L72">                let (Body::Arms(arms) | Body::Macro(arms)) = &amp;f.body else {</span>
+<span id="L73">                    return false;</span>
+<span id="L74">                };</span>
+<span id="L75">                let mut pending = arms</span>
+<span id="L76">                    .iter()</span>
+<span id="L77">                    .flat_map(|a| a.guard.iter().chain([&amp;a.body]))</span>
+<span id="L78">                    .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L79">                while let Some(e) = pending.pop() {</span>
+<span id="L80">                    if matches!(&amp;e.node, Node::Macro(n,_) if !matches!(n.as_str(), &quot;typeName&quot;|&quot;pack&quot;|&quot;eval&quot;)) {</span>
+<span id="L81">                        return true;</span>
+<span id="L82">                    }</span>
+<span id="L83">                    pending.extend(e.children());</span>
+<span id="L84">                }</span>
+<span id="L85">                false</span>
+<span id="L86">            })</span>
+<span id="L87">    }</span>
+<span id="L88">    pub(super) fn compile(</span>
+<span id="L89">        p: &amp;Program,</span>
+<span id="L90">        functions: &amp;[(Option&lt;&amp;str&gt;, &amp;Function)],</span>
+<span id="L91">        earlier: Option&lt;&amp;mut Expander&gt;,</span>
+<span id="L92">    ) -&gt; Result&lt;Self&gt; {</span>
+<span id="L93">        let mut stage = Self::default();</span>
+<span id="L94">        let (world, mut methods) = Self::environment(p)?;</span>
+<span id="L95">        stage.world = world;</span>
+<span id="L96">        stage.syntax_api()?;</span>
+<span id="L97">        stage.resource_sites.extend(p.resources.keys());</span>
+<span id="L98">        for &amp;base in p.resources.keys().chain([&amp;usize::MAX]) {</span>
+<span id="L99">            stage.operation(</span>
+<span id="L100">                &amp;format!(&quot;Syntax.#resource{base}&quot;),</span>
+<span id="L101">                vec![Ty::name(&quot;Text&quot;)],</span>
+<span id="L102">                Ty::name(&quot;Text&quot;),</span>
+<span id="L103">                0,</span>
+<span id="L104">            )?;</span>
+<span id="L105">        }</span>
+<span id="L106">        for &amp;(method, f) in functions {</span>
+<span id="L107">            if let Some(key) = method {</span>
+<span id="L108">                let mut definition = methods.remove(key).expect(&quot;one body per method&quot;);</span>
+<span id="L109">                definition.body = f.body.clone();</span>
+<span id="L110">                if let Body::Arms(arms) = &amp;mut definition.body {</span>
+<span id="L111">                    stage.lower_arms(&amp;definition.head, arms)?;</span>
+<span id="L112">                }</span>
+<span id="L113">                stage.world.functions.insert(key.into(), definition);</span>
+<span id="L114">            } else {</span>
+<span id="L115">                stage.install(f.clone())?;</span>
+<span id="L116">            }</span>
+<span id="L117">        }</span>
+<span id="L118">        stage.world.stage_uses = Some(BTreeMap::new());</span>
+<span id="L119">        stage.world = stage</span>
+<span id="L120">            .world</span>
+<span id="L121">            .infer_with(earlier, None)</span>
+<span id="L122">            .map_err(Self::invalid)?;</span>
+<span id="L123">        Ok(stage)</span>
+<span id="L124">    }</span>
+<span id="L125">    fn environment(p: &amp;Program) -&gt; Result&lt;(World, BTreeMap&lt;String, Function&gt;)&gt; {</span>
+<span id="L126">        let mut prelude = parse::parse(include_str!(&quot;../prelude.eidos&quot;))?;</span>
+<span id="L127">        prelude.data.extend(namespace::declarations()?);</span>
+<span id="L128">        {</span>
+<span id="L129">            // Protocol signatures may refer to user types even at layer zero.</span>
+<span id="L130">            let supplied = prelude</span>
+<span id="L131">                .data</span>
+<span id="L132">                .iter()</span>
+<span id="L133">                .map(|d| d.head.path())</span>
+<span id="L134">                .collect::&lt;std::collections::BTreeSet&lt;_&gt;&gt;();</span>
+<span id="L135">            prelude.data.extend(</span>
+<span id="L136">                p.data</span>
+<span id="L137">                    .iter()</span>
+<span id="L138">                    .filter(|d| !supplied.contains(&amp;d.head.path()))</span>
+<span id="L139">                    .cloned(),</span>
+<span id="L140">            );</span>
+<span id="L141">        }</span>
+<span id="L142">        prelude.packages = p.packages.clone();</span>
+<span id="L143">        let defaults = std::mem::replace(&amp;mut prelude.instances, p.instances.clone());</span>
+<span id="L144">        prelude.protocols = p.protocols.clone();</span>
+<span id="L145">        let mut world = World::declarations(&amp;prelude)?.define(prelude, defaults)?;</span>
+<span id="L146">        // Instance headers supply evidence during inference. Only selected</span>
+<span id="L147">        // implementations have their bodies expanded and checked in this stage.</span>
+<span id="L148">        let mut methods = BTreeMap::new();</span>
+<span id="L149">        for (i, instance) in p.instances.iter().enumerate() {</span>
+<span id="L150">            for method in &amp;instance.methods {</span>
+<span id="L151">                let key = format!(&quot;#{i}:{}&quot;, method.head.name);</span>
+<span id="L152">                let f = world.functions.remove(&amp;key).expect(&quot;registered method&quot;);</span>
+<span id="L153">                methods.insert(key, f);</span>
+<span id="L154">            }</span>
+<span id="L155">        }</span>
+<span id="L156">        Ok((world, methods))</span>
+<span id="L157">    }</span>
+<span id="L158">    fn syntax_api(&amp;mut self) -&gt; Result&lt;()&gt; {</span>
+<span id="L159">        self.world</span>
+<span id="L160">            .kinds</span>
+<span id="L161">            .insert(meta(&quot;Expr&quot;).root().into(), Kind::Type);</span>
+<span id="L162">        self.world</span>
+<span id="L163">            .kinds</span>
+<span id="L164">            .insert(meta(&quot;Tokens&quot;).root().into(), Kind::Type);</span>
+<span id="L165">        self.world</span>
+<span id="L166">            .kinds</span>
+<span id="L167">            .insert(meta(&quot;Syntax&quot;).root().into(), Kind::Type.arrow(Kind::Type));</span>
+<span id="L168">        self.operation(</span>
+<span id="L169">            &quot;Syntax.isLiteral&quot;,</span>
+<span id="L170">            vec![syntax(&quot;Expr&quot;)],</span>
+<span id="L171">            Ty::name(&quot;bool&quot;),</span>
+<span id="L172">            0,</span>
+<span id="L173">        )?;</span>
+<span id="L174">        self.operation(</span>
+<span id="L175">            &quot;Syntax.isIdentifier&quot;,</span>
+<span id="L176">            vec![syntax(&quot;Expr&quot;)],</span>
+<span id="L177">            Ty::name(&quot;bool&quot;),</span>
+<span id="L178">            0,</span>
+<span id="L179">        )?;</span>
+<span id="L180">        self.operation(</span>
+<span id="L181">            &quot;Syntax.apply&quot;,</span>
+<span id="L182">            vec![syntax(&quot;Expr&quot;), syntax(&quot;Expr&quot;)],</span>
+<span id="L183">            syntax(&quot;Expr&quot;),</span>
+<span id="L184">            0,</span>
+<span id="L185">        )?;</span>
+<span id="L186">        let tokens = syntax(&quot;Tokens&quot;);</span>
+<span id="L187">        let expr = syntax(&quot;Expr&quot;);</span>
+<span id="L188">        let pair = Ty::Tuple(vec![tokens.clone(), tokens.clone()]);</span>
+<span id="L189">        self.operation(</span>
+<span id="L190">            &quot;Syntax.split&quot;,</span>
+<span id="L191">            vec![tokens.clone(), Ty::name(&quot;Text&quot;)],</span>
+<span id="L192">            Ty::name(&quot;Option&quot;).app(pair),</span>
+<span id="L193">            0,</span>
+<span id="L194">        )?;</span>
+<span id="L195">        self.operation(&quot;Syntax.isEmpty&quot;, vec![tokens.clone()], Ty::name(&quot;bool&quot;), 0)?;</span>
+<span id="L196">        self.operation(&quot;Syntax.parse&quot;, vec![tokens.clone()], expr.clone(), 0)?;</span>
+<span id="L197">        self.operation(</span>
+<span id="L198">            &quot;Syntax.error&quot;,</span>
+<span id="L199">            vec![tokens, Ty::name(&quot;Text&quot;)],</span>
+<span id="L200">            expr.clone(),</span>
+<span id="L201">            0,</span>
+<span id="L202">        )?;</span>
+<span id="L203">        self.operation(&quot;Syntax.lambda&quot;, vec![expr.clone(), expr.clone()], expr, 0)?;</span>
+<span id="L204">        self.operation(</span>
+<span id="L205">            &quot;Syntax.reflect&quot;,</span>
+<span id="L206">            vec![syntax(&quot;Expr&quot;)],</span>
+<span id="L207">            meta(&quot;Declaration&quot;).app(syntax(&quot;Expr&quot;)),</span>
+<span id="L208">            0,</span>
+<span id="L209">        )?;</span>
+<span id="L210">        self.builders()?;</span>
+<span id="L211">        self.operation(&quot;Syntax.text&quot;, vec![Ty::name(&quot;Text&quot;)], syntax(&quot;Expr&quot;), 0)?;</span>
+<span id="L212">        self.operation(&quot;Syntax.integer&quot;, vec![Ty::name(&quot;i32&quot;)], syntax(&quot;Expr&quot;), 0)?;</span>
+<span id="L213">        self.operation(&quot;Syntax.fail&quot;, vec![Ty::name(&quot;Text&quot;)], syntax(&quot;Expr&quot;), 0)?;</span>
+<span id="L214">        self.operation(&quot;Syntax.typeOf&quot;, vec![syntax(&quot;Expr&quot;)], meta(&quot;FieldType&quot;), 0)?;</span>
+<span id="L215">        self.operation(</span>
+<span id="L216">            &quot;Syntax.failDeclaration&quot;,</span>
+<span id="L217">            vec![Ty::name(&quot;Text&quot;)],</span>
+<span id="L218">            meta(&quot;Implementation&quot;).app(syntax(&quot;Expr&quot;)),</span>
+<span id="L219">            0,</span>
+<span id="L220">        )?;</span>
+<span id="L221">        Ok(())</span>
+<span id="L222">    }</span>
+<span id="L223"></span>
+<span id="L224">    // Quoted names use the file containing the quote. Splices retain</span>
+<span id="L225">    // the original expression's file, even across several expansions.</span>
+<span id="L226">    pub(super) fn bind_resource(&amp;self, e: &amp;mut Expr) -&gt; bool {</span>
+<span id="L227">        if !matches!(&amp;e.node, Node::Var(n) if n.trim_start_matches(&quot;::&quot;)==&quot;Syntax.resource&quot;) {</span>
+<span id="L228">            return false;</span>
+<span id="L229">        }</span>
+<span id="L230">        let offset = match &amp;e.expansion {</span>
+<span id="L231">            Some(origin) if origin.source.is_some() =&gt; None,</span>
+<span id="L232">            Some(origin) =&gt; Some(origin.definition),</span>
+<span id="L233">            None =&gt; Some(e.at),</span>
+<span id="L234">        };</span>
+<span id="L235">        let base = offset</span>
+<span id="L236">            .and_then(|at| self.resource_sites.range(..=at).next_back().copied())</span>
+<span id="L237">            .unwrap_or(usize::MAX);</span>
+<span id="L238">        e.node = Node::Var(format!(&quot;::Syntax.#resource{base}&quot;));</span>
+<span id="L239">        true</span>
+<span id="L240">    }</span>
+<span id="L241">    fn invalid(e: Error) -&gt; Error {</span>
+<span id="L242">        if matches!(e.code, &quot;E401&quot; | &quot;E503&quot;) {</span>
+<span id="L243">            e</span>
+<span id="L244">        } else {</span>
+<span id="L245">            Error::new(&quot;E502&quot;, e.at, format!(&quot;invalid macro body: {e}&quot;)).traced(&amp;e.expansion)</span>
+<span id="L246">        }</span>
+<span id="L247">    }</span>
+<span id="L248">    pub(super) fn finish(mut self) -&gt; Result&lt;Self&gt; {</span>
+<span id="L249">        self.world.stage_uses = None;</span>
+<span id="L250">        self.world = self.world.finish_check().map_err(Self::invalid)?;</span>
+<span id="L251">        self.module = crate::ir::Module::lower(&amp;self.world)?;</span>
+<span id="L252">        Ok(self)</span>
+<span id="L253">    }</span>
+<span id="L254">    fn builders(&amp;mut self) -&gt; Result&lt;()&gt; {</span>
+<span id="L255">        let s = syntax(&quot;Expr&quot;);</span>
+<span id="L256">        let list = Ty::name(&quot;List&quot;).app(s.clone());</span>
+<span id="L257">        let site = Ty::Tuple(vec![s.clone(), Ty::name(&quot;i32&quot;)]);</span>
+<span id="L258">        let arms = Ty::name(&quot;List&quot;).app(Ty::Tuple(vec![list.clone(), s.clone()]));</span>
+<span id="L259">        self.operation(&quot;Syntax.fresh&quot;, vec![Ty::unit()], s.clone(), 0)?;</span>
+<span id="L260">        self.operation(&quot;Syntax.tuple&quot;, vec![list.clone()], s.clone(), 0)?;</span>
+<span id="L261">        self.operation(&quot;Syntax.call&quot;, vec![s.clone(), list], s.clone(), 0)?;</span>
+<span id="L262">        self.operation(&quot;Syntax.cases&quot;, vec![arms], s.clone(), 0)?;</span>
+<span id="L263">        self.operation(</span>
+<span id="L264">            &quot;Syntax.variants&quot;,</span>
+<span id="L265">            vec![site.clone(), meta(&quot;FieldType&quot;)],</span>
+<span id="L266">            Ty::name(&quot;List&quot;).app(meta(&quot;Variant&quot;).app(s.clone())),</span>
+<span id="L267">            0,</span>
+<span id="L268">        )?;</span>
+<span id="L269">        self.operation(&quot;Syntax.fieldName&quot;, vec![site.clone()], Ty::name(&quot;Text&quot;), 0)?;</span>
+<span id="L270">        self.operation(</span>
+<span id="L271">            &quot;Syntax.atField&quot;,</span>
+<span id="L272">            vec![site.clone(), s.clone()],</span>
+<span id="L273">            s.clone(),</span>
+<span id="L274">            0,</span>
+<span id="L275">        )?;</span>
+<span id="L276">        self.operation(&quot;Syntax.failField&quot;, vec![site, Ty::name(&quot;Text&quot;)], s, 0)</span>
+<span id="L277">    }</span>
+<span id="L278">    fn install(&amp;mut self, mut f: Function) -&gt; Result&lt;()&gt; {</span>
+<span id="L279">        if let Body::Arms(arms) = &amp;mut f.body {</span>
+<span id="L280">            if let Some(ty) = &amp;mut f.sig {</span>
+<span id="L281">                *ty = self.qualify(ty, &amp;f.head, false);</span>
+<span id="L282">            }</span>
+<span id="L283">            self.lower_arms(&amp;f.head, arms)?;</span>
+<span id="L284">            self.world.insert_function(f.head.path(), f)</span>
+<span id="L285">        } else {</span>
+<span id="L286">            self.lower(f)</span>
+<span id="L287">        }</span>
+<span id="L288">    }</span>
+<span id="L289">    fn operation(&amp;mut self, name: &amp;str, args: Vec&lt;Ty&gt;, result: Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L290">        self.world.register(</span>
+<span id="L291">            name.into(),</span>
+<span id="L292">            Symbol {</span>
+<span id="L293">                evidence: vec![],</span>
+<span id="L294">                rows: Default::default(),</span>
+<span id="L295">                arity: args.len(),</span>
+<span id="L296">                ty: Ty::fun(args.into_iter(), result),</span>
+<span id="L297">                public: true,</span>
+<span id="L298">                module: String::new(),</span>
+<span id="L299">                bounds: vec![],</span>
+<span id="L300">                origin: Origin::Builtin,</span>
+<span id="L301">            },</span>
+<span id="L302">            at,</span>
+<span id="L303">        )</span>
+<span id="L304">    }</span>
+<span id="L305">    fn lower(&amp;mut self, mut f: Function) -&gt; Result&lt;()&gt; {</span>
+<span id="L306">        let Body::Macro(mut arms) = f.body else {</span>
+<span id="L307">            unreachable!()</span>
+<span id="L308">        };</span>
+<span id="L309">        let at = f.head.at;</span>
+<span id="L310">        let expected = Ty::fun(arms[0].args.iter().map(|_| syntax(&quot;Expr&quot;)), syntax(&quot;Expr&quot;));</span>
+<span id="L311">        let group = Ty::fun([syntax(&quot;Tokens&quot;)].into_iter(), syntax(&quot;Expr&quot;));</span>
+<span id="L312">        let projections = meta(&quot;Declaration&quot;)</span>
+<span id="L313">            .app(syntax(&quot;Expr&quot;))</span>
+<span id="L314">            .arrow(Ty::pure(), meta(&quot;Projections&quot;).app(syntax(&quot;Expr&quot;)));</span>
+<span id="L315">        let declaration = meta(&quot;Declaration&quot;)</span>
+<span id="L316">            .app(syntax(&quot;Expr&quot;))</span>
+<span id="L317">            .arrow(Ty::pure(), meta(&quot;Implementation&quot;).app(syntax(&quot;Expr&quot;)));</span>
+<span id="L318">        if let Some(signature) = f</span>
+<span id="L319">            .sig</span>
+<span id="L320">            .as_ref()</span>
+<span id="L321">            .and_then(|ty| typed_signature(ty, arms[0].args.len()))</span>
+<span id="L322">        {</span>
+<span id="L323">            self.typed.insert(f.head.path(), signature);</span>
+<span id="L324">            f.sig = Some(expected.clone());</span>
+<span id="L325">        } else if let Some(ty) = &amp;mut f.sig {</span>
+<span id="L326">            *ty = self.qualify(ty, &amp;f.head, true);</span>
+<span id="L327">        }</span>
+<span id="L328">        let derive = arms[0].args.len() == 1</span>
+<span id="L329">            &amp;&amp; (f.sig.as_ref() == Some(&amp;declaration) || f.sig.as_ref() == Some(&amp;projections));</span>
+<span id="L330">        if !(f.sig.as_ref() == Some(&amp;expected)</span>
+<span id="L331">            || arms[0].args.len() == 1 &amp;&amp; f.sig.as_ref() == Some(&amp;group)</span>
+<span id="L332">            || derive)</span>
+<span id="L333">            || !f.requires.is_empty()</span>
+<span id="L334">        {</span>
+<span id="L335">            return Err(Error::new(</span>
+<span id="L336">                &quot;E502&quot;,</span>
+<span id="L337">                at,</span>
+<span id="L338">                format!(&quot;expected pure macro signature {expected}&quot;),</span>
+<span id="L339">            ));</span>
+<span id="L340">        }</span>
+<span id="L341">        let key = f.head.path();</span>
+<span id="L342">        let entries = if derive {</span>
+<span id="L343">            &amp;mut self.derives</span>
+<span id="L344">        } else {</span>
+<span id="L345">            &amp;mut self.entries</span>
+<span id="L346">        };</span>
+<span id="L347">        if entries.insert(key.clone(), f.head.clone()).is_some() {</span>
+<span id="L348">            return Err(Error::new(&quot;E502&quot;, at, &quot;duplicate macro&quot;));</span>
+<span id="L349">        }</span>
+<span id="L350">        self.lower_arms(&amp;f.head, &amp;mut arms)?;</span>
+<span id="L351">        f.body = Body::Arms(arms);</span>
+<span id="L352">        self.world.insert_function(key, f)</span>
+<span id="L353">    }</span>
+<span id="L354">    fn lower_arms(&amp;mut self, head: &amp;Header, arms: &amp;mut [Arm]) -&gt; Result&lt;()&gt; {</span>
+<span id="L355">        for arm in arms {</span>
+<span id="L356">            self.patterns(&amp;mut arm.args, head);</span>
+<span id="L357">            for e in arm.guard.iter_mut().chain([&amp;mut arm.body]) {</span>
+<span id="L358">                self.lower_quotes(head, e)?;</span>
+<span id="L359">            }</span>
+<span id="L360">        }</span>
+<span id="L361">        Ok(())</span>
+<span id="L362">    }</span>
+<span id="L363">    fn lower_quotes(&amp;mut self, head: &amp;Header, e: &amp;mut Expr) -&gt; Result&lt;()&gt; {</span>
+<span id="L364">        if self.bind_resource(e) {</span>
+<span id="L365">            return Ok(());</span>
+<span id="L366">        }</span>
+<span id="L367">        self.qualify_node(&amp;mut e.node, head);</span>
+<span id="L368">        let Node::Quote(body) = &amp;e.node else {</span>
+<span id="L369">            if matches!(e.node, Node::Unsafe(_))</span>
+<span id="L370">                || matches!(&amp;e.node, Node::Macro(n,_) if !n.starts_with(&quot;::&quot;) &amp;&amp; !matches!(n.as_str(),&quot;eval&quot;|&quot;pack&quot;|&quot;typeName&quot;))</span>
+<span id="L371">            {</span>
+<span id="L372">                return Err(Error::new(&quot;E502&quot;, e.at, &quot;expected pure compile-time code&quot;));</span>
+<span id="L373">            }</span>
+<span id="L374">            return e.visit_mut(&amp;mut |x| self.lower_quotes(head, x));</span>
+<span id="L375">        };</span>
+<span id="L376">        let mut splices = BTreeMap::new();</span>
+<span id="L377">        let mut pending = vec![body.as_ref()];</span>
+<span id="L378">        while let Some(node) = pending.pop() {</span>
+<span id="L379">            if let Node::Splice(name) = &amp;node.node {</span>
+<span id="L380">                splices.insert(name.clone(), node.at);</span>
+<span id="L381">            }</span>
+<span id="L382">            if let Node::Tokens(tokens) = &amp;node.node {</span>
+<span id="L383">                splices.extend(tokens.splice_names().map(|(n, at)| (n.clone(), at)));</span>
+<span id="L384">            }</span>
+<span id="L385">            pending.extend(node.children());</span>
+<span id="L386">        }</span>
+<span id="L387">        let mut args = splices</span>
+<span id="L388">            .iter()</span>
+<span id="L389">            .map(|(n, &amp;at)| Expr::var(at, n))</span>
+<span id="L390">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L391">        let mut types = vec![syntax(&quot;Expr&quot;); args.len()];</span>
+<span id="L392">        if args.is_empty() {</span>
+<span id="L393">            args.push(Expr::new(e.at, Node::Tuple(vec![])));</span>
+<span id="L394">            types.push(Ty::unit());</span>
+<span id="L395">        }</span>
+<span id="L396">        let key = format!(&quot;#quote{}&quot;, self.quotes.len());</span>
+<span id="L397">        self.operation(&amp;key, types, syntax(&quot;Expr&quot;), e.at)?;</span>
+<span id="L398">        self.quotes.insert(</span>
+<span id="L399">            key.clone(),</span>
+<span id="L400">            Quote {</span>
+<span id="L401">                head: head.clone(),</span>
+<span id="L402">                params: splices.into_keys().collect(),</span>
+<span id="L403">                body: body.as_ref().clone(),</span>
+<span id="L404">            },</span>
+<span id="L405">        );</span>
+<span id="L406">        *e = Expr::var(e.at, key).call(args);</span>
+<span id="L407">        Ok(())</span>
+<span id="L408">    }</span>
+<span id="L409">}</span>
+<span id="L410"></span>
+<span id="L411">// Typed wrappers describe the runtime call. Compile-time code receives</span>
+<span id="L412">// references to the already bound values as ordinary syntax objects.</span>
+<span id="L413">fn typed_signature(t: &amp;Ty, arity: usize) -&gt; Option&lt;Ty&gt; {</span>
+<span id="L414">    let unwrap = |t: &amp;Ty| match t {</span>
+<span id="L415">        Ty::App(f, x) if **f == Ty::name(&quot;Typed&quot;) =&gt; Some(x.as_ref().clone()),</span>
+<span id="L416">        _ =&gt; None,</span>
+<span id="L417">    };</span>
+<span id="L418">    let mut inputs = Vec::new();</span>
+<span id="L419">    let mut rest = t;</span>
+<span id="L420">    for _ in 0..arity {</span>
+<span id="L421">        let Ty::Fn(x, e, r) = rest else { return None };</span>
+<span id="L422">        if **e != Ty::pure() {</span>
+<span id="L423">            return None;</span>
+<span id="L424">        }</span>
+<span id="L425">        inputs.push(unwrap(x)?);</span>
+<span id="L426">        rest = r;</span>
+<span id="L427">    }</span>
+<span id="L428">    Some(Ty::fun(inputs.into_iter(), unwrap(rest)?))</span>
+<span id="L429">}</span>
+<span id="L430"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

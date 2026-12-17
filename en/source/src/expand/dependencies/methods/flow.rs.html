@@ -1,0 +1,451 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/expand/dependencies/methods/flow.rs · Eidos</title><meta name="description" content="Eidos · src/expand/dependencies/methods/flow.rs">
+<link rel="icon" href="../../../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../../../source/src/expand/dependencies/methods/flow.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../../../assets/style.css"><script defer src="../../../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../../../en/playground.html">Playground</a><a href="../../../../../../en/examples.html">Examples</a><a href="../../../../../../en/docs/compiler.html">Documentation</a><a href="../../../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../../../source/src/expand/dependencies/methods/flow.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/expand/dependencies/methods/flow.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Track dictionaries through lexical bindings, aggregate fields, and calls.</span>
+<span id="L2">//! Unknown consumers still require every indirect use of the protocol.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use crate::solve::Subst;</span>
+<span id="L5">use crate::world::Origin;</span>
+<span id="L6">mod callbacks;</span>
+<span id="L7">mod graph;</span>
+<span id="L8">use callbacks::{Callbacks, Supply};</span>
+<span id="L9">use graph::{ESCAPE, Field, Function, Graph, Place, Sink};</span>
+<span id="L10"></span>
+<span id="L11">#[derive(Clone)]</span>
+<span id="L12">enum Callable {</span>
+<span id="L13">    Named(String),</span>
+<span id="L14">    Lambda(Function),</span>
+<span id="L15">}</span>
+<span id="L16"></span>
+<span id="L17">enum Arguments&lt;'a&gt; {</span>
+<span id="L18">    Source(&amp;'a [Expr]),</span>
+<span id="L19">    Callback(usize),</span>
+<span id="L20">}</span>
+<span id="L21"></span>
+<span id="L22">impl Arguments&lt;'_&gt; {</span>
+<span id="L23">    fn len(&amp;self) -&gt; usize {</span>
+<span id="L24">        match self {</span>
+<span id="L25">            Self::Source(xs) =&gt; xs.len(),</span>
+<span id="L26">            Self::Callback(count) =&gt; *count,</span>
+<span id="L27">        }</span>
+<span id="L28">    }</span>
+<span id="L29"></span>
+<span id="L30">    fn index(&amp;self, flow: &amp;Flow&lt;'_&gt;) -&gt; Field {</span>
+<span id="L31">        if let Self::Source([_, index, ..]) = self {</span>
+<span id="L32">            match flow.index(index) {</span>
+<span id="L33">                Index::Literal(i) =&gt; return Field::Element(Some(i)),</span>
+<span id="L34">                Index::Parameter(p) =&gt; return Field::Indexed(p),</span>
+<span id="L35">                Index::Unknown =&gt; {}</span>
+<span id="L36">            }</span>
+<span id="L37">        }</span>
+<span id="L38">        Field::Element(None)</span>
+<span id="L39">    }</span>
+<span id="L40">}</span>
+<span id="L41"></span>
+<span id="L42">#[derive(Clone, Copy, Default)]</span>
+<span id="L43">enum Index {</span>
+<span id="L44">    Literal(usize),</span>
+<span id="L45">    Parameter(Place),</span>
+<span id="L46">    #[default]</span>
+<span id="L47">    Unknown,</span>
+<span id="L48">}</span>
+<span id="L49">struct Local {</span>
+<span id="L50">    index: Index,</span>
+<span id="L51">    name: String,</span>
+<span id="L52">    place: Place,</span>
+<span id="L53">    callee: Option&lt;Callable&gt;,</span>
+<span id="L54">}</span>
+<span id="L55"></span>
+<span id="L56">pub(super) struct Flow&lt;'a&gt; {</span>
+<span id="L57">    world: &amp;'a World,</span>
+<span id="L58">    ids: &amp;'a BTreeMap&lt;String, usize&gt;,</span>
+<span id="L59">    locals: Vec&lt;Local&gt;,</span>
+<span id="L60">    functions: BTreeMap&lt;String, Function&gt;,</span>
+<span id="L61">    graph: Graph,</span>
+<span id="L62">    callbacks: Callbacks,</span>
+<span id="L63">    packed: Vec&lt;(String, String, Ty, Place)&gt;,</span>
+<span id="L64">    bodies: BTreeMap&lt;String, Vec&lt;Use&gt;&gt;,</span>
+<span id="L65">}</span>
+<span id="L66"></span>
+<span id="L67">impl&lt;'a&gt; Flow&lt;'a&gt; {</span>
+<span id="L68">    pub(super) fn collect(</span>
+<span id="L69">        world: &amp;'a World,</span>
+<span id="L70">        ids: &amp;'a BTreeMap&lt;String, usize&gt;,</span>
+<span id="L71">    ) -&gt; Result&lt;BTreeMap&lt;String, Vec&lt;Use&gt;&gt;&gt; {</span>
+<span id="L72">        let mut graph = Graph::new();</span>
+<span id="L73">        let functions = world</span>
+<span id="L74">            .functions</span>
+<span id="L75">            .iter()</span>
+<span id="L76">            .filter_map(|(name, f)| {</span>
+<span id="L77">                let Body::Arms(arms) = &amp;f.body else {</span>
+<span id="L78">                    return None;</span>
+<span id="L79">                };</span>
+<span id="L80">                ids.contains_key(name).then(|| {</span>
+<span id="L81">                    (</span>
+<span id="L82">                        name.clone(),</span>
+<span id="L83">                        Function::new(&amp;mut graph, arms[0].args.len(), world.names[name].ty.clone()),</span>
+<span id="L84">                    )</span>
+<span id="L85">                })</span>
+<span id="L86">            })</span>
+<span id="L87">            .collect();</span>
+<span id="L88">        let mut flow = Self {</span>
+<span id="L89">            world,</span>
+<span id="L90">            ids,</span>
+<span id="L91">            graph,</span>
+<span id="L92">            callbacks: Callbacks::default(),</span>
+<span id="L93">            functions,</span>
+<span id="L94">            locals: vec![],</span>
+<span id="L95">            packed: vec![],</span>
+<span id="L96">            bodies: BTreeMap::new(),</span>
+<span id="L97">        };</span>
+<span id="L98">        for (name, f) in &amp;world.functions {</span>
+<span id="L99">            if let Some(function) = flow.functions.get(name).cloned()</span>
+<span id="L100">                &amp;&amp; let Body::Arms(arms) = &amp;f.body</span>
+<span id="L101">            {</span>
+<span id="L102">                flow.arms(name, arms, &amp;function);</span>
+<span id="L103">                // Selected method bodies may be entered via a dictionary.</span>
+<span id="L104">                if name.starts_with('#') {</span>
+<span id="L105">                    flow.graph.copy(function.output, ESCAPE);</span>
+<span id="L106">                }</span>
+<span id="L107">            }</span>
+<span id="L108">        }</span>
+<span id="L109">        if !flow.packed.is_empty() {</span>
+<span id="L110">            flow.resolve_callbacks();</span>
+<span id="L111">        }</span>
+<span id="L112">        for (owner, class, ty, dest) in std::mem::take(&amp;mut flow.packed) {</span>
+<span id="L113">            for (sink, scope, ty) in flow.graph.sinks(dest, &amp;owner, &amp;ty)? {</span>
+<span id="L114">                let demand = flow.demand(sink, &amp;class, &amp;ty);</span>
+<span id="L115">                flow.bodies.entry(scope).or_default().push(demand);</span>
+<span id="L116">            }</span>
+<span id="L117">        }</span>
+<span id="L118">        Ok(flow.bodies)</span>
+<span id="L119">    }</span>
+<span id="L120"></span>
+<span id="L121">    fn demand(&amp;self, sink: Sink, class: &amp;str, ty: &amp;Ty) -&gt; Use {</span>
+<span id="L122">        if let Sink::Receiver(name) = sink {</span>
+<span id="L123">            let method = &amp;self.world.names[&amp;name];</span>
+<span id="L124">            let mut signature = method.ty.clone();</span>
+<span id="L125">            if method.bounds[0].0 == class</span>
+<span id="L126">                &amp;&amp; let Ty::Fn(input, _, _) = &amp;mut signature</span>
+<span id="L127">            {</span>
+<span id="L128">                **input = ty.clone();</span>
+<span id="L129">                return Use {</span>
+<span id="L130">                    target: Target::Method(name),</span>
+<span id="L131">                    ty: signature,</span>
+<span id="L132">                };</span>
+<span id="L133">            }</span>
+<span id="L134">        }</span>
+<span id="L135">        Use::pack(class, ty)</span>
+<span id="L136">    }</span>
+<span id="L137"></span>
+<span id="L138">    fn index(&amp;self, expr: &amp;Expr) -&gt; Index {</span>
+<span id="L139">        // Typed expansions preserve argument evaluation via nested lets.</span>
+<span id="L140">        let mut bindings = Vec::new();</span>
+<span id="L141">        let mut value = expr;</span>
+<span id="L142">        while let Node::Let(Pat::Bind(name), _, init, body) = &amp;value.node {</span>
+<span id="L143">            bindings.push((name, init.as_ref()));</span>
+<span id="L144">            value = body;</span>
+<span id="L145">        }</span>
+<span id="L146">        while let Node::Var(n) = &amp;value.node {</span>
+<span id="L147">            if let Some((_, init)) =</span>
+<span id="L148">                std::iter::from_fn(|| bindings.pop()).find(|(name, _)| *name == n)</span>
+<span id="L149">            {</span>
+<span id="L150">                value = init;</span>
+<span id="L151">            } else {</span>
+<span id="L152">                return self</span>
+<span id="L153">                    .locals</span>
+<span id="L154">                    .iter()</span>
+<span id="L155">                    .rev()</span>
+<span id="L156">                    .find(|l| &amp;l.name == n)</span>
+<span id="L157">                    .map(|l| l.index)</span>
+<span id="L158">                    .unwrap_or_default();</span>
+<span id="L159">            }</span>
+<span id="L160">        }</span>
+<span id="L161">        match &amp;value.node {</span>
+<span id="L162">            Node::Lit(s) =&gt; s.parse().map(Index::Literal).unwrap_or_default(),</span>
+<span id="L163">            _ =&gt; Index::Unknown,</span>
+<span id="L164">        }</span>
+<span id="L165">    }</span>
+<span id="L166"></span>
+<span id="L167">    fn bind(&amp;mut self, p: &amp;Pat, place: Place, callee: Option&lt;Callable&gt;) {</span>
+<span id="L168">        match p {</span>
+<span id="L169">            Pat::Bind(name) if name != &quot;_&quot; =&gt; self.locals.push(Local {</span>
+<span id="L170">                name: name.clone(),</span>
+<span id="L171">                place,</span>
+<span id="L172">                index: Index::Parameter(place),</span>
+<span id="L173">                callee,</span>
+<span id="L174">            }),</span>
+<span id="L175">            Pat::Tag(_, fields) | Pat::Tuple(fields) =&gt; {</span>
+<span id="L176">                let tag = if let Pat::Tag(n, _) = p {</span>
+<span id="L177">                    Some(n.clone())</span>
+<span id="L178">                } else {</span>
+<span id="L179">                    None</span>
+<span id="L180">                };</span>
+<span id="L181">                for (i, child) in fields.iter().enumerate() {</span>
+<span id="L182">                    let field = self.graph.read(place, Field::Product(tag.clone(), i));</span>
+<span id="L183">                    self.bind(child, field, None);</span>
+<span id="L184">                }</span>
+<span id="L185">            }</span>
+<span id="L186">            _ =&gt; {}</span>
+<span id="L187">        }</span>
+<span id="L188">    }</span>
+<span id="L189"></span>
+<span id="L190">    fn arms(&amp;mut self, owner: &amp;str, arms: &amp;[Arm], function: &amp;Function) {</span>
+<span id="L191">        let start = self.locals.len();</span>
+<span id="L192">        for arm in arms {</span>
+<span id="L193">            for (p, &amp;place) in arm.args.iter().zip(&amp;function.inputs) {</span>
+<span id="L194">                self.bind(p, place, None);</span>
+<span id="L195">            }</span>
+<span id="L196">            if let Some(guard) = &amp;arm.guard {</span>
+<span id="L197">                self.visit(owner, guard, ESCAPE);</span>
+<span id="L198">            }</span>
+<span id="L199">            self.visit(owner, &amp;arm.body, function.output);</span>
+<span id="L200">            self.locals.truncate(start);</span>
+<span id="L201">        }</span>
+<span id="L202">    }</span>
+<span id="L203"></span>
+<span id="L204">    fn reference(&amp;mut self, owner: &amp;str, name: &amp;str, ty: &amp;Ty, dest: Place) -&gt; Option&lt;Callable&gt; {</span>
+<span id="L205">        if let Some(local) = self.locals.iter().rev().find(|local| local.name == name) {</span>
+<span id="L206">            self.graph.copy(local.place, dest);</span>
+<span id="L207">            return local.callee.clone();</span>
+<span id="L208">        }</span>
+<span id="L209">        let symbol = self.world.names.get(name)?;</span>
+<span id="L210">        let target = if matches!(symbol.origin, Origin::Method) {</span>
+<span id="L211">            Some(Target::Method(name.into()))</span>
+<span id="L212">        } else if self.ids.contains_key(name) &amp;&amp; !symbol.bounds.is_empty() {</span>
+<span id="L213">            Some(Target::Helper(name.into()))</span>
+<span id="L214">        } else {</span>
+<span id="L215">            None</span>
+<span id="L216">        };</span>
+<span id="L217">        if let Some(target) = target {</span>
+<span id="L218">            self.bodies.entry(owner.into()).or_default().push(Use {</span>
+<span id="L219">                target,</span>
+<span id="L220">                ty: ty.clone(),</span>
+<span id="L221">            });</span>
+<span id="L222">        }</span>
+<span id="L223">        Some(Callable::Named(name.into()))</span>
+<span id="L224">    }</span>
+<span id="L225"></span>
+<span id="L226">    fn function&lt;'b&gt;(&amp;'b self, callee: &amp;'b Callable) -&gt; Option&lt;&amp;'b Function&gt; {</span>
+<span id="L227">        match callee {</span>
+<span id="L228">            Callable::Named(n) =&gt; self.functions.get(n),</span>
+<span id="L229">            Callable::Lambda(f) =&gt; Some(f),</span>
+<span id="L230">        }</span>
+<span id="L231">    }</span>
+<span id="L232"></span>
+<span id="L233">    // A dictionary created by a polymorphic helper must be specialized</span>
+<span id="L234">    // at the same call whose return path reaches the method.</span>
+<span id="L235">    fn binding(&amp;self, declared: &amp;Ty, actual: &amp;Ty) -&gt; Subst {</span>
+<span id="L236">        if declared == actual {</span>
+<span id="L237">            return Subst::new();</span>
+<span id="L238">        }</span>
+<span id="L239">        let mut solver = self.world.solver.isolated();</span>
+<span id="L240">        let rename = declared</span>
+<span id="L241">            .vars()</span>
+<span id="L242">            .into_iter()</span>
+<span id="L243">            .map(|v| (v, solver.fresh()))</span>
+<span id="L244">            .collect::&lt;Subst&gt;();</span>
+<span id="L245">        if rename.is_empty()</span>
+<span id="L246">            || solver</span>
+<span id="L247">                .unify(&amp;declared.substitute(&amp;rename), actual, 0)</span>
+<span id="L248">                .is_err()</span>
+<span id="L249">        {</span>
+<span id="L250">            return Subst::new();</span>
+<span id="L251">        }</span>
+<span id="L252">        rename</span>
+<span id="L253">            .into_iter()</span>
+<span id="L254">            .filter_map(|(v, fresh)| {</span>
+<span id="L255">                let ty = solver.resolve(&amp;fresh);</span>
+<span id="L256">                (ty != fresh &amp;&amp; ty != v).then_some((v, ty))</span>
+<span id="L257">            })</span>
+<span id="L258">            .collect()</span>
+<span id="L259">    }</span>
+<span id="L260"></span>
+<span id="L261">    fn arguments(</span>
+<span id="L262">        &amp;mut self,</span>
+<span id="L263">        owner: &amp;str,</span>
+<span id="L264">        callee: &amp;Callable,</span>
+<span id="L265">        signature: &amp;Ty,</span>
+<span id="L266">        args: Arguments,</span>
+<span id="L267">        dest: Place,</span>
+<span id="L268">    ) -&gt; Vec&lt;Place&gt; {</span>
+<span id="L269">        let count = args.len();</span>
+<span id="L270">        if let Some(f) = self.function(callee).cloned() {</span>
+<span id="L271">            if f.inputs.len() == count {</span>
+<span id="L272">                let binding = self.binding(&amp;f.signature, signature);</span>
+<span id="L273">                let indices = match args {</span>
+<span id="L274">                    Arguments::Source(xs) =&gt; xs.iter().map(|x| self.index(x)).collect(),</span>
+<span id="L275">                    Arguments::Callback(_) =&gt; vec![],</span>
+<span id="L276">                };</span>
+<span id="L277">                return self.graph.invoke(&amp;f, dest, owner, binding, indices);</span>
+<span id="L278">            }</span>
+<span id="L279">            self.graph.copy(f.output, ESCAPE);</span>
+<span id="L280">            return vec![];</span>
+<span id="L281">        }</span>
+<span id="L282">        let Callable::Named(name) = callee else {</span>
+<span id="L283">            return vec![];</span>
+<span id="L284">        };</span>
+<span id="L285">        let symbol = &amp;self.world.names[name];</span>
+<span id="L286">        match &amp;symbol.origin {</span>
+<span id="L287">            Origin::Method</span>
+<span id="L288">                if count == 2</span>
+<span id="L289">                    &amp;&amp; name == &quot;map&quot;</span>
+<span id="L290">                    &amp;&amp; self.world.method(name, signature).as_deref() == Some(&quot;#map_array&quot;) =&gt;</span>
+<span id="L291">            {</span>
+<span id="L292">                self.array_loop(name, dest)</span>
+<span id="L293">            }</span>
+<span id="L294">            Origin::Method =&gt; vec![self.graph.receiver(name)],</span>
+<span id="L295">            Origin::Constructor(_) if symbol.arity == count =&gt; (0..count)</span>
+<span id="L296">                .map(|i| self.graph.wrap(Field::Product(Some(name.clone()), i), dest))</span>
+<span id="L297">                .collect(),</span>
+<span id="L298">            Origin::Builtin if symbol.arity == count =&gt; self.builtin(name, args, dest),</span>
+<span id="L299">            _ =&gt; vec![],</span>
+<span id="L300">        }</span>
+<span id="L301">    }</span>
+<span id="L302"></span>
+<span id="L303">    fn builtin(&amp;mut self, name: &amp;str, args: Arguments, dest: Place) -&gt; Vec&lt;Place&gt; {</span>
+<span id="L304">        match name {</span>
+<span id="L305">            &quot;filter&quot; | &quot;fold&quot; =&gt; self.array_loop(name, dest),</span>
+<span id="L306">            &quot;get&quot; | &quot;Array.get&quot; | &quot;#graph.atIndex&quot; =&gt; {</span>
+<span id="L307">                let input = self.graph.place();</span>
+<span id="L308">                let item = self.graph.read(input, args.index(self));</span>
+<span id="L309">                let payload = self</span>
+<span id="L310">                    .graph</span>
+<span id="L311">                    .wrap(Field::Product(Some(&quot;Some&quot;.into()), 0), dest);</span>
+<span id="L312">                self.graph.copy(item, payload);</span>
+<span id="L313">                vec![input]</span>
+<span id="L314">            }</span>
+<span id="L315">            &quot;Array.replace&quot; =&gt; {</span>
+<span id="L316">                let result = self</span>
+<span id="L317">                    .graph</span>
+<span id="L318">                    .wrap(Field::Product(Some(&quot;Some&quot;.into()), 0), dest);</span>
+<span id="L319">                let item = self.graph.wrap(args.index(self), result);</span>
+<span id="L320">                vec![result, self.graph.place(), item]</span>
+<span id="L321">            }</span>
+<span id="L322">            &quot;Array.append&quot; | &quot;#graph.append&quot; =&gt; {</span>
+<span id="L323">                vec![dest, self.graph.wrap(Field::Element(None), dest)]</span>
+<span id="L324">            }</span>
+<span id="L325">            &quot;len&quot; | &quot;Array.size&quot; | &quot;#graph.size&quot; =&gt; vec![self.graph.place()],</span>
+<span id="L326">            _ =&gt; vec![],</span>
+<span id="L327">        }</span>
+<span id="L328">    }</span>
+<span id="L329"></span>
+<span id="L330">    fn visit(&amp;mut self, owner: &amp;str, e: &amp;Expr, dest: Place) {</span>
+<span id="L331">        if let Some(callee) = self.value(owner, e, dest)</span>
+<span id="L332">            &amp;&amp; matches!(e.ty, Ty::Fn(..))</span>
+<span id="L333">        {</span>
+<span id="L334">            self.callbacks.supplied.push(Supply {</span>
+<span id="L335">                owner: owner.into(),</span>
+<span id="L336">                callee,</span>
+<span id="L337">                signature: e.ty.clone(),</span>
+<span id="L338">                dest,</span>
+<span id="L339">            });</span>
+<span id="L340">        }</span>
+<span id="L341">    }</span>
+<span id="L342"></span>
+<span id="L343">    fn value(&amp;mut self, owner: &amp;str, e: &amp;Expr, dest: Place) -&gt; Option&lt;Callable&gt; {</span>
+<span id="L344">        crate::recurse(|| {</span>
+<span id="L345">            match &amp;e.node {</span>
+<span id="L346">                Node::Var(n) =&gt; return self.reference(owner, n, &amp;e.ty, dest),</span>
+<span id="L347">                Node::Let(p, _, init, body) =&gt; {</span>
+<span id="L348">                    let place = self.graph.place();</span>
+<span id="L349">                    let callee = self.value(owner, init, place);</span>
+<span id="L350">                    let start = self.locals.len();</span>
+<span id="L351">                    let index = self.index(init);</span>
+<span id="L352">                    self.bind(p, place, callee);</span>
+<span id="L353">                    if let Pat::Bind(_) = p</span>
+<span id="L354">                        &amp;&amp; self.locals.len() &gt; start</span>
+<span id="L355">                    {</span>
+<span id="L356">                        self.locals[start].index = index;</span>
+<span id="L357">                    }</span>
+<span id="L358">                    let result = self.value(owner, body, dest);</span>
+<span id="L359">                    self.locals.truncate(start);</span>
+<span id="L360">                    return result;</span>
+<span id="L361">                }</span>
+<span id="L362">                Node::Call(f, args) =&gt; {</span>
+<span id="L363">                    let function = self.graph.place();</span>
+<span id="L364">                    let inputs = if let Some(callee) = self.value(owner, f, function) {</span>
+<span id="L365">                        self.arguments(owner, &amp;callee, &amp;f.ty, Arguments::Source(args), dest)</span>
+<span id="L366">                    } else {</span>
+<span id="L367">                        let inputs = (0..args.len())</span>
+<span id="L368">                            .map(|_| self.graph.place())</span>
+<span id="L369">                            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L370">                        let apply = self.callback(inputs.clone(), dest);</span>
+<span id="L371">                        self.graph.copy(function, apply);</span>
+<span id="L372">                        inputs</span>
+<span id="L373">                    };</span>
+<span id="L374">                    for (i, arg) in args.iter().enumerate() {</span>
+<span id="L375">                        self.visit(owner, arg, inputs.get(i).copied().unwrap_or(ESCAPE));</span>
+<span id="L376">                    }</span>
+<span id="L377">                }</span>
+<span id="L378">                Node::Lambda(arms) =&gt; {</span>
+<span id="L379">                    let function = Function::new(&amp;mut self.graph, arms[0].args.len(), e.ty.clone());</span>
+<span id="L380">                    self.arms(owner, arms, &amp;function);</span>
+<span id="L381">                    return Some(Callable::Lambda(function));</span>
+<span id="L382">                }</span>
+<span id="L383">                Node::Tuple(items) | Node::Array(items) =&gt; {</span>
+<span id="L384">                    for (i, item) in items.iter().enumerate() {</span>
+<span id="L385">                        let field = if matches!(e.node, Node::Array(_)) {</span>
+<span id="L386">                            Field::Element(Some(i))</span>
+<span id="L387">                        } else {</span>
+<span id="L388">                            Field::Product(None, i)</span>
+<span id="L389">                        };</span>
+<span id="L390">                        let input = self.graph.wrap(field, dest);</span>
+<span id="L391">                        self.visit(owner, item, input);</span>
+<span id="L392">                    }</span>
+<span id="L393">                }</span>
+<span id="L394">                Node::Op(op, left, right) if op == &quot;orelse&quot; =&gt; {</span>
+<span id="L395">                    let input = self.graph.place();</span>
+<span id="L396">                    let payload = self</span>
+<span id="L397">                        .graph</span>
+<span id="L398">                        .read(input, Field::Product(Some(&quot;Some&quot;.into()), 0));</span>
+<span id="L399">                    self.graph.copy(payload, dest);</span>
+<span id="L400">                    self.visit(owner, left, input);</span>
+<span id="L401">                    self.visit(owner, right, dest);</span>
+<span id="L402">                }</span>
+<span id="L403">                Node::Macro(n, args) if n == &quot;pack&quot; =&gt; {</span>
+<span id="L404">                    if let [class, value] = args.as_slice()</span>
+<span id="L405">                        &amp;&amp; let Node::Var(class) = &amp;class.node</span>
+<span id="L406">                    {</span>
+<span id="L407">                        if value.ty == e.ty {</span>
+<span id="L408">                            self.visit(owner, value, dest);</span>
+<span id="L409">                        } else {</span>
+<span id="L410">                            self.packed</span>
+<span id="L411">                                .push((owner.into(), class.clone(), value.ty.clone(), dest));</span>
+<span id="L412">                            self.visit(owner, value, ESCAPE);</span>
+<span id="L413">                        }</span>
+<span id="L414">                    }</span>
+<span id="L415">                }</span>
+<span id="L416">                Node::Quote(_) =&gt; {}</span>
+<span id="L417">                _ =&gt; {</span>
+<span id="L418">                    for child in e.children() {</span>
+<span id="L419">                        self.visit(owner, child, ESCAPE);</span>
+<span id="L420">                    }</span>
+<span id="L421">                }</span>
+<span id="L422">            }</span>
+<span id="L423">            None</span>
+<span id="L424">        })</span>
+<span id="L425">    }</span>
+<span id="L426">}</span>
+<span id="L427"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

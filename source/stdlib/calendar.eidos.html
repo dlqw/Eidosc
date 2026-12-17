@@ -1,0 +1,215 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/calendar.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/calendar.eidos">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/stdlib/calendar.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/stdlib/calendar.eidos.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/calendar.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Calendar :: module {</span>
+<span id="L2">    pub isLeapYear :: i32 -&gt; bool {</span>
+<span id="L3">        (y) =&gt; y % 4 == 0 &amp;&amp; (y % 100 != 0 || y % 400 == 0),</span>
+<span id="L4">    }</span>
+<span id="L5"></span>
+<span id="L6">    days :: i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L7">        (y, 2) if (isLeapYear(y)) =&gt; 29,</span>
+<span id="L8">        (_, 2) =&gt; 28,</span>
+<span id="L9">        (_, m) if (m == 4 || m == 6 || m == 9 || m == 11) =&gt; 30,</span>
+<span id="L10">        (_, _) =&gt; 31,</span>
+<span id="L11">    }</span>
+<span id="L12"></span>
+<span id="L13">    pub daysInMonth :: i32 -&gt; i32 -&gt; Result(Error, i32) {</span>
+<span id="L14">        (y, m) if (1 &lt;= y &amp;&amp; y &lt;= 9999 &amp;&amp; 1 &lt;= m &amp;&amp; m &lt;= 12) =&gt; Ok(days(y, m)),</span>
+<span id="L15">        (_, _) =&gt; Err(InvalidDate),</span>
+<span id="L16">    }</span>
+<span id="L17"></span>
+<span id="L18">    pub date :: i32 -&gt; i32 -&gt; i32 -&gt; Result(Error, Date) {</span>
+<span id="L19">        (y, m, d) =&gt; {</span>
+<span id="L20">            limit := daysInMonth(y, m)?;</span>
+<span id="L21">            match {</span>
+<span id="L22">                (true) =&gt; Ok(Ymd(y, m, d)),</span>
+<span id="L23">                (false) =&gt; Err(InvalidDate),</span>
+<span id="L24">            }(1 &lt;= d &amp;&amp; d &lt;= limit)</span>
+<span id="L25">        },</span>
+<span id="L26">    }</span>
+<span id="L27"></span>
+<span id="L28">    pub parts :: Date -&gt; (i32, i32, i32) {</span>
+<span id="L29">        (Ymd(y, m, d)) =&gt; (y, m, d),</span>
+<span id="L30">    }</span>
+<span id="L31"></span>
+<span id="L32">    beforeYear :: i32 -&gt; i32 {</span>
+<span id="L33">        (y) =&gt; {</span>
+<span id="L34">            n := y - 1;</span>
+<span id="L35">            n * 365 + n / 4 - n / 100 + n / 400</span>
+<span id="L36">        },</span>
+<span id="L37">    }</span>
+<span id="L38"></span>
+<span id="L39">    @tailrec</span>
+<span id="L40">    ordinal :: i32 -&gt; i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L41">        (_, 1, d) =&gt; d,</span>
+<span id="L42">        (y, m, d) =&gt; ordinal(y, m - 1, d + days(y, m - 1)),</span>
+<span id="L43">    }</span>
+<span id="L44"></span>
+<span id="L45">    pub dayOfYear :: Date -&gt; i32 {</span>
+<span id="L46">        (Ymd(y, m, d)) =&gt; ordinal(y, m, d),</span>
+<span id="L47">    }</span>
+<span id="L48"></span>
+<span id="L49">    dayIndex :: Date -&gt; i32 {</span>
+<span id="L50">        (Ymd(y, m, d)) =&gt; beforeYear(y) + ordinal(y, m, d) - 1,</span>
+<span id="L51">    }</span>
+<span id="L52"></span>
+<span id="L53">    pub weekday :: Date -&gt; i32 {</span>
+<span id="L54">        (day) =&gt; dayIndex(day) % 7 + 1,</span>
+<span id="L55">    }</span>
+<span id="L56"></span>
+<span id="L57">    pub daysBetween :: Date -&gt; Date -&gt; i32 {</span>
+<span id="L58">        (start, finish) =&gt; dayIndex(finish) - dayIndex(start),</span>
+<span id="L59">    }</span>
+<span id="L60"></span>
+<span id="L61">    @tailrec</span>
+<span id="L62">    yearOf :: i32 -&gt; i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L63">        (_, lo, hi) if (hi - lo == 1) =&gt; lo,</span>
+<span id="L64">        (index, lo, hi) =&gt; {</span>
+<span id="L65">            mid := (lo + hi) / 2;</span>
+<span id="L66">            match {</span>
+<span id="L67">                (true) =&gt; yearOf(index, mid, hi),</span>
+<span id="L68">                (false) =&gt; yearOf(index, lo, mid),</span>
+<span id="L69">            }(beforeYear(mid) &lt;= index)</span>
+<span id="L70">        },</span>
+<span id="L71">    }</span>
+<span id="L72"></span>
+<span id="L73">    @tailrec</span>
+<span id="L74">    fromOrdinal :: i32 -&gt; i32 -&gt; i32 -&gt; Date {</span>
+<span id="L75">        (y, m, d) if (d &lt;= days(y, m)) =&gt; Ymd(y, m, d),</span>
+<span id="L76">        (y, m, d) =&gt; fromOrdinal(y, m + 1, d - days(y, m)),</span>
+<span id="L77">    }</span>
+<span id="L78"></span>
+<span id="L79">    fromIndex :: i32 -&gt; Date {</span>
+<span id="L80">        (index) =&gt; {</span>
+<span id="L81">            y := yearOf(index, 1, 10000);</span>
+<span id="L82">            fromOrdinal(y, 1, index - beforeYear(y) + 1)</span>
+<span id="L83">        },</span>
+<span id="L84">    }</span>
+<span id="L85"></span>
+<span id="L86">    pub addDays :: Date -&gt; i32 -&gt; Result(Error, Date) {</span>
+<span id="L87">        (day, n) =&gt; match {</span>
+<span id="L88">            (Some(i)) if (i &gt;= 0 &amp;&amp; i &lt; beforeYear(10000)) =&gt; Ok(fromIndex(i)),</span>
+<span id="L89">            (_) =&gt; Err(OutOfRange),</span>
+<span id="L90">        }(checkedAdd(dayIndex(day), n)),</span>
+<span id="L91">    }</span>
+<span id="L92"></span>
+<span id="L93">    pub dateTime :: Date -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; Result(Error, DateTime) {</span>
+<span id="L94">        (_, _, _, _, _, offset) if (offset &lt;= -86400 || offset &gt;= 86400) =&gt; Err(InvalidOffset),</span>
+<span id="L95">        (day, h, m, s, ms, offset) if (0 &lt;= h &amp;&amp; h &lt; 24 &amp;&amp; 0 &lt;= m &amp;&amp; m &lt; 60 &amp;&amp; 0 &lt;= s &amp;&amp; s &lt; 60 &amp;&amp; 0 &lt;= ms &amp;&amp; ms &lt; 1000) =&gt;</span>
+<span id="L96">            Ok(Local(day, h, m, s, ms, offset)),</span>
+<span id="L97">        (_, _, _, _, _, _) =&gt; Err(InvalidTime),</span>
+<span id="L98">    }</span>
+<span id="L99"></span>
+<span id="L100">    pub datePart :: DateTime -&gt; Date {</span>
+<span id="L101">        (Local(day, _, _, _, _, _)) =&gt; day,</span>
+<span id="L102">    }</span>
+<span id="L103"></span>
+<span id="L104">    pub timeParts :: DateTime -&gt; (i32, i32, i32, i32, i32) {</span>
+<span id="L105">        (Local(_, h, m, s, ms, offset)) =&gt; (h, m, s, ms, offset),</span>
+<span id="L106">    }</span>
+<span id="L107"></span>
+<span id="L108">    widen :: i32 -&gt; i64 { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L109">    narrow :: i64 -&gt; i32 { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L110"></span>
+<span id="L111">    pub toUnixMillis :: DateTime -&gt; i64 {</span>
+<span id="L112">        (Local(day, h, m, s, ms, offset)) =&gt; widen(dayIndex(day) - beforeYear(1970)) * 86400000</span>
+<span id="L113">            + widen(((h * 60 + m) * 60 + s - offset) * 1000 + ms),</span>
+<span id="L114">    }</span>
+<span id="L115"></span>
+<span id="L116">    pub fromUnixMillis :: i64 -&gt; i32 -&gt; Result(Error, DateTime) {</span>
+<span id="L117">        (_, offset) if (offset &lt;= -86400 || offset &gt;= 86400) =&gt; Err(InvalidOffset),</span>
+<span id="L118">        (stamp, offset) =&gt; {</span>
+<span id="L119">            shift := widen(beforeYear(1970)) * 86400000 + widen(offset) * 1000;</span>
+<span id="L120">            match {</span>
+<span id="L121">                (Some(local)) if (local &gt;= 0 &amp;&amp; local &lt; widen(beforeYear(10000)) * 86400000) =&gt; {</span>
+<span id="L122">                    day := fromIndex(narrow(local / 86400000));</span>
+<span id="L123">                    ms := narrow(local % 86400000);</span>
+<span id="L124">                    Ok(Local(day, ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000, offset))</span>
+<span id="L125">                },</span>
+<span id="L126">                (_) =&gt; Err(OutOfRange),</span>
+<span id="L127">            }(checkedAdd(stamp, shift))</span>
+<span id="L128">        },</span>
+<span id="L129">    }</span>
+<span id="L130">}</span>
+<span id="L131"></span>
+<span id="L132">TimeZone :: module {</span>
+<span id="L133">    valid :: i32 -&gt; bool {</span>
+<span id="L134">        (seconds) =&gt; -86400 &lt; seconds &amp;&amp; seconds &lt; 86400,</span>
+<span id="L135">    }</span>
+<span id="L136"></span>
+<span id="L137">    pub fixed :: i32 -&gt; Result(Calendar.Error, Zone) {</span>
+<span id="L138">        (seconds) if (valid(seconds)) =&gt; Ok(Rules(seconds, [])),</span>
+<span id="L139">        (_) =&gt; Err(Calendar.InvalidOffset),</span>
+<span id="L140">    }</span>
+<span id="L141"></span>
+<span id="L142">    pub version :: () -&gt; Text { () =&gt; &quot;2026f&quot; }</span>
+<span id="L143"></span>
+<span id="L144">    pub named :: Text -&gt; Option(Zone) {</span>
+<span id="L145">        (name) =&gt; match {</span>
+<span id="L146">            (0) =&gt; None,</span>
+<span id="L147">            (handle) =&gt; Some(Named(handle)),</span>
+<span id="L148">        }(resolve(name)),</span>
+<span id="L149">    }</span>
+<span id="L150"></span>
+<span id="L151">    pub utc :: () -&gt; Zone { () =&gt; Rules(0, []) }</span>
+<span id="L152"></span>
+<span id="L153">    @tailrec</span>
+<span id="L154">    checkRules :: Array((i64, i32)) -&gt; usize -&gt; Option(i64) -&gt; Result(Calendar.Error, ()) {</span>
+<span id="L155">        (xs, i, prior) =&gt; match {</span>
+<span id="L156">            (None) =&gt; Ok(()),</span>
+<span id="L157">            (Some((_, offset))) if (valid(offset) == false) =&gt; Err(Calendar.InvalidTransition(i)),</span>
+<span id="L158">            (Some((stamp, _))) =&gt; match {</span>
+<span id="L159">                (Some(t)) if (t &gt;= stamp) =&gt; Err(Calendar.InvalidTransition(i)),</span>
+<span id="L160">                (_) =&gt; checkRules(xs, i + 1, Some(stamp)),</span>
+<span id="L161">            }(prior),</span>
+<span id="L162">        }(Array.get(xs, i)),</span>
+<span id="L163">    }</span>
+<span id="L164"></span>
+<span id="L165">    pub fromTransitions :: i32 -&gt; Array((i64, i32)) -&gt; Result(Calendar.Error, Zone) {</span>
+<span id="L166">        (initial, changes) if (valid(initial)) =&gt; {</span>
+<span id="L167">            _ := checkRules(changes, 0, None)?;</span>
+<span id="L168">            Ok(Rules(initial, changes))</span>
+<span id="L169">        },</span>
+<span id="L170">        (_, _) =&gt; Err(Calendar.InvalidOffset),</span>
+<span id="L171">    }</span>
+<span id="L172"></span>
+<span id="L173">    pub offsetAt :: Zone -&gt; i64 -&gt; i32 {</span>
+<span id="L174">        (Named(handle), stamp) =&gt; namedOffset(handle, stamp),</span>
+<span id="L175">        (Rules(initial, changes), stamp) =&gt; {</span>
+<span id="L176">            end := Array.partitionPoint(match { ((at, _)) =&gt; at &lt;= stamp, }, changes);</span>
+<span id="L177">            match {</span>
+<span id="L178">                (0) =&gt; initial,</span>
+<span id="L179">                (_) =&gt; match {</span>
+<span id="L180">                    (Some((_, offset))) =&gt; offset,</span>
+<span id="L181">                    (None) =&gt; initial,</span>
+<span id="L182">                }(Array.get(changes, end - 1)),</span>
+<span id="L183">            }(end)</span>
+<span id="L184">        },</span>
+<span id="L185">    }</span>
+<span id="L186"></span>
+<span id="L187">    pub at :: Zone -&gt; i64 -&gt; Result(Calendar.Error, Calendar.DateTime) {</span>
+<span id="L188">        (zone, stamp) =&gt; Calendar.fromUnixMillis(stamp, offsetAt(zone, stamp)),</span>
+<span id="L189">    }</span>
+<span id="L190">}</span>
+<span id="L191"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

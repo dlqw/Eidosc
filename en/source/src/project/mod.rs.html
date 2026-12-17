@@ -1,0 +1,382 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/project/mod.rs · Eidos</title><meta name="description" content="Eidos · src/project/mod.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/project/mod.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/project/mod.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/project/mod.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Project inputs are immutable snapshots. Each file is lexed independently,</span>
+<span id="L2">//! with an offset range used consistently by the parser and expansion traces.</span>
+<span id="L3">mod format;</span>
+<span id="L4">#[cfg(not(target_arch = &quot;wasm32&quot;))]</span>
+<span id="L5">pub mod lsp;</span>
+<span id="L6">mod manifest;</span>
+<span id="L7">mod registry;</span>
+<span id="L8">mod remote;</span>
+<span id="L9">mod session;</span>
+<span id="L10">use crate::{CheckedProgram, Error, Result, ast::Program, parse};</span>
+<span id="L11">use manifest::{Dependency, Lock, Locked, Manifest};</span>
+<span id="L12">pub use session::{CacheStats, Session};</span>
+<span id="L13">use std::{</span>
+<span id="L14">    collections::{BTreeMap, BTreeSet},</span>
+<span id="L15">    fs,</span>
+<span id="L16">    path::{Path, PathBuf},</span>
+<span id="L17">    sync::Arc,</span>
+<span id="L18">};</span>
+<span id="L19">type Load&lt;T&gt; = std::result::Result&lt;T, String&gt;;</span>
+<span id="L20">type Resources = Arc&lt;BTreeMap&lt;String, String&gt;&gt;;</span>
+<span id="L21">type Overlays = BTreeMap&lt;PathBuf, String&gt;;</span>
+<span id="L22"></span>
+<span id="L23">struct Source {</span>
+<span id="L24">    path: PathBuf,</span>
+<span id="L25">    id: PathBuf,</span>
+<span id="L26">    display: String,</span>
+<span id="L27">    module: String,</span>
+<span id="L28">    base: usize,</span>
+<span id="L29">    text: String,</span>
+<span id="L30">    resources: Resources,</span>
+<span id="L31">}</span>
+<span id="L32">pub struct Project {</span>
+<span id="L33">    files: Vec&lt;Source&gt;,</span>
+<span id="L34">    local_count: usize,</span>
+<span id="L35">    inputs: BTreeSet&lt;PathBuf&gt;,</span>
+<span id="L36">    manifest: Option&lt;PathBuf&gt;,</span>
+<span id="L37">    lock: Lock,</span>
+<span id="L38">    fingerprint: blake3::Hash,</span>
+<span id="L39">}</span>
+<span id="L40">fn canonical(path: &amp;Path) -&gt; Load&lt;PathBuf&gt; {</span>
+<span id="L41">    fs::canonicalize(path).map_err(|e| format!(&quot;{}: {e}&quot;, path.display()))</span>
+<span id="L42">}</span>
+<span id="L43">fn read(path: &amp;Path) -&gt; Load&lt;String&gt; {</span>
+<span id="L44">    fs::read_to_string(path).map_err(|e| format!(&quot;{}: {e}&quot;, path.display()))</span>
+<span id="L45">}</span>
+<span id="L46">fn hash(h: &amp;mut blake3::Hasher, s: &amp;str) {</span>
+<span id="L47">    h.update(&amp;(s.len() as u64).to_le_bytes());</span>
+<span id="L48">    h.update(s.as_bytes());</span>
+<span id="L49">}</span>
+<span id="L50"></span>
+<span id="L51">impl Project {</span>
+<span id="L52">    pub fn open(input: impl AsRef&lt;Path&gt;) -&gt; Load&lt;Self&gt; {</span>
+<span id="L53">        Self::open_with(input.as_ref(), &amp;Overlays::new())</span>
+<span id="L54">    }</span>
+<span id="L55">    fn open_with(input: &amp;Path, overlays: &amp;Overlays) -&gt; Load&lt;Self&gt; {</span>
+<span id="L56">        Self::resolve(input, overlays, false, false)</span>
+<span id="L57">    }</span>
+<span id="L58">    /// Resolve the newest compatible releases, without changing the lock file.</span>
+<span id="L59">    pub fn for_update(input: impl AsRef&lt;Path&gt;) -&gt; Load&lt;Self&gt; {</span>
+<span id="L60">        Self::resolve(input.as_ref(), &amp;Overlays::new(), true, false)</span>
+<span id="L61">    }</span>
+<span id="L62">    pub fn offline(input: impl AsRef&lt;Path&gt;, update: bool) -&gt; Load&lt;Self&gt; {</span>
+<span id="L63">        Self::resolve(input.as_ref(), &amp;Overlays::new(), update, true)</span>
+<span id="L64">    }</span>
+<span id="L65">    fn resolve(input: &amp;Path, overlays: &amp;Overlays, update: bool, offline: bool) -&gt; Load&lt;Self&gt; {</span>
+<span id="L66">        let path = if input.is_dir() {</span>
+<span id="L67">            input.join(&quot;Eidos.toml&quot;)</span>
+<span id="L68">        } else {</span>
+<span id="L69">            input.to_owned()</span>
+<span id="L70">        };</span>
+<span id="L71">        let mut p = Self {</span>
+<span id="L72">            files: vec![],</span>
+<span id="L73">            local_count: 0,</span>
+<span id="L74">            inputs: BTreeSet::new(),</span>
+<span id="L75">            manifest: None,</span>
+<span id="L76">            lock: Lock {</span>
+<span id="L77">                format: 1,</span>
+<span id="L78">                packages: vec![],</span>
+<span id="L79">            },</span>
+<span id="L80">            fingerprint: blake3::hash(&amp;[]),</span>
+<span id="L81">        };</span>
+<span id="L82">        if path.file_name().is_some_and(|n| n == &quot;Eidos.toml&quot;) {</span>
+<span id="L83">            p.manifest = Some(path.clone());</span>
+<span id="L84">            let mut resolver = registry::Resolver::new(&amp;path, overlays, update, offline);</span>
+<span id="L85">            p.fingerprint = p.package(&amp;path, &quot;&quot;, None, &amp;mut resolver)?;</span>
+<span id="L86">        } else {</span>
+<span id="L87">            let mut hasher = blake3::Hasher::new();</span>
+<span id="L88">            p.file(&amp;path, &quot;&quot;, Resources::default(), &amp;mut hasher, overlays)?;</span>
+<span id="L89">            p.local_count = 1;</span>
+<span id="L90">            p.fingerprint = hasher.finalize();</span>
+<span id="L91">        }</span>
+<span id="L92">        Ok(p)</span>
+<span id="L93">    }</span>
+<span id="L94"></span>
+<span id="L95">    pub fn analyze(&amp;self) -&gt; Result&lt;CheckedProgram&gt; {</span>
+<span id="L96">        CheckedProgram::from_program(</span>
+<span id="L97">            self.parse_files(|file| parse::parse_file(&amp;file.text, &amp;file.module, file.base))?,</span>
+<span id="L98">        )</span>
+<span id="L99">    }</span>
+<span id="L100">    fn parse_files(&amp;self, mut parse: impl FnMut(&amp;Source) -&gt; Result&lt;Program&gt;) -&gt; Result&lt;Program&gt; {</span>
+<span id="L101">        let mut program = Program::default();</span>
+<span id="L102">        let reserved = self</span>
+<span id="L103">            .files</span>
+<span id="L104">            .iter()</span>
+<span id="L105">            .map(|f| f.module.as_str())</span>
+<span id="L106">            .collect::&lt;BTreeSet&lt;_&gt;&gt;();</span>
+<span id="L107">        for file in &amp;self.files {</span>
+<span id="L108">            let mut unit = parse(file)?;</span>
+<span id="L109">            // Include manifest-assigned modules in the same ownership check</span>
+<span id="L110">            // as explicit module declarations.</span>
+<span id="L111">            if !file.module.is_empty() {</span>
+<span id="L112">                program.modules.insert(file.module.clone(), file.base);</span>
+<span id="L113">            }</span>
+<span id="L114">            for (name, at) in unit.modules {</span>
+<span id="L115">                if reserved.contains(name.as_str())</span>
+<span id="L116">                    || program.modules.insert(name.clone(), at).is_some()</span>
+<span id="L117">                {</span>
+<span id="L118">                    return Err(Error::new(</span>
+<span id="L119">                        &quot;E401&quot;,</span>
+<span id="L120">                        at,</span>
+<span id="L121">                        format!(</span>
+<span id="L122">                            &quot;module {} already belongs to another source&quot;,</span>
+<span id="L123">                            name.trim_end_matches('.')</span>
+<span id="L124">                        ),</span>
+<span id="L125">                    ));</span>
+<span id="L126">                }</span>
+<span id="L127">            }</span>
+<span id="L128">            program.functions.append(&amp;mut unit.functions);</span>
+<span id="L129">            program.instances.append(&amp;mut unit.instances);</span>
+<span id="L130">            program.protocols.append(&amp;mut unit.protocols);</span>
+<span id="L131">            program.data.append(&amp;mut unit.data);</span>
+<span id="L132">            program.resources.insert(file.base, file.resources.clone());</span>
+<span id="L133">        }</span>
+<span id="L134">        program.packages = Arc::new(crate::ast::PackageScope::new(</span>
+<span id="L135">            &amp;program,</span>
+<span id="L136">            self.lock.packages.iter().map(|p| p.module.clone()),</span>
+<span id="L137">        ));</span>
+<span id="L138">        Ok(program)</span>
+<span id="L139">    }</span>
+<span id="L140">    pub fn render(&amp;self, error: &amp;Error) -&gt; String {</span>
+<span id="L141">        error.render_with(|at| {</span>
+<span id="L142">            let file = self.locate(at);</span>
+<span id="L143">            (&amp;file.display, &amp;file.text, at - file.base)</span>
+<span id="L144">        })</span>
+<span id="L145">    }</span>
+<span id="L146">    fn locate(&amp;self, at: usize) -&gt; &amp;Source {</span>
+<span id="L147">        &amp;self.files[self</span>
+<span id="L148">            .files</span>
+<span id="L149">            .partition_point(|s| s.base &lt;= at)</span>
+<span id="L150">            .saturating_sub(1)]</span>
+<span id="L151">    }</span>
+<span id="L152">    pub fn entry_path(&amp;self) -&gt; &amp;Path {</span>
+<span id="L153">        &amp;self.files[0].path</span>
+<span id="L154">    }</span>
+<span id="L155">    pub(crate) fn debug_files(&amp;self) -&gt; impl Iterator&lt;Item = (usize, &amp;Path, &amp;str)&gt; {</span>
+<span id="L156">        self.files</span>
+<span id="L157">            .iter()</span>
+<span id="L158">            .map(|s| (s.base, s.id.as_path(), s.text.as_str()))</span>
+<span id="L159">    }</span>
+<span id="L160">    pub fn default_cache(&amp;self) -&gt; Option&lt;PathBuf&gt; {</span>
+<span id="L161">        self.manifest</span>
+<span id="L162">            .as_ref()</span>
+<span id="L163">            .map(|path| path.with_file_name(&quot;target&quot;).join(&quot;eidos-cache&quot;))</span>
+<span id="L164">    }</span>
+<span id="L165">    pub fn fingerprint(&amp;self) -&gt; String {</span>
+<span id="L166">        self.fingerprint.to_hex().to_string()</span>
+<span id="L167">    }</span>
+<span id="L168">    pub fn protects(&amp;self, path: &amp;Path) -&gt; bool {</span>
+<span id="L169">        canonical(path).is_ok_and(|p| {</span>
+<span id="L170">            self.inputs.contains(&amp;p)</span>
+<span id="L171">                || self</span>
+<span id="L172">                    .lock_path()</span>
+<span id="L173">                    .ok()</span>
+<span id="L174">                    .and_then(|q| canonical(&amp;q).ok())</span>
+<span id="L175">                    .as_ref()</span>
+<span id="L176">                    == Some(&amp;p)</span>
+<span id="L177">        })</span>
+<span id="L178">    }</span>
+<span id="L179">    pub fn dependencies(&amp;self) -&gt; String {</span>
+<span id="L180">        self.lock</span>
+<span id="L181">            .packages</span>
+<span id="L182">            .iter()</span>
+<span id="L183">            .map(|p| {</span>
+<span id="L184">                format!(</span>
+<span id="L185">                    &quot;{} = {} {} {}\n&quot;,</span>
+<span id="L186">                    p.module, p.package, p.version, p.checksum</span>
+<span id="L187">                )</span>
+<span id="L188">            })</span>
+<span id="L189">            .collect()</span>
+<span id="L190">    }</span>
+<span id="L191">    fn lock_path(&amp;self) -&gt; Load&lt;PathBuf&gt; {</span>
+<span id="L192">        self.manifest</span>
+<span id="L193">            .as_ref()</span>
+<span id="L194">            .map(|path| path.with_file_name(&quot;Eidos.lock&quot;))</span>
+<span id="L195">            .ok_or_else(|| &quot;expected an Eidos.toml project&quot;.to_owned())</span>
+<span id="L196">    }</span>
+<span id="L197">    pub fn verify_lock(&amp;self) -&gt; Load&lt;()&gt; {</span>
+<span id="L198">        let path = self.lock_path()?;</span>
+<span id="L199">        let saved = Lock::read(&amp;path)?;</span>
+<span id="L200">        if saved == self.lock {</span>
+<span id="L201">            Ok(())</span>
+<span id="L202">        } else {</span>
+<span id="L203">            Err(format!(</span>
+<span id="L204">                &quot;{}: dependencies differ from the lock file&quot;,</span>
+<span id="L205">                path.display()</span>
+<span id="L206">            ))</span>
+<span id="L207">        }</span>
+<span id="L208">    }</span>
+<span id="L209">    pub fn write_lock(&amp;self) -&gt; Load&lt;PathBuf&gt; {</span>
+<span id="L210">        use std::io::Write;</span>
+<span id="L211">        let path = self.lock_path()?;</span>
+<span id="L212">        if canonical(&amp;path).is_ok_and(|p| self.inputs.contains(&amp;p)) {</span>
+<span id="L213">            return Err(&quot;refusing to overwrite a project input&quot;.into());</span>
+<span id="L214">        }</span>
+<span id="L215">        let contents = toml::to_string(&amp;self.lock).map_err(|e| e.to_string())?;</span>
+<span id="L216">        let mut temp =</span>
+<span id="L217">            tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;</span>
+<span id="L218">        temp.write_all(contents.as_bytes())</span>
+<span id="L219">            .and_then(|()| temp.as_file().sync_all())</span>
+<span id="L220">            .map_err(|e| e.to_string())?;</span>
+<span id="L221">        temp.persist(&amp;path).map_err(|e| e.to_string())?;</span>
+<span id="L222">        Ok(path)</span>
+<span id="L223">    }</span>
+<span id="L224">}</span>
+<span id="L225"></span>
+<span id="L226">impl Project {</span>
+<span id="L227">    fn package(</span>
+<span id="L228">        &amp;mut self,</span>
+<span id="L229">        path: &amp;Path,</span>
+<span id="L230">        module: &amp;str,</span>
+<span id="L231">        dependency: Option&lt;&amp;Dependency&gt;,</span>
+<span id="L232">        resolver: &amp;mut registry::Resolver&lt;'_&gt;,</span>
+<span id="L233">    ) -&gt; Load&lt;blake3::Hash&gt; {</span>
+<span id="L234">        let stack = &amp;mut resolver.stack;</span>
+<span id="L235">        let overlays = resolver.overlays;</span>
+<span id="L236">        let id = canonical(path)?;</span>
+<span id="L237">        if let Some(index) = stack.iter().position(|p| *p == id) {</span>
+<span id="L238">            let chain = stack[index..]</span>
+<span id="L239">                .iter()</span>
+<span id="L240">                .chain([&amp;id])</span>
+<span id="L241">                .map(|p| p.display().to_string())</span>
+<span id="L242">                .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L243">            return Err(format!(&quot;package dependency cycle: {}&quot;, chain.join(&quot; -&gt; &quot;)));</span>
+<span id="L244">        }</span>
+<span id="L245">        self.inputs.insert(id.clone());</span>
+<span id="L246">        stack.push(id);</span>
+<span id="L247">        let text = read(path)?;</span>
+<span id="L248">        let manifest = Manifest::parse(&amp;text, path)?;</span>
+<span id="L249">        let root = path.parent().unwrap();</span>
+<span id="L250">        if let Some(dep) = dependency {</span>
+<span id="L251">            let alias = module.trim_end_matches('.');</span>
+<span id="L252">            dep.check(&amp;manifest.package, alias)?;</span>
+<span id="L253">            if dep.path.is_none() &amp;&amp; root.file_name() != Some(manifest.package.version.as_ref()) {</span>
+<span id="L254">                return Err(format!(</span>
+<span id="L255">                    &quot;{alias}: version {} does not match registry directory {}&quot;,</span>
+<span id="L256">                    manifest.package.version,</span>
+<span id="L257">                    root.display()</span>
+<span id="L258">                ));</span>
+<span id="L259">            }</span>
+<span id="L260">        } else {</span>
+<span id="L261">            resolver.configure(root, &amp;manifest.package)?;</span>
+<span id="L262">        }</span>
+<span id="L263">        let empty = Overlays::new();</span>
+<span id="L264">        let overlays = if resolver.sources.contains_key(module.trim_end_matches('.')) {</span>
+<span id="L265">            &amp;empty</span>
+<span id="L266">        } else {</span>
+<span id="L267">            overlays</span>
+<span id="L268">        };</span>
+<span id="L269">        let mut h = blake3::Hasher::new();</span>
+<span id="L270">        hash(&amp;mut h, &amp;text);</span>
+<span id="L271">        let mut resources = BTreeMap::new();</span>
+<span id="L272">        for (name, file) in manifest.resources {</span>
+<span id="L273">            let resource = root.join(file);</span>
+<span id="L274">            self.inputs.insert(canonical(&amp;resource)?);</span>
+<span id="L275">            let value = read(&amp;resource)?;</span>
+<span id="L276">            hash(&amp;mut h, &amp;name);</span>
+<span id="L277">            hash(&amp;mut h, &amp;value);</span>
+<span id="L278">            resources.insert(name, value);</span>
+<span id="L279">        }</span>
+<span id="L280">        let resources = Arc::new(resources);</span>
+<span id="L281">        self.file(</span>
+<span id="L282">            &amp;root.join(&amp;manifest.package.entry),</span>
+<span id="L283">            module,</span>
+<span id="L284">            resources.clone(),</span>
+<span id="L285">            &amp;mut h,</span>
+<span id="L286">            overlays,</span>
+<span id="L287">        )?;</span>
+<span id="L288">        for (name, relative) in manifest.modules {</span>
+<span id="L289">            self.file(</span>
+<span id="L290">                &amp;root.join(relative),</span>
+<span id="L291">                &amp;format!(&quot;{module}{name}.&quot;),</span>
+<span id="L292">                resources.clone(),</span>
+<span id="L293">                &amp;mut h,</span>
+<span id="L294">                overlays,</span>
+<span id="L295">            )?;</span>
+<span id="L296">        }</span>
+<span id="L297">        if dependency.is_none() {</span>
+<span id="L298">            self.local_count = self.files.len();</span>
+<span id="L299">        }</span>
+<span id="L300">        for (alias, dep) in manifest.dependencies {</span>
+<span id="L301">            let name = format!(&quot;{module}{alias}&quot;);</span>
+<span id="L302">            let path = resolver.resolve(root, &amp;name, &amp;dep)?;</span>
+<span id="L303">            let digest =</span>
+<span id="L304">                crate::recurse(|| self.package(&amp;path, &amp;format!(&quot;{name}.&quot;), Some(&amp;dep), resolver))?;</span>
+<span id="L305">            hash(&amp;mut h, &amp;alias);</span>
+<span id="L306">            h.update(digest.as_bytes());</span>
+<span id="L307">        }</span>
+<span id="L308">        resolver.stack.pop();</span>
+<span id="L309">        let checksum = h.finalize();</span>
+<span id="L310">        if dependency.is_some() {</span>
+<span id="L311">            self.lock.packages.push(Locked {</span>
+<span id="L312">                module: module.trim_end_matches('.').into(),</span>
+<span id="L313">                package: manifest.package.name,</span>
+<span id="L314">                version: manifest.package.version,</span>
+<span id="L315">                checksum: checksum.to_hex().to_string(),</span>
+<span id="L316">                source: resolver.sources.get(module.trim_end_matches('.')).cloned(),</span>
+<span id="L317">            });</span>
+<span id="L318">        }</span>
+<span id="L319">        Ok(checksum)</span>
+<span id="L320">    }</span>
+<span id="L321">    fn file(</span>
+<span id="L322">        &amp;mut self,</span>
+<span id="L323">        path: &amp;Path,</span>
+<span id="L324">        module: &amp;str,</span>
+<span id="L325">        resources: Resources,</span>
+<span id="L326">        h: &amp;mut blake3::Hasher,</span>
+<span id="L327">        overlays: &amp;Overlays,</span>
+<span id="L328">    ) -&gt; Load&lt;()&gt; {</span>
+<span id="L329">        let id = if overlays.contains_key(path) {</span>
+<span id="L330">            path.to_owned()</span>
+<span id="L331">        } else {</span>
+<span id="L332">            canonical(path)?</span>
+<span id="L333">        };</span>
+<span id="L334">        self.inputs.insert(id.clone());</span>
+<span id="L335">        let text = overlays.get(&amp;id).cloned().map_or_else(|| read(path), Ok)?;</span>
+<span id="L336">        hash(h, &amp;text);</span>
+<span id="L337">        let base = self</span>
+<span id="L338">            .files</span>
+<span id="L339">            .last()</span>
+<span id="L340">            .map_or(0, |s| s.base + s.text.len() + 1)</span>
+<span id="L341">            .checked_next_multiple_of(65536)</span>
+<span id="L342">            .ok_or(&quot;project too large&quot;)?;</span>
+<span id="L343">        base.checked_add(text.len())</span>
+<span id="L344">            .and_then(|n| n.checked_add(1))</span>
+<span id="L345">            .ok_or(&quot;project too large&quot;)?;</span>
+<span id="L346">        self.files.push(Source {</span>
+<span id="L347">            id,</span>
+<span id="L348">            path: path.to_owned(),</span>
+<span id="L349">            display: path.display().to_string(),</span>
+<span id="L350">            module: module.into(),</span>
+<span id="L351">            base,</span>
+<span id="L352">            text,</span>
+<span id="L353">            resources,</span>
+<span id="L354">        });</span>
+<span id="L355">        Ok(())</span>
+<span id="L356">    }</span>
+<span id="L357">}</span>
+<span id="L358"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

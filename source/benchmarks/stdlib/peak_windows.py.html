@@ -1,0 +1,95 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/peak_windows.py · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/peak_windows.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/peak_windows.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Measure process working sets separately from the timed runs on Windows.&quot;&quot;&quot;</span>
+<span id="L2">import argparse</span>
+<span id="L3">import csv</span>
+<span id="L4">import hashlib</span>
+<span id="L5">import json</span>
+<span id="L6">from pathlib import Path</span>
+<span id="L7">import statistics</span>
+<span id="L8">import subprocess</span>
+<span id="L9">import time</span>
+<span id="L10"></span>
+<span id="L11">import psutil</span>
+<span id="L12"></span>
+<span id="L13"></span>
+<span id="L14">def peak(binary, folder, case, size, expected):</span>
+<span id="L15">    # Query the OS high-water mark during the run. An allocation made</span>
+<span id="L16">    # after the last successful poll may not be reflected in the result.</span>
+<span id="L17">    with psutil.Popen([binary, case, size], cwd=folder, stdout=subprocess.PIPE) as child:</span>
+<span id="L18">        maximum = 0</span>
+<span id="L19">        deadline = time.monotonic() + 120</span>
+<span id="L20">        while child.poll() is None:</span>
+<span id="L21">            if time.monotonic() &gt; deadline:</span>
+<span id="L22">                child.kill()</span>
+<span id="L23">                raise TimeoutError((binary, case))</span>
+<span id="L24">            try:</span>
+<span id="L25">                maximum = max(maximum, child.memory_info().peak_wset)</span>
+<span id="L26">            except psutil.NoSuchProcess:</span>
+<span id="L27">                break</span>
+<span id="L28">            time.sleep(0.001)</span>
+<span id="L29">        stdout, _ = child.communicate(timeout=120)</span>
+<span id="L30">        if child.returncode or not maximum or int(stdout.split()[0].strip(b'&quot;')) != expected:</span>
+<span id="L31">            raise RuntimeError((binary, case, stdout, child.returncode, maximum))</span>
+<span id="L32">        return maximum</span>
+<span id="L33"></span>
+<span id="L34"></span>
+<span id="L35">def main():</span>
+<span id="L36">    cli = argparse.ArgumentParser(description=__doc__)</span>
+<span id="L37">    for name in (&quot;before&quot;, &quot;current&quot;, &quot;koka&quot;, &quot;report&quot;):</span>
+<span id="L38">        cli.add_argument(&quot;--&quot; + name, type=Path, required=True)</span>
+<span id="L39">    cli.add_argument(&quot;--prior&quot;, type=Path, help=&quot;the extra Eidos revision used with measure.py&quot;)</span>
+<span id="L40">    cli.add_argument(&quot;--runs&quot;, type=int, default=3)</span>
+<span id="L41">    args = cli.parse_args()</span>
+<span id="L42">    folder = args.report.resolve()</span>
+<span id="L43">    host = json.loads((folder / &quot;host.json&quot;).read_text(encoding=&quot;utf-8&quot;))</span>
+<span id="L44">    if (&quot;prior&quot; in host[&quot;programs&quot;]) != bool(args.prior):</span>
+<span id="L45">        cli.error(&quot;--prior must match the timed run&quot;)</span>
+<span id="L46">    programs = []</span>
+<span id="L47">    for name, program in host[&quot;programs&quot;].items():</span>
+<span id="L48">        binary = getattr(args, name).resolve(strict=True)</span>
+<span id="L49">        if hashlib.sha256(binary.read_bytes()).hexdigest() != program[&quot;sha256&quot;]:</span>
+<span id="L50">            raise ValueError(f&quot;executable differs from timed run: {name}&quot;)</span>
+<span id="L51">        programs.append((name, binary))</span>
+<span id="L52">    with (folder / &quot;times.csv&quot;).open(encoding=&quot;utf-8&quot;) as file:</span>
+<span id="L53">        cases = {(r[&quot;case&quot;], r[&quot;input&quot;]): int(r[&quot;result&quot;]) for r in csv.DictReader(file)}</span>
+<span id="L54">    with (folder / &quot;peak.csv&quot;).open(&quot;x&quot;, newline=&quot;&quot;, encoding=&quot;utf-8&quot;) as file:</span>
+<span id="L55">        writer = csv.writer(file)</span>
+<span id="L56">        writer.writerow([&quot;case&quot;, &quot;program&quot;, &quot;round&quot;, &quot;peak_wset_bytes&quot;])</span>
+<span id="L57">        for (case, size), expected in cases.items():</span>
+<span id="L58">            values = {name: [] for name, _ in programs}</span>
+<span id="L59">            for trial in range(args.runs):</span>
+<span id="L60">                offset = trial % len(programs)</span>
+<span id="L61">                for name, binary in programs[offset:] + programs[:offset]:</span>
+<span id="L62">                    size_bytes = peak(binary, folder, case, size, expected)</span>
+<span id="L63">                    values[name].append(size_bytes)</span>
+<span id="L64">                    writer.writerow([case, name, trial, size_bytes])</span>
+<span id="L65">            for name, samples in values.items():</span>
+<span id="L66">                print(case, name, round(statistics.median(samples) / 2**20, 2), &quot;MiB&quot;)</span>
+<span id="L67"></span>
+<span id="L68"></span>
+<span id="L69">if __name__ == &quot;__main__&quot;:</span>
+<span id="L70">    main()</span>
+<span id="L71"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

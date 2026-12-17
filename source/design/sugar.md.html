@@ -1,0 +1,134 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>design/sugar.md · Eidos</title><meta name="description" content="Eidos · design/sugar.md">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>design/sugar.md</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1"># 日常代码中的语法糖</span>
+<span id="L2"></span>
+<span id="L3">我们会先用一段校准程序说明这些简写怎样配合。假设 `parsePair` 会返回 `Option((i32, i32))`，其中两个整数分别代表读数和偏移量。程序调用 `display` 时，如果解析成功，它将会显示校准后的数值。如果解析失败，它才会计算备用值。</span>
+<span id="L4"></span>
+<span id="L5">```text</span>
+<span id="L6">calibrated :: Text -&gt; Option(i32) {</span>
+<span id="L7">    (input) =&gt; {</span>
+<span id="L8">        (value, offset) := parsePair(input)?;</span>
+<span id="L9">        Some(value + offset)</span>
+<span id="L10">    },</span>
+<span id="L11">}</span>
+<span id="L12"></span>
+<span id="L13">display :: (input) =&gt; calibrated(input) orelse defaultValue();</span>
+<span id="L14"></span>
+<span id="L15">adjustAll :: (xs, offset) =&gt; xs.map(x =&gt; x + offset);</span>
+<span id="L16">```</span>
+<span id="L17"></span>
+<span id="L18">例如，当 `parsePair(input)` 返回 `Some((40, 2))` 时，`display(input)` 将会得到 `42`。下面的完整写法会保留同样的求值顺序。</span>
+<span id="L19"></span>
+<span id="L20">```text</span>
+<span id="L21">calibrated :: Text -&gt; Option(i32) {</span>
+<span id="L22">    (input) =&gt; {</span>
+<span id="L23">        finish := match {</span>
+<span id="L24">            (Some((value, offset))) =&gt; Some(value + offset),</span>
+<span id="L25">            (None)                  =&gt; None,</span>
+<span id="L26">        };</span>
+<span id="L27">        finish(parsePair(input))</span>
+<span id="L28">    },</span>
+<span id="L29">}</span>
+<span id="L30"></span>
+<span id="L31">display :: (input) {</span>
+<span id="L32">    choose := match {</span>
+<span id="L33">        (Some(value)) =&gt; value,</span>
+<span id="L34">        (None)        =&gt; defaultValue(),</span>
+<span id="L35">    };</span>
+<span id="L36">    choose(calibrated(input))</span>
+<span id="L37">}</span>
+<span id="L38"></span>
+<span id="L39">adjustAll :: (xs, offset) {</span>
+<span id="L40">    source := xs;</span>
+<span id="L41">    map(fn(x) { x + offset }, source)</span>
+<span id="L42">}</span>
+<span id="L43">```</span>
+<span id="L44"></span>
+<span id="L45">## 1. 简写将会省去哪些重复内容</span>
+<span id="L46"></span>
+<span id="L47">| 作者写下的代码 | 编译器将会怎样解释 |</span>
+<span id="L48">| --- | --- |</span>
+<span id="L49">| `square :: (x) =&gt; x * x;` | 编译器将会生成 `square :: (x) { x * x }`，随后把形参转换为一个分支。 |</span>
+<span id="L50">| `xs.map(x =&gt; x * x)` | 编译器将会把回调展开为 `fn(x) { x * x }`，并且从调用处推断它的类型。 |</span>
+<span id="L51">| `xs.map(add(2)).map(square)` | 程序将会先计算 `xs`，然后执行第一次映射，最后才会把映射结果传给第二次调用。 |</span>
+<span id="L52">| `(lo, hi) := bounds(xs);` | 程序将会调用一次 `bounds(xs)`，随后把两个字段分别绑定到 `lo` 和 `hi`。 |</span>
+<span id="L53">| `parse(input)?` | 程序将会取出成功值。如果解析失败，当前函数就会直接返回相同的失败值。 |</span>
+<span id="L54">| `lookup(key) orelse compute()` | 程序只会在 `lookup(key)` 返回 `None` 时调用 `compute()`。 |</span>
+<span id="L55"></span>
+<span id="L56">单表达式声明将会以分号结束，因此解析器不必依靠换行判断声明的边界。单参数的匿名函数可以直接使用 `x =&gt; expr`。多参数匿名函数将会保留 `fn(x, y) { expr }`，避免把元组表达式误解为参数列表。需要公开类型时，作者仍然会使用[箭头签名](language.md)。</span>
+<span id="L57"></span>
+<span id="L58">## 2. 链式调用将会把数据放在哪里</span>
+<span id="L59"></span>
+<span id="L60">本草案将会把点号左侧的值放在最后一个参数的位置。因为 `map` 的签名为 `(a -&gt; b) -&gt; f(a) -&gt; f(b)`，所以 `map(add(2))` 可以提前保存映射规则，而 `xs.map(add(2))` 可以从数据开始书写。两种写法将会使用相同的协议实现。</span>
+<span id="L61"></span>
+<span id="L62">```text</span>
+<span id="L63">run :: () {</span>
+<span id="L64">    readValues().map(makeStep()).map(add(1))</span>
+<span id="L65">}</span>
+<span id="L66"></span>
+<span id="L67">expanded :: () {</span>
+<span id="L68">    source := readValues();</span>
+<span id="L69">    middle := map(makeStep(), source);</span>
+<span id="L70">    map(add(1), middle)</span>
+<span id="L71">}</span>
+<span id="L72">```</span>
+<span id="L73"></span>
+<span id="L74">这里的 `readValues()` 将会先于 `makeStep()` 执行，并且每个表达式都只会执行一次。展开器将会为接收者生成新的局部名称，避免捕获用户的绑定。`xs.count()` 会展开为 `count(xs)`，空的显式实参列表不会额外插入单位值。普通函数的调用规则仍然适用于展开后的参数列表。</span>
+<span id="L75"></span>
+<span id="L76">名称解析器将会优先识别模块限定名，例如 `Port.create(0)` 会直接解析为模块函数调用。当左侧已经是值时，`value.f(x)` 将会使用当前作用域中的函数 `f`。编译器不会搜索其他模块，也不会在类型检查失败后改换接收者的位置。若函数未被导入，诊断将会指出需要导入的名称。遇到不明确的限定名时，作者可以写成 `(value).f(x)` 明确表示接收者。</span>
+<span id="L77"></span>
+<span id="L78">## 3. 元组解构将会检查哪些条件</span>
+<span id="L79"></span>
+<span id="L80">局部解构将会允许嵌套元组、变量和通配符。绑定必须能够覆盖右侧类型的每个值。因为 `Some(x)` 无法匹配 `None`，所以作者需要先处理失败，再绑定其中的值。</span>
+<span id="L81"></span>
+<span id="L82">```text</span>
+<span id="L83">span :: (input) {</span>
+<span id="L84">    ((lo, hi), _) := measure(input);</span>
+<span id="L85">    hi - lo</span>
+<span id="L86">}</span>
+<span id="L87">```</span>
+<span id="L88"></span>
+<span id="L89">展开器会先计算 `measure(input)`，再用一个必定成功的分支绑定各个字段。检查器将会拒绝重复变量或者字段数量不相符的模式。通配符将会丢弃对应的值，但是不会取消右侧表达式的求值。解构绑定不会引入新的函数返回边界。</span>
+<span id="L90"></span>
+<span id="L91">## 4. 失败会传播到哪里</span>
+<span id="L92"></span>
+<span id="L93">| 表达式的类型 | 成功时程序将会得到什么 | 失败时程序将会怎样继续 |</span>
+<span id="L94">| --- | --- | --- |</span>
+<span id="L95">| `Option(a)` 后面带有 `?`。 | `Some(x)` 将会提供类型为 `a` 的值 `x`。 | 当前函数必须返回某个 `Option(b)`，程序将会直接返回 `None`。 |</span>
+<span id="L96">| `Result(e, a)` 后面带有 `?`。 | `Ok(x)` 将会提供类型为 `a` 的值 `x`。 | 当前函数必须返回某个 `Result(e, b)`，程序将会原样返回 `Err(reason)`。 |</span>
+<span id="L97">| `Option(a)` 后面带有 `orelse fallback`。 | `Some(x)` 将会直接提供 `x`。 | 程序将会在原作用域中求值 `fallback`，它的类型必须为 `a`。 |</span>
+<span id="L98"></span>
+<span id="L99">后缀 `?` 将会以最近的源代码函数为返回边界，普通花括号不会改变该边界。匿名函数和独立的 `match` 函数都会建立自己的边界。作者在 `xs.map(x =&gt; parse(x)?)` 中使用问号时，检查器会要求回调本身返回相应的容器。它不会从调用 `map` 的外层函数返回。成功路径需要显式构造 `Some` 或 `Ok`，编译器不会自动包装结果。分支条件不能提前返回，因此检查器会拒绝直接出现在守卫中的 `?`。</span>
+<span id="L100"></span>
+<span id="L101">`orelse` 将会向右结合，所以 `a orelse b orelse c` 会解释为 `a orelse (b orelse c)`。即使备用表达式可能不会执行，效果检查器仍然会把它的效果纳入整个表达式。已经失败的 `Result` 可以携带错误信息，因此 `orelse` 只会接收 `Option`。作者可以使用模式匹配明确处理需要保留的错误信息。</span>
+<span id="L102"></span>
+<span id="L103">## 5. 编译器如何展开这些写法</span>
+<span id="L104"></span>
+<span id="L105">解析器将会按照[表层文法](language.md)确定边界。标准库的语法宏会负责短函数、链式调用与解构的展开。它们会保留原始名称的作用域、源码位置和用户写下的函数边界。类型检查器会在确定 `Option` 或 `Result` 的具体构造器之后，调用标准库的带类型宏生成匹配分支。</span>
+<span id="L106"></span>
+<span id="L107">对于 `f(before(), read()?, after())`，编译器会先按普通调用规则处理 `f` 和 `before()`，包含此时必须执行的函数体。随后编译器会将 `read()` 的结果绑定一次，并且把剩余计算放进成功分支。失败分支会跳过 `after()`，同时按原路径释放已经持有的引用。若问号位于短路表达式内部，展开器必须保留原来的执行条件。</span>
+<span id="L108"></span>
+<span id="L109">因为普通表达式宏只能替换自己的调用位置，所以编译器会先把含有 `?` 的函数体分解为有序的局部绑定和分支，再把已确定的成功、失败分支交给宏组合。生成的表达式仍然会通过内核检查。编译器不会为这些写法增加独立的运行时操作。</span>
+<span id="L110"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

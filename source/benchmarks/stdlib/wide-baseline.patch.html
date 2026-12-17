@@ -1,0 +1,330 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/wide-baseline.patch · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/wide-baseline.patch">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/wide-baseline.patch</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">--- a/runtime/integer.rs</span>
+<span id="L2">+++ b/runtime/integer.rs</span>
+<span id="L3">@@ -35,47 +35,28 @@</span>
+<span id="L4">         }</span>
+<span id="L5">         out.fill(0);</span>
+<span id="L6">         let mut used = 0;</span>
+<span id="L7">-        let mut i = start;</span>
+<span id="L8">-        while i &lt; text.len() {</span>
+<span id="L9">-            // A group of nine digits adds at most 30 bits. Near the</span>
+<span id="L10">-            // limit advance one byte at a time to preserve the first</span>
+<span id="L11">-            // error, even when an invalid digit follows an overflow.</span>
+<span id="L12">-            let grouped =</span>
+<span id="L13">-                text.len() - i &gt;= 9 &amp;&amp; used * 8 + 30 + usize::from(self.signed) &lt;= self.bits;</span>
+<span id="L14">-            let count = if grouped { 9 } else { 1 };</span>
+<span id="L15">-            let mut carry = 0u64;</span>
+<span id="L16">-            for &amp;c in &amp;text[i..i + count] {</span>
+<span id="L17">-                if !c.is_ascii_digit() {</span>
+<span id="L18">-                    return Err(InvalidDigit(i));</span>
+<span id="L19">-                }</span>
+<span id="L20">-                carry = carry * 10 + u64::from(c - b'0');</span>
+<span id="L21">-                i += 1;</span>
+<span id="L22">-            }</span>
+<span id="L23">-            let scale = if grouped { 1_000_000_000 } else { 10 };</span>
+<span id="L24">-            let (words, tail) = out[..used].as_chunks_mut::&lt;4&gt;();</span>
+<span id="L25">-            for x in words {</span>
+<span id="L26">-                carry += u64::from(u32::from_le_bytes(*x)) * scale;</span>
+<span id="L27">-                *x = (carry as u32).to_le_bytes();</span>
+<span id="L28">-                carry &gt;&gt;= 32;</span>
+<span id="L29">-            }</span>
+<span id="L30">-            for byte in tail {</span>
+<span id="L31">-                carry += u64::from(*byte) * scale;</span>
+<span id="L32">+        for (i, &amp;c) in text.iter().enumerate().skip(start) {</span>
+<span id="L33">+            if !c.is_ascii_digit() {</span>
+<span id="L34">+                return Err(InvalidDigit(i));</span>
+<span id="L35">+            }</span>
+<span id="L36">+            let mut carry = u16::from(c - b'0');</span>
+<span id="L37">+            for byte in &amp;mut out[..used] {</span>
+<span id="L38">+                carry += u16::from(*byte) * 10;</span>
+<span id="L39">                 *byte = carry as u8;</span>
+<span id="L40">                 carry &gt;&gt;= 8;</span>
+<span id="L41">             }</span>
+<span id="L42">-            while carry != 0 {</span>
+<span id="L43">+            if carry != 0 {</span>
+<span id="L44">                 if used == out.len() {</span>
+<span id="L45">-                    return Err(Overflow(i - 1));</span>
+<span id="L46">+                    return Err(Overflow(i));</span>
+<span id="L47">                 }</span>
+<span id="L48">                 out[used] = carry as u8;</span>
+<span id="L49">                 used += 1;</span>
+<span id="L50">-                carry &gt;&gt;= 8;</span>
+<span id="L51">             }</span>
+<span id="L52">             if used == out.len()</span>
+<span id="L53">                 &amp;&amp; (out[used - 1] &amp; !self.mask() != 0</span>
+<span id="L54">                     || (self.negative(out) &amp;&amp; !(negative &amp;&amp; self.is_min(out))))</span>
+<span id="L55">             {</span>
+<span id="L56">-                return Err(Overflow(i - 1));</span>
+<span id="L57">+                return Err(Overflow(i));</span>
+<span id="L58">             }</span>
+<span id="L59">         }</span>
+<span id="L60">         if negative {</span>
+<span id="L61">@@ -157,12 +138,9 @@</span>
+<span id="L62">         neg</span>
+<span id="L63">     }</span>
+<span id="L64">     pub fn compare(self, a: &amp;[u8], b: &amp;[u8]) -&gt; Ordering {</span>
+<span id="L65">-        self.negative(b).cmp(&amp;self.negative(a)).then_with(|| {</span>
+<span id="L66">-            let top = a.len() - 1;</span>
+<span id="L67">-            (a[top] &amp; self.mask())</span>
+<span id="L68">-                .cmp(&amp;(b[top] &amp; self.mask()))</span>
+<span id="L69">-                .then_with(|| unsigned_cmp(&amp;a[..top], &amp;b[..top]))</span>
+<span id="L70">-        })</span>
+<span id="L71">+        self.negative(b)</span>
+<span id="L72">+            .cmp(&amp;self.negative(a))</span>
+<span id="L73">+            .then_with(|| unsigned_cmp(a, b))</span>
+<span id="L74">     }</span>
+<span id="L75">     fn limit(self, out: &amp;mut [u8], low: bool) {</span>
+<span id="L76">         out.fill(if low { 0 } else { 255 });</span>
+<span id="L77">@@ -233,17 +211,30 @@</span>
+<span id="L78">         }</span>
+<span id="L79">         q.fill(0);</span>
+<span id="L80">         r.fill(0);</span>
+<span id="L81">-        let m = significant(a);</span>
+<span id="L82">-        let n = last + 1;</span>
+<span id="L83">-        match m.cmp(&amp;n).then_with(|| unsigned_cmp(&amp;a[..m], &amp;b[..n])) {</span>
+<span id="L84">-            Ordering::Less =&gt; r[..m].copy_from_slice(&amp;a[..m]),</span>
+<span id="L85">-            Ordering::Equal =&gt; q[0] = 1,</span>
+<span id="L86">-            Ordering::Greater if n &lt;= 4 =&gt; {</span>
+<span id="L87">-                q[..m].copy_from_slice(&amp;a[..m]);</span>
+<span id="L88">-                let rem = divide_word(&amp;mut q[..m], word(&amp;b[..n]));</span>
+<span id="L89">-                r[..n].copy_from_slice(&amp;rem.to_le_bytes()[..n]);</span>
+<span id="L90">-            }</span>
+<span id="L91">-            Ordering::Greater =&gt; divide_long(&amp;mut a[..m], &amp;mut b[..n], q, r),</span>
+<span id="L92">+        let mut used = 0;</span>
+<span id="L93">+        for i in (0..self.bits).rev() {</span>
+<span id="L94">+            let mut carry = (a[i / 8] &gt;&gt; (i % 8)) &amp; 1;</span>
+<span id="L95">+            for x in &amp;mut r[..used] {</span>
+<span id="L96">+                let top = *x &gt;&gt; 7;</span>
+<span id="L97">+                *x = (*x &lt;&lt; 1) | carry;</span>
+<span id="L98">+                carry = top;</span>
+<span id="L99">+            }</span>
+<span id="L100">+            if carry != 0 {</span>
+<span id="L101">+                r[used] = carry;</span>
+<span id="L102">+                used += 1;</span>
+<span id="L103">+            }</span>
+<span id="L104">+            if used &gt; last &amp;&amp; unsigned_cmp(&amp;r[..used], &amp;b[..used]) != Ordering::Less {</span>
+<span id="L105">+                let mut borrow = 0;</span>
+<span id="L106">+                for (x, y) in r[..used].iter_mut().zip(b.iter()) {</span>
+<span id="L107">+                    let diff = i16::from(*x) - i16::from(*y) - borrow;</span>
+<span id="L108">+                    *x = diff as u8;</span>
+<span id="L109">+                    borrow = i16::from(diff &lt; 0);</span>
+<span id="L110">+                }</span>
+<span id="L111">+                while used &gt; 0 &amp;&amp; r[used - 1] == 0 {</span>
+<span id="L112">+                    used -= 1;</span>
+<span id="L113">+                }</span>
+<span id="L114">+                q[i / 8] |= 1 &lt;&lt; (i % 8);</span>
+<span id="L115">+            }</span>
+<span id="L116">         }</span>
+<span id="L117">         if neg_a ^ neg_b {</span>
+<span id="L118">             self.negate(q);</span>
+<span id="L119">@@ -261,9 +252,18 @@</span>
+<span id="L120">         // ceil(65535 * log10(2)) decimal digits fit in 2193 chunks.</span>
+<span id="L121">         let mut chunks = [0u32; 2193];</span>
+<span id="L122">         let mut n = 0;</span>
+<span id="L123">-        let mut used = significant(a);</span>
+<span id="L124">+        let mut used = a.len();</span>
+<span id="L125">+        while used &gt; 0 &amp;&amp; a[used - 1] == 0 {</span>
+<span id="L126">+            used -= 1;</span>
+<span id="L127">+        }</span>
+<span id="L128">         while used != 0 {</span>
+<span id="L129">-            chunks[n] = divide_word(&amp;mut a[..used], 1_000_000_000);</span>
+<span id="L130">+            let mut carry = 0u64;</span>
+<span id="L131">+            for x in a[..used].iter_mut().rev() {</span>
+<span id="L132">+                carry = (carry &lt;&lt; 8) + u64::from(*x);</span>
+<span id="L133">+                *x = (carry / 1_000_000_000) as u8;</span>
+<span id="L134">+                carry %= 1_000_000_000;</span>
+<span id="L135">+            }</span>
+<span id="L136">+            chunks[n] = carry as u32;</span>
+<span id="L137">             n += 1;</span>
+<span id="L138">             while used &gt; 0 &amp;&amp; a[used - 1] == 0 {</span>
+<span id="L139">                 used -= 1;</span>
+<span id="L140">@@ -287,151 +287,30 @@</span>
+<span id="L141">     }</span>
+<span id="L142"> }</span>
+<span id="L143">-</span>
+<span id="L144">+</span>
+<span id="L145">-fn significant(a: &amp;[u8]) -&gt; usize {</span>
+<span id="L146">-    a.iter().rposition(|x| *x != 0).map_or(0, |i| i + 1)</span>
+<span id="L147">-}</span>
+<span id="L148">-</span>
+<span id="L149">-// The most significant word may have only one, two or three bytes.</span>
+<span id="L150">-// Never read past a partial word or assume alignment of the byte buffers.</span>
+<span id="L151">-fn word(bytes: &amp;[u8]) -&gt; u32 {</span>
+<span id="L152">-    let mut raw = [0; 4];</span>
+<span id="L153">-    raw[..bytes.len()].copy_from_slice(bytes);</span>
+<span id="L154">-    u32::from_le_bytes(raw)</span>
+<span id="L155">-}</span>
+<span id="L156">-</span>
+<span id="L157">-#[inline]</span>
+<span id="L158">-fn divide_word(a: &amp;mut [u8], divisor: u32) -&gt; u32 {</span>
+<span id="L159">-    let (words, tail) = a.as_chunks_mut::&lt;4&gt;();</span>
+<span id="L160">-    let divisor = u64::from(divisor);</span>
+<span id="L161">-    let mut rem = u64::from(word(tail));</span>
+<span id="L162">-    tail.copy_from_slice(&amp;((rem / divisor) as u32).to_le_bytes()[..tail.len()]);</span>
+<span id="L163">-    rem %= divisor;</span>
+<span id="L164">-    for x in words.iter_mut().rev() {</span>
+<span id="L165">-        let pair = (rem &lt;&lt; 32) | u64::from(u32::from_le_bytes(*x));</span>
+<span id="L166">-        *x = ((pair / divisor) as u32).to_le_bytes();</span>
+<span id="L167">-        rem = pair % divisor;</span>
+<span id="L168">-    }</span>
+<span id="L169">-    rem as u32</span>
+<span id="L170">-}</span>
+<span id="L171">-</span>
+<span id="L172">-// Keep the top word plus carry in a register. This lets us normalize</span>
+<span id="L173">-// in place without requiring extra space at the maximum width.</span>
+<span id="L174">-fn normalize(low: &amp;mut [[u8; 4]], top: u32, shift: u32) -&gt; u64 {</span>
+<span id="L175">-    let mut carry = 0;</span>
+<span id="L176">-    for x in low {</span>
+<span id="L177">-        let wide = u64::from(u32::from_le_bytes(*x)) &lt;&lt; shift | carry;</span>
+<span id="L178">-        *x = (wide as u32).to_le_bytes();</span>
+<span id="L179">-        carry = wide &gt;&gt; 32;</span>
+<span id="L180">-    }</span>
+<span id="L181">-    u64::from(top) &lt;&lt; shift | carry</span>
+<span id="L182">-}</span>
+<span id="L183">-</span>
+<span id="L184">-fn split_top(a: &amp;mut [u8]) -&gt; (&amp;mut [[u8; 4]], u32) {</span>
+<span id="L185">-    let (low, top) = a.split_at_mut((a.len() - 1) / 4 * 4);</span>
+<span id="L186">-    (low.as_chunks_mut::&lt;4&gt;().0, word(top))</span>
+<span id="L187">-}</span>
+<span id="L188">-</span>
+<span id="L189">-// Normalized base-2^32 long division. Each quotient digit consumes one</span>
+<span id="L190">-// word from the dividend. A divisor with at least two words leaves room</span>
+<span id="L191">-// for all quotient words, even if the dividend's high word was partial.</span>
+<span id="L192">-fn divide_long(a: &amp;mut [u8], b: &amp;mut [u8], q: &amp;mut [u8], r: &amp;mut [u8]) {</span>
+<span id="L193">-    let (v, v_top) = split_top(b);</span>
+<span id="L194">-    let (u, u_top) = split_top(a);</span>
+<span id="L195">-    let shift = v_top.leading_zeros();</span>
+<span id="L196">-    let head = normalize(v, v_top, shift);</span>
+<span id="L197">-    let mut pair = normalize(u, u_top, shift);</span>
+<span id="L198">-    let digits = u.len() - v.len() + 1;</span>
+<span id="L199">-    for (i, dst) in q[..digits * 4].chunks_exact_mut(4).enumerate().rev() {</span>
+<span id="L200">-        let window = &amp;mut u[i..i + v.len()];</span>
+<span id="L201">-        let mut digit = (pair / head).min(u64::from(u32::MAX));</span>
+<span id="L202">-        let mut borrow = 0;</span>
+<span id="L203">-        for (x, y) in window.iter_mut().zip(v.iter()) {</span>
+<span id="L204">-            let product = digit * u64::from(u32::from_le_bytes(*y)) + borrow;</span>
+<span id="L205">-            let (diff, lost) = u32::from_le_bytes(*x).overflowing_sub(product as u32);</span>
+<span id="L206">-            *x = diff.to_le_bytes();</span>
+<span id="L207">-            borrow = (product &gt;&gt; 32) + u64::from(lost);</span>
+<span id="L208">-        }</span>
+<span id="L209">-        // The leading divisor word is &gt;= 2^31, so the trial digit</span>
+<span id="L210">-        // overestimates by at most two. A wrapped difference is negative.</span>
+<span id="L211">-        pair = pair.wrapping_sub(digit * head + borrow);</span>
+<span id="L212">-        while pair &gt; u64::from(u32::MAX) {</span>
+<span id="L213">-            digit -= 1;</span>
+<span id="L214">-            let mut carry = 0;</span>
+<span id="L215">-            for (x, y) in window.iter_mut().zip(v.iter()) {</span>
+<span id="L216">-                carry += u64::from(u32::from_le_bytes(*x)) + u64::from(u32::from_le_bytes(*y));</span>
+<span id="L217">-                *x = (carry as u32).to_le_bytes();</span>
+<span id="L218">-                carry &gt;&gt;= 32;</span>
+<span id="L219">-            }</span>
+<span id="L220">-            pair = pair.wrapping_add(head + carry);</span>
+<span id="L221">-        }</span>
+<span id="L222">-        dst.copy_from_slice(&amp;(digit as u32).to_le_bytes());</span>
+<span id="L223">-        if i &gt; 0 {</span>
+<span id="L224">-            pair = pair &lt;&lt; 32 | u64::from(u32::from_le_bytes(window[v.len() - 1]));</span>
+<span id="L225">-        }</span>
+<span id="L226">-    }</span>
+<span id="L227">-    let (low, top) = r.split_at_mut(4 * v.len());</span>
+<span id="L228">-    let len = top.len().min(4);</span>
+<span id="L229">-    top[..len].copy_from_slice(&amp;((pair &gt;&gt; shift) as u32).to_le_bytes()[..len]);</span>
+<span id="L230">-    for (x, dst) in u[..v.len()].iter().zip(low.chunks_exact_mut(4)).rev() {</span>
+<span id="L231">-        pair = pair &lt;&lt; 32 | u64::from(u32::from_le_bytes(*x));</span>
+<span id="L232">-        dst.copy_from_slice(&amp;((pair &gt;&gt; shift) as u32).to_le_bytes());</span>
+<span id="L233">-    }</span>
+<span id="L234">-}</span>
+<span id="L235">-</span>
+<span id="L236"> fn unsigned_cmp(a: &amp;[u8], b: &amp;[u8]) -&gt; Ordering {</span>
+<span id="L237">     a.iter().rev().cmp(b.iter().rev())</span>
+<span id="L238"> }</span>
+<span id="L239">-</span>
+<span id="L240">+</span>
+<span id="L241"> fn multiply(a: &amp;[u8], b: &amp;[u8], out: &amp;mut [u8]) -&gt; bool {</span>
+<span id="L242">-    let used = significant(b);</span>
+<span id="L243">-    if used &lt;= 4 {</span>
+<span id="L244">-        // Small constant multipliers are common in hashes and recurrences.</span>
+<span id="L245">-        // There is only one row, so write it directly, including zeroes.</span>
+<span id="L246">-        let factor = u64::from(word(&amp;b[..used]));</span>
+<span id="L247">-        let (input, tail) = a.as_chunks::&lt;4&gt;();</span>
+<span id="L248">-        let (output, rest) = out.as_chunks_mut::&lt;4&gt;();</span>
+<span id="L249">-        let mut carry = 0;</span>
+<span id="L250">-        for (x, dst) in input.iter().zip(output) {</span>
+<span id="L251">-            carry += factor * u64::from(u32::from_le_bytes(*x));</span>
+<span id="L252">-            *dst = (carry as u32).to_le_bytes();</span>
+<span id="L253">-            carry &gt;&gt;= 32;</span>
+<span id="L254">-        }</span>
+<span id="L255">-        for (x, dst) in tail.iter().zip(rest) {</span>
+<span id="L256">-            carry += factor * u64::from(*x);</span>
+<span id="L257">-            *dst = carry as u8;</span>
+<span id="L258">-            carry &gt;&gt;= 8;</span>
+<span id="L259">-        }</span>
+<span id="L260">-        return carry != 0;</span>
+<span id="L261">-    }</span>
+<span id="L262">     out.fill(0);</span>
+<span id="L263">     let mut overflow = false;</span>
+<span id="L264">-    for (i, x) in a.chunks(4).enumerate() {</span>
+<span id="L265">-        let factor = u64::from(word(x));</span>
+<span id="L266">-        if factor == 0 {</span>
+<span id="L267">+    let used = b.iter().rposition(|x| *x != 0).map_or(0, |n| n + 1);</span>
+<span id="L268">+    for (i, x) in a.iter().enumerate() {</span>
+<span id="L269">+        if *x == 0 {</span>
+<span id="L270">             continue;</span>
+<span id="L271">         }</span>
+<span id="L272">-        let dst = &amp;mut out[4 * i..];</span>
+<span id="L273">-        let len = used.min(dst.len());</span>
+<span id="L274">-        overflow |= used &gt; len;</span>
+<span id="L275">-        let mut carry = 0;</span>
+<span id="L276">-        let (words, tail) = dst[..len].as_chunks_mut::&lt;4&gt;();</span>
+<span id="L277">-        for (z, y) in words.iter_mut().zip(b.as_chunks::&lt;4&gt;().0) {</span>
+<span id="L278">-            // (2^32-1)^2 + 2*(2^32-1) still fits in u64.</span>
+<span id="L279">-            carry += factor * u64::from(u32::from_le_bytes(*y)) + u64::from(u32::from_le_bytes(*z));</span>
+<span id="L280">-            *z = (carry as u32).to_le_bytes();</span>
+<span id="L281">-            carry &gt;&gt;= 32;</span>
+<span id="L282">-        }</span>
+<span id="L283">-        for (z, y) in tail.iter_mut().zip(&amp;b[len / 4 * 4..]) {</span>
+<span id="L284">-            carry += factor * u64::from(*y) + u64::from(*z);</span>
+<span id="L285">+        let dst = &amp;mut out[i..];</span>
+<span id="L286">+        let mut carry = 0u16;</span>
+<span id="L287">+        for (z, y) in dst.iter_mut().zip(&amp;b[..used]) {</span>
+<span id="L288">+            carry += u16::from(*x) * u16::from(*y) + u16::from(*z);</span>
+<span id="L289">             *z = carry as u8;</span>
+<span id="L290">             carry &gt;&gt;= 8;</span>
+<span id="L291">         }</span>
+<span id="L292">-        // All previous rows end before this position.</span>
+<span id="L293">-        for byte in dst[len..].iter_mut().take(4) {</span>
+<span id="L294">-            *byte = carry as u8;</span>
+<span id="L295">-            carry &gt;&gt;= 8;</span>
+<span id="L296">-        }</span>
+<span id="L297">-        overflow |= carry != 0;</span>
+<span id="L298">+        if used &lt; dst.len() {</span>
+<span id="L299">+            dst[used] = carry as u8;</span>
+<span id="L300">+        } else {</span>
+<span id="L301">+            overflow |= carry != 0 || used &gt; dst.len();</span>
+<span id="L302">+        }</span>
+<span id="L303">     }</span>
+<span id="L304">     overflow</span>
+<span id="L305"> }</span>
+<span id="L306"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,668 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/system.rs · Eidos</title><meta name="description" content="Eidos · runtime/system.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/system.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Hosted environment and directory services. The output callback receives</span>
+<span id="L2">//! only well-formed UTF-8. Directory names are separated by a NUL byte.</span>
+<span id="L3">use core::ffi::c_void;</span>
+<span id="L4"></span>
+<span id="L5">#[allow(dead_code)]</span>
+<span id="L6">#[derive(Clone, Copy)]</span>
+<span id="L7">#[repr(u32)]</span>
+<span id="L8">pub enum Failure {</span>
+<span id="L9">    InvalidName = 1,</span>
+<span id="L10">    InvalidPath,</span>
+<span id="L11">    NotFound,</span>
+<span id="L12">    AlreadyExists,</span>
+<span id="L13">    PermissionDenied,</span>
+<span id="L14">    InvalidEncoding,</span>
+<span id="L15">    NotDirectory,</span>
+<span id="L16">    NotEmpty,</span>
+<span id="L17">    Unavailable,</span>
+<span id="L18">    Other,</span>
+<span id="L19">    InvalidArgument,</span>
+<span id="L20">}</span>
+<span id="L21">use Failure::*;</span>
+<span id="L22"></span>
+<span id="L23">#[allow(dead_code)]</span>
+<span id="L24">pub const ERRORS: &amp;[&amp;str] = &amp;[</span>
+<span id="L25">    &quot;InvalidName&quot;,</span>
+<span id="L26">    &quot;InvalidPath&quot;,</span>
+<span id="L27">    &quot;NotFound&quot;,</span>
+<span id="L28">    &quot;AlreadyExists&quot;,</span>
+<span id="L29">    &quot;PermissionDenied&quot;,</span>
+<span id="L30">    &quot;InvalidEncoding&quot;,</span>
+<span id="L31">    &quot;NotDirectory&quot;,</span>
+<span id="L32">    &quot;NotEmpty&quot;,</span>
+<span id="L33">    &quot;Unavailable&quot;,</span>
+<span id="L34">    &quot;Other&quot;,</span>
+<span id="L35">    &quot;InvalidArgument&quot;,</span>
+<span id="L36">];</span>
+<span id="L37"></span>
+<span id="L38">#[derive(Clone, Copy, PartialEq)]</span>
+<span id="L39">#[repr(u32)]</span>
+<span id="L40">pub enum Action {</span>
+<span id="L41">    Environment,</span>
+<span id="L42">    Current,</span>
+<span id="L43">    List,</span>
+<span id="L44">    Create,</span>
+<span id="L45">    RemoveEmpty,</span>
+<span id="L46">    RemoveFile,</span>
+<span id="L47">    Run,</span>
+<span id="L48">}</span>
+<span id="L49">use Action::*;</span>
+<span id="L50"></span>
+<span id="L51">#[allow(dead_code)]</span>
+<span id="L52">impl Action {</span>
+<span id="L53">    pub fn by_code(code: u32) -&gt; Option&lt;Self&gt; {</span>
+<span id="L54">        [</span>
+<span id="L55">            Environment,</span>
+<span id="L56">            Current,</span>
+<span id="L57">            List,</span>
+<span id="L58">            Create,</span>
+<span id="L59">            RemoveEmpty,</span>
+<span id="L60">            RemoveFile,</span>
+<span id="L61">            Run,</span>
+<span id="L62">        ]</span>
+<span id="L63">        .get(code as usize)</span>
+<span id="L64">        .copied()</span>
+<span id="L65">    }</span>
+<span id="L66">    pub fn has_text(self) -&gt; bool {</span>
+<span id="L67">        matches!(self, Environment | Current | List)</span>
+<span id="L68">    }</span>
+<span id="L69">    pub fn named(n: &amp;str) -&gt; Option&lt;Self&gt; {</span>
+<span id="L70">        Some(match n {</span>
+<span id="L71">            &quot;Env.get&quot; =&gt; Environment,</span>
+<span id="L72">            &quot;Directory.current&quot; =&gt; Current,</span>
+<span id="L73">            &quot;Directory.readNames&quot; =&gt; List,</span>
+<span id="L74">            &quot;Directory.create&quot; =&gt; Create,</span>
+<span id="L75">            &quot;Directory.removeEmpty&quot; =&gt; RemoveEmpty,</span>
+<span id="L76">            &quot;File.remove&quot; =&gt; RemoveFile,</span>
+<span id="L77">            &quot;Process.invoke&quot; =&gt; Run,</span>
+<span id="L78">            _ =&gt; return None,</span>
+<span id="L79">        })</span>
+<span id="L80">    }</span>
+<span id="L81">}</span>
+<span id="L82"></span>
+<span id="L83">pub fn request(action: Action, input: &amp;str, emit: impl FnMut(&amp;str)) -&gt; Result&lt;i64, Failure&gt; {</span>
+<span id="L84">    if action == Run {</span>
+<span id="L85">        if input.is_empty() || input.starts_with('\0') {</span>
+<span id="L86">            return Err(InvalidArgument);</span>
+<span id="L87">        }</span>
+<span id="L88">        return platform::run(input);</span>
+<span id="L89">    }</span>
+<span id="L90">    if action == Environment {</span>
+<span id="L91">        if input.is_empty() || input.contains(['\0', '=']) {</span>
+<span id="L92">            return Err(InvalidName);</span>
+<span id="L93">        }</span>
+<span id="L94">    } else if action != Current &amp;&amp; (input.is_empty() || input.contains('\0')) {</span>
+<span id="L95">        return Err(InvalidPath);</span>
+<span id="L96">    }</span>
+<span id="L97">    platform::call(action, input, emit).map(|()| 0)</span>
+<span id="L98">}</span>
+<span id="L99"></span>
+<span id="L100">unsafe extern &quot;C&quot; {</span>
+<span id="L101">    fn malloc(size: usize) -&gt; *mut c_void;</span>
+<span id="L102">    fn free(memory: *mut c_void);</span>
+<span id="L103">}</span>
+<span id="L104"></span>
+<span id="L105">// Initialized scratch storage remains owned until the host call and all</span>
+<span id="L106">// conversions finish. No pointers escape through the UTF-8 sink.</span>
+<span id="L107">struct Buffer&lt;T&gt;(*mut T, usize);</span>
+<span id="L108">impl&lt;T: Copy + Default&gt; Buffer&lt;T&gt; {</span>
+<span id="L109">    fn new(n: usize) -&gt; Result&lt;Self, Failure&gt; {</span>
+<span id="L110">        if align_of::&lt;T&gt;() &gt; align_of::&lt;u64&gt;() {</span>
+<span id="L111">            return Err(Other);</span>
+<span id="L112">        }</span>
+<span id="L113">        let size = n</span>
+<span id="L114">            .checked_mul(size_of::&lt;T&gt;())</span>
+<span id="L115">            .filter(|&amp;n| n &gt; 0 &amp;&amp; n &lt;= isize::MAX as usize)</span>
+<span id="L116">            .ok_or(Other)?;</span>
+<span id="L117">        // SAFETY: the buffer holds bytes or u16 units, both zero-initializable.</span>
+<span id="L118">        let data = unsafe { malloc(size).cast::&lt;T&gt;() };</span>
+<span id="L119">        if data.is_null() {</span>
+<span id="L120">            return Err(Other);</span>
+<span id="L121">        }</span>
+<span id="L122">        for i in 0..n {</span>
+<span id="L123">            // SAFETY: initialize each element once before exposing a slice.</span>
+<span id="L124">            unsafe { data.add(i).write(T::default()) }</span>
+<span id="L125">        }</span>
+<span id="L126">        Ok(Self(data, n))</span>
+<span id="L127">    }</span>
+<span id="L128">    fn slice(&amp;mut self) -&gt; &amp;mut [T] {</span>
+<span id="L129">        // SAFETY: the allocation is initialized and exclusively borrowed.</span>
+<span id="L130">        unsafe { core::slice::from_raw_parts_mut(self.0, self.1) }</span>
+<span id="L131">    }</span>
+<span id="L132">}</span>
+<span id="L133">impl&lt;T&gt; Drop for Buffer&lt;T&gt; {</span>
+<span id="L134">    fn drop(&amp;mut self) {</span>
+<span id="L135">        // SAFETY: the buffer owns the original malloc pointer.</span>
+<span id="L136">        unsafe { free(self.0.cast()) }</span>
+<span id="L137">    }</span>
+<span id="L138">}</span>
+<span id="L139"></span>
+<span id="L140">#[cfg(windows)]</span>
+<span id="L141">mod platform {</span>
+<span id="L142">    use super::*;</span>
+<span id="L143">    #[repr(C)]</span>
+<span id="L144">    struct FindData {</span>
+<span id="L145">        metadata: [u32; 11],</span>
+<span id="L146">        name: [u16; 260],</span>
+<span id="L147">        alternate: [u16; 14],</span>
+<span id="L148">    }</span>
+<span id="L149">    unsafe extern &quot;system&quot; {</span>
+<span id="L150">        fn GetLastError() -&gt; u32;</span>
+<span id="L151">        fn SetLastError(error: u32);</span>
+<span id="L152">        fn GetEnvironmentVariableW(name: *const u16, dst: *mut u16, n: u32) -&gt; u32;</span>
+<span id="L153">        fn GetCurrentDirectoryW(n: u32, dst: *mut u16) -&gt; u32;</span>
+<span id="L154">        fn GetFileAttributesW(path: *const u16) -&gt; u32;</span>
+<span id="L155">        fn CreateDirectoryW(path: *const u16, attributes: *const c_void) -&gt; i32;</span>
+<span id="L156">        fn RemoveDirectoryW(path: *const u16) -&gt; i32;</span>
+<span id="L157">        fn DeleteFileW(path: *const u16) -&gt; i32;</span>
+<span id="L158">        fn FindFirstFileW(path: *const u16, data: *mut FindData) -&gt; *mut c_void;</span>
+<span id="L159">        fn FindNextFileW(handle: *mut c_void, data: *mut FindData) -&gt; i32;</span>
+<span id="L160">        fn FindClose(handle: *mut c_void) -&gt; i32;</span>
+<span id="L161">    }</span>
+<span id="L162"></span>
+<span id="L163">    #[repr(C)]</span>
+<span id="L164">    struct StartupInfo {</span>
+<span id="L165">        size: u32,</span>
+<span id="L166">        reserved: *mut u16,</span>
+<span id="L167">        desktop: *mut u16,</span>
+<span id="L168">        title: *mut u16,</span>
+<span id="L169">        x: u32,</span>
+<span id="L170">        y: u32,</span>
+<span id="L171">        width: u32,</span>
+<span id="L172">        height: u32,</span>
+<span id="L173">        columns: u32,</span>
+<span id="L174">        rows: u32,</span>
+<span id="L175">        attributes: u32,</span>
+<span id="L176">        flags: u32,</span>
+<span id="L177">        show: u16,</span>
+<span id="L178">        reserved_count: u16,</span>
+<span id="L179">        extra: *mut u8,</span>
+<span id="L180">        stdin: *mut c_void,</span>
+<span id="L181">        stdout: *mut c_void,</span>
+<span id="L182">        stderr: *mut c_void,</span>
+<span id="L183">    }</span>
+<span id="L184">    #[repr(C)]</span>
+<span id="L185">    struct ProcessInfo {</span>
+<span id="L186">        process: *mut c_void,</span>
+<span id="L187">        thread: *mut c_void,</span>
+<span id="L188">        pid: u32,</span>
+<span id="L189">        tid: u32,</span>
+<span id="L190">    }</span>
+<span id="L191">    unsafe extern &quot;system&quot; {</span>
+<span id="L192">        fn CreateProcessW(</span>
+<span id="L193">            app: *const u16,</span>
+<span id="L194">            command: *mut u16,</span>
+<span id="L195">            process_security: *const c_void,</span>
+<span id="L196">            thread_security: *const c_void,</span>
+<span id="L197">            inherit: i32,</span>
+<span id="L198">            flags: u32,</span>
+<span id="L199">            environment: *const c_void,</span>
+<span id="L200">            cwd: *const u16,</span>
+<span id="L201">            start: *mut StartupInfo,</span>
+<span id="L202">            info: *mut ProcessInfo,</span>
+<span id="L203">        ) -&gt; i32;</span>
+<span id="L204">        fn WaitForSingleObject(handle: *mut c_void, timeout: u32) -&gt; u32;</span>
+<span id="L205">        fn GetExitCodeProcess(handle: *mut c_void, code: *mut u32) -&gt; i32;</span>
+<span id="L206">        fn CloseHandle(handle: *mut c_void) -&gt; i32;</span>
+<span id="L207">    }</span>
+<span id="L208"></span>
+<span id="L209">    // Encode every argument separately using the Windows CRT quoting rules.</span>
+<span id="L210">    fn command_line(input: &amp;str) -&gt; Result&lt;Buffer&lt;u16&gt;, Failure&gt; {</span>
+<span id="L211">        let program = input.split('\0').next().ok_or(InvalidArgument)?;</span>
+<span id="L212">        if program.contains('&quot;') {</span>
+<span id="L213">            return Err(InvalidArgument);</span>
+<span id="L214">        }</span>
+<span id="L215">        let mut data = Buffer::&lt;u16&gt;::new((input.len().saturating_mul(3) + 4).min(32767))?;</span>
+<span id="L216">        let mut dst = data.slice().iter_mut();</span>
+<span id="L217">        let mut push = |unit| {</span>
+<span id="L218">            *dst.next().ok_or(InvalidArgument)? = unit;</span>
+<span id="L219">            Ok::&lt;(), Failure&gt;(())</span>
+<span id="L220">        };</span>
+<span id="L221">        for (i, arg) in input.split('\0').enumerate() {</span>
+<span id="L222">            if i != 0 {</span>
+<span id="L223">                push(32)?</span>
+<span id="L224">            }</span>
+<span id="L225">            push(34)?;</span>
+<span id="L226">            let mut slashes = 0;</span>
+<span id="L227">            for unit in arg.encode_utf16() {</span>
+<span id="L228">                if unit == 92 {</span>
+<span id="L229">                    slashes += 1;</span>
+<span id="L230">                    continue;</span>
+<span id="L231">                }</span>
+<span id="L232">                let repeat = if unit == 34 { slashes * 2 + 1 } else { slashes };</span>
+<span id="L233">                for _ in 0..repeat {</span>
+<span id="L234">                    push(92)?</span>
+<span id="L235">                }</span>
+<span id="L236">                slashes = 0;</span>
+<span id="L237">                push(unit)?;</span>
+<span id="L238">            }</span>
+<span id="L239">            for _ in 0..(if i == 0 { slashes } else { slashes * 2 }) {</span>
+<span id="L240">                push(92)?</span>
+<span id="L241">            }</span>
+<span id="L242">            push(34)?;</span>
+<span id="L243">        }</span>
+<span id="L244">        push(0)?;</span>
+<span id="L245">        Ok(data)</span>
+<span id="L246">    }</span>
+<span id="L247"></span>
+<span id="L248">    pub(super) fn run(input: &amp;str) -&gt; Result&lt;i64, Failure&gt; {</span>
+<span id="L249">        use core::ptr::null;</span>
+<span id="L250">        let command = command_line(input)?;</span>
+<span id="L251">        // SAFETY: both Win32 records consist solely of integers and raw pointers.</span>
+<span id="L252">        let mut start: StartupInfo = unsafe { core::mem::zeroed() };</span>
+<span id="L253">        start.size = size_of::&lt;StartupInfo&gt;() as u32;</span>
+<span id="L254">        let mut info: ProcessInfo = unsafe { core::mem::zeroed() };</span>
+<span id="L255">        // SAFETY: the command is writable and terminated. No shell, custom</span>
+<span id="L256">        // security attributes, environment or working directory are supplied.</span>
+<span id="L257">        let started = unsafe {</span>
+<span id="L258">            CreateProcessW(</span>
+<span id="L259">                null(),</span>
+<span id="L260">                command.0,</span>
+<span id="L261">                null(),</span>
+<span id="L262">                null(),</span>
+<span id="L263">                0,</span>
+<span id="L264">                0,</span>
+<span id="L265">                null(),</span>
+<span id="L266">                null(),</span>
+<span id="L267">                &amp;mut start,</span>
+<span id="L268">                &amp;mut info,</span>
+<span id="L269">            )</span>
+<span id="L270">        };</span>
+<span id="L271">        if started == 0 {</span>
+<span id="L272">            return Err(failure(unsafe { GetLastError() }));</span>
+<span id="L273">        }</span>
+<span id="L274">        let mut code = 0;</span>
+<span id="L275">        // SAFETY: close both handles even if waiting or querying fails.</span>
+<span id="L276">        unsafe {</span>
+<span id="L277">            CloseHandle(info.thread);</span>
+<span id="L278">            let ok = WaitForSingleObject(info.process, u32::MAX) == 0</span>
+<span id="L279">                &amp;&amp; GetExitCodeProcess(info.process, &amp;mut code) != 0;</span>
+<span id="L280">            let result = if ok {</span>
+<span id="L281">                Ok(i64::from(code))</span>
+<span id="L282">            } else {</span>
+<span id="L283">                Err(failure(GetLastError()))</span>
+<span id="L284">            };</span>
+<span id="L285">            CloseHandle(info.process);</span>
+<span id="L286">            result</span>
+<span id="L287">        }</span>
+<span id="L288">    }</span>
+<span id="L289"></span>
+<span id="L290">    fn failure(code: u32) -&gt; Failure {</span>
+<span id="L291">        match code {</span>
+<span id="L292">            2 | 3 | 203 =&gt; NotFound,</span>
+<span id="L293">            5 | 32 =&gt; PermissionDenied,</span>
+<span id="L294">            80 | 183 =&gt; AlreadyExists,</span>
+<span id="L295">            123 | 161 | 206 =&gt; InvalidPath,</span>
+<span id="L296">            145 =&gt; NotEmpty,</span>
+<span id="L297">            267 =&gt; NotDirectory,</span>
+<span id="L298">            _ =&gt; Other,</span>
+<span id="L299">        }</span>
+<span id="L300">    }</span>
+<span id="L301"></span>
+<span id="L302">    fn write(units: &amp;[u16], emit: &amp;mut impl FnMut(&amp;str)) -&gt; Result&lt;(), Failure&gt; {</span>
+<span id="L303">        for scalar in char::decode_utf16(units.iter().copied()) {</span>
+<span id="L304">            emit(</span>
+<span id="L305">                scalar</span>
+<span id="L306">                    .map_err(|_| InvalidEncoding)?</span>
+<span id="L307">                    .encode_utf8(&amp;mut [0; 4]),</span>
+<span id="L308">            );</span>
+<span id="L309">        }</span>
+<span id="L310">        Ok(())</span>
+<span id="L311">    }</span>
+<span id="L312"></span>
+<span id="L313">    fn list(path: &amp;mut Buffer&lt;u16&gt;, n: usize, emit: &amp;mut impl FnMut(&amp;str)) -&gt; Result&lt;(), Failure&gt; {</span>
+<span id="L314">        // SAFETY: the path is terminated and has two spare units for the suffix.</span>
+<span id="L315">        let attr = unsafe { GetFileAttributesW(path.0) };</span>
+<span id="L316">        if attr == u32::MAX {</span>
+<span id="L317">            return Err(failure(unsafe { GetLastError() }));</span>
+<span id="L318">        }</span>
+<span id="L319">        if attr &amp; 16 == 0 {</span>
+<span id="L320">            return Err(NotDirectory);</span>
+<span id="L321">        }</span>
+<span id="L322">        let p = path.slice();</span>
+<span id="L323">        let mut i = n;</span>
+<span id="L324">        if !matches!(p[n - 1], 47 | 92 | 58) {</span>
+<span id="L325">            p[i] = 92;</span>
+<span id="L326">            i += 1</span>
+<span id="L327">        }</span>
+<span id="L328">        p[i] = 42;</span>
+<span id="L329">        let mut data = FindData {</span>
+<span id="L330">            metadata: [0; 11],</span>
+<span id="L331">            name: [0; 260],</span>
+<span id="L332">            alternate: [0; 14],</span>
+<span id="L333">        };</span>
+<span id="L334">        // SAFETY: FindData matches the Windows wide directory record layout.</span>
+<span id="L335">        let handle = unsafe { FindFirstFileW(path.0, &amp;mut data) };</span>
+<span id="L336">        if handle as isize == -1 {</span>
+<span id="L337">            let code = unsafe { GetLastError() };</span>
+<span id="L338">            return if code == 2 {</span>
+<span id="L339">                Ok(())</span>
+<span id="L340">            } else {</span>
+<span id="L341">                Err(failure(code))</span>
+<span id="L342">            };</span>
+<span id="L343">        }</span>
+<span id="L344">        let mut first = true;</span>
+<span id="L345">        let result = loop {</span>
+<span id="L346">            let end = data</span>
+<span id="L347">                .name</span>
+<span id="L348">                .iter()</span>
+<span id="L349">                .position(|&amp;u| u == 0)</span>
+<span id="L350">                .unwrap_or(data.name.len());</span>
+<span id="L351">            let units = &amp;data.name[..end];</span>
+<span id="L352">            if units != [46] &amp;&amp; units != [46, 46] {</span>
+<span id="L353">                if !first {</span>
+<span id="L354">                    emit(&quot;\0&quot;)</span>
+<span id="L355">                }</span>
+<span id="L356">                first = false;</span>
+<span id="L357">                if let Err(e) = write(units, emit) {</span>
+<span id="L358">                    break Err(e);</span>
+<span id="L359">                }</span>
+<span id="L360">            }</span>
+<span id="L361">            // SAFETY: this loop has sole ownership of the enumeration handle.</span>
+<span id="L362">            if unsafe { FindNextFileW(handle, &amp;mut data) } == 0 {</span>
+<span id="L363">                let code = unsafe { GetLastError() };</span>
+<span id="L364">                break if code == 18 {</span>
+<span id="L365">                    Ok(())</span>
+<span id="L366">                } else {</span>
+<span id="L367">                    Err(failure(code))</span>
+<span id="L368">                };</span>
+<span id="L369">            }</span>
+<span id="L370">        };</span>
+<span id="L371">        let closed = unsafe { FindClose(handle) } != 0;</span>
+<span id="L372">        result.and(if closed { Ok(()) } else { Err(Other) })</span>
+<span id="L373">    }</span>
+<span id="L374"></span>
+<span id="L375">    pub(super) fn call(</span>
+<span id="L376">        action: Action,</span>
+<span id="L377">        input: &amp;str,</span>
+<span id="L378">        mut emit: impl FnMut(&amp;str),</span>
+<span id="L379">    ) -&gt; Result&lt;(), Failure&gt; {</span>
+<span id="L380">        let mut path = Buffer::&lt;u16&gt;::new(input.len().checked_add(3).ok_or(Other)?)?;</span>
+<span id="L381">        let mut n = 0;</span>
+<span id="L382">        for (dst, unit) in path.slice().iter_mut().zip(input.encode_utf16()) {</span>
+<span id="L383">            *dst = unit;</span>
+<span id="L384">            n += 1</span>
+<span id="L385">        }</span>
+<span id="L386">        if action == List {</span>
+<span id="L387">            return list(&amp;mut path, n, &amp;mut emit);</span>
+<span id="L388">        }</span>
+<span id="L389">        if matches!(action, Environment | Current) {</span>
+<span id="L390">            let mut capacity = 256_u32;</span>
+<span id="L391">            loop {</span>
+<span id="L392">                let mut buf = Buffer::&lt;u16&gt;::new(capacity as usize)?;</span>
+<span id="L393">                // SAFETY: both APIs receive the actual capacity in UTF-16 units.</span>
+<span id="L394">                let count = unsafe {</span>
+<span id="L395">                    SetLastError(0);</span>
+<span id="L396">                    if action == Environment {</span>
+<span id="L397">                        GetEnvironmentVariableW(path.0, buf.0, capacity)</span>
+<span id="L398">                    } else {</span>
+<span id="L399">                        GetCurrentDirectoryW(capacity, buf.0)</span>
+<span id="L400">                    }</span>
+<span id="L401">                };</span>
+<span id="L402">                if count == 0 {</span>
+<span id="L403">                    let code = unsafe { GetLastError() };</span>
+<span id="L404">                    return if action == Environment &amp;&amp; code == 0 {</span>
+<span id="L405">                        Ok(())</span>
+<span id="L406">                    } else {</span>
+<span id="L407">                        Err(failure(code))</span>
+<span id="L408">                    };</span>
+<span id="L409">                }</span>
+<span id="L410">                if count &lt; capacity {</span>
+<span id="L411">                    return write(&amp;buf.slice()[..count as usize], &amp;mut emit);</span>
+<span id="L412">                }</span>
+<span id="L413">                capacity = count.checked_add(1).ok_or(Other)?;</span>
+<span id="L414">            }</span>
+<span id="L415">        }</span>
+<span id="L416">        // SAFETY: path is a terminated buffer kept alive through the call.</span>
+<span id="L417">        let ok = unsafe {</span>
+<span id="L418">            match action {</span>
+<span id="L419">                Create =&gt; CreateDirectoryW(path.0, core::ptr::null()),</span>
+<span id="L420">                RemoveEmpty =&gt; RemoveDirectoryW(path.0),</span>
+<span id="L421">                RemoveFile =&gt; DeleteFileW(path.0),</span>
+<span id="L422">                _ =&gt; return Err(Unavailable),</span>
+<span id="L423">            }</span>
+<span id="L424">        };</span>
+<span id="L425">        if ok == 0 {</span>
+<span id="L426">            Err(failure(unsafe { GetLastError() }))</span>
+<span id="L427">        } else {</span>
+<span id="L428">            Ok(())</span>
+<span id="L429">        }</span>
+<span id="L430">    }</span>
+<span id="L431">}</span>
+<span id="L432"></span>
+<span id="L433">#[cfg(any(target_os = &quot;linux&quot;, target_os = &quot;android&quot;))]</span>
+<span id="L434">mod platform {</span>
+<span id="L435">    use super::*;</span>
+<span id="L436">    use core::ffi::{CStr, c_char};</span>
+<span id="L437">    unsafe extern &quot;C&quot; {</span>
+<span id="L438">        #[cfg_attr(target_os = &quot;linux&quot;, link_name = &quot;__errno_location&quot;)]</span>
+<span id="L439">        #[cfg_attr(target_os = &quot;android&quot;, link_name = &quot;__errno&quot;)]</span>
+<span id="L440">        fn errno_slot() -&gt; *mut i32;</span>
+<span id="L441">        fn getenv(name: *const c_char) -&gt; *const c_char;</span>
+<span id="L442">        fn getcwd(dst: *mut c_char, n: usize) -&gt; *mut c_char;</span>
+<span id="L443">        fn mkdir(path: *const c_char, mode: u32) -&gt; i32;</span>
+<span id="L444">        fn rmdir(path: *const c_char) -&gt; i32;</span>
+<span id="L445">        fn unlink(path: *const c_char) -&gt; i32;</span>
+<span id="L446">        fn opendir(path: *const c_char) -&gt; *mut c_void;</span>
+<span id="L447">        fn readdir(dir: *mut c_void) -&gt; *const u8;</span>
+<span id="L448">        fn closedir(dir: *mut c_void) -&gt; i32;</span>
+<span id="L449">    }</span>
+<span id="L450">    fn failure(n: i32) -&gt; Failure {</span>
+<span id="L451">        match n {</span>
+<span id="L452">            1 | 13 =&gt; PermissionDenied,</span>
+<span id="L453">            2 =&gt; NotFound,</span>
+<span id="L454">            17 =&gt; AlreadyExists,</span>
+<span id="L455">            20 =&gt; NotDirectory,</span>
+<span id="L456">            22 | 36 =&gt; InvalidPath,</span>
+<span id="L457">            39 =&gt; NotEmpty,</span>
+<span id="L458">            _ =&gt; Other,</span>
+<span id="L459">        }</span>
+<span id="L460">    }</span>
+<span id="L461">    #[cfg(target_os = &quot;linux&quot;)]</span>
+<span id="L462">    pub(super) fn run(input: &amp;str) -&gt; Result&lt;i64, Failure&gt; {</span>
+<span id="L463">        unsafe extern &quot;C&quot; {</span>
+<span id="L464">            static mut environ: *mut *mut c_char;</span>
+<span id="L465">            fn posix_spawnp(</span>
+<span id="L466">                pid: *mut i32,</span>
+<span id="L467">                program: *const c_char,</span>
+<span id="L468">                actions: *const c_void,</span>
+<span id="L469">                attrs: *const c_void,</span>
+<span id="L470">                argv: *const *mut c_char,</span>
+<span id="L471">                envp: *const *mut c_char,</span>
+<span id="L472">            ) -&gt; i32;</span>
+<span id="L473">            fn waitpid(pid: i32, status: *mut i32, flags: i32) -&gt; i32;</span>
+<span id="L474">        }</span>
+<span id="L475">        let mut strings = Buffer::&lt;u8&gt;::new(input.len() + 1)?;</span>
+<span id="L476">        strings.slice()[..input.len()].copy_from_slice(input.as_bytes());</span>
+<span id="L477">        let mut argv = Buffer::&lt;*mut c_char&gt;::new(input.split('\0').count() + 1)?;</span>
+<span id="L478">        let mut offset = 0;</span>
+<span id="L479">        for (slot, arg) in argv.slice().iter_mut().zip(input.split('\0')) {</span>
+<span id="L480">            *slot = strings.0.wrapping_add(offset).cast();</span>
+<span id="L481">            offset += arg.len() + 1;</span>
+<span id="L482">        }</span>
+<span id="L483">        let mut pid = 0;</span>
+<span id="L484">        // SAFETY: argv is terminated and all argument storage lives through</span>
+<span id="L485">        // spawn. The Eidos API offers no concurrent environment mutation.</span>
+<span id="L486">        let err = unsafe {</span>
+<span id="L487">            posix_spawnp(</span>
+<span id="L488">                &amp;mut pid,</span>
+<span id="L489">                strings.0.cast(),</span>
+<span id="L490">                core::ptr::null(),</span>
+<span id="L491">                core::ptr::null(),</span>
+<span id="L492">                argv.0,</span>
+<span id="L493">                environ,</span>
+<span id="L494">            )</span>
+<span id="L495">        };</span>
+<span id="L496">        if err != 0 {</span>
+<span id="L497">            return Err(failure(err));</span>
+<span id="L498">        }</span>
+<span id="L499">        let mut status = 0;</span>
+<span id="L500">        loop {</span>
+<span id="L501">            // SAFETY: pid was returned by spawn and status is a writable int.</span>
+<span id="L502">            let waited = unsafe { waitpid(pid, &amp;mut status, 0) };</span>
+<span id="L503">            if waited &lt; 0 {</span>
+<span id="L504">                let e = errno();</span>
+<span id="L505">                if e == 4 {</span>
+<span id="L506">                    continue;</span>
+<span id="L507">                }</span>
+<span id="L508">                return Err(failure(e));</span>
+<span id="L509">            }</span>
+<span id="L510">            let signal = status &amp; 127;</span>
+<span id="L511">            if signal == 127 {</span>
+<span id="L512">                continue;</span>
+<span id="L513">            }</span>
+<span id="L514">            return Ok(if signal == 0 {</span>
+<span id="L515">                i64::from((status &gt;&gt; 8) &amp; 255)</span>
+<span id="L516">            } else {</span>
+<span id="L517">                -i64::from(signal)</span>
+<span id="L518">            });</span>
+<span id="L519">        }</span>
+<span id="L520">    }</span>
+<span id="L521">    #[cfg(not(target_os = &quot;linux&quot;))]</span>
+<span id="L522">    pub(super) fn run(_: &amp;str) -&gt; Result&lt;i64, Failure&gt; {</span>
+<span id="L523">        Err(Unavailable)</span>
+<span id="L524">    }</span>
+<span id="L525"></span>
+<span id="L526">    fn errno() -&gt; i32 {</span>
+<span id="L527">        // SAFETY: errno_slot returns the current thread's error number.</span>
+<span id="L528">        unsafe { *errno_slot() }</span>
+<span id="L529">    }</span>
+<span id="L530">    fn list(path: *const c_char, emit: &amp;mut impl FnMut(&amp;str)) -&gt; Result&lt;(), Failure&gt; {</span>
+<span id="L531">        // SAFETY: the caller keeps a terminated path alive for this operation.</span>
+<span id="L532">        let stream = unsafe { opendir(path) };</span>
+<span id="L533">        if stream.is_null() {</span>
+<span id="L534">            return Err(failure(errno()));</span>
+<span id="L535">        }</span>
+<span id="L536">        let mut first = true;</span>
+<span id="L537">        let result = loop {</span>
+<span id="L538">            // SAFETY: the stream is local. Read this entry before advancing.</span>
+<span id="L539">            let entry = unsafe {</span>
+<span id="L540">                *errno_slot() = 0;</span>
+<span id="L541">                readdir(stream)</span>
+<span id="L542">            };</span>
+<span id="L543">            if entry.is_null() {</span>
+<span id="L544">                let code = errno();</span>
+<span id="L545">                break if code == 0 {</span>
+<span id="L546">                    Ok(())</span>
+<span id="L547">                } else {</span>
+<span id="L548">                    Err(failure(code))</span>
+<span id="L549">                };</span>
+<span id="L550">            }</span>
+<span id="L551">            // Linux LP64 dirent starts with ino64, off64, reclen and type.</span>
+<span id="L552">            // The variable-sized d_name ends at the first NUL.</span>
+<span id="L553">            let name = unsafe { CStr::from_ptr(entry.add(19).cast()) };</span>
+<span id="L554">            let Ok(name) = name.to_str() else {</span>
+<span id="L555">                break Err(InvalidEncoding);</span>
+<span id="L556">            };</span>
+<span id="L557">            if name == &quot;.&quot; || name == &quot;..&quot; {</span>
+<span id="L558">                continue;</span>
+<span id="L559">            }</span>
+<span id="L560">            if !first {</span>
+<span id="L561">                emit(&quot;\0&quot;)</span>
+<span id="L562">            }</span>
+<span id="L563">            first = false;</span>
+<span id="L564">            emit(name);</span>
+<span id="L565">        };</span>
+<span id="L566">        // SAFETY: every exit path closes the stream exactly once.</span>
+<span id="L567">        let closed = unsafe { closedir(stream) } == 0;</span>
+<span id="L568">        result.and(if closed { Ok(()) } else { Err(Other) })</span>
+<span id="L569">    }</span>
+<span id="L570">    pub(super) fn call(</span>
+<span id="L571">        action: Action,</span>
+<span id="L572">        input: &amp;str,</span>
+<span id="L573">        mut emit: impl FnMut(&amp;str),</span>
+<span id="L574">    ) -&gt; Result&lt;(), Failure&gt; {</span>
+<span id="L575">        let mut buf = Buffer::&lt;u8&gt;::new(input.len() + 1)?;</span>
+<span id="L576">        buf.slice()[..input.len()].copy_from_slice(input.as_bytes());</span>
+<span id="L577">        let path = buf.0.cast();</span>
+<span id="L578">        match action {</span>
+<span id="L579">            Environment =&gt; {</span>
+<span id="L580">                // SAFETY: the runtime never mutates the environment. Copy the</span>
+<span id="L581">                // result synchronously while the process environment is stable.</span>
+<span id="L582">                let value = unsafe { getenv(path) };</span>
+<span id="L583">                if value.is_null() {</span>
+<span id="L584">                    return Err(NotFound);</span>
+<span id="L585">                }</span>
+<span id="L586">                emit(</span>
+<span id="L587">                    unsafe { CStr::from_ptr(value) }</span>
+<span id="L588">                        .to_str()</span>
+<span id="L589">                        .map_err(|_| InvalidEncoding)?,</span>
+<span id="L590">                );</span>
+<span id="L591">                Ok(())</span>
+<span id="L592">            }</span>
+<span id="L593">            Current =&gt; {</span>
+<span id="L594">                let mut n = 256;</span>
+<span id="L595">                loop {</span>
+<span id="L596">                    let out = Buffer::&lt;u8&gt;::new(n)?;</span>
+<span id="L597">                    // SAFETY: getcwd writes a terminated string on success.</span>
+<span id="L598">                    if !unsafe { getcwd(out.0.cast(), n) }.is_null() {</span>
+<span id="L599">                        emit(</span>
+<span id="L600">                            unsafe { CStr::from_ptr(out.0.cast()) }</span>
+<span id="L601">                                .to_str()</span>
+<span id="L602">                                .map_err(|_| InvalidEncoding)?,</span>
+<span id="L603">                        );</span>
+<span id="L604">                        return Ok(());</span>
+<span id="L605">                    }</span>
+<span id="L606">                    let code = errno();</span>
+<span id="L607">                    if code != 34 {</span>
+<span id="L608">                        return Err(failure(code));</span>
+<span id="L609">                    }</span>
+<span id="L610">                    n = n.checked_mul(2).ok_or(Other)?;</span>
+<span id="L611">                }</span>
+<span id="L612">            }</span>
+<span id="L613">            List =&gt; list(path, &amp;mut emit),</span>
+<span id="L614">            _ =&gt; {</span>
+<span id="L615">                // SAFETY: path is terminated, and mkdir respects the process umask.</span>
+<span id="L616">                let status = unsafe {</span>
+<span id="L617">                    match action {</span>
+<span id="L618">                        Create =&gt; mkdir(path, 0o777),</span>
+<span id="L619">                        RemoveEmpty =&gt; rmdir(path),</span>
+<span id="L620">                        RemoveFile =&gt; unlink(path),</span>
+<span id="L621">                        _ =&gt; return Err(Unavailable),</span>
+<span id="L622">                    }</span>
+<span id="L623">                };</span>
+<span id="L624">                if status == 0 {</span>
+<span id="L625">                    Ok(())</span>
+<span id="L626">                } else {</span>
+<span id="L627">                    Err(failure(errno()))</span>
+<span id="L628">                }</span>
+<span id="L629">            }</span>
+<span id="L630">        }</span>
+<span id="L631">    }</span>
+<span id="L632">}</span>
+<span id="L633"></span>
+<span id="L634">#[cfg(not(any(windows, target_os = &quot;linux&quot;, target_os = &quot;android&quot;)))]</span>
+<span id="L635">mod platform {</span>
+<span id="L636">    use super::*;</span>
+<span id="L637">    pub(super) fn run(_: &amp;str) -&gt; Result&lt;i64, Failure&gt; {</span>
+<span id="L638">        Err(Unavailable)</span>
+<span id="L639">    }</span>
+<span id="L640">    pub(super) fn call(_: Action, _: &amp;str, _: impl FnMut(&amp;str)) -&gt; Result&lt;(), Failure&gt; {</span>
+<span id="L641">        Err(Unavailable)</span>
+<span id="L642">    }</span>
+<span id="L643">}</span>
+<span id="L644"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

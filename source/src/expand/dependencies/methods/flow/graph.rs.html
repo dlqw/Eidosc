@@ -1,0 +1,296 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/expand/dependencies/methods/flow/graph.rs · Eidos</title><meta name="description" content="Eidos · src/expand/dependencies/methods/flow/graph.rs">
+<link rel="icon" href="../../../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../../../../en/source/src/expand/dependencies/methods/flow/graph.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../../../assets/style.css"><script defer src="../../../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../../../playground.html">Playground</a><a href="../../../../../../examples.html">示例</a><a href="../../../../../../docs/compiler.html">文档</a><a href="../../../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../../../en/source/src/expand/dependencies/methods/flow/graph.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/expand/dependencies/methods/flow/graph.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Paths carry a stack of enclosing fields and a separate call context.</span>
+<span id="L2">//! A value passed through an identity function returns to the same call.</span>
+<span id="L3">//! A package created inside a helper can instead reach any of its callers.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">pub(super) type Place = usize;</span>
+<span id="L7">pub(super) const ESCAPE: Place = 0;</span>
+<span id="L8"></span>
+<span id="L9">#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L10">pub(super) enum Sink {</span>
+<span id="L11">    Receiver(String),</span>
+<span id="L12">    Apply(usize),</span>
+<span id="L13">    Escape,</span>
+<span id="L14">}</span>
+<span id="L15"></span>
+<span id="L16">#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L17">pub(super) enum Field {</span>
+<span id="L18">    Product(Option&lt;String&gt;, usize),</span>
+<span id="L19">    Element(Option&lt;usize&gt;),</span>
+<span id="L20">    Indexed(Place),</span>
+<span id="L21">}</span>
+<span id="L22"></span>
+<span id="L23">impl Field {</span>
+<span id="L24">    fn matches(&amp;self, other: &amp;Self) -&gt; bool {</span>
+<span id="L25">        match (self, other) {</span>
+<span id="L26">            (Self::Element(None), Self::Element(_)) | (Self::Element(_), Self::Element(None)) =&gt; {</span>
+<span id="L27">                true</span>
+<span id="L28">            }</span>
+<span id="L29">            _ =&gt; self == other,</span>
+<span id="L30">        }</span>
+<span id="L31">    }</span>
+<span id="L32">}</span>
+<span id="L33"></span>
+<span id="L34">#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L35">struct Call {</span>
+<span id="L36">    output: Place,</span>
+<span id="L37">    site: usize,</span>
+<span id="L38">}</span>
+<span id="L39"></span>
+<span id="L40">enum Step {</span>
+<span id="L41">    Copy,</span>
+<span id="L42">    Wrap(Field),</span>
+<span id="L43">    Read(Field),</span>
+<span id="L44">    Enter(Call),</span>
+<span id="L45">    Leave(Call),</span>
+<span id="L46">}</span>
+<span id="L47"></span>
+<span id="L48">#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L49">pub(super) struct Path {</span>
+<span id="L50">    fields: Vec&lt;(Place, Field)&gt;,</span>
+<span id="L51">    calls: Vec&lt;Call&gt;,</span>
+<span id="L52">    returns: Vec&lt;Call&gt;,</span>
+<span id="L53">}</span>
+<span id="L54"></span>
+<span id="L55">impl Path {</span>
+<span id="L56">    // Only substitute arguments on this value's actual call path. Arrays</span>
+<span id="L57">    // created inside a callee may not have entered via a call edge.</span>
+<span id="L58">    fn resolve(&amp;self, field: &amp;Field, graph: &amp;Graph) -&gt; Field {</span>
+<span id="L59">        let Field::Indexed(mut param) = *field else {</span>
+<span id="L60">            return field.clone();</span>
+<span id="L61">        };</span>
+<span id="L62">        for call in self.calls.iter().rev() {</span>
+<span id="L63">            if let Some(index) = graph.indices[call.site].get(&amp;param) {</span>
+<span id="L64">                match index {</span>
+<span id="L65">                    Index::Literal(i) =&gt; return Field::Element(Some(*i)),</span>
+<span id="L66">                    Index::Parameter(p) =&gt; param = *p,</span>
+<span id="L67">                    Index::Unknown =&gt; break,</span>
+<span id="L68">                }</span>
+<span id="L69">            }</span>
+<span id="L70">        }</span>
+<span id="L71">        Field::Element(None)</span>
+<span id="L72">    }</span>
+<span id="L73"></span>
+<span id="L74">    // Recursive growth may escape. Mismatched fields cannot.</span>
+<span id="L75">    fn follow(</span>
+<span id="L76">        mut self,</span>
+<span id="L77">        graph: &amp;Graph,</span>
+<span id="L78">        source: Place,</span>
+<span id="L79">        step: &amp;Step,</span>
+<span id="L80">        dest: Place,</span>
+<span id="L81">    ) -&gt; Option&lt;(Place, Self)&gt; {</span>
+<span id="L82">        match step {</span>
+<span id="L83">            Step::Copy =&gt; {}</span>
+<span id="L84">            Step::Wrap(field) =&gt; {</span>
+<span id="L85">                if self.fields.iter().any(|(p, _)| *p == source) {</span>
+<span id="L86">                    return Some((ESCAPE, Self::default()));</span>
+<span id="L87">                }</span>
+<span id="L88">                self.fields.push((source, self.resolve(field, graph)));</span>
+<span id="L89">            }</span>
+<span id="L90">            Step::Read(field) =&gt; {</span>
+<span id="L91">                if !self.resolve(field, graph).matches(&amp;self.fields.pop()?.1) {</span>
+<span id="L92">                    return None;</span>
+<span id="L93">                }</span>
+<span id="L94">            }</span>
+<span id="L95">            Step::Enter(call) =&gt; {</span>
+<span id="L96">                if self.calls.contains(call) {</span>
+<span id="L97">                    return Some((ESCAPE, Self::default()));</span>
+<span id="L98">                }</span>
+<span id="L99">                self.calls.push(*call);</span>
+<span id="L100">            }</span>
+<span id="L101">            Step::Leave(call) =&gt; {</span>
+<span id="L102">                // Captures may enter a lambda without passing a parameter.</span>
+<span id="L103">                if self.calls.last().is_some_and(|c| c.output == call.output) {</span>
+<span id="L104">                    if self.calls.pop()? != *call {</span>
+<span id="L105">                        return None;</span>
+<span id="L106">                    }</span>
+<span id="L107">                } else if self.returns.contains(call) {</span>
+<span id="L108">                    return Some((ESCAPE, Self::default()));</span>
+<span id="L109">                } else {</span>
+<span id="L110">                    self.returns.push(*call);</span>
+<span id="L111">                }</span>
+<span id="L112">            }</span>
+<span id="L113">        }</span>
+<span id="L114">        Some((dest, self))</span>
+<span id="L115">    }</span>
+<span id="L116">}</span>
+<span id="L117"></span>
+<span id="L118">pub(super) struct Graph {</span>
+<span id="L119">    edges: Vec&lt;Vec&lt;(Step, Place)&gt;&gt;,</span>
+<span id="L120">    sinks: BTreeMap&lt;Place, Sink&gt;,</span>
+<span id="L121">    sites: Vec&lt;(String, Subst)&gt;,</span>
+<span id="L122">    indices: Vec&lt;BTreeMap&lt;Place, Index&gt;&gt;,</span>
+<span id="L123">}</span>
+<span id="L124"></span>
+<span id="L125">impl Graph {</span>
+<span id="L126">    pub fn new() -&gt; Self {</span>
+<span id="L127">        Self {</span>
+<span id="L128">            edges: vec![vec![]],</span>
+<span id="L129">            sinks: BTreeMap::from([(ESCAPE, Sink::Escape)]),</span>
+<span id="L130">            sites: vec![],</span>
+<span id="L131">            indices: vec![],</span>
+<span id="L132">        }</span>
+<span id="L133">    }</span>
+<span id="L134"></span>
+<span id="L135">    pub fn place(&amp;mut self) -&gt; Place {</span>
+<span id="L136">        self.edges.push(vec![]);</span>
+<span id="L137">        self.edges.len() - 1</span>
+<span id="L138">    }</span>
+<span id="L139"></span>
+<span id="L140">    pub fn callback(&amp;mut self, index: usize) -&gt; Place {</span>
+<span id="L141">        let place = self.place();</span>
+<span id="L142">        self.sinks.insert(place, Sink::Apply(index));</span>
+<span id="L143">        place</span>
+<span id="L144">    }</span>
+<span id="L145"></span>
+<span id="L146">    pub fn receiver(&amp;mut self, name: &amp;str) -&gt; Place {</span>
+<span id="L147">        let place = self.place();</span>
+<span id="L148">        self.sinks.insert(place, Sink::Receiver(name.into()));</span>
+<span id="L149">        place</span>
+<span id="L150">    }</span>
+<span id="L151"></span>
+<span id="L152">    pub fn copy(&amp;mut self, from: Place, to: Place) {</span>
+<span id="L153">        self.edges[from].push((Step::Copy, to));</span>
+<span id="L154">    }</span>
+<span id="L155"></span>
+<span id="L156">    pub fn wrap(&amp;mut self, field: Field, to: Place) -&gt; Place {</span>
+<span id="L157">        let from = self.place();</span>
+<span id="L158">        self.edges[from].push((Step::Wrap(field), to));</span>
+<span id="L159">        from</span>
+<span id="L160">    }</span>
+<span id="L161"></span>
+<span id="L162">    pub fn read(&amp;mut self, from: Place, field: Field) -&gt; Place {</span>
+<span id="L163">        let to = self.place();</span>
+<span id="L164">        self.edges[from].push((Step::Read(field), to));</span>
+<span id="L165">        to</span>
+<span id="L166">    }</span>
+<span id="L167"></span>
+<span id="L168">    pub fn invoke(</span>
+<span id="L169">        &amp;mut self,</span>
+<span id="L170">        function: &amp;Function,</span>
+<span id="L171">        dest: Place,</span>
+<span id="L172">        caller: &amp;str,</span>
+<span id="L173">        binding: Subst,</span>
+<span id="L174">        indices: Vec&lt;Index&gt;,</span>
+<span id="L175">    ) -&gt; Vec&lt;Place&gt; {</span>
+<span id="L176">        let call = Call {</span>
+<span id="L177">            output: function.output,</span>
+<span id="L178">            site: self.sites.len(),</span>
+<span id="L179">        };</span>
+<span id="L180">        self.sites.push((caller.into(), binding));</span>
+<span id="L181">        self.indices</span>
+<span id="L182">            .push(function.inputs.iter().copied().zip(indices).collect());</span>
+<span id="L183">        self.edges[function.output].push((Step::Leave(call), dest));</span>
+<span id="L184">        function</span>
+<span id="L185">            .inputs</span>
+<span id="L186">            .iter()</span>
+<span id="L187">            .map(|&amp;param| {</span>
+<span id="L188">                let input = self.place();</span>
+<span id="L189">                self.edges[input].push((Step::Enter(call), param));</span>
+<span id="L190">                input</span>
+<span id="L191">            })</span>
+<span id="L192">            .collect()</span>
+<span id="L193">    }</span>
+<span id="L194"></span>
+<span id="L195">    // Callback arguments flow back through the sites that supplied the</span>
+<span id="L196">    // function. The result then travels in the original direction.</span>
+<span id="L197">    pub fn bridge(&amp;mut self, mut from: Place, to: Place, path: &amp;Path, reverse: bool) {</span>
+<span id="L198">        let entering = if reverse { &amp;path.returns } else { &amp;path.calls };</span>
+<span id="L199">        let leaving = if reverse { &amp;path.calls } else { &amp;path.returns };</span>
+<span id="L200">        for &amp;call in leaving.iter().rev() {</span>
+<span id="L201">            let next = self.place();</span>
+<span id="L202">            self.edges[from].push((Step::Leave(call), next));</span>
+<span id="L203">            from = next;</span>
+<span id="L204">        }</span>
+<span id="L205">        for &amp;call in entering {</span>
+<span id="L206">            let next = self.place();</span>
+<span id="L207">            self.edges[from].push((Step::Enter(call), next));</span>
+<span id="L208">            from = next;</span>
+<span id="L209">        }</span>
+<span id="L210">        self.copy(from, to);</span>
+<span id="L211">    }</span>
+<span id="L212"></span>
+<span id="L213">    pub fn paths(&amp;self, start: Place) -&gt; Set&lt;(Sink, Path)&gt; {</span>
+<span id="L214">        let mut pending = vec![(start, Path::default())];</span>
+<span id="L215">        let mut seen = Set::new();</span>
+<span id="L216">        let mut sinks = Set::new();</span>
+<span id="L217">        while let Some((place, path)) = pending.pop() {</span>
+<span id="L218">            if let Some(sink) = self.sinks.get(&amp;place) {</span>
+<span id="L219">                let target = if path.fields.is_empty() {</span>
+<span id="L220">                    sink.clone()</span>
+<span id="L221">                } else {</span>
+<span id="L222">                    Sink::Escape</span>
+<span id="L223">                };</span>
+<span id="L224">                sinks.insert((target, path));</span>
+<span id="L225">            } else if seen.insert((place, path.clone())) {</span>
+<span id="L226">                pending.extend(</span>
+<span id="L227">                    self.edges[place]</span>
+<span id="L228">                        .iter()</span>
+<span id="L229">                        .filter_map(|(step, next)| path.clone().follow(self, place, step, *next)),</span>
+<span id="L230">                );</span>
+<span id="L231">            }</span>
+<span id="L232">        }</span>
+<span id="L233">        sinks</span>
+<span id="L234">    }</span>
+<span id="L235"></span>
+<span id="L236">    pub fn sinks(&amp;self, start: Place, owner: &amp;str, ty: &amp;Ty) -&gt; Result&lt;Set&lt;(Sink, String, Ty)&gt;&gt; {</span>
+<span id="L237">        let mut sinks = Set::new();</span>
+<span id="L238">        for (target, path) in self.paths(start) {</span>
+<span id="L239">            let mut receiver = ty.clone();</span>
+<span id="L240">            let mut scope = owner;</span>
+<span id="L241">            for call in path.returns {</span>
+<span id="L242">                let (caller, binding) = &amp;self.sites[call.site];</span>
+<span id="L243">                let specialized = receiver.substitute(binding);</span>
+<span id="L244">                if specialized != receiver {</span>
+<span id="L245">                    specialized.check_instantiation(&quot;returned dictionary&quot;, 0)?;</span>
+<span id="L246">                    receiver = specialized;</span>
+<span id="L247">                    scope = caller;</span>
+<span id="L248">                }</span>
+<span id="L249">            }</span>
+<span id="L250">            sinks.insert((target, scope.to_owned(), receiver));</span>
+<span id="L251">        }</span>
+<span id="L252">        Ok(sinks)</span>
+<span id="L253">    }</span>
+<span id="L254">}</span>
+<span id="L255"></span>
+<span id="L256">#[derive(Clone)]</span>
+<span id="L257">pub(super) struct Function {</span>
+<span id="L258">    pub inputs: Vec&lt;Place&gt;,</span>
+<span id="L259">    pub output: Place,</span>
+<span id="L260">    pub signature: Ty,</span>
+<span id="L261">}</span>
+<span id="L262"></span>
+<span id="L263">impl Function {</span>
+<span id="L264">    pub fn new(graph: &amp;mut Graph, arity: usize, signature: Ty) -&gt; Self {</span>
+<span id="L265">        Self {</span>
+<span id="L266">            inputs: (0..arity).map(|_| graph.place()).collect(),</span>
+<span id="L267">            output: graph.place(),</span>
+<span id="L268">            signature,</span>
+<span id="L269">        }</span>
+<span id="L270">    }</span>
+<span id="L271">}</span>
+<span id="L272"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

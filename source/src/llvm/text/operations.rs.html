@@ -1,0 +1,325 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/text/operations.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/text/operations.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/text/operations.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Byte arrays and Text have the same layout and destructor. Conversion</span>
+<span id="L2">//! transfers one reference. Only the conversion to Text needs validation.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use layout::OptionLayout;</span>
+<span id="L5"></span>
+<span id="L6">impl Backend&lt;'_&gt; {</span>
+<span id="L7">    pub(in crate::llvm) fn validate_utf8(&amp;mut self) {</span>
+<span id="L8">        self.format_runtime = true;</span>
+<span id="L9">        self.intrinsic(&quot;eidos_rt_utf8&quot;, &quot;i32&quot;, &quot;ptr, i64&quot;);</span>
+<span id="L10">    }</span>
+<span id="L11"></span>
+<span id="L12">    pub(in crate::llvm) fn text_operation(</span>
+<span id="L13">        &amp;mut self,</span>
+<span id="L14">        name: &amp;str,</span>
+<span id="L15">        result: &amp;Ty,</span>
+<span id="L16">        at: usize,</span>
+<span id="L17">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L18">        if !self.symbols.insert(name.into()) {</span>
+<span id="L19">            return Ok(name.into());</span>
+<span id="L20">        }</span>
+<span id="L21">        self.ensure_rc();</span>
+<span id="L22">        self.text_view();</span>
+<span id="L23">        match name {</span>
+<span id="L24">            &quot;Text.fromBytes&quot; =&gt; self.decode_text(&amp;OptionLayout::new(self.world, result, at)?),</span>
+<span id="L25">            &quot;Text.slice&quot; =&gt; {</span>
+<span id="L26">                self.text_storage(at)?;</span>
+<span id="L27">                self.slice_text(&amp;OptionLayout::new(self.world, result, at)?);</span>
+<span id="L28">            }</span>
+<span id="L29">            &quot;Text.join&quot; =&gt; {</span>
+<span id="L30">                self.text_storage(at)?;</span>
+<span id="L31">                runtime_ir!(self, &quot;text/join.ll&quot;);</span>
+<span id="L32">            }</span>
+<span id="L33">            &quot;Text.replace&quot; =&gt; {</span>
+<span id="L34">                self.text_storage(at)?;</span>
+<span id="L35">                self.format_runtime = true;</span>
+<span id="L36">                runtime_ir!(self, &quot;text/replace.ll&quot;);</span>
+<span id="L37">            }</span>
+<span id="L38">            &quot;Text.trim&quot; =&gt; {</span>
+<span id="L39">                self.text_storage(at)?;</span>
+<span id="L40">                self.format_runtime = true;</span>
+<span id="L41">                runtime_ir!(self, &quot;text/trim.ll&quot;);</span>
+<span id="L42">            }</span>
+<span id="L43">            &quot;Locale.resolve&quot; =&gt; {</span>
+<span id="L44">                self.format_runtime = true;</span>
+<span id="L45">                self.output.push_str(</span>
+<span id="L46">                    r#&quot;declare i64 @eidos_rt_locale(ptr, i64)</span>
+<span id="L47">define internal i64 @Locale.resolve(ptr %s) {</span>
+<span id="L48">  %data = call ptr @text.data(ptr %s)</span>
+<span id="L49">  %size = call i64 @text.length(ptr %s)</span>
+<span id="L50">  %id = call i64 @eidos_rt_locale(ptr %data, i64 %size)</span>
+<span id="L51">  ret i64 %id</span>
+<span id="L52">}</span>
+<span id="L53">&quot;#,</span>
+<span id="L54">                );</span>
+<span id="L55">            }</span>
+<span id="L56">            &quot;Locale.category&quot; =&gt; {</span>
+<span id="L57">                self.format_runtime = true;</span>
+<span id="L58">                self.output.push_str(</span>
+<span id="L59">                    r#&quot;declare i32 @eidos_rt_category(i32, i64, ptr, i64)</span>
+<span id="L60">define internal i32 @Locale.category(i32 %kind, i64 %id, ptr %s) {</span>
+<span id="L61">  %data = call ptr @text.data(ptr %s)</span>
+<span id="L62">  %size = call i64 @text.length(ptr %s)</span>
+<span id="L63">  %category = call i32 @eidos_rt_category(i32 %kind, i64 %id, ptr %data, i64 %size)</span>
+<span id="L64">  ret i32 %category</span>
+<span id="L65">}</span>
+<span id="L66">&quot;#,</span>
+<span id="L67">                );</span>
+<span id="L68">            }</span>
+<span id="L69">            &quot;Locale.render&quot; =&gt; {</span>
+<span id="L70">                self.text_storage(at)?;</span>
+<span id="L71">                self.format_runtime = true;</span>
+<span id="L72">                self.output.push_str(</span>
+<span id="L73">                    r#&quot;declare i64 @eidos_rt_render(i32, i64, ptr, i64, ptr)</span>
+<span id="L74">define internal ptr @Locale.render(i32 %kind, i64 %id, ptr %s) {</span>
+<span id="L75">  %data = call ptr @text.data(ptr %s)</span>
+<span id="L76">  %size = call i64 @text.length(ptr %s)</span>
+<span id="L77">  %n = call i64 @eidos_rt_render(i32 %kind, i64 %id, ptr %data, i64 %size, ptr null)</span>
+<span id="L78">  %result = call ptr @text.allocate(i64 %n)</span>
+<span id="L79">  %target = call ptr @text.data(ptr %result)</span>
+<span id="L80">  call i64 @eidos_rt_render(i32 %kind, i64 %id, ptr %data, i64 %size, ptr %target)</span>
+<span id="L81">  ret ptr %result</span>
+<span id="L82">}</span>
+<span id="L83">&quot;#,</span>
+<span id="L84">                );</span>
+<span id="L85">            }</span>
+<span id="L86">            &quot;Net.request&quot; =&gt; {</span>
+<span id="L87">                self.text_storage(at)?;</span>
+<span id="L88">                self.format_runtime = true;</span>
+<span id="L89">                runtime_ir!(self, &quot;text/net.ll&quot;);</span>
+<span id="L90">            }</span>
+<span id="L91">            &quot;Compression.run&quot; =&gt; {</span>
+<span id="L92">                self.text_storage(at)?;</span>
+<span id="L93">                self.format_runtime = true;</span>
+<span id="L94">                runtime_ir!(self, &quot;text/compression.ll&quot;);</span>
+<span id="L95">            }</span>
+<span id="L96">            &quot;Unicode.transform&quot; =&gt; {</span>
+<span id="L97">                self.text_storage(at)?;</span>
+<span id="L98">                self.format_runtime = true;</span>
+<span id="L99">                let alloc = self.array_allocator(&amp;Ty::name(&quot;Array&quot;).app(Ty::name(&quot;u32&quot;)), at)?;</span>
+<span id="L100">                writeln!(</span>
+<span id="L101">                    self.output,</span>
+<span id="L102">                    r#&quot;declare i64 @eidos_rt_unicode_size(i32, ptr, i64)</span>
+<span id="L103">declare ptr @eidos_rt_unicode(i32, ptr, i64, ptr, i64, ptr)</span>
+<span id="L104">define internal ptr @Unicode.transform(i32 %mode, ptr %s) {{</span>
+<span id="L105">  %size = alloca i64</span>
+<span id="L106">  %p = call ptr @text.data(ptr %s)</span>
+<span id="L107">  %len = call i64 @text.length(ptr %s)</span>
+<span id="L108">  %n = call i64 @eidos_rt_unicode_size(i32 %mode, ptr %p, i64 %len)</span>
+<span id="L109">  %work = call ptr @{alloc}(i64 %n)</span>
+<span id="L110">  %buffer = call ptr @text.data(ptr %work)</span>
+<span id="L111">  %data = call ptr @eidos_rt_unicode(i32 %mode, ptr %p, i64 %len, ptr %buffer, i64 %n, ptr %size)</span>
+<span id="L112">  %bytes = load i64, ptr %size</span>
+<span id="L113">  %result = call ptr @text.copy(ptr %data, i64 %bytes)</span>
+<span id="L114">  %released = call ptr @rc.release(ptr %work, ptr null)</span>
+<span id="L115">  call void @rc.drain(ptr %released)</span>
+<span id="L116">  ret ptr %result</span>
+<span id="L117">}}&quot;#</span>
+<span id="L118">                )</span>
+<span id="L119">                .unwrap();</span>
+<span id="L120">            }</span>
+<span id="L121">            &quot;Unicode.graphemes&quot; | &quot;Text.split&quot; | &quot;Text.lines&quot; =&gt; {</span>
+<span id="L122">                self.split_text(name, result, at)?</span>
+<span id="L123">            }</span>
+<span id="L124">            &quot;Text.scalarCount&quot; =&gt; {</span>
+<span id="L125">                self.format_runtime = true;</span>
+<span id="L126">                self.output.push_str(</span>
+<span id="L127">                    r#&quot;declare i64 @eidos_rt_scalars(ptr, i64)</span>
+<span id="L128">define internal i64 @Text.scalarCount(ptr %s) {</span>
+<span id="L129">  %data = call ptr @text.data(ptr %s)</span>
+<span id="L130">  %n = call i64 @text.length(ptr %s)</span>
+<span id="L131">  %count = call i64 @eidos_rt_scalars(ptr %data, i64 %n)</span>
+<span id="L132">  ret i64 %count</span>
+<span id="L133">}</span>
+<span id="L134">&quot;#,</span>
+<span id="L135">                );</span>
+<span id="L136">            }</span>
+<span id="L137">            &quot;Text.startsWith&quot; =&gt; self.text_predicate(name, 0),</span>
+<span id="L138">            &quot;Text.endsWith&quot; =&gt; self.text_predicate(name, 1),</span>
+<span id="L139">            &quot;Text.contains&quot; =&gt; self.text_predicate(name, 2),</span>
+<span id="L140">            _ =&gt; return Err(unsupported(at, name)),</span>
+<span id="L141">        }</span>
+<span id="L142">        Ok(name.into())</span>
+<span id="L143">    }</span>
+<span id="L144"></span>
+<span id="L145">    fn text_predicate(&amp;mut self, name: &amp;str, op: u32) {</span>
+<span id="L146">        self.format_runtime = true;</span>
+<span id="L147">        self.intrinsic(&quot;eidos_rt_matches&quot;, &quot;i32&quot;, &quot;ptr, i64, ptr, i64, i32&quot;);</span>
+<span id="L148">        writeln!(</span>
+<span id="L149">            self.output,</span>
+<span id="L150">            r#&quot;define internal i1 @{name}(ptr %pattern, ptr %s) {{</span>
+<span id="L151">  %p = call ptr @text.data(ptr %pattern)</span>
+<span id="L152">  %size = call i64 @text.length(ptr %pattern)</span>
+<span id="L153">  %data = call ptr @text.data(ptr %s)</span>
+<span id="L154">  %n = call i64 @text.length(ptr %s)</span>
+<span id="L155">  %r = call i32 @eidos_rt_matches(ptr %p, i64 %size, ptr %data, i64 %n, i32 {op})</span>
+<span id="L156">  %yes = icmp ne i32 %r, 0</span>
+<span id="L157">  ret i1 %yes</span>
+<span id="L158">}}&quot;#</span>
+<span id="L159">        )</span>
+<span id="L160">        .unwrap();</span>
+<span id="L161">    }</span>
+<span id="L162"></span>
+<span id="L163">    pub(in crate::llvm) fn text_view(&amp;mut self) {</span>
+<span id="L164">        if self.symbols.insert(&quot;text.data&quot;.into()) {</span>
+<span id="L165">            runtime_ir!(self, &quot;text/view.ll&quot;);</span>
+<span id="L166">        }</span>
+<span id="L167">    }</span>
+<span id="L168"></span>
+<span id="L169">    pub(in crate::llvm) fn text_storage(&amp;mut self, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L170">        self.text_view();</span>
+<span id="L171">        if self.symbols.insert(&quot;text.allocate&quot;.into()) {</span>
+<span id="L172">            let alloc = self.array_allocator(&amp;Ty::name(&quot;Array&quot;).app(Ty::name(&quot;u8&quot;)), at)?;</span>
+<span id="L173">            self.intrinsic(&quot;llvm.memcpy.p0.p0.i64&quot;, &quot;void&quot;, &quot;ptr, ptr, i64, i1 immarg&quot;);</span>
+<span id="L174">            writeln!(</span>
+<span id="L175">                self.output,</span>
+<span id="L176">                r#&quot;define internal ptr @text.allocate(i64 %len) alwaysinline {{</span>
+<span id="L177">  %s = call ptr @{alloc}(i64 %len)</span>
+<span id="L178">  ret ptr %s</span>
+<span id="L179">}}</span>
+<span id="L180">define internal ptr @text.copy(ptr %src, i64 %len) {{</span>
+<span id="L181">  %s = call ptr @text.allocate(i64 %len)</span>
+<span id="L182">  %dest = call ptr @text.data(ptr %s)</span>
+<span id="L183">  call void @llvm.memcpy.p0.p0.i64(ptr %dest, ptr %src, i64 %len, i1 false)</span>
+<span id="L184">  ret ptr %s</span>
+<span id="L185">}}&quot;#</span>
+<span id="L186">            )</span>
+<span id="L187">            .unwrap();</span>
+<span id="L188">        }</span>
+<span id="L189">        Ok(())</span>
+<span id="L190">    }</span>
+<span id="L191"></span>
+<span id="L192">    fn decode_text(&amp;mut self, out: &amp;OptionLayout) {</span>
+<span id="L193">        self.validate_utf8();</span>
+<span id="L194">        writeln!(</span>
+<span id="L195">            self.output,</span>
+<span id="L196">            r#&quot;define internal {} @Text.fromBytes(ptr %value) {{</span>
+<span id="L197">  %data = call ptr @text.data(ptr %value)</span>
+<span id="L198">  %n = call i64 @text.length(ptr %value)</span>
+<span id="L199">  %status = call i32 @eidos_rt_utf8(ptr %data, i64 %n)</span>
+<span id="L200">  %ok = icmp ne i32 %status, 0</span>
+<span id="L201">  br i1 %ok, label %success, label %failure</span>
+<span id="L202">success:</span>
+<span id="L203">{}</span>
+<span id="L204">failure:</span>
+<span id="L205">  %work = call ptr @rc.release(ptr %value, ptr null)</span>
+<span id="L206">  call void @rc.drain(ptr %work)</span>
+<span id="L207">{}</span>
+<span id="L208">}}&quot;#,</span>
+<span id="L209">            out.repr,</span>
+<span id="L210">            out.success(),</span>
+<span id="L211">            out.failure()</span>
+<span id="L212">        )</span>
+<span id="L213">        .unwrap();</span>
+<span id="L214">    }</span>
+<span id="L215"></span>
+<span id="L216">    fn slice_text(&amp;mut self, out: &amp;OptionLayout) {</span>
+<span id="L217">        runtime_ir!(self, &quot;text/slice.ll&quot;);</span>
+<span id="L218">        writeln!(</span>
+<span id="L219">            self.output,</span>
+<span id="L220">            r#&quot;define internal {} @Text.slice(ptr %s, i64 %start, i64 %end) {{</span>
+<span id="L221">  %data = call ptr @text.data(ptr %s)</span>
+<span id="L222">  %n = call i64 @text.length(ptr %s)</span>
+<span id="L223">  %ordered = icmp ule i64 %start, %end</span>
+<span id="L224">  %fits = icmp ule i64 %end, %n</span>
+<span id="L225">  %range = and i1 %ordered, %fits</span>
+<span id="L226">  br i1 %range, label %check, label %failure</span>
+<span id="L227">check:</span>
+<span id="L228">  %left = call i1 @text.boundary(ptr %data, i64 %n, i64 %start)</span>
+<span id="L229">  %right = call i1 @text.boundary(ptr %data, i64 %n, i64 %end)</span>
+<span id="L230">  %valid = and i1 %left, %right</span>
+<span id="L231">  br i1 %valid, label %slice, label %failure</span>
+<span id="L232">slice:</span>
+<span id="L233">  %len = sub i64 %end, %start</span>
+<span id="L234">  %all = icmp eq i64 %n, %len</span>
+<span id="L235">  br i1 %all, label %keep, label %copy</span>
+<span id="L236">keep:</span>
+<span id="L237">  call void @rc.dup(ptr %s)</span>
+<span id="L238">  br label %success</span>
+<span id="L239">copy:</span>
+<span id="L240">  %src = getelementptr i8, ptr %data, i64 %start</span>
+<span id="L241">  %part = call ptr @text.copy(ptr %src, i64 %len)</span>
+<span id="L242">  br label %success</span>
+<span id="L243">success:</span>
+<span id="L244">  %value = phi ptr [ %s, %keep ], [ %part, %copy ]</span>
+<span id="L245">{}</span>
+<span id="L246">failure:</span>
+<span id="L247">{}</span>
+<span id="L248">}}&quot;#,</span>
+<span id="L249">            out.repr,</span>
+<span id="L250">            out.success(),</span>
+<span id="L251">            out.failure()</span>
+<span id="L252">        )</span>
+<span id="L253">        .unwrap();</span>
+<span id="L254">    }</span>
+<span id="L255"></span>
+<span id="L256">    fn split_text(&amp;mut self, name: &amp;str, result: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L257">        self.text_storage(at)?;</span>
+<span id="L258">        self.format_runtime = true;</span>
+<span id="L259">        let (alloc, push) = self.builder(result, at)?;</span>
+<span id="L260">        if self.symbols.insert(&quot;text.part&quot;.into()) {</span>
+<span id="L261">            writeln!(</span>
+<span id="L262">                self.output,</span>
+<span id="L263">                r#&quot;declare void @eidos_rt_split(ptr, i64, ptr, i64, ptr, ptr)</span>
+<span id="L264">define internal void @text.part(ptr %sink, ptr %src, i64 %n) {{</span>
+<span id="L265">  %part = call ptr @text.copy(ptr %src, i64 %n)</span>
+<span id="L266">  call {{}} @{push}(ptr %sink, ptr %part)</span>
+<span id="L267">  ret void</span>
+<span id="L268">}}&quot;#</span>
+<span id="L269">            )</span>
+<span id="L270">            .unwrap();</span>
+<span id="L271">        }</span>
+<span id="L272">        let (param, setup, pattern) = if name == &quot;Unicode.graphemes&quot; {</span>
+<span id="L273">            (&quot;&quot;, &quot;&quot;, &quot;ptr null, i64 1&quot;)</span>
+<span id="L274">        } else if name == &quot;Text.lines&quot; {</span>
+<span id="L275">            (&quot;&quot;, &quot;&quot;, &quot;ptr null, i64 0&quot;)</span>
+<span id="L276">        } else {</span>
+<span id="L277">            (</span>
+<span id="L278">                &quot;ptr %pattern, &quot;,</span>
+<span id="L279">                &quot;  %p = call ptr @text.data(ptr %pattern)\n  %size = call i64 @text.length(ptr %pattern)\n&quot;,</span>
+<span id="L280">                &quot;ptr %p, i64 %size&quot;,</span>
+<span id="L281">            )</span>
+<span id="L282">        };</span>
+<span id="L283">        writeln!(</span>
+<span id="L284">            self.output,</span>
+<span id="L285">            r#&quot;define internal ptr @{name}({param}ptr %s) {{</span>
+<span id="L286">{setup}  %data = call ptr @text.data(ptr %s)</span>
+<span id="L287">  %n = call i64 @text.length(ptr %s)</span>
+<span id="L288">  %sink = alloca %builder</span>
+<span id="L289">  %initial = call ptr @{alloc}(i64 0)</span>
+<span id="L290">  store %builder zeroinitializer, ptr %sink</span>
+<span id="L291">  store ptr %initial, ptr %sink</span>
+<span id="L292">  call void @eidos_rt_split({pattern}, ptr %data, i64 %n, ptr %sink, ptr @text.part)</span>
+<span id="L293">  %result = load ptr, ptr %sink</span>
+<span id="L294">  ret ptr %result</span>
+<span id="L295">}}&quot;#</span>
+<span id="L296">        )</span>
+<span id="L297">        .unwrap();</span>
+<span id="L298">        Ok(())</span>
+<span id="L299">    }</span>
+<span id="L300">}</span>
+<span id="L301"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,370 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/prelude.eidos · Eidos</title><meta name="description" content="Eidos · src/prelude.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/src/prelude.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/src/prelude.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/prelude.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Option :: union(a) { None, Some(a) }</span>
+<span id="L2">Result :: union(e, a) { Err(e), Ok(a) }</span>
+<span id="L3">List :: union(a) { Nil, Cons(a, List(a)) }</span>
+<span id="L4"></span>
+<span id="L5">Process :: module {</span>
+<span id="L6">    pub Exit :: union { Exited(u32), Signaled(i32) }</span>
+<span id="L7">}</span>
+<span id="L8"></span>
+<span id="L9">System :: module {</span>
+<span id="L10">    pub Error :: union {</span>
+<span id="L11">        InvalidName, InvalidPath, NotFound, AlreadyExists, PermissionDenied,</span>
+<span id="L12">        InvalidEncoding, NotDirectory, NotEmpty, Unavailable, Other, InvalidArgument,</span>
+<span id="L13">    }</span>
+<span id="L14">}</span>
+<span id="L15"></span>
+<span id="L16">Random :: module {</span>
+<span id="L17">    pub State :: opaque union { Seed(u64) }</span>
+<span id="L18">}</span>
+<span id="L19"></span>
+<span id="L20">Calendar :: module {</span>
+<span id="L21">    pub Date :: opaque union { Ymd(i32, i32, i32) }</span>
+<span id="L22">    pub DateTime :: opaque union { Local(Date, i32, i32, i32, i32, i32) }</span>
+<span id="L23">    pub Error :: union { InvalidDate, InvalidTime, InvalidOffset, OutOfRange, InvalidTransition(usize) }</span>
+<span id="L24">}</span>
+<span id="L25"></span>
+<span id="L26">TimeZone :: module {</span>
+<span id="L27">    pub Zone :: opaque union { Rules(i32, Array((i64, i32))), Named(usize) }</span>
+<span id="L28">}</span>
+<span id="L29"></span>
+<span id="L30">Path :: module {</span>
+<span id="L31">    pub Style :: union { Posix, Windows }</span>
+<span id="L32">    pub Error :: union { InvalidPath, InvalidShare, DevicePath }</span>
+<span id="L33">    Parts :: union { Components(Text, bool, List(Text)) }</span>
+<span id="L34">}</span>
+<span id="L35"></span>
+<span id="L36">Unicode :: module {</span>
+<span id="L37">    pub Form :: union { NFD, NFC, NFKD, NFKC }</span>
+<span id="L38">    pub Error :: union {</span>
+<span id="L39">        InvalidScalar(usize, u32), UnpairedSurrogate(usize), InvalidBoundary(usize), EndOfInput(usize),</span>
+<span id="L40">    }</span>
+<span id="L41">}</span>
+<span id="L42"></span>
+<span id="L43">Net :: module {</span>
+<span id="L44">    pub Stream :: opaque union { Tcp(usize) }</span>
+<span id="L45">    pub Listener :: opaque union { Server(usize) }</span>
+<span id="L46">    pub Socket :: opaque union { Udp(usize) }</span>
+<span id="L47">    pub Reason :: union {</span>
+<span id="L48">        InvalidAddress, OpenFailed, BindFailed, ListenFailed, ConnectFailed, AcceptFailed,</span>
+<span id="L49">        Timeout, ClockFailed, ReadFailed, WriteFailed, EndOfStream, InvalidSize,</span>
+<span id="L50">        LocalAddressFailed, CloseFailed, WaitFailed,</span>
+<span id="L51">    }</span>
+<span id="L52">    pub Error :: union { Failed(Reason, usize) }</span>
+<span id="L53">    pub Packet :: union { Datagram(Text, u16, Array(u8)) }</span>
+<span id="L54">}</span>
+<span id="L55"></span>
+<span id="L56">Async :: module {</span>
+<span id="L57">    pub Error :: union { Cancelled, Timeout, WouldBlock, Closed, InvalidCapacity, ClockFailed, SpawnFailed }</span>
+<span id="L58">    State :: union(a) { Pending, Stopped, Finished(a) }</span>
+<span id="L59">    pub Token :: opaque union { Probe(() -&gt;{IO} bool) }</span>
+<span id="L60">    pub Task :: opaque union(a) { Job(Async.Shared(State(a))) }</span>
+<span id="L61">    pub Channel :: opaque union(a) { Pipe(usize, Async.Shared((bool, Queue.Queue(a)))) }</span>
+<span id="L62">    pub Wait :: union { NoWait, Forever, ForMillis(u64), UntilCancelled(Token), ForTask(Token, u64) }</span>
+<span id="L63">}</span>
+<span id="L64"></span>
+<span id="L65">Locale :: module {</span>
+<span id="L66">    pub Locale :: opaque union { Profile(usize) }</span>
+<span id="L67">    pub Category :: union { Zero, One, Two, Few, Many, Other }</span>
+<span id="L68">}</span>
+<span id="L69"></span>
+<span id="L70">Compression :: module {</span>
+<span id="L71">    pub Format :: union { Deflate, Zlib, Gzip }</span>
+<span id="L72">    pub Reason :: union {</span>
+<span id="L73">        Truncated, InvalidHeader, UnsupportedDictionary, InvalidBlock, InvalidTree,</span>
+<span id="L74">        InvalidDistance, OutputLimit, ChecksumMismatch, TrailingInput,</span>
+<span id="L75">    }</span>
+<span id="L76">    pub Error :: union { At(usize, Reason) }</span>
+<span id="L77">}</span>
+<span id="L78"></span>
+<span id="L79">Encoding :: module {</span>
+<span id="L80">    pub Alphabet :: union { Base16, Base32, Base64, Base64Url }</span>
+<span id="L81">    pub Reason :: union { InvalidCharacter, InvalidLength, InvalidPadding, NonZeroPadBits, InvalidSurrogate }</span>
+<span id="L82">    pub Error :: union { At(usize, Reason) }</span>
+<span id="L83">}</span>
+<span id="L84"></span>
+<span id="L85">Regex :: module {</span>
+<span id="L86">    pub Reason :: union {</span>
+<span id="L87">        UnclosedGroup, UnexpectedClose, UnclosedClass, EmptyClass, InvalidRange,</span>
+<span id="L88">        InvalidEscape, InvalidRepeat, MissingOperand, TooLarge, InvalidBoundary,</span>
+<span id="L89">    }</span>
+<span id="L90">    pub Error :: union { At(usize, Reason) }</span>
+<span id="L91">    Item :: union { Range(u32, u32), Digit(bool), Word(bool), Space(bool) }</span>
+<span id="L92">    Op :: union {</span>
+<span id="L93">        Test(Item), Class(bool, Array(Item)), Dot, Begin, End, Boundary(bool),</span>
+<span id="L94">        Split(usize), Jump(usize), Cycle(usize), Accept,</span>
+<span id="L95">    }</span>
+<span id="L96">    pub Regex :: opaque union { Program(Array(Op)) }</span>
+<span id="L97">    Group :: union { Save(usize, Array(Op), List(Array(Op))) }</span>
+<span id="L98">}</span>
+<span id="L99"></span>
+<span id="L100">Json :: module {</span>
+<span id="L101">    pub Kind :: union { Null, Boolean, Number, String, Sequence, Object }</span>
+<span id="L102">    pub Value :: opaque union {</span>
+<span id="L103">        NullValue(usize), BooleanValue(usize, bool), Numeric(usize, Text), StringValue(usize, Text),</span>
+<span id="L104">        Elements(usize, Array(Value)), Members(usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),</span>
+<span id="L105">    }</span>
+<span id="L106">    Output :: union {</span>
+<span id="L107">        Emit(Value), EmitArray(Array(Value), usize), EmitObject(Array((Text, usize, Value)), usize),</span>
+<span id="L108">    }</span>
+<span id="L109">    Frame :: union {</span>
+<span id="L110">        InArray(usize, Array(Value)),</span>
+<span id="L111">        InField(usize, Text, usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),</span>
+<span id="L112">    }</span>
+<span id="L113">    State :: union {</span>
+<span id="L114">        Read(usize), Ready(Value, usize),</span>
+<span id="L115">        Key(usize, usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),</span>
+<span id="L116">    }</span>
+<span id="L117">    pub Segment :: union { Field(Text), Index(usize) }</span>
+<span id="L118">    pub Reason :: union {</span>
+<span id="L119">        Expected(Text), InvalidEscape, InvalidUnicode, InvalidNumber, DuplicateKey(Text),</span>
+<span id="L120">        TrailingInput, DepthLimit, TypeMismatch(Text), MissingField(Text), UnknownField(Text),</span>
+<span id="L121">        UnknownVariant(Text), IntegerError(Int.ParseError), OutOfRange,</span>
+<span id="L122">    }</span>
+<span id="L123">    pub Error :: union { At(usize, List(Segment), Reason) }</span>
+<span id="L124">}</span>
+<span id="L125"></span>
+<span id="L126">pub Deserialize :: protocol(a: Type) { deserialize: Json.Value -&gt; Result(Json.Error, a); }</span>
+<span id="L127">impl Deserialize(f32) { deserialize :: (x) =&gt; Json.asF32(x); }</span>
+<span id="L128">impl Deserialize(f64) { deserialize :: (x) =&gt; Json.asF64(x); }</span>
+<span id="L129">impl Deserialize(Decimal.Decimal) { deserialize :: (x) =&gt; Json.asDecimalWithLimit(65535, x); }</span>
+<span id="L130">impl Deserialize(Text) { deserialize :: (x) =&gt; Json.asText(x); }</span>
+<span id="L131">impl Deserialize(bool) { deserialize :: (x) =&gt; Json.asBool(x); }</span>
+<span id="L132">impl Deserialize(Json.Value) { deserialize :: (x) =&gt; Ok(x); }</span>
+<span id="L133">impl Deserialize(Int(n)) { deserialize :: (x) =&gt; Json.integer(x); }</span>
+<span id="L134">impl Deserialize(UInt(n)) { deserialize :: (x) =&gt; Json.integer(x); }</span>
+<span id="L135">impl Deserialize(isize) { deserialize :: (x) =&gt; Json.integer(x); }</span>
+<span id="L136">impl Deserialize(usize) { deserialize :: (x) =&gt; Json.integer(x); }</span>
+<span id="L137">impl Deserialize(BigInt.BigInt) { deserialize :: (x) =&gt; Json.bigInteger(x); }</span>
+<span id="L138"></span>
+<span id="L139">Parser :: module {</span>
+<span id="L140">    pub Reason :: union {</span>
+<span id="L141">        EndOfInput, UnexpectedToken, Expected(Text), TrailingInput,</span>
+<span id="L142">        InvalidPosition, InvalidCursor(usize), NoProgress,</span>
+<span id="L143">    }</span>
+<span id="L144">    pub Error :: union { At(usize, Reason) }</span>
+<span id="L145">}</span>
+<span id="L146"></span>
+<span id="L147">File :: module {</span>
+<span id="L148">    pub Error :: union {</span>
+<span id="L149">        InvalidPath, NotFound, AlreadyExists, PermissionDenied, OpenFailed,</span>
+<span id="L150">        InvalidCount, ReadFailed, InvalidUtf8(usize), WriteFailed, CloseFailed,</span>
+<span id="L151">    }</span>
+<span id="L152">}</span>
+<span id="L153"></span>
+<span id="L154">Int :: module {</span>
+<span id="L155">    pub ParseError :: union {</span>
+<span id="L156">        EmptyInput, InvalidDigit(usize), Overflow(usize), NegativeUnsigned</span>
+<span id="L157">    }</span>
+<span id="L158">}</span>
+<span id="L159"></span>
+<span id="L160">BigInt :: module {</span>
+<span id="L161">    pub BigInt :: opaque union { Parts(bool, Array(u64)) }</span>
+<span id="L162">    pub DivisionError :: union { DivisionByZero }</span>
+<span id="L163">}</span>
+<span id="L164"></span>
+<span id="L165">Decimal :: module {</span>
+<span id="L166">    pub Decimal :: opaque union { Parts(BigInt.BigInt, usize) }</span>
+<span id="L167">    pub Rounding :: union { TowardZero, AwayFromZero, Floor, Ceiling, HalfUp, HalfDown, HalfEven, Exact }</span>
+<span id="L168">    pub Error :: union { EmptyInput, InvalidDigit(usize), DivisionByZero, ScaleOverflow, ZeroPrecision, Overflow, Inexact }</span>
+<span id="L169">}</span>
+<span id="L170"></span>
+<span id="L171">Callback :: module {</span>
+<span id="L172">    pub Scoped :: opaque union(f) { Scoped(Callback(f)) }</span>
+<span id="L173">}</span>
+<span id="L174"></span>
+<span id="L175">Queue :: module {</span>
+<span id="L176">    pub Queue :: opaque union(a) { Parts(List(a), List(a), usize) }</span>
+<span id="L177">}</span>
+<span id="L178"></span>
+<span id="L179">Dict :: module {</span>
+<span id="L180">    pub KeyError :: union { InvalidKey }</span>
+<span id="L181">    pub Map :: opaque union(k, v) {</span>
+<span id="L182">        Empty,</span>
+<span id="L183">        Node(k, v, Map(k, v), Map(k, v), usize, usize),</span>
+<span id="L184">    }</span>
+<span id="L185">}</span>
+<span id="L186"></span>
+<span id="L187">Set :: module {</span>
+<span id="L188">    pub Set :: opaque union(a) { Keys(Dict.Map(a, ())) }</span>
+<span id="L189">}</span>
+<span id="L190"></span>
+<span id="L191">HashMap :: module {</span>
+<span id="L192">    Tree :: union(k, v) {</span>
+<span id="L193">        Empty,</span>
+<span id="L194">        Bucket(u64, List((k, v)), usize),</span>
+<span id="L195">        Branch(u64, u64, Tree(k, v), Tree(k, v), usize),</span>
+<span id="L196">    }</span>
+<span id="L197">    pub Map :: opaque union(k, v) { Table((k -&gt; u64), Tree(k, v)) }</span>
+<span id="L198">}</span>
+<span id="L199"></span>
+<span id="L200">HashSet :: module {</span>
+<span id="L201">    pub Set :: opaque union(a) { Keys(HashMap.Map(a, ())) }</span>
+<span id="L202">}</span>
+<span id="L203"></span>
+<span id="L204">pub Hashable :: protocol(a: Type) { hash: a -&gt; u64; }</span>
+<span id="L205">impl Hashable(Int(n)) { hash :: (x) =&gt; Hash.integer(x); }</span>
+<span id="L206">impl Hashable(UInt(n)) { hash :: (x) =&gt; Hash.integer(x); }</span>
+<span id="L207">impl Hashable(isize) { hash :: (x) =&gt; Hash.integer(x); }</span>
+<span id="L208">impl Hashable(usize) { hash :: (x) =&gt; Hash.integer(x); }</span>
+<span id="L209">impl Hashable(Text) { hash :: (x) =&gt; Hash.bytes(Text.bytes(x)); }</span>
+<span id="L210">impl Hashable(bool) { hash :: match { (true) =&gt; 1, (false) =&gt; 0, } }</span>
+<span id="L211">impl Hashable(f32) {</span>
+<span id="L212">    hash :: match {</span>
+<span id="L213">        (x) if (x == 0.0) =&gt; 0,</span>
+<span id="L214">        (x) =&gt; Hash.bytes(Text.bytes(show(x))),</span>
+<span id="L215">    }</span>
+<span id="L216">}</span>
+<span id="L217">impl Hashable(f64) {</span>
+<span id="L218">    hash :: match {</span>
+<span id="L219">        (x) if (x == 0.0) =&gt; 0,</span>
+<span id="L220">        (x) =&gt; Hash.bytes(Text.bytes(show(x))),</span>
+<span id="L221">    }</span>
+<span id="L222">}</span>
+<span id="L223"></span>
+<span id="L224">Functor :: protocol(f: Type -&gt; Type) {</span>
+<span id="L225">    map: (a -&gt; b) -&gt; f(a) -&gt; f(b);</span>
+<span id="L226">}</span>
+<span id="L227"></span>
+<span id="L228">Traverse :: protocol(f: Type -&gt; Type) {</span>
+<span id="L229">    mapEffect: (a -&gt;{e} b) -&gt; f(a) -&gt;{e} f(b);</span>
+<span id="L230">}</span>
+<span id="L231"></span>
+<span id="L232">impl Traverse(Option) {</span>
+<span id="L233">    mapEffect :: (f, x) =&gt; Option.map(f, x);</span>
+<span id="L234">}</span>
+<span id="L235"></span>
+<span id="L236">impl Traverse(Result(err)) {</span>
+<span id="L237">    mapEffect :: (f, x) =&gt; Result.map(f, x);</span>
+<span id="L238">}</span>
+<span id="L239"></span>
+<span id="L240">impl Traverse(List) {</span>
+<span id="L241">    mapEffect :: (f, xs) =&gt; List.reverse(List.mapReverse(f, xs));</span>
+<span id="L242">}</span>
+<span id="L243"></span>
+<span id="L244">impl Traverse(Array) {</span>
+<span id="L245">    mapEffect :: (f, xs) =&gt; fold(fn(out, x) { Array.append(out, f(x)) }, [], xs);</span>
+<span id="L246">}</span>
+<span id="L247"></span>
+<span id="L248">Bind :: protocol(f: Type -&gt; Type) {</span>
+<span id="L249">    bind: f(a) -&gt; (a -&gt; f(b)) -&gt; f(b);</span>
+<span id="L250">}</span>
+<span id="L251"></span>
+<span id="L252">impl Bind(Option) {</span>
+<span id="L253">    bind :: match {</span>
+<span id="L254">        (None, _) =&gt; None,</span>
+<span id="L255">        (Some(x), f) =&gt; f(x),</span>
+<span id="L256">    }</span>
+<span id="L257">}</span>
+<span id="L258"></span>
+<span id="L259">impl Bind(Result(e)) {</span>
+<span id="L260">    bind :: match {</span>
+<span id="L261">        (Err(e), _) =&gt; Err(e),</span>
+<span id="L262">        (Ok(x), f) =&gt; f(x),</span>
+<span id="L263">    }</span>
+<span id="L264">}</span>
+<span id="L265"></span>
+<span id="L266">impl Functor(Option) {</span>
+<span id="L267">    map :: match {</span>
+<span id="L268">        (_, None) =&gt; None,</span>
+<span id="L269">        (f, Some(x)) =&gt; Some(f(x)),</span>
+<span id="L270">    }</span>
+<span id="L271">}</span>
+<span id="L272"></span>
+<span id="L273">impl Functor(Result(e)) {</span>
+<span id="L274">    map :: match {</span>
+<span id="L275">        (_, Err(e)) =&gt; Err(e),</span>
+<span id="L276">        (f, Ok(x)) =&gt; Ok(f(x)),</span>
+<span id="L277">    }</span>
+<span id="L278">}</span>
+<span id="L279"></span>
+<span id="L280">impl Functor(List) {</span>
+<span id="L281">    map :: match {</span>
+<span id="L282">        (f, xs) =&gt; List.reverse(List.mapReverse(f, xs)),</span>
+<span id="L283">    }</span>
+<span id="L284">}</span>
+<span id="L285"></span>
+<span id="L286">Serialize :: protocol(a: Type) { serialize: a -&gt; Text; }</span>
+<span id="L287">impl Serialize(Json.Value) { serialize :: (x) =&gt; Json.render(x); }</span>
+<span id="L288">impl Deserialize(Array(a)) where Deserialize(a) {</span>
+<span id="L289">    deserialize :: (x) =&gt; Json.decodeArray(x);</span>
+<span id="L290">}</span>
+<span id="L291">impl Deserialize(List(a)) where Deserialize(a) {</span>
+<span id="L292">    deserialize :: (x) =&gt; Result.map(List.fromArray, Json.decodeArray(x));</span>
+<span id="L293">}</span>
+<span id="L294">impl Deserialize(Option(a)) where Deserialize(a) {</span>
+<span id="L295">    deserialize :: (x) =&gt; match {</span>
+<span id="L296">        (Json.Null) =&gt; Ok(None),</span>
+<span id="L297">        (_) =&gt; Result.map(Some, deserialize(x)),</span>
+<span id="L298">    }(Json.kind(x));</span>
+<span id="L299">}</span>
+<span id="L300">impl Deserialize(Result(e, a)) where Deserialize(e), Deserialize(a) {</span>
+<span id="L301">    deserialize :: (x) =&gt; Json.decodeTagged(x, match {</span>
+<span id="L302">        (&quot;Ok&quot;, _, payload) =&gt; Result.map(Ok, deserialize(payload)),</span>
+<span id="L303">        (&quot;Err&quot;, _, payload) =&gt; Result.map(Err, deserialize(payload)),</span>
+<span id="L304">        (tag, i, _) =&gt; Err(Json.At(i, Nil, Json.UnknownVariant(tag))),</span>
+<span id="L305">    });</span>
+<span id="L306">}</span>
+<span id="L307"></span>
+<span id="L308">impl Serialize(Decimal.Decimal) { serialize :: (x) =&gt; Decimal.toText(x); }</span>
+<span id="L309">impl Serialize(BigInt.BigInt) { serialize :: (x) =&gt; BigInt.toText(x); }</span>
+<span id="L310">impl Serialize(Int(n)) { serialize :: (x) =&gt; show(x); }</span>
+<span id="L311">impl Serialize(UInt(n)) { serialize :: (x) =&gt; show(x); }</span>
+<span id="L312">impl Serialize(isize) { serialize :: (x) =&gt; show(x); }</span>
+<span id="L313">impl Serialize(usize) { serialize :: (x) =&gt; show(x); }</span>
+<span id="L314">impl Serialize(bool) { serialize :: (x) =&gt; show(x); }</span>
+<span id="L315">impl Serialize(f32) {</span>
+<span id="L316">    serialize :: match {</span>
+<span id="L317">        (x) if (x - x == 0.0) =&gt; show(x),</span>
+<span id="L318">        (_) =&gt; &quot;null&quot;,</span>
+<span id="L319">    }</span>
+<span id="L320">}</span>
+<span id="L321">impl Serialize(f64) {</span>
+<span id="L322">    serialize :: match {</span>
+<span id="L323">        (x) if (x - x == 0.0) =&gt; show(x),</span>
+<span id="L324">        (_) =&gt; &quot;null&quot;,</span>
+<span id="L325">    }</span>
+<span id="L326">}</span>
+<span id="L327">impl Serialize(Text) { serialize :: (x) =&gt; Text.jsonString(x); }</span>
+<span id="L328">impl Serialize(Array(a)) where Serialize(a) {</span>
+<span id="L329">    serialize :: (xs) =&gt; Text.concat([&quot;[&quot;, Text.join(&quot;,&quot;, xs.map(x =&gt; serialize(x))), &quot;]&quot;]);</span>
+<span id="L330">}</span>
+<span id="L331">impl Serialize(List(a)) where Serialize(a) {</span>
+<span id="L332">    serialize :: (xs) =&gt; serialize(List.toArray(xs));</span>
+<span id="L333">}</span>
+<span id="L334">impl Serialize(Option(a)) where Serialize(a) {</span>
+<span id="L335">    serialize :: match {</span>
+<span id="L336">        (None) =&gt; &quot;null&quot;,</span>
+<span id="L337">        (Some(x)) =&gt; serialize(x),</span>
+<span id="L338">    }</span>
+<span id="L339">}</span>
+<span id="L340">impl Serialize(Result(e, a)) where Serialize(e), Serialize(a) {</span>
+<span id="L341">    serialize :: match {</span>
+<span id="L342">        (Err(e)) =&gt; Text.concat([&quot;{\&quot;Err\&quot;:&quot;, serialize(e), &quot;}&quot;]),</span>
+<span id="L343">        (Ok(x)) =&gt; Text.concat([&quot;{\&quot;Ok\&quot;:&quot;, serialize(x), &quot;}&quot;]),</span>
+<span id="L344">    }</span>
+<span id="L345">}</span>
+<span id="L346"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

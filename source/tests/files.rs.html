@@ -1,0 +1,772 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/files.rs · Eidos</title><meta name="description" content="Eidos · tests/files.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/files.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::{Build, CheckedProgram, Emit, check};</span>
+<span id="L2">use std::{fs, path::Path, process::Command};</span>
+<span id="L3"></span>
+<span id="L4">#[path = &quot;support/allocator.rs&quot;]</span>
+<span id="L5">mod allocator;</span>
+<span id="L6"></span>
+<span id="L7">fn config(dir: &amp;Path, name: &amp;str) -&gt; Build {</span>
+<span id="L8">    Build {</span>
+<span id="L9">        output: dir.join(name).with_extension(Emit::Exe.extension()),</span>
+<span id="L10">        emit: Emit::Exe,</span>
+<span id="L11">        links: vec![],</span>
+<span id="L12">        native_cpu: false,</span>
+<span id="L13">        scalar: false,</span>
+<span id="L14">    }</span>
+<span id="L15">}</span>
+<span id="L16">fn observe(dir: &amp;Path, program: &amp;CheckedProgram) -&gt; Build {</span>
+<span id="L17">    stream_build(dir, program, false)</span>
+<span id="L18">}</span>
+<span id="L19">fn stream_build(dir: &amp;Path, program: &amp;CheckedProgram, fail: bool) -&gt; Build {</span>
+<span id="L20">    let mut unit = program.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L21">    if cfg!(feature = &quot;asan-tests&quot;) {</span>
+<span id="L22">        unit.enable_address_sanitizer().unwrap()</span>
+<span id="L23">    }</span>
+<span id="L24">    unit.source = unit</span>
+<span id="L25">        .source</span>
+<span id="L26">        .replace(&quot;@eidos_rt_try_open(&quot;, &quot;@observed_try_open(&quot;)</span>
+<span id="L27">        .replace(&quot;@eidos_rt_try_close(&quot;, &quot;@observed_try_close(&quot;)</span>
+<span id="L28">        .replace(&quot;@eidos_rt_open(&quot;, &quot;@observed_open(&quot;)</span>
+<span id="L29">        .replace(&quot;@eidos_rt_close(&quot;, &quot;@observed_close(&quot;);</span>
+<span id="L30">    let mut cfg = config(dir, &quot;llvm&quot;);</span>
+<span id="L31">    if fail {</span>
+<span id="L32">        unit.source = unit</span>
+<span id="L33">            .source</span>
+<span id="L34">            .replace(&quot;@observed_try_close(&quot;, &quot;@fail_close(&quot;)</span>
+<span id="L35">            .replace(&quot;@eidos_rt_write(&quot;, &quot;@fail_write(&quot;)</span>
+<span id="L36">            .replace(&quot;@eidos_rt_read_block(&quot;, &quot;@fail_second_read(&quot;);</span>
+<span id="L37">        cfg.links.push(allocator::instrument(&amp;mut unit, dir, false));</span>
+<span id="L38">    }</span>
+<span id="L39">    let helper = dir.join(&quot;file.o&quot;);</span>
+<span id="L40">    assert!(</span>
+<span id="L41">        Command::new(std::env::var_os(&quot;CLANG&quot;).unwrap_or_else(|| &quot;clang&quot;.into()))</span>
+<span id="L42">            .args([&quot;-c&quot;, &quot;tests/fixtures/count_file.c&quot;, &quot;-o&quot;])</span>
+<span id="L43">            .arg(&amp;helper)</span>
+<span id="L44">            .status()</span>
+<span id="L45">            .unwrap()</span>
+<span id="L46">            .success()</span>
+<span id="L47">    );</span>
+<span id="L48">    cfg.links.push(helper);</span>
+<span id="L49">    cfg.write_llvm(&amp;unit).unwrap();</span>
+<span id="L50">    cfg</span>
+<span id="L51">}</span>
+<span id="L52">fn run(build: &amp;Build, paths: &amp;[String], counts: Option&lt;&amp;str&gt;) -&gt; String {</span>
+<span id="L53">    let result = Command::new(&amp;build.output).args(paths).output().unwrap();</span>
+<span id="L54">    assert!(</span>
+<span id="L55">        result.status.success(),</span>
+<span id="L56">        &quot;{}&quot;,</span>
+<span id="L57">        String::from_utf8_lossy(&amp;result.stderr)</span>
+<span id="L58">    );</span>
+<span id="L59">    if let Some(counts) = counts {</span>
+<span id="L60">        assert_eq!(String::from_utf8_lossy(&amp;result.stderr).trim(), counts)</span>
+<span id="L61">    }</span>
+<span id="L62">    String::from_utf8(result.stdout)</span>
+<span id="L63">        .unwrap()</span>
+<span id="L64">        .replace(&quot;\r\n&quot;, &quot;\n&quot;)</span>
+<span id="L65">}</span>
+<span id="L66"></span>
+<span id="L67">#[test]</span>
+<span id="L68">fn closes_each_open_file_once_including_early_returns_and_failed_reads() {</span>
+<span id="L69">    let source = r#&quot;</span>
+<span id="L70">        first :: Text -&gt;{IO} Option(Option(Text)) {</span>
+<span id="L71">            (path) =&gt; File.withRead(path, file =&gt; {</span>
+<span id="L72">                text := File.readText(file)?;</span>
+<span id="L73">                Some(text)</span>
+<span id="L74">            })</span>
+<span id="L75">        }</span>
+<span id="L76">        main :: () {</span>
+<span id="L77">            paths := args();</span>
+<span id="L78">            good := get(paths,0) orelse &quot;&quot;;</span>
+<span id="L79">            bad := get(paths,1) orelse &quot;&quot;;</span>
+<span id="L80">            missing := get(paths,2) orelse &quot;&quot;;</span>
+<span id="L81">            capture := [1,2];</span>
+<span id="L82">            noFile := File.withRead(missing, file =&gt; trace(len(capture)));</span>
+<span id="L83">            invalid := File.withWrite(&quot;bad\0name&quot;, file =&gt; trace(42));</span>
+<span id="L84">            (first(good),first(bad),noFile,invalid)</span>
+<span id="L85">        }</span>
+<span id="L86">    &quot;#;</span>
+<span id="L87">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L88">    assert!(program.signature(&quot;main&quot;).unwrap().contains(&quot;IO&quot;));</span>
+<span id="L89">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L90">    let dir = tmp.path();</span>
+<span id="L91">    let paths = [&quot;天气 🌙.txt&quot;, &quot;invalid.txt&quot;, &quot;absent.txt&quot;]</span>
+<span id="L92">        .map(|name| dir.join(name).to_str().unwrap().to_owned());</span>
+<span id="L93">    let s = format!(&quot;{}🌙\0\r\n终&quot;, &quot;x&quot;.repeat(4095));</span>
+<span id="L94">    fs::write(&amp;paths[0], &amp;s).unwrap();</span>
+<span id="L95">    fs::write(&amp;paths[1], [0xff, 0x80]).unwrap();</span>
+<span id="L96">    let expected = format!(&quot;(Some(Some({s:?})), Some(None), None, None)\n&quot;);</span>
+<span id="L97">    assert_eq!(</span>
+<span id="L98">        program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L99">        expected</span>
+<span id="L100">    );</span>
+<span id="L101">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L102">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L103">    assert_eq!(run(&amp;rust, &amp;paths, None), expected);</span>
+<span id="L104">    assert_eq!(</span>
+<span id="L105">        run(&amp;observe(dir, &amp;program), &amp;paths, Some(&quot;4 2 2&quot;)),</span>
+<span id="L106">        expected</span>
+<span id="L107">    );</span>
+<span id="L108">}</span>
+<span id="L109"></span>
+<span id="L110">#[test]</span>
+<span id="L111">fn nested_scopes_copy_text_and_preserve_cursor_order() {</span>
+<span id="L112">    let source = r#&quot;</span>
+<span id="L113">        main :: () {</span>
+<span id="L114">            paths := args();</span>
+<span id="L115">            from := get(paths,0) orelse &quot;&quot;;</span>
+<span id="L116">            to := get(paths,1) orelse &quot;&quot;;</span>
+<span id="L117">            File.withRead(from,input =&gt; File.withWrite(to,output =&gt; {</span>
+<span id="L118">                first := File.readText(input)?;</span>
+<span id="L119">                last := File.readText(input)?;</span>
+<span id="L120">                wrote := File.writeText(output,first);</span>
+<span id="L121">                Some((wrote,File.writeText(output,&quot;!&quot;),last))</span>
+<span id="L122">            }))</span>
+<span id="L123">        }</span>
+<span id="L124">    &quot;#;</span>
+<span id="L125">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L126">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L127">    let dir = tmp.path();</span>
+<span id="L128">    let paths = [&quot;in.txt&quot;, &quot;副本.txt&quot;].map(|name| dir.join(name).to_str().unwrap().to_owned());</span>
+<span id="L129">    let text = &quot;hello\r\n🐱\0&quot;;</span>
+<span id="L130">    fs::write(&amp;paths[0], text).unwrap();</span>
+<span id="L131">    let expected = &quot;Some(Some(Some((true, true, \&quot;\&quot;))))\n&quot;;</span>
+<span id="L132">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L133">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L134">    let llvm = observe(dir, &amp;program);</span>
+<span id="L135">    for mode in 0..3 {</span>
+<span id="L136">        fs::write(&amp;paths[1], &quot;original text that must be truncated&quot;).unwrap();</span>
+<span id="L137">        let out = match mode {</span>
+<span id="L138">            0 =&gt; program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L139">            1 =&gt; run(&amp;rust, &amp;paths, None),</span>
+<span id="L140">            _ =&gt; run(&amp;llvm, &amp;paths, Some(&quot;2 2 2&quot;)),</span>
+<span id="L141">        };</span>
+<span id="L142">        assert_eq!(out, expected);</span>
+<span id="L143">        assert_eq!(fs::read_to_string(&amp;paths[1]).unwrap(), format!(&quot;{text}!&quot;));</span>
+<span id="L144">    }</span>
+<span id="L145">}</span>
+<span id="L146"></span>
+<span id="L147">#[test]</span>
+<span id="L148">fn scope_checker_rejects_escape_aliasing_and_effect_erasure() {</span>
+<span id="L149">    for expr in [</span>
+<span id="L150">        &quot;file&quot;,</span>
+<span id="L151">        &quot;[file]&quot;,</span>
+<span id="L152">        &quot;Some(file)&quot;,</span>
+<span id="L153">        &quot;fn() { File.readText(file) }&quot;,</span>
+<span id="L154">        &quot;fn() { File.readBytes(file,1) }&quot;,</span>
+<span id="L155">        &quot;File.readBytes(file)&quot;,</span>
+<span id="L156">        &quot;File.foldBytes(file,1,fn(s,bytes){fn(){File.readBytes(file,1)}},fn(){None})&quot;,</span>
+<span id="L157">        &quot;@typeName(file)&quot;,</span>
+<span id="L158">        &quot;{ second := file; File.readText(second) }&quot;,</span>
+<span id="L159">    ] {</span>
+<span id="L160">        let source = format!(r#&quot;main :: () =&gt; File.withRead(&quot;path&quot;,file =&gt; {expr});&quot;#);</span>
+<span id="L161">        assert_eq!(check(&amp;source).unwrap_err().code, &quot;E402&quot;, &quot;{expr}&quot;);</span>
+<span id="L162">    }</span>
+<span id="L163">    assert_eq!(</span>
+<span id="L164">        check(r#&quot;main :: () -&gt; Option(i32) { () =&gt; File.withRead(&quot;input&quot;,file =&gt; 1) }&quot;#)</span>
+<span id="L165">            .unwrap_err()</span>
+<span id="L166">            .code,</span>
+<span id="L167">        &quot;E304&quot;</span>
+<span id="L168">    );</span>
+<span id="L169">    assert!(</span>
+<span id="L170">        check(r#&quot;main :: () =&gt; File.withWrite(&quot;output&quot;,file =&gt; File.readText(file));&quot;#).is_err()</span>
+<span id="L171">    );</span>
+<span id="L172">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L173">    let path = tmp.path().join(&quot;output.txt&quot;);</span>
+<span id="L174">    let source = format!(</span>
+<span id="L175">        &quot;main :: () =&gt; @eval(File.withWrite({:?},file =&gt; File.writeText(file,\&quot;bad\&quot;)));&quot;,</span>
+<span id="L176">        path.to_str().unwrap()</span>
+<span id="L177">    );</span>
+<span id="L178">    assert!(check(&amp;source).is_err());</span>
+<span id="L179">    assert!(!path.exists());</span>
+<span id="L180">}</span>
+<span id="L181"></span>
+<span id="L182">#[test]</span>
+<span id="L183">fn byte_streams_preserve_every_byte_and_stop_at_the_requested_limit() {</span>
+<span id="L184">    let program = CheckedProgram::analyze(include_str!(&quot;fixtures/bytes.eidos&quot;)).unwrap();</span>
+<span id="L185">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L186">    let dir = tmp.path();</span>
+<span id="L187">    let paths = [&quot;原始.bin&quot;, &quot;副本.bin&quot;].map(|name| dir.join(name).to_str().unwrap().to_owned());</span>
+<span id="L188">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L189">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L190">    let llvm = observe(dir, &amp;program);</span>
+<span id="L191">    for size in [0usize, 1, 4095, 4096, 4097, 8193, 131079] {</span>
+<span id="L192">        let bytes: Vec&lt;_&gt; = (0..size).map(|i| i as u8).collect();</span>
+<span id="L193">        fs::write(&amp;paths[0], &amp;bytes).unwrap();</span>
+<span id="L194">        let expected = format!(</span>
+<span id="L195">            &quot;Some(Some(Some((None, 0, {}, {}, 0, true, true, true))))\n&quot;,</span>
+<span id="L196">            size.min(4097),</span>
+<span id="L197">            size.saturating_sub(4097)</span>
+<span id="L198">        );</span>
+<span id="L199">        for mode in 0..3 {</span>
+<span id="L200">            fs::write(&amp;paths[1], b&quot;old&quot;).unwrap();</span>
+<span id="L201">            let printed = match mode {</span>
+<span id="L202">                0 =&gt; program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L203">                1 =&gt; run(&amp;rust, &amp;paths, None),</span>
+<span id="L204">                _ =&gt; run(&amp;llvm, &amp;paths, Some(&quot;2 2 2&quot;)),</span>
+<span id="L205">            };</span>
+<span id="L206">            assert_eq!(printed, expected, &quot;mode {mode} length {size}&quot;);</span>
+<span id="L207">            assert_eq!(fs::read(&amp;paths[1]).unwrap(), bytes);</span>
+<span id="L208">        }</span>
+<span id="L209">    }</span>
+<span id="L210">}</span>
+<span id="L211"></span>
+<span id="L212">#[test]</span>
+<span id="L213">fn byte_read_keeps_the_remaining_utf8_and_shares_storage_with_text() {</span>
+<span id="L214">    let program = CheckedProgram::analyze(</span>
+<span id="L215">        r#&quot;</span>
+<span id="L216">        main :: () =&gt; File.withRead(get(args(),0) orelse &quot;&quot;, f =&gt; {</span>
+<span id="L217">            bytes := File.readBytes(f,2)?;</span>
+<span id="L218">            text := File.readText(f)?;</span>
+<span id="L219">            Some((bytes,Text.fromBytes(bytes),text))</span>
+<span id="L220">        });</span>
+<span id="L221">    &quot;#,</span>
+<span id="L222">    )</span>
+<span id="L223">    .unwrap();</span>
+<span id="L224">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L225">    let dir = tmp.path();</span>
+<span id="L226">    let paths = [dir.join(&quot;mixed&quot;).to_str().unwrap().to_owned()];</span>
+<span id="L227">    fs::write(&amp;paths[0], b&quot;\xff\x00\xe6\x9c\x88&quot;).unwrap();</span>
+<span id="L228">    let expected = &quot;Some(Some(([255, 0], None, \&quot;月\&quot;)))\n&quot;;</span>
+<span id="L229">    assert_eq!(</span>
+<span id="L230">        program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L231">        expected</span>
+<span id="L232">    );</span>
+<span id="L233">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L234">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L235">    assert_eq!(run(&amp;rust, &amp;paths, None), expected);</span>
+<span id="L236">    assert_eq!(</span>
+<span id="L237">        run(&amp;observe(dir, &amp;program), &amp;paths, Some(&quot;1 1 1&quot;)),</span>
+<span id="L238">        expected</span>
+<span id="L239">    );</span>
+<span id="L240">}</span>
+<span id="L241"></span>
+<span id="L242">#[test]</span>
+<span id="L243">fn folds_copy_binary_data_without_reordering_writes() {</span>
+<span id="L244">    let program = CheckedProgram::analyze(include_str!(&quot;fixtures/stream.eidos&quot;)).unwrap();</span>
+<span id="L245">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L246">    let dir = tmp.path();</span>
+<span id="L247">    let paths = [&quot;source&quot;, &quot;copy&quot;].map(|name| dir.join(name).to_str().unwrap().to_owned());</span>
+<span id="L248">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L249">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L250">    let llvm = observe(dir, &amp;program);</span>
+<span id="L251">    for size in [0usize, 4096, 8193, 73728] {</span>
+<span id="L252">        let bytes: Vec&lt;_&gt; = (0..size).map(|i| (i + i / 4096) as u8).collect();</span>
+<span id="L253">        fs::write(&amp;paths[0], &amp;bytes).unwrap();</span>
+<span id="L254">        for mode in 0..3 {</span>
+<span id="L255">            fs::write(&amp;paths[1], b&quot;old&quot;).unwrap();</span>
+<span id="L256">            let printed = match mode {</span>
+<span id="L257">                0 =&gt; program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L258">                1 =&gt; run(&amp;rust, &amp;paths, None),</span>
+<span id="L259">                _ =&gt; run(&amp;llvm, &amp;paths, Some(&quot;2 2 2&quot;)),</span>
+<span id="L260">            };</span>
+<span id="L261">            assert_eq!(printed, format!(&quot;Some(Some(Some((true, {size}))))\n&quot;));</span>
+<span id="L262">            assert_eq!(fs::read(&amp;paths[1]).unwrap(), bytes);</span>
+<span id="L263">        }</span>
+<span id="L264">    }</span>
+<span id="L265">}</span>
+<span id="L266"></span>
+<span id="L267">#[test]</span>
+<span id="L268">fn read_only_steps_reuse_one_buffer_and_consumers_keep_distinct_chunks() {</span>
+<span id="L269">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L270">    let dir = tmp.path();</span>
+<span id="L271">    let path = dir.join(&quot;test.bin&quot;);</span>
+<span id="L272">    let source = format!(</span>
+<span id="L273">        r#&quot;</span>
+<span id="L274">        main :: () =&gt; File.withRead({:?}, f =&gt;</span>
+<span id="L275">            File.foldBytes(f, 2, fn(n,bytes){{n+Array.size(bytes)}},0)</span>
+<span id="L276">        );</span>
+<span id="L277">    &quot;#,</span>
+<span id="L278">        path.to_str().unwrap()</span>
+<span id="L279">    );</span>
+<span id="L280">    let program = CheckedProgram::analyze(&amp;source).unwrap();</span>
+<span id="L281">    let mut unit = program.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L282">    if cfg!(feature = &quot;asan-tests&quot;) {</span>
+<span id="L283">        unit.enable_address_sanitizer().unwrap();</span>
+<span id="L284">    }</span>
+<span id="L285">    let mut build = config(dir, &quot;measured&quot;);</span>
+<span id="L286">    build</span>
+<span id="L287">        .links</span>
+<span id="L288">        .push(allocator::instrument(&amp;mut unit, dir, false));</span>
+<span id="L289">    build.write_llvm(&amp;unit).unwrap();</span>
+<span id="L290">    for size in [0, 1, 4, 5, 65537] {</span>
+<span id="L291">        fs::write(&amp;path, vec![255; size]).unwrap();</span>
+<span id="L292">        assert_eq!(</span>
+<span id="L293">            run(&amp;build, &amp;[], Some(&quot;1 1&quot;)),</span>
+<span id="L294">            format!(&quot;Some(Some({size}))\n&quot;)</span>
+<span id="L295">        );</span>
+<span id="L296">    }</span>
+<span id="L297">    fs::write(&amp;path, [255, 128, 0, 13, 10]).unwrap();</span>
+<span id="L298">    let source = format!(</span>
+<span id="L299">        r#&quot;</span>
+<span id="L300">        count :: (n,items) =&gt; trace(n+len(items));</span>
+<span id="L301">        main :: () {{</span>
+<span id="L302">            p := {:?};</span>
+<span id="L303">            step := get([count],0) orelse count;</span>
+<span id="L304">            invalid := File.withRead(p,f=&gt;File.foldBytes(f,0,step,trace(9)));</span>
+<span id="L305">            sum := File.withRead(p,f=&gt;File.foldBytes(f,2,step,0));</span>
+<span id="L306">            saved := File.withRead(p,f=&gt;File.foldBytes(f,2,Array.append,[]));</span>
+<span id="L307">            (invalid,sum,saved)</span>
+<span id="L308">        }}</span>
+<span id="L309">    &quot;#,</span>
+<span id="L310">        path.to_str().unwrap()</span>
+<span id="L311">    );</span>
+<span id="L312">    let program = CheckedProgram::analyze(&amp;source).unwrap();</span>
+<span id="L313">    let expected =</span>
+<span id="L314">        &quot;9\n2\n4\n5\n(Some(None), Some(Some(5)), Some(Some([[255, 128], [0, 13], [10]])))\n&quot;;</span>
+<span id="L315">    assert_eq!(program.interpret(&quot;main&quot;).unwrap(), expected);</span>
+<span id="L316">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L317">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L318">    assert_eq!(run(&amp;rust, &amp;[], None), expected);</span>
+<span id="L319">    assert_eq!(run(&amp;observe(dir, &amp;program), &amp;[], Some(&quot;3 3 3&quot;)), expected);</span>
+<span id="L320">}</span>
+<span id="L321"></span>
+<span id="L322">#[test]</span>
+<span id="L323">fn read_failure_releases_owned_chunks_state_and_captures_before_close() {</span>
+<span id="L324">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L325">    let dir = tmp.path();</span>
+<span id="L326">    let path = dir.join(&quot;data.bin&quot;);</span>
+<span id="L327">    fs::write(&amp;path, [1, 2, 3, 4, 5]).unwrap();</span>
+<span id="L328">    let source = format!(</span>
+<span id="L329">        r#&quot;</span>
+<span id="L330">        main :: () =&gt; File.withRead({:?},f=&gt;{{</span>
+<span id="L331">            xs:=[7];</span>
+<span id="L332">            File.foldBytes(f,2,fn(s,chunk){{</span>
+<span id="L333">                seen := trace(len(xs));</span>
+<span id="L334">                Array.append(s,chunk)</span>
+<span id="L335">            }},[])</span>
+<span id="L336">        }});</span>
+<span id="L337">    &quot;#,</span>
+<span id="L338">        path.to_str().unwrap()</span>
+<span id="L339">    );</span>
+<span id="L340">    let program = CheckedProgram::analyze(&amp;source).unwrap();</span>
+<span id="L341">    let build = stream_build(dir, &amp;program, true);</span>
+<span id="L342">    let result = Command::new(&amp;build.output).output().unwrap();</span>
+<span id="L343">    assert!(result.status.success(), &quot;{:?}&quot;, result);</span>
+<span id="L344">    assert_eq!(</span>
+<span id="L345">        String::from_utf8_lossy(&amp;result.stdout).replace(&quot;\r\n&quot;, &quot;\n&quot;),</span>
+<span id="L346">        &quot;1\nSome(None)\n&quot;</span>
+<span id="L347">    );</span>
+<span id="L348">    let events = String::from_utf8_lossy(&amp;result.stderr);</span>
+<span id="L349">    let mut counts = events.lines().collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L350">    counts.sort();</span>
+<span id="L351">    // xs, the initial state and two read buffers. Unique append grows</span>
+<span id="L352">    // the state with realloc, so there is no fifth malloc.</span>
+<span id="L353">    assert_eq!(counts, [&quot;1 1 1&quot;, &quot;4 4&quot;]);</span>
+<span id="L354">}</span>
+<span id="L355"></span>
+<span id="L356">#[test]</span>
+<span id="L357">fn exclusive_create_never_follows_existing_links_or_runs_a_failed_callback() {</span>
+<span id="L358">    let src = r#&quot;main :: () {</span>
+<span id="L359">        path := get(args(),0) orelse &quot;&quot;;</span>
+<span id="L360">        File.withCreate(path, file =&gt; trace(File.writeText(file,&quot;new&quot;)))</span>
+<span id="L361">    }&quot;#;</span>
+<span id="L362">    let program = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L363">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L364">    let dir = tmp.path();</span>
+<span id="L365">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L366">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L367">    let llvm = observe(dir, &amp;program);</span>
+<span id="L368">    let input = dir.join(&quot;original&quot;);</span>
+<span id="L369">    fs::write(&amp;input, &quot;original&quot;).unwrap();</span>
+<span id="L370">    let hard = dir.join(&quot;hard&quot;);</span>
+<span id="L371">    fs::hard_link(&amp;input, &amp;hard).unwrap();</span>
+<span id="L372">    let mut aliases = vec![hard, dir.join(&quot;.&quot;).join(&quot;original&quot;)];</span>
+<span id="L373">    let link = dir.join(&quot;symbolic&quot;);</span>
+<span id="L374">    #[cfg(unix)]</span>
+<span id="L375">    std::os::unix::fs::symlink(&amp;input, &amp;link).unwrap();</span>
+<span id="L376">    #[cfg(windows)]</span>
+<span id="L377">    let _ = std::os::windows::fs::symlink_file(&amp;input, &amp;link);</span>
+<span id="L378">    if link.exists() {</span>
+<span id="L379">        aliases.push(link);</span>
+<span id="L380">    }</span>
+<span id="L381">    for path in aliases.into_iter().chain([dir.join(&quot;new&quot;)]) {</span>
+<span id="L382">        let exists = path.exists();</span>
+<span id="L383">        let expected = if exists {</span>
+<span id="L384">            &quot;None\n&quot;</span>
+<span id="L385">        } else {</span>
+<span id="L386">            &quot;true\nSome(true)\n&quot;</span>
+<span id="L387">        };</span>
+<span id="L388">        let args = [path.to_string_lossy().into_owned()];</span>
+<span id="L389">        for build in [None, Some(&amp;rust), Some(&amp;llvm)] {</span>
+<span id="L390">            let output = match build {</span>
+<span id="L391">                None =&gt; program.interpret_with_args(&quot;main&quot;, &amp;args).unwrap(),</span>
+<span id="L392">                Some(cfg) =&gt; run(</span>
+<span id="L393">                    cfg,</span>
+<span id="L394">                    &amp;args,</span>
+<span id="L395">                    std::ptr::eq(cfg, &amp;llvm).then_some(if exists { &quot;1 0 0&quot; } else { &quot;1 1 1&quot; }),</span>
+<span id="L396">                ),</span>
+<span id="L397">            };</span>
+<span id="L398">            assert_eq!(output, expected);</span>
+<span id="L399">            assert_eq!(fs::read(&amp;input).unwrap(), b&quot;original&quot;);</span>
+<span id="L400">            if !exists {</span>
+<span id="L401">                assert_eq!(fs::read(&amp;path).unwrap(), b&quot;new&quot;);</span>
+<span id="L402">                fs::remove_file(&amp;path).unwrap();</span>
+<span id="L403">            }</span>
+<span id="L404">        }</span>
+<span id="L405">    }</span>
+<span id="L406">    assert_eq!(</span>
+<span id="L407">        check(r#&quot;main :: () =&gt; File.withCreate(&quot;x&quot;, file =&gt; file);&quot;#)</span>
+<span id="L408">            .unwrap_err()</span>
+<span id="L409">            .code,</span>
+<span id="L410">        &quot;E402&quot;</span>
+<span id="L411">    );</span>
+<span id="L412">}</span>
+<span id="L413"></span>
+<span id="L414">#[test]</span>
+<span id="L415">fn structured_file_errors_and_positions_agree_across_backends() {</span>
+<span id="L416">    let source = r#&quot;</span>
+<span id="L417">    main :: () {</span>
+<span id="L418">        paths := args();</span>
+<span id="L419">        path := get(paths,0) orelse &quot;&quot;;</span>
+<span id="L420">        missing := get(paths,1) orelse &quot;&quot;;</span>
+<span id="L421">        bad := File.readAllText(missing);</span>
+<span id="L422">        invalid := File.readAllText(&quot;&quot;);</span>
+<span id="L423">        nullPath := File.readAllBytes(&quot;bad\0name&quot;);</span>
+<span id="L424">        write := File.writeAllBytes(path, [195,169,255,7,8]);</span>
+<span id="L425">        bytes := File.readAllBytes(path);</span>
+<span id="L426">        invalidText := File.tryWithRead(path,f=&gt;{</span>
+<span id="L427">            text := File.tryReadText(f)?;</span>
+<span id="L428">            Ok(trace(text))</span>
+<span id="L429">        });</span>
+<span id="L430">        exists := File.tryWithCreate(path, f =&gt; trace(File.tryWriteText(f,&quot;oops&quot;)));</span>
+<span id="L431">        negative := File.tryWithRead(path, f =&gt; File.tryReadBytes(f,18446744073709551615));</span>
+<span id="L432">        zero := File.tryWithRead(path,f=&gt;File.tryReadBytes(f,0));</span>
+<span id="L433">        empty := File.tryWithRead(path,f=&gt;File.tryFoldBytes(f,0,fn(n,b){Ok(n+len(b))},0));</span>
+<span id="L434">        ok := File.writeAllText(path,&quot;天气&quot;);</span>
+<span id="L435">        text := File.readAllText(path);</span>
+<span id="L436">        ((bad,invalid,nullPath,write,bytes,invalidText),(exists,negative,zero,empty,ok,text))</span>
+<span id="L437">    }</span>
+<span id="L438">    &quot;#;</span>
+<span id="L439">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L440">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L441">    let dir = tmp.path();</span>
+<span id="L442">    let paths = [&quot;天气.bin&quot;, &quot;missing&quot;].map(|s| dir.join(s).to_str().unwrap().to_string());</span>
+<span id="L443">    let expected = &quot;((Err(NotFound), Err(InvalidPath), Err(InvalidPath), Ok(()), Ok([195, 169, 255, 7, 8]), Err(InvalidUtf8(2))), (Err(AlreadyExists), Err(InvalidCount), Ok([]), Err(InvalidCount), Ok(()), Ok(\&quot;天气\&quot;)))\n&quot;;</span>
+<span id="L444">    assert_eq!(</span>
+<span id="L445">        program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L446">        expected</span>
+<span id="L447">    );</span>
+<span id="L448">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L449">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L450">    assert_eq!(run(&amp;rust, &amp;paths, None), expected);</span>
+<span id="L451">    assert_eq!(</span>
+<span id="L452">        run(&amp;observe(dir, &amp;program), &amp;paths, Some(&quot;12 8 8&quot;)),</span>
+<span id="L453">        expected</span>
+<span id="L454">    );</span>
+<span id="L455">}</span>
+<span id="L456">#[test]</span>
+<span id="L457">fn structured_fold_short_circuits_and_borrows_outer_stream() {</span>
+<span id="L458">    let source = r#&quot;</span>
+<span id="L459">    collect :: Array(Array(u8)) -&gt; Array(u8) -&gt; Result(File.Error, Array(Array(u8))) {</span>
+<span id="L460">        (s,b) =&gt; Ok(Array.append(s,b))</span>
+<span id="L461">    }</span>
+<span id="L462">    main :: () {</span>
+<span id="L463">        paths := args();</span>
+<span id="L464">        path := get(paths,0) orelse &quot;&quot;;</span>
+<span id="L465">        to := get(paths,1) orelse &quot;&quot;;</span>
+<span id="L466">        step := get([collect],0) orelse collect;</span>
+<span id="L467">        saved := File.tryWithRead(path,f=&gt;File.tryFoldBytes(f,2,step,[]));</span>
+<span id="L468">        copy := File.tryWithRead(path,f=&gt;File.tryWithWrite(to,out=&gt;</span>
+<span id="L469">            File.tryFoldBytes(f,2,fn(n,b){</span>
+<span id="L470">                _ := File.tryWriteBytes(out,b)?;</span>
+<span id="L471">                Ok(n+Array.size(b))</span>
+<span id="L472">            },0)));</span>
+<span id="L473">        stop := File.tryWithRead(path,f=&gt;{</span>
+<span id="L474">            failed := File.tryFoldBytes(f,2,fn(n,b){match {</span>
+<span id="L475">                (0) =&gt; Ok(n+len(b)),</span>
+<span id="L476">                (_) =&gt; Err(File.WriteFailed),</span>
+<span id="L477">            }(n)},0);</span>
+<span id="L478">            rest := File.tryReadBytes(f,2)?;</span>
+<span id="L479">            Ok((failed,rest))</span>
+<span id="L480">        });</span>
+<span id="L481">        (saved,copy,stop)</span>
+<span id="L482">    }</span>
+<span id="L483">    &quot;#;</span>
+<span id="L484">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L485">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L486">    let dir = tmp.path();</span>
+<span id="L487">    let paths = [&quot;data&quot;, &quot;copy&quot;].map(|s| dir.join(s).to_str().unwrap().to_string());</span>
+<span id="L488">    fs::write(&amp;paths[0], [1, 2, 3, 4, 5]).unwrap();</span>
+<span id="L489">    let expected = &quot;(Ok([[1, 2], [3, 4], [5]]), Ok(5), Ok((Err(WriteFailed), [5])))\n&quot;;</span>
+<span id="L490">    assert_eq!(</span>
+<span id="L491">        program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L492">        expected</span>
+<span id="L493">    );</span>
+<span id="L494">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L495">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L496">    assert_eq!(run(&amp;rust, &amp;paths, None), expected);</span>
+<span id="L497">    assert_eq!(</span>
+<span id="L498">        run(&amp;observe(dir, &amp;program), &amp;paths, Some(&quot;4 4 4&quot;)),</span>
+<span id="L499">        expected</span>
+<span id="L500">    );</span>
+<span id="L501">    assert_eq!(fs::read(&amp;paths[1]).unwrap(), [1, 2, 3, 4, 5]);</span>
+<span id="L502">}</span>
+<span id="L503">#[test]</span>
+<span id="L504">fn structured_failures_release_managed_payloads_and_preserve_first_error() {</span>
+<span id="L505">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L506">    let dir = tmp.path();</span>
+<span id="L507">    let path = dir.join(&quot;source&quot;);</span>
+<span id="L508">    fs::write(&amp;path, [1, 2, 3, 4, 5]).unwrap();</span>
+<span id="L509">    let source = format!(</span>
+<span id="L510">        r#&quot;</span>
+<span id="L511">        main :: () {{</span>
+<span id="L512">            path := {:?};</span>
+<span id="L513">            a := File.tryWithRead(path,f=&gt;File.tryFoldBytes(f,2,fn(s,b){{Ok(Array.append(s,b))}},[]));</span>
+<span id="L514">            b := File.readAllBytes(path);</span>
+<span id="L515">            c := File.writeAllText(path,&quot;abc&quot;);</span>
+<span id="L516">            (a,b,c)</span>
+<span id="L517">        }}</span>
+<span id="L518">    &quot;#,</span>
+<span id="L519">        path.to_str().unwrap()</span>
+<span id="L520">    );</span>
+<span id="L521">    let program = CheckedProgram::analyze(&amp;source).unwrap();</span>
+<span id="L522">    let build = stream_build(dir, &amp;program, true);</span>
+<span id="L523">    let result = Command::new(&amp;build.output).output().unwrap();</span>
+<span id="L524">    assert!(result.status.success(), &quot;{result:?}&quot;);</span>
+<span id="L525">    assert_eq!(</span>
+<span id="L526">        String::from_utf8_lossy(&amp;result.stdout).trim(),</span>
+<span id="L527">        &quot;(Err(ReadFailed), Err(CloseFailed), Err(WriteFailed))&quot;</span>
+<span id="L528">    );</span>
+<span id="L529">    let events = String::from_utf8_lossy(&amp;result.stderr);</span>
+<span id="L530">    assert!(events.lines().any(|l| l == &quot;3 3 3&quot;), &quot;{events}&quot;);</span>
+<span id="L531">    let counts = events</span>
+<span id="L532">        .lines()</span>
+<span id="L533">        .find(|l| *l != &quot;3 3 3&quot;)</span>
+<span id="L534">        .unwrap()</span>
+<span id="L535">        .split_whitespace()</span>
+<span id="L536">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L537">    assert_eq!(counts[0], counts[1]);</span>
+<span id="L538">}</span>
+<span id="L539">#[test]</span>
+<span id="L540">fn structured_scopes_reject_handle_escape() {</span>
+<span id="L541">    for name in [</span>
+<span id="L542">        &quot;File.tryWithRead&quot;,</span>
+<span id="L543">        &quot;File.tryWithWrite&quot;,</span>
+<span id="L544">        &quot;File.tryWithCreate&quot;,</span>
+<span id="L545">    ] {</span>
+<span id="L546">        assert_eq!(</span>
+<span id="L547">            check(&amp;format!(r#&quot;main :: () =&gt; {name}(&quot;x&quot;, file =&gt; Ok(file));&quot;#))</span>
+<span id="L548">                .unwrap_err()</span>
+<span id="L549">                .code,</span>
+<span id="L550">            &quot;E402&quot;</span>
+<span id="L551">        );</span>
+<span id="L552">    }</span>
+<span id="L553">}</span>
+<span id="L554"></span>
+<span id="L555">#[test]</span>
+<span id="L556">fn system_directories_and_environment_agree_across_backends() {</span>
+<span id="L557">    let source = r#&quot;</span>
+<span id="L558">        main :: () {</span>
+<span id="L559">            ps := args();</span>
+<span id="L560">            dir := Array.get(ps,0) orelse &quot;&quot;;</span>
+<span id="L561">            path := Array.get(ps,1) orelse &quot;&quot;;</span>
+<span id="L562">            created := Directory.create(dir);</span>
+<span id="L563">            second := Directory.create(dir);</span>
+<span id="L564">            before := Directory.list(dir);</span>
+<span id="L565">            written := File.writeAllText(path,&quot;data&quot;);</span>
+<span id="L566">            active := Directory.removeEmpty(dir);</span>
+<span id="L567">            inside := Directory.list(dir);</span>
+<span id="L568">            invalid := Directory.list(path);</span>
+<span id="L569">            file := File.readAllText(path);</span>
+<span id="L570">            removed := File.remove(path);</span>
+<span id="L571">            empty := Directory.removeEmpty(dir);</span>
+<span id="L572">            missing := Directory.list(dir);</span>
+<span id="L573">            env := Env.lookup(&quot;EIDOS_TEST_MISSING_416AA29B&quot;);</span>
+<span id="L574">            bad := Env.get(&quot;a=b&quot;);</span>
+<span id="L575">            current := Result.map(s=&gt;Text.byteLength(s)&gt;0,Directory.current());</span>
+<span id="L576">            ((created,second,before,written),(active,inside,invalid,file),(removed,empty,missing,env,bad,current))</span>
+<span id="L577">        }</span>
+<span id="L578">    &quot;#;</span>
+<span id="L579">    let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L580">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L581">    let dir = tmp.path();</span>
+<span id="L582">    let root = dir.join(&quot;目录 🌙&quot;);</span>
+<span id="L583">    let paths = [root.clone(), root.join(&quot;数据 🦀.txt&quot;)].map(|p| p.to_str().unwrap().to_string());</span>
+<span id="L584">    let expected = &quot;((Ok(()), Err(AlreadyExists), Ok([]), Ok(())), (Err(NotEmpty), Ok([\&quot;数据 🦀.txt\&quot;]), Err(NotDirectory), Ok(\&quot;data\&quot;)), (Ok(()), Ok(()), Err(NotFound), Ok(None), Err(InvalidName), Ok(true)))\n&quot;;</span>
+<span id="L585">    assert_eq!(p.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(), expected);</span>
+<span id="L586">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L587">    rust.write(&amp;p.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L588">    assert_eq!(run(&amp;rust, &amp;paths, None), expected);</span>
+<span id="L589">    assert_eq!(run(&amp;observe(dir, &amp;p), &amp;paths, Some(&quot;2 2 2&quot;)), expected);</span>
+<span id="L590">    assert!(!root.exists());</span>
+<span id="L591">}</span>
+<span id="L592"></span>
+<span id="L593">#[test]</span>
+<span id="L594">fn system_environment_handles_long_unicode_and_missing_values() {</span>
+<span id="L595">    let source = r#&quot;main :: () =&gt; (Env.get(&quot;EIDOS_TEST_VALUE&quot;),Env.lookup(&quot;EIDOS_TEST_EMPTY&quot;),Env.get(&quot;EIDOS_TEST_MISSING&quot;),Env.get(&quot;x\0y&quot;));&quot;#;</span>
+<span id="L596">    let p = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L597">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L598">    let dir = tmp.path();</span>
+<span id="L599">    let value = &quot;🏔茶水&quot;.repeat(300);</span>
+<span id="L600">    for backend in [&quot;llvm&quot;, &quot;rust&quot;] {</span>
+<span id="L601">        let build = config(dir, backend);</span>
+<span id="L602">        if backend == &quot;llvm&quot; {</span>
+<span id="L603">            build</span>
+<span id="L604">                .write_llvm(&amp;p.compile_llvm(Some(&quot;main&quot;), None).unwrap())</span>
+<span id="L605">                .unwrap()</span>
+<span id="L606">        } else {</span>
+<span id="L607">            build.write(&amp;p.compile(Some(&quot;main&quot;)).unwrap()).unwrap()</span>
+<span id="L608">        }</span>
+<span id="L609">        let result = Command::new(&amp;build.output)</span>
+<span id="L610">            .env(&quot;EIDOS_TEST_VALUE&quot;, &amp;value)</span>
+<span id="L611">            .env(&quot;EIDOS_TEST_EMPTY&quot;, &quot;&quot;)</span>
+<span id="L612">            .env_remove(&quot;EIDOS_TEST_MISSING&quot;)</span>
+<span id="L613">            .output()</span>
+<span id="L614">            .unwrap();</span>
+<span id="L615">        assert!(result.status.success());</span>
+<span id="L616">        assert_eq!(</span>
+<span id="L617">            String::from_utf8(result.stdout).unwrap().trim(),</span>
+<span id="L618">            format!(&quot;(Ok(\&quot;{value}\&quot;), Ok(Some(\&quot;\&quot;)), Err(NotFound), Err(InvalidName))&quot;)</span>
+<span id="L619">        );</span>
+<span id="L620">    }</span>
+<span id="L621">    assert_eq!(</span>
+<span id="L622">        check(r#&quot;main :: () =&gt; Directory.readNames(&quot;.&quot;);&quot;#)</span>
+<span id="L623">            .unwrap_err()</span>
+<span id="L624">            .code,</span>
+<span id="L625">        &quot;E401&quot;</span>
+<span id="L626">    );</span>
+<span id="L627">    assert!(check(r#&quot;main :: () =&gt; @eval(Env.get(&quot;PATH&quot;));&quot;#).is_err());</span>
+<span id="L628">}</span>
+<span id="L629"></span>
+<span id="L630">#[test]</span>
+<span id="L631">fn system_process_preserves_argument_boundaries_and_exit_status() {</span>
+<span id="L632">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L633">    let dir = tmp.path();</span>
+<span id="L634">    let child = dir</span>
+<span id="L635">        .join(&quot;child with spaces&quot;)</span>
+<span id="L636">        .with_extension(Emit::Exe.extension());</span>
+<span id="L637">    let helper = dir.join(&quot;child.rs&quot;);</span>
+<span id="L638">    fs::write(</span>
+<span id="L639">        &amp;helper,</span>
+<span id="L640">        r##&quot;fn main(){</span>
+<span id="L641">        let args:Vec&lt;_&gt;=std::env::args().skip(1).collect();</span>
+<span id="L642">        assert_eq!(args,[&quot;&quot;,&quot;x y&quot;,&quot;qu\&quot;ote&quot;,&quot;你好🌙&quot;,&quot;\\&quot;,&quot;back\\\&quot;slash&quot;,&quot;; &amp; | $&quot;,&quot;a b\\&quot;,&quot;&quot;]);</span>
+<span id="L643">        std::process::exit(37);</span>
+<span id="L644">    }&quot;##,</span>
+<span id="L645">    )</span>
+<span id="L646">    .unwrap();</span>
+<span id="L647">    assert!(</span>
+<span id="L648">        Command::new(&quot;rustc&quot;)</span>
+<span id="L649">            .arg(&amp;helper)</span>
+<span id="L650">            .arg(&quot;-o&quot;)</span>
+<span id="L651">            .arg(&amp;child)</span>
+<span id="L652">            .status()</span>
+<span id="L653">            .unwrap()</span>
+<span id="L654">            .success()</span>
+<span id="L655">    );</span>
+<span id="L656">    let source = r#&quot;</span>
+<span id="L657">        main :: () {</span>
+<span id="L658">            program := Array.get(args(),0) orelse &quot;&quot;;</span>
+<span id="L659">            missing := Array.get(args(),1) orelse &quot;&quot;;</span>
+<span id="L660">            (Process.run(program,[&quot;&quot;,&quot;x y&quot;,&quot;qu\&quot;ote&quot;,&quot;你好🌙&quot;,&quot;\\&quot;,&quot;back\\\&quot;slash&quot;,&quot;; &amp; | $&quot;,&quot;a b\\&quot;,&quot;&quot;]),</span>
+<span id="L661">             Process.run(missing,[]), Process.run(program,[&quot;bad\0arg&quot;]),Process.run(&quot;&quot;,[]))</span>
+<span id="L662">        }</span>
+<span id="L663">    &quot;#;</span>
+<span id="L664">    let program = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L665">    let paths =</span>
+<span id="L666">        [child, dir.join(&quot;missing-program-123.exe&quot;)].map(|p| p.to_str().unwrap().to_owned());</span>
+<span id="L667">    let expected = &quot;(Ok(Exited(37)), Err(NotFound), Err(InvalidArgument), Err(InvalidArgument))\n&quot;;</span>
+<span id="L668">    assert_eq!(</span>
+<span id="L669">        program.interpret_with_args(&quot;main&quot;, &amp;paths).unwrap(),</span>
+<span id="L670">        expected</span>
+<span id="L671">    );</span>
+<span id="L672">    let rust = config(dir, &quot;rust&quot;);</span>
+<span id="L673">    rust.write(&amp;program.compile(Some(&quot;main&quot;)).unwrap()).unwrap();</span>
+<span id="L674">    assert_eq!(run(&amp;rust, &amp;paths, None), expected);</span>
+<span id="L675">    let llvm = config(dir, &quot;llvm&quot;);</span>
+<span id="L676">    llvm.write_llvm(&amp;program.compile_llvm(Some(&quot;main&quot;), None).unwrap())</span>
+<span id="L677">        .unwrap();</span>
+<span id="L678">    assert_eq!(run(&amp;llvm, &amp;paths, None), expected);</span>
+<span id="L679">    assert_eq!(</span>
+<span id="L680">        check(r#&quot;main :: () =&gt; Process.invoke(&quot;x&quot;);&quot;#)</span>
+<span id="L681">            .unwrap_err()</span>
+<span id="L682">            .code,</span>
+<span id="L683">        &quot;E401&quot;</span>
+<span id="L684">    );</span>
+<span id="L685">}</span>
+<span id="L686"></span>
+<span id="L687">#[test]</span>
+<span id="L688">fn exact_capacity_does_not_resize_and_probe_preserves_byte_order() {</span>
+<span id="L689">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L690">    let path = tmp.path().join(&quot;boundary.bin&quot;);</span>
+<span id="L691">    let source = format!(</span>
+<span id="L692">        r#&quot;</span>
+<span id="L693">        main :: () =&gt; File.tryWithRead({:?}, file=&gt;{{</span>
+<span id="L694">            bytes := File.tryReadBytes(file,8193)?;</span>
+<span id="L695">            after := File.tryReadBytes(file,1)?;</span>
+<span id="L696">            Ok((Array.size(bytes),Array.get(bytes,4096),Array.get(bytes,8192),Array.get(after,0)))</span>
+<span id="L697">        }});</span>
+<span id="L698">    &quot;#,</span>
+<span id="L699">        path.to_str().unwrap()</span>
+<span id="L700">    );</span>
+<span id="L701">    let program = CheckedProgram::analyze(&amp;source).unwrap();</span>
+<span id="L702">    let mut unit = program.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L703">    unit.source = unit.source.replace(&quot;@realloc(&quot;, &quot;@observed_file_resize(&quot;);</span>
+<span id="L704">    let obj = tmp.path().join(&quot;file.o&quot;);</span>
+<span id="L705">    assert!(</span>
+<span id="L706">        Command::new(std::env::var_os(&quot;CLANG&quot;).unwrap_or_else(|| &quot;clang&quot;.into()))</span>
+<span id="L707">            .args([&quot;-c&quot;, &quot;tests/fixtures/count_file.c&quot;, &quot;-o&quot;])</span>
+<span id="L708">            .arg(&amp;obj)</span>
+<span id="L709">            .status()</span>
+<span id="L710">            .unwrap()</span>
+<span id="L711">            .success()</span>
+<span id="L712">    );</span>
+<span id="L713">    let mut build = config(tmp.path(), &quot;limits&quot;);</span>
+<span id="L714">    build.links.push(obj);</span>
+<span id="L715">    build.write_llvm(&amp;unit).unwrap();</span>
+<span id="L716">    for (size, resizes, answer) in [</span>
+<span id="L717">        (4095, 0, &quot;Ok((4095, None, None, None))&quot;),</span>
+<span id="L718">        (4096, 0, &quot;Ok((4096, None, None, None))&quot;),</span>
+<span id="L719">        (4097, 1, &quot;Ok((4097, Some(80), None, None))&quot;),</span>
+<span id="L720">        (8192, 1, &quot;Ok((8192, Some(80), None, None))&quot;),</span>
+<span id="L721">        (8193, 2, &quot;Ok((8193, Some(80), Some(160), None))&quot;),</span>
+<span id="L722">        (8194, 2, &quot;Ok((8193, Some(80), Some(160), Some(161)))&quot;),</span>
+<span id="L723">    ] {</span>
+<span id="L724">        fs::write(</span>
+<span id="L725">            &amp;path,</span>
+<span id="L726">            (0..size).map(|i| (i % 251) as u8).collect::&lt;Vec&lt;_&gt;&gt;(),</span>
+<span id="L727">        )</span>
+<span id="L728">        .unwrap();</span>
+<span id="L729">        let result = Command::new(&amp;build.output).output().unwrap();</span>
+<span id="L730">        assert!(result.status.success(), &quot;{result:?}&quot;);</span>
+<span id="L731">        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), answer);</span>
+<span id="L732">        assert_eq!(</span>
+<span id="L733">            String::from_utf8(result.stderr).unwrap().lines().count(),</span>
+<span id="L734">            resizes,</span>
+<span id="L735">            &quot;{size}&quot;</span>
+<span id="L736">        );</span>
+<span id="L737">    }</span>
+<span id="L738">    fs::write(&amp;path, vec![1; 4096]).unwrap();</span>
+<span id="L739">    let fault = stream_build(tmp.path(), &amp;program, true);</span>
+<span id="L740">    let result = Command::new(&amp;fault.output).output().unwrap();</span>
+<span id="L741">    assert!(result.status.success(), &quot;{result:?}&quot;);</span>
+<span id="L742">    assert!(</span>
+<span id="L743">        String::from_utf8(result.stdout)</span>
+<span id="L744">            .unwrap()</span>
+<span id="L745">            .contains(&quot;ReadFailed&quot;)</span>
+<span id="L746">    );</span>
+<span id="L747">}</span>
+<span id="L748"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

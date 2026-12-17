@@ -1,0 +1,423 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functions, types and modules · Eidos</title><meta name="description" content="Eidos documentation · Functions, types and modules">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../docs/language.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/language.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" aria-current="page">Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" >Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Functions, types and modules</div><h1 id="functions-types-and-modules">Functions, types and modules</h1>
+<h2 id="function-signatures-and-bodies">Function signatures and bodies</h2>
+<h3 id="reading-the-arrows">Reading the arrows</h3>
+<p><code>-&gt;</code> associates to the right, so <code>a -&gt; b -&gt; c</code> means <code>a -&gt; (b -&gt; c)</code>. The comma in <code>(a, b)</code> pairs two values. In <code>Result(a, b)</code> it separates type arguments. The compiler never implicitly packs or unpacks a tuple to match an expected type.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Signature</th>
+<th>Arguments</th>
+<th>Call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a -&gt; b -&gt; c</code></td>
+<td>Two successive arguments, allowing partial application</td>
+<td><code>f(x, y)</code> or <code>f(x)(y)</code></td>
+</tr>
+<tr>
+<td><code>(a, b) -&gt; c</code></td>
+<td>One pair</td>
+<td><code>f((x, y))</code></td>
+</tr>
+<tr>
+<td><code>a -&gt; (b, c)</code></td>
+<td>One input and a pair as output</td>
+<td><code>(p, q) := f(x);</code></td>
+</tr>
+<tr>
+<td><code>(a -&gt; b) -&gt; a -&gt; b</code></td>
+<td>A function followed by its input</td>
+<td><code>apply(g, x)</code></td>
+</tr>
+<tr>
+<td><code>(a -&gt; b, a) -&gt; b</code></td>
+<td>A single pair containing a function and its input</td>
+<td><code>apply((g, x))</code></td>
+</tr>
+<tr>
+<td><code>() -&gt; a</code></td>
+<td>Unit</td>
+<td><code>f()</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>(a)</code> and <code>a</code> denote the same type. Tuples have at least two fields. <code>()</code> denotes the unit type or its sole value, depending on context. In a signature, <code>-&gt;</code> forms a function type. In a branch, <code>=&gt;</code> introduces the implementation.</p>
+<h3 id="pattern-matching">Pattern matching</h3>
+<p><code>zipWith</code> takes a function and two lists. It stops as soon as either list ends. Each branch binds its own arguments, so the public signature needs only their types.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pub List :: union(a) {
+    Nil,
+    Cons(a, List(a)),
+}
+
+pub zipWith :: (a -&gt; b -&gt; c) -&gt; List(a) -&gt; List(b) -&gt; List(c) {
+    (_, Nil, _)                   =&gt; Nil,
+    (_, Cons(_, _), Nil)          =&gt; Nil,
+    (f, Cons(x, xs), Cons(y, ys)) =&gt; Cons(f(x, y), zipWith(f, xs, ys)),
+}
+
+smaller :: match {
+    (x, y) if (x &lt; y) =&gt; x,
+    (_, y)            =&gt; y,
+}
+
+firstOr :: match {
+    (fallback, Nil) =&gt; fallback,
+    (_, Cons(x, _)) =&gt; x,
+}
+</code></pre></div><p><code>::</code> binds the name on the left. An explicit signature can be followed directly by a block of branches. For a private function, <code>match</code> lets the compiler infer the signature. The first row determines how many arguments the body consumes. Any remaining arrows constrain its result.</p>
+<p>Once all arguments are available, the program tries branches in source order and patterns from left to right. An optional guard runs only after all patterns in its row match. It must return <code>bool</code> and have no effects. The first successful row wins. Bind each name once per row. Use a guard such as <code>if (x == y)</code> for equality.</p>
+<p>A function that only binds arguments can place the parameter names directly after <code>::</code>. These three forms share the same core rule.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>first :: (x, y) =&gt; x;
+
+firstBlock :: (x, y) { x }
+
+firstExplicit :: match {
+    (x, y) =&gt; x,
+}
+</code></pre></div><p>A single-argument lambda can use <code>x =&gt; x + 1</code>. Use <code>fn(x, y) { x + y }</code> for several parameters or <code>match { (x) =&gt; x + 1 }</code> for branches. The last expression determines a block's result. A branch can itself return a block.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>match { (x, y) =&gt; x }</code></td>
+<td>Two arguments.</td>
+</tr>
+<tr>
+<td><code>match { ((x, y)) =&gt; x }</code></td>
+<td>One pair.</td>
+</tr>
+<tr>
+<td><code>match { (Nil) =&gt; 0, (Cons(x, xs), n) =&gt; n }</code></td>
+<td><code>E101</code> for the extra argument in the second row.</td>
+</tr>
+<tr>
+<td><code>match { (Cons(x, _)) =&gt; x }</code></td>
+<td><code>E102</code> with the missing case <code>Nil</code>.</td>
+</tr>
+<tr>
+<td><code>match { (x) if (x == x) =&gt; x }</code></td>
+<td><code>E102</code> with witness <code>_</code>. Guards do not establish coverage.</td>
+</tr>
+<tr>
+<td><code>match { (_) =&gt; 0, (Nil) =&gt; 1 }</code></td>
+<td><code>W103</code> for the unreachable second row.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The coverage checker specializes a pattern matrix by constructor, adding columns for fields. It reconstructs missing inputs from uncovered rows. Integers and strings need a catch-all pattern for complete coverage. Guarded rows do not exclude later branches. Code generation can share constructor tests while preserving guard order.</p>
+<h2 id="function-application">Function application</h2>
+<p><code>f(x, y)</code> and <code>f(x)(y)</code> both apply <code>x</code> and then <code>y</code>. A bare <code>f</code> refers to the function itself. <code>f()</code> supplies unit. Whitespace alone cannot express application.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>add :: i32 -&gt; i32 -&gt; i32 {
+    (x, y) =&gt; x + y,
+}
+
+makeAdder :: i32 -&gt; i32 -&gt; i32 {
+    (x) =&gt; y =&gt; x + y,
+}
+
+twice :: (f, x) =&gt; f(f(x));
+
+answer :: () {
+    inc := add(1);
+    twice(inc, 40)
+}
+</code></pre></div><p><code>inc := add(1);</code> creates an immutable binding. The remaining parameter gives <code>inc</code> the type <code>i32 -&gt; i32</code>. Calling <code>answer()</code> yields <code>42</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>add(1, 2)</code></td>
+<td>Supply both arguments together.</td>
+</tr>
+<tr>
+<td><code>add(1)(2)</code></td>
+<td>Apply one first, then two.</td>
+</tr>
+<tr>
+<td><code>first((x, y), z)</code></td>
+<td>Pass a pair and a second argument.</td>
+</tr>
+<tr>
+<td><code>f((x, y))</code></td>
+<td>Pass one pair.</td>
+</tr>
+<tr>
+<td><code>f()</code></td>
+<td>Pass unit, equivalent to <code>f(())</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>add</code> and <code>makeAdder</code> share a type, but the first body matches two arguments and the second only one. The signature alone cannot determine when a body runs.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Available information</th>
+<th>Application rule</th>
+<th>Code generation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A body needs <code>n</code> arguments and receives fewer.</td>
+<td>Save the supplied values and return a function.</td>
+<td>Capture the supplied arguments.</td>
+</tr>
+<tr>
+<td>The caller supplies exactly <code>n</code> arguments.</td>
+<td>Match the arguments and run the body.</td>
+<td>A known target can use a direct call.</td>
+</tr>
+<tr>
+<td>The caller supplies extra arguments.</td>
+<td>Evaluate the current body and apply the remaining arguments to its result.</td>
+<td>Preserve each intermediate application.</td>
+</tr>
+<tr>
+<td>Only the type is known.</td>
+<td>Each application consumes one arrow.</td>
+<td>Use the function value's entry point.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>trace</code> records its input and returns it. The following functions make evaluation order observable.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pairSum :: i32 -&gt; i32 -&gt;{IO} i32 {
+    (x, y) =&gt; trace(x + y),
+}
+
+stage :: i32 -&gt;{IO} i32 -&gt; i32 {
+    (x) =&gt; add(trace(x)),
+}
+</code></pre></div><div class="table"><table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Trace order</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{ p := pairSum(trace(2)); 0 }</code></td>
+<td><code>2</code></td>
+<td><code>0</code></td>
+</tr>
+<tr>
+<td><code>{ p := pairSum(trace(2)); (p(3), p(4)) }</code></td>
+<td><code>2, 5, 6</code></td>
+<td><code>(5, 6)</code></td>
+</tr>
+<tr>
+<td><code>pairSum(trace(2), trace(3))</code></td>
+<td><code>2, 3, 5</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td><code>stage(trace(2), trace(3))</code></td>
+<td><code>2, 2, 3</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td><code>stage(trace(2))(trace(3))</code></td>
+<td><code>2, 2, 3</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td><code>add(1, 2, 3)</code></td>
+<td>Rejected before execution</td>
+<td><code>E201</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Eidos evaluates the callee first, then arguments from left to right. Each complete application runs before the next argument is evaluated.</p>
+<p>Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the <a href="compiler.html#closures-and-node-reuse">memory report</a>.</p>
+<h2 id="higher-kinds-and-protocols">Higher kinds and protocols</h2>
+<p>A kind describes the arguments a type expression still accepts. <code>i32</code> has kind <code>Type</code>. <code>List</code> needs an element type, so it has kind <code>Type -&gt; Type</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Result :: union(err, a) { Err(err), Ok(a) }
+
+pub Functor :: protocol(f: Type -&gt; Type) {
+    map: (a -&gt; b) -&gt; f(a) -&gt; f(b);
+}
+
+impl Functor(Result(err)) {
+    map :: match {
+        (_, Err(reason)) =&gt; Err(reason),
+        (g, Ok(x))       =&gt; Ok(g(x)),
+    }
+}
+
+pub liftTwice :: (a -&gt; a) -&gt; f(a) -&gt; f(a) where Functor(f) {
+    (g, xs) =&gt; xs.map(g).map(g),
+}
+</code></pre></div><p>A variable such as <code>f</code> can stand for a type constructor. <code>map</code> can change the element type, while <code>liftTwice</code> retains it. <code>map(add(1), Ok(41))</code> has type <code>Result(err, i32)</code>. Add an annotation if the error type must be concrete. <code>Functor(i32)</code> fails with <code>E301</code> because <code>i32</code> already denotes a complete type.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>How are kinds inferred?</td>
+<td>Fresh kind variables unify according to use. Effect rows and vector widths have distinct kinds.</td>
+</tr>
+<tr>
+<td>How does the compiler infer <code>f</code>?</td>
+<td>Expand transparent aliases and unify application trees. Matching <code>f(a)</code> against <code>Result(Error, i32)</code> gives <code>f = Result(Error)</code> and <code>a = i32</code>. Use a nominal wrapper to change the argument order.</td>
+</tr>
+<tr>
+<td>Which local types generalize?</td>
+<td>Values and expressions with a proven empty effect row can generalize variables outside the environment and numeric constraints. Recursive groups generalize together.</td>
+</tr>
+<tr>
+<td>How do polymorphic parameters work?</td>
+<td>Outer quantification is inferred. Explicit <code>forall</code> marks a polymorphic argument. Fresh rigid variables cannot escape. Type variables instantiate with monotypes.</td>
+</tr>
+<tr>
+<td>Which implementation applies?</td>
+<td>Prefer local constraint evidence, then a unique global instance. Only the owner of the protocol or outer nominal type can define it. Overlap yields <code>E302</code>. Recursive prerequisites must decrease structurally.</td>
+</tr>
+<tr>
+<td>What if the evidence is ambiguous?</td>
+<td>Generalize constraints determined by argument or result types. Other ambiguities produce <code>E303</code>. Import order never breaks ties.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>both</code> uses one polymorphic function on an integer and a boolean.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>both :: (forall a. a -&gt; a) -&gt; (i32, bool) {
+    (id) =&gt; (id(42), id(true)),
+}
+</code></pre></div><p><code>map</code> should preserve identity and composition. The checker cannot prove these laws for arbitrary implementations. Fusion requires a verified standard operation or an independent proof of equivalence.</p>
+<p>The <a href="../source/src/prelude.eidos.html">prelude</a> provides <code>Traverse.mapEffect</code> for effectful callbacks. It visits elements in container order and preserves the callback's effects in its result arrow. <code>Functor.map</code> requires a pure callback. Optimizations must preserve the order and number of observable calls.</p>
+<p><a href="api.html#hash-maps-and-hash-sets">Hash containers</a> use <code>Hashable</code> or an explicit pure hash function. Equal keys must hash equally. A collision still requires an equality check. Fallible updates reject non-reflexive keys with <code>Dict.InvalidKey</code>. The compiler warns with <code>W104</code> when a legacy insertion might receive NaN.</p>
+<h2 id="effects-and-encapsulation">Effects and encapsulation</h2>
+<p>The effect row on an arrow specifies the operations that application may perform. <code>a -&gt; b</code> is pure. <code>a -&gt;{IO} b</code> permits input and output. <code>a -&gt;{IO, ..e} b</code> also permits effects in <code>e</code>. The notation <code>-&gt;{e}</code> represents a whole row variable.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pub applyTwice :: (a -&gt;{e} a) -&gt; a -&gt;{e} a {
+    (f, x) =&gt; f(f(x)),
+}
+
+Port :: module {
+    pub Port :: opaque union { Port(u16) }
+
+    pub create :: u16 -&gt; Option(Port) {
+        (0) =&gt; None,
+        (n) =&gt; Some(Port(n)),
+    }
+
+    pub value :: Port -&gt; u16 {
+        (Port(n)) =&gt; n,
+    }
+}
+</code></pre></div><p><code>applyTwice(f)</code> only captures <code>f</code>. The second application incurs its effects. The checker combines effects from the callee, arguments and consumed arrows, taking the union across branches. Duplicate labels collapse. Open rows retain inclusion constraints until instantiation. An implementation can use fewer effects than its signature permits. A body matching several parameters puts its own effects on the final consumed arrow.</p>
+<p>The design draws on <a href="https://www.microsoft.com/en-us/research/publication/koka-programming-with-row-polymorphic-effect-types/">Koka's row-polymorphic effects</a>. Eidos uses sets of labels and represents recoverable failure with <code>Result</code>. An empty effect row rules out external operations and observable shared writes. It does not prove termination, absence of allocation or suitability for parallel execution.</p>
+<p>Module names are private by default. Public functions require signatures. <code>pub Port :: opaque union</code> exposes the type name and kind only. Clients can call <code>Port.create(0)</code> and receive <code>None</code>. Constructing, matching or reflecting on its hidden representation produces <code>E401</code>. Opaque values display as <code>&lt;opaque&gt;</code> in nested fields, constant evaluation and traces. Types and value constructors have separate name resolution.</p>
+<p><code>dyn Display</code> packages a value with its protocol dictionary. A dynamically callable method takes the receiver first. Its other arguments and result cannot expose the hidden type, and the method cannot retain unresolved type parameters. Ordinary protocol calls use static evidence.</p>
+<p>Scoped <a href="api.html#files-parallel-computation-and-foreign-callbacks">file operations</a> combine <code>IO</code> with the callback's effects. Synchronous folds can borrow an outer handle. Escaping a handle through a return value, container or closure produces <code>E402</code>. A callback's early return through <code>?</code> still closes the file. Close failures cannot replace an earlier callback error.</p>
+<p><a href="../source/stdlib/path.eidos.html">Path normalization</a>, <a href="../source/stdlib/calendar.eidos.html">calendar arithmetic</a> and <a href="../source/stdlib/random.eidos.html">seeded random sequences</a> are pure. Environment, directory, process, clock and system seed operations require <code>IO</code> and cannot run during constant evaluation.</p>
+<h2 id="surface-syntax">Surface syntax</h2>
+<p>Source files use UTF-8. Newlines count as whitespace and <code>//</code> begins a line comment. In the grammar, <code>lower</code> and <code>upper</code> denote identifiers that start with lowercase and uppercase letters. <code>path</code> permits a qualified name. Keywords are reserved. Dots after lowercase variables denote chained calls. Uppercase paths resolve to modules or constructors. Tokens such as <code>::</code>, <code>:=</code>, <code>=&gt;</code> and <code>-&gt;</code> take precedence over their parts.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>function    = [ &quot;pub&quot; ] lower &quot;::&quot; ( typed | ordinary | matching ) ;
+typed       = signature arms ;
+ordinary    = formals ( block | &quot;=&gt;&quot; expr &quot;;&quot; ) ;
+formals     = &quot;(&quot; [ name { &quot;,&quot; name } [ &quot;,&quot; ] ] &quot;)&quot; ;
+name        = lower | &quot;_&quot; ;
+matching    = &quot;match&quot; arms ;
+arms        = &quot;{&quot; arm { &quot;,&quot; arm } [ &quot;,&quot; ] &quot;}&quot; ;
+arm         = &quot;(&quot; [ pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] ] &quot;)&quot; [ &quot;if&quot; &quot;(&quot; expr &quot;)&quot; ] &quot;=&gt;&quot; expr ;
+pattern     = &quot;_&quot; | lower | literal | ctor [ &quot;(&quot; pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] &quot;)&quot; ]
+            | &quot;(&quot; &quot;)&quot; | &quot;(&quot; pattern &quot;,&quot; pattern { &quot;,&quot; pattern } &quot;)&quot; ;
+ctor        = upper { &quot;.&quot; upper } ;
+path        = lower | ctor [ &quot;.&quot; lower ] ;
+block       = &quot;{&quot; { binding } expr &quot;}&quot; ;
+binding     = binder &quot;:=&quot; expr &quot;;&quot; | lower &quot;:&quot; type &quot;=&quot; expr &quot;;&quot; ;
+binder      = name | &quot;(&quot; binder &quot;,&quot; binder { &quot;,&quot; binder } &quot;)&quot; ;
+expr        = lower &quot;=&gt;&quot; expr | fallback ;
+fallback    = infix [ &quot;orelse&quot; fallback ] ;
+infix       = postfix { operator postfix } ;
+postfix     = atom { args | &quot;.&quot; lower args | &quot;?&quot; } ;
+args        = &quot;(&quot; [ expr { &quot;,&quot; expr } [ &quot;,&quot; ] ] &quot;)&quot; ;
+atom        = path | literal | &quot;fn&quot; formals block | matching | block
+            | &quot;(&quot; &quot;)&quot; | &quot;(&quot; expr { &quot;,&quot; expr } &quot;)&quot; | &quot;[&quot; [ expr { &quot;,&quot; expr } [ &quot;,&quot; ] ] &quot;]&quot;
+            | &quot;unsafe&quot; block | &quot;quote&quot; &quot;{&quot; tokens &quot;}&quot; | &quot;@&quot; path ( args | &quot;{&quot; tokens &quot;}&quot; ) ;
+</code></pre></div><p>Calls, method chains and postfix <code>?</code> bind first, from left to right. Multiplication binds tighter than addition and subtraction. Arithmetic associates to the left. Comparisons cannot chain. <code>orelse</code> binds more loosely and associates to the right. A lambda body extends across the full expression. Constructors follow ordinary application rules in expressions, but patterns must account for every field. Write <code>Nil</code> for a nullary constructor.</p>
+<p>Whitespace-only application produces <code>E001</code>. Leading vertical bars on pattern rows produce <code>E002</code>. Put parameters in parentheses and separate branches with commas. An empty parameter or pattern list denotes a single unit argument.</p>
+<p>Integer literals take their contextual type or default to <code>i32</code>. Out-of-range literals are errors. Numeric operations can retain generalizable constraints. Array elements must have one type. Empty arrays need context.</p>
+<p>A type name beginning with <code>i</code> or <code>u</code> followed by decimal digits denotes an integer width. The valid range is 1 to 65,535 with no leading zeros. <code>i0</code>, <code>u07</code> and <code>u65536</code> are errors. <code>Int(7)</code> denotes <code>i7</code> and <code>UInt(24)</code> denotes <code>u24</code>. Binary operations require the same width and sign. See <a href="arithmetic.html">integer arithmetic</a>.</p>
+<p><code>ScalarInteger(a)</code> allows generic bit operations and conversions. <code>Integer(a)</code> also covers integer vectors. Choose checked, wrapping or saturating conversion explicitly and use the result type to set the target. Foreign calls require ABI-compatible types.</p>
+<p><code>List(a)</code> applies a type constructor and <code>a -&gt; b</code> denotes a function. Syntax distinguishes type application from value calls. Built-in names such as <code>i32</code> and <code>bool</code> denote concrete types. Unbound lowercase type names can be quantified.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>signature   = [ quantifier ] typeAtom &quot;-&gt;&quot; [ row ] type [ constraints ] ;
+type        = [ quantifier ] typeAtom [ &quot;-&gt;&quot; [ row ] type ] ;
+quantifier  = &quot;forall&quot; lower { &quot;,&quot; lower } &quot;.&quot; ;
+typeAtom    = path { &quot;(&quot; typeArg { &quot;,&quot; typeArg } &quot;)&quot; } | &quot;dyn&quot; upper
+            | &quot;(&quot; &quot;)&quot; | &quot;(&quot; type &quot;)&quot; | &quot;(&quot; type &quot;,&quot; type { &quot;,&quot; type } &quot;)&quot; ;
+typeArg     = type | natural ;
+row         = &quot;{&quot; ( lower | upper { &quot;,&quot; upper } [ &quot;,&quot; &quot;..&quot; lower ] ) &quot;}&quot; ;
+constraints = &quot;where&quot; constraint { &quot;,&quot; constraint } ;
+constraint  = upper &quot;(&quot; type &quot;)&quot; ;
+module      = { declaration } ;
+declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+attribute   = &quot;@&quot; path [ &quot;(&quot; tokens &quot;)&quot; ] ;
+datatype    = [ &quot;pub&quot; ] upper &quot;::&quot; [ &quot;opaque&quot; ] &quot;union&quot; [ &quot;(&quot; lower { &quot;,&quot; lower } &quot;)&quot; ]
+              &quot;{&quot; variant { &quot;,&quot; variant } [ &quot;,&quot; ] &quot;}&quot; ;
+variant     = upper [ &quot;(&quot; type { &quot;,&quot; type } &quot;)&quot; ] ;
+protocol    = [ &quot;pub&quot; ] upper &quot;::&quot; &quot;protocol&quot; &quot;(&quot; lower &quot;:&quot; kind &quot;)&quot; &quot;{&quot; member { member } &quot;}&quot; ;
+kind        = kindAtom [ &quot;-&gt;&quot; kind ] ;
+kindAtom    = &quot;Type&quot; | &quot;Row&quot; | &quot;Nat&quot; | &quot;(&quot; kind &quot;)&quot; ;
+member      = lower &quot;:&quot; signature &quot;;&quot; ;
+instance    = &quot;impl&quot; constraint [ constraints ] &quot;{&quot; function { function } &quot;}&quot; ;
+namespace   = [ &quot;pub&quot; ] upper &quot;::&quot; &quot;module&quot; &quot;{&quot; module &quot;}&quot; ;
+macro       = [ &quot;pub&quot; ] lower &quot;::&quot; &quot;macro&quot; typed ;
+foreign     = &quot;extern&quot; string lower &quot;:&quot; signature &quot;;&quot; ;
+</code></pre></div><p><code>tokens</code> means a balanced token tree. In <code>quote</code>, <code>$name</code> inserts a syntax object. The delimiters on a macro call select ordinary arguments or a token tree. A public signature can refer only to visible types and protocols. Following a parenthesized list, <code>-&gt;</code> continues a type, <code>=&gt;</code> introduces an expression body, and <code>{</code> opens an inferred function body. Obsolete <code>fn</code> type prefixes and named parameter type lists yield <code>E003</code>.</p>
+<h2 id="typed-core">Typed core</h2>
+<p>The compiler lowers surface syntax to these typed expressions. <code>prim</code> refers to a fixed table of built-in operations, types and effects. Macros cannot extend it.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>T ::= variable | nominal | T(T) | T -&gt;{row} T | forall a:k. T | exists a:k. T
+e ::= variable | literal | lambda x:T. e | e(e) | let x = e in e
+    | letrec { f = lambda x:T. e } in e
+    | constructor(fields) | case e of alternatives
+    | typeLambda a:k. e | e [T] | pack T e | unpack a x = e in e
+    | prim[id](arguments)
+</code></pre></div><p><code>letrec</code> binds functions only. Direct recursion through strict values is invalid. Mutually recursive functions share an environment without strong references to themselves. A multi-argument function lowers to nested unary functions with pattern matching at the innermost level. The compiler retains the original grouping for multi-argument entries.</p>
+<p>Protocol constraints become dictionary parameters and dynamic packages become existential types. Module visibility is checked before lowering. <a href="macros.html">Macros</a> produce ordinary declarations. The core checker independently verifies types, effects, fields and branch coverage.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#function-signatures-and-bodies">Function signatures and bodies</a><a href="#function-application">Function application</a><a href="#higher-kinds-and-protocols">Higher kinds and protocols</a><a href="#effects-and-encapsulation">Effects and encapsulation</a><a href="#surface-syntax">Surface syntax</a><a href="#typed-core">Typed core</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

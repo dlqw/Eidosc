@@ -1,0 +1,217 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/world/comparison/parameters.rs · Eidos</title><meta name="description" content="Eidos · src/world/comparison/parameters.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/world/comparison/parameters.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Structural equality depends on the arguments that reach stored fields.</span>
+<span id="L2">//! Track whether every path to a parameter ends in tail position. Either</span>
+<span id="L3">//! fact can change as a mutual dependency is discovered.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">type Occurrence = (usize, Ty, bool);</span>
+<span id="L7">type Parameter = (usize, usize);</span>
+<span id="L8"></span>
+<span id="L9">pub(crate) struct Profile {</span>
+<span id="L10">    pub template: Ty,</span>
+<span id="L11">    pub stored: Vec&lt;(Ty, bool)&gt;,</span>
+<span id="L12">}</span>
+<span id="L13"></span>
+<span id="L14">// A recursive edge can change the type at which a constructor is applied.</span>
+<span id="L15">// Until that constructor is known, checking f(a) once cannot establish</span>
+<span id="L16">// equality of f(f(a)), nor can we assume that f stores its argument.</span>
+<span id="L17">pub(super) fn open_recursion(w: &amp;World, root: &amp;Ty, at: usize) -&gt; Result&lt;bool&gt; {</span>
+<span id="L18">    if root.vars().is_empty() || abstract_type(w, root, &amp;mut vec![]).is_some() {</span>
+<span id="L19">        return Ok(false);</span>
+<span id="L20">    }</span>
+<span id="L21">    let mut pending = vec![root.clone()];</span>
+<span id="L22">    let mut visited = BTreeSet::new();</span>
+<span id="L23">    while let Some(t) = pending.pop() {</span>
+<span id="L24">        if !visited.insert(t.clone()) {</span>
+<span id="L25">            continue;</span>
+<span id="L26">        }</span>
+<span id="L27">        if t.root() == root.root() &amp;&amp; t != *root {</span>
+<span id="L28">            // A constant substitution (or permutation of arguments) can</span>
+<span id="L29">            // still be enumerated. Only growth needs deferred evidence.</span>
+<span id="L30">            let args = root.parts().1;</span>
+<span id="L31">            if t.parts()</span>
+<span id="L32">                .1</span>
+<span id="L33">                .iter()</span>
+<span id="L34">                .any(|arg| !args.contains(arg) &amp;&amp; args.iter().any(|old| arg.contains(old)))</span>
+<span id="L35">            {</span>
+<span id="L36">                return Ok(true);</span>
+<span id="L37">            }</span>
+<span id="L38">        }</span>
+<span id="L39">        if !t.within_resolution_budget() {</span>
+<span id="L40">            return Err(Error::new(</span>
+<span id="L41">                &quot;E303&quot;,</span>
+<span id="L42">                at,</span>
+<span id="L43">                format!(&quot;unbounded structural equality for {root}&quot;),</span>
+<span id="L44">            ));</span>
+<span id="L45">        }</span>
+<span id="L46">        if let Ty::Tuple(fields) = t {</span>
+<span id="L47">            pending.extend(fields);</span>
+<span id="L48">        } else if t.root() == &quot;Array&quot; {</span>
+<span id="L49">            pending.push(t.parts().1[0].clone());</span>
+<span id="L50">        } else if w.data.contains_key(t.root()) {</span>
+<span id="L51">            if t != *root</span>
+<span id="L52">                &amp;&amp; w.data[t.root()].recursive</span>
+<span id="L53">                &amp;&amp; let Some(p) = profile(w, &amp;t)</span>
+<span id="L54">            {</span>
+<span id="L55">                pending.extend(p.stored.into_iter().map(|(arg, _)| arg));</span>
+<span id="L56">                continue;</span>
+<span id="L57">            }</span>
+<span id="L58">            for (_, fields) in crate::representation::variants(&amp;w.layouts(), &amp;t, at)? {</span>
+<span id="L59">                pending.extend(fields);</span>
+<span id="L60">            }</span>
+<span id="L61">        }</span>
+<span id="L62">    }</span>
+<span id="L63">    Ok(false)</span>
+<span id="L64">}</span>
+<span id="L65"></span>
+<span id="L66">/// Keep constructor structure, but give every argument of kind Type its</span>
+<span id="L67">/// own local index. Nest(Result(Text),i32) thus has two independent slots.</span>
+<span id="L68">/// A variable in constructor position still requires ordinary inference.</span>
+<span id="L69">fn abstract_type(w: &amp;World, t: &amp;Ty, args: &amp;mut Vec&lt;Ty&gt;) -&gt; Option&lt;Ty&gt; {</span>
+<span id="L70">    let n = t.root();</span>
+<span id="L71">    let mut kind = w</span>
+<span id="L72">        .kinds</span>
+<span id="L73">        .get(n)</span>
+<span id="L74">        .cloned()</span>
+<span id="L75">        .or_else(|| crate::kind::builtin(n))?;</span>
+<span id="L76">    let mut head = Ty::name(n);</span>
+<span id="L77">    for arg in t.parts().1 {</span>
+<span id="L78">        let Kind::Arrow(input, rest) = kind else {</span>
+<span id="L79">            return None;</span>
+<span id="L80">        };</span>
+<span id="L81">        let parameter = match *input {</span>
+<span id="L82">            Kind::Type =&gt; {</span>
+<span id="L83">                let slot = Ty::Var(args.len() as u32);</span>
+<span id="L84">                args.push(arg.clone());</span>
+<span id="L85">                slot</span>
+<span id="L86">            }</span>
+<span id="L87">            Kind::Arrow(..) =&gt; abstract_type(w, arg, args)?,</span>
+<span id="L88">            _ if arg.vars().is_empty() =&gt; arg.clone(),</span>
+<span id="L89">            _ =&gt; return None,</span>
+<span id="L90">        };</span>
+<span id="L91">        head = head.app(parameter);</span>
+<span id="L92">        kind = *rest;</span>
+<span id="L93">    }</span>
+<span id="L94">    Some(head)</span>
+<span id="L95">}</span>
+<span id="L96"></span>
+<span id="L97">#[derive(Default)]</span>
+<span id="L98">struct Requirements {</span>
+<span id="L99">    active: Map&lt;Ty, usize&gt;,</span>
+<span id="L100">    pending: Vec&lt;Occurrence&gt;,</span>
+<span id="L101">    required: Map&lt;Parameter, bool&gt;,</span>
+<span id="L102">    uses: Map&lt;Parameter, Vec&lt;Occurrence&gt;&gt;,</span>
+<span id="L103">}</span>
+<span id="L104"></span>
+<span id="L105">impl Requirements {</span>
+<span id="L106">    fn visit(&amp;mut self, w: &amp;World, key: &amp;Ty) -&gt; Option&lt;usize&gt; {</span>
+<span id="L107">        if let Some(&amp;id) = self.active.get(key) {</span>
+<span id="L108">            return Some(id);</span>
+<span id="L109">        }</span>
+<span id="L110">        if !key.within_resolution_budget() {</span>
+<span id="L111">            return None;</span>
+<span id="L112">        }</span>
+<span id="L113">        let id = self.active.len();</span>
+<span id="L114">        self.active.insert(key.clone(), id);</span>
+<span id="L115">        // Variables here index this declaration's slots, independently</span>
+<span id="L116">        // of the caller's solver and the spelling of its binders.</span>
+<span id="L117">        let data = &amp;w.data[key.root()];</span>
+<span id="L118">        let layout = crate::representation::FieldLayout::new(data, key);</span>
+<span id="L119">        for (_, fields) in &amp;data.variants {</span>
+<span id="L120">            let last = fields.len();</span>
+<span id="L121">            let types = layout.fields(&amp;w.layouts(), fields);</span>
+<span id="L122">            self.pending.extend(</span>
+<span id="L123">                types</span>
+<span id="L124">                    .into_iter()</span>
+<span id="L125">                    .enumerate()</span>
+<span id="L126">                    .map(|(i, t)| (id, t, data.recursive &amp;&amp; i + 1 == last)),</span>
+<span id="L127">            );</span>
+<span id="L128">        }</span>
+<span id="L129">        Some(id)</span>
+<span id="L130">    }</span>
+<span id="L131"></span>
+<span id="L132">    fn require(&amp;mut self, key: Parameter, tail: bool) {</span>
+<span id="L133">        // The only transitions are unseen -&gt; tail -&gt; non-tail, or</span>
+<span id="L134">        // unseen -&gt; non-tail. Revisit a use on each strict change.</span>
+<span id="L135">        if let Some(&amp;previous) = self.required.get(&amp;key)</span>
+<span id="L136">            &amp;&amp; (!previous || tail)</span>
+<span id="L137">        {</span>
+<span id="L138">            return;</span>
+<span id="L139">        }</span>
+<span id="L140">        self.required.insert(key, tail);</span>
+<span id="L141">        if let Some(uses) = self.uses.get(&amp;key) {</span>
+<span id="L142">            self.pending.extend(</span>
+<span id="L143">                uses.iter()</span>
+<span id="L144">                    .map(|(owner, t, last)| (*owner, t.clone(), *last &amp;&amp; tail)),</span>
+<span id="L145">            );</span>
+<span id="L146">        }</span>
+<span id="L147">    }</span>
+<span id="L148"></span>
+<span id="L149">    fn application(&amp;mut self, w: &amp;World, (owner, t, last): Occurrence) -&gt; Option&lt;()&gt; {</span>
+<span id="L150">        let mut args = vec![];</span>
+<span id="L151">        let shape = abstract_type(w, &amp;t, &amp;mut args)?;</span>
+<span id="L152">        let id = self.visit(w, &amp;shape)?;</span>
+<span id="L153">        for (i, arg) in args.into_iter().enumerate() {</span>
+<span id="L154">            let key = (id, i);</span>
+<span id="L155">            if let Some(&amp;tail) = self.required.get(&amp;key) {</span>
+<span id="L156">                self.pending.push((owner, arg.clone(), last &amp;&amp; tail));</span>
+<span id="L157">            }</span>
+<span id="L158">            self.uses.entry(key).or_default().push((owner, arg, last));</span>
+<span id="L159">        }</span>
+<span id="L160">        Some(())</span>
+<span id="L161">    }</span>
+<span id="L162">}</span>
+<span id="L163"></span>
+<span id="L164">pub(crate) fn profile(world: &amp;World, ty: &amp;Ty) -&gt; Option&lt;Profile&gt; {</span>
+<span id="L165">    let mut state = Requirements::default();</span>
+<span id="L166">    let mut args = vec![];</span>
+<span id="L167">    let shape = abstract_type(world, ty, &amp;mut args)?;</span>
+<span id="L168">    let root = state.visit(world, &amp;shape)?;</span>
+<span id="L169">    while let Some((owner, t, tail)) = state.pending.pop() {</span>
+<span id="L170">        if let Ty::Tuple(xs) = t {</span>
+<span id="L171">            state</span>
+<span id="L172">                .pending</span>
+<span id="L173">                .extend(xs.into_iter().map(|x| (owner, x, false)));</span>
+<span id="L174">        } else if let Ty::Var(i) = t {</span>
+<span id="L175">            state.require((owner, i as usize), tail);</span>
+<span id="L176">        } else if !scalar(&amp;t) {</span>
+<span id="L177">            match t.root() {</span>
+<span id="L178">                &quot;Simd&quot; | &quot;Mask&quot; | &quot;NodeId&quot; =&gt; {}</span>
+<span id="L179">                &quot;Array&quot; =&gt; state.pending.push((owner, t.parts().1[0].clone(), false)),</span>
+<span id="L180">                n if world.data.contains_key(n) =&gt; state.application(world, (owner, t, tail))?,</span>
+<span id="L181">                _ =&gt; return None,</span>
+<span id="L182">            }</span>
+<span id="L183">        }</span>
+<span id="L184">    }</span>
+<span id="L185">    let stored = args</span>
+<span id="L186">        .into_iter()</span>
+<span id="L187">        .enumerate()</span>
+<span id="L188">        .filter_map(|(i, t)| state.required.get(&amp;(root, i)).map(|&amp;tail| (t, tail)))</span>
+<span id="L189">        .collect();</span>
+<span id="L190">    let template = shape.transform(&amp;mut |x| matches!(x, Ty::Var(_)).then(Ty::unit));</span>
+<span id="L191">    Some(Profile { template, stored })</span>
+<span id="L192">}</span>
+<span id="L193"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

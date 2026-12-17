@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="Eidos">
+<g transform="translate(0 0) scale(1)">
+<path fill="#008d95" d="M12 32 33 39 33 75.75 60 91.5 87 75.75 108 88 60 116 12 88Z"/>
+<path fill="#00c6b4" d="M33 40 60 28 60 49 33 64.75Z"/>
+<path fill="#6ef0d3" d="M12 32 60 4 108 32V56.5L33 100.25 12 88 87 44.25 60 28.5 33 44.25Z"/>
+<path fill="#00c6b4" d="M60 91.5 87 75.75 108 88 60 116Z"/>
+</g>
+</svg>

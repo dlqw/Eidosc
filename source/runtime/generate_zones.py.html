@@ -1,0 +1,110 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/generate_zones.py · Eidos</title><meta name="description" content="Eidos · runtime/generate_zones.py">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/generate_zones.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Convert the pinned TZif files to offset tables using CPython 3.13.&quot;&quot;&quot;</span>
+<span id="L2">import calendar</span>
+<span id="L3">import hashlib</span>
+<span id="L4">import io</span>
+<span id="L5">import sys</span>
+<span id="L6">from datetime import date</span>
+<span id="L7">from pathlib import Path</span>
+<span id="L8">from zipfile import ZipFile</span>
+<span id="L9">from zoneinfo import _zoneinfo</span>
+<span id="L10"></span>
+<span id="L11"># https://pypi.org/project/tzdata/2026.6/</span>
+<span id="L12">DIGEST = &quot;0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec&quot;</span>
+<span id="L13">archive = Path(sys.argv[1])</span>
+<span id="L14">if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:</span>
+<span id="L15">    raise ValueError(&quot;expected tzdata-2026.6-py2.py3-none-any.whl&quot;)</span>
+<span id="L16">wheel = ZipFile(archive)</span>
+<span id="L17">zones = {}</span>
+<span id="L18">for path in sorted(wheel.namelist()):</span>
+<span id="L19">    data = wheel.read(path)</span>
+<span id="L20">    if data.startswith(b&quot;TZif&quot;):</span>
+<span id="L21">        name = path.removeprefix(&quot;tzdata/zoneinfo/&quot;)</span>
+<span id="L22">        zones[name] = _zoneinfo.ZoneInfo.from_file(io.BytesIO(data), key=name)</span>
+<span id="L23"></span>
+<span id="L24"></span>
+<span id="L25">def seconds(info):</span>
+<span id="L26">    return int(info.utcoff.total_seconds())</span>
+<span id="L27"></span>
+<span id="L28"></span>
+<span id="L29">def epoch(year):</span>
+<span id="L30">    return (date(year, 1, 1) - date(1970, 1, 1)).days * 86400</span>
+<span id="L31"></span>
+<span id="L32"></span>
+<span id="L33">def shape(year):</span>
+<span id="L34">    return date(year, 1, 1).weekday() + 7 * calendar.isleap(year)</span>
+<span id="L35"></span>
+<span id="L36"></span>
+<span id="L37">def recurring(rule):</span>
+<span id="L38">    if not hasattr(rule, &quot;transitions&quot;):</span>
+<span id="L39">        return (seconds(rule), seconds(rule), ((0, 0),) * 14)</span>
+<span id="L40">    std, dst = seconds(rule.std), seconds(rule.dst)</span>
+<span id="L41">    changes = [None] * 14</span>
+<span id="L42">    # Validate that the rule is completely specified by Jan 1 weekday and</span>
+<span id="L43">    # leap status, including transitions outside the usual 00:00..23:59.</span>
+<span id="L44">    for year in range(2000, 2400):</span>
+<span id="L45">        a, b = rule.transitions(year)</span>
+<span id="L46">        first, last = a - std - epoch(year), b - dst - epoch(year)</span>
+<span id="L47">        limit = epoch(year + 1) - epoch(year)</span>
+<span id="L48">        assert 0 &lt;= first &lt; limit and 0 &lt;= last &lt; limit</span>
+<span id="L49">        k = shape(year)</span>
+<span id="L50">        assert changes[k] in (None, (first, last))</span>
+<span id="L51">        changes[k] = (first, last)</span>
+<span id="L52">    return (std, dst, tuple(changes))</span>
+<span id="L53"></span>
+<span id="L54"></span>
+<span id="L55">rules, offsets, names, history, slices, keys = {}, [], [], [], {}, []</span>
+<span id="L56">for name, zone in zones.items():</span>
+<span id="L57">    initial = seconds(zone._tti_before)</span>
+<span id="L58">    changes = tuple((stamp, seconds(info)) for stamp, info in zip(zone._trans_utc, zone._ttinfos, strict=True))</span>
+<span id="L59">    if changes not in slices:</span>
+<span id="L60">        slices[changes] = len(history)</span>
+<span id="L61">        for stamp, offset in changes:</span>
+<span id="L62">            history.append(stamp)</span>
+<span id="L63">            offsets.append(offset)</span>
+<span id="L64">    tail = recurring(zone._tz_after)</span>
+<span id="L65">    idx = rules.setdefault(tail, len(rules))</span>
+<span id="L66">    names.append(name)</span>
+<span id="L67">    keys.append((initial, slices[changes], len(changes), idx))</span>
+<span id="L68"></span>
+<span id="L69"></span>
+<span id="L70">def table(name, ty, values, cols=12):</span>
+<span id="L71">    lines = [f&quot;#[rustfmt::skip]\nstatic {name}: &amp;[{ty}] = &amp;[\n&quot;]</span>
+<span id="L72">    for i in range(0, len(values), cols):</span>
+<span id="L73">        lines.append(&quot;    &quot; + &quot;,&quot;.join(map(str, values[i:i+cols])) + &quot;,\n&quot;)</span>
+<span id="L74">    return &quot;&quot;.join(lines) + &quot;];\n&quot;</span>
+<span id="L75"></span>
+<span id="L76"></span>
+<span id="L77">result = &quot;// Generated from IANA tzdb 2026f by generate_zones.py. See TZDATA-LICENSE.txt.\n&quot;</span>
+<span id="L78">result += table(&quot;NAMES&quot;, &quot;&amp;str&quot;, [f'&quot;{n}&quot;' for n in names], 4)</span>
+<span id="L79">result += table(&quot;ZONES&quot;, &quot;(i32,usize,usize,usize)&quot;, keys, 3)</span>
+<span id="L80">result += table(&quot;STAMPS&quot;, &quot;i64&quot;, history)</span>
+<span id="L81">result += table(&quot;OFFSETS&quot;, &quot;i32&quot;, offsets)</span>
+<span id="L82">result += table(&quot;YEARS&quot;, &quot;i64&quot;, [epoch(y)-epoch(2000) for y in range(2000,2400)])</span>
+<span id="L83">result += table(&quot;SHAPES&quot;, &quot;usize&quot;, [shape(y) for y in range(2000,2400)])</span>
+<span id="L84">result += table(&quot;TAILS&quot;, &quot;Rule&quot;, [f&quot;({s},{d},{list(r)})&quot; for s,d,r in rules], 1)</span>
+<span id="L85">Path(__file__).with_name(&quot;zones_data.rs&quot;).write_text(result, encoding=&quot;utf-8&quot;, newline=&quot;\n&quot;)</span>
+<span id="L86"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

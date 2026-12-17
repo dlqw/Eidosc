@@ -1,0 +1,259 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/world/comparison.rs · Eidos</title><meta name="description" content="Eidos · src/world/comparison.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/world/comparison.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/world/comparison.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/world/comparison.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Scalar comparisons and equality of fields have different result contracts.</span>
+<span id="L2">//! A SIMD field contributes one bool to the enclosing structural comparison,</span>
+<span id="L3">//! whereas comparing two vectors directly produces a mask.</span>
+<span id="L4">use super::*;</span>
+<span id="L5">mod parameters;</span>
+<span id="L6">pub(crate) use parameters::profile as structural_parameters;</span>
+<span id="L7"></span>
+<span id="L8">pub(crate) const EQUALITY: &amp;str = &quot;#Equatable&quot;;</span>
+<span id="L9">pub(crate) const ORDER: &amp;str = &quot;#Ordered&quot;;</span>
+<span id="L10">pub(crate) const FIELD: &amp;str = &quot;#StructuralEq&quot;;</span>
+<span id="L11"></span>
+<span id="L12">pub(crate) fn sealed(name: &amp;str) -&gt; bool {</span>
+<span id="L13">    matches!(name, EQUALITY | ORDER | FIELD)</span>
+<span id="L14">}</span>
+<span id="L15"></span>
+<span id="L16">pub(crate) fn implies(stronger: &amp;str, weaker: &amp;str) -&gt; bool {</span>
+<span id="L17">    matches!(</span>
+<span id="L18">        (stronger, weaker),</span>
+<span id="L19">        (ORDER, EQUALITY | FIELD) | (EQUALITY, FIELD)</span>
+<span id="L20">    )</span>
+<span id="L21">}</span>
+<span id="L22"></span>
+<span id="L23">fn scalar(t: &amp;Ty) -&gt; bool {</span>
+<span id="L24">    matches!(t.root(), &quot;bool&quot; | &quot;Text&quot; | &quot;f32&quot; | &quot;f64&quot;) || crate::numeric::Integer::domain(t)</span>
+<span id="L25">}</span>
+<span id="L26"></span>
+<span id="L27">impl World {</span>
+<span id="L28">    /// Reduce structural equality to obligations on abstract fields. Use the</span>
+<span id="L29">    /// instantiated field types, including applications of higher-kinded</span>
+<span id="L30">    /// parameters. Phantom parameters have no bearing on the result.</span>
+<span id="L31">    pub(crate) fn comparison(&amp;self, class: &amp;str, ty: &amp;Ty, at: usize) -&gt; Result&lt;Vec&lt;Bound&gt;&gt; {</span>
+<span id="L32">        // Check shallow payloads before following a changing recursive edge.</span>
+<span id="L33">        // Otherwise a non-comparable field can be hidden behind the depth limit.</span>
+<span id="L34">        let mut pending = std::collections::VecDeque::from([(class, ty.clone())]);</span>
+<span id="L35">        let mut seen = BTreeSet::new();</span>
+<span id="L36">        let mut bounds = vec![];</span>
+<span id="L37">        while let Some((kind, t)) = pending.pop_front() {</span>
+<span id="L38">            if !t.within_resolution_budget() {</span>
+<span id="L39">                return Err(Error::new(</span>
+<span id="L40">                    &quot;E303&quot;,</span>
+<span id="L41">                    at,</span>
+<span id="L42">                    format!(&quot;unbounded structural equality for {ty}&quot;),</span>
+<span id="L43">                ));</span>
+<span id="L44">            }</span>
+<span id="L45">            if scalar(&amp;t) || !seen.insert((kind, t.clone())) {</span>
+<span id="L46">                continue;</span>
+<span id="L47">            }</span>
+<span id="L48">            if matches!(t.parts().0, Ty::Var(_)) {</span>
+<span id="L49">                bounds.push((kind.into(), t));</span>
+<span id="L50">                continue;</span>
+<span id="L51">            }</span>
+<span id="L52">            if kind == ORDER {</span>
+<span id="L53">                return Err(Error::new(</span>
+<span id="L54">                    &quot;E202&quot;,</span>
+<span id="L55">                    at,</span>
+<span id="L56">                    format!(&quot;ordering requires scalar operands, found {t}&quot;),</span>
+<span id="L57">                ));</span>
+<span id="L58">            }</span>
+<span id="L59">            match t.root() {</span>
+<span id="L60">                &quot;Simd&quot; if kind == FIELD =&gt; {}</span>
+<span id="L61">                &quot;Simd&quot; =&gt; {</span>
+<span id="L62">                    return Err(Error::new(</span>
+<span id="L63">                        &quot;E202&quot;,</span>
+<span id="L64">                        at,</span>
+<span id="L65">                        format!(&quot;comparing {t} produces a mask, expected bool&quot;),</span>
+<span id="L66">                    ));</span>
+<span id="L67">                }</span>
+<span id="L68">                &quot;Mask&quot; | &quot;NodeId&quot; =&gt; {}</span>
+<span id="L69">                &quot;Array&quot; =&gt; pending.push_back((FIELD, t.parts().1[0].clone())),</span>
+<span id="L70">                name if self.data.contains_key(name) =&gt; {</span>
+<span id="L71">                    if self.data[name].recursive</span>
+<span id="L72">                        &amp;&amp; let Some(profile) = parameters::profile(self, &amp;t)</span>
+<span id="L73">                    {</span>
+<span id="L74">                        pending.extend(profile.stored.into_iter().map(|(arg, _)| (FIELD, arg)));</span>
+<span id="L75">                        continue;</span>
+<span id="L76">                    }</span>
+<span id="L77">                    if self.data[name].recursive &amp;&amp; parameters::open_recursion(self, &amp;t, at)? {</span>
+<span id="L78">                        // Retain one obligation on the whole declaration. Selection</span>
+<span id="L79">                        // of a concrete constructor will rerun the profile above.</span>
+<span id="L80">                        bounds.push((FIELD.into(), t));</span>
+<span id="L81">                        continue;</span>
+<span id="L82">                    }</span>
+<span id="L83">                    let variants = crate::representation::variants(&amp;self.layouts(), &amp;t, at)?;</span>
+<span id="L84">                    pending.extend(</span>
+<span id="L85">                        variants</span>
+<span id="L86">                            .into_iter()</span>
+<span id="L87">                            .flat_map(|(_, fields)| fields)</span>
+<span id="L88">                            .map(|x| (FIELD, x)),</span>
+<span id="L89">                    );</span>
+<span id="L90">                }</span>
+<span id="L91">                _ =&gt; match t {</span>
+<span id="L92">                    Ty::Tuple(xs) =&gt; pending.extend(xs.into_iter().map(|x| (FIELD, x))),</span>
+<span id="L93">                    _ =&gt; {</span>
+<span id="L94">                        return Err(Error::new(</span>
+<span id="L95">                            &quot;E202&quot;,</span>
+<span id="L96">                            at,</span>
+<span id="L97">                            format!(&quot;cannot compare {ty}: unsupported field type {t}&quot;),</span>
+<span id="L98">                        ));</span>
+<span id="L99">                    }</span>
+<span id="L100">                },</span>
+<span id="L101">            }</span>
+<span id="L102">        }</span>
+<span id="L103">        Ok(bounds)</span>
+<span id="L104">    }</span>
+<span id="L105"></span>
+<span id="L106">    pub(crate) fn equatable(&amp;self, t: &amp;Ty) -&gt; bool {</span>
+<span id="L107">        self.comparison(FIELD, t, 0)</span>
+<span id="L108">            .is_ok_and(|bounds| bounds.is_empty())</span>
+<span id="L109">    }</span>
+<span id="L110">}</span>
+<span id="L111"></span>
+<span id="L112">/// Only equal pointer ABIs can transfer control directly to another</span>
+<span id="L113">/// constructor's comparison. Array elements still have a pending loop.</span>
+<span id="L114">pub(crate) fn tail_field(w: &amp;World, parent: &amp;Ty, field: &amp;Ty) -&gt; bool {</span>
+<span id="L115">    crate::representation::managed(w, parent) &amp;&amp; crate::representation::managed(w, field)</span>
+<span id="L116">}</span>
+<span id="L117"></span>
+<span id="L118">type TagFilter&lt;'a&gt; = dyn Fn(&amp;Ty, usize) -&gt; bool + 'a;</span>
+<span id="L119"></span>
+<span id="L120">impl World {</span>
+<span id="L121">    /// The contract checker and emitter must agree on which comparisons</span>
+<span id="L122">    /// may need temporary heap pages. A recursive value alone isn't enough:</span>
+<span id="L123">    /// every cycle of tail transfers can run in bounded stack space.</span>
+<span id="L124">    pub(crate) fn equality_scratch(&amp;self, root: &amp;Ty, bounds: &amp;[Bound], at: usize) -&gt; Result&lt;bool&gt; {</span>
+<span id="L125">        self.storage_graph(root, bounds, at, None)</span>
+<span id="L126">    }</span>
+<span id="L127"></span>
+<span id="L128">    pub(crate) fn comparison_storage(</span>
+<span id="L129">        &amp;self,</span>
+<span id="L130">        root: &amp;Ty,</span>
+<span id="L131">        at: usize,</span>
+<span id="L132">        active: impl Fn(&amp;Ty, usize) -&gt; bool,</span>
+<span id="L133">    ) -&gt; Result&lt;bool&gt; {</span>
+<span id="L134">        self.storage_graph(root, &amp;[], at, Some(&amp;active))</span>
+<span id="L135">    }</span>
+<span id="L136"></span>
+<span id="L137">    // For an open contract separate the recursive declaration from its</span>
+<span id="L138">    // arguments. E.g. comparing N((a,a)) needs the body of N, plus the</span>
+<span id="L139">    // comparison of (a,a) if N stores its parameter. No substitutions</span>
+<span id="L140">    // accumulate along a recursive edge. The emitter instead knows exactly</span>
+<span id="L141">    // which concrete applications and constructor tags can occur.</span>
+<span id="L142">    fn template_edges(&amp;self, t: &amp;Ty) -&gt; Option&lt;Vec&lt;(Ty, bool)&gt;&gt; {</span>
+<span id="L143">        let data = self.data.get(t.root())?;</span>
+<span id="L144">        if !data.recursive || data.params.is_empty() {</span>
+<span id="L145">            return None;</span>
+<span id="L146">        }</span>
+<span id="L147">        let profile = parameters::profile(self, t)?;</span>
+<span id="L148">        if profile.template == *t {</span>
+<span id="L149">            return None;</span>
+<span id="L150">        }</span>
+<span id="L151">        let mut edges = vec![(profile.template, true)];</span>
+<span id="L152">        for (arg, tail) in profile.stored {</span>
+<span id="L153">            let last = tail &amp;&amp; tail_field(self, t, &amp;arg);</span>
+<span id="L154">            edges.push((arg, last));</span>
+<span id="L155">        }</span>
+<span id="L156">        Some(edges)</span>
+<span id="L157">    }</span>
+<span id="L158"></span>
+<span id="L159">    fn storage_graph(</span>
+<span id="L160">        &amp;self,</span>
+<span id="L161">        root: &amp;Ty,</span>
+<span id="L162">        bounds: &amp;[Bound],</span>
+<span id="L163">        at: usize,</span>
+<span id="L164">        active: Option&lt;&amp;TagFilter&lt;'_&gt;&gt;,</span>
+<span id="L165">    ) -&gt; Result&lt;bool&gt; {</span>
+<span id="L166">        let mut graph = Map::new();</span>
+<span id="L167">        let mut pending = vec![root.clone()];</span>
+<span id="L168">        while let Some(t) = pending.pop() {</span>
+<span id="L169">            if graph.contains_key(&amp;t) || scalar(&amp;t) {</span>
+<span id="L170">                continue;</span>
+<span id="L171">            }</span>
+<span id="L172">            // Comparing logical entries needs temporary storage independent</span>
+<span id="L173">            // of whether an individual list can be traversed in tail position.</span>
+<span id="L174">            if matches!(t.root(), &quot;Queue.Queue&quot; | &quot;Dict.Map&quot;) {</span>
+<span id="L175">                return Ok(true);</span>
+<span id="L176">            }</span>
+<span id="L177">            t.check_instantiation(&quot;equality&quot;, at)?;</span>
+<span id="L178">            if matches!(t.parts().0, Ty::Var(_)) {</span>
+<span id="L179">                if bounds.iter().any(|(class, x)| {</span>
+<span id="L180">                    x == &amp;t</span>
+<span id="L181">                        &amp;&amp; matches!(</span>
+<span id="L182">                            class.as_str(),</span>
+<span id="L183">                            ORDER | &quot;Num&quot; | &quot;#Integer&quot; | &quot;#ScalarInteger&quot; | &quot;#Floating&quot;</span>
+<span id="L184">                        )</span>
+<span id="L185">                }) {</span>
+<span id="L186">                    continue;</span>
+<span id="L187">                }</span>
+<span id="L188">                return Ok(true);</span>
+<span id="L189">            }</span>
+<span id="L190">            let mut children = vec![];</span>
+<span id="L191">            if let Ty::Tuple(items) = &amp;t {</span>
+<span id="L192">                children.extend(items.iter().cloned().map(|x| (x, false)));</span>
+<span id="L193">            } else if t.root() == &quot;Array&quot; {</span>
+<span id="L194">                children.push((t.parts().1[0].clone(), false));</span>
+<span id="L195">            } else if active.is_none()</span>
+<span id="L196">                &amp;&amp; let Some(edges) = self.template_edges(&amp;t)</span>
+<span id="L197">            {</span>
+<span id="L198">                children = edges;</span>
+<span id="L199">            } else if active.is_none()</span>
+<span id="L200">                &amp;&amp; self.data.get(t.root()).is_some_and(|d| d.recursive)</span>
+<span id="L201">                &amp;&amp; parameters::open_recursion(self, &amp;t, at)?</span>
+<span id="L202">            {</span>
+<span id="L203">                return Ok(true);</span>
+<span id="L204">            } else if self.data.contains_key(t.root()) {</span>
+<span id="L205">                for (tag, (_, fields)) in crate::representation::variants(&amp;self.layouts(), &amp;t, at)?</span>
+<span id="L206">                    .into_iter()</span>
+<span id="L207">                    .enumerate()</span>
+<span id="L208">                {</span>
+<span id="L209">                    if active.is_some_and(|keep| !keep(&amp;t, tag)) {</span>
+<span id="L210">                        continue;</span>
+<span id="L211">                    }</span>
+<span id="L212">                    let len = fields.len();</span>
+<span id="L213">                    for (i, field) in fields.into_iter().enumerate() {</span>
+<span id="L214">                        let tail = i + 1 == len &amp;&amp; tail_field(self, &amp;t, &amp;field);</span>
+<span id="L215">                        children.push((field, tail));</span>
+<span id="L216">                    }</span>
+<span id="L217">                }</span>
+<span id="L218">            }</span>
+<span id="L219">            pending.extend(children.iter().map(|(field, _)| field.clone()));</span>
+<span id="L220">            graph.insert(t, children);</span>
+<span id="L221">        }</span>
+<span id="L222">        let edges = graph</span>
+<span id="L223">            .iter()</span>
+<span id="L224">            .map(|(t, fields)| (t, fields.iter().map(|(field, _)| field).collect()))</span>
+<span id="L225">            .collect();</span>
+<span id="L226">        Ok(crate::components::cycles(&amp;edges).iter().any(|group| {</span>
+<span id="L227">            group.iter().any(|t| {</span>
+<span id="L228">                graph[*t]</span>
+<span id="L229">                    .iter()</span>
+<span id="L230">                    .any(|(field, tail)| !tail &amp;&amp; group.contains(field))</span>
+<span id="L231">            })</span>
+<span id="L232">        }))</span>
+<span id="L233">    }</span>
+<span id="L234">}</span>
+<span id="L235"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

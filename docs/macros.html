@@ -1,0 +1,272 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>宏与局部语法 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 宏与局部语法">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../en/docs/macros.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/macros.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" aria-current="page">宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 宏与局部语法</div><h1 id="如何编写表达式宏和局部语法">如何编写表达式宏和局部语法</h1>
+<p>编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先运行<a href="../source/examples/syntax.eidos.html">示例程序</a>，再检查其中的绑定和求值顺序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/syntax.eidos
+cargo run --locked -- interpret examples/syntax.eidos
+cargo run --locked -- run examples/syntax.eidos
+</code></pre></div><p>解释器和原生程序都会输出两行。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>7
+((7, 7), Some(8))
+</code></pre></div><h2 id="宏怎样调用普通函数">宏怎样调用普通函数</h2>
+<p>我们接下来会先查看<a href="../source/examples/staged.eidos.html">分阶段求值的示例</a>，再分别运行解释器和原生程序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/staged.eidos
+cargo run --locked -- interpret examples/staged.eidos
+cargo run --locked -- run examples/staged.eidos
+</code></pre></div><p>编译器会先检查 <code>addOne</code> 和 <code>adjust</code>。因为 <code>fixed</code> 的函数体调用了 <code>@adjust(scale(20))</code>，所以编译器会把这次调用展开成 <code>scale(20) + 1</code>，并且会检查展开后引用的 <code>scale</code>。接下来，编译器在展开 <code>@fixed(trace(1))</code> 时会算出偏移量 <code>41</code>。程序运行时会先记录一次 <code>1</code>，再输出 <code>(42, 6)</code>。其中的 <code>6</code> 来自运行时对 <code>scale(3)</code> 的调用。</p>
+<p>普通的纯函数可以同时供宏和运行时程序调用。上例中的 <code>addOne</code> 使用了编译期的语法对象，所以编译器只会在编译期保留这个函数。至于 <code>quote</code> 内的自由名称，编译器会在模板被展开之后检查实际生成的引用。带类型的宏如果在检查函数体时引入了新引用，编译器也会把这些依赖加入检查范围。</p>
+<p>普通函数之间可以相互递归。但是如果编译器在检查宏 <code>m</code> 时需要调用 <code>helper</code>，而检查 <code>helper</code> 又要求先展开 <code>@m</code>，那么编译器会在展开位置报告 <code>E502</code>，并且会列出 <code>m -&gt; helper -&gt; m</code> 这条路径。</p>
+<h2 id="编译器怎样执行宏和协议方法">编译器怎样执行宏和协议方法</h2>
+<p><a href="../source/src/eval/execute.rs.html">编译期求值器</a>现在会执行经过验证的中间表示。宏调用、<code>@eval</code> 和解释运行的程序会共用同一套参数传递和分派规则。编译器仍然会限制编译期的效果和计算量。</p>
+<p><a href="../source/tests/macros.rs.html">协议测试</a>为 <code>Measure(i32)</code> 和 <code>Measure(bool)</code> 分别定义了方法。假设一个宏通过泛型函数调用了 <code>measure(41)</code>，而布尔实例在自己的方法体中使用了这个宏。因为泛型函数的实参已经确定为 <code>i32</code>，所以编译器会检查整数实例，并且允许布尔实例随后使用该宏。如果整数实例也需要先展开该宏，编译器就会报告依赖环。如果同一个协议提供了多个方法，<a href="../source/src/expand/dependencies/methods.rs.html">依赖分析器</a>会把调用处的类型实参代入辅助函数，并且分别追踪每个方法。假设宏对整数调用了 <code>first</code>，又对布尔值调用了 <code>second</code>，那么整数实例的 <code>second</code> 仍然可以使用该宏。<a href="../source/tests/project.rs.html">增量编译测试</a>已经核对了修改不同方法后可以复用的检查结果。</p>
+<p>至于动态分派，<a href="../source/src/expand/dependencies/methods/flow.rs.html">接收者分析器</a>会沿局部绑定、构造器字段和元组字段追踪 <code>@pack</code> 产生的值。<a href="../source/src/expand/dependencies/methods/flow/graph.rs.html">依赖图</a>会把形参和返回值对应到同一次调用，并且会在泛型函数返回动态对象时应用该次调用的类型参数。因此，宏可以在两处调用同一个封装函数，并且分别使用不同的方法。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>wrap :: (x) =&gt; @pack(Metric, x);
+apply :: (f, x) =&gt; f(x);
+answer :: macro Syntax(Expr) -&gt; Syntax(Expr) {
+    (_) =&gt; Syntax.integer(apply(first, wrap(40)) + apply(second, wrap(true)))
+}
+</code></pre></div><p>在上例中，<a href="../source/src/expand/dependencies/methods/flow/callbacks.rs.html">回调分析器</a>会把 <code>apply</code> 内部的两次间接调用分别对应到 <code>first</code> 和 <code>second</code>。对于数组，分析器会区分数组字面量中各个元素的位置，并且会检查映射、筛选和折叠所调用的函数。因为筛选可能改变元素的位置，所以分析器会在筛选后考虑每个可能保留的元素。对于未知下标、无法确定的回调或持续增加嵌套层数的递归调用，分析器仍然可能引入额外的依赖。</p>
+<p><a href="../source/src/expand/hygiene/schedule/bootstrap.rs.html">标准库的自举测试</a>会先从语言内核和基础声明开始编译<a href="../source/stdlib/syntax.eidos.html">语法宏</a>与<a href="../source/stdlib/derive.eidos.html">派生器</a>。派生器在计算下一个字段的位置时会使用 <code>@when</code>。随后，测试会用第一轮生成的宏重新展开原始文件，并且会比较两轮生成的函数体、类型签名和中间表示。我们可以在仓库根目录运行下面的命令来复现检查。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo test --locked --lib checked_library_rebuilds_its_own_sources
+cargo test --locked --test macros --test project
+</code></pre></div><h2 id="用户类型和反射接口同名时会发生什么">用户类型和反射接口同名时会发生什么</h2>
+<p>在<a href="../source/examples/reflection.eidos.html">反射示例</a>中，用户已经为 <code>Reading</code> 声明了一个名为 <code>Constructor</code> 的构造器。宏在匹配反射结果时会使用 <code>Reflection.Constructor</code>，而普通函数仍然会使用用户声明的类型和构造器。标准库的派生器也会保留自己引用的反射声明。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- run examples/reflection.eidos
+</code></pre></div><p>程序会输出 <code>(Constructor(42), 7, Raw(Expr(5)), Declaration)</code>。其中的 <code>42</code> 来自派生的 <code>map</code>。宏先通过反射取得了 <code>Reading</code> 的第一个构造器，并且生成了 <code>Constructor(41)</code>。随后，运行时程序会把构造器中的值增加一。</p>
+<h2 id="如何避免重复求值">如何避免重复求值</h2>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>duplicate :: macro Syntax(Expr) -&gt; Syntax(Expr) {
+    (x) if (Syntax.isLiteral(x)) =&gt; quote { ($x, $x) },
+    (x) =&gt; quote { saved := $x; (saved, saved) },
+}
+</code></pre></div><p><a href="../source/src/eval/mod.rs.html">编译期求值器</a>会把尚未求值的表达式交给宏。因为 <code>trace(saved)</code> 是一次函数调用，所以宏会选择第二个分支。运行时，程序会先求出这次调用的结果，再把结果放到元组的两个位置。至于字面量，宏会直接生成两个副本。</p>
+<p><a href="../source/src/expand/hygiene.rs.html">宏展开器</a>会为模板引入的每个局部绑定分配独立的标识，并且会在定义模块中解析自由名称。插入的 <code>$x</code> 会保留调用方的作用域。因此，示例中的两个 <code>saved</code> 会分别指向模板的局部绑定和调用方的局部绑定。</p>
+<h2 id="如何扩展局部语法">如何扩展局部语法</h2>
+<p><a href="../source/src/parse/tokens.rs.html">解析器</a>会检查 <code>@name{...}</code> 中的分隔符是否配对，并且会保留词法单元的源码位置。宏会通过 <code>Syntax(Tokens)</code> 接收这段输入，并且必须返回 <code>Syntax(Expr)</code>。下表列出了<a href="../source/examples/syntax.eidos.html">示例</a>和<a href="../source/stdlib/syntax.eidos.html">标准库</a>可以使用的操作。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>编译期求值器将会执行的工作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Syntax.split(input, separator)</code></td>
+<td>求值器会在最外层第一次出现指定词法单元的位置分割输入。匹配成功时，求值器会返回 <code>Some((left, right))</code>。否则，求值器会返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>Syntax.isEmpty(input)</code></td>
+<td>求值器会检查词法树中是否还有词法单元。</td>
+</tr>
+<tr>
+<td><code>Syntax.parse(input)</code></td>
+<td>解析器会读取一个完整的表达式，并且会拒绝剩余的词法单元。</td>
+</tr>
+<tr>
+<td><code>Syntax.error(input, message)</code></td>
+<td>编译器会在输入的起始位置报告 <code>E502</code>。</td>
+</tr>
+<tr>
+<td><code>Syntax.isLiteral(x)</code> 和 <code>Syntax.isIdentifier(x)</code></td>
+<td>求值器会检查表达式的语法类别，并且会返回布尔值。</td>
+</tr>
+<tr>
+<td><code>Syntax.apply(f, x)</code></td>
+<td>求值器会构造一次函数调用，并且会保留两个表达式的来源。</td>
+</tr>
+<tr>
+<td><code>Syntax.lambda(name, body)</code></td>
+<td>求值器会使用传入的标识符为匿名函数引入一个参数。</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为 <code>@pair</code> 只会在最外层分割输入，所以 <code>@do</code> 内部的分号会被保留。随后，<a href="../source/stdlib/syntax.eidos.html">标准库中的顺序绑定宏</a>会收集绑定行，再从最后一行开始构造 <code>bind</code> 调用。运行时，具体的协议实现会决定是否执行后续计算。</p>
+<h2 id="如何用管道和数组推导式处理数据">如何用管道和数组推导式处理数据</h2>
+<p>我们接下来会先查看<a href="../source/examples/comprehensions.eidos.html">数组推导式示例</a>的展开结果，再运行这个程序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/comprehensions.eidos
+cargo run --locked -- run examples/comprehensions.eidos
+</code></pre></div><p>程序将会依次输出三个结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>1
+2
+[(2, 1), (3, 1), (3, 2)]
+</code></pre></div><div class="table"><table>
+<thead>
+<tr>
+<th>示例中的语法</th>
+<th><a href="../source/stdlib/syntax.eidos.html">标准库宏</a>生成的程序将会怎样执行</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@pipe{ trace(1) | offset(trace(saved)) }</code></td>
+<td>程序会先保存 <code>trace(1)</code> 的结果，再计算 <code>offset(trace(saved))</code>，随后会把保存的值传给这个函数。每个竖线后面的表达式都将接收前一步的结果。</td>
+</tr>
+<tr>
+<td><code>@collect{ x &lt;- xs; y &lt;- range(0, x); if y &gt; 0; (x, y) }</code></td>
+<td>外层的 <code>fold</code> 会按顺序读取 <code>xs</code>。内层的 <code>fold</code> 会为每个 <code>x</code> 遍历从零开始且小于 <code>x</code> 的整数。因为区间只在这里使用，所以<a href="../source/src/ir/fusion.rs.html">融合分析器</a>会省去内层的输入数组。因为条件要求 <code>y</code> 大于零，所以程序只会对符合条件的元素计算最后一个表达式，并且会通过 <code>Array.append</code> 把结果追加到数组中。</td>
+</tr>
+<tr>
+<td><code>@when(len(pairs) &gt; 0, pairs, trace([]))</code></td>
+<td>程序会求值一次条件，并且会通过匿名函数中的模式匹配选择一个分支。因为数组中已经有三个元素了，所以程序会跳过 <code>trace([])</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p>当其他代码还在使用原数组时，<a href="../source/src/llvm/update.rs.html">原生后端</a>会为追加结果复制数组。至于独占的数组，后端会复用它的缓冲区，并且会在容量不足时扩容。</p>
+<p><code>fold</code> 和 <code>filter</code> 会按照数组的下标顺序执行回调。类型检查器会把回调的效果计入接收数组的那次调用。因为推导式会生成普通的匿名函数，所以推导式中的回调也会遵守相同的效果规则。至于分支或循环体内的 <code>?</code>，它将从最近的匿名函数返回。我们可以用 <code>expand</code> 查看这些函数的边界。</p>
+<h2 id="如何为联合类型生成协议实例">如何为联合类型生成协议实例</h2>
+<p>我们接下来会运行<a href="../source/examples/derive.eidos.html">声明宏示例</a>。程序中的 <code>@derive(autoLabel, Functor)</code> 会为同一个类型生成两个实例。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- expand examples/derive.eidos
+cargo run --locked -- run examples/derive.eidos
+</code></pre></div><p>程序将会打印下面的结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>(&quot;Packet(Text, i32)&quot;, Packet(&quot;data&quot;, 42))
+</code></pre></div><p><a href="../source/stdlib/reflection.eidos.html">声明接口</a>会把限定类型名、参数名及其种类、构造器与字段类型传给宏。宏会返回 <code>Implementation</code> 值，其中包含协议名、实例所需的前提和各个方法的语法树。<a href="../source/src/expand/declaration.rs.html">编译器</a>会根据协议的种类确定实例的目标类型，并且会像检查手写实例一样检查生成的方法。</p>
+<p>示例中的 <code>autoLabel</code> 会为完整的 <code>Packet(a, b)</code> 类型生成 <code>label</code>。至于<a href="../source/stdlib/derive.eidos.html">标准库的函子派生器</a>，因为 <code>Functor</code> 需要一个还能接收一个参数的类型构造器，所以编译器会为 <code>Packet(a)</code> 注册实例。映射函数只会转换第二个字段。</p>
+<p><a href="../source/examples/derived_functions.eidos.html">函数字段示例</a>已经给出了两种可以派生的函数类型。<code>Query(f, a)</code> 中的函数会接收一个整数，并且会返回 <code>f(a)</code>。因此，派生器会让新函数先调用原函数，再对返回值调用 <code>map</code>。因为原函数的调用仍然位于新函数的函数体中，所以构造 <code>scaled</code> 时程序不会执行输入输出。示例会先打印 <code>7</code>，然后才会依次打印查询的下标 <code>1</code>、<code>9</code> 和 <code>0</code>。</p>
+<p>至于 <code>Visit(a)</code> 中的 <code>(a -&gt; i32) -&gt; i32</code>，调用方会提供一个处理元素的函数。假设映射函数 <code>g</code> 会把 <code>a</code> 转换为 <code>b</code>，而调用方提供的 <code>k</code> 会接收 <code>b</code>，那么派生器会把 <code>x =&gt; k(g(x))</code> 交给原函数。因为每进入一次函数的参数位置，转换的方向就会反转一次，所以这里的两次反转仍然允许使用 <code>g</code>。如果字段的类型是 <code>a -&gt; i32</code>，那么转换就会需要一个从 <code>b</code> 到 <code>a</code> 的函数。<a href="../source/stdlib/derive.eidos.html">派生器</a>会在该字段处报告 <code>E501</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>编译期操作</th>
+<th>编译器将会提供的行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Syntax.reflect(name)</code></td>
+<td>编译器会解析类型名，并且会返回与声明宏相同的声明信息。</td>
+</tr>
+<tr>
+<td><code>Syntax.variants(site, ty)</code></td>
+<td>编译器会把实参代入字段类型，再返回可见的构造器。</td>
+</tr>
+<tr>
+<td><code>Syntax.fresh()</code></td>
+<td>编译器会分配一个新的局部标识符。</td>
+</tr>
+<tr>
+<td><code>Syntax.call(f, args)</code> 和 <code>Syntax.tuple(items)</code></td>
+<td>编译器会从表达式列表构造调用或元组。对于没有字段的构造器，派生器会传入空列表，编译器会直接保留构造器。</td>
+</tr>
+<tr>
+<td><code>Syntax.cases(arms)</code></td>
+<td>编译器会从参数模式列表和分支表达式构造匿名函数，并且会检查各分支的参数数量。</td>
+</tr>
+<tr>
+<td><code>Syntax.failField(site, message)</code> 和 <code>Syntax.failDeclaration(message)</code></td>
+<td>编译器会在字段或声明的位置报告 <code>E501</code>。字段位置由构造器的语法对象和从零开始的字段序号共同指定。</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为不透明类型只会公开类型名和种类，所以调用方在定义模块之外通过 <code>Syntax.reflect</code> 读取其构造器时，编译器会报告 <code>E401</code>。构造器模式和直接构造也会接受相同的<a href="../source/src/world.rs.html">权限检查</a>。</p>
+<h2 id="如何派生记录访问器和-json-序列化实例">如何派生记录访问器和 JSON 序列化实例</h2>
+<p>我们接下来会用<a href="../source/examples/serialization.eidos.html">记录和递归树的示例</a>检查两种派生。记录仍然会按照字段顺序构造和解构。开发者可以在字段的类型前面写出名称，编译器会检查同一构造器中的字段名是否重复。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="key">@derive</b>(<b class="type">Accessors</b>, <b class="type">Serialize</b>)
+<b class="type">Packet</b> <b class="op">::</b> <b class="key">union</b>(a) { <b class="type">Packet</b>(label: <b class="type">Text</b>, payload: a) }
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    p <b class="op">:=</b> <b class="type">Packet</b>(<b class="value">&quot;reading&quot;</b>, [<b class="value">41</b>, <b class="value">42</b>]);
+    (<b class="type">Packet</b>.label(p), <b class="type">Packet</b>.payload(p), serialize(p))
+}
+</code></pre></div><p><a href="../source/stdlib/derive.eidos.html">访问器派生器</a>会为只有一个构造器的类型生成普通函数。上面的程序已经为每个字段生成了一个函数。没有显式名称的字段会按照从零开始的位置使用 <code>field0</code>、<code>field1</code> 等名称。公开且表示可见的记录会公开访问函数。至于 <code>opaque union</code>，访问器会留在声明模块内。编译器会在派生多构造器的访问器时报告 <code>E501</code>。</p>
+<p><a href="../source/stdlib/derive.eidos.html">序列化派生器</a>会为每个构造器生成一个匹配分支，并且会为字段调用 <code>serialize</code>。上面程序的第三个返回值会包含以下 JSON 文本。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>{&quot;Packet&quot;:{&quot;label&quot;:&quot;reading&quot;,&quot;payload&quot;:[41,42]}}
+</code></pre></div><div class="table"><table>
+<thead>
+<tr>
+<th>字段类型</th>
+<th><a href="../source/src/prelude.eidos.html">标准库</a>会怎样生成 JSON</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>记录和递归联合类型</td>
+<td>外层对象会以构造器的限定名为键，内层对象会按声明顺序保存字段。无字段构造器会使用空对象。</td>
+</tr>
+<tr>
+<td>整数、浮点数和布尔值</td>
+<td>序列化函数会输出数值或者布尔值。因为 JSON 没有非数和无穷大的表示，所以函数会把这些值转换为 <code>null</code>。</td>
+</tr>
+<tr>
+<td>文本</td>
+<td><a href="../source/stdlib/text.eidos.html">文本模块</a>会转义引号、反斜杠和控制字符，并且会保留其他 UTF-8 字符。</td>
+</tr>
+<tr>
+<td>数组和链表</td>
+<td>序列化函数会按元素顺序生成 JSON 数组。</td>
+</tr>
+<tr>
+<td>可选值和结果</td>
+<td><code>None</code> 会生成 <code>null</code>，<code>Some(x)</code> 会直接使用内部值的表示。<code>Ok</code> 和 <code>Err</code> 会各自使用同名的键。</td>
+</tr>
+</tbody>
+</table></div>
+<p>开发者需要为其他字段类型提供 <code>Serialize</code> 实例。因为派生函数会输出所有字段，所以开发者在需要隐藏字段时应该手写协议实现。函数和显式量化的字段无法自动派生。遇到这类字段时，<a href="../source/src/expand/hygiene/build.rs.html">反射接口</a>会把错误定位到对应的声明处。宏可以通过 <code>Syntax.fieldName</code> 读取可见的字段名，并且可以用 <code>Syntax.atField</code> 为生成的表达式指定字段位置。编译器会先验证构造器所属的类型和字段下标。</p>
+<p><a href="../source/examples/json_decode.eidos.html">反序列化示例</a>已经同时使用了 <code>@derive(Serialize, Deserialize)</code>。派生的解码器会按照字段的声明顺序构造值，并且会拒绝未知字段。泛型的值类型参数会获得 <code>Deserialize</code> 约束。<a href="json.html">数据交换说明</a>已经列出了错误位置、数值范围和可选值的规则。</p>
+<h2 id="带类型的宏如何接收实参">带类型的宏如何接收实参</h2>
+<p><a href="../source/stdlib/syntax.eidos.html">标准库</a>已经通过 <code>Typed(a) -&gt; Typed(i32)</code> 声明了 <code>lanesOf</code>。当调用方传入 <code>Simd(f32, 8)</code> 类型的表达式时，<a href="../source/src/check/typed.rs.html">检查器</a>会先约束输入和输出类型，再把实参的值绑定到一个新的局部变量。宏会通过 <code>Syntax.typeOf</code> 查询该变量的类型，并且会通过 <code>Syntax.integer</code> 生成整数 <code>8</code>。</p>
+<p>因为每个实参都已经有了独立的绑定，所以运行时会按照源码顺序求值一次。即使宏没有引用该变量，程序也会保留实参的效果。如果输入类型依赖尚未生成的表达式，检查器会报告 <code>E502</code>。</p>
+<h2 id="编译器会检查哪些限制">编译器会检查哪些限制</h2>
+<p><a href="../source/src/expand/stage.rs.html">编译期环境</a>会分别检查宏函数和普通程序。宏无法直接读取任意文件，也无法通过生成 <code>unsafe</code> 块获得调用方未授予的权限。编译器会在调用方的模块中重新检查生成的表达式，并且会在展开失败时报告相关的宏定义位置。</p>
+<p><a href="../source/src/expand/dependencies/methods/flow/graph.rs.html">依赖分析器</a>会沿调用路径追踪传入数组读取函数的下标。下标经过局部绑定、带类型的宏和普通函数转发后，如果分析器仍然能确定下标，就只会记录对应元素可能调用的方法。如果下标仍然未知，分析器就会保留所有可能被选中的元素所需的方法。</p>
+<p><a href="../source/src/expand/hygiene/schedule.rs.html">阶段调度器</a>会在后续阶段重新检查之前的带类型宏。因为这些检查会重新生成同一批节点，所以调度器只会在最后一轮计入这部分消耗。已经保留的语法展开仍然会占用预算。复用<a href="../source/src/expand/cache.rs.html">派生缓存</a>时，编译器会一并恢复生成的函数、协议实例和已消耗的预算。</p>
+<p>如果宏超出了预算，编译器会在调用处报告 <code>E503</code>，并且会列出宏的定义位置。<a href="../source/tests/macros.rs.html">宏测试</a>已经覆盖了交替调用带类型宏和普通宏的情况。<a href="../source/tests/project.rs.html">项目测试</a>还会比较全量构建和增量构建的诊断。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>预算</th>
+<th>编译器将会怎样统计消耗</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>宏展开的深度</td>
+<td><a href="../source/src/expand/hygiene.rs.html">展开器</a>会允许最多 48 层嵌套调用。带类型的宏会沿用已有的展开深度。</td>
+</tr>
+<tr>
+<td>编译期求值的步数</td>
+<td>每次宏调用将会获得 100000 步，并且求值的嵌套深度不能超过 96 层。<a href="../source/src/eval/profile.rs.html">求值器</a>会按调用和中间表示的指令计数，并且会按元素数量统计区间生成和共享数组的复制开销。求值器还会统计结构比较访问的值对、文本比较中较短一方的字节数以及显示结果和读取内容的字节数。相互尾调用会复用执行栈帧。诊断会显示消耗步数最多的调用路径，其中连续的尾调用只会保留入口和当前执行的函数。</td>
+</tr>
+<tr>
+<td>生成的语法节点数</td>
+<td>每次编译将会共享 200000 个节点的预算。<a href="../source/src/expand/budget.rs.html">计数器</a>会在复制语法树之前核对剩余数量，并且会按宏的展开路径累计消耗。因为不同的调用可能共用同一条展开路径，所以消耗最多的路径与触发报错的路径可能不同。</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/src/expand/budget.rs.html">展开器</a>还会单独统计生成的名称和字面量所占的字节数。每次编译最多可以生成 25600000 字节的这类文本。因为多次插入同一份语法时需要复制文本，所以每次插入都会消耗预算。</p>
+<p><a href="../source/src/eval/constants.rs.html"><code>@eval</code> 的常量转换器</a>会在求值后检查展开的结果。每个结果最多可以包含 100000 个值和 100000 字节的文本，并且嵌套深度不能超过 256 层。即使多个字段在求值时共享同一个值，转换器也会逐次统计展开后的大小。</p>
+<h2 id="如何检查按值传递的次数">如何检查按值传递的次数</h2>
+<p>下面的宏会把一个整数使用两次。<a href="../source/src/check/typed.rs.html">类型检查器</a>会先推断实参的类型，再把实参绑定到一个新的局部变量。因为两次插入都会引用同一个变量，所以程序只会执行一次 <code>trace(21)</code>。随后，类型检查器会核对展开结果与声明的返回类型。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">twice</b> <b class="op">::</b> <b class="key">macro</b> <b class="type">Typed</b>(<b class="type">i32</b>) <b class="op">-&gt;</b> <b class="type">Typed</b>(<b class="type">i32</b>) {
+    (x) <b class="op">=&gt;</b> <b class="key">quote</b> { $x + $x }
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="key">@twice</b>(trace(<b class="value">21</b>));
+</code></pre></div><p>如果实参的类型必须等到宏展开之后才能确定，编译器就会报告 <code>E502</code>。至于声明宏，调用方已经可以在 <code>@derive</code> 中使用模块限定名。<a href="../source/tests/macros.rs.html">跨模块测试</a>还检查了引号内的协议方法是否会在定义宏的模块中解析。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#宏怎样调用普通函数">宏怎样调用普通函数</a><a href="#编译器怎样执行宏和协议方法">编译器怎样执行宏和协议方法</a><a href="#用户类型和反射接口同名时会发生什么">用户类型和反射接口同名时会发生什么</a><a href="#如何避免重复求值">如何避免重复求值</a><a href="#如何扩展局部语法">如何扩展局部语法</a><a href="#如何用管道和数组推导式处理数据">如何用管道和数组推导式处理数据</a><a href="#如何为联合类型生成协议实例">如何为联合类型生成协议实例</a><a href="#如何派生记录访问器和-json-序列化实例">如何派生记录访问器和 JSON 序列化实例</a><a href="#带类型的宏如何接收实参">带类型的宏如何接收实参</a><a href="#编译器会检查哪些限制">编译器会检查哪些限制</a><a href="#如何检查按值传递的次数">如何检查按值传递的次数</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

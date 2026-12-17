@@ -1,0 +1,129 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>解析组合子 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 解析组合子">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" aria-current="page">解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 解析组合子</div><h1 id="如何用解析组合子读取数组">如何用解析组合子读取数组</h1>
+<p><a href="../source/examples/parsers.eidos.html">解析示例</a>将会读取若干组字符串。每一组的首项都必须是 <code>&quot;a&quot;</code>，随后的一项可以是 <code>&quot;b&quot;</code> 或 <code>&quot;c&quot;</code>。程序只会保留每一组的第二项。</p>
+<p>我们接下来会先运行解释器，再运行 LLVM 后端生成的程序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; .\target\debug\eidosc.exe interpret examples/parsers.eidos
+&amp; .\target\debug\eidosc.exe run examples/parsers.eidos
+</code></pre></div><p>两次运行都会输出相同的结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>(Some([&quot;b&quot;, &quot;c&quot;]), None, Some(42), None)
+</code></pre></div><h2 id="解析器怎样记录读取位置">解析器怎样记录读取位置</h2>
+<p><a href="../source/stdlib/parser.eidos.html">标准库</a>已经用 Eidos 函数实现了解析组合子。一个解析器的类型为 <code>Array(t) -&gt; usize -&gt; Option((a, usize))</code>。调用方会提供输入数组和第一个未读元素的下标。解析器成功时会返回解析结果和下一个未读元素的下标，失败时会返回 <code>None</code>。因为解析器只接受纯回调，所以程序回溯时不会重复执行输入输出操作。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>函数</th>
+<th>函数会怎样处理输入</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Parser.satisfy(p)</code></td>
+<td>解析器会在当前位置存在元素并且谓词成立时读取一个元素。</td>
+</tr>
+<tr>
+<td><code>Parser.token(x)</code></td>
+<td>解析器会读取一个与 <code>x</code> 相等的元素。元素类型必须满足 <code>Equatable</code> 约束。</td>
+</tr>
+<tr>
+<td><code>Parser.run(p, xs, pos)</code></td>
+<td>函数会从 <code>pos</code> 开始解析。起点越界、终点越界或终点小于起点时，函数会返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>Parser.parseAll(p, xs)</code></td>
+<td>函数会从下标零开始解析，并且只会在解析器读完整个数组时返回结果。</td>
+</tr>
+<tr>
+<td><code>Parser.map(f, p)</code></td>
+<td>函数会在解析成功时转换结果，并且会保留新的下标。</td>
+</tr>
+<tr>
+<td><code>Parser.pair(p, q)</code></td>
+<td>第二个解析器会从第一个解析器结束的位置继续读取。两次解析都成功时，函数会把两个结果组成元组。</td>
+</tr>
+<tr>
+<td><code>Parser.bind(p, choose)</code></td>
+<td>函数会把第一次解析的结果交给 <code>choose</code>，再用它返回的解析器处理剩余输入。</td>
+</tr>
+<tr>
+<td><code>Parser.choice(p, q)</code></td>
+<td>第一个解析器失败后，第二个解析器会从原下标开始读取。</td>
+</tr>
+<tr>
+<td><code>Parser.many(p)</code></td>
+<td>函数会收集连续匹配的结果。子解析器第一次失败时，函数会返回已经收集的数组和失败前的下标。</td>
+</tr>
+</tbody>
+</table></div>
+<p>至于示例中的第二组输入 <code>[&quot;a&quot;]</code>，两个分支都缺少第二项，所以 <code>many</code> 会在下标零处返回空数组。因为输入中还剩下一个未读元素，所以外层的 <code>parseAll</code> 会拒绝这组输入。后面的整数示例则会通过 <code>bind</code> 读取第一个正整数，并且要求第二个整数与它相等。</p>
+<h2 id="重复解析何时会停止">重复解析何时会停止</h2>
+<p>如果自定义解析器报告了成功，但是返回的下标没有增加，那么 <code>many</code> 会立即返回 <code>None</code>。这一检查会阻止解析器在同一位置无限重复。越过数组末尾的成功结果也会被拒绝。<a href="../source/tests/specialization.rs.html">原生测试</a>已经验证了这些边界、空数组和十万个连续元素，并且核对了分配与释放次数。<a href="../source/tests/semantics.rs.html">语义测试</a>还比较了编译期和运行时的解析结果。</p>
+<h2 id="解析器怎样报告错误位置">解析器怎样报告错误位置</h2>
+<p><a href="../source/examples/parser_errors.eidos.html">带有错误位置的示例</a>会先解析两组有效输入，再解析以 <code>&quot;a&quot;, &quot;d&quot;</code> 结尾的输入。我们可以用下面的命令查看结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>.\target\release\eidosc.exe run examples/parser_errors.eidos
+</code></pre></div><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>(Ok([(&quot;a&quot;, &quot;b&quot;), (&quot;a&quot;, &quot;c&quot;)]), Err(At(3, Expected(&quot;b or c&quot;))))
+</code></pre></div><p>因为解析器已经读过了第二组的 <code>&quot;a&quot;</code>，所以它会把错误定位到下标为 <code>3</code> 的 <code>&quot;d&quot;</code>。<code>Parser.At(i, reason)</code> 中的 <code>i</code> 会按输入数组的元素计数，并且从零开始。只有输入数组以字节为单位时，下标才表示字节偏移量。</p>
+<p><a href="../source/stdlib/parser.eidos.html">解析器模块</a>已经为原来的九个组合子提供了以 <code>try</code> 开头的版本。它们会按原来的参数顺序接收 <code>Array(t) -&gt; usize -&gt; Result(Parser.Error, (a, usize))</code> 类型的解析器。<code>Parser.fromOption(message, p)</code> 可以接入已有的解析器。因为 <code>None</code> 没有记录失败位置，所以这个适配器只能在调用起点报告 <code>Expected(message)</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>组合子</th>
+<th>解析器将怎样处理错误</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tryToken</code> 和 <code>trySatisfy</code></td>
+<td>解析器在末尾会报告 <code>EndOfInput</code>，遇到不匹配的元素时会报告 <code>UnexpectedToken</code>。</td>
+</tr>
+<tr>
+<td><code>tryRun</code> 和 <code>tryParseAll</code></td>
+<td>如果起点越界，解析器会报告 <code>InvalidPosition</code>。如果自定义解析器返回了早于起点或越过末尾的成功位置或错误位置，外层解析器会在起点报告 <code>InvalidCursor</code> 并保留原下标。完整解析还会在首个未消费的元素处报告 <code>TrailingInput</code>。</td>
+</tr>
+<tr>
+<td><code>tryMap</code>、<code>tryPair</code> 和 <code>tryBind</code></td>
+<td>组合子会保留失败位置和原因，并且会跳过失败之后的计算。</td>
+</tr>
+<tr>
+<td><code>tryChoice</code></td>
+<td>普通匹配失败后，右侧分支会从原来的位置重新开始。两侧都失败时，组合子会报告下标较大的错误。下标相同时，组合子会保留左侧的错误。</td>
+</tr>
+<tr>
+<td><code>tryMany</code></td>
+<td>如果本次匹配在起点失败，组合子会返回已经收集的元素。如果错误位置已经前移，组合子就会保留该错误。如果一次匹配成功后位置没有前移，组合子会报告 <code>NoProgress</code>。</td>
+</tr>
+<tr>
+<td><code>label</code></td>
+<td>标签只会替换当前起点的普通匹配错误。组合子会保留更深位置的错误。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>InvalidPosition</code>、<code>InvalidCursor</code> 和 <code>NoProgress</code> 都表示调用方或解析器违反了位置规则。选择、重复和标签组合子都会直接返回这些错误。<a href="../source/tests/semantics.rs.html">语义测试</a>已经覆盖了回溯、相同位置的错误选择、无效下标和编译期求值。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#解析器怎样记录读取位置">解析器怎样记录读取位置</a><a href="#重复解析何时会停止">重复解析何时会停止</a><a href="#解析器怎样报告错误位置">解析器怎样报告错误位置</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

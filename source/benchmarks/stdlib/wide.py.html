@@ -1,0 +1,102 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/wide.py · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/wide.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/wide.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Compare native fixed-width integer operations with Python 3.11+.&quot;&quot;&quot;</span>
+<span id="L2">import argparse</span>
+<span id="L3">import csv</span>
+<span id="L4">import json</span>
+<span id="L5">import os</span>
+<span id="L6">from pathlib import Path</span>
+<span id="L7">import random</span>
+<span id="L8">import statistics</span>
+<span id="L9">import subprocess</span>
+<span id="L10">import sys</span>
+<span id="L11"></span>
+<span id="L12">STAGES = (&quot;parse&quot;, &quot;division_and_remainder&quot;, &quot;multiply&quot;, &quot;format&quot;)</span>
+<span id="L13"></span>
+<span id="L14"></span>
+<span id="L15">def run(command, path, expected):</span>
+<span id="L16">    lines = subprocess.check_output([*command, path.resolve()], timeout=120).decode().splitlines()</span>
+<span id="L17">    if len(lines) != 2 or json.loads(lines[0]) != expected:</span>
+<span id="L18">        raise AssertionError(f&quot;{command[0]} returned incorrect values for {path}&quot;)</span>
+<span id="L19">    times = json.loads(lines[1].replace(&quot;(&quot;, &quot;[&quot;).replace(&quot;)&quot;, &quot;]&quot;))</span>
+<span id="L20">    if len(times) != len(STAGES) or any(t &lt; 0 for t in times):</span>
+<span id="L21">        raise AssertionError(lines[1])</span>
+<span id="L22">    return times</span>
+<span id="L23"></span>
+<span id="L24"></span>
+<span id="L25">def compile_program(compiler, source, name, backend):</span>
+<span id="L26">    exe = source.with_name(name + (&quot;.exe&quot; if os.name == &quot;nt&quot; else &quot;&quot;))</span>
+<span id="L27">    subprocess.run([compiler.resolve(), &quot;build&quot;, source, &quot;--backend&quot;, backend, &quot;-o&quot;, exe],</span>
+<span id="L28">                   check=True, timeout=240)</span>
+<span id="L29">    return [exe.resolve()]</span>
+<span id="L30"></span>
+<span id="L31"></span>
+<span id="L32">def main():</span>
+<span id="L33">    parser = argparse.ArgumentParser()</span>
+<span id="L34">    parser.add_argument(&quot;--out&quot;, type=Path, required=True)</span>
+<span id="L35">    parser.add_argument(&quot;--current&quot;, type=Path, required=True)</span>
+<span id="L36">    parser.add_argument(&quot;--before&quot;, type=Path)</span>
+<span id="L37">    parser.add_argument(&quot;--bits&quot;, type=int, nargs=&quot;+&quot;, default=[4096, 16385, 65535])</span>
+<span id="L38">    parser.add_argument(&quot;--runs&quot;, type=int, default=11)</span>
+<span id="L39">    args = parser.parse_args()</span>
+<span id="L40">    if args.runs &lt; 1 or any(not 65 &lt;= n &lt;= 65535 for n in args.bits):</span>
+<span id="L41">        parser.error(&quot;expected positive runs and widths from 65 to 65535&quot;)</span>
+<span id="L42">    sys.set_int_max_str_digits(20000)</span>
+<span id="L43">    args.out.mkdir(parents=True, exist_ok=False)</span>
+<span id="L44">    template = Path(__file__).with_suffix(&quot;.eidos&quot;).read_text(encoding=&quot;utf-8&quot;)</span>
+<span id="L45">    with (args.out / &quot;timings.csv&quot;).open(&quot;w&quot;, newline=&quot;&quot;, encoding=&quot;ascii&quot;) as stream:</span>
+<span id="L46">        log = csv.writer(stream)</span>
+<span id="L47">        log.writerow([&quot;bits&quot;, &quot;backend&quot;, &quot;trial&quot;, *[s + &quot;_ns&quot; for s in STAGES]])</span>
+<span id="L48">        for bits in args.bits:</span>
+<span id="L49">            source = args.out / f&quot;wide-{bits}.eidos&quot;</span>
+<span id="L50">            source.write_text(template.replace(&quot;u65535&quot;, f&quot;u{bits}&quot;), encoding=&quot;utf-8&quot;)</span>
+<span id="L51">            programs = {&quot;llvm&quot;: compile_program(args.current, source, f&quot;llvm-{bits}&quot;, &quot;llvm&quot;),</span>
+<span id="L52">                        &quot;rust&quot;: compile_program(args.current, source, f&quot;rust-{bits}&quot;, &quot;rust&quot;)}</span>
+<span id="L53">            if args.before:</span>
+<span id="L54">                programs[&quot;before&quot;] = compile_program(args.before, source, f&quot;before-{bits}&quot;, &quot;llvm&quot;)</span>
+<span id="L55">            rng = random.Random(bits)</span>
+<span id="L56">            a = (1 &lt;&lt; (bits-1)) | rng.getrandbits(bits-1)</span>
+<span id="L57">            b = (1 &lt;&lt; (bits//2-1)) | rng.getrandbits(bits//2-1)</span>
+<span id="L58">            path = args.out / f&quot;input-{bits}.txt&quot;</span>
+<span id="L59">            path.write_text(f&quot;{a}\n{b}\n&quot;, encoding=&quot;ascii&quot;)</span>
+<span id="L60">            expected = str((a, b, a // b, a % b, a * b % (1 &lt;&lt; bits)))</span>
+<span id="L61">            run([args.current.resolve(), &quot;interpret&quot;, source, &quot;--&quot;], path, expected)</span>
+<span id="L62">            samples = {name: [] for name in programs}</span>
+<span id="L63">            for trial in range(-2, args.runs):</span>
+<span id="L64">                for name in (programs if trial % 2 else reversed(programs)):</span>
+<span id="L65">                    times = run(programs[name], path, expected)</span>
+<span id="L66">                    log.writerow([bits, name, trial, *times])</span>
+<span id="L67">                    if trial &gt;= 0:</span>
+<span id="L68">                        samples[name].append(times)</span>
+<span id="L69">            stream.flush()</span>
+<span id="L70">            for name, rows in samples.items():</span>
+<span id="L71">                for stage, values in zip(STAGES, zip(*rows)):</span>
+<span id="L72">                    print(bits, name, stage, &quot;median ms&quot;, statistics.median(values)/1e6,</span>
+<span id="L73">                          &quot;p95 ms&quot;, sorted(values)[(95*len(values)-1)//100]/1e6, flush=True)</span>
+<span id="L74"></span>
+<span id="L75"></span>
+<span id="L76">if __name__ == &quot;__main__&quot;:</span>
+<span id="L77">    main()</span>
+<span id="L78"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

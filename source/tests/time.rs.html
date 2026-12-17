@@ -1,0 +1,147 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/time.rs · Eidos</title><meta name="description" content="Eidos · tests/time.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/time.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">#[path = &quot;support/outputs.rs&quot;]</span>
+<span id="L2">mod support;</span>
+<span id="L3">use support::outputs;</span>
+<span id="L4"></span>
+<span id="L5">#[test]</span>
+<span id="L6">fn clocks_use_host_time_and_are_unavailable_to_constants() {</span>
+<span id="L7">    use std::time::{SystemTime, UNIX_EPOCH};</span>
+<span id="L8">    let now = || {</span>
+<span id="L9">        SystemTime::now()</span>
+<span id="L10">            .duration_since(UNIX_EPOCH)</span>
+<span id="L11">            .unwrap()</span>
+<span id="L12">            .as_millis() as i64</span>
+<span id="L13">    };</span>
+<span id="L14">    let before = now();</span>
+<span id="L15">    let readings = outputs(</span>
+<span id="L16">        r#&quot;</span>
+<span id="L17">        main :: () {</span>
+<span id="L18">            start := Clock.monotonicNanos()?;</span>
+<span id="L19">            wall := Clock.unixMillis()?;</span>
+<span id="L20">            finish := Clock.monotonicNanos()?;</span>
+<span id="L21">            Some((wall, finish &gt;= start))</span>
+<span id="L22">        }</span>
+<span id="L23">    &quot;#,</span>
+<span id="L24">    );</span>
+<span id="L25">    let after = now();</span>
+<span id="L26">    for line in readings {</span>
+<span id="L27">        let millis = line</span>
+<span id="L28">            .strip_prefix(&quot;Some((&quot;)</span>
+<span id="L29">            .unwrap()</span>
+<span id="L30">            .strip_suffix(&quot;, true))&quot;)</span>
+<span id="L31">            .unwrap()</span>
+<span id="L32">            .parse::&lt;i64&gt;()</span>
+<span id="L33">            .unwrap();</span>
+<span id="L34">        assert!(</span>
+<span id="L35">            (before..=after).contains(&amp;millis),</span>
+<span id="L36">            &quot;{before} {millis} {after}&quot;</span>
+<span id="L37">        );</span>
+<span id="L38">    }</span>
+<span id="L39">    for name in [&quot;unixMillis&quot;, &quot;monotonicNanos&quot;] {</span>
+<span id="L40">        let source = format!(&quot;main :: () =&gt; @eval(Clock.{name}());&quot;);</span>
+<span id="L41">        assert!(eidosc::check(&amp;source).is_err());</span>
+<span id="L42">    }</span>
+<span id="L43">}</span>
+<span id="L44"></span>
+<span id="L45">#[test]</span>
+<span id="L46">fn calendar_round_trips_negative_epochs_leap_years_and_offset_changes() {</span>
+<span id="L47">    let source = r#&quot;</span>
+<span id="L48">        sample :: () {</span>
+<span id="L49">            early := Calendar.fromUnixMillis(-1,0)?;</span>
+<span id="L50">            leap := Calendar.date(2000,2,29)?;</span>
+<span id="L51">            end := Calendar.addDays(leap,1)?;</span>
+<span id="L52">            local := Calendar.dateTime(leap,8,0,0,17,28800)?;</span>
+<span id="L53">            epoch := Calendar.toUnixMillis(local);</span>
+<span id="L54">            zone := TimeZone.fromTransitions(0,[(1000,3600),(5000,-3600)])?;</span>
+<span id="L55">            a := TimeZone.at(zone,1000)?;</span>
+<span id="L56">            b := TimeZone.at(zone,5000)?;</span>
+<span id="L57">            Ok(((Calendar.parts(Calendar.datePart(early)),Calendar.timeParts(early),Calendar.toUnixMillis(early)),</span>
+<span id="L58">                (Calendar.dayOfYear(leap),Calendar.weekday(leap),Calendar.parts(end),Calendar.daysBetween(end,leap)),</span>
+<span id="L59">                (epoch,Calendar.fromUnixMillis(epoch,28800)==Ok(local),TimeZone.offsetAt(zone,999)),</span>
+<span id="L60">                (Calendar.timeParts(a),Calendar.timeParts(b),Calendar.toUnixMillis(b))))</span>
+<span id="L61">        }</span>
+<span id="L62">        main :: () =&gt; (sample(),@eval(sample()));</span>
+<span id="L63">    &quot;#;</span>
+<span id="L64">    let expected = &quot;Ok((((1969, 12, 31), (23, 59, 59, 999, 0), -1), (60, 2, (2000, 3, 1), -1), (951782400017, true, 0), ((1, 0, 1, 0, 3600), (23, 0, 5, 0, -3600), 5000)))&quot;;</span>
+<span id="L65">    for output in outputs(source) {</span>
+<span id="L66">        assert_eq!(output, format!(&quot;({expected}, {expected})&quot;))</span>
+<span id="L67">    }</span>
+<span id="L68">}</span>
+<span id="L69"></span>
+<span id="L70">#[test]</span>
+<span id="L71">fn invalid_dates_times_and_transitions_are_rejected_without_wrapping() {</span>
+<span id="L72">    let source = r#&quot;</span>
+<span id="L73">        main :: () {</span>
+<span id="L74">            first := Calendar.date(1,1,1)?;</span>
+<span id="L75">            last := Calendar.date(9999,12,31)?;</span>
+<span id="L76">            Ok(((Result.error(Calendar.date(1900,2,29)),Result.error(Calendar.date(2024,0,1)),</span>
+<span id="L77">                Result.error(Calendar.dateTime(first,24,0,0,0,0)),Result.error(TimeZone.fixed(86400))),</span>
+<span id="L78">                (Result.error(Calendar.addDays(first,-1)),Result.error(Calendar.addDays(last,2147483647)),</span>
+<span id="L79">                Result.error(Calendar.fromUnixMillis(9223372036854775807,0)),Result.error(Calendar.fromUnixMillis(-9223372036854775808,0))),</span>
+<span id="L80">                (Result.error(TimeZone.fromTransitions(0,[(1,0),(1,60)])),</span>
+<span id="L81">                Result.error(TimeZone.fromTransitions(0,[(2,0),(1,60)])),</span>
+<span id="L82">                Result.error(TimeZone.fromTransitions(0,[(1,-86400)])))))</span>
+<span id="L83">        }</span>
+<span id="L84">    &quot;#;</span>
+<span id="L85">    for output in outputs(source) {</span>
+<span id="L86">        assert_eq!(</span>
+<span id="L87">            output,</span>
+<span id="L88">            &quot;Ok(((Some(InvalidDate), Some(InvalidDate), Some(InvalidTime), Some(InvalidOffset)), (Some(OutOfRange), Some(OutOfRange), Some(OutOfRange), Some(OutOfRange)), (Some(InvalidTransition(1)), Some(InvalidTransition(1)), Some(InvalidTransition(0)))))&quot;</span>
+<span id="L89">        );</span>
+<span id="L90">    }</span>
+<span id="L91">}</span>
+<span id="L92"></span>
+<span id="L93">#[test]</span>
+<span id="L94">fn random_numbers_are_reproducible_and_keep_shared_arrays() {</span>
+<span id="L95">    let source = r#&quot;</span>
+<span id="L96">        trial :: () {</span>
+<span id="L97">            s := Random.seed(0);</span>
+<span id="L98">            (a,t) := Random.nextU64(s);</span>
+<span id="L99">            (b,u) := Random.nextU64(t);</span>
+<span id="L100">            xs := [1,2,3,4,5,6,7,8];</span>
+<span id="L101">            (ys,v) := Random.shuffle(xs,u);</span>
+<span id="L102">            (z,w) := Random.shuffle(xs,u);</span>
+<span id="L103">            ((a,b,Option.isNone(Random.below(0,t)),Option.isNone(Random.choose(Array.take(0,xs),u))),</span>
+<span id="L104">             (ys == z,v == w,Array.sort(ys) == xs,xs == [1,2,3,4,5,6,7,8],xs != ys))</span>
+<span id="L105">        }</span>
+<span id="L106">        main :: () =&gt; (trial(),@eval(trial()),Option.isSome(Random.fromSystem()));</span>
+<span id="L107">    &quot;#;</span>
+<span id="L108">    let expected =</span>
+<span id="L109">        &quot;((16294208416658607535, 7960286522194355700, true, true), (true, true, true, true, true))&quot;;</span>
+<span id="L110">    for output in outputs(source) {</span>
+<span id="L111">        assert_eq!(output, format!(&quot;({expected}, {expected}, true)&quot;))</span>
+<span id="L112">    }</span>
+<span id="L113">    assert!(eidosc::check(&quot;main :: () =&gt; @eval(Random.fromSystem());&quot;).is_err());</span>
+<span id="L114">}</span>
+<span id="L115"></span>
+<span id="L116">#[test]</span>
+<span id="L117">fn iana_named_zones_use_the_same_rules_in_constants_and_at_runtime() {</span>
+<span id="L118">    let expected = r#&quot;Some((&quot;2026f&quot;, -18000, -14400, 27000, 28800, 39600, -18000, true))&quot;#;</span>
+<span id="L119">    for output in outputs(include_str!(&quot;../examples/time_zones.eidos&quot;)) {</span>
+<span id="L120">        assert_eq!(output, format!(&quot;({expected}, {expected})&quot;));</span>
+<span id="L121">    }</span>
+<span id="L122">}</span>
+<span id="L123"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

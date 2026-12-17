@@ -1,0 +1,355 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/mod.rs · Eidos</title><meta name="description" content="Eidos · src/ir/mod.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/mod.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Typed SSA. Recursion is represented by calls, so individual bodies are DAGs.</span>
+<span id="L2">//! A block argument is defined by the incoming edge. All other cross-block</span>
+<span id="L3">//! values must dominate their uses. Ownership is explicit after scheduling.</span>
+<span id="L4">mod borrow;</span>
+<span id="L5">mod callback;</span>
+<span id="L6">mod contracts;</span>
+<span id="L7">mod dictionary;</span>
+<span id="L8">pub(crate) use dictionary::Dictionary;</span>
+<span id="L9">mod specialize;</span>
+<span id="L10">pub(crate) use borrow::Borrows;</span>
+<span id="L11">mod format;</span>
+<span id="L12">mod fusion;</span>
+<span id="L13">mod local_calls;</span>
+<span id="L14">mod lower;</span>
+<span id="L15">mod rewrite;</span>
+<span id="L16">pub(crate) use lower::free_names;</span>
+<span id="L17">mod ownership;</span>
+<span id="L18">mod poly;</span>
+<span id="L19">pub(crate) use poly::{Adapters, Indirect};</span>
+<span id="L20">mod verify;</span>
+<span id="L21">use crate::{ast::*, types::Ty, world::*};</span>
+<span id="L22">use std::collections::{BTreeMap as Map, BTreeSet as Set};</span>
+<span id="L23"></span>
+<span id="L24">pub type Reg = usize;</span>
+<span id="L25">pub type Label = usize;</span>
+<span id="L26">#[derive(Clone, Debug, Default)]</span>
+<span id="L27">pub struct Module {</span>
+<span id="L28">    producers: std::sync::OnceLock&lt;Result&lt;crate::representation::Constructors&gt;&gt;,</span>
+<span id="L29">    pub bodies: Map&lt;String, FunctionIr&gt;,</span>
+<span id="L30">    constant: bool,</span>
+<span id="L31">    pub(crate) reuse_nodes: bool,</span>
+<span id="L32">}</span>
+<span id="L33">#[derive(Clone, Debug)]</span>
+<span id="L34">pub struct FunctionIr {</span>
+<span id="L35">    pub required_tails: Set&lt;Reg&gt;,</span>
+<span id="L36">    /// Registers instantiated locally or by a nested closure.</span>
+<span id="L37">    pub schemes: Set&lt;Reg&gt;,</span>
+<span id="L38">    pub bindings: Map&lt;(Label, usize), Vec&lt;DebugBinding&gt;&gt;,</span>
+<span id="L39">    pub signature: Ty,</span>
+<span id="L40">    pub arity: usize,</span>
+<span id="L41">    pub result: Ty,</span>
+<span id="L42">    pub types: Vec&lt;Ty&gt;,</span>
+<span id="L43">    pub blocks: Vec&lt;Block&gt;,</span>
+<span id="L44">    pub at: usize,</span>
+<span id="L45">}</span>
+<span id="L46">#[derive(Clone, Debug)]</span>
+<span id="L47">pub struct DebugBinding {</span>
+<span id="L48">    pub name: String,</span>
+<span id="L49">    pub reg: Reg,</span>
+<span id="L50">    pub at: usize,</span>
+<span id="L51">}</span>
+<span id="L52">#[derive(Clone, Debug, Default)]</span>
+<span id="L53">pub struct Block {</span>
+<span id="L54">    pub params: Vec&lt;Reg&gt;,</span>
+<span id="L55">    pub discard: Vec&lt;Reg&gt;,</span>
+<span id="L56">    pub code: Vec&lt;Instruction&gt;,</span>
+<span id="L57">    pub end: End,</span>
+<span id="L58">}</span>
+<span id="L59">#[derive(Clone, Debug)]</span>
+<span id="L60">pub struct Instruction {</span>
+<span id="L61">    pub at: usize,</span>
+<span id="L62">    pub dst: Reg,</span>
+<span id="L63">    pub op: Op,</span>
+<span id="L64">    pub args: Vec&lt;Operand&gt;,</span>
+<span id="L65">    pub unused: bool,</span>
+<span id="L66">}</span>
+<span id="L67">#[derive(Debug, Clone, Copy)]</span>
+<span id="L68">pub enum Operand {</span>
+<span id="L69">    Take(Reg),</span>
+<span id="L70">    Dup(Reg),</span>
+<span id="L71">}</span>
+<span id="L72">impl Operand {</span>
+<span id="L73">    pub fn reg(self) -&gt; Reg {</span>
+<span id="L74">        match self {</span>
+<span id="L75">            Self::Take(i) | Self::Dup(i) =&gt; i,</span>
+<span id="L76">        }</span>
+<span id="L77">    }</span>
+<span id="L78">}</span>
+<span id="L79">#[derive(Clone, Debug)]</span>
+<span id="L80">pub enum Op {</span>
+<span id="L81">    Literal(String),</span>
+<span id="L82">    Tuple,</span>
+<span id="L83">    Array,</span>
+<span id="L84">    Vector,</span>
+<span id="L85">    Binary(String),</span>
+<span id="L86">    Project(Option&lt;String&gt;, usize),</span>
+<span id="L87">    Construct {</span>
+<span id="L88">        tag: String,</span>
+<span id="L89">        reuse: Option&lt;Operand&gt;,</span>
+<span id="L90">    },</span>
+<span id="L91">    Closure(String),</span>
+<span id="L92">    /// Call a lifted lambda with its captures preceding its explicit parameters.</span>
+<span id="L93">    Invoke(String),</span>
+<span id="L94">    /// Identity at run time. Only the statically permitted effects change.</span>
+<span id="L95">    Widen,</span>
+<span id="L96">    Instantiate,</span>
+<span id="L97">    /// Package an evaluated data value for a quantified parameter.</span>
+<span id="L98">    Quantify,</span>
+<span id="L99">    Direct(Callee),</span>
+<span id="L100">    Partial(Callee),</span>
+<span id="L101">    Apply,</span>
+<span id="L102">    Pack(Dictionary),</span>
+<span id="L103">    TypeName,</span>
+<span id="L104">}</span>
+<span id="L105">#[derive(Clone, Debug)]</span>
+<span id="L106">pub struct Callee {</span>
+<span id="L107">    pub name: String,</span>
+<span id="L108">    pub signature: Ty,</span>
+<span id="L109">    pub evidence: Evidence,</span>
+<span id="L110">}</span>
+<span id="L111">#[derive(Clone, Debug)]</span>
+<span id="L112">pub enum Evidence {</span>
+<span id="L113">    Ordinary,</span>
+<span id="L114">    Static(String),</span>
+<span id="L115">    Parameter(String),</span>
+<span id="L116">    Dynamic(String),</span>
+<span id="L117">}</span>
+<span id="L118">impl Callee {</span>
+<span id="L119">    /// Before specialization only ordinary calls and selected instances</span>
+<span id="L120">    /// have a body whose borrow summary and input layouts are known.</span>
+<span id="L121">    pub(crate) fn static_target(&amp;self) -&gt; Option&lt;&amp;str&gt; {</span>
+<span id="L122">        match &amp;self.evidence {</span>
+<span id="L123">            Evidence::Ordinary =&gt; Some(&amp;self.name),</span>
+<span id="L124">            Evidence::Static(key) =&gt; Some(key),</span>
+<span id="L125">            Evidence::Parameter(_) | Evidence::Dynamic(_) =&gt; None,</span>
+<span id="L126">        }</span>
+<span id="L127">    }</span>
+<span id="L128"></span>
+<span id="L129">    /// A parameter may become a static instance at a particular use.</span>
+<span id="L130">    /// Calls through an existential dictionary never have a fixed target.</span>
+<span id="L131">    pub(crate) fn specialized_target(&amp;self, w: &amp;World, signature: &amp;Ty) -&gt; Option&lt;String&gt; {</span>
+<span id="L132">        match &amp;self.evidence {</span>
+<span id="L133">            Evidence::Parameter(class) if !signature.dynamic_receiver(class) =&gt; {</span>
+<span id="L134">                w.method(&amp;self.name, signature)</span>
+<span id="L135">            }</span>
+<span id="L136">            _ =&gt; self.static_target().map(str::to_owned),</span>
+<span id="L137">        }</span>
+<span id="L138">    }</span>
+<span id="L139">}</span>
+<span id="L140"></span>
+<span id="L141">#[derive(Clone, Debug, Default)]</span>
+<span id="L142">pub enum End {</span>
+<span id="L143">    #[default]</span>
+<span id="L144">    Unset,</span>
+<span id="L145">    Fail,</span>
+<span id="L146">    Return(Operand),</span>
+<span id="L147">    Jump(Edge),</span>
+<span id="L148">    Branch(Test, Operand, Edge, Edge),</span>
+<span id="L149">}</span>
+<span id="L150">#[derive(Clone, Debug)]</span>
+<span id="L151">pub enum Test {</span>
+<span id="L152">    True,</span>
+<span id="L153">    Literal(String),</span>
+<span id="L154">    Tag(String),</span>
+<span id="L155">}</span>
+<span id="L156">#[derive(Clone, Debug)]</span>
+<span id="L157">pub struct Edge {</span>
+<span id="L158">    pub target: Label,</span>
+<span id="L159">    pub args: Vec&lt;Operand&gt;,</span>
+<span id="L160">    pub drops: Vec&lt;Reg&gt;,</span>
+<span id="L161">}</span>
+<span id="L162">impl Edge {</span>
+<span id="L163">    fn new(target: Label, args: Vec&lt;Reg&gt;) -&gt; Self {</span>
+<span id="L164">        Self {</span>
+<span id="L165">            target,</span>
+<span id="L166">            args: args.into_iter().map(Operand::Take).collect(),</span>
+<span id="L167">            drops: vec![],</span>
+<span id="L168">        }</span>
+<span id="L169">    }</span>
+<span id="L170">}</span>
+<span id="L171">fn invalid(at: usize, msg: impl Into&lt;String&gt;) -&gt; Error {</span>
+<span id="L172">    Error::new(&quot;E610&quot;, at, msg)</span>
+<span id="L173">}</span>
+<span id="L174">impl Instruction {</span>
+<span id="L175">    pub(crate) fn publishes_scheme(&amp;self, body: &amp;FunctionIr) -&gt; bool {</span>
+<span id="L176">        matches!(self.op, Op::Project(..) | Op::Apply | Op::Direct(_))</span>
+<span id="L177">            &amp;&amp; matches!(body.types[self.dst], Ty::Forall(..))</span>
+<span id="L178">    }</span>
+<span id="L179"></span>
+<span id="L180">    pub(crate) fn has_quantified_fields(&amp;self, w: &amp;World, owner: &amp;Ty) -&gt; bool {</span>
+<span id="L181">        match (&amp;self.op, owner) {</span>
+<span id="L182">            (Op::Tuple, Ty::Tuple(fs)) =&gt; fs.iter().any(|f| matches!(f, Ty::Forall(..))),</span>
+<span id="L183">            (Op::Construct { tag, .. }, _) =&gt; w.names.get(tag).is_some_and(|s| s.ty.quantified()),</span>
+<span id="L184">            _ =&gt; false,</span>
+<span id="L185">        }</span>
+<span id="L186">    }</span>
+<span id="L187"></span>
+<span id="L188">    /// Only product construction has a persistent per-field dictionary.</span>
+<span id="L189">    /// Use the instantiated owner to substitute external parameters first.</span>
+<span id="L190">    pub(crate) fn quantified_fields(&amp;self, w: &amp;World, owner: &amp;Ty) -&gt; Result&lt;Vec&lt;(usize, Ty)&gt;&gt; {</span>
+<span id="L191">        if !self.has_quantified_fields(w, owner) {</span>
+<span id="L192">            return Ok(vec![]);</span>
+<span id="L193">        }</span>
+<span id="L194">        let tag = match &amp;self.op {</span>
+<span id="L195">            Op::Construct { tag, .. } =&gt; Some(tag.as_str()),</span>
+<span id="L196">            _ =&gt; None,</span>
+<span id="L197">        };</span>
+<span id="L198">        let fields = fields(w, owner, tag, self.at)?;</span>
+<span id="L199">        Ok(fields</span>
+<span id="L200">            .into_iter()</span>
+<span id="L201">            .enumerate()</span>
+<span id="L202">            .filter(|(_, x)| matches!(x, Ty::Forall(..)))</span>
+<span id="L203">            .collect())</span>
+<span id="L204">    }</span>
+<span id="L205">}</span>
+<span id="L206"></span>
+<span id="L207">fn fields(w: &amp;World, t: &amp;Ty, tag: Option&lt;&amp;str&gt;, at: usize) -&gt; Result&lt;Vec&lt;Ty&gt;&gt; {</span>
+<span id="L208">    if let Some(tag) = tag {</span>
+<span id="L209">        w.constructor_fields(t, tag, at)</span>
+<span id="L210">    } else if let Ty::Tuple(xs) = t {</span>
+<span id="L211">        Ok(xs.clone())</span>
+<span id="L212">    } else {</span>
+<span id="L213">        Err(invalid(at, &quot;expected tuple&quot;))</span>
+<span id="L214">    }</span>
+<span id="L215">}</span>
+<span id="L216">impl Module {</span>
+<span id="L217">    /// Give first-class intrinsics the same saturated entry ABI as functions.</span>
+<span id="L218">    pub fn intrinsic(&amp;self, w: &amp;World, key: &amp;str, sig: &amp;Ty, at: usize) -&gt; Result&lt;FunctionIr&gt; {</span>
+<span id="L219">        let sym = &amp;w.names[key];</span>
+<span id="L220">        let arity = sym.arity;</span>
+<span id="L221">        let (mut types, result) = sig.split(arity);</span>
+<span id="L222">        types.push(result.clone());</span>
+<span id="L223">        let op = match sym.origin {</span>
+<span id="L224">            Origin::Constructor(_) =&gt; Op::Construct {</span>
+<span id="L225">                tag: key.into(),</span>
+<span id="L226">                reuse: None,</span>
+<span id="L227">            },</span>
+<span id="L228">            Origin::Builtin =&gt; Op::Direct(Callee {</span>
+<span id="L229">                name: key.into(),</span>
+<span id="L230">                signature: sig.clone(),</span>
+<span id="L231">                evidence: Evidence::Ordinary,</span>
+<span id="L232">            }),</span>
+<span id="L233">            _ =&gt; return Err(invalid(at, &quot;expected intrinsic&quot;)),</span>
+<span id="L234">        };</span>
+<span id="L235">        let instruction = Instruction {</span>
+<span id="L236">            dst: arity,</span>
+<span id="L237">            op,</span>
+<span id="L238">            at,</span>
+<span id="L239">            args: (0..arity).map(Operand::Take).collect(),</span>
+<span id="L240">            unused: false,</span>
+<span id="L241">        };</span>
+<span id="L242">        let block = Block {</span>
+<span id="L243">            params: (0..arity).collect(),</span>
+<span id="L244">            discard: vec![],</span>
+<span id="L245">            code: vec![instruction],</span>
+<span id="L246">            end: End::Return(Operand::Take(arity)),</span>
+<span id="L247">        };</span>
+<span id="L248">        let mut body = FunctionIr {</span>
+<span id="L249">            required_tails: Set::new(),</span>
+<span id="L250">            schemes: Set::new(),</span>
+<span id="L251">            bindings: Map::new(),</span>
+<span id="L252">            signature: sig.clone(),</span>
+<span id="L253">            arity,</span>
+<span id="L254">            result,</span>
+<span id="L255">            types,</span>
+<span id="L256">            blocks: vec![block],</span>
+<span id="L257">            at,</span>
+<span id="L258">        };</span>
+<span id="L259">        ownership::schedule(&amp;mut body, w, true)?;</span>
+<span id="L260">        verify::verify(&amp;body, w, self)?;</span>
+<span id="L261">        Ok(body)</span>
+<span id="L262">    }</span>
+<span id="L263">    pub fn lower(w: &amp;World) -&gt; Result&lt;Self&gt; {</span>
+<span id="L264">        Self::lower_with_reuse(w, true)</span>
+<span id="L265">    }</span>
+<span id="L266">    pub fn lower_with_reuse(w: &amp;World, reuse: bool) -&gt; Result&lt;Self&gt; {</span>
+<span id="L267">        let mut module = Self::compile_with(w, &amp;[], reuse)?;</span>
+<span id="L268">        contracts::check(w, &amp;mut module)?;</span>
+<span id="L269">        Ok(module)</span>
+<span id="L270">    }</span>
+<span id="L271">    pub(crate) fn compile(w: &amp;World, constants: &amp;[&amp;Expr]) -&gt; Result&lt;Self&gt; {</span>
+<span id="L272">        Self::compile_with(w, constants, true)</span>
+<span id="L273">    }</span>
+<span id="L274">    fn compile_with(w: &amp;World, constants: &amp;[&amp;Expr], reuse: bool) -&gt; Result&lt;Self&gt; {</span>
+<span id="L275">        let mut module = Self {</span>
+<span id="L276">            constant: !constants.is_empty(),</span>
+<span id="L277">            reuse_nodes: reuse,</span>
+<span id="L278">            ..Self::default()</span>
+<span id="L279">        };</span>
+<span id="L280">        for (key, f) in &amp;w.functions {</span>
+<span id="L281">            if let Body::Arms(arms) = &amp;f.body {</span>
+<span id="L282">                lower::compile(</span>
+<span id="L283">                    &amp;mut module,</span>
+<span id="L284">                    w,</span>
+<span id="L285">                    key,</span>
+<span id="L286">                    &amp;w.names[key].ty,</span>
+<span id="L287">                    arms,</span>
+<span id="L288">                    Default::default(),</span>
+<span id="L289">                    f.head.at,</span>
+<span id="L290">                )?;</span>
+<span id="L291">            }</span>
+<span id="L292">        }</span>
+<span id="L293">        for (index, expr) in constants.iter().enumerate() {</span>
+<span id="L294">            let sig = Ty::unit().arrow(Ty::pure(), expr.ty.clone());</span>
+<span id="L295">            let arm = Arm {</span>
+<span id="L296">                args: vec![Pat::Tuple(vec![])],</span>
+<span id="L297">                guard: None,</span>
+<span id="L298">                body: (*expr).clone(),</span>
+<span id="L299">            };</span>
+<span id="L300">            lower::compile(</span>
+<span id="L301">                &amp;mut module,</span>
+<span id="L302">                w,</span>
+<span id="L303">                &amp;format!(&quot;#constant{index}&quot;),</span>
+<span id="L304">                &amp;sig,</span>
+<span id="L305">                &amp;[arm],</span>
+<span id="L306">                Default::default(),</span>
+<span id="L307">                expr.at,</span>
+<span id="L308">            )?;</span>
+<span id="L309">        }</span>
+<span id="L310">        local_calls::resolve_returns(w, &amp;mut module);</span>
+<span id="L311">        if !module.constant {</span>
+<span id="L312">            fusion::list_folds(&amp;mut module);</span>
+<span id="L313">        }</span>
+<span id="L314">        for body in module.bodies.values_mut() {</span>
+<span id="L315">            if !module.constant {</span>
+<span id="L316">                fusion::ranges(body);</span>
+<span id="L317">            }</span>
+<span id="L318">            ownership::schedule(body, w, reuse)?;</span>
+<span id="L319">        }</span>
+<span id="L320">        for (name, body) in &amp;module.bodies {</span>
+<span id="L321">            verify::verify(body, w, &amp;module).map_err(|mut e| {</span>
+<span id="L322">                e.message = format!(&quot;in {name}: {}&quot;, e.message);</span>
+<span id="L323">                e</span>
+<span id="L324">            })?;</span>
+<span id="L325">        }</span>
+<span id="L326">        Ok(module)</span>
+<span id="L327">    }</span>
+<span id="L328">}</span>
+<span id="L329">#[cfg(test)]</span>
+<span id="L330">mod tests;</span>
+<span id="L331"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

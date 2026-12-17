@@ -1,0 +1,251 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/access.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/access.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/access.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">use array::{RANGE_LENGTH, RANGE_VALUE, element};</span>
+<span id="L3"></span>
+<span id="L4">/// Detach only from a local owner on its last read. A subsequent</span>
+<span id="L5">/// consuming overwrite must restore the slot before the array escapes.</span>
+<span id="L6">#[derive(Clone, Copy, PartialEq)]</span>
+<span id="L7">pub(super) enum Read {</span>
+<span id="L8">    Plain,</span>
+<span id="L9">    Borrow,</span>
+<span id="L10">    Retain,</span>
+<span id="L11">    Transfer,</span>
+<span id="L12">}</span>
+<span id="L13"></span>
+<span id="L14">impl Read {</span>
+<span id="L15">    pub fn select(fun: &amp;emit::Function&lt;'_&gt;, i: &amp;Instruction) -&gt; Self {</span>
+<span id="L16">        if !i.op.reads_element() || !fun.repr[i.dst].contains(&quot;ptr&quot;) {</span>
+<span id="L17">            return Self::Plain;</span>
+<span id="L18">        }</span>
+<span id="L19">        if i.unused || fun.borrowed.contains(&amp;i.dst) {</span>
+<span id="L20">            return Self::Borrow;</span>
+<span id="L21">        }</span>
+<span id="L22">        let array = i.args[0];</span>
+<span id="L23">        if !fun.borrowed.contains(&amp;array.reg())</span>
+<span id="L24">            &amp;&amp; (matches!(array, Operand::Take(_)) || fun.transfers.overwritten.contains(&amp;i.dst))</span>
+<span id="L25">        {</span>
+<span id="L26">            Self::Transfer</span>
+<span id="L27">        } else {</span>
+<span id="L28">            Self::Retain</span>
+<span id="L29">        }</span>
+<span id="L30">    }</span>
+<span id="L31"></span>
+<span id="L32">    fn suffix(self) -&gt; &amp;'static str {</span>
+<span id="L33">        match self {</span>
+<span id="L34">            Self::Plain =&gt; &quot;&quot;,</span>
+<span id="L35">            Self::Borrow =&gt; &quot;.borrow&quot;,</span>
+<span id="L36">            Self::Retain =&gt; &quot;.retain&quot;,</span>
+<span id="L37">            Self::Transfer =&gt; &quot;.transfer&quot;,</span>
+<span id="L38">        }</span>
+<span id="L39">    }</span>
+<span id="L40"></span>
+<span id="L41">    fn acquire(self, b: &amp;mut Backend&lt;'_&gt;, item: &amp;Ty, repr: &amp;str, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L42">        if matches!(self, Self::Plain | Self::Borrow) {</span>
+<span id="L43">            return Ok(String::new());</span>
+<span id="L44">        }</span>
+<span id="L45">        let mut retain = String::new();</span>
+<span id="L46">        b.reference(&amp;mut retain, item, &quot;%value&quot;, true, at)?;</span>
+<span id="L47">        if self == Self::Retain {</span>
+<span id="L48">            return Ok(retain);</span>
+<span id="L49">        }</span>
+<span id="L50">        // Published objects never have the positive local count 1.</span>
+<span id="L51">        // The destructor will visit the remaining elements normally.</span>
+<span id="L52">        Ok(format!(</span>
+<span id="L53">            r#&quot;  %refs = call i64 @rc.count(ptr %xs)</span>
+<span id="L54">  %only = icmp eq i64 %refs, 1</span>
+<span id="L55">  br i1 %only, label %move, label %copy</span>
+<span id="L56">move:</span>
+<span id="L57">  store {repr} zeroinitializer, ptr %addr, align 1</span>
+<span id="L58">  br label %ready</span>
+<span id="L59">copy:</span>
+<span id="L60">{retain}  br label %ready</span>
+<span id="L61">ready:</span>
+<span id="L62">&quot;#</span>
+<span id="L63">        ))</span>
+<span id="L64">    }</span>
+<span id="L65">}</span>
+<span id="L66"></span>
+<span id="L67">impl Backend&lt;'_&gt; {</span>
+<span id="L68">    pub(super) fn access(&amp;mut self, name: &amp;str, sig: &amp;Ty, mode: Read, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L69">        let (params, out) = sig.split(2);</span>
+<span id="L70">        self.ensure_rc();</span>
+<span id="L71">        let key = format!(&quot;array.{name}{}.{}&quot;, mode.suffix(), self.memory_id(sig));</span>
+<span id="L72">        if self.symbols.contains(&amp;key) {</span>
+<span id="L73">            return Ok(key);</span>
+<span id="L74">        }</span>
+<span id="L75">        match name {</span>
+<span id="L76">            &quot;get&quot; | &quot;load&quot; | &quot;atIndex&quot; =&gt; {</span>
+<span id="L77">                self.checked_read(&amp;key, &amp;params, &amp;out, name == &quot;load&quot;, mode, at)?</span>
+<span id="L78">            }</span>
+<span id="L79">            &quot;lanes&quot; =&gt; self.lanes(&amp;key, &amp;params[0], &amp;out, at)?,</span>
+<span id="L80">            &quot;range&quot; =&gt; self.range(&amp;key, &amp;out, at)?,</span>
+<span id="L81">            &quot;len&quot; | &quot;size&quot; =&gt; {</span>
+<span id="L82">                let repr = layout::ty(self.world, &amp;out, at)?;</span>
+<span id="L83">                let size = if name == &quot;len&quot; {</span>
+<span id="L84">                    &quot;  %count = trunc i64 %n to i32\n&quot;</span>
+<span id="L85">                } else {</span>
+<span id="L86">                    &quot;&quot;</span>
+<span id="L87">                };</span>
+<span id="L88">                let value = if name == &quot;len&quot; { &quot;%count&quot; } else { &quot;%n&quot; };</span>
+<span id="L89">                writeln!(</span>
+<span id="L90">                    self.output,</span>
+<span id="L91">                    r#&quot;define internal {repr} @{key}(ptr %xs) {{</span>
+<span id="L92">  %len = getelementptr %header, ptr %xs, i64 1</span>
+<span id="L93">  %n = load i64, ptr %len, align 1</span>
+<span id="L94">{size}  ret {repr} {value}</span>
+<span id="L95">}}&quot;#</span>
+<span id="L96">                )</span>
+<span id="L97">                .unwrap()</span>
+<span id="L98">            }</span>
+<span id="L99">            _ =&gt; return Err(unsupported(at, name)),</span>
+<span id="L100">        }</span>
+<span id="L101">        self.symbols.insert(key.clone());</span>
+<span id="L102">        Ok(key)</span>
+<span id="L103">    }</span>
+<span id="L104">    fn checked_read(</span>
+<span id="L105">        &amp;mut self,</span>
+<span id="L106">        key: &amp;str,</span>
+<span id="L107">        params: &amp;[Ty],</span>
+<span id="L108">        out: &amp;Ty,</span>
+<span id="L109">        vector: bool,</span>
+<span id="L110">        mode: Read,</span>
+<span id="L111">        at: usize,</span>
+<span id="L112">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L113">        let item = element(&amp;params[0], at)?;</span>
+<span id="L114">        let repr = layout::ty(self.world, item, at)?;</span>
+<span id="L115">        let result = layout::ty(self.world, out, at)?;</span>
+<span id="L116">        let payload = out.parts().1[0];</span>
+<span id="L117">        let data = layout::ty(self.world, payload, at)?;</span>
+<span id="L118">        let wide_index = params[1].root() == &quot;usize&quot;;</span>
+<span id="L119">        let width = if vector {</span>
+<span id="L120">            payload.parts().1[1].root()</span>
+<span id="L121">        } else {</span>
+<span id="L122">            &quot;1&quot;</span>
+<span id="L123">        };</span>
+<span id="L124">        let index = if wide_index {</span>
+<span id="L125">            &quot;i64 %start&quot;</span>
+<span id="L126">        } else {</span>
+<span id="L127">            &quot;i32 %index&quot;</span>
+<span id="L128">        };</span>
+<span id="L129">        let wide = if wide_index {</span>
+<span id="L130">            &quot;&quot;</span>
+<span id="L131">        } else {</span>
+<span id="L132">            &quot;  %start = sext i32 %index to i64\n&quot;</span>
+<span id="L133">        };</span>
+<span id="L134">        let load = if vector &amp;&amp; repr == &quot;i1&quot; {</span>
+<span id="L135">            format!(</span>
+<span id="L136">                &quot;  %bytes = load &lt;{width} x i8&gt;, ptr %addr, align 1\n  %value = trunc &lt;{width} x i8&gt; %bytes to {data}\n&quot;</span>
+<span id="L137">            )</span>
+<span id="L138">        } else {</span>
+<span id="L139">            format!(&quot;  %value = load {data}, ptr %addr, align 1\n&quot;)</span>
+<span id="L140">        };</span>
+<span id="L141">        let acquire = mode.acquire(self, payload, &amp;data, at)?;</span>
+<span id="L142">        let source = if mode == Read::Transfer {</span>
+<span id="L143">            &quot;ready&quot;</span>
+<span id="L144">        } else {</span>
+<span id="L145">            &quot;read&quot;</span>
+<span id="L146">        };</span>
+<span id="L147">        let tag = layout::tag_index(self.world, out, &quot;Some&quot;, at)?;</span>
+<span id="L148">        let field = tag + 1;</span>
+<span id="L149">        let missing = layout::tag_index(self.world, out, &quot;None&quot;, at)?;</span>
+<span id="L150">        writeln!(</span>
+<span id="L151">            self.output,</span>
+<span id="L152">            r#&quot;define internal {result} @{key}(ptr %xs, {index}) {{</span>
+<span id="L153">entry:</span>
+<span id="L154">{wide}  %len = getelementptr %header, ptr %xs, i64 1</span>
+<span id="L155">  %n = load i64, ptr %len, align 1</span>
+<span id="L156">  %enough = icmp uge i64 %n, {width}</span>
+<span id="L157">  %last = sub i64 %n, {width}</span>
+<span id="L158">  %fits = icmp ule i64 %start, %last</span>
+<span id="L159">  %valid = and i1 %enough, %fits</span>
+<span id="L160">  %none = insertvalue {result} zeroinitializer, i32 {missing}, 0</span>
+<span id="L161">  br i1 %valid, label %read, label %done</span>
+<span id="L162">read:</span>
+<span id="L163">  %base = getelementptr i64, ptr %len, i64 1</span>
+<span id="L164">  %addr = getelementptr {repr}, ptr %base, i64 %start</span>
+<span id="L165">{load}{acquire}  %tagged = insertvalue {result} zeroinitializer, i32 {tag}, 0</span>
+<span id="L166">  %some = insertvalue {result} %tagged, {data} %value, {field}, 0</span>
+<span id="L167">  br label %done</span>
+<span id="L168">done:</span>
+<span id="L169">  %answer = phi {result} [ %none, %entry ], [ %some, %{source} ]</span>
+<span id="L170">  ret {result} %answer</span>
+<span id="L171">}}&quot;#</span>
+<span id="L172">        )</span>
+<span id="L173">        .unwrap();</span>
+<span id="L174">        Ok(())</span>
+<span id="L175">    }</span>
+<span id="L176">    fn lanes(&amp;mut self, key: &amp;str, v: &amp;Ty, out: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L177">        let vector = layout::ty(self.world, v, at)?;</span>
+<span id="L178">        let width = v.parts().1[1].root();</span>
+<span id="L179">        let alloc = self.array_allocator(out, at)?;</span>
+<span id="L180">        let store = if element(out, at)?.root() == &quot;bool&quot; {</span>
+<span id="L181">            format!(</span>
+<span id="L182">                &quot;  %bytes = zext {vector} %v to &lt;{width} x i8&gt;\n  store &lt;{width} x i8&gt; %bytes, ptr %base, align 1&quot;</span>
+<span id="L183">            )</span>
+<span id="L184">        } else {</span>
+<span id="L185">            format!(&quot;  store {vector} %v, ptr %base, align 1&quot;)</span>
+<span id="L186">        };</span>
+<span id="L187">        writeln!(</span>
+<span id="L188">            self.output,</span>
+<span id="L189">            r#&quot;define internal ptr @{key}({vector} %v) {{</span>
+<span id="L190">  %xs = call ptr @{alloc}(i64 {width})</span>
+<span id="L191">  %len = getelementptr %header, ptr %xs, i64 1</span>
+<span id="L192">  %base = getelementptr i64, ptr %len, i64 1</span>
+<span id="L193">{store}</span>
+<span id="L194">  ret ptr %xs</span>
+<span id="L195">}}&quot;#</span>
+<span id="L196">        )</span>
+<span id="L197">        .unwrap();</span>
+<span id="L198">        Ok(())</span>
+<span id="L199">    }</span>
+<span id="L200">    fn range(&amp;mut self, key: &amp;str, out: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L201">        let alloc = self.array_allocator(out, at)?;</span>
+<span id="L202">        writeln!(</span>
+<span id="L203">            self.output,</span>
+<span id="L204">            r#&quot;define internal ptr @{key}(i32 %lo, i32 %hi) {{</span>
+<span id="L205">entry:</span>
+<span id="L206">{RANGE_LENGTH}  %xs = call ptr @{alloc}(i64 %n)</span>
+<span id="L207">  %len = getelementptr %header, ptr %xs, i64 1</span>
+<span id="L208">  %base = getelementptr i64, ptr %len, i64 1</span>
+<span id="L209">  br label %test</span>
+<span id="L210">test:</span>
+<span id="L211">  %i = phi i64 [ 0, %entry ], [ %next, %write ]</span>
+<span id="L212">  %end = icmp eq i64 %i, %n</span>
+<span id="L213">  br i1 %end, label %done, label %write</span>
+<span id="L214">write:</span>
+<span id="L215">{RANGE_VALUE}  %addr = getelementptr i32, ptr %base, i64 %i</span>
+<span id="L216">  store i32 %value, ptr %addr, align 1</span>
+<span id="L217">  %next = add i64 %i, 1</span>
+<span id="L218">  br label %test</span>
+<span id="L219">done:</span>
+<span id="L220">  ret ptr %xs</span>
+<span id="L221">}}&quot;#</span>
+<span id="L222">        )</span>
+<span id="L223">        .unwrap();</span>
+<span id="L224">        Ok(())</span>
+<span id="L225">    }</span>
+<span id="L226">}</span>
+<span id="L227"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

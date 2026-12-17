@@ -1,0 +1,115 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/fixtures/nested.c · Eidos</title><meta name="description" content="Eidos · tests/fixtures/nested.c">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/fixtures/nested.c</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Inject failures only at the platform thread creation boundary. All</span>
+<span id="L2">// successful attempts use the real runtime and the original worker.</span>
+<span id="L3">#include &lt;stdint.h&gt;</span>
+<span id="L4">#include &lt;stdio.h&gt;</span>
+<span id="L5">#include &lt;stdlib.h&gt;</span>
+<span id="L6">#include &lt;stdatomic.h&gt;</span>
+<span id="L7"></span>
+<span id="L8">static _Atomic int attempts, failed, live, peak, finished;</span>
+<span id="L9">static _Atomic size_t allocated, released;</span>
+<span id="L10">static int fail_period;</span>
+<span id="L11">extern int32_t ed_nested(int32_t depth);</span>
+<span id="L12">extern int32_t outstanding_permits(void);</span>
+<span id="L13">int32_t observed_cpus(void) { return 2; }</span>
+<span id="L14"></span>
+<span id="L15">void *observed_alloc(size_t size) {</span>
+<span id="L16">    void *p = malloc(size);</span>
+<span id="L17">    if (p) ++allocated;</span>
+<span id="L18">    return p;</span>
+<span id="L19">}</span>
+<span id="L20">void observed_free(void *p) {</span>
+<span id="L21">    if (p) ++released;</span>
+<span id="L22">    free(p);</span>
+<span id="L23">}</span>
+<span id="L24"></span>
+<span id="L25">static int start(void) {</span>
+<span id="L26">    int attempt = ++attempts;</span>
+<span id="L27">    if (fail_period &amp;&amp; attempt % fail_period == 0) {</span>
+<span id="L28">        ++failed;</span>
+<span id="L29">        return 0;</span>
+<span id="L30">    }</span>
+<span id="L31">    int count = ++live;</span>
+<span id="L32">    int old = peak;</span>
+<span id="L33">    while (count &gt; old &amp;&amp; !atomic_compare_exchange_weak(&amp;peak, &amp;old, count)) {}</span>
+<span id="L34">    return 1;</span>
+<span id="L35">}</span>
+<span id="L36">void observed_completion(void) {</span>
+<span id="L37">    ++finished;</span>
+<span id="L38">    --live;</span>
+<span id="L39">}</span>
+<span id="L40"></span>
+<span id="L41">#ifdef _WIN32</span>
+<span id="L42">#include &lt;process.h&gt;</span>
+<span id="L43">uintptr_t observed_create(void *security, unsigned stack,</span>
+<span id="L44">                          unsigned (__stdcall *entry)(void *), void *ctx,</span>
+<span id="L45">                          unsigned flags, unsigned *id) {</span>
+<span id="L46">    if (!start()) return 0;</span>
+<span id="L47">    uintptr_t handle = _beginthreadex(security, stack, entry, ctx, flags, id);</span>
+<span id="L48">    if (!handle) abort();</span>
+<span id="L49">    return handle;</span>
+<span id="L50">}</span>
+<span id="L51">#else</span>
+<span id="L52">#include &lt;errno.h&gt;</span>
+<span id="L53">#include &lt;pthread.h&gt;</span>
+<span id="L54">int observed_create(pthread_t *thread, const pthread_attr_t *attr,</span>
+<span id="L55">                    void *(*entry)(void *), void *ctx) {</span>
+<span id="L56">    if (!start()) return EAGAIN;</span>
+<span id="L57">    if (pthread_create(thread, attr, entry, ctx)) abort();</span>
+<span id="L58">    return 0;</span>
+<span id="L59">}</span>
+<span id="L60">#endif</span>
+<span id="L61"></span>
+<span id="L62">static int exercise(int period) {</span>
+<span id="L63">    fail_period = period;</span>
+<span id="L64">    attempts = failed = live = peak = finished = 0;</span>
+<span id="L65">    const int depth = 6;</span>
+<span id="L66">    int result = ed_nested(depth);</span>
+<span id="L67">    if (result != 3 * depth + 3 || live != 0 || peak &gt; 2 ||</span>
+<span id="L68">        attempts != failed + finished || outstanding_permits() != 0 ||</span>
+<span id="L69">        allocated == 0 || allocated != released)</span>
+<span id="L70">        return 0;</span>
+<span id="L71">    if (period == 1)</span>
+<span id="L72">        return attempts == (1 &lt;&lt; depth) - 1 &amp;&amp; finished == 0;</span>
+<span id="L73">    if (!period)</span>
+<span id="L74">        return peak == 2 &amp;&amp; failed == 0;</span>
+<span id="L75">    return failed &gt; 0 &amp;&amp; finished &gt; 0;</span>
+<span id="L76">}</span>
+<span id="L77"></span>
+<span id="L78">int32_t verify_nested(void) {</span>
+<span id="L79">    for (int i = 0; i &lt; 12; ++i) {</span>
+<span id="L80">        if (!exercise(1) || !exercise(2) || !exercise(0)) {</span>
+<span id="L81">            fprintf(stderr, &quot;period %d, attempted %d, failed %d, finished %d, peak %d, &quot;</span>
+<span id="L82">                    &quot;live %d, permits %d, allocated %zu, released %zu\n&quot;,</span>
+<span id="L83">                    fail_period, atomic_load(&amp;attempts), atomic_load(&amp;failed),</span>
+<span id="L84">                    atomic_load(&amp;finished), atomic_load(&amp;peak), atomic_load(&amp;live),</span>
+<span id="L85">                    outstanding_permits(), atomic_load(&amp;allocated), atomic_load(&amp;released));</span>
+<span id="L86">            return 0;</span>
+<span id="L87">        }</span>
+<span id="L88">    }</span>
+<span id="L89">    return 1;</span>
+<span id="L90">}</span>
+<span id="L91"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

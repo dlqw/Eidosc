@@ -1,0 +1,135 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/harness.c · Eidos</title><meta name="description" content="Eidos · benchmarks/harness.c">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/harness.c</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Keep timing and the independent checksum outside each compiled kernel.</span>
+<span id="L2">#include &quot;timing.h&quot;</span>
+<span id="L3">#ifdef HASKELL</span>
+<span id="L4">#include &lt;HsFFI.h&gt;</span>
+<span id="L5">#endif</span>
+<span id="L6"></span>
+<span id="L7">extern uint32_t ed_repeatTwice(int32_t n, uint32_t seed);</span>
+<span id="L8">extern uint32_t ed_readings(int32_t n, uint32_t seed);</span>
+<span id="L9"></span>
+<span id="L10">extern uint32_t ed_repeatLocal(int32_t n, uint32_t seed);</span>
+<span id="L11"></span>
+<span id="L12">extern uint32_t ed_readingsDirect(int32_t n, uint32_t seed);</span>
+<span id="L13">extern uint32_t ed_rangeChecksum(int32_t n, uint32_t seed);</span>
+<span id="L14"></span>
+<span id="L15">enum scenario { TWICE, READINGS, LOCAL, CHECKSUM };</span>
+<span id="L16"></span>
+<span id="L17">static uint32_t reference(enum scenario test, int n, uint32_t seed) {</span>
+<span id="L18">    if (test == CHECKSUM) {</span>
+<span id="L19">        /* Evaluate the expanded polynomial in reverse order. */</span>
+<span id="L20">        uint32_t power = 1, sum = 0;</span>
+<span id="L21">        for (uint32_t i = (uint32_t)n; i; --i) {</span>
+<span id="L22">            sum += (i - 1u) * power;</span>
+<span id="L23">            power *= 31u;</span>
+<span id="L24">        }</span>
+<span id="L25">        return sum + power * seed;</span>
+<span id="L26">    }</span>
+<span id="L27">    if (test == LOCAL) {</span>
+<span id="L28">        for (uint32_t i = (uint32_t)n; i != 0; --i)</span>
+<span id="L29">            seed = seed * (seed + 3u) + 2u * i;</span>
+<span id="L30">        return seed;</span>
+<span id="L31">    }</span>
+<span id="L32">    if (test == READINGS) {</span>
+<span id="L33">        uint64_t count = (uint64_t)n;</span>
+<span id="L34">        return (uint32_t)(count * seed + count * (count - 1) / 2);</span>
+<span id="L35">    }</span>
+<span id="L36">    for (int i = 0; i &lt; n; ++i)</span>
+<span id="L37">        seed = seed * 1664525u + 1017233273u;</span>
+<span id="L38">    return seed;</span>
+<span id="L39">}</span>
+<span id="L40"></span>
+<span id="L41">typedef uint32_t (*Kernel)(int32_t, uint32_t);</span>
+<span id="L42"></span>
+<span id="L43">/* A closed-form reduction can finish in less than a timer tick. Keep every</span>
+<span id="L44">   observed result for verification outside the timed region. Kernels are</span>
+<span id="L45">   separately compiled, without LTO or a purity attribute at this call. */</span>
+<span id="L46">enum { MAX_BATCH = 65536 };</span>
+<span id="L47">static uint32_t observed[MAX_BATCH];</span>
+<span id="L48"></span>
+<span id="L49">static uint64_t measure(Kernel kernel, int n, uint32_t seed, size_t batch) {</span>
+<span id="L50">    uint64_t start = now();</span>
+<span id="L51">    for (size_t j = 0; j &lt; batch; ++j)</span>
+<span id="L52">        observed[j] = kernel(n, seed);</span>
+<span id="L53">    return now() - start;</span>
+<span id="L54">}</span>
+<span id="L55"></span>
+<span id="L56">int bench_main(void) {</span>
+<span id="L57">    const int n = parameter(&quot;EIDOS_BENCH_N&quot;);</span>
+<span id="L58">    const int warm = parameter(&quot;EIDOS_BENCH_WARMUP&quot;);</span>
+<span id="L59">    const int repeats = parameter(&quot;EIDOS_BENCH_REPEATS&quot;);</span>
+<span id="L60">    const uint64_t rate = frequency();</span>
+<span id="L61">    static const struct {</span>
+<span id="L62">        enum scenario test;</span>
+<span id="L63">        const char *name;</span>
+<span id="L64">        Kernel kernel;</span>
+<span id="L65">    } cases[] = {</span>
+<span id="L66">        {TWICE, &quot;repeatTwice&quot;, ed_repeatTwice},</span>
+<span id="L67">        {READINGS, &quot;readings&quot;, ed_readings},</span>
+<span id="L68">        {LOCAL, &quot;repeatLocal&quot;, ed_repeatLocal},</span>
+<span id="L69">        {READINGS, &quot;readingsDirect&quot;, ed_readingsDirect},</span>
+<span id="L70">        {CHECKSUM, &quot;rangeChecksum&quot;, ed_rangeChecksum},</span>
+<span id="L71">    };</span>
+<span id="L72">    for (size_t c = 0; c &lt; sizeof(cases) / sizeof(cases[0]); ++c) {</span>
+<span id="L73">        const char *name = cases[c].name;</span>
+<span id="L74">        size_t batch = 1;</span>
+<span id="L75">        for (int i = -warm-1; i &lt; repeats; ++i) {</span>
+<span id="L76">            uint32_t seed = 0x935a4b19u + (uint32_t)i * 2654435761u;</span>
+<span id="L77">            uint32_t expected = reference(cases[c].test, n, seed);</span>
+<span id="L78">            uint64_t elapsed;</span>
+<span id="L79">            for (;;) {</span>
+<span id="L80">                elapsed = measure(cases[c].kernel, n, seed, batch);</span>
+<span id="L81">                for (size_t j = 0; j &lt; batch; ++j) {</span>
+<span id="L82">                    if (observed[j] != expected) {</span>
+<span id="L83">                        fprintf(stderr, &quot;%s sample %d call %zu: expected %&quot; PRIu32 &quot;, got %&quot; PRIu32 &quot;\n&quot;,</span>
+<span id="L84">                                name, i, j, expected, observed[j]);</span>
+<span id="L85">                        return 1;</span>
+<span id="L86">                    }</span>
+<span id="L87">                }</span>
+<span id="L88">                if (i &gt;= 0 || batch == MAX_BATCH || elapsed &gt;= rate / 20000) break;</span>
+<span id="L89">                batch *= 2;</span>
+<span id="L90">            }</span>
+<span id="L91">            if (i &gt;= 0)</span>
+<span id="L92">                printf(&quot;%s %d %&quot; PRIu32 &quot; %&quot; PRIu32 &quot; %&quot; PRIu64 &quot; %&quot; PRIu64 &quot; %zu\n&quot;,</span>
+<span id="L93">                       name, i, seed, observed[0], elapsed, rate, batch);</span>
+<span id="L94">        }</span>
+<span id="L95">    }</span>
+<span id="L96">    return 0;</span>
+<span id="L97">}</span>
+<span id="L98"></span>
+<span id="L99">#ifndef RUST_DRIVER</span>
+<span id="L100">int main(int argc, char **argv) {</span>
+<span id="L101">#ifdef HASKELL</span>
+<span id="L102">    hs_init(&amp;argc, &amp;argv);</span>
+<span id="L103">#endif</span>
+<span id="L104">    int result = bench_main();</span>
+<span id="L105">#ifdef HASKELL</span>
+<span id="L106">    hs_exit();</span>
+<span id="L107">#endif</span>
+<span id="L108">    return result;</span>
+<span id="L109">}</span>
+<span id="L110">#endif</span>
+<span id="L111"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

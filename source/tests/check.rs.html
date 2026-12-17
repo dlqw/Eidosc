@@ -1,0 +1,696 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/check.rs · Eidos</title><meta name="description" content="Eidos · tests/check.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/check.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::{check, signature};</span>
+<span id="L2">fn ok(s: &amp;str) {</span>
+<span id="L3">    check(s).unwrap_or_else(|e| panic!(&quot;{}&quot;, e.render(&quot;test&quot;, s)));</span>
+<span id="L4">}</span>
+<span id="L5">fn bad(s: &amp;str, code: &amp;str) {</span>
+<span id="L6">    assert_eq!(check(s).unwrap_err().code, code, &quot;{s}&quot;)</span>
+<span id="L7">}</span>
+<span id="L8">#[test]</span>
+<span id="L9">fn core() {</span>
+<span id="L10">    ok(&quot;add :: i32 -&gt; i32 -&gt; i32 { (x,y) =&gt; x+y } main :: () =&gt; add(1)(2);&quot;);</span>
+<span id="L11">    ok(&quot;main :: () { (lo,hi) := (1,3); [lo,hi].map(x =&gt; x * 2).map(add(1)) } add :: (x,y) =&gt; x+y;&quot;);</span>
+<span id="L12">    bad(&quot;x :: (z) =&gt; z(z);&quot;, &quot;E202&quot;);</span>
+<span id="L13">    bad(&quot;f :: match { (Cons(x,_)) =&gt; x }&quot;, &quot;E102&quot;);</span>
+<span id="L14">    bad(&quot;f :: match { (x,y) =&gt; x, (x) =&gt; x }&quot;, &quot;E101&quot;);</span>
+<span id="L15">    bad(&quot;f :: (x,x) =&gt; x;&quot;, &quot;E103&quot;);</span>
+<span id="L16">    bad(&quot;f :: i32 -&gt; i32 { (x) =&gt; trace(x) }&quot;, &quot;E304&quot;);</span>
+<span id="L17">    bad(&quot;f :: (x) =&gt; map(trace, x);&quot;, &quot;E304&quot;);</span>
+<span id="L18">    bad(&quot;f :: (a,b) -&gt; b { (x,y) =&gt; y }&quot;, &quot;E101&quot;);</span>
+<span id="L19">    bad(</span>
+<span id="L20">        &quot;f :: (a,b) -&gt; b { ((x,y)) =&gt; y } main :: () =&gt; f(1,2);&quot;,</span>
+<span id="L21">        &quot;E202&quot;,</span>
+<span id="L22">    );</span>
+<span id="L23">}</span>
+<span id="L24">#[test]</span>
+<span id="L25">fn examples() {</span>
+<span id="L26">    for source in [</span>
+<span id="L27">        include_str!(&quot;../README.md&quot;),</span>
+<span id="L28">        include_str!(&quot;../design/language.md&quot;),</span>
+<span id="L29">        include_str!(&quot;../design/native.md&quot;),</span>
+<span id="L30">    ] {</span>
+<span id="L31">        let mut all = String::new();</span>
+<span id="L32">        for part in source.split(&quot;```text&quot;).skip(1) {</span>
+<span id="L33">            let snippet = part.split(&quot;```&quot;).next().unwrap().trim();</span>
+<span id="L34">            if !snippet.starts_with(&quot;T ::=&quot;) {</span>
+<span id="L35">                all.push_str(snippet);</span>
+<span id="L36">                all.push('\n')</span>
+<span id="L37">            }</span>
+<span id="L38">        }</span>
+<span id="L39">        ok(&amp;all)</span>
+<span id="L40">    }</span>
+<span id="L41">}</span>
+<span id="L42">#[test]</span>
+<span id="L43">fn quantified_types_do_not_escape_into_the_surrounding_scope() {</span>
+<span id="L44">    let prelude = &quot;both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1),f(true)) }&quot;;</span>
+<span id="L45">    for body in [</span>
+<span id="L46">        &quot;bad :: (x) =&gt; both(y =&gt; x);&quot;,</span>
+<span id="L47">        &quot;bad :: (f) =&gt; both(f);&quot;,</span>
+<span id="L48">        &quot;bad :: (x) =&gt; both(y =&gt; { z := x(y); y });&quot;,</span>
+<span id="L49">        &quot;bad :: (x) =&gt; both(y =&gt; { z := (y,x); x });&quot;,</span>
+<span id="L50">    ] {</span>
+<span id="L51">        bad(&amp;format!(&quot;{prelude} {body}&quot;), &quot;E303&quot;);</span>
+<span id="L52">    }</span>
+<span id="L53">    for binder in [&quot;a,a&quot;, &quot;Type&quot;, &quot;i32&quot;] {</span>
+<span id="L54">        bad(</span>
+<span id="L55">            &amp;format!(&quot;bad :: (forall {binder}. a -&gt; a) -&gt; bool {{ (_) =&gt; true }}&quot;),</span>
+<span id="L56">            &quot;E301&quot;,</span>
+<span id="L57">        );</span>
+<span id="L58">    }</span>
+<span id="L59">    ok(&amp;format!(</span>
+<span id="L60">        &quot;{prelude} forward :: (forall x. x -&gt; x) -&gt; (i32,bool) {{ (f) =&gt; both(f) }}&quot;</span>
+<span id="L61">    ));</span>
+<span id="L62">}</span>
+<span id="L63">#[test]</span>
+<span id="L64">fn higher_kind_equations_preserve_domains_and_reject_cycles() {</span>
+<span id="L65">    let defs = &quot;</span>
+<span id="L66">        Wrap :: union(f,a) { Wrap(f(a)) }</span>
+<span id="L67">        Higher :: union(h) { Higher(h(Option,i32)) }</span>
+<span id="L68">        Accept :: protocol(h: (Type -&gt; Type) -&gt; Type -&gt; Type) {</span>
+<span id="L69">            test: h(Option,i32) -&gt; bool;</span>
+<span id="L70">        }</span>
+<span id="L71">        impl Accept(Wrap) { test :: (_) =&gt; true; }</span>
+<span id="L72">        unwrap :: Wrap(Option,i32) -&gt; Option(i32) { (Wrap(v)) =&gt; v }</span>
+<span id="L73">        main :: () =&gt; (test(Wrap(Some(4))),unwrap(Wrap(Some(7))),Higher(Wrap(Some(1))));</span>
+<span id="L74">    &quot;;</span>
+<span id="L75">    ok(defs);</span>
+<span id="L76">    assert_eq!(</span>
+<span id="L77">        eidosc::interpret(defs, &quot;main&quot;).unwrap().trim(),</span>
+<span id="L78">        &quot;(true, Some(7), Higher(Wrap(Some(1))))&quot;</span>
+<span id="L79">    );</span>
+<span id="L80">    for src in [</span>
+<span id="L81">        &quot;Bad :: union(f) { Bad(f(f)) }&quot;,</span>
+<span id="L82">        &quot;Bad :: union(f) { Bad(f, f(i32)) }&quot;,</span>
+<span id="L83">        &quot;Bad :: union(a) { Bad(a, i32 -&gt;{a} i32) }&quot;,</span>
+<span id="L84">        &quot;Bad :: union(a) { Bad(a,b) }&quot;,</span>
+<span id="L85">        &quot;Bad :: union { Bad(Array(4)) }&quot;,</span>
+<span id="L86">        &quot;Bad :: union { Bad(Mask(i32)) }&quot;,</span>
+<span id="L87">        &quot;f :: a -&gt; a(i32) { (x) =&gt; x }&quot;,</span>
+<span id="L88">        &quot;f :: (a -&gt;{a} a) -&gt; bool { (_) =&gt; true }&quot;,</span>
+<span id="L89">        &quot;P :: protocol(f: Type -&gt; Type) { test: f -&gt; bool; }&quot;,</span>
+<span id="L90">        &quot;P :: protocol(f: (Type -&gt; Type) -&gt; Type) { test: f(Option) -&gt; bool; } impl P(List) { test :: (_) =&gt; true; }&quot;,</span>
+<span id="L91">        &quot;Wrap :: union(f,a){ Wrap(f(a)) } bad :: Wrap(i32,bool) -&gt; bool { (_) =&gt; true }&quot;,</span>
+<span id="L92">    ] {</span>
+<span id="L93">        bad(src, &quot;E301&quot;);</span>
+<span id="L94">    }</span>
+<span id="L95">}</span>
+<span id="L96">#[test]</span>
+<span id="L97">fn generics() {</span>
+<span id="L98">    let s = &quot;add :: i32 -&gt; i32 -&gt; i32 { (x,y) =&gt; x+y } calibrate :: (n, xs) =&gt; xs.map(add(n));&quot;;</span>
+<span id="L99">    assert!(signature(s, &quot;calibrate&quot;).unwrap().contains(&quot;i32&quot;));</span>
+<span id="L100">    ok(</span>
+<span id="L101">        &quot;id :: (x) =&gt; x; both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1), f(true)) } main :: () =&gt; both(id);&quot;,</span>
+<span id="L102">    );</span>
+<span id="L103">    bad(</span>
+<span id="L104">        &quot;both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1), f(true)) } main :: () =&gt; both(fn(x) {x+1});&quot;,</span>
+<span id="L105">        &quot;E303&quot;,</span>
+<span id="L106">    );</span>
+<span id="L107">    bad(&quot;impl Functor(i32) {}&quot;, &quot;E301&quot;);</span>
+<span id="L108">    bad(</span>
+<span id="L109">        &quot;@derive(Functor) Sink :: union(a){ Sink(a -&gt; i32) }&quot;,</span>
+<span id="L110">        &quot;E501&quot;,</span>
+<span id="L111">    );</span>
+<span id="L112">}</span>
+<span id="L113"></span>
+<span id="L114">#[test]</span>
+<span id="L115">fn conditional_instances_propagate_prerequisites() {</span>
+<span id="L116">    let defs = &quot;</span>
+<span id="L117">        Wrap :: union(a) { Wrap(a) }</span>
+<span id="L118">        Measure :: protocol(a: Type) { measure: a -&gt; i32; }</span>
+<span id="L119">        impl Measure(i32) { measure :: (x) =&gt; x; }</span>
+<span id="L120">        impl Measure(Wrap(t)) where Measure(t) {</span>
+<span id="L121">            measure :: match { (Wrap(x)) =&gt; measure(x) }</span>
+<span id="L122">        }</span>
+<span id="L123">    &quot;;</span>
+<span id="L124">    let valid = format!(&quot;{defs} main :: () =&gt; measure(Wrap(Wrap(42)));&quot;);</span>
+<span id="L125">    ok(&amp;valid);</span>
+<span id="L126">    assert_eq!(eidosc::interpret(&amp;valid, &quot;main&quot;).unwrap().trim(), &quot;42&quot;);</span>
+<span id="L127">    let generic = format!(&quot;{defs} apply :: (x) =&gt; measure(Wrap(x));&quot;);</span>
+<span id="L128">    assert!(</span>
+<span id="L129">        signature(&amp;generic, &quot;apply&quot;)</span>
+<span id="L130">            .unwrap()</span>
+<span id="L131">            .contains(&quot;where Measure(&quot;)</span>
+<span id="L132">    );</span>
+<span id="L133">    bad(</span>
+<span id="L134">        &amp;format!(&quot;{defs} main :: () =&gt; measure(Wrap(true));&quot;),</span>
+<span id="L135">        &quot;E303&quot;,</span>
+<span id="L136">    );</span>
+<span id="L137">    bad(</span>
+<span id="L138">        &quot;Measure :: protocol(a: Type) { measure: a -&gt; i32; }</span>
+<span id="L139">         impl Measure(bool) where Measure(bool) { measure :: (_) =&gt; 1; }&quot;,</span>
+<span id="L140">        &quot;E303&quot;,</span>
+<span id="L141">    );</span>
+<span id="L142">    bad(&quot;f :: a -&gt; a where Missing(a) { (x) =&gt; x }&quot;, &quot;E303&quot;);</span>
+<span id="L143">}</span>
+<span id="L144"></span>
+<span id="L145">#[test]</span>
+<span id="L146">fn comparisons_preserve_the_result_type_after_instantiation() {</span>
+<span id="L147">    let same = &quot;same :: (x,y) =&gt; x==y;&quot;;</span>
+<span id="L148">    assert!(</span>
+<span id="L149">        signature(same, &quot;same&quot;)</span>
+<span id="L150">            .unwrap()</span>
+<span id="L151">            .contains(&quot;where Equatable(&quot;)</span>
+<span id="L152">    );</span>
+<span id="L153">    for src in [</span>
+<span id="L154">        &quot;id :: (x) =&gt; x; main :: () =&gt; same(id,id);&quot;,</span>
+<span id="L155">        &quot;id :: (x) =&gt; x; main :: () =&gt; same(Some([id]),Some([id]));&quot;,</span>
+<span id="L156">        &quot;bad :: Simd(i32,4) -&gt; bool { (v) =&gt; same(v,v) }&quot;,</span>
+<span id="L157">        &quot;main :: () { cmp := fn(x,y) { x==y }; id := x =&gt; x; cmp(id,id) }&quot;,</span>
+<span id="L158">        &quot;Bad :: union(a) { Bad(a -&gt; a) } Wrap :: union(f,a) { Wrap(f(a)) }</span>
+<span id="L159">         bad :: Wrap(Bad,i32) -&gt; bool { (x) =&gt; same(x,x) }&quot;,</span>
+<span id="L160">        &quot;less :: (x,y) =&gt; x&lt;y; main :: () =&gt; less([1],[2]);&quot;,</span>
+<span id="L161">        &quot;main :: () =&gt; (1,2) &gt;= (3,4);&quot;,</span>
+<span id="L162">        &quot;main :: () =&gt; Some(1) &gt; Some(2);&quot;,</span>
+<span id="L163">        &quot;bad :: Mask(4) -&gt; bool { (x) =&gt; x &lt;= x }&quot;,</span>
+<span id="L164">    ] {</span>
+<span id="L165">        bad(&amp;format!(&quot;{same} {src}&quot;), &quot;E202&quot;)</span>
+<span id="L166">    }</span>
+<span id="L167">    bad(&quot;same :: a -&gt; a -&gt; bool { (x,y) =&gt; x==y }&quot;, &quot;E303&quot;);</span>
+<span id="L168">    // The growing argument is phantom. Its equality proof is finite.</span>
+<span id="L169">    ok(&quot;Nest :: union(a) { Empty, More(Nest(Array(a))) }</span>
+<span id="L170">         test :: Nest(i32) -&gt; bool { (v) =&gt; v == v }&quot;);</span>
+<span id="L171">    // A higher-kinded field may require a different obligation at each depth.</span>
+<span id="L172">    bad(</span>
+<span id="L173">        &quot;Nest :: union(f,a) { Empty, More(f(a), Nest(f,f(a))) }</span>
+<span id="L174">         test :: Nest(f,i32) -&gt; bool { (v) =&gt; v == v }&quot;,</span>
+<span id="L175">        &quot;E303&quot;,</span>
+<span id="L176">    );</span>
+<span id="L177">    ok(&quot;same :: a -&gt; a -&gt; bool where Equatable(a) { (x,y) =&gt; x==y }</span>
+<span id="L178">        eq :: Array(a) -&gt; Array(a) -&gt; bool where StructuralEq(a) { (x,y) =&gt; same(x,y) }</span>
+<span id="L179">        before :: a -&gt; a -&gt; bool where Ordered(a) { (x,y) =&gt; x &lt; y || same(x,y) }</span>
+<span id="L180">        both :: Simd(i32,4) -&gt; (Mask(4),bool) { (v) =&gt; (v == v, eq([v],[v])) }&quot;);</span>
+<span id="L181">}</span>
+<span id="L182"></span>
+<span id="L183">#[test]</span>
+<span id="L184">fn recursive_groups_publish_constraints_and_types_together() {</span>
+<span id="L185">    for (op, bound, invalid) in [(&quot;x == x&quot;, &quot;Equatable&quot;, &quot;id&quot;), (&quot;x + x&quot;, &quot;Num&quot;, &quot;true&quot;)] {</span>
+<span id="L186">        let group = format!(</span>
+<span id="L187">            &quot;a :: match {{ (x,true) =&gt; {op}, (x,false) =&gt; b(x,true) }}</span>
+<span id="L188">            b :: (x,y) =&gt; c(x,y); c :: (x,y) =&gt; a(x,y); id :: (x) =&gt; x;&quot;</span>
+<span id="L189">        );</span>
+<span id="L190">        for name in [&quot;a&quot;, &quot;b&quot;, &quot;c&quot;] {</span>
+<span id="L191">            assert!(signature(&amp;group, name).unwrap().contains(bound));</span>
+<span id="L192">            let src = format!(&quot;{group} main :: () =&gt; {name}({invalid},true);&quot;);</span>
+<span id="L193">            assert!(check(&amp;src).is_err(), &quot;{src}&quot;);</span>
+<span id="L194">        }</span>
+<span id="L195">        let valid = format!(&quot;{group} main :: () =&gt; (a(2,true), b(4,false), c(6,true));&quot;);</span>
+<span id="L196">        ok(&amp;valid);</span>
+<span id="L197">    }</span>
+<span id="L198">    ok(&quot;a :: i64 -&gt; i64 { (x) =&gt; b(1) } b :: (x) =&gt; a(x);&quot;);</span>
+<span id="L199">    bad(</span>
+<span id="L200">        &quot;a :: match { (x,true) =&gt; x == x, (x,false) =&gt; b(x,true) }</span>
+<span id="L201">         b :: a -&gt; bool -&gt; bool { (x,y) =&gt; a(x,y) }&quot;,</span>
+<span id="L202">        &quot;E303&quot;,</span>
+<span id="L203">    );</span>
+<span id="L204">}</span>
+<span id="L205"></span>
+<span id="L206">#[test]</span>
+<span id="L207">fn callback_tokens_keep_effects_and_scoped_captures_out_of_the_abi() {</span>
+<span id="L208">    for s in [</span>
+<span id="L209">        &quot;extern \&quot;C\&quot; bad: (i32 -&gt; i32) -&gt;{FFI} bool;&quot;,</span>
+<span id="L210">        &quot;extern \&quot;C\&quot; bad: Callback(a -&gt; a) -&gt;{FFI} bool;&quot;,</span>
+<span id="L211">        &quot;extern \&quot;C\&quot; bad: Callback(i32 -&gt;{e} i32) -&gt;{FFI} bool;&quot;,</span>
+<span id="L212">        &quot;extern \&quot;C\&quot; bad: Callback(i32) -&gt;{FFI} bool;&quot;,</span>
+<span id="L213">    ] {</span>
+<span id="L214">        bad(s, &quot;E401&quot;);</span>
+<span id="L215">    }</span>
+<span id="L216">    bad(</span>
+<span id="L217">        &quot;f :: Callback(i32 -&gt;{IO} i32) -&gt;{FFI} Option(i32) { (k) =&gt; Callback.invoke(k, 0) }&quot;,</span>
+<span id="L218">        &quot;E304&quot;,</span>
+<span id="L219">    );</span>
+<span id="L220">    bad(</span>
+<span id="L221">        &quot;f :: Callback(i32 -&gt; i32) -&gt; bool { (k) =&gt; Callback.unregister(k) }&quot;,</span>
+<span id="L222">        &quot;E304&quot;,</span>
+<span id="L223">    );</span>
+<span id="L224">    bad(</span>
+<span id="L225">        r#&quot;main :: () =&gt; File.withRead(&quot;path&quot;,file =&gt; Callback.register(fn() { File.readText(file) }));&quot;#,</span>
+<span id="L226">        &quot;E402&quot;,</span>
+<span id="L227">    );</span>
+<span id="L228">    assert!(check(&quot;main :: () =&gt; @eval(Callback.register(x =&gt; x+1));&quot;).is_err());</span>
+<span id="L229">}</span>
+<span id="L230"></span>
+<span id="L231">#[test]</span>
+<span id="L232">fn instance_dependencies_decrease_only_on_recursive_edges() {</span>
+<span id="L233">    let defs = &quot;</span>
+<span id="L234">        Boxed :: union(a) { Boxed(a) }</span>
+<span id="L235">        Duo :: union(a,b) { Duo(a,b) }</span>
+<span id="L236">        P :: protocol(a: Type) { p: a -&gt; i32; }</span>
+<span id="L237">        Q :: protocol(a: Type) { q: a -&gt; i32; }&quot;;</span>
+<span id="L238">    for rule in [</span>
+<span id="L239">        &quot;impl P(Boxed(a)) where P(Boxed(Boxed(a))) { p :: (_) =&gt; 1; }&quot;,</span>
+<span id="L240">        &quot;impl P(bool) where Q(x) { p :: (_) =&gt; 1; }&quot;,</span>
+<span id="L241">        &quot;impl P(Boxed(t)) where Q(Boxed(t)) { p :: (_) =&gt; 1; }</span>
+<span id="L242">         impl Q(Boxed(t)) where P(Boxed(t)) { q :: (_) =&gt; 2; }&quot;,</span>
+<span id="L243">        &quot;impl P(Duo(a,Boxed(b))) where P(Duo(a,a)) { p :: (_) =&gt; 1; }&quot;,</span>
+<span id="L244">    ] {</span>
+<span id="L245">        bad(&amp;format!(&quot;{defs} {rule}&quot;), &quot;E303&quot;);</span>
+<span id="L246">    }</span>
+<span id="L247">    ok(&amp;format!(</span>
+<span id="L248">        &quot;{defs} impl P(bool) {{ p :: (_) =&gt; 1; }}</span>
+<span id="L249">        impl P(i32) where P(bool) {{ p :: (_) =&gt; p(true); }}</span>
+<span id="L250">        impl P(Boxed(a)) where P(a) {{ p :: match {{ (Boxed(x)) =&gt; p(x) }} }}</span>
+<span id="L251">        main :: () =&gt; p(Boxed(Boxed(2)));&quot;</span>
+<span id="L252">    ));</span>
+<span id="L253">}</span>
+<span id="L254"></span>
+<span id="L255">#[test]</span>
+<span id="L256">fn checking_a_rank_two_argument_cannot_default_earlier_literals() {</span>
+<span id="L257">    ok(</span>
+<span id="L258">        &quot;both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1),f(true)) }</span>
+<span id="L259">        id :: (x) =&gt; x;</span>
+<span id="L260">        small :: () -&gt; (u8,(i32,bool)) { () =&gt; (255,both(id)) }</span>
+<span id="L261">        wide :: () -&gt; (u64,(i32,bool)) { () =&gt; (18446744073709551615,both(id)) }&quot;,</span>
+<span id="L262">    );</span>
+<span id="L263">    bad(</span>
+<span id="L264">        &quot;both :: (forall a. a -&gt; a) -&gt; (i32,bool) { (f) =&gt; (f(1),f(true)) }</span>
+<span id="L265">        id :: (x) =&gt; x; bad :: () -&gt; (u8,(i32,bool)) { () =&gt; (256,both(id)) }&quot;,</span>
+<span id="L266">        &quot;E202&quot;,</span>
+<span id="L267">    );</span>
+<span id="L268">}</span>
+<span id="L269"></span>
+<span id="L270">#[test]</span>
+<span id="L271">fn nominal_declarations_cannot_be_mistaken_for_quantified_variables() {</span>
+<span id="L272">    for src in [</span>
+<span id="L273">        &quot;a :: union { A } main :: () =&gt; A;&quot;,</span>
+<span id="L274">        &quot;a :: union { A(i32) } main :: () =&gt; A(1);&quot;,</span>
+<span id="L275">        &quot;a :: opaque union { A(i32) }&quot;,</span>
+<span id="L276">        &quot;a :: protocol(t: Type) { run: t -&gt; i32; }&quot;,</span>
+<span id="L277">        &quot;a :: module { pub V :: union { V } }&quot;,</span>
+<span id="L278">        &quot;a :: opaque (x) =&gt; x;&quot;,</span>
+<span id="L279">    ] {</span>
+<span id="L280">        let error = check(src).unwrap_err();</span>
+<span id="L281">        assert_eq!(error.code, &quot;E001&quot;, &quot;{src}&quot;);</span>
+<span id="L282">        if !src.contains(&quot;opaque (&quot;) {</span>
+<span id="L283">            assert_eq!(error.at, 0);</span>
+<span id="L284">        }</span>
+<span id="L285">    }</span>
+<span id="L286">    let src = include_str!(&quot;../examples/reflection.eidos&quot;).replace(&quot;\nExpr ::&quot;, &quot;axpr ::&quot;);</span>
+<span id="L287">    bad(&amp;src, &quot;E001&quot;);</span>
+<span id="L288">    bad(</span>
+<span id="L289">        &quot;P :: protocol(t: Type) { run: t -&gt; t; } impl P(i32) { run :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; x } }&quot;,</span>
+<span id="L290">        &quot;E001&quot;,</span>
+<span id="L291">    );</span>
+<span id="L292">    ok(&quot;A :: union(a) { A(a) } id :: a -&gt; a { (x) =&gt; x } main :: () =&gt; id(A(42));&quot;);</span>
+<span id="L293">}</span>
+<span id="L294"></span>
+<span id="L295">#[test]</span>
+<span id="L296">fn method_constraints_check_only_selected_static_methods_but_every_dynamic_slot() {</span>
+<span id="L297">    let declarations = r#&quot;</span>
+<span id="L298">        Box :: union(a) { Box(a) }</span>
+<span id="L299">        Metric :: protocol(a:Type) { measure:a-&gt;i32; }</span>
+<span id="L300">        impl Metric(Box(a)) where Num(a) { measure :: (_) =&gt; 42; }</span>
+<span id="L301">        Readable :: protocol(t:Type) { read:t-&gt;i32 where Metric(t); plain:t-&gt;bool; }</span>
+<span id="L302">        impl Readable(Box(a)) { read :: (x) =&gt; measure(x); plain :: (_) =&gt; true; }</span>
+<span id="L303">    &quot;#;</span>
+<span id="L304">    ok(&amp;format!(&quot;{declarations} main :: () =&gt; plain(Box(true));&quot;));</span>
+<span id="L305">    for src in [</span>
+<span id="L306">        &quot;main :: () =&gt; read(Box(true));&quot;,</span>
+<span id="L307">        &quot;main :: () =&gt; plain(@pack(Readable,Box(true)));&quot;,</span>
+<span id="L308">        &quot;main :: () { f := read; f(Box(true)) }&quot;,</span>
+<span id="L309">        &quot;pass :: (v)=&gt;read(v); transfer :: (v)=&gt;pass(v); main :: () =&gt; transfer(Box(true));&quot;,</span>
+<span id="L310">        &quot;pass :: (v)=&gt;(read(v),measure(v)); main :: () =&gt; pass(@pack(Readable,Box(1)));&quot;,</span>
+<span id="L311">        &quot;pass :: (v)=&gt;@pack(Readable,v); main :: () =&gt; read(pass(Box(true)));&quot;,</span>
+<span id="L312">        &quot;pass :: t -&gt; i32 where Readable(t) { (x)=&gt;read(x) }&quot;,</span>
+<span id="L313">    ] {</span>
+<span id="L314">        bad(&amp;format!(&quot;{declarations} {src}&quot;), &quot;E303&quot;);</span>
+<span id="L315">    }</span>
+<span id="L316">}</span>
+<span id="L317"></span>
+<span id="L318">#[test]</span>
+<span id="L319">fn method_constraints_respect_kinds_visibility_and_distinct_parameter_scopes() {</span>
+<span id="L320">    ok(</span>
+<span id="L321">        &quot;P :: protocol(t:Type) { copyMap: t -&gt; (a -&gt; b) -&gt; f(a) -&gt; f(b) where Functor(f); }</span>
+<span id="L322">        impl P(bool) { copyMap :: (_,k,xs)=&gt; map(k,xs); }</span>
+<span id="L323">        main :: () =&gt; copyMap(true,x =&gt; x+1,[2,3]);&quot;,</span>
+<span id="L324">    );</span>
+<span id="L325">    ok(</span>
+<span id="L326">        &quot;P :: protocol(t:Type) { useIt: t -&gt; (forall t. t -&gt; t) -&gt; i32; }</span>
+<span id="L327">        impl P(bool) { useIt :: bool -&gt; (forall b. b -&gt; b) -&gt; i32 { (_,f)=&gt;f(42) } }</span>
+<span id="L328">        main :: () =&gt; useIt(true,x=&gt;x);&quot;,</span>
+<span id="L329">    );</span>
+<span id="L330">    ok(&quot;Lib :: module { pub Index :: union { Key(i32) } pub P :: protocol(t:Type) { get:t-&gt;Index where Num(t); } }</span>
+<span id="L331">        impl Lib.P(i32) { get :: (x)=&gt; Lib.Key(x+x); } main :: () =&gt; Lib.get(21);&quot;);</span>
+<span id="L332">    bad(</span>
+<span id="L333">        &quot;M :: module { Secret :: protocol(t:Type){ get:t-&gt;i32; }</span>
+<span id="L334">        pub P :: protocol(t:Type) { useIt: t -&gt; i32 where Secret(t); } }&quot;,</span>
+<span id="L335">        &quot;E401&quot;,</span>
+<span id="L336">    );</span>
+<span id="L337">    for src in [</span>
+<span id="L338">        &quot;P :: protocol(a:Type) { p: a -&gt; b -&gt; b where Num(c); }&quot;,</span>
+<span id="L339">        &quot;P :: protocol(a:Type) { p: a -&gt; b -&gt; b; } impl P(bool) { p :: bool -&gt; x -&gt; x where Num(x) { (_,x) =&gt; x+x } }&quot;,</span>
+<span id="L340">        &quot;P :: protocol(a:Type) { p: a -&gt; b -&gt; b; } impl P(bool) { p :: bool -&gt; i32 -&gt; i32 { (_,x) =&gt; x } }&quot;,</span>
+<span id="L341">        &quot;P :: protocol(a:Type) { p: a -&gt; b -&gt; b where Num(b); } impl P(bool) { p :: (_,x)=&gt;x+x; } main :: () =&gt; p(true,false);&quot;,</span>
+<span id="L342">    ] {</span>
+<span id="L343">        bad(src, &quot;E303&quot;);</span>
+<span id="L344">    }</span>
+<span id="L345">}</span>
+<span id="L346"></span>
+<span id="L347">#[test]</span>
+<span id="L348">fn quantified_callback_effects_follow_subset_and_union_for_every_io_ffi_pair() {</span>
+<span id="L349">    // Index bits encode independent effects. Derive the expected subset</span>
+<span id="L350">    // and union without using the compiler's effect-row operations.</span>
+<span id="L351">    let rows = [&quot;&quot;, &quot;{IO}&quot;, &quot;{FFI}&quot;, &quot;{IO,FFI}&quot;];</span>
+<span id="L352">    for (a, left) in rows.iter().enumerate() {</span>
+<span id="L353">        for (b, right) in rows.iter().enumerate() {</span>
+<span id="L354">            let definitions = format!(&quot;</span>
+<span id="L355">                first :: t -&gt;{left} t {{ (x) =&gt; x }}</span>
+<span id="L356">                second :: t -&gt;{right} t {{ (x) =&gt; x }}</span>
+<span id="L357">                consume :: (forall b. b -&gt;{right} b) -&gt;{{IO,FFI}} (i32,bool) {{</span>
+<span id="L358">                    (f) =&gt; (f(42),f(true))</span>
+<span id="L359">                }}</span>
+<span id="L360">                accept :: ((forall a. a -&gt;{left} a) -&gt;{{IO,FFI}} (i32,bool)) -&gt;{{IO,FFI}} (i32,bool) {{</span>
+<span id="L361">                    (consumer) =&gt; consumer(x=&gt;x)</span>
+<span id="L362">                }}</span>
+<span id="L363">                both :: (forall a. a -&gt;{{e}} a) -&gt; (forall b. b -&gt;{{e}} b) -&gt;{{e}} (i32,bool) {{</span>
+<span id="L364">                    (f,g) =&gt; (f(42),g(true))</span>
+<span id="L365">                }}&quot;);</span>
+<span id="L366">            for call in [&quot;consume(first)&quot;, &quot;accept(consume)&quot;] {</span>
+<span id="L367">                let source = format!(&quot;{definitions} main :: () =&gt; {call};&quot;);</span>
+<span id="L368">                if a &amp; b == a {</span>
+<span id="L369">                    ok(&amp;source);</span>
+<span id="L370">                } else {</span>
+<span id="L371">                    bad(&amp;source, &quot;E303&quot;);</span>
+<span id="L372">                }</span>
+<span id="L373">            }</span>
+<span id="L374">            let bound = |row: &amp;str, call: &amp;str| {</span>
+<span id="L375">                format!(&quot;{definitions} main :: () -&gt;{row} (i32,bool) {{ () =&gt; {call} }}&quot;)</span>
+<span id="L376">            };</span>
+<span id="L377">            for call in [&quot;both(first,second)&quot;, &quot;both(first)(second)&quot;] {</span>
+<span id="L378">                ok(&amp;bound(rows[a | b], call));</span>
+<span id="L379">                if a | b != a {</span>
+<span id="L380">                    bad(&amp;bound(left, call), &quot;E304&quot;);</span>
+<span id="L381">                }</span>
+<span id="L382">            }</span>
+<span id="L383">        }</span>
+<span id="L384">    }</span>
+<span id="L385">}</span>
+<span id="L386"></span>
+<span id="L387">#[test]</span>
+<span id="L388">fn nested_quantifiers_preserve_variance_and_reject_escaping_witnesses() {</span>
+<span id="L389">    let source = include_str!(&quot;fixtures/ranked_effects.eidos&quot;)</span>
+<span id="L390">        .split(&quot;main ::&quot;)</span>
+<span id="L391">        .next()</span>
+<span id="L392">        .unwrap();</span>
+<span id="L393">    for call in [</span>
+<span id="L394">        &quot;loggedUse(reader)&quot;,</span>
+<span id="L395">        &quot;loggedUse(choose(true))&quot;,</span>
+<span id="L396">        &quot;loggedUse(choose(false))&quot;,</span>
+<span id="L397">    ] {</span>
+<span id="L398">        bad(&amp;format!(&quot;{source} main :: () =&gt; {call};&quot;), &quot;E303&quot;);</span>
+<span id="L399">    }</span>
+<span id="L400">    let reversed = source</span>
+<span id="L401">        .replace(&quot;b -&gt; b&quot;, &quot;b -&gt;{IO} b&quot;)</span>
+<span id="L402">        .replace(&quot;x -&gt;{IO} x&quot;, &quot;x -&gt; x&quot;);</span>
+<span id="L403">    bad(&amp;format!(&quot;{reversed} main :: () =&gt; pass(run);&quot;), &quot;E303&quot;);</span>
+<span id="L404">    for body in [&quot;id(42)&quot;, &quot;Some(value)&quot;, &quot;id([value])&quot;] {</span>
+<span id="L405">        bad(</span>
+<span id="L406">            &amp;format!(&quot;{source} main :: () =&gt; run(fn(id,value){{{body}}});&quot;),</span>
+<span id="L407">            &quot;E303&quot;,</span>
+<span id="L408">        );</span>
+<span id="L409">    }</span>
+<span id="L410">    bad(</span>
+<span id="L411">        &amp;format!(&quot;{source} main :: () -&gt; i32 {{ () =&gt; pureUse(logger) }}&quot;),</span>
+<span id="L412">        &quot;E304&quot;,</span>
+<span id="L413">    );</span>
+<span id="L414">}</span>
+<span id="L415"></span>
+<span id="L416">#[test]</span>
+<span id="L417">fn contextual_quantifiers_preserve_effect_and_escape_checks() {</span>
+<span id="L418">    let consume = &quot;go :: ((forall a. a-&gt;a) -&gt; (i32,bool)) -&gt; (i32,bool) { (k) =&gt; k(x=&gt;x) }&quot;;</span>
+<span id="L419">    bad(</span>
+<span id="L420">        &amp;format!(&quot;{consume} main :: () =&gt; go(fn(f){{(f(true),f(42))}});&quot;),</span>
+<span id="L421">        &quot;E202&quot;,</span>
+<span id="L422">    );</span>
+<span id="L423">    bad(</span>
+<span id="L424">        &amp;format!(&quot;{consume} main :: () =&gt; go(fn(f){{(f(42),trace(f(true)))}});&quot;),</span>
+<span id="L425">        &quot;E304&quot;,</span>
+<span id="L426">    );</span>
+<span id="L427">    bad(</span>
+<span id="L428">        &amp;format!(&quot;{consume} bad :: (x)=&gt;go(fn(f){{(f(x),f(x))}});&quot;),</span>
+<span id="L429">        &quot;E202&quot;,</span>
+<span id="L430">    );</span>
+<span id="L431">    bad(</span>
+<span id="L432">        &quot;go :: (forall b. (forall a. a-&gt;a) -&gt; b -&gt; b) -&gt; (i32,bool) {</span>
+<span id="L433">            (k) =&gt; (k(x=&gt;x,42),k(x=&gt;x,true))</span>
+<span id="L434">        }</span>
+<span id="L435">        main :: () =&gt; go(fn(f,x){f(1)});&quot;,</span>
+<span id="L436">        &quot;E303&quot;,</span>
+<span id="L437">    );</span>
+<span id="L438">}</span>
+<span id="L439"></span>
+<span id="L440">#[test]</span>
+<span id="L441">fn local_universal_annotations_check_literals_and_captures_before_any_use() {</span>
+<span id="L442">    for src in [</span>
+<span id="L443">        &quot;main :: () { k : (forall a. a-&gt;a) = x=&gt;1; 42 }&quot;,</span>
+<span id="L444">        &quot;main :: () { k : (forall a. a-&gt;a) = x=&gt;x+x; k(1) }&quot;,</span>
+<span id="L445">        &quot;main :: () { k : (forall a. a-&gt;a) = x=&gt;trace(x); k(1) }&quot;,</span>
+<span id="L446">        &quot;bad :: (x) { k : (forall a. a-&gt;a) = y=&gt;x; k(1) }&quot;,</span>
+<span id="L447">        &quot;Store :: union { Store((forall a. a-&gt;a)) } main :: () =&gt; Store(x=&gt;1);&quot;,</span>
+<span id="L448">        &quot;Store :: union { Store((forall a. a-&gt;a)) } bad :: (y) =&gt; Store(x=&gt;y);&quot;,</span>
+<span id="L449">    ] {</span>
+<span id="L450">        bad(src, &quot;E303&quot;);</span>
+<span id="L451">    }</span>
+<span id="L452">}</span>
+<span id="L453"></span>
+<span id="L454">#[test]</span>
+<span id="L455">fn quantified_tuple_components_still_reject_restricted_functions_and_escapes() {</span>
+<span id="L456">    let prelude = &quot;apply :: ((forall a. a-&gt;a),i32) -&gt; (i32,bool) { ((k,n))=&gt;(k(n),k(true)) }&quot;;</span>
+<span id="L457">    for src in [</span>
+<span id="L458">        &quot;bad :: (y) =&gt; apply((x=&gt;y,42));&quot;,</span>
+<span id="L459">        &quot;bad :: () =&gt; apply((x=&gt;42,42));&quot;,</span>
+<span id="L460">        &quot;bad :: () =&gt; apply((x=&gt;trace(x),42));&quot;,</span>
+<span id="L461">        &quot;bad :: (y) { (k,n) : ((forall a. a-&gt;a),i32) = (x=&gt;y,42); k(n) }&quot;,</span>
+<span id="L462">        &quot;bad :: (y) { v := (x=&gt;y,42); (k,n) : ((forall a.a-&gt;a),i32) = v; k(n) }&quot;,</span>
+<span id="L463">        &quot;bad :: (y) { v := (x=&gt;y,42); apply(v) }&quot;,</span>
+<span id="L464">        &quot;bad :: () { v := (x=&gt;x+x,42); (k,n) : ((forall a.a-&gt;a),i32) = v; n }&quot;,</span>
+<span id="L465">        &quot;bad :: (y) { a : Array(((forall a.a-&gt;a),i32)) = [(x=&gt;y,42)]; 42 }&quot;,</span>
+<span id="L466">    ] {</span>
+<span id="L467">        bad(&amp;format!(&quot;{prelude} {src}&quot;), &quot;E303&quot;);</span>
+<span id="L468">    }</span>
+<span id="L469">}</span>
+<span id="L470"></span>
+<span id="L471">#[test]</span>
+<span id="L472">fn universal_results_reject_restricted_bodies_and_escaping_inputs() {</span>
+<span id="L473">    for src in [</span>
+<span id="L474">        &quot;bad :: t -&gt; (forall a.a-&gt;a) { (y) =&gt; x=&gt;y }&quot;,</span>
+<span id="L475">        &quot;bad :: i32 -&gt; (forall a.a-&gt;a) { (n) =&gt; x=&gt;n }&quot;,</span>
+<span id="L476">        &quot;bad :: () -&gt; (forall a.a-&gt;a) { () =&gt; x=&gt;trace(x) }&quot;,</span>
+<span id="L477">        &quot;bad :: () -&gt; (forall a.a-&gt;a) { () =&gt; x=&gt;x+x }&quot;,</span>
+<span id="L478">        &quot;bad :: () -&gt; (forall a.Array(a)) { () =&gt; [1] }&quot;,</span>
+<span id="L479">        &quot;bad :: () -&gt; (forall a.a-&gt;a) { () =&gt; { v:=[]; x=&gt;x } }&quot;,</span>
+<span id="L480">    ] {</span>
+<span id="L481">        bad(src, &quot;E303&quot;);</span>
+<span id="L482">    }</span>
+<span id="L483">}</span>
+<span id="L484"></span>
+<span id="L485">#[test]</span>
+<span id="L486">fn local_types_respect_enclosing_parameters_and_nested_quantifiers() {</span>
+<span id="L487">    bad(</span>
+<span id="L488">        &quot;test :: a-&gt;a { (x)=&gt; { y:a=1; x } } main :: () =&gt; test(true);&quot;,</span>
+<span id="L489">        &quot;E303&quot;,</span>
+<span id="L490">    );</span>
+<span id="L491">    bad(&quot;bad :: a -&gt; a { (x) =&gt; { k: a(i32) = None; x } }&quot;, &quot;E301&quot;);</span>
+<span id="L492">    ok(&quot;keep :: a -&gt; a { (x) =&gt; { k: (forall a.a-&gt;a) = y=&gt;y; k(x) } }&quot;);</span>
+<span id="L493">}</span>
+<span id="L494"></span>
+<span id="L495">#[test]</span>
+<span id="L496">fn nested_recursion_checks_reachable_field_parameters() {</span>
+<span id="L497">    bad(</span>
+<span id="L498">        &quot;Nest :: union(a) { Stop, Next(a,Nest((a,a))) } main :: () { x:=Next(x=&gt;x,Stop); x==x }&quot;,</span>
+<span id="L499">        &quot;E202&quot;,</span>
+<span id="L500">    );</span>
+<span id="L501">    bad(</span>
+<span id="L502">        &quot;Flip :: union(a,b){ Last(a), More(Flip(b,(a,a))) }</span>
+<span id="L503">        bad :: Flip(i32, i32-&gt;i32) -&gt; bool { (xs)=&gt;xs==xs }&quot;,</span>
+<span id="L504">        &quot;E202&quot;,</span>
+<span id="L505">    );</span>
+<span id="L506">    ok(&quot;Skip :: union(a,b){ Last(a), More(Skip((a,a),b-&gt;b)) }</span>
+<span id="L507">        same :: Skip(i32, i32-&gt;i32) -&gt; bool { (xs)=&gt;xs==xs }&quot;);</span>
+<span id="L508">}</span>
+<span id="L509"></span>
+<span id="L510">#[test]</span>
+<span id="L511">fn nested_higher_kinds_check_stored_parameters_of_partial_constructors() {</span>
+<span id="L512">    let decl = &quot;Nest :: union(f,a) { End, Step(f(a),Nest(f,f(a))) }&quot;;</span>
+<span id="L513">    for t in [&quot;Result(i32 -&gt; i32),i32&quot;, &quot;Result(Text),i32 -&gt; i32&quot;] {</span>
+<span id="L514">        bad(</span>
+<span id="L515">            &amp;format!(&quot;{decl} same :: Nest({t}) -&gt; bool {{ (v) =&gt; v == v }}&quot;),</span>
+<span id="L516">            &quot;E202&quot;,</span>
+<span id="L517">        );</span>
+<span id="L518">    }</span>
+<span id="L519">    ok(&amp;format!(</span>
+<span id="L520">        &quot;{decl} Ignore :: union(a) {{ Ignored }}</span>
+<span id="L521">        @noalloc same :: Nest(Ignore, i32 -&gt; i32) -&gt; bool {{ (x) =&gt; x == x }}&quot;</span>
+<span id="L522">    ));</span>
+<span id="L523">}</span>
+<span id="L524"></span>
+<span id="L525">#[test]</span>
+<span id="L526">fn recursive_constructor_constraints_are_discharged_at_each_use() {</span>
+<span id="L527">    let decl = &quot;</span>
+<span id="L528">        Nest :: union(f,a) { End, Step(f(a),Nest(f,f(a))) }</span>
+<span id="L529">        Ignore :: union(a) { Ignored }</span>
+<span id="L530">        Bad :: union(a) { Bad(a -&gt; a) }</span>
+<span id="L531">        same :: Nest(f,a) -&gt; bool where Equatable(Nest(f,a)) { (v) =&gt; v == v }</span>
+<span id="L532">    &quot;;</span>
+<span id="L533">    ok(&amp;format!(</span>
+<span id="L534">        &quot;{decl} good :: Nest(Ignore,i32 -&gt; i32) -&gt; bool {{ (v) =&gt; same(v) }}&quot;</span>
+<span id="L535">    ));</span>
+<span id="L536">    for args in [&quot;Bad,i32&quot;, &quot;Option,i32 -&gt; i32&quot;, &quot;Result(i32 -&gt; i32),bool&quot;] {</span>
+<span id="L537">        bad(</span>
+<span id="L538">            &amp;format!(&quot;{decl} bad :: Nest({args}) -&gt; bool {{ (v) =&gt; same(v) }}&quot;),</span>
+<span id="L539">            &quot;E202&quot;,</span>
+<span id="L540">        );</span>
+<span id="L541">    }</span>
+<span id="L542">    bad(</span>
+<span id="L543">        &amp;format!(</span>
+<span id="L544">            &quot;{decl} weaker :: Nest(f,a) -&gt; bool where StructuralEq(f(a)) {{ (v) =&gt; same(v) }}&quot;</span>
+<span id="L545">        ),</span>
+<span id="L546">        &quot;E303&quot;,</span>
+<span id="L547">    );</span>
+<span id="L548">    bad(</span>
+<span id="L549">        &amp;format!(</span>
+<span id="L550">            &quot;{decl} @noalloc unchecked :: Nest(f,a) -&gt; bool where Equatable(Nest(f,a)) {{ (v) =&gt; same(v) }}&quot;</span>
+<span id="L551">        ),</span>
+<span id="L552">        &quot;E601&quot;,</span>
+<span id="L553">    );</span>
+<span id="L554">    ok(&quot;Tree :: union(f,a) { End, Branch(f(a),Tree(f,a)) }</span>
+<span id="L555">        good :: Tree(f,a) -&gt; bool where StructuralEq(f(a)) { (v) =&gt; v == v }&quot;);</span>
+<span id="L556">    ok(&quot;Fixed :: union(f,a) { End, Branch(f(a),Fixed(f,i32)) }</span>
+<span id="L557">        good :: Fixed(f,a) -&gt; bool where StructuralEq(f(a)), StructuralEq(f(i32)) { (v) =&gt; v == v }&quot;);</span>
+<span id="L558">}</span>
+<span id="L559"></span>
+<span id="L560">#[test]</span>
+<span id="L561">fn array_visitors_preserve_the_effects_of_callbacks() {</span>
+<span id="L562">    for call in [</span>
+<span id="L563">        &quot;Array.find(x=&gt;trace(x)&gt;0, xs)&quot;,</span>
+<span id="L564">        &quot;Array.tryMap(x=&gt;Ok(trace(x)), xs)&quot;,</span>
+<span id="L565">        &quot;Array.tryFold(fn(s,x){Ok(s+trace(x))}, 0, xs)&quot;,</span>
+<span id="L566">    ] {</span>
+<span id="L567">        let src = format!(&quot;impure :: () {{ xs: Array(i32) = []; _ := {call}; 42 }}&quot;);</span>
+<span id="L568">        let p = eidosc::CheckedProgram::analyze(&amp;src).unwrap();</span>
+<span id="L569">        assert!(p.signature(&quot;impure&quot;).unwrap().contains(&quot;IO&quot;));</span>
+<span id="L570">    }</span>
+<span id="L571">    bad(&quot;main :: () =&gt; Array.get([42],-1);&quot;, &quot;E202&quot;);</span>
+<span id="L572">}</span>
+<span id="L573"></span>
+<span id="L574">#[test]</span>
+<span id="L575">fn effectful_universal_results_keep_free_parameters_monomorphic() {</span>
+<span id="L576">    bad(</span>
+<span id="L577">        r#&quot;</span>
+<span id="L578">        make :: () -&gt;{IO} (forall a. (a,b) -&gt; (b,a)) {</span>
+<span id="L579">            () =&gt; {</span>
+<span id="L580">                _ := trace(1);</span>
+<span id="L581">                match { ((x,y)) =&gt; (y,x) }</span>
+<span id="L582">            }</span>
+<span id="L583">        }</span>
+<span id="L584">        main :: () { f := make(); (f((42,true)), f((false,7))) }</span>
+<span id="L585">    &quot;#,</span>
+<span id="L586">        &quot;E202&quot;,</span>
+<span id="L587">    );</span>
+<span id="L588">}</span>
+<span id="L589"></span>
+<span id="L590">#[test]</span>
+<span id="L591">fn joint_callback_inclusions_enforce_each_upper_bound() {</span>
+<span id="L592">    let decl = include_str!(&quot;fixtures/effect_union.eidos&quot;)</span>
+<span id="L593">        .split(&quot;main ::&quot;)</span>
+<span id="L594">        .next()</span>
+<span id="L595">        .unwrap();</span>
+<span id="L596">    for body in [</span>
+<span id="L597">        &quot;route(trace, pureInput, pureInput, 1)&quot;,</span>
+<span id="L598">        &quot;route(trace)(pureInput)(pureInput)(1)&quot;,</span>
+<span id="L599">        &quot;prefix((),pureInput,pureInput,1)&quot;,</span>
+<span id="L600">        &quot;{ p := route(trace); q := p(pureInput); q(pureInput,1) }&quot;,</span>
+<span id="L601">        &quot;{ p := route(trace); q := x =&gt; p(x,pureInput,1); q(pureInput) }&quot;,</span>
+<span id="L602">    ] {</span>
+<span id="L603">        bad(&amp;format!(&quot;{decl} main :: () =&gt; {body};&quot;), &quot;E304&quot;);</span>
+<span id="L604">    }</span>
+<span id="L605">    for body in [</span>
+<span id="L606">        &quot;{ p := route(trace); q := x =&gt; p(x,pureInput,1); q(ioInput) }&quot;,</span>
+<span id="L607">        &quot;{ p := route(trace); q := x =&gt; p(x,ioInput,1); q(pureInput) }&quot;,</span>
+<span id="L608">        &quot;{ p := route(trace); q := p(ioInput); q(pureInput,1) }&quot;,</span>
+<span id="L609">    ] {</span>
+<span id="L610">        ok(&amp;format!(&quot;{decl} main :: () =&gt; {body};&quot;));</span>
+<span id="L611">    }</span>
+<span id="L612">    for effect in [&quot;IO&quot;, &quot;FFI&quot;] {</span>
+<span id="L613">        bad(</span>
+<span id="L614">            &amp;format!(</span>
+<span id="L615">                &quot;{decl} main :: () -&gt;{{{effect}}} i32 {{ () =&gt; applyAll(trace,inc,offset,1) }}&quot;</span>
+<span id="L616">            ),</span>
+<span id="L617">            &quot;E304&quot;,</span>
+<span id="L618">        );</span>
+<span id="L619">    }</span>
+<span id="L620">}</span>
+<span id="L621"></span>
+<span id="L622">#[test]</span>
+<span id="L623">fn partial_effect_constraints_reach_declared_and_inferred_consumers() {</span>
+<span id="L624">    let decl = include_str!(&quot;fixtures/effect_union.eidos&quot;)</span>
+<span id="L625">        .split(&quot;main ::&quot;)</span>
+<span id="L626">        .next()</span>
+<span id="L627">        .unwrap();</span>
+<span id="L628">    for (row, input) in [(&quot;{IO}&quot;, &quot;ioInput&quot;), (&quot;&quot;, &quot;pureInput&quot;)] {</span>
+<span id="L629">        let ty = format!(&quot;((i32 -&gt; i32) -&gt; i32) -&gt; ((i32 -&gt;{row} i32) -&gt; i32) -&gt; i32 -&gt;{{IO}} i32&quot;);</span>
+<span id="L630">        for body in [</span>
+<span id="L631">            format!(&quot;producer :: () -&gt; {ty} {{ () =&gt; route(trace) }}&quot;),</span>
+<span id="L632">            format!(&quot;main :: () {{ f: {ty} = route(trace); f(pureInput,{input},1) }}&quot;),</span>
+<span id="L633">            format!(&quot;main :: () {{ useIt := f =&gt; f(pureInput,{input},1); useIt(route(trace)) }}&quot;),</span>
+<span id="L634">            format!(&quot;main :: () =&gt; choose(false,pureInput,{input},1);&quot;),</span>
+<span id="L635">            format!(</span>
+<span id="L636">                &quot;main :: () {{ g := match {{ (true) =&gt; route(inc), (false) =&gt; route(trace) }}; g(false,pureInput,{input},1) }}&quot;</span>
+<span id="L637">            ),</span>
+<span id="L638">        ] {</span>
+<span id="L639">            let source = format!(&quot;{decl} {body}&quot;);</span>
+<span id="L640">            if row.is_empty() {</span>
+<span id="L641">                bad(&amp;source, &quot;E304&quot;);</span>
+<span id="L642">            } else {</span>
+<span id="L643">                ok(&amp;source);</span>
+<span id="L644">            }</span>
+<span id="L645">        }</span>
+<span id="L646">    }</span>
+<span id="L647">    for body in [</span>
+<span id="L648">        &quot;relay(route(trace),1)&quot;,</span>
+<span id="L649">        &quot;relay(choose(false),1)&quot;,</span>
+<span id="L650">        &quot;choose(true,ioInput,pureInput,1)&quot;,</span>
+<span id="L651">    ] {</span>
+<span id="L652">        bad(</span>
+<span id="L653">            &amp;format!(&quot;{decl} main :: () -&gt; i32 {{ () =&gt; {body} }}&quot;),</span>
+<span id="L654">            &quot;E304&quot;,</span>
+<span id="L655">        );</span>
+<span id="L656">    }</span>
+<span id="L657">}</span>
+<span id="L658"></span>
+<span id="L659">#[test]</span>
+<span id="L660">fn indexed_replacement_cannot_hide_allocation_or_callback_effects() {</span>
+<span id="L661">    bad(</span>
+<span id="L662">        &quot;@noalloc set :: Array(i32) -&gt; Option(Array(i32)) { (xs)=&gt;Array.replace(xs,0,42) }&quot;,</span>
+<span id="L663">        &quot;E601&quot;,</span>
+<span id="L664">    );</span>
+<span id="L665">    bad(</span>
+<span id="L666">        &quot;set :: Array(i32) -&gt; Option(Array(i32)) { (xs)=&gt;Array.modify(trace,0,xs) }&quot;,</span>
+<span id="L667">        &quot;E304&quot;,</span>
+<span id="L668">    );</span>
+<span id="L669">    bad(&quot;main :: () =&gt; Array.replace([], -1, 42);&quot;, &quot;E202&quot;);</span>
+<span id="L670">    ok(&quot;main :: () =&gt; @eval(Array.modify(x=&gt;x+1,0,[41]));&quot;);</span>
+<span id="L671">}</span>
+<span id="L672"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

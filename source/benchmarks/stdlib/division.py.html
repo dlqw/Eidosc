@@ -1,0 +1,147 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/division.py · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/division.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/division.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Differential decimal division and long-input benchmarks. Python 3.11+.&quot;&quot;&quot;</span>
+<span id="L2">import argparse</span>
+<span id="L3">import csv</span>
+<span id="L4">import decimal</span>
+<span id="L5">import json</span>
+<span id="L6">import random</span>
+<span id="L7">import statistics</span>
+<span id="L8">import subprocess</span>
+<span id="L9">from pathlib import Path</span>
+<span id="L10"></span>
+<span id="L11">RULES = {</span>
+<span id="L12">    &quot;zero&quot;: decimal.ROUND_DOWN, &quot;away&quot;: decimal.ROUND_UP,</span>
+<span id="L13">    &quot;floor&quot;: decimal.ROUND_FLOOR, &quot;ceil&quot;: decimal.ROUND_CEILING,</span>
+<span id="L14">    &quot;up&quot;: decimal.ROUND_HALF_UP, &quot;down&quot;: decimal.ROUND_HALF_DOWN,</span>
+<span id="L15">    &quot;even&quot;: decimal.ROUND_HALF_EVEN, &quot;exact&quot;: decimal.ROUND_DOWN,</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18"></span>
+<span id="L19">def reference(a, b, places, rule):</span>
+<span id="L20">    x, y = decimal.Decimal(a), decimal.Decimal(b)</span>
+<span id="L21">    if not y:</span>
+<span id="L22">        return &quot;zero&quot;</span>
+<span id="L23">    with decimal.localcontext() as ctx:</span>
+<span id="L24">        # At this precision the error of division is smaller than the</span>
+<span id="L25">        # distance of any non-tie from a rounding midpoint.</span>
+<span id="L26">        ctx.prec = 2 * (len(a) + len(b) + places) + 32</span>
+<span id="L27">        ctx.rounding = RULES[rule]</span>
+<span id="L28">        ctx.traps[decimal.Inexact] = rule == &quot;exact&quot;</span>
+<span id="L29">        try:</span>
+<span id="L30">            q = (x / y).quantize(decimal.Decimal(1).scaleb(-places))</span>
+<span id="L31">        except decimal.Inexact:</span>
+<span id="L32">            return &quot;inexact&quot;</span>
+<span id="L33">        return format(q if q else abs(q), &quot;f&quot;)</span>
+<span id="L34"></span>
+<span id="L35"></span>
+<span id="L36">def checks(rng):</span>
+<span id="L37">    for rule in RULES:</span>
+<span id="L38">        for a in [&quot;0&quot;, &quot;1&quot;, &quot;-1&quot;, &quot;3&quot;, &quot;-3&quot;, &quot;9999999999999999999999999999999999&quot;]:</span>
+<span id="L39">            for b in [&quot;0&quot;, &quot;2&quot;, &quot;-2&quot;, &quot;0.000000002&quot;, &quot;-1000000000000000000&quot;]:</span>
+<span id="L40">                yield a, b, 0, rule</span>
+<span id="L41">    # Leading-limb estimates near boundaries, including maximal correction.</span>
+<span id="L42">    base = 10**9</span>
+<span id="L43">    for head in [1, 2, 9, 10, base//2-1, base//2, base-2, base-1]:</span>
+<span id="L44">        for tail in [0, 1, base-2, base-1]:</span>
+<span id="L45">            b = head*base + tail</span>
+<span id="L46">            for digit in [1, 2, base//2, base-2, base-1]:</span>
+<span id="L47">                for carry in [-1, 0, 1]:</span>
+<span id="L48">                    yield str(b*digit+carry), str(b), 0, &quot;zero&quot;</span>
+<span id="L49">                    yield str(-b*digit-carry), str(b), 0, &quot;exact&quot;</span>
+<span id="L50">    for _ in range(1000):</span>
+<span id="L51">        def number():</span>
+<span id="L52">            n = rng.getrandbits(rng.randrange(1, 650))</span>
+<span id="L53">            s = str(n).zfill(26)</span>
+<span id="L54">            places = rng.randrange(1, 25)</span>
+<span id="L55">            return rng.choice([&quot;&quot;, &quot;-&quot;]) + s[:-places] + &quot;.&quot; + s[-places:]</span>
+<span id="L56">        yield number(), number(), rng.randrange(40), rng.choice(list(RULES))</span>
+<span id="L57"></span>
+<span id="L58"></span>
+<span id="L59">def verify(program, rows, path, interpret=False):</span>
+<span id="L60">    path.write_text(&quot;\n&quot;.join(&quot;|&quot;.join(map(str, row)) for row in rows), encoding=&quot;ascii&quot;)</span>
+<span id="L61">    command = [program, path]</span>
+<span id="L62">    if interpret:</span>
+<span id="L63">        source = Path(__file__).with_name(&quot;decimal.eidos&quot;)</span>
+<span id="L64">        command = [program, &quot;interpret&quot;, source, &quot;--&quot;, path.resolve()]</span>
+<span id="L65">    result = subprocess.check_output(command, timeout=240).decode().splitlines()</span>
+<span id="L66">    answers = json.loads(result[0]).split(&quot;|&quot;)</span>
+<span id="L67">    assert len(answers) == len(rows), (len(rows), len(answers))</span>
+<span id="L68">    for row, answer in zip(rows, answers):</span>
+<span id="L69">        expected = reference(*row)</span>
+<span id="L70">        if expected != answer:</span>
+<span id="L71">            raise AssertionError((row, answer, expected))</span>
+<span id="L72">    return int(result[1])</span>
+<span id="L73"></span>
+<span id="L74"></span>
+<span id="L75">def main():</span>
+<span id="L76">    parser = argparse.ArgumentParser()</span>
+<span id="L77">    parser.add_argument(&quot;--out&quot;, type=Path, required=True)</span>
+<span id="L78">    parser.add_argument(&quot;--before&quot;, type=Path)</span>
+<span id="L79">    parser.add_argument(&quot;--interpreter&quot;, type=Path)</span>
+<span id="L80">    parser.add_argument(&quot;--current&quot;, type=Path, required=True)</span>
+<span id="L81">    parser.add_argument(&quot;--runs&quot;, type=int, default=11)</span>
+<span id="L82">    parser.add_argument(&quot;--check-only&quot;, action=&quot;store_true&quot;)</span>
+<span id="L83">    args = parser.parse_args()</span>
+<span id="L84">    if args.runs &lt; 1:</span>
+<span id="L85">        parser.error(&quot;--runs must be positive&quot;)</span>
+<span id="L86">    args.out.mkdir(exist_ok=False, parents=True)</span>
+<span id="L87">    rng = random.Random(1000000000)</span>
+<span id="L88">    batch = list(checks(rng))</span>
+<span id="L89">    verify(args.current.resolve(), batch, args.out / &quot;cases.txt&quot;)</span>
+<span id="L90">    print(len(batch), &quot;decimal comparisons passed&quot;, flush=True)</span>
+<span id="L91">    if args.interpreter:</span>
+<span id="L92">        # Charge each invocation to its ordinary evaluation budget.</span>
+<span id="L93">        for start in range(0, len(batch), 40):</span>
+<span id="L94">            verify(args.interpreter.resolve(), batch[start:start+40],</span>
+<span id="L95">                   args.out / &quot;interpreter.txt&quot;, interpret=True)</span>
+<span id="L96">        print(len(batch), &quot;interpreter comparisons passed&quot;, flush=True)</span>
+<span id="L97">    if args.check_only:</span>
+<span id="L98">        return</span>
+<span id="L99">    programs = [args.current.resolve()]</span>
+<span id="L100">    if args.before:</span>
+<span id="L101">        programs.append(args.before.resolve())</span>
+<span id="L102">    with (args.out / &quot;measurements.csv&quot;).open(&quot;w&quot;, newline=&quot;&quot;, encoding=&quot;ascii&quot;) as output:</span>
+<span id="L103">        log = csv.writer(output)</span>
+<span id="L104">        log.writerow([&quot;digits&quot;, &quot;program&quot;, &quot;trial&quot;, &quot;ns&quot;])</span>
+<span id="L105">        for length in [256, 2048, 8192, 20000]:</span>
+<span id="L106">            a = &quot;8&quot; + &quot;&quot;.join(rng.choices(&quot;0123456789&quot;, k=length-1))</span>
+<span id="L107">            b = &quot;1&quot; + &quot;&quot;.join(rng.choices(&quot;0123456789&quot;, k=length//2-1))</span>
+<span id="L108">            rows = [(a, b, 36, &quot;even&quot;)]</span>
+<span id="L109">            times = {program: [] for program in programs}</span>
+<span id="L110">            for trial in range(-2, args.runs):</span>
+<span id="L111">                for program in (programs if trial % 2 else reversed(programs)):</span>
+<span id="L112">                    ns = verify(program, rows, args.out / f&quot;{length}.txt&quot;)</span>
+<span id="L113">                    log.writerow([length, program.name, trial, ns])</span>
+<span id="L114">                    if trial &gt;= 0:</span>
+<span id="L115">                        times[program].append(ns)</span>
+<span id="L116">            for program, samples in times.items():</span>
+<span id="L117">                print(length, program.name, &quot;median ms&quot;, statistics.median(samples)/1e6,</span>
+<span id="L118">                      &quot;p95 ms&quot;, sorted(samples)[(95*len(samples)-1)//100]/1e6, flush=True)</span>
+<span id="L119"></span>
+<span id="L120"></span>
+<span id="L121">if __name__ == &quot;__main__&quot;:</span>
+<span id="L122">    main()</span>
+<span id="L123"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

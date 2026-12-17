@@ -1,0 +1,143 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/generate_locales.py · Eidos</title><meta name="description" content="Eidos · runtime/generate_locales.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/runtime/generate_locales.py.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/runtime/generate_locales.py.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/generate_locales.py</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Generate locale tables from the CLDR JSON 49.0.0 release tag.&quot;&quot;&quot;</span>
+<span id="L2">import hashlib</span>
+<span id="L3">import json</span>
+<span id="L4">import re</span>
+<span id="L5">import sys</span>
+<span id="L6">from pathlib import Path</span>
+<span id="L7">from zipfile import ZipFile</span>
+<span id="L8"></span>
+<span id="L9">DIGEST = &quot;46d86bc4e2978811efd9ec73d61651f5ec575e2ab042bfa673239fde24e38163&quot;</span>
+<span id="L10">ROOT = &quot;cldr-json-49.0.0/cldr-json/cldr-&quot;</span>
+<span id="L11">archive = Path(sys.argv[1])</span>
+<span id="L12">if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:</span>
+<span id="L13">    raise ValueError(&quot;expected unicode-org/cldr-json tag 49.0.0 (zip)&quot;)</span>
+<span id="L14">z = ZipFile(archive)</span>
+<span id="L15"></span>
+<span id="L16"></span>
+<span id="L17">def core(name):</span>
+<span id="L18">    return json.loads(z.read(ROOT + &quot;core/supplemental/&quot; + name + &quot;.json&quot;))[&quot;supplemental&quot;]</span>
+<span id="L19"></span>
+<span id="L20"></span>
+<span id="L21">def main(package, tag, name):</span>
+<span id="L22">    path = ROOT + package + &quot;-full/main/&quot; + tag + &quot;/&quot; + name + &quot;.json&quot;</span>
+<span id="L23">    return json.loads(z.read(path))[&quot;main&quot;][tag]</span>
+<span id="L24"></span>
+<span id="L25"></span>
+<span id="L26">def quoted(s):</span>
+<span id="L27">    return json.dumps(s, ensure_ascii=False).replace(&quot;\u200e&quot;, r&quot;\u{200e}&quot;).replace(&quot;\u200f&quot;, r&quot;\u{200f}&quot;).replace(&quot;\u061c&quot;, r&quot;\u{061c}&quot;)</span>
+<span id="L28"></span>
+<span id="L29"></span>
+<span id="L30">def condition(c):</span>
+<span id="L31">    match = re.fullmatch(r&quot;([niftevcw])(?: % (\d+))? (!?=) ([\d.,]+)&quot;, c)</span>
+<span id="L32">    var, mod, op, values = match.groups()</span>
+<span id="L33">    assert var in &quot;niftev&quot; and (not mod or 1000000 % int(mod) == 0)</span>
+<span id="L34">    ranges = []</span>
+<span id="L35">    for item in values.split(&quot;,&quot;):</span>
+<span id="L36">        bounds = item.split(&quot;..&quot;)</span>
+<span id="L37">        assert int(bounds[-1]) &lt; 1000000</span>
+<span id="L38">        ranges.append(f&quot;({bounds[0]},{bounds[-1]})&quot;)</span>
+<span id="L39">    test = f&quot;x.test(b'{var}',{mod or 0},&amp;[{','.join(ranges)}])&quot;</span>
+<span id="L40">    return (&quot;!&quot; if op == &quot;!=&quot; else &quot;&quot;) + test</span>
+<span id="L41"></span>
+<span id="L42"></span>
+<span id="L43">def expression(rule):</span>
+<span id="L44">    # &amp;&amp; binds more tightly than || in both LDML and Rust.</span>
+<span id="L45">    return &quot; || &quot;.join(&quot; &amp;&amp; &quot;.join(condition(c) for c in alt.split(&quot; and &quot;))</span>
+<span id="L46">                       for alt in rule.split(&quot; or &quot;))</span>
+<span id="L47"></span>
+<span id="L48"></span>
+<span id="L49">tags = sorted(x.split(&quot;/&quot;)[-2] for x in z.namelist()</span>
+<span id="L50">              if &quot;cldr-numbers-full/main/&quot; in x and x.endswith(&quot;/numbers.json&quot;))</span>
+<span id="L51">systems = core(&quot;numberingSystems&quot;)[&quot;numberingSystems&quot;]</span>
+<span id="L52">parents = core(&quot;parentLocales&quot;)[&quot;parentLocales&quot;][&quot;parentLocale&quot;]</span>
+<span id="L53">likely = core(&quot;likelySubtags&quot;)[&quot;likelySubtags&quot;]</span>
+<span id="L54">cardinal = core(&quot;plurals&quot;)[&quot;plurals-type-cardinal&quot;]</span>
+<span id="L55">ordinal = core(&quot;ordinals&quot;)[&quot;plurals-type-ordinal&quot;]</span>
+<span id="L56">rules = {}</span>
+<span id="L57">categories = (&quot;other&quot;, &quot;zero&quot;, &quot;one&quot;, &quot;two&quot;, &quot;few&quot;, &quot;many&quot;)</span>
+<span id="L58"></span>
+<span id="L59"></span>
+<span id="L60">def rule_id(table, tag):</span>
+<span id="L61">    while tag not in table and &quot;-&quot; in tag:</span>
+<span id="L62">        tag = parents.get(tag, tag.rsplit(&quot;-&quot;, 1)[0])</span>
+<span id="L63">    key = tuple((categories.index(k.split(&quot;-&quot;)[-1]), text.split(&quot;@&quot;)[0].strip())</span>
+<span id="L64">                for k, text in table.get(tag, {}).items() if not k.endswith(&quot;-other&quot;))</span>
+<span id="L65">    return rules.setdefault(key, len(rules))</span>
+<span id="L66"></span>
+<span id="L67"></span>
+<span id="L68">def maximize(tag):</span>
+<span id="L69">    parts = tag.split(&quot;-&quot;)</span>
+<span id="L70">    lang = parts[0]</span>
+<span id="L71">    script = next((p for p in parts[1:] if len(p) == 4), &quot;&quot;)</span>
+<span id="L72">    region = next((p for p in parts[1:] if len(p) in (2, 3)), &quot;&quot;)</span>
+<span id="L73">    for key in (tag, lang + &quot;-&quot; + script, lang + &quot;-&quot; + region, lang):</span>
+<span id="L74">        if key in likely:</span>
+<span id="L75">            _, sc, reg = likely[key].split(&quot;-&quot;)</span>
+<span id="L76">            return lang, script or sc, region or reg</span>
+<span id="L77">    return None</span>
+<span id="L78"></span>
+<span id="L79"></span>
+<span id="L80">out = [&quot;// Generated by generate_locales.py from Unicode CLDR 49. See CLDR-LICENSE.txt.&quot;,</span>
+<span id="L81">       &quot;static PROFILES:&amp;[Profile]=&amp;[&quot;]</span>
+<span id="L82">names = {tag.lower(): i for i, tag in enumerate(tags)}</span>
+<span id="L83">for i, tag in enumerate(tags):</span>
+<span id="L84">    m = maximize(tag)</span>
+<span id="L85">    if m and all(len(p) &lt;= 4 for p in tag.split(&quot;-&quot;)[1:]):</span>
+<span id="L86">        lang, script, region = m</span>
+<span id="L87">        for key in (f&quot;{lang}-{region}&quot;, f&quot;{lang}-{script}&quot;, &quot;-&quot;.join(m)):</span>
+<span id="L88">            if maximize(key) == m:</span>
+<span id="L89">                names.setdefault(key.lower(), i)</span>
+<span id="L90">    num = main(&quot;numbers&quot;, tag, &quot;numbers&quot;)[&quot;numbers&quot;]</span>
+<span id="L91">    system = num[&quot;defaultNumberingSystem&quot;]</span>
+<span id="L92">    digits = systems[system][&quot;_digits&quot;]</span>
+<span id="L93">    assert [ord(c) for c in digits] == list(range(ord(digits[0]), ord(digits[0])+10))</span>
+<span id="L94">    sym = num[&quot;symbols-numberSystem-&quot; + system]</span>
+<span id="L95">    pattern = num[&quot;decimalFormats-numberSystem-&quot; + system][&quot;standard&quot;]</span>
+<span id="L96">    groups = pattern.split(&quot;.&quot;)[0].split(&quot;,&quot;)</span>
+<span id="L97">    primary, secondary = len(groups[-1]), len(groups[-2] if len(groups) &gt;= 3 else groups[-1])</span>
+<span id="L98">    min_length = primary + int(num[&quot;minimumGroupingDigits&quot;])</span>
+<span id="L99">    short = main(&quot;dates&quot;, tag, &quot;ca-gregorian&quot;)[&quot;dates&quot;][&quot;calendars&quot;][&quot;gregorian&quot;][&quot;dateFormats&quot;][&quot;short&quot;]</span>
+<span id="L100">    if isinstance(short, dict):</span>
+<span id="L101">        assert short[&quot;_numbers&quot;] == &quot;M=romanlow&quot;</span>
+<span id="L102">        short = short[&quot;_value&quot;].replace(&quot;M&quot;, &quot;r&quot;)</span>
+<span id="L103">    assert not re.search(&quot;[a-zA-Z]&quot;, re.sub(&quot;[dMyr]&quot;, &quot;&quot;, short))</span>
+<span id="L104">    out.append(&quot;Profile{&quot; + f&quot;name:{quoted(tag)},zero:{ord(digits[0])},minus:{quoted(sym['minusSign'])},&quot;</span>
+<span id="L105">               f&quot;decimal:{quoted(sym['decimal'])},group:{quoted(sym['group'])},primary:{primary},&quot;</span>
+<span id="L106">               f&quot;secondary:{secondary},minimum:{min_length},date:{quoted(short.replace(chr(39),''))},&quot;</span>
+<span id="L107">               f&quot;cardinal:{rule_id(cardinal,tag)},ordinal:{rule_id(ordinal,tag)}&quot; + &quot;},&quot;)</span>
+<span id="L108">out += [&quot;];&quot;, &quot;static NAMES:&amp;[(&amp;str,usize)]=&amp;[&quot;]</span>
+<span id="L109">out.extend(f&quot;({quoted(k)},{v}),&quot; for k, v in sorted(names.items()))</span>
+<span id="L110">out += [&quot;];&quot;, &quot;#[allow(clippy::all)]&quot;, &quot;fn select_rule(rule:u8,x:&amp;Operands)-&gt;u32 {&quot;, &quot;match rule {&quot;]</span>
+<span id="L111">for key, idx in rules.items():</span>
+<span id="L112">    out.append(f&quot;{idx}=&gt;{{&quot;)</span>
+<span id="L113">    out.extend(f&quot;if {expression(rule)} {{return {cat};}}&quot; for cat, rule in key)</span>
+<span id="L114">    out.append(&quot;0},&quot;)</span>
+<span id="L115">out += [&quot;_=&gt;0,&quot;, &quot;}&quot;, &quot;}&quot;]</span>
+<span id="L116">Path(__file__).with_name(&quot;locales_data.rs&quot;).write_text(&quot;\n&quot;.join(out)+&quot;\n&quot;, encoding=&quot;utf-8&quot;, newline=&quot;\n&quot;)</span>
+<span id="L117">Path(__file__).with_name(&quot;CLDR-LICENSE.txt&quot;).write_bytes(z.read(ROOT+&quot;core/LICENSE&quot;))</span>
+<span id="L118">print(len(tags), &quot;profiles,&quot;, len(names), &quot;names,&quot;, len(rules), &quot;plural rule sets&quot;)</span>
+<span id="L119"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

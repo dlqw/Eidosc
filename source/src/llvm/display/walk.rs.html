@@ -1,0 +1,203 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/display/walk.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/display/walk.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/display/walk.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! A step may enqueue borrowed field addresses, never pointers into its</span>
+<span id="L2">//! own stack frame. Inline products point into their parent. Managed nodes</span>
+<span id="L3">//! and dynamic receivers keep their backing storage through the root.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">impl Backend&lt;'_&gt; {</span>
+<span id="L7">    pub(super) fn iterative_display(&amp;mut self, key: &amp;str, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L8">        if self.symbols.insert(&quot;display.run&quot;.into()) {</span>
+<span id="L9">            self.ensure_work();</span>
+<span id="L10">            runtime_ir!(self, &quot;display/work.ll&quot;);</span>
+<span id="L11">        }</span>
+<span id="L12">        let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L13">        let step = self.display_step(t, at)?;</span>
+<span id="L14">        writeln!(</span>
+<span id="L15">            self.output,</span>
+<span id="L16">            r#&quot;define internal void @{key}(ptr %sink, {repr} %value) {{</span>
+<span id="L17">  %root = alloca {repr}</span>
+<span id="L18">  store {repr} %value, ptr %root</span>
+<span id="L19">  call void @display.run(ptr %sink, ptr @{step}, ptr %root)</span>
+<span id="L20">  ret void</span>
+<span id="L21">}}&quot;#</span>
+<span id="L22">        )</span>
+<span id="L23">        .unwrap();</span>
+<span id="L24">        Ok(())</span>
+<span id="L25">    }</span>
+<span id="L26"></span>
+<span id="L27">    pub(in crate::llvm) fn display_step(&amp;mut self, t: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L28">        if let Some(key) = self.display_steps.get(t) {</span>
+<span id="L29">            return Ok(key.clone());</span>
+<span id="L30">        }</span>
+<span id="L31">        t.check_instantiation(&quot;display&quot;, at)?;</span>
+<span id="L32">        let key = format!(&quot;display.step.{}&quot;, self.display_steps.len());</span>
+<span id="L33">        self.display_steps.insert(t.clone(), key.clone());</span>
+<span id="L34">        self.pending_display.push((t.clone(), at));</span>
+<span id="L35">        Ok(key)</span>
+<span id="L36">    }</span>
+<span id="L37"></span>
+<span id="L38">    /// Generate steps only after all allocation and conversion sites are</span>
+<span id="L39">    /// known. A non-regular edge can change the element type indefinitely,</span>
+<span id="L40">    /// but a compiled module constructs a finite set of node layouts.</span>
+<span id="L41">    pub(in crate::llvm) fn emit_display_steps(&amp;mut self) -&gt; Result&lt;()&gt; {</span>
+<span id="L42">        while let Some((t, at)) = self.pending_display.pop() {</span>
+<span id="L43">            let key = self.display_steps[&amp;t].clone();</span>
+<span id="L44">            let mut code = format!(</span>
+<span id="L45">                &quot;define internal void @{key}(ptr %sink, ptr %work, ptr %addr, i64 %index) {{\n&quot;</span>
+<span id="L46">            );</span>
+<span id="L47">            self.step_body(&amp;mut code, &amp;key, &amp;t, at)?;</span>
+<span id="L48">            code.push_str(&quot;  ret void\n}\n&quot;);</span>
+<span id="L49">            self.output.push_str(&amp;code);</span>
+<span id="L50">        }</span>
+<span id="L51">        Ok(())</span>
+<span id="L52">    }</span>
+<span id="L53"></span>
+<span id="L54">    fn step_body(&amp;mut self, out: &amp;mut String, key: &amp;str, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L55">        let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L56">        if t.root() == &quot;Array&quot; {</span>
+<span id="L57">            return self.array_step(out, key, t, at);</span>
+<span id="L58">        }</span>
+<span id="L59">        if self.world.data.get(t.root()).is_some_and(|d| d.opaque) {</span>
+<span id="L60">            text(out, &quot;&lt;opaque&gt;&quot;);</span>
+<span id="L61">        } else if t.root() == &quot;dyn&quot; {</span>
+<span id="L62">            let index = self.world.dynamic(t.parts().1[0].root(), at)?.methods.len();</span>
+<span id="L63">            writeln!(</span>
+<span id="L64">                out,</span>
+<span id="L65">                r#&quot;  %x = load {repr}, ptr %addr, align 1</span>
+<span id="L66">  %table = extractvalue {repr} %x, 0</span>
+<span id="L67">  %env = extractvalue {repr} %x, 1</span>
+<span id="L68">  %slot = getelementptr ptr, ptr %table, i64 {index}</span>
+<span id="L69">  %print = load ptr, ptr %slot</span>
+<span id="L70">  call void %print(ptr %work, ptr %env)&quot;#</span>
+<span id="L71">            )</span>
+<span id="L72">            .unwrap();</span>
+<span id="L73">        } else if let Ty::Tuple(fields) = t {</span>
+<span id="L74">            self.queue_fields(out, &amp;repr, None, fields, at)?;</span>
+<span id="L75">        } else if self.world.data.contains_key(t.root()) &amp;&amp; layout::record(self.world, t).is_none()</span>
+<span id="L76">        {</span>
+<span id="L77">            self.variant_step(out, t, at)?;</span>
+<span id="L78">        } else {</span>
+<span id="L79">            let print = self.display(t, at)?;</span>
+<span id="L80">            writeln!(out,&quot;  %value = load {repr}, ptr %addr, align 1\n  call void @{print}(ptr %sink, {repr} %value)&quot;).unwrap();</span>
+<span id="L81">        }</span>
+<span id="L82">        Ok(())</span>
+<span id="L83">    }</span>
+<span id="L84"></span>
+<span id="L85">    fn array_step(&amp;mut self, out: &amp;mut String, key: &amp;str, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L86">        let item = array::element(t, at)?;</span>
+<span id="L87">        let repr = layout::ty(self.world, item, at)?;</span>
+<span id="L88">        let step = self.display_step(item, at)?;</span>
+<span id="L89">        writeln!(</span>
+<span id="L90">            out,</span>
+<span id="L91">            r#&quot;  %cell = load ptr, ptr %addr, align 1</span>
+<span id="L92">  %length = getelementptr %header, ptr %cell, i64 1</span>
+<span id="L93">  %n = load i64, ptr %length, align 1</span>
+<span id="L94">  %first = icmp eq i64 %index, 0</span>
+<span id="L95">  br i1 %first, label %open, label %test</span>
+<span id="L96">open:</span>
+<span id="L97">  call void @write.byte(ptr %sink, i32 91)</span>
+<span id="L98">  br label %test</span>
+<span id="L99">test:</span>
+<span id="L100">  %end = icmp eq i64 %index, %n</span>
+<span id="L101">  br i1 %end, label %close, label %separator</span>
+<span id="L102">separator:</span>
+<span id="L103">  br i1 %first, label %item, label %comma</span>
+<span id="L104">comma:</span>
+<span id="L105">  call void @display.comma(ptr %sink, ptr %work, ptr null, i64 0)</span>
+<span id="L106">  br label %item</span>
+<span id="L107">item:</span>
+<span id="L108">  %next = add i64 %index, 1</span>
+<span id="L109">  %data = getelementptr i64, ptr %length, i64 1</span>
+<span id="L110">  %element = getelementptr {repr}, ptr %data, i64 %index</span>
+<span id="L111">  call void @display.push(ptr %work, ptr @{key}, ptr %addr, i64 %next)</span>
+<span id="L112">  call void @display.push(ptr %work, ptr @{step}, ptr %element, i64 0)</span>
+<span id="L113">  ret void</span>
+<span id="L114">close:</span>
+<span id="L115">  call void @write.byte(ptr %sink, i32 93)&quot;#</span>
+<span id="L116">        )</span>
+<span id="L117">        .unwrap();</span>
+<span id="L118">        Ok(())</span>
+<span id="L119">    }</span>
+<span id="L120"></span>
+<span id="L121">    fn variant_step(&amp;mut self, out: &amp;mut String, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L122">        let managed = memory::managed(self.world, t);</span>
+<span id="L123">        let variants = self.reachable_variants(t, at)?;</span>
+<span id="L124">        if variants.is_empty() {</span>
+<span id="L125">            out.push_str(&quot;  unreachable\nexit:\n&quot;);</span>
+<span id="L126">            return Ok(());</span>
+<span id="L127">        }</span>
+<span id="L128">        let repr = layout::payload(self.world, t, at)?;</span>
+<span id="L129">        if managed {</span>
+<span id="L130">            out.push_str(&quot;  %cell = load ptr, ptr %addr, align 1\n  %data = getelementptr %header, ptr %cell, i64 1\n&quot;);</span>
+<span id="L131">        } else {</span>
+<span id="L132">            out.push_str(&quot;  %data = getelementptr i8, ptr %addr, i64 0\n&quot;);</span>
+<span id="L133">        }</span>
+<span id="L134">        out.push_str(&quot;  %tag = load i32, ptr %data, align 1\n  switch i32 %tag, label %bad [\n&quot;);</span>
+<span id="L135">        for (i, _) in &amp;variants {</span>
+<span id="L136">            writeln!(out, &quot;    i32 {i}, label %case{i}&quot;).unwrap();</span>
+<span id="L137">        }</span>
+<span id="L138">        out.push_str(&quot;  ]\nbad:\n  unreachable\n&quot;);</span>
+<span id="L139">        for (index, (i, (tag, fields))) in variants.iter().enumerate() {</span>
+<span id="L140">            writeln!(out, &quot;case{i}:&quot;).unwrap();</span>
+<span id="L141">            text(out, tag.rsplit('.').next().unwrap());</span>
+<span id="L142">            if !fields.is_empty() {</span>
+<span id="L143">                self.queue_fields(out, &amp;repr, Some(i + 1), fields, at)?;</span>
+<span id="L144">            }</span>
+<span id="L145">            if index + 1 != variants.len() {</span>
+<span id="L146">                out.push_str(&quot;  ret void\n&quot;);</span>
+<span id="L147">            }</span>
+<span id="L148">        }</span>
+<span id="L149">        Ok(())</span>
+<span id="L150">    }</span>
+<span id="L151"></span>
+<span id="L152">    fn queue_fields(</span>
+<span id="L153">        &amp;mut self,</span>
+<span id="L154">        out: &amp;mut String,</span>
+<span id="L155">        repr: &amp;str,</span>
+<span id="L156">        variant: Option&lt;usize&gt;,</span>
+<span id="L157">        fields: &amp;[Ty],</span>
+<span id="L158">        at: usize,</span>
+<span id="L159">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L160">        text(out, &quot;(&quot;);</span>
+<span id="L161">        out.push_str(&quot;  call void @display.push(ptr %work, ptr null, ptr null, i64 1)\n&quot;);</span>
+<span id="L162">        let base = variant.map_or_else(</span>
+<span id="L163">            || &quot;ptr %addr, i32 0&quot;.into(),</span>
+<span id="L164">            |i| format!(&quot;ptr %data, i32 0, i32 {i}&quot;),</span>
+<span id="L165">        );</span>
+<span id="L166">        for (i, t) in fields.iter().enumerate().rev() {</span>
+<span id="L167">            let step = self.display_step(t, at)?;</span>
+<span id="L168">            let name = format!(&quot;%field{}.{}&quot;, variant.unwrap_or_default(), i);</span>
+<span id="L169">            writeln!(out,&quot;  {name} = getelementptr {repr}, {base}, i32 {i}\n  call void @display.push(ptr %work, ptr @{step}, ptr {name}, i64 0)&quot;).unwrap();</span>
+<span id="L170">            if i != 0 {</span>
+<span id="L171">                out.push_str(</span>
+<span id="L172">                    &quot;  call void @display.push(ptr %work, ptr @display.comma, ptr null, i64 0)\n&quot;,</span>
+<span id="L173">                );</span>
+<span id="L174">            }</span>
+<span id="L175">        }</span>
+<span id="L176">        Ok(())</span>
+<span id="L177">    }</span>
+<span id="L178">}</span>
+<span id="L179"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

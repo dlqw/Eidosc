@@ -1,0 +1,778 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standard library · Eidos</title><meta name="description" content="Eidos documentation · Standard library">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../docs/api.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/api.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" >Integer types and arithmetic</a><a href="api.html" aria-current="page">Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Standard library</div><h1 id="eidos-100-standard-library">Eidos 1.0.0 standard library</h1>
+<p>The <a href="../source/src/expand/stage.rs.html">compiler tests</a> check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use <a href="compiler.html"><code>eidosc type</code></a> with <code>--entry</code> to inspect a specific declaration.</p>
+<p>The <a href="../source/src/prelude.eidos.html">prelude</a> defines <code>Option(a)</code> as <code>None</code> or <code>Some(a)</code>, <code>Result(e, a)</code> as <code>Err(e)</code> or <code>Ok(a)</code>, and <code>List(a)</code> as <code>Nil</code> or <code>Cons(a, List(a))</code>. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces <code>E401</code>.</p>
+<p>Equality compares queues in removal order, maps by key and value, and sets by membership. Insertion order, tree shape and internal list boundaries do not affect <code>==</code> or <code>!=</code>, even in nested containers. Floating-point <code>NaN</code> remains unequal to itself. These comparisons can require temporary storage proportional to the number of elements, so <code>@noalloc</code> rejects them.</p>
+<p><code>show</code>, <code>trace</code>, <code>print</code>, <code>println</code> and the entry point's result printer display opaque values as <code>&lt;opaque&gt;</code>. The defining module can expose a public function that returns the data to display.</p>
+<h2 id="protocols-and-serialization">Protocols and serialization</h2>
+<p>The receiver determines which protocol instance handles a call. <code>map</code> transforms the contents of a container. <code>bind</code> passes a successful result to the next step. The <a href="../source/src/prelude.eidos.html">standard instances</a> of <code>serialize</code> encode non-finite floats and <code>None</code> as JSON <code>null</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>bind :: a(b) -&gt; (b -&gt; a(c)) -&gt; a(c) where Bind(a)
+map :: (a -&gt; b) -&gt; f(a) -&gt; f(b) where Functor(f)
+serialize :: a -&gt; Text where Serialize(a)
+mapEffect :: (a -&gt;{e0} b) -&gt; c(a) -&gt;{e0} c(b) where Traverse(c)
+</code></pre></div><p>The <a href="../source/examples/traverse.eidos.html">traversal example</a> uses <code>mapEffect</code> to visit arrays, lists, options and results in order. Its return arrow carries the callback's effects. <code>Functor.map</code> requires a pure callback.</p>
+<h2 id="unicode-and-json">Unicode and JSON</h2>
+<p><code>Json.decode</code> selects a <code>Deserialize</code> instance from the expected result type. Decode errors can identify the path to the value that failed. The <a href="../source/stdlib/json.eidos.html">JSON module</a> also exposes lower-level operations on JSON values.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Json.At :: usize -&gt; List(Json.Segment) -&gt; Json.Reason -&gt; Json.Error
+Json.Boolean :: Json.Kind
+Json.DepthLimit :: Json.Reason
+Json.DuplicateKey :: Text -&gt; Json.Reason
+Json.Expected :: Text -&gt; Json.Reason
+Json.Field :: Text -&gt; Json.Segment
+Json.Index :: usize -&gt; Json.Segment
+Json.IntegerError :: Int.ParseError -&gt; Json.Reason
+Json.InvalidEscape :: Json.Reason
+Json.InvalidNumber :: Json.Reason
+Json.InvalidUnicode :: Json.Reason
+Json.MissingField :: Text -&gt; Json.Reason
+Json.Null :: Json.Kind
+Json.Number :: Json.Kind
+Json.Object :: Json.Kind
+Json.OutOfRange :: Json.Reason
+Json.Sequence :: Json.Kind
+Json.String :: Json.Kind
+Json.TrailingInput :: Json.Reason
+Json.TypeMismatch :: Text -&gt; Json.Reason
+Json.UnknownField :: Text -&gt; Json.Reason
+Json.UnknownVariant :: Text -&gt; Json.Reason
+Json.asArray :: Json.Value -&gt; Result(Json.Error, Array(Json.Value))
+Json.asBool :: Json.Value -&gt; Result(Json.Error, bool)
+Json.asDecimalWithLimit :: i32 -&gt; Json.Value -&gt; Result(Json.Error, Decimal.Decimal)
+Json.asF32 :: Json.Value -&gt; Result(Json.Error, f32)
+Json.asF64 :: Json.Value -&gt; Result(Json.Error, f64)
+Json.asNumber :: Json.Value -&gt; Result(Json.Error, Text)
+Json.asText :: Json.Value -&gt; Result(Json.Error, Text)
+Json.bigInteger :: Json.Value -&gt; Result(Json.Error, BigInt.BigInt)
+Json.decode :: Text -&gt; Result(Json.Error, a) where Deserialize(a)
+Json.decodeArray :: Json.Value -&gt; Result(Json.Error, Array(a)) where Deserialize(a)
+Json.decodeField :: Text -&gt; Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
+Json.decodeRecord :: Json.Value -&gt; List(Text) -&gt; (Json.Value -&gt; Result(Json.Error, a)) -&gt; Result(Json.Error, a)
+Json.decodeTagged :: Json.Value -&gt; (Text -&gt; usize -&gt; Json.Value -&gt; Result(Json.Error, a)) -&gt; Result(Json.Error, a)
+Json.entries :: Json.Value -&gt; Result(Json.Error, Array((Text, usize, Json.Value)))
+Json.field :: Text -&gt; Json.Value -&gt; Result(Json.Error, Json.Value)
+Json.integer :: Json.Value -&gt; Result(Json.Error, a) where ScalarInteger(a)
+Json.kind :: Json.Value -&gt; Json.Kind
+Json.offset :: Json.Error -&gt; usize
+Json.parse :: Text -&gt; Result(Json.Error, Json.Value)
+Json.parseWithDepth :: usize -&gt; Text -&gt; Result(Json.Error, Json.Value)
+Json.path :: Json.Error -&gt; Array(Json.Segment)
+Json.position :: Json.Value -&gt; usize
+Json.prepend :: Json.Segment -&gt; Json.Error -&gt; Json.Error
+Json.reason :: Json.Error -&gt; Json.Reason
+Json.render :: Json.Value -&gt; Text
+Unicode.EndOfInput :: usize -&gt; Unicode.Error
+Unicode.InvalidBoundary :: usize -&gt; Unicode.Error
+Unicode.InvalidScalar :: usize -&gt; u32 -&gt; Unicode.Error
+Unicode.NFC :: Unicode.Form
+Unicode.NFD :: Unicode.Form
+Unicode.NFKC :: Unicode.Form
+Unicode.NFKD :: Unicode.Form
+Unicode.UnpairedSurrogate :: usize -&gt; Unicode.Error
+Unicode.appendScalar :: Array(u8) -&gt; u32 -&gt; Option(Array(u8))
+Unicode.caseFold :: Text -&gt; Text
+Unicode.decodeAt :: Text -&gt; usize -&gt; Result(Unicode.Error, (u32, usize))
+Unicode.foldScalars :: (a -&gt; u32 -&gt;{e1} a) -&gt; a -&gt; Text -&gt;{e1} a
+Unicode.fromScalar :: u32 -&gt; Result(Unicode.Error, Text)
+Unicode.fromScalars :: Array(u32) -&gt; Result(Unicode.Error, Text)
+Unicode.fromUtf16 :: Array(u16) -&gt; Result(Unicode.Error, Text)
+Unicode.graphemes :: Text -&gt; Array(Text)
+Unicode.isScalar :: u32 -&gt; bool
+Unicode.normalize :: Unicode.Form -&gt; Text -&gt; Text
+Unicode.scalars :: Text -&gt; Array(u32)
+Unicode.surrogatePair :: u16 -&gt; u16 -&gt; Option(u32)
+Unicode.toLower :: Text -&gt; Text
+Unicode.toUpper :: Text -&gt; Text
+Unicode.toUtf16 :: Text -&gt; Array(u16)
+deserialize :: Json.Value -&gt; Result(Json.Error, a) where Deserialize(a)
+</code></pre></div><h2 id="options-and-results">Options and results</h2>
+<p>The <a href="../source/stdlib/option_result.eidos.html">Option and Result modules</a> take the transformation or fallback before the container. Use <code>map</code> for a plain return value and <code>andThen</code> for a callback that returns another container. <code>Result.mapError</code> transforms only failures. If both inputs fail, <code>zip</code> and <code>zipWith</code> preserve the left error. Eidos evaluates arguments eagerly. Use <code>unwrapOrElse</code> or <code>orElse</code> to compute a fallback only when needed.</p>
+<p><code>Option.toResult</code> supplies an error for <code>None</code>. <code>Result.toOption</code> discards error information. Both <code>transpose</code> operations swap nested option and result types while preserving errors. Within a function, <code>?</code> returns early on <code>None</code> or <code>Err</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Option.andThen :: (a -&gt;{e0} Option(b)) -&gt; Option(a) -&gt;{e0} Option(b)
+Option.filter :: (a -&gt;{e0} bool) -&gt; Option(a) -&gt;{e0} Option(a)
+Option.flatten :: Option(Option(a)) -&gt; Option(a)
+Option.isNone :: Option(a) -&gt; bool
+Option.isSome :: Option(a) -&gt; bool
+Option.map :: (a -&gt;{e0} b) -&gt; Option(a) -&gt;{e0} Option(b)
+Option.orElse :: (() -&gt;{e0} Option(a)) -&gt; Option(a) -&gt;{e0} Option(a)
+Option.toResult :: a -&gt; Option(b) -&gt; Result(a, b)
+Option.toResultElse :: (() -&gt;{e0} a) -&gt; Option(b) -&gt;{e0} Result(a, b)
+Option.transpose :: Option(Result(a, b)) -&gt; Result(a, Option(b))
+Option.unwrapOr :: a -&gt; Option(a) -&gt; a
+Option.unwrapOrElse :: (() -&gt;{e0} a) -&gt; Option(a) -&gt;{e0} a
+Option.zip :: Option(a) -&gt; Option(b) -&gt; Option((a, b))
+Option.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Option(a) -&gt; Option(b) -&gt;{e1} Option(c)
+Result.andThen :: (a -&gt;{e0} Result(b, c)) -&gt; Result(b, a) -&gt;{e0} Result(b, c)
+Result.error :: Result(a, b) -&gt; Option(a)
+Result.flatten :: Result(a, Result(a, b)) -&gt; Result(a, b)
+Result.isErr :: Result(a, b) -&gt; bool
+Result.isOk :: Result(a, b) -&gt; bool
+Result.map :: (a -&gt;{e0} b) -&gt; Result(c, a) -&gt;{e0} Result(c, b)
+Result.mapError :: (a -&gt;{e0} b) -&gt; Result(a, c) -&gt;{e0} Result(b, c)
+Result.orElse :: (a -&gt;{e0} Result(b, c)) -&gt; Result(a, c) -&gt;{e0} Result(b, c)
+Result.toOption :: Result(a, b) -&gt; Option(b)
+Result.transpose :: Result(a, Option(b)) -&gt; Option(Result(a, b))
+Result.unwrapOr :: a -&gt; Result(b, a) -&gt; a
+Result.unwrapOrElse :: (a -&gt;{e0} b) -&gt; Result(a, b) -&gt;{e0} b
+Result.zip :: Result(a, b) -&gt; Result(a, c) -&gt; Result(a, (b, c))
+Result.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Result(d, a) -&gt; Result(d, b) -&gt;{e1} Result(d, c)
+</code></pre></div><h2 id="command-line-and-text">Command line and text</h2>
+<p><code>args</code> returns arguments in order. <code>println</code> adds a newline to the output of <code>print</code>. <code>trace</code> also returns its input. <code>show</code> produces display text and <code>parseInt</code> returns <code>None</code> on failure. In the <a href="../source/stdlib/text.eidos.html">text module</a>, <code>slice</code> uses a half-open byte range, <code>fromBytes</code> validates UTF-8, and <code>jsonString</code> adds quotes and escapes control characters. Search and split functions take the pattern first.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Text.byteLength :: Text -&gt; usize
+Text.bytes :: Text -&gt; Array(u8)
+Text.concat :: Array(Text) -&gt; Text
+Text.contains :: Text -&gt; Text -&gt; bool
+Text.endsWith :: Text -&gt; Text -&gt; bool
+Text.fromBytes :: Array(u8) -&gt; Option(Text)
+Text.isEmpty :: Text -&gt; bool
+Text.join :: Text -&gt; Array(Text) -&gt; Text
+Text.jsonString :: Text -&gt; Text
+Text.lines :: Text -&gt; Array(Text)
+Text.replace :: Text -&gt; Text -&gt; Text -&gt; Text
+Text.scalarCount :: Text -&gt; usize
+Text.slice :: Text -&gt; usize -&gt; usize -&gt; Option(Text)
+Text.split :: Text -&gt; Text -&gt; Array(Text)
+Text.startsWith :: Text -&gt; Text -&gt; bool
+Text.trim :: Text -&gt; Text
+args :: () -&gt;{IO} Array(Text)
+parseInt :: Text -&gt; Option(i32)
+print :: a -&gt;{IO} ()
+println :: a -&gt;{IO} ()
+show :: a -&gt; Text
+trace :: a -&gt;{IO} a
+</code></pre></div><h2 id="arrays-and-lists">Arrays and lists</h2>
+<p><a href="../source/stdlib/array.eidos.html">Arrays</a> and <a href="../source/stdlib/list.eidos.html">lists</a> search in input order. <code>foldLeft</code> and <code>foldRight</code> start at opposite ends. <code>mapReverse</code> stores results in reverse order. Both <code>get</code> and <code>Array.get</code> return <code>None</code> for an invalid index. <code>range</code> excludes the upper bound. <code>Array.modify</code> validates the index before calling its callback. <code>tryFold</code> and <code>tryMap</code> stop at the first error. <code>partitionPoint</code> requires all matching elements to form a prefix. <code>buildArray</code> confines the effect of <code>push</code> to its builder callback.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Array.all :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
+Array.any :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} bool
+Array.append :: Array(a) -&gt; a -&gt; Array(a)
+Array.binarySearch :: a -&gt; Array(a) -&gt; Option(usize) where Ordered(a)
+Array.distinct :: Array(a) -&gt; Result(Dict.KeyError, Array(a)) where Hashable(a), Equatable(a)
+Array.drop :: usize -&gt; Array(a) -&gt; Array(a)
+Array.dropWhile :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} Array(a)
+Array.filterMap :: (a -&gt;{e0} Option(b)) -&gt; Array(a) -&gt;{e0} Array(b)
+Array.find :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} Option(a)
+Array.flatMap :: (a -&gt;{e0} Array(b)) -&gt; Array(a) -&gt;{e0} Array(b)
+Array.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} a
+Array.foldRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; Array(a) -&gt;{e1} b
+Array.get :: Array(a) -&gt; usize -&gt; Option(a)
+Array.groupBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array((b, Array(a))) where Ordered(b)
+Array.isEmpty :: Array(a) -&gt; bool
+Array.lowerBound :: a -&gt; Array(a) -&gt; usize where Ordered(a)
+Array.mapIndexed :: (usize -&gt; a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array(b)
+Array.modify :: (a -&gt;{e0} a) -&gt; usize -&gt; Array(a) -&gt;{e0} Option(Array(a))
+Array.partition :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} (Array(a), Array(a))
+Array.partitionPoint :: (a -&gt; bool) -&gt; Array(a) -&gt; usize
+Array.replace :: Array(a) -&gt; usize -&gt; a -&gt; Option(Array(a))
+Array.reverse :: Array(a) -&gt; Array(a)
+Array.scanLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} Array(a)
+Array.scanRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; Array(a) -&gt;{e1} Array(b)
+Array.size :: Array(a) -&gt; usize
+Array.sort :: Array(a) -&gt; Array(a) where Ordered(a)
+Array.sortBy :: (a -&gt;{e0} b) -&gt; Array(a) -&gt;{e0} Array(a) where Ordered(b)
+Array.span :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} (Array(a), Array(a))
+Array.take :: usize -&gt; Array(a) -&gt; Array(a)
+Array.takeWhile :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} Array(a)
+Array.tryFold :: (a -&gt; b -&gt;{e1} Result(c, a)) -&gt; a -&gt; Array(b) -&gt;{e1} Result(c, a)
+Array.tryMap :: (a -&gt;{e0} Result(b, c)) -&gt; Array(a) -&gt;{e0} Result(b, Array(c))
+Array.unzip :: Array((a, b)) -&gt; (Array(a), Array(b))
+Array.upperBound :: a -&gt; Array(a) -&gt; usize where Ordered(a)
+Array.zip :: Array(a) -&gt; Array(b) -&gt; Array((a, b))
+Array.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; Array(a) -&gt; Array(b) -&gt;{e1} Array(c)
+List.all :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} bool
+List.any :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} bool
+List.drop :: usize -&gt; List(a) -&gt; List(a)
+List.dropWhile :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} List(a)
+List.filterMap :: (a -&gt;{e0} Option(b)) -&gt; List(a) -&gt;{e0} List(b)
+List.find :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} Option(a)
+List.flatMap :: (a -&gt;{e0} List(b)) -&gt; List(a) -&gt;{e0} List(b)
+List.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; List(b) -&gt;{e1} a
+List.foldRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; List(a) -&gt;{e1} b
+List.fromArray :: Array(a) -&gt; List(a)
+List.get :: List(a) -&gt; usize -&gt; Option(a)
+List.groupBy :: (a -&gt;{e0} b) -&gt; List(a) -&gt;{e0} List((b, List(a))) where Ordered(b)
+List.isEmpty :: List(a) -&gt; bool
+List.mapIndexed :: (usize -&gt; a -&gt;{e0} b) -&gt; List(a) -&gt;{e0} List(b)
+List.mapReverse :: (a -&gt;{e0} b) -&gt; List(a) -&gt;{e0} List(b)
+List.partition :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} (List(a), List(a))
+List.reverse :: List(a) -&gt; List(a)
+List.scanLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; List(b) -&gt;{e1} List(a)
+List.scanRight :: (a -&gt; b -&gt;{e1} b) -&gt; b -&gt; List(a) -&gt;{e1} List(b)
+List.size :: List(a) -&gt; usize
+List.sort :: List(a) -&gt; List(a) where Ordered(a)
+List.sortBy :: (a -&gt;{e0} b) -&gt; List(a) -&gt;{e0} List(a) where Ordered(b)
+List.span :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} (List(a), List(a))
+List.take :: usize -&gt; List(a) -&gt; List(a)
+List.takeWhile :: (a -&gt;{e0} bool) -&gt; List(a) -&gt;{e0} List(a)
+List.toArray :: List(a) -&gt; Array(a)
+List.unzip :: List((a, b)) -&gt; (List(a), List(b))
+List.zip :: List(a) -&gt; List(b) -&gt; List((a, b))
+List.zipWith :: (a -&gt; b -&gt;{e1} c) -&gt; List(a) -&gt; List(b) -&gt;{e1} List(c)
+buildArray :: (Builder(a) -&gt;{Build} ()) -&gt; Array(a)
+filter :: (a -&gt;{e0} bool) -&gt; Array(a) -&gt;{e0} Array(a)
+fold :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Array(b) -&gt;{e1} a
+get :: Array(a) -&gt; i32 -&gt; Option(a)
+len :: Array(a) -&gt; i32
+push :: Builder(a) -&gt; a -&gt;{Build} ()
+range :: i32 -&gt; i32 -&gt; Array(i32)
+</code></pre></div><h2 id="queues-maps-and-sets">Queues, maps and sets</h2>
+<p><a href="../source/stdlib/containers.eidos.html">Queues</a> are first in, first out. <code>dequeue</code> returns the front element and the remaining queue, or <code>None</code> for an empty queue. Operations cost amortized constant time when each step uses the latest version. Repeatedly removing from the same old version may reverse the same list more than once.</p>
+<p>Ordered maps and sets use persistent AVL trees. Lookup, insertion and deletion follow a path of at most the tree height. An existing key receives the new value. Sets ignore duplicates. A NaN key has no total order, so fallible operations return <code>Err(InvalidKey)</code>. Older insertion functions can produce warning <code>W104</code>. <code>entries</code>, <code>foldLeft</code> and set conversion to an array visit keys in ascending order. Queues, ordered maps and sets store their size.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Dict.InvalidKey :: Dict.KeyError
+Dict.contains :: Dict.Map(a, b) -&gt; a -&gt; bool where Ordered(a)
+Dict.difference :: Dict.Map(a, b) -&gt; Dict.Map(a, c) -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.empty :: () -&gt; Dict.Map(a, b)
+Dict.entries :: Dict.Map(a, b) -&gt; Array((a, b))
+Dict.filter :: (a -&gt; b -&gt;{e1} bool) -&gt; Dict.Map(a, b) -&gt;{e1} Dict.Map(a, b) where Ordered(a)
+Dict.foldLeft :: (a -&gt; b -&gt; c -&gt;{e2} a) -&gt; a -&gt; Dict.Map(b, c) -&gt;{e2} a
+Dict.fromArray :: Array((a, b)) -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.get :: Dict.Map(a, b) -&gt; a -&gt; Option(b) where Ordered(a)
+Dict.insert :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.intersection :: Dict.Map(a, b) -&gt; Dict.Map(a, c) -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.isEmpty :: Dict.Map(a, b) -&gt; bool
+Dict.keys :: Dict.Map(a, b) -&gt; Array(a)
+Dict.mapValues :: (a -&gt; b -&gt;{e1} c) -&gt; Dict.Map(a, b) -&gt;{e1} Dict.Map(a, c)
+Dict.remove :: Dict.Map(a, b) -&gt; a -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.size :: Dict.Map(a, b) -&gt; usize
+Dict.tryGet :: Dict.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Option(b)) where Ordered(a)
+Dict.tryInsert :: Dict.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.tryRemove :: Dict.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
+Dict.unionWith :: (a -&gt; a -&gt;{e1} a) -&gt; Dict.Map(b, a) -&gt; Dict.Map(b, a) -&gt;{e1} Dict.Map(b, a) where Ordered(b)
+Dict.unite :: Dict.Map(a, b) -&gt; Dict.Map(a, b) -&gt; Dict.Map(a, b) where Ordered(a)
+Dict.values :: Dict.Map(a, b) -&gt; Array(b)
+Queue.dequeue :: Queue.Queue(a) -&gt; Option((a, Queue.Queue(a)))
+Queue.empty :: () -&gt; Queue.Queue(a)
+Queue.enqueue :: Queue.Queue(a) -&gt; a -&gt; Queue.Queue(a)
+Queue.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Queue.Queue(b) -&gt;{e1} a
+Queue.fromArray :: Array(a) -&gt; Queue.Queue(a)
+Queue.isEmpty :: Queue.Queue(a) -&gt; bool
+Queue.map :: (a -&gt;{e0} b) -&gt; Queue.Queue(a) -&gt;{e0} Queue.Queue(b)
+Queue.peek :: Queue.Queue(a) -&gt; Option(a)
+Queue.size :: Queue.Queue(a) -&gt; usize
+Queue.toArray :: Queue.Queue(a) -&gt; Array(a)
+Set.contains :: Set.Set(a) -&gt; a -&gt; bool where Ordered(a)
+Set.difference :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
+Set.empty :: () -&gt; Set.Set(a)
+Set.foldLeft :: (a -&gt; b -&gt;{e1} a) -&gt; a -&gt; Set.Set(b) -&gt;{e1} a
+Set.fromArray :: Array(a) -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
+Set.insert :: Set.Set(a) -&gt; a -&gt; Set.Set(a) where Ordered(a)
+Set.intersection :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
+Set.isEmpty :: Set.Set(a) -&gt; bool
+Set.isSubset :: Set.Set(a) -&gt; Set.Set(a) -&gt; bool where Ordered(a)
+Set.remove :: Set.Set(a) -&gt; a -&gt; Set.Set(a) where Ordered(a)
+Set.size :: Set.Set(a) -&gt; usize
+Set.symmetricDifference :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
+Set.toArray :: Set.Set(a) -&gt; Array(a)
+Set.tryContains :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, bool) where Ordered(a)
+Set.tryInsert :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
+Set.tryRemove :: Set.Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set.Set(a)) where Ordered(a)
+Set.unite :: Set.Set(a) -&gt; Set.Set(a) -&gt; Set.Set(a) where Ordered(a)
+</code></pre></div><h2 id="hash-maps-and-hash-sets">Hash maps and hash sets</h2>
+<p><a href="../source/stdlib/hash.eidos.html">Hash containers</a> accept a built-in hash function or a custom pure function. Equal keys must have the same hash. A collision alone does not establish equality.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Hash.bytes :: Array(u8) -&gt; u64
+Hash.integer :: a -&gt; u64 where ScalarInteger(a)
+HashMap.contains :: HashMap.Map(a, b) -&gt; a -&gt; bool where Equatable(a)
+HashMap.difference :: HashMap.Map(a, b) -&gt; HashMap.Map(a, c) -&gt; HashMap.Map(a, b) where Equatable(a)
+HashMap.empty :: () -&gt; HashMap.Map(a, b) where Hashable(a)
+HashMap.entries :: HashMap.Map(a, b) -&gt; Array((a, b))
+HashMap.equal :: HashMap.Map(a, b) -&gt; HashMap.Map(a, b) -&gt; bool where Equatable(a), Equatable(b)
+HashMap.filter :: (a -&gt; b -&gt;{e1} bool) -&gt; HashMap.Map(a, b) -&gt;{e1} HashMap.Map(a, b) where Equatable(a)
+HashMap.foldLeft :: (a -&gt; b -&gt; c -&gt;{e2} a) -&gt; a -&gt; HashMap.Map(b, c) -&gt;{e2} a
+HashMap.fromArray :: Array((a, b)) -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a), Hashable(a)
+HashMap.get :: HashMap.Map(a, b) -&gt; a -&gt; Option(b) where Equatable(a)
+HashMap.intersection :: HashMap.Map(a, b) -&gt; HashMap.Map(a, c) -&gt; HashMap.Map(a, b) where Equatable(a)
+HashMap.isEmpty :: HashMap.Map(a, b) -&gt; bool
+HashMap.size :: HashMap.Map(a, b) -&gt; usize
+HashMap.tryGet :: HashMap.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, Option(b)) where Equatable(a)
+HashMap.tryInsert :: HashMap.Map(a, b) -&gt; a -&gt; b -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.tryRemove :: HashMap.Map(a, b) -&gt; a -&gt; Result(Dict.KeyError, HashMap.Map(a, b)) where Equatable(a)
+HashMap.unite :: HashMap.Map(a, b) -&gt; HashMap.Map(a, b) -&gt; HashMap.Map(a, b) where Equatable(a)
+HashMap.withHasher :: (a -&gt; u64) -&gt; HashMap.Map(a, b)
+HashSet.contains :: HashSet.Set(a) -&gt; a -&gt; bool where Equatable(a)
+HashSet.difference :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
+HashSet.empty :: () -&gt; HashSet.Set(a) where Hashable(a)
+HashSet.equal :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; bool where Equatable(a)
+HashSet.fromArray :: Array(a) -&gt; Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
+HashSet.intersection :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
+HashSet.isEmpty :: HashSet.Set(a) -&gt; bool
+HashSet.isSubset :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; bool where Equatable(a)
+HashSet.size :: HashSet.Set(a) -&gt; usize
+HashSet.symmetricDifference :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
+HashSet.toArray :: HashSet.Set(a) -&gt; Array(a)
+HashSet.tryContains :: HashSet.Set(a) -&gt; a -&gt; Result(Dict.KeyError, bool) where Equatable(a)
+HashSet.tryInsert :: HashSet.Set(a) -&gt; a -&gt; Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a)
+HashSet.tryRemove :: HashSet.Set(a) -&gt; a -&gt; Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a)
+HashSet.unite :: HashSet.Set(a) -&gt; HashSet.Set(a) -&gt; HashSet.Set(a) where Equatable(a)
+HashSet.withHasher :: (a -&gt; u64) -&gt; HashSet.Set(a)
+hash :: a -&gt; u64 where Hashable(a)
+</code></pre></div><h2 id="graphs-and-nodes">Graphs and nodes</h2>
+<p><code>insert</code> returns the updated graph and a node ID. Keep the ID within versions of the same graph. <code>connect</code> adds a directed edge and ignores duplicates and stale IDs. <code>neighbors</code> filters deleted targets. <code>nodes</code> returns live nodes in slot order. <code>edges</code> preserves outgoing edge order per node. <code>size</code> counts live slots. <code>update</code> and <code>disconnect</code> check node generations. <code>transpose</code> preserves IDs and reverses live edges. The <a href="../source/examples/graph.eidos.html">graph example</a> demonstrates deletion and slot reuse.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Graph.connect :: Graph(a) -&gt; NodeId -&gt; NodeId -&gt; Graph(a)
+Graph.contains :: Graph(a) -&gt; NodeId -&gt; bool
+Graph.disconnect :: Graph(a) -&gt; NodeId -&gt; NodeId -&gt; Graph(a)
+Graph.edges :: Graph(a) -&gt; Array((NodeId, NodeId))
+Graph.empty :: () -&gt; Graph(a)
+Graph.foldLeft :: (a -&gt; NodeId -&gt; b -&gt;{e1} a) -&gt; a -&gt; Graph(b) -&gt;{e1} a
+Graph.get :: Graph(a) -&gt; NodeId -&gt; Option(a)
+Graph.hasEdge :: Graph(a) -&gt; NodeId -&gt; NodeId -&gt; bool
+Graph.insert :: Graph(a) -&gt; a -&gt; (Graph(a), NodeId)
+Graph.neighbors :: Graph(a) -&gt; NodeId -&gt; Array(NodeId)
+Graph.nodes :: Graph(a) -&gt; Array(NodeId)
+Graph.remove :: Graph(a) -&gt; NodeId -&gt; Graph(a)
+Graph.size :: Graph(a) -&gt; usize
+Graph.transpose :: Graph(a) -&gt; Graph(a)
+Graph.update :: Graph(a) -&gt; NodeId -&gt; a -&gt; Graph(a)
+</code></pre></div><h2 id="arbitrary-precision-integers">Arbitrary-precision integers</h2>
+<p><a href="../source/stdlib/bigint.eidos.html"><code>BigInt.BigInt</code></a> is a signed integer that grows at runtime. Use <code>BigInt.parse</code> for decimal text and <code>BigInt.fromInt</code> for an exact conversion from a fixed-width value. <code>BigInt.divRem</code> truncates the quotient toward zero. The remainder is zero or has the sign of the dividend. A zero divisor returns <code>Err(BigInt.DivisionByZero)</code>. See the <a href="../source/examples/bigint.eidos.html">arithmetic and serialization example</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>BigInt.DivisionByZero :: BigInt.DivisionError
+BigInt.abs :: BigInt.BigInt -&gt; BigInt.BigInt
+BigInt.add :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; BigInt.BigInt
+BigInt.checkedCast :: BigInt.BigInt -&gt; Option(a) where ScalarInteger(a)
+BigInt.compare :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; i32
+BigInt.divRem :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; Result(BigInt.DivisionError, (BigInt.BigInt, BigInt.BigInt))
+BigInt.divide :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; Result(BigInt.DivisionError, BigInt.BigInt)
+BigInt.fromInt :: a -&gt; BigInt.BigInt where ScalarInteger(a)
+BigInt.isNegative :: BigInt.BigInt -&gt; bool
+BigInt.isZero :: BigInt.BigInt -&gt; bool
+BigInt.multiply :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; BigInt.BigInt
+BigInt.negate :: BigInt.BigInt -&gt; BigInt.BigInt
+BigInt.parse :: Text -&gt; Result(Int.ParseError, BigInt.BigInt)
+BigInt.remainder :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; Result(BigInt.DivisionError, BigInt.BigInt)
+BigInt.saturatingCast :: BigInt.BigInt -&gt; a where ScalarInteger(a)
+BigInt.subtract :: BigInt.BigInt -&gt; BigInt.BigInt -&gt; BigInt.BigInt
+BigInt.timesPowerOfTen :: BigInt.BigInt -&gt; usize -&gt; BigInt.BigInt
+BigInt.toText :: BigInt.BigInt -&gt; Text
+BigInt.wrapCast :: BigInt.BigInt -&gt; a where ScalarInteger(a)
+BigInt.zero :: () -&gt; BigInt.BigInt
+</code></pre></div><h2 id="arbitrary-precision-decimals">Arbitrary-precision decimals</h2>
+<p><a href="../source/stdlib/decimal.eidos.html">Decimal</a> stores an integer coefficient and a scale. Addition and subtraction preserve the larger input scale. Multiplication adds the scales. Use <code>Decimal.divide</code> or <code>Decimal.rescale</code> to specify a scale and <code>Decimal.roundSignificant</code> to specify a number of significant digits. See the <a href="arithmetic.html">rounding rules</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Decimal.AwayFromZero :: Decimal.Rounding
+Decimal.Ceiling :: Decimal.Rounding
+Decimal.DivisionByZero :: Decimal.Error
+Decimal.EmptyInput :: Decimal.Error
+Decimal.Exact :: Decimal.Rounding
+Decimal.Floor :: Decimal.Rounding
+Decimal.HalfDown :: Decimal.Rounding
+Decimal.HalfEven :: Decimal.Rounding
+Decimal.HalfUp :: Decimal.Rounding
+Decimal.Inexact :: Decimal.Error
+Decimal.InvalidDigit :: usize -&gt; Decimal.Error
+Decimal.Overflow :: Decimal.Error
+Decimal.ScaleOverflow :: Decimal.Error
+Decimal.TowardZero :: Decimal.Rounding
+Decimal.ZeroPrecision :: Decimal.Error
+Decimal.abs :: Decimal.Decimal -&gt; Decimal.Decimal
+Decimal.add :: Decimal.Decimal -&gt; Decimal.Decimal -&gt; Decimal.Decimal
+Decimal.coefficient :: Decimal.Decimal -&gt; BigInt.BigInt
+Decimal.compare :: Decimal.Decimal -&gt; Decimal.Decimal -&gt; i32
+Decimal.divide :: Decimal.Decimal -&gt; Decimal.Decimal -&gt; usize -&gt; Decimal.Rounding -&gt; Result(Decimal.Error, Decimal.Decimal)
+Decimal.fromBigInt :: BigInt.BigInt -&gt; Decimal.Decimal
+Decimal.fromInt :: a -&gt; Decimal.Decimal where ScalarInteger(a)
+Decimal.multiply :: Decimal.Decimal -&gt; Decimal.Decimal -&gt; Result(Decimal.Error, Decimal.Decimal)
+Decimal.negate :: Decimal.Decimal -&gt; Decimal.Decimal
+Decimal.parse :: Text -&gt; Result(Decimal.Error, Decimal.Decimal)
+Decimal.rescale :: Decimal.Decimal -&gt; usize -&gt; Decimal.Rounding -&gt; Result(Decimal.Error, Decimal.Decimal)
+Decimal.roundSignificant :: Decimal.Decimal -&gt; usize -&gt; Decimal.Rounding -&gt; Result(Decimal.Error, Decimal.Decimal)
+Decimal.scale :: Decimal.Decimal -&gt; usize
+Decimal.scaleByPowerOfTen :: Decimal.Decimal -&gt; i32 -&gt; Result(Decimal.Error, Decimal.Decimal)
+Decimal.subtract :: Decimal.Decimal -&gt; Decimal.Decimal -&gt; Decimal.Decimal
+Decimal.toBigInt :: Decimal.Decimal -&gt; Decimal.Rounding -&gt; Result(Decimal.Error, BigInt.BigInt)
+Decimal.toInt :: Decimal.Decimal -&gt; Decimal.Rounding -&gt; Result(Decimal.Error, a) where ScalarInteger(a)
+Decimal.toText :: Decimal.Decimal -&gt; Text
+</code></pre></div><h2 id="numbers-and-vectors">Numbers and vectors</h2>
+<p>The <a href="../source/examples/integer_bytes.eidos.html">integer conversion example</a> covers parsing, byte order and three narrowing policies. <code>ScalarInteger(a)</code> constrains a scalar integer. The result type determines signedness and width. <code>Int.ParseError</code> distinguishes empty input, an invalid digit, overflow and a minus sign on an unsigned value. The <a href="arithmetic.html">arithmetic guide</a> covers error offsets and padding bits.</p>
+<p>Checked operations return <code>None</code> on overflow. Saturating operations clamp to the target range. <code>fma</code> rounds the product and sum once. The <a href="../source/examples/simd.eidos.html">SIMD example</a> shows splats, lane selection and conversions. <code>load</code> returns <code>None</code> if too few elements remain.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Ord.clamp :: a -&gt; a -&gt; a -&gt; Option(a) where Ordered(a)
+Ord.max :: a -&gt; a -&gt; a where Ordered(a)
+Ord.min :: a -&gt; a -&gt; a where Ordered(a)
+Int.EmptyInput :: Int.ParseError
+Int.InvalidDigit :: usize -&gt; Int.ParseError
+Int.NegativeUnsigned :: Int.ParseError
+Int.Overflow :: usize -&gt; Int.ParseError
+Int.bitAnd :: a -&gt; a -&gt; a where ScalarInteger(a)
+Int.bitNot :: a -&gt; a where ScalarInteger(a)
+Int.bitOr :: a -&gt; a -&gt; a where ScalarInteger(a)
+Int.bitXor :: a -&gt; a -&gt; a where ScalarInteger(a)
+Int.checkedAbs :: a -&gt; Option(a) where ScalarInteger(a)
+Int.checkedCast :: a -&gt; Option(b) where ScalarInteger(a), ScalarInteger(b)
+Int.checkedPow :: a -&gt; usize -&gt; Option(a) where ScalarInteger(a)
+Int.fromBytesBE :: Array(u8) -&gt; Option(a) where ScalarInteger(a)
+Int.fromBytesLE :: Array(u8) -&gt; Option(a) where ScalarInteger(a)
+Int.gcd :: a -&gt; a -&gt; Option(a) where ScalarInteger(a)
+Int.lcm :: a -&gt; a -&gt; Option(a) where ScalarInteger(a)
+Int.maxValue :: () -&gt; a where ScalarInteger(a)
+Int.minValue :: () -&gt; a where ScalarInteger(a)
+Int.parse :: Text -&gt; Result(Int.ParseError, a) where ScalarInteger(a)
+Int.pow :: a -&gt; usize -&gt; a where ScalarInteger(a)
+Int.saturatingCast :: a -&gt; b where ScalarInteger(a), ScalarInteger(b)
+Int.shiftLeft :: a -&gt; usize -&gt; a where ScalarInteger(a)
+Int.shiftRight :: a -&gt; usize -&gt; a where ScalarInteger(a)
+Int.sqrt :: a -&gt; Option(a) where ScalarInteger(a)
+Int.toBytesBE :: a -&gt; Array(u8) where ScalarInteger(a)
+Int.toBytesLE :: a -&gt; Array(u8) where ScalarInteger(a)
+Int.width :: a -&gt; usize where ScalarInteger(a)
+Int.wrapCast :: a -&gt; b where ScalarInteger(a), ScalarInteger(b)
+checkedAdd :: a -&gt; a -&gt; Option(a) where Integer(a)
+checkedMul :: a -&gt; a -&gt; Option(a) where Integer(a)
+checkedSub :: a -&gt; a -&gt; Option(a) where Integer(a)
+fma :: a -&gt; a -&gt; a -&gt; a where Floating(a)
+lanes :: Simd(a, b) -&gt; Array(a)
+load :: Array(a) -&gt; usize -&gt; Option(Simd(a, b))
+saturatingAdd :: a -&gt; a -&gt; a where Integer(a)
+saturatingMul :: a -&gt; a -&gt; a where Integer(a)
+saturatingSub :: a -&gt; a -&gt; a where Integer(a)
+select :: Mask(a) -&gt; Simd(b, a) -&gt; Simd(b, a) -&gt; Simd(b, a)
+splat :: a -&gt; Simd(a, b)
+</code></pre></div><h2 id="dates-time-and-time-zones">Dates, time and time zones</h2>
+<p>The <a href="../source/examples/calendar.eidos.html">calendar example</a> converts a Unix timestamp to local time. Offsets from UTC are in seconds. The date and time constructors report invalid components separately.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Calendar.InvalidDate :: Calendar.Error
+Calendar.InvalidOffset :: Calendar.Error
+Calendar.InvalidTime :: Calendar.Error
+Calendar.InvalidTransition :: usize -&gt; Calendar.Error
+Calendar.OutOfRange :: Calendar.Error
+Calendar.addDays :: Calendar.Date -&gt; i32 -&gt; Result(Calendar.Error, Calendar.Date)
+Calendar.date :: i32 -&gt; i32 -&gt; i32 -&gt; Result(Calendar.Error, Calendar.Date)
+Calendar.datePart :: Calendar.DateTime -&gt; Calendar.Date
+Calendar.dateTime :: Calendar.Date -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; Result(Calendar.Error, Calendar.DateTime)
+Calendar.dayOfYear :: Calendar.Date -&gt; i32
+Calendar.daysBetween :: Calendar.Date -&gt; Calendar.Date -&gt; i32
+Calendar.daysInMonth :: i32 -&gt; i32 -&gt; Result(Calendar.Error, i32)
+Calendar.fromUnixMillis :: i64 -&gt; i32 -&gt; Result(Calendar.Error, Calendar.DateTime)
+Calendar.isLeapYear :: i32 -&gt; bool
+Calendar.parts :: Calendar.Date -&gt; (i32, i32, i32)
+Calendar.timeParts :: Calendar.DateTime -&gt; (i32, i32, i32, i32, i32)
+Calendar.toUnixMillis :: Calendar.DateTime -&gt; i64
+Calendar.weekday :: Calendar.Date -&gt; i32
+Clock.monotonicNanos :: () -&gt;{IO} Option(u64)
+Clock.unixMillis :: () -&gt;{IO} Option(i64)
+TimeZone.at :: TimeZone.Zone -&gt; i64 -&gt; Result(Calendar.Error, Calendar.DateTime)
+TimeZone.fixed :: i32 -&gt; Result(Calendar.Error, TimeZone.Zone)
+TimeZone.fromTransitions :: i32 -&gt; Array((i64, i32)) -&gt; Result(Calendar.Error, TimeZone.Zone)
+TimeZone.named :: Text -&gt; Option(TimeZone.Zone)
+TimeZone.offsetAt :: TimeZone.Zone -&gt; i64 -&gt; i32
+TimeZone.utc :: () -&gt; TimeZone.Zone
+TimeZone.version :: () -&gt; Text
+</code></pre></div><h2 id="random-numbers">Random numbers</h2>
+<p>The <a href="../source/stdlib/random.eidos.html">random module</a> passes generator state explicitly. Supply a fixed seed to reproduce a sequence, or request a seed from the host with <code>Random.fromSystem</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Random.below :: u64 -&gt; Random.State -&gt; Option((u64, Random.State))
+Random.choose :: Array(a) -&gt; Random.State -&gt; Option((a, Random.State))
+Random.fromSystem :: () -&gt;{IO} Option(Random.State)
+Random.nextBool :: Random.State -&gt; (bool, Random.State)
+Random.nextU64 :: Random.State -&gt; (u64, Random.State)
+Random.seed :: u64 -&gt; Random.State
+Random.shuffle :: Array(a) -&gt; Random.State -&gt; (Array(a), Random.State)
+Random.systemSeed :: () -&gt;{IO} Option(u64)
+</code></pre></div><h2 id="environment-directories-and-processes">Environment, directories and processes</h2>
+<p><a href="../source/stdlib/system.eidos.html">System operations</a> report invalid input, permissions, path and encoding failures through <code>System.Error</code>. <code>Env.lookup</code> distinguishes a missing variable, <code>Ok(None)</code>, from an empty value, <code>Ok(Some(&quot;&quot;))</code>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Directory.create :: Text -&gt;{IO} Result(System.Error, ())
+Directory.current :: () -&gt;{IO} Result(System.Error, Text)
+Directory.list :: Text -&gt;{IO} Result(System.Error, Array(Text))
+Directory.removeEmpty :: Text -&gt;{IO} Result(System.Error, ())
+Env.get :: Text -&gt;{IO} Result(System.Error, Text)
+Env.lookup :: Text -&gt;{IO} Result(System.Error, Option(Text))
+Process.Exited :: u32 -&gt; Process.Exit
+Process.Signaled :: i32 -&gt; Process.Exit
+Process.run :: Text -&gt; Array(Text) -&gt;{IO} Result(System.Error, Process.Exit)
+System.AlreadyExists :: System.Error
+System.InvalidArgument :: System.Error
+System.InvalidEncoding :: System.Error
+System.InvalidName :: System.Error
+System.InvalidPath :: System.Error
+System.NotDirectory :: System.Error
+System.NotEmpty :: System.Error
+System.NotFound :: System.Error
+System.Other :: System.Error
+System.PermissionDenied :: System.Error
+System.Unavailable :: System.Error
+</code></pre></div><h2 id="paths">Paths</h2>
+<p><a href="../source/stdlib/path.eidos.html">Path operations</a> interpret text using the specified path rules. The functions are pure and can run at compile time.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Path.DevicePath :: Path.Error
+Path.InvalidPath :: Path.Error
+Path.InvalidShare :: Path.Error
+Path.Posix :: Path.Style
+Path.Windows :: Path.Style
+Path.extension :: Path.Style -&gt; Text -&gt; Result(Path.Error, Option(Text))
+Path.fileName :: Path.Style -&gt; Text -&gt; Result(Path.Error, Option(Text))
+Path.isAbsolute :: Path.Style -&gt; Text -&gt; Result(Path.Error, bool)
+Path.join :: Path.Style -&gt; Text -&gt; Text -&gt; Result(Path.Error, Text)
+Path.normalize :: Path.Style -&gt; Text -&gt; Result(Path.Error, Text)
+Path.parent :: Path.Style -&gt; Text -&gt; Result(Path.Error, Option(Text))
+Path.separator :: Path.Style -&gt; Text
+</code></pre></div><h2 id="files-parallel-computation-and-foreign-callbacks">Files, parallel computation and foreign callbacks</h2>
+<p>Scoped file handles close when the callback returns. Simple reads and writes report failure as <code>None</code> and <code>false</code> respectively. The <code>try</code> variants return structured errors. <code>Parallel.join</code> returns the results of two pure callbacks in argument order. Foreign callbacks use registered handles. <code>withRegistered</code> unregisters the handle when the user callback returns.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Callback.invokeScoped :: Callback.Scoped(a -&gt;{e0} b) -&gt; a -&gt;{FFI, ..e0} Option(b)
+Callback.invoke :: Callback(a -&gt;{e0} b) -&gt; a -&gt;{FFI, ..e0} Option(b)
+Callback.register :: (a -&gt;{e0} b) -&gt;{FFI} Option(Callback(a -&gt;{e0} b))
+Callback.unregister :: Callback(a -&gt;{e0} b) -&gt;{FFI} bool
+Callback.withScoped :: (a -&gt;{e0} b) -&gt; (Callback.Scoped(a -&gt;{e0} b) -&gt;{e3} c) -&gt;{FFI, ..e3} Option(c)
+Callback.withRegistered :: (a -&gt;{e0} b) -&gt; (Callback(a -&gt;{e0} b) -&gt;{e3} c) -&gt;{FFI, ..e3} Option(c)
+File.AlreadyExists :: File.Error
+File.CloseFailed :: File.Error
+File.InvalidCount :: File.Error
+File.InvalidPath :: File.Error
+File.InvalidUtf8 :: usize -&gt; File.Error
+File.NotFound :: File.Error
+File.OpenFailed :: File.Error
+File.PermissionDenied :: File.Error
+File.ReadFailed :: File.Error
+File.WriteFailed :: File.Error
+File.foldBytes :: File.Reader -&gt; i32 -&gt; (a -&gt; Array(u8) -&gt;{e1} a) -&gt; a -&gt;{IO, ..e1} Option(a)
+File.readAllBytes :: Text -&gt;{IO} Result(File.Error, Array(u8))
+File.readAllText :: Text -&gt;{IO} Result(File.Error, Text)
+File.readBytes :: File.Reader -&gt; i32 -&gt;{IO} Option(Array(u8))
+File.readText :: File.Reader -&gt;{IO} Option(Text)
+File.remove :: Text -&gt;{IO} Result(System.Error, ())
+File.tryFoldBytes :: File.Reader -&gt; usize -&gt; (a -&gt; Array(u8) -&gt;{e1} Result(File.Error, a)) -&gt; a -&gt;{IO, ..e1} Result(File.Error, a)
+File.tryReadBytes :: File.Reader -&gt; usize -&gt;{IO} Result(File.Error, Array(u8))
+File.tryReadText :: File.Reader -&gt;{IO} Result(File.Error, Text)
+File.tryWithCreate :: Text -&gt; (File.Writer -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
+File.tryWithRead :: Text -&gt; (File.Reader -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
+File.tryWithWrite :: Text -&gt; (File.Writer -&gt;{e0} Result(File.Error, a)) -&gt;{IO, ..e0} Result(File.Error, a)
+File.tryWriteBytes :: File.Writer -&gt; Array(u8) -&gt;{IO} Result(File.Error, ())
+File.tryWriteText :: File.Writer -&gt; Text -&gt;{IO} Result(File.Error, ())
+File.withCreate :: Text -&gt; (File.Writer -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
+File.withRead :: Text -&gt; (File.Reader -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
+File.withWrite :: Text -&gt; (File.Writer -&gt;{e0} a) -&gt;{IO, ..e0} Option(a)
+File.writeAllBytes :: Text -&gt; Array(u8) -&gt;{IO} Result(File.Error, ())
+File.writeAllText :: Text -&gt; Text -&gt;{IO} Result(File.Error, ())
+File.writeBytes :: File.Writer -&gt; Array(u8) -&gt;{IO} bool
+File.writeText :: File.Writer -&gt; Text -&gt;{IO} bool
+Parallel.join :: (() -&gt; a) -&gt; (() -&gt; b) -&gt; (a, b)
+</code></pre></div><h2 id="networking">Networking</h2>
+<p><code>Net.withTcp</code> opens a connection. <code>Net.withListener</code> opens a listening socket, and <code>Net.withAccepted</code> accepts a connection on it. <code>Net.withUdp</code> creates a datagram socket. Supply a numeric IPv4 or IPv6 address. Port zero asks the OS to choose a port for a listener or UDP socket. Query it with <code>Net.port</code> or <code>Net.udpPort</code>.</p>
+<p>Connect, receive and send timeouts use milliseconds. <code>Net.read</code> returns at most 65,536 bytes at a time and reports <code>EndOfStream</code> on an orderly shutdown. <code>Net.writeAll</code> continues until it sends every byte or encounters an error. <code>Net.Failed</code> reports the reason and the number of bytes already sent. <code>Net.receiveFrom</code> returns the source address, port and complete datagram.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Net.AcceptFailed :: Net.Reason
+Net.BindFailed :: Net.Reason
+Net.ClockFailed :: Net.Reason
+Net.CloseFailed :: Net.Reason
+Net.ConnectFailed :: Net.Reason
+Net.Datagram :: Text -&gt; u16 -&gt; Array(u8) -&gt; Net.Packet
+Net.EndOfStream :: Net.Reason
+Net.Failed :: Net.Reason -&gt; usize -&gt; Net.Error
+Net.InvalidAddress :: Net.Reason
+Net.InvalidSize :: Net.Reason
+Net.ListenFailed :: Net.Reason
+Net.LocalAddressFailed :: Net.Reason
+Net.OpenFailed :: Net.Reason
+Net.ReadFailed :: Net.Reason
+Net.Timeout :: Net.Reason
+Net.WaitFailed :: Net.Reason
+Net.WriteFailed :: Net.Reason
+Net.port :: Net.Listener -&gt;{IO} Result(Net.Error, u16)
+Net.read :: Net.Stream -&gt; usize -&gt; u32 -&gt;{IO} Result(Net.Error, Array(u8))
+Net.receiveFrom :: Net.Socket -&gt; u32 -&gt;{IO} Result(Net.Error, Net.Packet)
+Net.sendTo :: Net.Socket -&gt; Text -&gt; u16 -&gt; Array(u8) -&gt; u32 -&gt;{IO} Result(Net.Error, ())
+Net.udpPort :: Net.Socket -&gt;{IO} Result(Net.Error, u16)
+Net.withAccepted :: Net.Listener -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
+Net.withListener :: Text -&gt; u16 -&gt; (Net.Listener -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
+Net.withTcp :: Text -&gt; u16 -&gt; u32 -&gt; (Net.Stream -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
+Net.withUdp :: Text -&gt; u16 -&gt; (Net.Socket -&gt;{e0} Result(Net.Error, a)) -&gt;{IO, ..e0} Result(Net.Error, a)
+Net.writeAll :: Net.Stream -&gt; Array(u8) -&gt; u32 -&gt;{IO} Result(Net.Error, ())
+</code></pre></div><p>The <a href="../source/examples/async_datagram.eidos.html">datagram example</a> shares a port over a channel and sends gzip-compressed, Base64-encoded bytes over UDP. The <a href="../source/examples/network.eidos.html">TCP example</a> exchanges binary data locally. Socket handles live only for the duration of their callbacks. You can nest callbacks but cannot store sockets in ordinary closures. A callback error takes precedence over <code>CloseFailed</code>. These interfaces provide neither DNS resolution nor encryption. MSVC objects request the Winsock import library. Add <code>-lws2_32</code> when linking the static library externally with MinGW.</p>
+<h2 id="tasks-and-channels">Tasks and channels</h2>
+<p><code>Async.withTask</code> runs the first callback on a worker thread and the second on the calling thread. Both permit <code>IO</code>. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll <code>Async.cancelled</code>. The deadline in <code>Async.runFor</code> limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives <code>SpawnFailed</code>.</p>
+<p><code>Async.withChannel</code> creates a bounded FIFO channel. Zero capacity returns <code>InvalidCapacity</code>. <code>Async.close</code> rejects new sends and lets receivers drain pending values. Leaving the scope releases remaining values. The last argument to <code>Async.await</code>, <code>Async.send</code> and <code>Async.receive</code> selects the wait policy. See <a href="../source/examples/async_tasks.eidos.html">tasks and channels</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Async.Cancelled :: Async.Error
+Async.ClockFailed :: Async.Error
+Async.Closed :: Async.Error
+Async.ForMillis :: u64 -&gt; Async.Wait
+Async.ForTask :: Async.Token -&gt; u64 -&gt; Async.Wait
+Async.Forever :: Async.Wait
+Async.InvalidCapacity :: Async.Error
+Async.NoWait :: Async.Wait
+Async.SpawnFailed :: Async.Error
+Async.Timeout :: Async.Error
+Async.UntilCancelled :: Async.Token -&gt; Async.Wait
+Async.WouldBlock :: Async.Error
+Async.await :: Async.Task(a) -&gt; Async.Wait -&gt;{IO} Result(Async.Error, a)
+Async.cancel :: Async.Task(a) -&gt;{IO} bool
+Async.cancelled :: Async.Token -&gt;{IO} bool
+Async.close :: Async.Channel(a) -&gt;{IO} bool
+Async.receive :: Async.Channel(a) -&gt; Async.Wait -&gt;{IO} Result(Async.Error, a)
+Async.runFor :: u64 -&gt; (Async.Token -&gt;{IO} a) -&gt;{IO} Result(Async.Error, a)
+Async.send :: Async.Channel(a) -&gt; a -&gt; Async.Wait -&gt;{IO} Result(Async.Error, ())
+Async.withChannel :: usize -&gt; (Async.Channel(a) -&gt;{IO} b) -&gt;{IO} Result(Async.Error, b)
+Async.withTask :: (Async.Token -&gt;{IO} a) -&gt; (Async.Task(a) -&gt;{IO} b) -&gt;{IO} Result(Async.Error, b)
+</code></pre></div><h2 id="locales-and-plural-rules">Locales and plural rules</h2>
+<p><code>Locale.named</code> looks up <a href="https://github.com/unicode-org/cldr-json/tree/49.0.0">Unicode CLDR 49</a> data. Lookup ignores ASCII case and treats underscores as hyphens. The 657 locale IDs and their default-script and region aliases cover 1,758 names. <code>Locale.name</code> returns the table ID, so <code>en-US</code> resolves to <code>en</code>. Unknown names return <code>None</code>. Lookup ignores the host locale.</p>
+<p><code>Locale.integer</code>, <code>Locale.bigInt</code> and <code>Locale.decimal</code> localize grouping, digits, minus signs and decimal separators. Decimal output preserves scale. Round first with <code>Decimal.rescale</code> if needed. <code>Locale.shortDate</code> uses the local Gregorian short date format, which can omit the century. Use full years for data interchange.</p>
+<p><code>Locale.cardinal</code> and <code>Locale.ordinal</code> select <a href="https://unicode.org/reports/tr35/tr35-79/tr35-numbers.html#Language_Plural_Rules">Unicode plural categories</a>. English cardinal <code>1</code> belongs to <code>One</code>, but <code>1.0</code> belongs to <code>Other</code>. See <a href="../source/examples/locale.eidos.html">number, date and ordinal examples</a>.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Locale.Few :: Locale.Category
+Locale.Many :: Locale.Category
+Locale.One :: Locale.Category
+Locale.Other :: Locale.Category
+Locale.Two :: Locale.Category
+Locale.Zero :: Locale.Category
+Locale.bigInt :: Locale.Locale -&gt; BigInt.BigInt -&gt; Text
+Locale.cardinal :: Locale.Locale -&gt; Decimal.Decimal -&gt; Locale.Category
+Locale.decimal :: Locale.Locale -&gt; Decimal.Decimal -&gt; Text
+Locale.integer :: Locale.Locale -&gt; a -&gt; Text where ScalarInteger(a)
+Locale.name :: Locale.Locale -&gt; Text
+Locale.named :: Text -&gt; Option(Locale.Locale)
+Locale.ordinal :: Locale.Locale -&gt; Decimal.Decimal -&gt; Locale.Category
+Locale.shortDate :: Locale.Locale -&gt; Calendar.Date -&gt; Text
+Locale.version :: () -&gt; Text
+</code></pre></div><p>The <a href="../source/runtime/generate_locales.py.html">generator</a> checks the SHA-256 digest of the <a href="https://codeload.github.com/unicode-org/cldr-json/zip/refs/tags/49.0.0">CLDR 49 archive</a>. The <a href="../source/tests/locale/verify.py.html">verification script</a> checks 24,515 results against the data and plural samples. Save the archive as <code>target/cldr-49.zip</code> before running the following commands.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python -B runtime/generate_locales.py target/cldr-49.zip
+rustc --edition 2024 -O tests/locale/verify.rs -o target/verify-locales.exe
+python -B tests/locale/verify.py target/cldr-49.zip target/verify-locales.exe
+</code></pre></div><h2 id="compression">Compression</h2>
+<p><code>Compression.compress</code> supports <a href="https://www.rfc-editor.org/rfc/rfc1951">DEFLATE</a>, <a href="https://www.rfc-editor.org/rfc/rfc1950">zlib</a> and <a href="https://www.rfc-editor.org/rfc/rfc1952">gzip</a>. The encoder chooses the shorter of fixed Huffman coding and stored blocks. It sets the gzip modification time to zero. The decoder also accepts dynamic Huffman coding. Both operate on complete byte arrays.</p>
+<p>The second argument to <code>Compression.decompress</code> caps the number of output bytes. The decoder checks structure and total size before allocating output and validating its contents. Concatenated gzip members share a limit but have independent windows and checksums. Raw DEFLATE lacks a checksum. The decoder rejects zlib preset dictionaries and trailing data.</p>
+<p><code>Compression.At</code> reports a zero-based input byte offset and a reason. Truncation points to the input length. Checksum failures point to the checksum field. The <a href="../source/examples/compression.eidos.html">compression example</a> round-trips all three formats.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Compression.At :: usize -&gt; Compression.Reason -&gt; Compression.Error
+Compression.ChecksumMismatch :: Compression.Reason
+Compression.Deflate :: Compression.Format
+Compression.Gzip :: Compression.Format
+Compression.InvalidBlock :: Compression.Reason
+Compression.InvalidDistance :: Compression.Reason
+Compression.InvalidHeader :: Compression.Reason
+Compression.InvalidTree :: Compression.Reason
+Compression.OutputLimit :: Compression.Reason
+Compression.TrailingInput :: Compression.Reason
+Compression.Truncated :: Compression.Reason
+Compression.UnsupportedDictionary :: Compression.Reason
+Compression.Zlib :: Compression.Format
+Compression.compress :: Compression.Format -&gt; Array(u8) -&gt; Result(Compression.Error, Array(u8))
+Compression.decompress :: Compression.Format -&gt; usize -&gt; Array(u8) -&gt; Result(Compression.Error, Array(u8))
+</code></pre></div><p>The <a href="../source/tests/compression/verify.py.html">verification script</a> checks 2,927 results against Python with zlib 1.3.1. Build the <a href="../source/tests/compression/verify.rs.html">test program</a> and run the following commands from the repository root.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>rustc --edition 2024 -O tests/compression/verify.rs -o target/verify-codec.exe
+python -B tests/compression/verify.py target/verify-codec.exe
+</code></pre></div><h2 id="encodings">Encodings</h2>
+<p>The <a href="../source/examples/encoding.eidos.html">encoding example</a> covers binary data, URI components and UTF-16 byte order. The <a href="../source/stdlib/encoding.eidos.html">module</a> produces uppercase Base16, padded Base32 and Base64, and unpadded Base64Url according to <a href="https://www.rfc-editor.org/rfc/rfc4648">RFC 4648</a>. Decoding accepts lowercase hexadecimal digits and rejects invalid characters, lengths, padding and nonzero unused bits.</p>
+<p><code>Encoding.percentEncode</code> preserves <a href="https://www.rfc-editor.org/rfc/rfc3986#section-2.3">RFC 3986 unreserved characters</a>. <code>Encoding.percentDecode</code> treats a plus sign as a literal byte. UTF-16 conversion uses the requested byte order and preserves any byte order mark. Error offsets count bytes from zero.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Encoding.At :: usize -&gt; Encoding.Reason -&gt; Encoding.Error
+Encoding.Base16 :: Encoding.Alphabet
+Encoding.Base32 :: Encoding.Alphabet
+Encoding.Base64 :: Encoding.Alphabet
+Encoding.Base64Url :: Encoding.Alphabet
+Encoding.InvalidCharacter :: Encoding.Reason
+Encoding.InvalidLength :: Encoding.Reason
+Encoding.InvalidPadding :: Encoding.Reason
+Encoding.InvalidSurrogate :: Encoding.Reason
+Encoding.NonZeroPadBits :: Encoding.Reason
+Encoding.decode :: Encoding.Alphabet -&gt; Text -&gt; Result(Encoding.Error, Array(u8))
+Encoding.encode :: Encoding.Alphabet -&gt; Array(u8) -&gt; Text
+Encoding.fromUtf16BE :: Array(u8) -&gt; Result(Encoding.Error, Text)
+Encoding.fromUtf16LE :: Array(u8) -&gt; Result(Encoding.Error, Text)
+Encoding.percentDecode :: Text -&gt; Result(Encoding.Error, Array(u8))
+Encoding.percentEncode :: Array(u8) -&gt; Text
+Encoding.utf16BE :: Text -&gt; Array(u8)
+Encoding.utf16LE :: Text -&gt; Array(u8)
+</code></pre></div><h2 id="regular-expressions">Regular expressions</h2>
+<p><code>Regex.find</code> selects the leftmost match, breaking ties by length. Results use half-open UTF-8 byte ranges. <code>Regex.matches</code> requires the entire input to match. <code>Regex.isMatch</code> accepts a match anywhere. After an empty match <code>Regex.findAll</code> advances one Unicode scalar and includes a trailing empty match. See the <a href="../source/examples/regex.eidos.html">regex example</a>.</p>
+<p>The <a href="../source/stdlib/regex.eidos.html">pattern compiler</a> supports grouping, alternatives, dot, character classes and their negations, ranges, anchors, word boundaries and repetition. <code>*</code>, <code>+</code>, <code>?</code>, <code>{n}</code>, <code>{n,}</code> and <code>{n,m}</code> apply to the preceding atom or group. Dot excludes U+000A. <code>\d</code>, <code>\w</code> and <code>\s</code> use ASCII classes. Uppercase escapes select their complements. Literals and ranges match Unicode scalars. Groups are noncapturing. Backreferences, lookaround and lazy quantifiers are unsupported. Explicit repeat counts and compiled instructions each have a limit of 65,535. The final instruction counts separately.</p>
+<p><code>Regex.split</code> keeps empty fields. <code>Regex.replaceAll</code> inserts literal text. <code>Regex.replaceWith</code> calls its transformation in input order and preserves its effects. Compilation errors use <code>Regex.At</code> with a pattern byte offset and reason.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Regex.At :: usize -&gt; Regex.Reason -&gt; Regex.Error
+Regex.EmptyClass :: Regex.Reason
+Regex.InvalidBoundary :: Regex.Reason
+Regex.InvalidEscape :: Regex.Reason
+Regex.InvalidRange :: Regex.Reason
+Regex.InvalidRepeat :: Regex.Reason
+Regex.MissingOperand :: Regex.Reason
+Regex.TooLarge :: Regex.Reason
+Regex.UnclosedClass :: Regex.Reason
+Regex.UnclosedGroup :: Regex.Reason
+Regex.UnexpectedClose :: Regex.Reason
+Regex.compile :: Text -&gt; Result(Regex.Error, Regex.Regex)
+Regex.find :: Regex.Regex -&gt; Text -&gt; Option((usize, usize))
+Regex.findAll :: Regex.Regex -&gt; Text -&gt; Array((usize, usize))
+Regex.isMatch :: Regex.Regex -&gt; Text -&gt; bool
+Regex.matches :: Regex.Regex -&gt; Text -&gt; bool
+Regex.replaceAll :: Regex.Regex -&gt; Text -&gt; Text -&gt; Text
+Regex.replaceWith :: Regex.Regex -&gt; (Text -&gt;{e0} Text) -&gt; Text -&gt;{e0} Text
+Regex.split :: Regex.Regex -&gt; Text -&gt; Array(Text)
+</code></pre></div><h2 id="parser-combinators">Parser combinators</h2>
+<p>The <a href="../source/stdlib/parser.eidos.html">parser module</a> supports optional input, bounded and unbounded repetition, separated lists, delimiters, literals, lookahead and end-of-input checks. <code>tryOptional</code> and <code>trySepBy</code> accept empty input only after an ordinary mismatch at the current position. A missing element after a separator reports the element's error position. Successful <code>tryLookAhead</code> preserves the position. <code>tryMany1</code> and <code>trySepBy1</code> report <code>NoProgress</code> if a repetition consumes nothing. A fixed <code>tryCount</code> can safely repeat such a parser.</p>
+<p>A parser returns a value and the next index. <code>satisfy</code> checks one element and <code>token</code> matches an exact value. <code>pair</code> runs two parsers in sequence. <code>choice</code> retries at the original index after failure. <code>map</code> transforms a result and <code>bind</code> selects the next parser. <code>run</code> validates the position, <code>many</code> rejects success without progress and <code>parseAll</code> rejects trailing input.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Parser.At :: usize -&gt; Parser.Reason -&gt; Parser.Error
+Parser.EndOfInput :: Parser.Reason
+Parser.Expected :: Text -&gt; Parser.Reason
+Parser.InvalidCursor :: usize -&gt; Parser.Reason
+Parser.InvalidPosition :: Parser.Reason
+Parser.NoProgress :: Parser.Reason
+Parser.TrailingInput :: Parser.Reason
+Parser.UnexpectedToken :: Parser.Reason
+Parser.bind :: (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; (b -&gt; Array(a) -&gt; usize -&gt; Option((c, usize))) -&gt; Array(a) -&gt; usize -&gt; Option((c, usize))
+Parser.choice :: (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(a) -&gt; usize -&gt; Option((b, usize))
+Parser.fromOption :: Text -&gt; (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))
+Parser.label :: Text -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))
+Parser.many :: (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(a) -&gt; usize -&gt; Option((Array(b), usize))
+Parser.map :: (a -&gt; b) -&gt; (Array(c) -&gt; usize -&gt; Option((a, usize))) -&gt; Array(c) -&gt; usize -&gt; Option((b, usize))
+Parser.pair :: (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Option((c, usize))) -&gt; Array(a) -&gt; usize -&gt; Option(((b, c), usize))
+Parser.parseAll :: (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(a) -&gt; Option(b)
+Parser.run :: (Array(a) -&gt; usize -&gt; Option((b, usize))) -&gt; Array(a) -&gt; usize -&gt; Option((b, usize))
+Parser.satisfy :: (a -&gt; bool) -&gt; Array(a) -&gt; usize -&gt; Option((a, usize))
+Parser.token :: a -&gt; Array(a) -&gt; usize -&gt; Option((a, usize)) where Equatable(a)
+Parser.tryBetween :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))) -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (d, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))
+Parser.tryBind :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; (b -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))
+Parser.tryChoice :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))
+Parser.tryCount :: usize -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Array(b), usize))
+Parser.tryEnd :: Array(a) -&gt; usize -&gt; Result(Parser.Error, ((), usize))
+Parser.tryLiteral :: Array(a) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Array(a), usize)) where Equatable(a)
+Parser.tryLookAhead :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))
+Parser.tryMany :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Array(b), usize))
+Parser.tryMany1 :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Array(b), usize))
+Parser.tryMap :: (a -&gt; b) -&gt; (Array(c) -&gt; usize -&gt; Result(Parser.Error, (a, usize))) -&gt; Array(c) -&gt; usize -&gt; Result(Parser.Error, (b, usize))
+Parser.tryOptional :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Option(b), usize))
+Parser.tryPair :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, ((b, c), usize))
+Parser.tryParseAll :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; Result(Parser.Error, b)
+Parser.tryRun :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))
+Parser.trySatisfy :: (a -&gt; bool) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (a, usize))
+Parser.trySepBy :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Array(b), usize))
+Parser.trySepBy1 :: (Array(a) -&gt; usize -&gt; Result(Parser.Error, (b, usize))) -&gt; (Array(a) -&gt; usize -&gt; Result(Parser.Error, (c, usize))) -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (Array(b), usize))
+Parser.tryToken :: a -&gt; Array(a) -&gt; usize -&gt; Result(Parser.Error, (a, usize)) where Equatable(a)
+</code></pre></div><h2 id="compile-time-syntax-and-reflection">Compile-time syntax and reflection</h2>
+<p><a href="macros.html">Macros</a> manipulate syntax trees at compile time. <code>isLiteral</code>, <code>isIdentifier</code> and <code>isEmpty</code> inspect inputs. <code>split</code> separates top-level tokens and <code>parse</code> converts a token tree to an expression. <code>fresh</code> produces a distinct name. Use <code>integer</code>, <code>text</code>, <code>tuple</code>, <code>lambda</code>, <code>apply</code>, <code>call</code> and <code>cases</code> to build syntax nodes. <code>resource</code> reads a text resource declared in the manifest.</p>
+<p><code>reflect</code>, <code>variants</code>, <code>typeOf</code> and <code>fieldName</code> use the <a href="../source/stdlib/reflection.eidos.html">reflection types</a> to describe declarations, constructors and fields. <code>atField</code> associates an expression with a field's source location. <code>error</code>, <code>fail</code>, <code>failDeclaration</code> and <code>failField</code> report errors on token trees, expressions, declarations and fields respectively.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Syntax.apply :: Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.atField :: (Syntax(Expr), i32) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.call :: Syntax(Expr) -&gt; List(Syntax(Expr)) -&gt; Syntax(Expr)
+Syntax.cases :: List((List(Syntax(Expr)), Syntax(Expr))) -&gt; Syntax(Expr)
+Syntax.error :: Syntax(Tokens) -&gt; Text -&gt; Syntax(Expr)
+Syntax.fail :: Text -&gt; Syntax(Expr)
+Syntax.failDeclaration :: Text -&gt; Implementation(Syntax(Expr))
+Syntax.failField :: (Syntax(Expr), i32) -&gt; Text -&gt; Syntax(Expr)
+Syntax.fieldName :: (Syntax(Expr), i32) -&gt; Text
+Syntax.fresh :: () -&gt; Syntax(Expr)
+Syntax.integer :: i32 -&gt; Syntax(Expr)
+Syntax.isEmpty :: Syntax(Tokens) -&gt; bool
+Syntax.isIdentifier :: Syntax(Expr) -&gt; bool
+Syntax.isLiteral :: Syntax(Expr) -&gt; bool
+Syntax.lambda :: Syntax(Expr) -&gt; Syntax(Expr) -&gt; Syntax(Expr)
+Syntax.parse :: Syntax(Tokens) -&gt; Syntax(Expr)
+Syntax.reflect :: Syntax(Expr) -&gt; Declaration(Syntax(Expr))
+Syntax.resource :: Text -&gt; Text
+Syntax.split :: Syntax(Tokens) -&gt; Text -&gt; Option((Syntax(Tokens), Syntax(Tokens)))
+Syntax.text :: Text -&gt; Syntax(Expr)
+Syntax.tuple :: List(Syntax(Expr)) -&gt; Syntax(Expr)
+Syntax.typeOf :: Syntax(Expr) -&gt; FieldType
+Syntax.variants :: (Syntax(Expr), i32) -&gt; FieldType -&gt; List(Variant(Syntax(Expr)))
+</code></pre></div><p><a href="../source/stdlib/syntax.eidos.html">Standard syntax macros</a> include sequential binding with <code>@do</code>, pipelines with <code>@pipe</code>, short-circuit selection with <code>@when</code>, array comprehensions with <code>@collect</code> and vector width queries with <code>@lanesOf</code>. The <a href="../source/stdlib/derive.eidos.html">declaration macros</a> derive <code>Functor</code>, <code>Accessors</code>, <code>Serialize</code> and <code>Deserialize</code>. The compiler also handles constant evaluation with <code>@eval</code>, type names with <code>@typeName</code> and dynamic protocol packaging with <code>@pack</code>.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#protocols-and-serialization">Protocols and serialization</a><a href="#unicode-and-json">Unicode and JSON</a><a href="#options-and-results">Options and results</a><a href="#command-line-and-text">Command line and text</a><a href="#arrays-and-lists">Arrays and lists</a><a href="#queues-maps-and-sets">Queues, maps and sets</a><a href="#hash-maps-and-hash-sets">Hash maps and hash sets</a><a href="#graphs-and-nodes">Graphs and nodes</a><a href="#arbitrary-precision-integers">Arbitrary-precision integers</a><a href="#arbitrary-precision-decimals">Arbitrary-precision decimals</a><a href="#numbers-and-vectors">Numbers and vectors</a><a href="#dates-time-and-time-zones">Dates, time and time zones</a><a href="#random-numbers">Random numbers</a><a href="#environment-directories-and-processes">Environment, directories and processes</a><a href="#paths">Paths</a><a href="#files-parallel-computation-and-foreign-callbacks">Files, parallel computation and foreign callbacks</a><a href="#networking">Networking</a><a href="#tasks-and-channels">Tasks and channels</a><a href="#locales-and-plural-rules">Locales and plural rules</a><a href="#compression">Compression</a><a href="#encodings">Encodings</a><a href="#regular-expressions">Regular expressions</a><a href="#parser-combinators">Parser combinators</a><a href="#compile-time-syntax-and-reflection">Compile-time syntax and reflection</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

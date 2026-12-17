@@ -1,0 +1,97 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/unicode/verify.rs · Eidos</title><meta name="description" content="Eidos · tests/unicode/verify.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/unicode/verify.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Standalone verification against Unicode 17.0.0 conformance data.</span>
+<span id="L2">#[path = &quot;../../runtime/unicode_core.rs&quot;]</span>
+<span id="L3">mod ucd;</span>
+<span id="L4"></span>
+<span id="L5">fn decode(points: &amp;str) -&gt; String {</span>
+<span id="L6">    points</span>
+<span id="L7">        .split_whitespace()</span>
+<span id="L8">        .map(|s| char::from_u32(u32::from_str_radix(s, 16).unwrap()).unwrap())</span>
+<span id="L9">        .collect()</span>
+<span id="L10">}</span>
+<span id="L11"></span>
+<span id="L12">fn main() {</span>
+<span id="L13">    let root = std::path::PathBuf::from(std::env::args_os().nth(1).expect(&quot;UCD directory&quot;));</span>
+<span id="L14">    let mut checks = 0usize;</span>
+<span id="L15">    for name in [</span>
+<span id="L16">        &quot;NormalizationTest.txt&quot;,</span>
+<span id="L17">        &quot;auxiliary/GraphemeBreakTest.txt&quot;,</span>
+<span id="L18">        &quot;CaseFolding.txt&quot;,</span>
+<span id="L19">    ] {</span>
+<span id="L20">        let data = std::fs::read_to_string(root.join(name)).unwrap();</span>
+<span id="L21">        assert!(data.lines().next().unwrap().contains(&quot;17.0.0&quot;));</span>
+<span id="L22">        for (i, line) in data.lines().enumerate() {</span>
+<span id="L23">            let data = line.split('#').next().unwrap().trim();</span>
+<span id="L24">            if data.is_empty() || data.starts_with('@') {</span>
+<span id="L25">                continue;</span>
+<span id="L26">            }</span>
+<span id="L27">            let mut verify = |mode, input: &amp;str, expected: &amp;str| {</span>
+<span id="L28">                let mut work = vec![0; ucd::workspace(mode, input)];</span>
+<span id="L29">                assert_eq!(</span>
+<span id="L30">                    ucd::convert(mode, input, &amp;mut work),</span>
+<span id="L31">                    expected,</span>
+<span id="L32">                    &quot;{name} line {} mode {mode}&quot;,</span>
+<span id="L33">                    i + 1</span>
+<span id="L34">                );</span>
+<span id="L35">                checks += 1;</span>
+<span id="L36">            };</span>
+<span id="L37">            match name {</span>
+<span id="L38">                &quot;NormalizationTest.txt&quot; =&gt; {</span>
+<span id="L39">                    let forms = data.split(';').take(5).map(decode).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L40">                    for (j, s) in forms.iter().enumerate() {</span>
+<span id="L41">                        verify(0, s, &amp;forms[if j &lt; 3 { 2 } else { 4 }]);</span>
+<span id="L42">                        verify(1, s, &amp;forms[if j &lt; 3 { 1 } else { 3 }]);</span>
+<span id="L43">                        verify(2, s, &amp;forms[4]);</span>
+<span id="L44">                        verify(3, s, &amp;forms[3]);</span>
+<span id="L45">                    }</span>
+<span id="L46">                }</span>
+<span id="L47">                &quot;CaseFolding.txt&quot; =&gt; {</span>
+<span id="L48">                    let row = data.split(';').map(str::trim).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L49">                    if matches!(row[1], &quot;C&quot; | &quot;F&quot;) {</span>
+<span id="L50">                        verify(4, &amp;decode(row[0]), &amp;decode(row[2]));</span>
+<span id="L51">                    }</span>
+<span id="L52">                }</span>
+<span id="L53">                _ =&gt; {</span>
+<span id="L54">                    let parts = data</span>
+<span id="L55">                        .split('÷')</span>
+<span id="L56">                        .map(|s| decode(&amp;s.replace('×', &quot; &quot;)))</span>
+<span id="L57">                        .filter(|x| !x.is_empty())</span>
+<span id="L58">                        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L59">                    let input = parts.concat();</span>
+<span id="L60">                    assert_eq!(</span>
+<span id="L61">                        ucd::graphemes(&amp;input).collect::&lt;Vec&lt;_&gt;&gt;(),</span>
+<span id="L62">                        parts,</span>
+<span id="L63">                        &quot;{name} line {}&quot;,</span>
+<span id="L64">                        i + 1</span>
+<span id="L65">                    );</span>
+<span id="L66">                    checks += 1;</span>
+<span id="L67">                }</span>
+<span id="L68">            }</span>
+<span id="L69">        }</span>
+<span id="L70">    }</span>
+<span id="L71">    println!(&quot;{checks} Unicode conformance checks passed&quot;);</span>
+<span id="L72">}</span>
+<span id="L73"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

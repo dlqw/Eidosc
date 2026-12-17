@@ -1,0 +1,239 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/file.rs · Eidos</title><meta name="description" content="Eidos · runtime/file.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/file.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Binary-mode streams keep UTF-8 data and line endings identical across</span>
+<span id="L2">//! platforms. The caller owns a stream only for the duration of a callback.</span>
+<span id="L3">use super::c_void;</span>
+<span id="L4">#[cfg(not(windows))]</span>
+<span id="L5">use core::ffi::c_char;</span>
+<span id="L6">use core::ffi::c_int;</span>
+<span id="L7">unsafe extern &quot;C&quot; {</span>
+<span id="L8">    fn malloc(bytes: usize) -&gt; *mut c_void;</span>
+<span id="L9">    fn free(p: *mut c_void);</span>
+<span id="L10">    #[cfg(windows)]</span>
+<span id="L11">    fn _wfopen(path: *const u16, mode: *const u16) -&gt; *mut c_void;</span>
+<span id="L12">    #[cfg(not(windows))]</span>
+<span id="L13">    fn fopen(path: *const c_char, mode: *const c_char) -&gt; *mut c_void;</span>
+<span id="L14">    fn fread(dst: *mut u8, size: usize, count: usize, file: *mut c_void) -&gt; usize;</span>
+<span id="L15">    fn fwrite(data: *const u8, size: usize, count: usize, file: *mut c_void) -&gt; usize;</span>
+<span id="L16">    fn ferror(file: *mut c_void) -&gt; c_int;</span>
+<span id="L17">    fn fflush(file: *mut c_void) -&gt; c_int;</span>
+<span id="L18">    fn fclose(file: *mut c_void) -&gt; c_int;</span>
+<span id="L19">}</span>
+<span id="L20"></span>
+<span id="L21">#[cfg(windows)]</span>
+<span id="L22">type Unit = u16;</span>
+<span id="L23">#[cfg(not(windows))]</span>
+<span id="L24">type Unit = c_char;</span>
+<span id="L25"></span>
+<span id="L26">/// # Safety</span>
+<span id="L27">/// The path is a readable UTF-8 byte slice. Each non-null result must be</span>
+<span id="L28">/// closed exactly once after the last read or write.</span>
+<span id="L29">#[unsafe(no_mangle)]</span>
+<span id="L30">pub unsafe extern &quot;C&quot; fn eidos_rt_open(data: *const u8, len: usize, mode: u32) -&gt; *mut c_void {</span>
+<span id="L31">    // SAFETY: same lifetime and representation as open_impl.</span>
+<span id="L32">    unsafe { open_impl(data, len, mode, &amp;mut 0) }</span>
+<span id="L33">}</span>
+<span id="L34"></span>
+<span id="L35">/// # Safety</span>
+<span id="L36">/// The slice and ownership rules of eidos_rt_open apply. The caller</span>
+<span id="L37">/// supplies an exclusive, aligned output slot for the failure code.</span>
+<span id="L38">#[unsafe(no_mangle)]</span>
+<span id="L39">pub unsafe extern &quot;C&quot; fn eidos_rt_try_open(</span>
+<span id="L40">    data: *const u8,</span>
+<span id="L41">    len: usize,</span>
+<span id="L42">    mode: u32,</span>
+<span id="L43">    error: *mut u32,</span>
+<span id="L44">) -&gt; *mut c_void {</span>
+<span id="L45">    // SAFETY: the caller owns the output slot across the call.</span>
+<span id="L46">    unsafe { open_impl(data, len, mode, &amp;mut *error) }</span>
+<span id="L47">}</span>
+<span id="L48"></span>
+<span id="L49">fn open_failure() -&gt; u32 {</span>
+<span id="L50">    #[cfg(any(</span>
+<span id="L51">        windows,</span>
+<span id="L52">        target_os = &quot;linux&quot;,</span>
+<span id="L53">        target_os = &quot;android&quot;,</span>
+<span id="L54">        target_vendor = &quot;apple&quot;,</span>
+<span id="L55">        target_os = &quot;freebsd&quot;</span>
+<span id="L56">    ))]</span>
+<span id="L57">    {</span>
+<span id="L58">        unsafe extern &quot;C&quot; {</span>
+<span id="L59">            #[cfg_attr(windows, link_name = &quot;_errno&quot;)]</span>
+<span id="L60">            #[cfg_attr(target_os = &quot;linux&quot;, link_name = &quot;__errno_location&quot;)]</span>
+<span id="L61">            #[cfg_attr(target_os = &quot;android&quot;, link_name = &quot;__errno&quot;)]</span>
+<span id="L62">            #[cfg_attr(</span>
+<span id="L63">                any(target_vendor = &quot;apple&quot;, target_os = &quot;freebsd&quot;),</span>
+<span id="L64">                link_name = &quot;__error&quot;</span>
+<span id="L65">            )]</span>
+<span id="L66">            fn errno_address() -&gt; *mut c_int;</span>
+<span id="L67">        }</span>
+<span id="L68">        // SAFETY: the CRT supplies the current thread's errno slot.</span>
+<span id="L69">        match unsafe { *errno_address() } {</span>
+<span id="L70">            22 =&gt; 1,     // EINVAL</span>
+<span id="L71">            2 =&gt; 2,      // ENOENT</span>
+<span id="L72">            17 =&gt; 3,     // EEXIST</span>
+<span id="L73">            1 | 13 =&gt; 4, // EPERM or EACCES</span>
+<span id="L74">            _ =&gt; 5,</span>
+<span id="L75">        }</span>
+<span id="L76">    }</span>
+<span id="L77">    #[cfg(not(any(</span>
+<span id="L78">        windows,</span>
+<span id="L79">        target_os = &quot;linux&quot;,</span>
+<span id="L80">        target_os = &quot;android&quot;,</span>
+<span id="L81">        target_vendor = &quot;apple&quot;,</span>
+<span id="L82">        target_os = &quot;freebsd&quot;</span>
+<span id="L83">    )))]</span>
+<span id="L84">    {</span>
+<span id="L85">        5</span>
+<span id="L86">    }</span>
+<span id="L87">}</span>
+<span id="L88"></span>
+<span id="L89">unsafe fn open_impl(data: *const u8, len: usize, mode: u32, error: &amp;mut u32) -&gt; *mut c_void {</span>
+<span id="L90">    *error = 1;</span>
+<span id="L91">    let null = core::ptr::null_mut();</span>
+<span id="L92">    // SAFETY: the compiler lends the path until this function returns.</span>
+<span id="L93">    let bytes = unsafe { core::slice::from_raw_parts(data, len) };</span>
+<span id="L94">    if mode &gt; 2 || bytes.is_empty() || bytes.contains(&amp;0) {</span>
+<span id="L95">        return null;</span>
+<span id="L96">    }</span>
+<span id="L97">    let Ok(text) = core::str::from_utf8(bytes) else {</span>
+<span id="L98">        return null;</span>
+<span id="L99">    };</span>
+<span id="L100">    *error = 5;</span>
+<span id="L101">    // A UTF-8 string never requires more UTF-16 units than its byte length.</span>
+<span id="L102">    let Some(size) = len</span>
+<span id="L103">        .checked_add(1)</span>
+<span id="L104">        .and_then(|n| n.checked_mul(size_of::&lt;Unit&gt;()))</span>
+<span id="L105">        .filter(|&amp;n| n &lt;= isize::MAX as usize)</span>
+<span id="L106">    else {</span>
+<span id="L107">        return null;</span>
+<span id="L108">    };</span>
+<span id="L109">    // SAFETY: the allocation includes space for a trailing zero. Both CRT</span>
+<span id="L110">    // variants finish using the path and mode before returning.</span>
+<span id="L111">    unsafe {</span>
+<span id="L112">        let path = malloc(size).cast::&lt;Unit&gt;();</span>
+<span id="L113">        if path.is_null() {</span>
+<span id="L114">            return null;</span>
+<span id="L115">        }</span>
+<span id="L116">        #[cfg(windows)]</span>
+<span id="L117">        let result = {</span>
+<span id="L118">            let mut dest = path;</span>
+<span id="L119">            for unit in text.encode_utf16() {</span>
+<span id="L120">                dest.write(unit);</span>
+<span id="L121">                dest = dest.add(1);</span>
+<span id="L122">            }</span>
+<span id="L123">            dest.write(0);</span>
+<span id="L124">            let mode = [</span>
+<span id="L125">                if mode == 0 { b'r' as u16 } else { b'w' as u16 },</span>
+<span id="L126">                b'b' as u16,</span>
+<span id="L127">                if mode == 2 { b'x' as u16 } else { 0 },</span>
+<span id="L128">                0,</span>
+<span id="L129">            ];</span>
+<span id="L130">            _wfopen(path, mode.as_ptr())</span>
+<span id="L131">        };</span>
+<span id="L132">        #[cfg(not(windows))]</span>
+<span id="L133">        let result = {</span>
+<span id="L134">            path.copy_from_nonoverlapping(text.as_ptr().cast(), len);</span>
+<span id="L135">            path.add(len).write(0);</span>
+<span id="L136">            // Linux child processes must not inherit a stream outside its scope.</span>
+<span id="L137">            #[cfg(target_os = &quot;linux&quot;)]</span>
+<span id="L138">            let flags = match mode {</span>
+<span id="L139">                0 =&gt; c&quot;rbe&quot;,</span>
+<span id="L140">                1 =&gt; c&quot;wbe&quot;,</span>
+<span id="L141">                _ =&gt; c&quot;wbxe&quot;,</span>
+<span id="L142">            };</span>
+<span id="L143">            #[cfg(not(target_os = &quot;linux&quot;))]</span>
+<span id="L144">            let flags = match mode {</span>
+<span id="L145">                0 =&gt; c&quot;rb&quot;,</span>
+<span id="L146">                1 =&gt; c&quot;wb&quot;,</span>
+<span id="L147">                _ =&gt; c&quot;wbx&quot;,</span>
+<span id="L148">            };</span>
+<span id="L149">            fopen(path, flags.as_ptr())</span>
+<span id="L150">        };</span>
+<span id="L151">        *error = if result.is_null() { open_failure() } else { 0 };</span>
+<span id="L152">        free(path.cast());</span>
+<span id="L153">        result</span>
+<span id="L154">    }</span>
+<span id="L155">}</span>
+<span id="L156">/// # Safety</span>
+<span id="L157">/// The caller lends a live readable stream and a writable destination</span>
+<span id="L158">/// of at least count bytes. The returned prefix is initialized on success.</span>
+<span id="L159">#[unsafe(no_mangle)]</span>
+<span id="L160">pub unsafe extern &quot;C&quot; fn eidos_rt_read_block(</span>
+<span id="L161">    file: *mut c_void,</span>
+<span id="L162">    dst: *mut u8,</span>
+<span id="L163">    count: usize,</span>
+<span id="L164">) -&gt; isize {</span>
+<span id="L165">    // SAFETY: the caller retains exclusive access to both stream and buffer.</span>
+<span id="L166">    let n = unsafe { fread(dst, 1, count, file) };</span>
+<span id="L167">    if n &lt; count &amp;&amp; unsafe { ferror(file) } != 0 {</span>
+<span id="L168">        -1</span>
+<span id="L169">    } else {</span>
+<span id="L170">        n as isize</span>
+<span id="L171">    }</span>
+<span id="L172">}</span>
+<span id="L173">/// # Safety</span>
+<span id="L174">/// The entire byte slice must be initialized and readable.</span>
+<span id="L175">#[unsafe(no_mangle)]</span>
+<span id="L176">pub unsafe extern &quot;C&quot; fn eidos_rt_utf8(data: *const u8, len: usize) -&gt; u32 {</span>
+<span id="L177">    // SAFETY: the unpublished buffer is held until validation finishes.</span>
+<span id="L178">    u32::from(core::str::from_utf8(unsafe { core::slice::from_raw_parts(data, len) }).is_ok())</span>
+<span id="L179">}</span>
+<span id="L180">/// # Safety</span>
+<span id="L181">/// The caller lends a writable stream and a readable byte slice.</span>
+<span id="L182">#[unsafe(no_mangle)]</span>
+<span id="L183">pub unsafe extern &quot;C&quot; fn eidos_rt_write(file: *mut c_void, data: *const u8, len: usize) -&gt; u32 {</span>
+<span id="L184">    // SAFETY: the stream and input remain valid across both CRT calls.</span>
+<span id="L185">    unsafe { u32::from(fwrite(data, 1, len, file) == len &amp;&amp; fflush(file) == 0) }</span>
+<span id="L186">}</span>
+<span id="L187">/// # Safety</span>
+<span id="L188">/// The handle is non-null, open, and no longer borrowed.</span>
+<span id="L189">#[unsafe(no_mangle)]</span>
+<span id="L190">pub unsafe extern &quot;C&quot; fn eidos_rt_close(file: *mut c_void) {</span>
+<span id="L191">    // SAFETY: scoped calls transfer the handle here exactly once.</span>
+<span id="L192">    unsafe {</span>
+<span id="L193">        fclose(file);</span>
+<span id="L194">    }</span>
+<span id="L195">}</span>
+<span id="L196"></span>
+<span id="L197">/// # Safety</span>
+<span id="L198">/// The handle is open and exclusively transferred to this function.</span>
+<span id="L199">#[unsafe(no_mangle)]</span>
+<span id="L200">pub unsafe extern &quot;C&quot; fn eidos_rt_try_close(file: *mut c_void) -&gt; u32 {</span>
+<span id="L201">    // SAFETY: the scope consumes the handle once even on error.</span>
+<span id="L202">    u32::from(unsafe { fclose(file) } == 0)</span>
+<span id="L203">}</span>
+<span id="L204"></span>
+<span id="L205">/// # Safety</span>
+<span id="L206">/// The byte slice must be initialized and readable for the entire call.</span>
+<span id="L207">#[unsafe(no_mangle)]</span>
+<span id="L208">pub unsafe extern &quot;C&quot; fn eidos_rt_valid_prefix(data: *const u8, len: usize) -&gt; usize {</span>
+<span id="L209">    // SAFETY: the generated code retains the buffer until validation returns.</span>
+<span id="L210">    match core::str::from_utf8(unsafe { core::slice::from_raw_parts(data, len) }) {</span>
+<span id="L211">        Ok(_) =&gt; len,</span>
+<span id="L212">        Err(err) =&gt; err.valid_up_to(),</span>
+<span id="L213">    }</span>
+<span id="L214">}</span>
+<span id="L215"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

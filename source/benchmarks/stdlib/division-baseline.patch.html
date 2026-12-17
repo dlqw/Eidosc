@@ -1,0 +1,119 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/division-baseline.patch · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/division-baseline.patch">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/division-baseline.patch</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">--- a/stdlib/bigint.eidos</span>
+<span id="L2">+++ b/stdlib/bigint.eidos</span>
+<span id="L3">@@ -190,32 +190,24 @@</span>
+<span id="L4">         (Parts(sign, xs), n) =&gt; Parts(sign, scale(xs, smallPower(n % 9, 1), 0, 0, pad([], n / 9))),</span>
+<span id="L5">     }</span>
+<span id="L6">-    // With a normalized divisor the leading limb is at least base()/2.</span>
+<span id="L7">-    // Dividing the leading pair by that limb gives an upper bound at</span>
+<span id="L8">-    // most two above the true quotient digit. All products fit in u64.</span>
+<span id="L9">-    @tailrec</span>
+<span id="L10">-    correctDigit :: Array(u64) -&gt; Array(u64) -&gt; u64 -&gt; (u64, Array(u64)) {</span>
+<span id="L11">-        (rem, _, 0) =&gt; (0, rem),</span>
+<span id="L12">-        (rem, ys, guess) =&gt; {</span>
+<span id="L13">-            trial := scale(ys, guess, 0, 0, []);</span>
+<span id="L14">-            match {</span>
+<span id="L15">-                (0) =&gt; (guess, []),</span>
+<span id="L16">-                (1) =&gt; correctDigit(rem, ys, guess - 1),</span>
+<span id="L17">-                (_) =&gt; (guess, combine(rem, trial, true, 0, 0, 0, [])),</span>
+<span id="L18">+    // Search the half-open interval for the largest quotient digit that</span>
+<span id="L19">+    // keeps the remainder nonnegative. The preceding remainder is smaller</span>
+<span id="L20">+    // than the divisor, so the digit always fits in a single limb.</span>
+<span id="L21">+    @tailrec</span>
+<span id="L22">+    chooseDigit :: Array(u64) -&gt; Array(u64) -&gt; u64 -&gt; u64 -&gt; (u64, Array(u64)) {</span>
+<span id="L23">+        (rem, _, 0, 1) =&gt; (0, rem),</span>
+<span id="L24">+        (rem, ys, lo, hi) if (lo + 1 == hi) =&gt; (</span>
+<span id="L25">+            lo,</span>
+<span id="L26">+            combine(rem, scale(ys, lo, 0, 0, []), true, 0, 0, 0, [])</span>
+<span id="L27">+        ),</span>
+<span id="L28">+        (rem, ys, lo, hi) =&gt; {</span>
+<span id="L29">+            mid := (lo + hi) / 2;</span>
+<span id="L30">+            trial := scale(ys, mid, 0, 0, []);</span>
+<span id="L31">+            match {</span>
+<span id="L32">+                (0) =&gt; (mid, []),</span>
+<span id="L33">+                (1) =&gt; chooseDigit(rem, ys, lo, mid),</span>
+<span id="L34">+                (_) =&gt; chooseDigit(rem, ys, mid, hi),</span>
+<span id="L35">             }(compareMagnitude(trial, rem))</span>
+<span id="L36">         },</span>
+<span id="L37">     }</span>
+<span id="L38">-</span>
+<span id="L39">-    chooseDigit :: Array(u64) -&gt; Array(u64) -&gt; (u64, Array(u64)) {</span>
+<span id="L40">-        (rem, ys) =&gt; {</span>
+<span id="L41">-            n := Array.size(ys);</span>
+<span id="L42">-            pair := limb(rem, n) * base() + limb(rem, n - 1);</span>
+<span id="L43">-            guess := pair / limb(ys, n - 1);</span>
+<span id="L44">-            match {</span>
+<span id="L45">-                (true) =&gt; correctDigit(rem, ys, base() - 1),</span>
+<span id="L46">-                (false) =&gt; correctDigit(rem, ys, guess),</span>
+<span id="L47">-            }(guess &gt;= base())</span>
+<span id="L48">-        },</span>
+<span id="L49">-    }</span>
+<span id="L50">-</span>
+<span id="L51">     digitStep :: Array(u64) -&gt; Array(u64) -&gt; u64 -&gt; (u64, Array(u64)) {</span>
+<span id="L52">         (rem, ys, next) if (Array.size(ys) == 1) =&gt; {</span>
+<span id="L53">@@ -234,5 +226,5 @@</span>
+<span id="L54">                 (-1) =&gt; (0, current),</span>
+<span id="L55">                 (0) =&gt; (1, []),</span>
+<span id="L56">-                (_) =&gt; chooseDigit(current, ys),</span>
+<span id="L57">+                (_) =&gt; chooseDigit(current, ys, 1, base()),</span>
+<span id="L58">             }(compareMagnitude(current, ys))</span>
+<span id="L59">         },</span>
+<span id="L60">@@ -253,33 +245,8 @@</span>
+<span id="L61">         },</span>
+<span id="L62">     }</span>
+<span id="L63">-    // A prefix shorter than the divisor can be moved into the initial</span>
+<span id="L64">-    // remainder at once, without constructing every intermediate prefix.</span>
+<span id="L65">-    normalized :: Array(u64) -&gt; Array(u64) -&gt; (Array(u64), Array(u64)) {</span>
+<span id="L66">-        (xs, ys) =&gt; {</span>
+<span id="L67">-            count := Array.size(xs) - Array.size(ys) + 1;</span>
+<span id="L68">-            divideAt(xs, ys, count, Array.drop(count, xs), Nil)</span>
+<span id="L69">-        },</span>
+<span id="L70">-    }</span>
+<span id="L71">-</span>
+<span id="L72">-    magnitudes :: Array(u64) -&gt; Array(u64) -&gt; (Array(u64), Array(u64)) {</span>
+<span id="L73">-        (xs, ys) if (Array.size(ys) == 1) =&gt; divideAt(xs, ys, Array.size(xs), [], Nil),</span>
+<span id="L74">-        (xs, ys) if (Array.size(xs) &lt; Array.size(ys)) =&gt; ([], xs),</span>
+<span id="L75">-        (xs, ys) =&gt; {</span>
+<span id="L76">-            factor := base() / (limb(ys, Array.size(ys) - 1) + 1);</span>
+<span id="L77">-            match {</span>
+<span id="L78">-                (1) =&gt; normalized(xs, ys),</span>
+<span id="L79">-                (_) =&gt; {</span>
+<span id="L80">-                    (q, rem) := normalized(scale(xs, factor, 0, 0, []), scale(ys, factor, 0, 0, []));</span>
+<span id="L81">-                    (rest, _) := divideAt(rem, [factor], Array.size(rem), [], Nil);</span>
+<span id="L82">-                    (q, rest)</span>
+<span id="L83">-                },</span>
+<span id="L84">-            }(factor)</span>
+<span id="L85">-        },</span>
+<span id="L86">-    }</span>
+<span id="L87">-</span>
+<span id="L88">     pub divRem :: BigInt -&gt; BigInt -&gt; Result(DivisionError, (BigInt, BigInt)) {</span>
+<span id="L89">         (_, y) if (isZero(y)) =&gt; Err(DivisionByZero),</span>
+<span id="L90">         (Parts(a, xs), Parts(b, ys)) =&gt; {</span>
+<span id="L91">-            (q, r) := magnitudes(xs, ys);</span>
+<span id="L92">+            (q, r) := divideAt(xs, ys, Array.size(xs), [], Nil);</span>
+<span id="L93">             Ok((Parts(a != b &amp;&amp; Array.size(q) &gt; 0, q), Parts(a &amp;&amp; Array.size(r) &gt; 0, r)))</span>
+<span id="L94">         },</span>
+<span id="L95"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/memory.rs · Eidos</title><meta name="description" content="Eidos · benchmarks/memory.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/memory.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">/// Insert observational calls at the actual runtime operations. Reject a</span>
+<span id="L3">/// changed runtime instead of silently collecting incomplete measurements.</span>
+<span id="L4">fn instrument(source: &amp;str) -&gt; Result&lt;String&gt; {</span>
+<span id="L5">    let mut text = source</span>
+<span id="L6">        .replace(&quot;@malloc(&quot;, &quot;@measured_alloc(&quot;)</span>
+<span id="L7">        .replace(&quot;@free(&quot;, &quot;@measured_free(&quot;);</span>
+<span id="L8">    for (anchor, event) in [</span>
+<span id="L9">        (&quot;  %new = add i64 %old, 1&quot;, &quot;inc&quot;),</span>
+<span id="L10">        (&quot;  %new = sub i64 %old, 1&quot;, &quot;dec&quot;),</span>
+<span id="L11">        (</span>
+<span id="L12">            &quot;  %pending = call ptr %previous(ptr %candidate, ptr null, ptr @rc.release)&quot;,</span>
+<span id="L13">            &quot;reuse&quot;,</span>
+<span id="L14">        ),</span>
+<span id="L15">    ] {</span>
+<span id="L16">        if text.matches(anchor).count() != 1 {</span>
+<span id="L17">            return Err(format!(&quot;ambiguous counter site: {anchor}&quot;).into());</span>
+<span id="L18">        }</span>
+<span id="L19">        text = text.replace(</span>
+<span id="L20">            anchor,</span>
+<span id="L21">            &amp;format!(&quot;  call void @measured_{event}()\n{anchor}&quot;),</span>
+<span id="L22">        );</span>
+<span id="L23">    }</span>
+<span id="L24">    text.push_str(&quot;declare void @measured_inc()\ndeclare void @measured_dec()\ndeclare void @measured_reuse()\n&quot;);</span>
+<span id="L25">    Ok(text)</span>
+<span id="L26">}</span>
+<span id="L27">impl Settings {</span>
+<span id="L28">    pub(super) fn memory(&amp;self) -&gt; Result&lt;()&gt; {</span>
+<span id="L29">        let source = Project::open(self.dir.join(&quot;lists.eidos&quot;))?;</span>
+<span id="L30">        let mut program = source.analyze()?;</span>
+<span id="L31">        let mut rows = String::from(</span>
+<span id="L32">            &quot;elements\treuse_enabled\tinput\tallocations\tfrees\tincrements\tdecrements\treuse_hits\treused_fraction\tpeak_live_bytes\n&quot;,</span>
+<span id="L33">        );</span>
+<span id="L34">        let clang = env::var(&quot;CLANG&quot;).unwrap_or_else(|_| &quot;clang&quot;.into());</span>
+<span id="L35">        for reuse in [true, false] {</span>
+<span id="L36">            if !reuse {</span>
+<span id="L37">                program.disable_node_reuse()?</span>
+<span id="L38">            }</span>
+<span id="L39">            let mut unit = program.compile_llvm(None, None)?;</span>
+<span id="L40">            let mode = u8::from(reuse).to_string();</span>
+<span id="L41">            let stem = format!(&quot;nodes{mode}&quot;);</span>
+<span id="L42">            let obj = format!(&quot;{stem}.o&quot;);</span>
+<span id="L43">            let binary = executable(&amp;stem);</span>
+<span id="L44">            fs::write(self.dir.join(format!(&quot;{stem}.ir&quot;)), program.ir())?;</span>
+<span id="L45">            unit.source = instrument(&amp;unit.source)?;</span>
+<span id="L46">            fs::write(self.dir.join(format!(&quot;{stem}.ll&quot;)), &amp;unit.source)?;</span>
+<span id="L47">            Build {</span>
+<span id="L48">                emit: Emit::Object,</span>
+<span id="L49">                output: self.dir.join(&amp;obj),</span>
+<span id="L50">                native_cpu: false,</span>
+<span id="L51">                scalar: false,</span>
+<span id="L52">                links: vec![],</span>
+<span id="L53">            }</span>
+<span id="L54">            .write_llvm(&amp;unit)?;</span>
+<span id="L55">            self.tool(&amp;clang, &amp;[&quot;-O3&quot;, &quot;memory.c&quot;, &amp;obj, &quot;-o&quot;, &amp;binary])?;</span>
+<span id="L56">            let listing = self.tool(&quot;llvm-objdump&quot;, &amp;[&quot;-dr&quot;, &quot;--no-show-raw-insn&quot;, &amp;obj])?;</span>
+<span id="L57">            fs::write(self.dir.join(format!(&quot;{stem}.asm&quot;)), listing)?;</span>
+<span id="L58">            let path = self.dir.join(&amp;binary).canonicalize()?;</span>
+<span id="L59">            rows.push_str(</span>
+<span id="L60">                &amp;self</span>
+<span id="L61">                    .invoke(Command::new(path).arg(self.n.to_string()).arg(mode))?</span>
+<span id="L62">                    .replace(&quot;\r\n&quot;, &quot;\n&quot;),</span>
+<span id="L63">            );</span>
+<span id="L64">        }</span>
+<span id="L65">        fs::write(self.dir.join(&quot;memory.tsv&quot;), &amp;rows)?;</span>
+<span id="L66">        print!(&quot;{rows}&quot;);</span>
+<span id="L67">        Ok(())</span>
+<span id="L68">    }</span>
+<span id="L69">}</span>
+<span id="L70"></span>
+<span id="L71">#[test]</span>
+<span id="L72">fn counters_match_the_runtime_emitted_for_both_reuse_modes() {</span>
+<span id="L73">    let mut program = eidosc::CheckedProgram::analyze(include_str!(&quot;lists.eidos&quot;)).unwrap();</span>
+<span id="L74">    for reuse in [true, false] {</span>
+<span id="L75">        if !reuse {</span>
+<span id="L76">            program.disable_node_reuse().unwrap();</span>
+<span id="L77">        }</span>
+<span id="L78">        let ir = program.compile_llvm(None, None).unwrap().source;</span>
+<span id="L79">        let measured = instrument(&amp;ir).unwrap();</span>
+<span id="L80">        for event in [&quot;inc&quot;, &quot;dec&quot;, &quot;reuse&quot;] {</span>
+<span id="L81">            assert_eq!(</span>
+<span id="L82">                measured</span>
+<span id="L83">                    .matches(&amp;format!(&quot;call void @measured_{event}()&quot;))</span>
+<span id="L84">                    .count(),</span>
+<span id="L85">                1</span>
+<span id="L86">            );</span>
+<span id="L87">        }</span>
+<span id="L88">    }</span>
+<span id="L89">}</span>
+<span id="L90"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

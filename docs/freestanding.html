@@ -1,0 +1,83 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>独立环境 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 独立环境">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" aria-current="page">独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 独立环境</div><h1 id="如何为没有操作系统的目标提供运行时服务">如何为没有操作系统的目标提供运行时服务</h1>
+<p>当目标为 <code>x86_64-unknown-none-elf</code> 或 <code>aarch64-none-elf</code> 时，<a href="../source/src/llvm/host.rs.html">LLVM 后端</a>会自动使用<a href="../source/runtime/eidos_host.h.html">宿主接口</a>。在有操作系统的主机上，我们也可以通过 <code>--freestanding</code> 或 <code>LlvmOptions::freestanding</code> 选择同一组接口。宿主可以使用 C 调用约定调用带有 <code>@export</code> 的公开函数。</p>
+<h2 id="如何检查链接结果">如何检查链接结果</h2>
+<p>我们接下来会先编译<a href="../source/examples/freestanding/adjust.eidos.html">只使用整数的函数</a>，再检查它是否引用了外部符号。以下命令会使用 Clang、LLVM 的目标文件工具和 LLD，并且会在项目根目录中运行。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>New-Item -ItemType Directory -Force target | Out-Null
+cargo build --locked --release
+$target = &quot;aarch64-none-elf&quot;
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler emit examples/freestanding/adjust.eidos --emit obj --target $target -o target/adjust.o
+llvm-nm --undefined-only target/adjust.o
+llvm-objdump -d target/adjust.o
+ld.lld --no-undefined -e ed_adjust target/adjust.o -o target/adjust.elf
+</code></pre></div><p><a href="../source/tests/freestanding.rs.html">自动化测试</a>已经在上述两个目标上检查了 <code>ed_adjust</code> 所在的目标文件。两个目标文件都没有未解析的符号。接下来我们会编译<a href="../source/examples/freestanding/managed.eidos.html">需要动态存储的函数</a>，再把它与<a href="../source/examples/freestanding/arena.c.html">单线程分配器</a>链接在一起。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
+llvm-nm --undefined-only target/managed.o
+clang --target=$target -ffreestanding -fno-builtin -O2 -c examples/freestanding/arena.c -o target/arena.o
+ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
+llvm-nm --undefined-only target/managed.elf
+</code></pre></div><p>这组命令会把普通函数设为链接入口，以便检查符号解析。生成的 ELF 文件没有板级启动代码。实际系统还需要为目标设备设置内存布局、栈和启动入口。我们已经在 Windows x86_64 主机上执行了<a href="../source/tests/fixtures/host.c.html">独立的 C 宿主测试</a>，但是还没有在这两个无操作系统的目标设备上启动程序。</p>
+<p><a href="../source/tests/fixtures/arena.c.html">分配器测试</a>会在主机上调用同一个示例分配器。测试会让相邻的存储块阻止原地扩容，并且会在扩容失败后逐字节检查旧数据。程序会重复执行 4,096 次分配和释放，随后会一次申请全部 64 KiB 的存储空间，以便检查分配器是否已经回收了全部存储。</p>
+<h2 id="宿主需要提供哪些服务">宿主需要提供哪些服务</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>接口</th>
+<th>调用约定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>eidos_host_alloc</code></td>
+<td>宿主会按字节数分配独占存储，并且会保证首地址至少按 16 字节对齐。如果分配失败，宿主会返回空指针。</td>
+</tr>
+<tr>
+<td><code>eidos_host_realloc</code></td>
+<td>宿主会保留新旧长度中较短的一段数据。如果调整失败，宿主会返回空指针，并且会保留原存储的有效性。</td>
+</tr>
+<tr>
+<td><code>eidos_host_free</code></td>
+<td>宿主会回收来自同一分配器的存储。</td>
+</tr>
+<tr>
+<td><code>eidos_host_abort</code></td>
+<td>当程序遇到无法恢复的错误时，运行时会调用这个函数。这个函数不能返回。</td>
+</tr>
+<tr>
+<td><code>eidos_host_putchar</code></td>
+<td>宿主会接收提升为 <code>int32_t</code> 的无符号字节，并且会返回输出状态。当前的打印操作会忽略这个返回值。</td>
+</tr>
+</tbody>
+</table></div>
+<p>示例分配器会在 64 KiB 的静态缓冲区中寻找连续空间，并且会优先在原处调整长度。它只适用于单线程。跨线程使用时，宿主需要提供线程安全的分配器。</p>
+<p>至于额外的运行时服务，编译器不会在这种模式下自动打包主机的格式化和文件运行时。使用文件、浮点格式化、压缩、地区格式、网络或部分文本操作的程序还会引用对应的 <code>eidos_rt_</code> 函数。宿主可以通过 <code>EIDOS_FORMAT_OBJECT</code> 指定与目标兼容的实现，也可以在链接时提供这些符号。不同的程序还可能需要目标平台的内存复制或数学函数。我们会使用 <code>llvm-nm --undefined-only</code> 检查每个目标文件的实际依赖。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#如何检查链接结果">如何检查链接结果</a><a href="#宿主需要提供哪些服务">宿主需要提供哪些服务</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

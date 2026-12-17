@@ -1,0 +1,454 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/integers.rs · Eidos</title><meta name="description" content="Eidos · tests/integers.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/tests/integers.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/tests/integers.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/integers.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::{check, interpret};</span>
+<span id="L2"></span>
+<span id="L3">#[test]</span>
+<span id="L4">fn signed_unsigned_and_evaluation() {</span>
+<span id="L5">    let s = &quot;</span>
+<span id="L6">    next :: u24 -&gt; u24 { (x) =&gt; x + 1 }</span>
+<span id="L7">    min :: i7 -&gt; i7 { (x) =&gt; x - 1 }</span>
+<span id="L8">    wide :: u257 -&gt; u257 { (a) =&gt; a * a }</span>
+<span id="L9">    main :: () =&gt; (next(16777215), min(-64), @eval(wide(340282366920938463463374607431768211456)), wide(340282366920938463463374607431768211456));&quot;;</span>
+<span id="L10">    let square = &quot;115792089237316195423570985008687907853269984665640564039457584007913129639936&quot;;</span>
+<span id="L11">    assert_eq!(</span>
+<span id="L12">        interpret(s, &quot;main&quot;).unwrap().trim(),</span>
+<span id="L13">        format!(&quot;(0, 63, {square}, {square})&quot;)</span>
+<span id="L14">    );</span>
+<span id="L15">}</span>
+<span id="L16"></span>
+<span id="L17">#[test]</span>
+<span id="L18">fn symbolic_width() {</span>
+<span id="L19">    let s = &quot;</span>
+<span id="L20">    twice :: UInt(n) -&gt; UInt(n) { (x) =&gt; x + x }</span>
+<span id="L21">    f :: UInt(7) -&gt; u7 { (x) =&gt; twice(x) }</span>
+<span id="L22">    main :: () =&gt; f(100);&quot;;</span>
+<span id="L23">    assert_eq!(interpret(s, &quot;main&quot;).unwrap().trim(), &quot;72&quot;);</span>
+<span id="L24">}</span>
+<span id="L25"></span>
+<span id="L26">#[test]</span>
+<span id="L27">fn malformed_width_is_never_a_quantifier() {</span>
+<span id="L28">    for name in [&quot;i0&quot;, &quot;u0&quot;, &quot;i07&quot;, &quot;u65536&quot;, &quot;i99999999999999999999999&quot;] {</span>
+<span id="L29">        let err = check(&amp;format!(&quot;f :: {name} -&gt; {name} {{ (x) =&gt; x }}&quot;)).unwrap_err();</span>
+<span id="L30">        assert_eq!(err.code, &quot;E301&quot;, &quot;{err:?}&quot;);</span>
+<span id="L31">        assert!(err.message.contains(&quot;width&quot;), &quot;{err:?}&quot;);</span>
+<span id="L32">    }</span>
+<span id="L33">}</span>
+<span id="L34"></span>
+<span id="L35">#[test]</span>
+<span id="L36">fn bounds_do_not_depend_on_the_host_integer_size() {</span>
+<span id="L37">    use num_bigint::BigInt;</span>
+<span id="L38">    for bits in [</span>
+<span id="L39">        1, 2, 3, 7, 8, 15, 24, 31, 63, 64, 65, 127, 128, 129, 257, 4096, 65535,</span>
+<span id="L40">    ] {</span>
+<span id="L41">        let power = BigInt::from(1) &lt;&lt; bits as usize;</span>
+<span id="L42">        let half = &amp;power &gt;&gt; 1usize;</span>
+<span id="L43">        let source = format!(</span>
+<span id="L44">            &quot;f :: () -&gt; (i{bits},i{bits},u{bits}) {{ () =&gt; ({},{},{}) }}&quot;,</span>
+<span id="L45">            -&amp;half,</span>
+<span id="L46">            &amp;half - 1,</span>
+<span id="L47">            &amp;power - 1</span>
+<span id="L48">        );</span>
+<span id="L49">        check(&amp;source).unwrap();</span>
+<span id="L50">        for (prefix, invalid) in [</span>
+<span id="L51">            ('i', -&amp;half - 1),</span>
+<span id="L52">            ('i', half),</span>
+<span id="L53">            ('u', power),</span>
+<span id="L54">            ('u', BigInt::from(-1)),</span>
+<span id="L55">        ] {</span>
+<span id="L56">            let err =</span>
+<span id="L57">                check(&amp;format!(&quot;f :: () -&gt; {prefix}{bits} {{ () =&gt; {invalid} }}&quot;)).unwrap_err();</span>
+<span id="L58">            assert_eq!(err.code, &quot;E202&quot;, &quot;{err:?}&quot;);</span>
+<span id="L59">        }</span>
+<span id="L60">    }</span>
+<span id="L61">}</span>
+<span id="L62"></span>
+<span id="L63">#[test]</span>
+<span id="L64">fn named_and_symbolic_integer_widths_are_injective() {</span>
+<span id="L65">    for bad in [</span>
+<span id="L66">        &quot;bad :: i7 -&gt; u7 { (x) =&gt; x }&quot;,</span>
+<span id="L67">        &quot;bad :: UInt(7) -&gt; u8 { (x) =&gt; x }&quot;,</span>
+<span id="L68">        &quot;bad :: Int(n) -&gt; UInt(n) { (x) =&gt; x }&quot;,</span>
+<span id="L69">        &quot;bad :: Int(n) -&gt; Int(m) { (x) =&gt; x }&quot;,</span>
+<span id="L70">        &quot;bad :: UInt(65536) -&gt; () { (_) =&gt; () }&quot;,</span>
+<span id="L71">        &quot;bad :: UInt(0) -&gt; () { (_) =&gt; () }&quot;,</span>
+<span id="L72">        &quot;bad :: Int(Text) -&gt; () { (_) =&gt; () }&quot;,</span>
+<span id="L73">        &quot;extern \&quot;C\&quot; bad: u24 -&gt;{FFI} i32;&quot;,</span>
+<span id="L74">    ] {</span>
+<span id="L75">        assert!(check(bad).is_err(), &quot;{bad}&quot;);</span>
+<span id="L76">    }</span>
+<span id="L77">}</span>
+<span id="L78"></span>
+<span id="L79">#[path = &quot;../runtime/integer.rs&quot;]</span>
+<span id="L80">mod runtime;</span>
+<span id="L81">use runtime::Width;</span>
+<span id="L82"></span>
+<span id="L83">#[test]</span>
+<span id="L84">fn exhaustive_small_integer_runtime() {</span>
+<span id="L85">    for bits in 1..=8 {</span>
+<span id="L86">        let modulus = 1i32 &lt;&lt; bits;</span>
+<span id="L87">        for signed in [false, true] {</span>
+<span id="L88">            let width = Width { bits, signed };</span>
+<span id="L89">            let lo = if signed { -modulus / 2 } else { 0 };</span>
+<span id="L90">            let hi = lo + modulus - 1;</span>
+<span id="L91">            let encode = |v: i32| [(v &amp; (modulus - 1)) as u8];</span>
+<span id="L92">            for a in lo..=hi {</span>
+<span id="L93">                let mut parsed = [255];</span>
+<span id="L94">                width.parse(a.to_string().as_bytes(), &amp;mut parsed).unwrap();</span>
+<span id="L95">                assert_eq!(parsed, encode(a));</span>
+<span id="L96">                for b in lo..=hi {</span>
+<span id="L97">                    let (x, y) = (encode(a), encode(b));</span>
+<span id="L98">                    assert_eq!(width.compare(&amp;x, &amp;y), a.cmp(&amp;b));</span>
+<span id="L99">                    for (op, v) in [(b'+', a + b), (b'-', a - b), (b'*', a * b)] {</span>
+<span id="L100">                        let mut result = [0];</span>
+<span id="L101">                        let ov = width.arithmetic(</span>
+<span id="L102">                            op,</span>
+<span id="L103">                            false,</span>
+<span id="L104">                            &amp;mut encode(a),</span>
+<span id="L105">                            &amp;mut encode(b),</span>
+<span id="L106">                            &amp;mut result,</span>
+<span id="L107">                        );</span>
+<span id="L108">                        assert_eq!(ov, !(lo..=hi).contains(&amp;v));</span>
+<span id="L109">                        assert_eq!(result, encode(v));</span>
+<span id="L110">                        width.arithmetic(op, true, &amp;mut encode(a), &amp;mut encode(b), &amp;mut result);</span>
+<span id="L111">                        assert_eq!(result, encode(v.clamp(lo, hi)));</span>
+<span id="L112">                    }</span>
+<span id="L113">                    let (mut q, mut r) = ([0], [0]);</span>
+<span id="L114">                    let ok = width.divide(&amp;mut encode(a), &amp;mut encode(b), &amp;mut q, &amp;mut r);</span>
+<span id="L115">                    assert_eq!(ok, b != 0 &amp;&amp; !(signed &amp;&amp; a == lo &amp;&amp; b == -1));</span>
+<span id="L116">                    if ok {</span>
+<span id="L117">                        assert_eq!((q, r), (encode(a / b), encode(a % b)));</span>
+<span id="L118">                    }</span>
+<span id="L119">                }</span>
+<span id="L120">            }</span>
+<span id="L121">        }</span>
+<span id="L122">    }</span>
+<span id="L123">}</span>
+<span id="L124"></span>
+<span id="L125">#[test]</span>
+<span id="L126">fn wide_integer_runtime_matches_bigint() {</span>
+<span id="L127">    use num_bigint::{BigInt, Sign};</span>
+<span id="L128">    let mut state = 0xa39b582ef032ad91u64;</span>
+<span id="L129">    for bits in [</span>
+<span id="L130">        9usize, 15, 24, 33, 63, 65, 72, 127, 128, 129, 257, 511, 1025, 4096,</span>
+<span id="L131">    ] {</span>
+<span id="L132">        let modulus = BigInt::from(1) &lt;&lt; bits;</span>
+<span id="L133">        for signed in [false, true] {</span>
+<span id="L134">            let w = Width { bits, signed };</span>
+<span id="L135">            let lo = if signed {</span>
+<span id="L136">                -(&amp;modulus &gt;&gt; 1usize)</span>
+<span id="L137">            } else {</span>
+<span id="L138">                0.into()</span>
+<span id="L139">            };</span>
+<span id="L140">            let hi = &amp;lo + &amp;modulus - 1;</span>
+<span id="L141">            let bytes = bits.div_ceil(8);</span>
+<span id="L142">            let decode = |v: &amp;[u8]| {</span>
+<span id="L143">                let x = BigInt::from_bytes_le(Sign::Plus, v);</span>
+<span id="L144">                if x &gt; hi { x - &amp;modulus } else { x }</span>
+<span id="L145">            };</span>
+<span id="L146">            let mut sample = || {</span>
+<span id="L147">                let mut data = vec![0; bytes];</span>
+<span id="L148">                for x in &amp;mut data {</span>
+<span id="L149">                    state ^= state &lt;&lt; 13;</span>
+<span id="L150">                    state ^= state &gt;&gt; 7;</span>
+<span id="L151">                    state ^= state &lt;&lt; 17;</span>
+<span id="L152">                    *x = state as u8;</span>
+<span id="L153">                }</span>
+<span id="L154">                w.trim(&amp;mut data);</span>
+<span id="L155">                data</span>
+<span id="L156">            };</span>
+<span id="L157">            for trial in 0..if bits &gt; 1000 { 4 } else { 48 } {</span>
+<span id="L158">                let (x, mut y) = (sample(), sample());</span>
+<span id="L159">                // Exercise both single-word factors and partially filled</span>
+<span id="L160">                // multi-word divisors at every possible byte alignment.</span>
+<span id="L161">                if trial % 3 != 2 {</span>
+<span id="L162">                    let used = 1 + (trial * 13) % bytes;</span>
+<span id="L163">                    y[used..].fill(0);</span>
+<span id="L164">                }</span>
+<span id="L165">                let (a, b) = (decode(&amp;x), decode(&amp;y));</span>
+<span id="L166">                let mut printed = Vec::new();</span>
+<span id="L167">                w.decimal(&amp;mut x.clone(), |byte| printed.push(byte));</span>
+<span id="L168">                assert_eq!(printed, a.to_string().as_bytes());</span>
+<span id="L169">                let mut parsed = vec![255; bytes];</span>
+<span id="L170">                w.parse(&amp;printed, &amp;mut parsed).unwrap();</span>
+<span id="L171">                assert_eq!(parsed, x);</span>
+<span id="L172">                assert_eq!(w.compare(&amp;x, &amp;y), a.cmp(&amp;b));</span>
+<span id="L173">                for (op, v) in [(b'+', &amp;a + &amp;b), (b'-', &amp;a - &amp;b), (b'*', &amp;a * &amp;b)] {</span>
+<span id="L174">                    let mut out = vec![0; bytes];</span>
+<span id="L175">                    let overflow =</span>
+<span id="L176">                        w.arithmetic(op, false, &amp;mut x.clone(), &amp;mut y.clone(), &amp;mut out);</span>
+<span id="L177">                    assert_eq!(overflow, v &lt; lo || v &gt; hi);</span>
+<span id="L178">                    let wrapped = ((&amp;v - &amp;lo) % &amp;modulus + &amp;modulus) % &amp;modulus + &amp;lo;</span>
+<span id="L179">                    assert_eq!(decode(&amp;out), wrapped);</span>
+<span id="L180">                    w.arithmetic(op, true, &amp;mut x.clone(), &amp;mut y.clone(), &amp;mut out);</span>
+<span id="L181">                    assert_eq!(decode(&amp;out), v.clamp(lo.clone(), hi.clone()));</span>
+<span id="L182">                }</span>
+<span id="L183">                let (mut q, mut r) = (vec![0; bytes], vec![0; bytes]);</span>
+<span id="L184">                let valid = w.divide(&amp;mut x.clone(), &amp;mut y.clone(), &amp;mut q, &amp;mut r);</span>
+<span id="L185">                assert_eq!(</span>
+<span id="L186">                    valid,</span>
+<span id="L187">                    b != BigInt::from(0) &amp;&amp; !(a == lo &amp;&amp; b == BigInt::from(-1))</span>
+<span id="L188">                );</span>
+<span id="L189">                if valid {</span>
+<span id="L190">                    assert_eq!((decode(&amp;q), decode(&amp;r)), (&amp;a / &amp;b, &amp;a % &amp;b));</span>
+<span id="L191">                }</span>
+<span id="L192">            }</span>
+<span id="L193">        }</span>
+<span id="L194">    }</span>
+<span id="L195">}</span>
+<span id="L196"></span>
+<span id="L197">#[test]</span>
+<span id="L198">fn normalized_division_handles_partial_words_and_trial_digit_corrections() {</span>
+<span id="L199">    use num_bigint::{BigInt, Sign};</span>
+<span id="L200">    let verify = |bits: usize, signed: bool, a: &amp;BigInt, b: &amp;BigInt| {</span>
+<span id="L201">        let width = Width { bits, signed };</span>
+<span id="L202">        let size = bits.div_ceil(8);</span>
+<span id="L203">        let modulus = BigInt::from(1) &lt;&lt; bits;</span>
+<span id="L204">        let encode = |n: &amp;BigInt| {</span>
+<span id="L205">            let mut bytes = ((n + &amp;modulus) % &amp;modulus).to_bytes_le().1;</span>
+<span id="L206">            bytes.resize(size, 0);</span>
+<span id="L207">            bytes</span>
+<span id="L208">        };</span>
+<span id="L209">        let (mut x, mut y) = (encode(a), encode(b));</span>
+<span id="L210">        let mut padding = vec![255; size];</span>
+<span id="L211">        width.trim(&amp;mut padding);</span>
+<span id="L212">        x[size - 1] |= !padding[size - 1];</span>
+<span id="L213">        assert_eq!(width.compare(&amp;x, &amp;y), a.cmp(b));</span>
+<span id="L214">        y[size - 1] |= !padding[size - 1];</span>
+<span id="L215">        let (mut q, mut r) = (vec![255; size], vec![255; size]);</span>
+<span id="L216">        assert!(width.divide(&amp;mut x, &amp;mut y, &amp;mut q, &amp;mut r));</span>
+<span id="L217">        assert_eq!(q, encode(&amp;(a / b)), &quot;quotient at {bits} bits&quot;);</span>
+<span id="L218">        assert_eq!(r, encode(&amp;(a % b)), &quot;remainder at {bits} bits&quot;);</span>
+<span id="L219">    };</span>
+<span id="L220">    let base = BigInt::from(1u64 &lt;&lt; 32);</span>
+<span id="L221">    for shift in 0..32usize {</span>
+<span id="L222">        let head = BigInt::from(1) &lt;&lt; shift;</span>
+<span id="L223">        let b = (&amp;head + 1u32) * &amp;base - 1u32;</span>
+<span id="L224">        for digit in [1u32, 1 &lt;&lt; 31, u32::MAX - 1, u32::MAX] {</span>
+<span id="L225">            // With head = 2^31 and digit = 2^32 - 2 the estimate</span>
+<span id="L226">            // overshoots the exact quotient by two on the -1 case.</span>
+<span id="L227">            for delta in [-1, 0, 1] {</span>
+<span id="L228">                let a: BigInt = &amp;b * digit + delta;</span>
+<span id="L229">                verify(97, false, &amp;a, &amp;b);</span>
+<span id="L230">                verify(99, true, &amp;(-&amp;a), &amp;b);</span>
+<span id="L231">                verify(99, true, &amp;a, &amp;(-&amp;b));</span>
+<span id="L232">                verify(99, true, &amp;(-&amp;a), &amp;(-&amp;b));</span>
+<span id="L233">            }</span>
+<span id="L234">        }</span>
+<span id="L235">    }</span>
+<span id="L236">    for bits in [33usize, 63, 65, 73, 95, 129, 257, 4097, 65535] {</span>
+<span id="L237">        let a = (BigInt::from(1) &lt;&lt; bits) - 1u32;</span>
+<span id="L238">        for b in [</span>
+<span id="L239">            1u32.into(),</span>
+<span id="L240">            u32::MAX.into(),</span>
+<span id="L241">            &amp;base + 1u32,</span>
+<span id="L242">            &amp;a &gt;&gt; (bits / 2),</span>
+<span id="L243">            &amp;a - 1u32,</span>
+<span id="L244">            a.clone(),</span>
+<span id="L245">        ] {</span>
+<span id="L246">            verify(bits, false, &amp;a, &amp;b);</span>
+<span id="L247">            verify(bits, false, &amp;b, &amp;a);</span>
+<span id="L248">        }</span>
+<span id="L249">        let mut bytes = vec![0; bits.div_ceil(8)];</span>
+<span id="L250">        let width = Width {</span>
+<span id="L251">            bits,</span>
+<span id="L252">            signed: false,</span>
+<span id="L253">        };</span>
+<span id="L254">        let decimal = a.to_string();</span>
+<span id="L255">        width.parse(decimal.as_bytes(), &amp;mut bytes).unwrap();</span>
+<span id="L256">        assert_eq!(BigInt::from_bytes_le(Sign::Plus, &amp;bytes), a);</span>
+<span id="L257">        let mut printed = Vec::new();</span>
+<span id="L258">        width.decimal(&amp;mut bytes, |c| printed.push(c));</span>
+<span id="L259">        assert_eq!(printed, decimal.as_bytes());</span>
+<span id="L260">        let mut factor = vec![0; bytes.len()];</span>
+<span id="L261">        factor[..4].fill(255);</span>
+<span id="L262">        let mut result = vec![255; bytes.len()];</span>
+<span id="L263">        assert!(width.arithmetic(</span>
+<span id="L264">            b'*',</span>
+<span id="L265">            false,</span>
+<span id="L266">            &amp;mut vec![255; bytes.len()],</span>
+<span id="L267">            &amp;mut factor,</span>
+<span id="L268">            &amp;mut result</span>
+<span id="L269">        ));</span>
+<span id="L270">        assert_eq!(</span>
+<span id="L271">            BigInt::from_bytes_le(Sign::Plus, &amp;result),</span>
+<span id="L272">            &amp;a - (u32::MAX - 1)</span>
+<span id="L273">        );</span>
+<span id="L274">        let bad = format!(&quot;+000000000{decimal}0x&quot;);</span>
+<span id="L275">        assert_eq!(</span>
+<span id="L276">            width.parse(bad.as_bytes(), &amp;mut bytes),</span>
+<span id="L277">            Err(runtime::ParseError::Overflow(bad.len() - 2))</span>
+<span id="L278">        );</span>
+<span id="L279">    }</span>
+<span id="L280">}</span>
+<span id="L281"></span>
+<span id="L282">#[test]</span>
+<span id="L283">fn scalar_operators_reject_incompatible_domains_and_implicit_count_conversions() {</span>
+<span id="L284">    for source in [</span>
+<span id="L285">        &quot;bad :: bool -&gt; bool { (x) =&gt; Int.bitNot(x) }&quot;,</span>
+<span id="L286">        &quot;bad :: f32 -&gt; u8 { (x) =&gt; Int.wrapCast(x) }&quot;,</span>
+<span id="L287">        &quot;bad :: Text -&gt; Result(Int.ParseError, f32) { (s) =&gt; Int.parse(s) }&quot;,</span>
+<span id="L288">        &quot;@noalloc bad :: i7 -&gt; Array(u8) { (x) =&gt; Int.toBytesLE(x) }&quot;,</span>
+<span id="L289">        &quot;bad :: i7 -&gt; f64 { (x) =&gt; Int.saturatingCast(x) }&quot;,</span>
+<span id="L290">        &quot;bad :: i7 -&gt; Option(bool) { (x) =&gt; Int.checkedCast(x) }&quot;,</span>
+<span id="L291">        &quot;bad :: i7 -&gt; i7 { (x) =&gt; Int.shiftRight(x,-1) }&quot;,</span>
+<span id="L292">        &quot;bad :: u24 -&gt; i32 -&gt; u24 { (x,n) =&gt; Int.shiftLeft(x,n) }&quot;,</span>
+<span id="L293">        &quot;bad :: u8 -&gt; i8 -&gt; u8 { (x,y) =&gt; Int.bitXor(x,y) }&quot;,</span>
+<span id="L294">        &quot;bad :: Simd(i8,4) -&gt; usize { (x) =&gt; Int.width(x) }&quot;,</span>
+<span id="L295">        &quot;bad :: Array(u8) -&gt; Option(Text) { (x) =&gt; Int.fromBytesBE(x) }&quot;,</span>
+<span id="L296">        &quot;bad :: a -&gt; a where Integer(a) { (x) =&gt; Int.bitNot(x) }&quot;,</span>
+<span id="L297">        &quot;bad :: u7 -&gt; u7 { (x) =&gt; Int.bitOr(x,true) }&quot;,</span>
+<span id="L298">    ] {</span>
+<span id="L299">        assert!(check(source).is_err(), &quot;{source}&quot;);</span>
+<span id="L300">    }</span>
+<span id="L301">}</span>
+<span id="L302"></span>
+<span id="L303">#[test]</span>
+<span id="L304">fn scalar_shifts_and_casts_match_the_mathematical_ranges() {</span>
+<span id="L305">    use num_bigint::{BigInt, Sign};</span>
+<span id="L306">    let one = BigInt::from(1);</span>
+<span id="L307">    for bits in [</span>
+<span id="L308">        1usize, 2, 7, 8, 9, 15, 16, 17, 24, 31, 32, 63, 64, 65, 127, 128, 129, 257, 1023,</span>
+<span id="L309">    ] {</span>
+<span id="L310">        for signed in [false, true] {</span>
+<span id="L311">            let w = Width { bits, signed };</span>
+<span id="L312">            let modulus = &amp;one &lt;&lt; bits;</span>
+<span id="L313">            let lo = if signed {</span>
+<span id="L314">                -(&amp;modulus &gt;&gt; 1usize)</span>
+<span id="L315">            } else {</span>
+<span id="L316">                0.into()</span>
+<span id="L317">            };</span>
+<span id="L318">            let hi = &amp;lo + &amp;modulus - 1u32;</span>
+<span id="L319">            for x in [</span>
+<span id="L320">                lo.clone(),</span>
+<span id="L321">                &amp;lo + 1u32,</span>
+<span id="L322">                hi.clone(),</span>
+<span id="L323">                &amp;hi - 1u32,</span>
+<span id="L324">                BigInt::from(0),</span>
+<span id="L325">            ] {</span>
+<span id="L326">                let mut raw = (&amp;x &amp; (&amp;modulus - 1u32)).to_bytes_le().1;</span>
+<span id="L327">                raw.resize(bits.div_ceil(8), 0);</span>
+<span id="L328">                for count in [0, 1, 6, 7, 8, 9, bits - 1, bits, bits + 1, usize::MAX] {</span>
+<span id="L329">                    for right in [false, true] {</span>
+<span id="L330">                        let mut data = vec![0; raw.len()];</span>
+<span id="L331">                        w.shift(&amp;raw, count, right, &amp;mut data);</span>
+<span id="L332">                        let n = count.min(bits);</span>
+<span id="L333">                        let expected = if right { &amp;x &gt;&gt; n } else { &amp;x &lt;&lt; n };</span>
+<span id="L334">                        assert_eq!(</span>
+<span id="L335">                            BigInt::from_bytes_le(Sign::Plus, &amp;data),</span>
+<span id="L336">                            expected &amp; (&amp;modulus - 1u32)</span>
+<span id="L337">                        );</span>
+<span id="L338">                    }</span>
+<span id="L339">                }</span>
+<span id="L340">                for n in [1, 7, 8, 9, 16, 23, 24, 64, 65, 128, 129, 257, bits] {</span>
+<span id="L341">                    for signed in [false, true] {</span>
+<span id="L342">                        let to = Width { bits: n, signed };</span>
+<span id="L343">                        let low = if signed { -(&amp;one &lt;&lt; (n - 1)) } else { 0.into() };</span>
+<span id="L344">                        let high = &amp;low + (&amp;one &lt;&lt; n) - 1u32;</span>
+<span id="L345">                        for sat in [false, true] {</span>
+<span id="L346">                            let mut dest = vec![0; n.div_ceil(8)];</span>
+<span id="L347">                            let fits = w.cast(&amp;raw, to, &amp;mut dest, sat);</span>
+<span id="L348">                            assert_eq!(fits, x &gt;= low &amp;&amp; x &lt;= high);</span>
+<span id="L349">                            let expected = if sat {</span>
+<span id="L350">                                x.clone().clamp(low.clone(), high.clone())</span>
+<span id="L351">                            } else {</span>
+<span id="L352">                                x.clone()</span>
+<span id="L353">                            };</span>
+<span id="L354">                            assert_eq!(</span>
+<span id="L355">                                BigInt::from_bytes_le(Sign::Plus, &amp;dest),</span>
+<span id="L356">                                expected &amp; ((&amp;one &lt;&lt; n) - 1u32)</span>
+<span id="L357">                            );</span>
+<span id="L358">                        }</span>
+<span id="L359">                    }</span>
+<span id="L360">                }</span>
+<span id="L361">            }</span>
+<span id="L362">        }</span>
+<span id="L363">    }</span>
+<span id="L364">}</span>
+<span id="L365"></span>
+<span id="L366">#[test]</span>
+<span id="L367">fn scalar_parse_reports_the_first_out_of_range_byte() {</span>
+<span id="L368">    use num_bigint::{BigInt, Sign};</span>
+<span id="L369">    use runtime::ParseError::*;</span>
+<span id="L370">    for bits in [</span>
+<span id="L371">        1usize, 2, 7, 8, 9, 24, 32, 63, 64, 65, 128, 129, 257, 4096, 65535,</span>
+<span id="L372">    ] {</span>
+<span id="L373">        for signed in [false, true] {</span>
+<span id="L374">            let w = Width { bits, signed };</span>
+<span id="L375">            let modulus = BigInt::from(1) &lt;&lt; bits;</span>
+<span id="L376">            let low = if signed {</span>
+<span id="L377">                -(&amp;modulus &gt;&gt; 1usize)</span>
+<span id="L378">            } else {</span>
+<span id="L379">                BigInt::from(0)</span>
+<span id="L380">            };</span>
+<span id="L381">            let high = &amp;low + &amp;modulus - 1u32;</span>
+<span id="L382">            let mut raw = vec![255; bits.div_ceil(8)];</span>
+<span id="L383">            for value in [&amp;low, &amp;high] {</span>
+<span id="L384">                w.parse(value.to_string().as_bytes(), &amp;mut raw).unwrap();</span>
+<span id="L385">                assert_eq!(</span>
+<span id="L386">                    BigInt::from_bytes_le(Sign::Plus, &amp;raw),</span>
+<span id="L387">                    (value + &amp;modulus) % &amp;modulus</span>
+<span id="L388">                );</span>
+<span id="L389">            }</span>
+<span id="L390">            for value in [&amp;low - 1u32, &amp;high + 1u32] {</span>
+<span id="L391">                let s = value.to_string();</span>
+<span id="L392">                let error = if !signed &amp;&amp; s.starts_with('-') {</span>
+<span id="L393">                    NegativeUnsigned</span>
+<span id="L394">                } else {</span>
+<span id="L395">                    Overflow(s.len() - 1)</span>
+<span id="L396">                };</span>
+<span id="L397">                assert_eq!(w.parse(s.as_bytes(), &amp;mut raw), Err(error));</span>
+<span id="L398">            }</span>
+<span id="L399">            assert_eq!(w.parse(b&quot;+00000x&quot;, &amp;mut raw), Err(InvalidDigit(6)));</span>
+<span id="L400">            assert_eq!(w.parse(b&quot;&quot;, &amp;mut raw), Err(EmptyInput));</span>
+<span id="L401">            assert_eq!(w.parse(b&quot;+&quot;, &amp;mut raw), Err(InvalidDigit(1)));</span>
+<span id="L402">        }</span>
+<span id="L403">    }</span>
+<span id="L404">}</span>
+<span id="L405"></span>
+<span id="L406">#[test]</span>
+<span id="L407">fn scalar_abi_and_vector_boundaries_require_explicit_conversion() {</span>
+<span id="L408">    for width in [&quot;i1&quot;, &quot;i7&quot;, &quot;u24&quot;, &quot;i65&quot;, &quot;u128&quot;, &quot;u257&quot;, &quot;u65535&quot;] {</span>
+<span id="L409">        for source in [</span>
+<span id="L410">            format!(r#&quot;extern &quot;C&quot; read: {width} -&gt;{{FFI}} i32;&quot;#),</span>
+<span id="L411">            format!(r#&quot;extern &quot;C&quot; read: i32 -&gt;{{FFI}} {width};&quot;#),</span>
+<span id="L412">            format!(&quot;@repr(C) pub Record :: union {{ Record({width},u8) }}&quot;),</span>
+<span id="L413">        ] {</span>
+<span id="L414">            assert_eq!(check(&amp;source).unwrap_err().code, &quot;E401&quot;, &quot;{source}&quot;);</span>
+<span id="L415">        }</span>
+<span id="L416">        let err = check(&amp;format!(</span>
+<span id="L417">            &quot;bad :: Simd({width},4) -&gt; Simd({width},4) {{ (x) =&gt; x }}&quot;</span>
+<span id="L418">        ))</span>
+<span id="L419">        .unwrap_err();</span>
+<span id="L420">        assert_eq!(err.code, &quot;E301&quot;);</span>
+<span id="L421">        assert!(err.message.contains(&quot;SIMD&quot;), &quot;{err:?}&quot;);</span>
+<span id="L422">    }</span>
+<span id="L423">    check(</span>
+<span id="L424">        r#&quot;extern &quot;C&quot; read: u32 -&gt;{FFI} i32;</span>
+<span id="L425">    widen :: u24 -&gt; u32 { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L426">    narrow :: i32 -&gt; Option(i7) { (x) =&gt; Int.checkedCast(x) }&quot;#,</span>
+<span id="L427">    )</span>
+<span id="L428">    .unwrap();</span>
+<span id="L429">}</span>
+<span id="L430"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,296 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>examples/cornell/main.eidos · Eidos</title><meta name="description" content="Eidos · examples/cornell/main.eidos">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/examples/cornell/main.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/examples/cornell/main.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>examples/cornell/main.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// Camera at (0, 278, -800). All scene lengths are in millimetres.</span>
+<span id="L2">// Screen coordinates have four units per mm at the open face of the room.</span>
+<span id="L3">P :: union { P(i32, i32, i32) }</span>
+<span id="L4"></span>
+<span id="L5">Surface :: union { Surface(i32, i32, i32, i32) }</span>
+<span id="L6"></span>
+<span id="L7">Vertex :: union { V(i32, i32, i32) }</span>
+<span id="L8"></span>
+<span id="L9">Triangle :: union { Tri(Vertex, Vertex, Vertex, Surface) }</span>
+<span id="L10"></span>
+<span id="L11">Hit :: union { Hit(i32, Surface, bool) }</span>
+<span id="L12"></span>
+<span id="L13">project :: P -&gt; Vertex {</span>
+<span id="L14">    (P(x, y, z)) =&gt; V(x * 3200 / (z + 800), (278 - y) * 3200 / (z + 800), 90000000 / (z + 800)),</span>
+<span id="L15">}</span>
+<span id="L16"></span>
+<span id="L17">quad :: (s, a, b, c, d) =&gt; [</span>
+<span id="L18">    Tri(project(a), project(b), project(c), s),</span>
+<span id="L19">    Tri(project(a), project(c), project(d), s)</span>
+<span id="L20">];</span>
+<span id="L21"></span>
+<span id="L22">lift :: P -&gt; i32 -&gt; P {</span>
+<span id="L23">    (P(x, _, z), h) =&gt; P(x, h, z),</span>
+<span id="L24">}</span>
+<span id="L25"></span>
+<span id="L26">block :: (id, h, a, b, c, d, nx, nz) {</span>
+<span id="L27">    u := lift(a, h);</span>
+<span id="L28">    v := lift(b, h);</span>
+<span id="L29">    w := lift(c, h);</span>
+<span id="L30">    t := lift(d, h);</span>
+<span id="L31">    [</span>
+<span id="L32">        quad(Surface(id, 0, 100, 0), u, v, w, t),</span>
+<span id="L33">        quad(Surface(id, nz, 0, -nx), a, b, v, u),</span>
+<span id="L34">        quad(Surface(id, nx, 0, nz), b, c, w, v),</span>
+<span id="L35">        quad(Surface(id, -nz, 0, nx), c, d, t, w),</span>
+<span id="L36">        quad(Surface(id, -nx, 0, -nz), d, a, u, t)</span>
+<span id="L37">    ]</span>
+<span id="L38">}</span>
+<span id="L39"></span>
+<span id="L40">scene :: () {</span>
+<span id="L41">    a := P(-278, 0, 0);</span>
+<span id="L42">    b := P(278, 0, 0);</span>
+<span id="L43">    c := P(278, 0, 556);</span>
+<span id="L44">    d := P(-278, 0, 556);</span>
+<span id="L45">    u := lift(a, 556);</span>
+<span id="L46">    v := lift(b, 556);</span>
+<span id="L47">    w := lift(c, 556);</span>
+<span id="L48">    t := lift(d, 556);</span>
+<span id="L49">    room := [</span>
+<span id="L50">        quad(Surface(0, 0, 100, 0), a, b, c, d),</span>
+<span id="L51">        quad(Surface(0, 0, -100, 0), u, v, w, t),</span>
+<span id="L52">        quad(Surface(0, 0, 0, -100), d, c, w, t),</span>
+<span id="L53">        quad(Surface(1, 100, 0, 0), a, d, t, u),</span>
+<span id="L54">        quad(Surface(2, -100, 0, 0), b, c, w, v),</span>
+<span id="L55">        quad(</span>
+<span id="L56">            Surface(3, 0, -100, 0),</span>
+<span id="L57">            P(-65, 554, 207),</span>
+<span id="L58">            P(65, 554, 207),</span>
+<span id="L59">            P(65, 554, 315),</span>
+<span id="L60">            P(-65, 554, 315)</span>
+<span id="L61">        )</span>
+<span id="L62">    ];</span>
+<span id="L63">    short := block(4, 165, P(-185, 0, 141), P(-31, 0, 85), P(25, 0, 239), P(-129, 0, 295), 94, -34);</span>
+<span id="L64">    tall := block(5, 330, P(39, 0, 265), P(193, 0, 321), P(137, 0, 475), P(-17, 0, 419), 94, 34);</span>
+<span id="L65">    Array.flatMap(x =&gt; x, Array.flatMap(x =&gt; x, [room, short, tall]))</span>
+<span id="L66">}</span>
+<span id="L67"></span>
+<span id="L68">edge :: Vertex -&gt; Vertex -&gt; i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L69">    (V(ax, ay, _), V(bx, by, _), x, y) =&gt; (bx - ax) * (y - ay) - (by - ay) * (x - ax),</span>
+<span id="L70">}</span>
+<span id="L71"></span>
+<span id="L72">product :: i32 -&gt; i32 -&gt; i64 {</span>
+<span id="L73">    (a, b) =&gt; Int.wrapCast(a) * Int.wrapCast(b),</span>
+<span id="L74">}</span>
+<span id="L75"></span>
+<span id="L76">depth :: Vertex -&gt; i32 {</span>
+<span id="L77">    (V(_, _, z)) =&gt; z,</span>
+<span id="L78">}</span>
+<span id="L79"></span>
+<span id="L80">// The edge values are unnormalised barycentric weights. Interpolate 1/z,</span>
+<span id="L81">// retaining only the nearest fragment in each sample's depth buffer.</span>
+<span id="L82">cover :: i32 -&gt; i32 -&gt; Hit -&gt; Triangle -&gt; Hit {</span>
+<span id="L83">    (x, y, Hit(old, s, line), Tri(a, b, c, mat)) =&gt; {</span>
+<span id="L84">        u := edge(b, c, x, y);</span>
+<span id="L85">        v := edge(c, a, x, y);</span>
+<span id="L86">        w := edge(a, b, x, y);</span>
+<span id="L87">        area := u + v + w;</span>
+<span id="L88">        match {</span>
+<span id="L89">            (true) =&gt; {</span>
+<span id="L90">                q := product(u, depth(a)) + product(v, depth(b)) + product(w, depth(c));</span>
+<span id="L91">                z := inverseDepth(q, area);</span>
+<span id="L92">                match {</span>
+<span id="L93">                    (true) =&gt; Hit(z, mat, along(b, c, u) || along(c, a, v) || along(a, b, w)),</span>
+<span id="L94">                    (false) =&gt; Hit(old, s, line),</span>
+<span id="L95">                }(z &gt; old)</span>
+<span id="L96">            },</span>
+<span id="L97">            (false) =&gt; Hit(old, s, line),</span>
+<span id="L98">        }(area != 0 &amp;&amp; ((u &gt;= 0 &amp;&amp; v &gt;= 0 &amp;&amp; w &gt;= 0) || (u &lt;= 0 &amp;&amp; v &lt;= 0 &amp;&amp; w &lt;= 0)))</span>
+<span id="L99">    },</span>
+<span id="L100">}</span>
+<span id="L101"></span>
+<span id="L102">inverseDepth :: i64 -&gt; i32 -&gt; i32 {</span>
+<span id="L103">    (q, area) =&gt; Int.wrapCast(q / Int.wrapCast(area)),</span>
+<span id="L104">}</span>
+<span id="L105"></span>
+<span id="L106">along :: Vertex -&gt; Vertex -&gt; i32 -&gt; bool {</span>
+<span id="L107">    (V(x, y, _), V(a, b, _), w) =&gt; abs(w) &lt;= 2 * Ord.max(abs(a - x), abs(b - y)),</span>
+<span id="L108">}</span>
+<span id="L109"></span>
+<span id="L110">abs :: i32 -&gt; i32 {</span>
+<span id="L111">    (x) if (x &lt; 0) =&gt; -x,</span>
+<span id="L112">    (x) =&gt; x,</span>
+<span id="L113">}</span>
+<span id="L114"></span>
+<span id="L115">square :: (x) =&gt; x * x;</span>
+<span id="L116"></span>
+<span id="L117">saturate :: (x) =&gt; Ord.min(255, Ord.max(0, x));</span>
+<span id="L118"></span>
+<span id="L119">// In box coordinates, intersect the segment up to the top plane with</span>
+<span id="L120">// the square footprint. Its two axes and the segment normal separate misses.</span>
+<span id="L121">blocked :: i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; bool {</span>
+<span id="L122">    (_, _, _, _, _, _, h, y) if (y &gt;= h) =&gt; false,</span>
+<span id="L123">    (u, v, lx, lz, nx, nz, h, y) =&gt; {</span>
+<span id="L124">        du := (nx * lx + nz * lz) * (h - y) / (554 - y);</span>
+<span id="L125">        dv := (nx * lz - nz * lx) * (h - y) / (554 - y);</span>
+<span id="L126">        abs(2 * u + du) &lt;= 16400 + abs(du) &amp;&amp; abs(2 * v + dv) &lt;= 16400 + abs(dv) &amp;&amp; abs(</span>
+<span id="L127">            (u / 10) * (dv / 10) - (v / 10) * (du / 10)</span>
+<span id="L128">        ) &lt;= 82 * (abs(du) + abs(dv))</span>
+<span id="L129">    },</span>
+<span id="L130">}</span>
+<span id="L131"></span>
+<span id="L132">visibility :: i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 {</span>
+<span id="L133">    (_, _, y, _, _, _, _, _, _) if (y &gt;= 330) =&gt; 64,</span>
+<span id="L134">    (id, x, y, z, u, v, r, s, jitter) =&gt; fold(</span>
+<span id="L135">        fn(n, i) {</span>
+<span id="L136">            lx := -65 + (i % 8 * 16 + jitter % 16) - x;</span>
+<span id="L137">            lz := 207 + (i / 8 * 13 + jitter / 16) - z;</span>
+<span id="L138">            match {</span>
+<span id="L139">                (true) =&gt; n,</span>
+<span id="L140">                (false) =&gt; n + 1,</span>
+<span id="L141">            }(</span>
+<span id="L142">                (id != 4 &amp;&amp; blocked(u, v, lx, lz, 94, -34, 165, y)) || (</span>
+<span id="L143">                    id != 5 &amp;&amp; blocked(r, s, lx, lz, 94, 34, 330, y)</span>
+<span id="L144">                )</span>
+<span id="L145">            )</span>
+<span id="L146">        },</span>
+<span id="L147">        0,</span>
+<span id="L148">        range(0, 64)</span>
+<span id="L149">    ),</span>
+<span id="L150">}</span>
+<span id="L151"></span>
+<span id="L152">contact :: (u, v) =&gt; Ord.max(0, 52 - Ord.max(0, Ord.max(abs(u), abs(v)) / 100 - 82));</span>
+<span id="L153"></span>
+<span id="L154">channel :: i32 -&gt; u8 {</span>
+<span id="L155">    (linear) =&gt; Int.wrapCast(saturate(Int.sqrt(Ord.max(0, linear) * 255) orelse 0)),</span>
+<span id="L156">}</span>
+<span id="L157"></span>
+<span id="L158">shade :: i32 -&gt; i32 -&gt; Hit -&gt; (u8, u8, u8) {</span>
+<span id="L159">    (_, _, Hit(0, _, _)) =&gt; (17, 18, 21),</span>
+<span id="L160">    (_, _, Hit(_, Surface(3, _, _, _), _)) =&gt; (255, 255, 249),</span>
+<span id="L161">    (px, py, Hit(q, Surface(id, nx, ny, nz), _)) =&gt; {</span>
+<span id="L162">        dist := 90000000 / q;</span>
+<span id="L163">        x := px * dist / 3200;</span>
+<span id="L164">        y := 278 - py * dist / 3200;</span>
+<span id="L165">        z := dist - 800;</span>
+<span id="L166">        u := 94 * (x + 80) - 34 * (z - 190);</span>
+<span id="L167">        v := 94 * (z - 190) + 34 * (x + 80);</span>
+<span id="L168">        r := 94 * (x - 88) + 34 * (z - 370);</span>
+<span id="L169">        s := 94 * (z - 370) - 34 * (x - 88);</span>
+<span id="L170">        dx := -x;</span>
+<span id="L171">        dy := 554 - y;</span>
+<span id="L172">        dz := 261 - z;</span>
+<span id="L173">        d2 := square(dx) + square(dy) + square(dz);</span>
+<span id="L174">        dot := Ord.max(0, nx * dx + ny * dy + nz * dz);</span>
+<span id="L175">        lit := visibility(id, x, y, z, u, v, r, s, abs(px * 71 + py * 43 + px * py) % 208);</span>
+<span id="L176">        direct := dot * 880 / (d2 + 30000) * lit / 64 * Ord.max(0, dy) / (</span>
+<span id="L177">            Int.sqrt(d2 + 450) orelse 1</span>
+<span id="L178">        );</span>
+<span id="L179">        floorShade := match {</span>
+<span id="L180">            (true) =&gt; Ord.max(contact(u, v), contact(r, s)),</span>
+<span id="L181">            (false) =&gt; Ord.max(0, 65 - y) / 2,</span>
+<span id="L182">        }(ny == 100 &amp;&amp; id == 0);</span>
+<span id="L183">        corner := match {</span>
+<span id="L184">            (true) =&gt; Ord.max(0, abs(x) - 204) / 4,</span>
+<span id="L185">            (false) =&gt; 0,</span>
+<span id="L186">        }(nx != 100 &amp;&amp; nx != -100);</span>
+<span id="L187">        back := match {</span>
+<span id="L188">            (true) =&gt; Ord.max(0, z - 474) / 5,</span>
+<span id="L189">            (false) =&gt; 0,</span>
+<span id="L190">        }(nz != -100);</span>
+<span id="L191">        glow := match {</span>
+<span id="L192">            (-100) =&gt; 1500000 / (18000 + d2),</span>
+<span id="L193">            (_) =&gt; 0,</span>
+<span id="L194">        }(ny);</span>
+<span id="L195">        base := Ord.max(6, 32 + y / 24 + glow - floorShade - corner - back);</span>
+<span id="L196">        red := base + direct + Ord.max(0, -x) * base / 500;</span>
+<span id="L197">        green := base + direct * 95 / 100 + Ord.max(0, x) * base / 650;</span>
+<span id="L198">        blue := base + direct * 82 / 100;</span>
+<span id="L199">        match {</span>
+<span id="L200">            (1) =&gt; (channel(red * 114 / 100), channel(green / 12), channel(blue / 19)),</span>
+<span id="L201">            (2) =&gt; (channel(red / 10), channel(green * 46 / 100), channel(blue / 7)),</span>
+<span id="L202">            (_) =&gt; (channel(red), channel(green), channel(blue)),</span>
+<span id="L203">        }(id)</span>
+<span id="L204">    },</span>
+<span id="L205">}</span>
+<span id="L206"></span>
+<span id="L207">Mode :: union { Light, Wire, Depth }</span>
+<span id="L208"></span>
+<span id="L209">resolve :: Mode -&gt; i32 -&gt; i32 -&gt; Hit -&gt; (u8, u8, u8) {</span>
+<span id="L210">    (Wire, _, _, Hit(_, _, true)) =&gt; (119, 238, 211),</span>
+<span id="L211">    (Wire, _, _, _) =&gt; (13, 22, 31),</span>
+<span id="L212">    (Depth, _, _, Hit(z, _, _)) =&gt; {</span>
+<span id="L213">        c := byte((z - 65500) / 185);</span>
+<span id="L214">        (c, c, c)</span>
+<span id="L215">    },</span>
+<span id="L216">    (Light, x, y, hit) =&gt; shade(x, y, hit),</span>
+<span id="L217">}</span>
+<span id="L218"></span>
+<span id="L219">byte :: i32 -&gt; u8 {</span>
+<span id="L220">    (x) =&gt; Int.wrapCast(saturate(x)),</span>
+<span id="L221">}</span>
+<span id="L222"></span>
+<span id="L223">sample :: (mode, tris, x, y) =&gt; resolve(</span>
+<span id="L224">    mode,</span>
+<span id="L225">    x,</span>
+<span id="L226">    y,</span>
+<span id="L227">    fold(cover(x, y), Hit(0, Surface(0, 0, 0, 0), false), tris)</span>
+<span id="L228">);</span>
+<span id="L229"></span>
+<span id="L230">average :: u8 -&gt; u8 -&gt; u8 -&gt; u8 -&gt; u8 {</span>
+<span id="L231">    (a, b, c, d) =&gt; byte((widen(a) + widen(b) + widen(c) + widen(d) + 2) / 4),</span>
+<span id="L232">}</span>
+<span id="L233"></span>
+<span id="L234">widen :: u8 -&gt; i32 {</span>
+<span id="L235">    (x) =&gt; Int.wrapCast(x),</span>
+<span id="L236">}</span>
+<span id="L237"></span>
+<span id="L238">row :: (mode, tris, size, j) =&gt; Array.flatMap(</span>
+<span id="L239">    i =&gt; {</span>
+<span id="L240">        x := (2 * i + 1 - size) * 1112 / size;</span>
+<span id="L241">        y := (2 * j + 1 - size) * 1112 / size;</span>
+<span id="L242">        (r, g, b) := sample(mode, tris, x - 1, y - 1);</span>
+<span id="L243">        (s, h, c) := sample(mode, tris, x + 1, y - 1);</span>
+<span id="L244">        (t, k, d) := sample(mode, tris, x - 1, y + 1);</span>
+<span id="L245">        (u, m, e) := sample(mode, tris, x + 1, y + 1);</span>
+<span id="L246">        [average(r, s, t, u), average(g, h, k, m), average(b, c, d, e)]</span>
+<span id="L247">    },</span>
+<span id="L248">    range(0, size)</span>
+<span id="L249">);</span>
+<span id="L250"></span>
+<span id="L251">main :: () {</span>
+<span id="L252">    path := get(args(), 0) orelse &quot;cornell.ppm&quot;;</span>
+<span id="L253">    size := match {</span>
+<span id="L254">        (Some(&quot;preview&quot;)) =&gt; 160,</span>
+<span id="L255">        (_) =&gt; 800,</span>
+<span id="L256">    }(get(args(), 1));</span>
+<span id="L257">    mode := match {</span>
+<span id="L258">        (Some(&quot;wire&quot;)) =&gt; Wire,</span>
+<span id="L259">        (Some(&quot;depth&quot;)) =&gt; Depth,</span>
+<span id="L260">        (_) =&gt; Light,</span>
+<span id="L261">    }(get(args(), 2));</span>
+<span id="L262">    tris := scene();</span>
+<span id="L263">    header := Text.concat([&quot;P6\n&quot;, show(size), &quot; &quot;, show(size), &quot;\n255\n&quot;]);</span>
+<span id="L264">    File.tryWithCreate(</span>
+<span id="L265">        path,</span>
+<span id="L266">        out =&gt; {</span>
+<span id="L267">            _ := File.tryWriteText(out, header)?;</span>
+<span id="L268">            File.tryWriteBytes(out, Array.flatMap(row(mode, tris, size), range(0, size)))</span>
+<span id="L269">        }</span>
+<span id="L270">    )</span>
+<span id="L271">}</span>
+<span id="L272"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

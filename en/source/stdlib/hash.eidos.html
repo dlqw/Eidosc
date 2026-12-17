@@ -1,0 +1,274 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/hash.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/hash.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/hash.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/hash.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/hash.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Hash :: module {</span>
+<span id="L2">    pub bytes :: Array(u8) -&gt; u64 {</span>
+<span id="L3">        (xs) =&gt; fold(fn(h, x) { Int.bitXor(h, Int.wrapCast(x)) * 1099511628211 }, 14695981039346656037, xs),</span>
+<span id="L4">    }</span>
+<span id="L5"></span>
+<span id="L6">    pub integer :: a -&gt; u64 where ScalarInteger(a) {</span>
+<span id="L7">        (x) if (Int.width(x) &lt;= 64) =&gt; Int.wrapCast(x),</span>
+<span id="L8">        (x) =&gt; bytes(Int.toBytesLE(x)),</span>
+<span id="L9">    }</span>
+<span id="L10">}</span>
+<span id="L11"></span>
+<span id="L12">HashMap :: module {</span>
+<span id="L13">    pub withHasher :: (k -&gt; u64) -&gt; Map(k, v) {</span>
+<span id="L14">        (digest) =&gt; Table(digest, Empty),</span>
+<span id="L15">    }</span>
+<span id="L16"></span>
+<span id="L17">    pub empty :: () -&gt; Map(k, v) where Hashable(k) {</span>
+<span id="L18">        () =&gt; withHasher(hash),</span>
+<span id="L19">    }</span>
+<span id="L20"></span>
+<span id="L21">    count :: Tree(k, v) -&gt; usize {</span>
+<span id="L22">        (Empty) =&gt; 0,</span>
+<span id="L23">        (Bucket(_, _, n)) =&gt; n,</span>
+<span id="L24">        (Branch(_, _, _, _, n)) =&gt; n,</span>
+<span id="L25">    }</span>
+<span id="L26"></span>
+<span id="L27">    pub size :: Map(k, v) -&gt; usize {</span>
+<span id="L28">        (Table(_, root)) =&gt; count(root),</span>
+<span id="L29">    }</span>
+<span id="L30"></span>
+<span id="L31">    pub isEmpty :: Map(k, v) -&gt; bool {</span>
+<span id="L32">        (table) =&gt; size(table) == 0,</span>
+<span id="L33">    }</span>
+<span id="L34"></span>
+<span id="L35">    prefix :: u64 -&gt; u64 -&gt; u64 {</span>
+<span id="L36">        (h, bit) =&gt; Int.bitAnd(h, bit - 1),</span>
+<span id="L37">    }</span>
+<span id="L38"></span>
+<span id="L39">    branch :: u64 -&gt; u64 -&gt; Tree(k, v) -&gt; Tree(k, v) -&gt; Tree(k, v) {</span>
+<span id="L40">        (_, _, Empty, r) =&gt; r,</span>
+<span id="L41">        (_, _, l, Empty) =&gt; l,</span>
+<span id="L42">        (p, bit, l, r) =&gt; Branch(p, bit, l, r, count(l) + count(r)),</span>
+<span id="L43">    }</span>
+<span id="L44"></span>
+<span id="L45">    join :: u64 -&gt; Tree(k, v) -&gt; u64 -&gt; Tree(k, v) -&gt; Tree(k, v) {</span>
+<span id="L46">        (h, leaf, other, tree) =&gt; {</span>
+<span id="L47">            diff := Int.bitXor(h, other);</span>
+<span id="L48">            bit := Int.bitAnd(diff, 0 - diff);</span>
+<span id="L49">            match {</span>
+<span id="L50">                (0) =&gt; branch(prefix(h, bit), bit, leaf, tree),</span>
+<span id="L51">                (_) =&gt; branch(prefix(h, bit), bit, tree, leaf),</span>
+<span id="L52">            }(Int.bitAnd(h, bit))</span>
+<span id="L53">        },</span>
+<span id="L54">    }</span>
+<span id="L55"></span>
+<span id="L56">    @tailrec</span>
+<span id="L57">    lookup :: Tree(k, v) -&gt; u64 -&gt; k -&gt; Option(v) where Equatable(k) {</span>
+<span id="L58">        (Bucket(code, items, _), h, key) if (code == h) =&gt; {</span>
+<span id="L59">            (_, value) := List.find(match { ((k, _)) =&gt; k == key, }, items)?;</span>
+<span id="L60">            Some(value)</span>
+<span id="L61">        },</span>
+<span id="L62">        (Branch(p, bit, _, _, _), h, _) if (prefix(h, bit) != p) =&gt; None,</span>
+<span id="L63">        (Branch(_, bit, l, _, _), h, key) if (Int.bitAnd(h, bit) == 0) =&gt; lookup(l, h, key),</span>
+<span id="L64">        (Branch(_, _, _, r, _), h, key) =&gt; lookup(r, h, key),</span>
+<span id="L65">        (_, _, _) =&gt; None,</span>
+<span id="L66">    }</span>
+<span id="L67"></span>
+<span id="L68">    pub get :: Map(k, v) -&gt; k -&gt; Option(v) where Equatable(k) {</span>
+<span id="L69">        (Table(digest, root), key) if (key == key) =&gt; lookup(root, digest(key), key),</span>
+<span id="L70">        (_, _) =&gt; None,</span>
+<span id="L71">    }</span>
+<span id="L72"></span>
+<span id="L73">    pub tryGet :: Map(k, v) -&gt; k -&gt; Result(Dict.KeyError, Option(v)) where Equatable(k) {</span>
+<span id="L74">        (table, key) if (key == key) =&gt; Ok(get(table, key)),</span>
+<span id="L75">        (_, _) =&gt; Err(Dict.InvalidKey),</span>
+<span id="L76">    }</span>
+<span id="L77"></span>
+<span id="L78">    pub contains :: Map(k, v) -&gt; k -&gt; bool where Equatable(k) {</span>
+<span id="L79">        (table, key) =&gt; Option.isSome(get(table, key)),</span>
+<span id="L80">    }</span>
+<span id="L81"></span>
+<span id="L82">    without :: k -&gt; List((k, v)) -&gt; List((k, v)) where Equatable(k) {</span>
+<span id="L83">        (key, items) =&gt; List.filterMap(match {</span>
+<span id="L84">            ((k, _)) if (k == key) =&gt; None,</span>
+<span id="L85">            (pair) =&gt; Some(pair),</span>
+<span id="L86">        }, items),</span>
+<span id="L87">    }</span>
+<span id="L88"></span>
+<span id="L89">    leaf :: u64 -&gt; k -&gt; v -&gt; Tree(k, v) {</span>
+<span id="L90">        (h, key, value) =&gt; Bucket(h, Cons((key, value), Nil), 1),</span>
+<span id="L91">    }</span>
+<span id="L92"></span>
+<span id="L93">    put :: Tree(k, v) -&gt; u64 -&gt; k -&gt; v -&gt; Tree(k, v) where Equatable(k) {</span>
+<span id="L94">        (Empty, h, key, value) =&gt; leaf(h, key, value),</span>
+<span id="L95">        (Bucket(code, items, n), h, key, value) if (code == h) =&gt; match {</span>
+<span id="L96">            (Some(_)) =&gt; Bucket(h, Cons((key, value), without(key, items)), n),</span>
+<span id="L97">            (None) =&gt; Bucket(h, Cons((key, value), items), n + 1),</span>
+<span id="L98">        }(List.find(match { ((k, _)) =&gt; k == key, }, items)),</span>
+<span id="L99">        (Bucket(code, items, n), h, key, value) =&gt; join(h, leaf(h, key, value), code, Bucket(code, items, n)),</span>
+<span id="L100">        (Branch(p, bit, l, r, n), h, key, value) if (prefix(h, bit) != p) =&gt;</span>
+<span id="L101">            join(h, leaf(h, key, value), p, Branch(p, bit, l, r, n)),</span>
+<span id="L102">        (Branch(p, bit, l, r, _), h, key, value) if (Int.bitAnd(h, bit) == 0) =&gt;</span>
+<span id="L103">            branch(p, bit, put(l, h, key, value), r),</span>
+<span id="L104">        (Branch(p, bit, l, r, _), h, key, value) =&gt; branch(p, bit, l, put(r, h, key, value)),</span>
+<span id="L105">    }</span>
+<span id="L106"></span>
+<span id="L107">    pub tryInsert :: Map(k, v) -&gt; k -&gt; v -&gt; Result(Dict.KeyError, Map(k, v)) where Equatable(k) {</span>
+<span id="L108">        (Table(digest, root), key, value) if (key == key) =&gt; Ok(Table(digest, put(root, digest(key), key, value))),</span>
+<span id="L109">        (_, _, _) =&gt; Err(Dict.InvalidKey),</span>
+<span id="L110">    }</span>
+<span id="L111"></span>
+<span id="L112">    erase :: Tree(k, v) -&gt; u64 -&gt; k -&gt; Tree(k, v) where Equatable(k) {</span>
+<span id="L113">        (Bucket(h, _, 1), _, _) =&gt; Empty,</span>
+<span id="L114">        (Bucket(h, items, n), _, key) =&gt; Bucket(h, without(key, items), n - 1),</span>
+<span id="L115">        (Branch(p, bit, l, r, _), h, key) if (Int.bitAnd(h, bit) == 0) =&gt; branch(p, bit, erase(l, h, key), r),</span>
+<span id="L116">        (Branch(p, bit, l, r, _), h, key) =&gt; branch(p, bit, l, erase(r, h, key)),</span>
+<span id="L117">        (Empty, _, _) =&gt; Empty,</span>
+<span id="L118">    }</span>
+<span id="L119"></span>
+<span id="L120">    pub tryRemove :: Map(k, v) -&gt; k -&gt; Result(Dict.KeyError, Map(k, v)) where Equatable(k) {</span>
+<span id="L121">        (Table(digest, root), key) if (key == key) =&gt; {</span>
+<span id="L122">            h := digest(key);</span>
+<span id="L123">            match {</span>
+<span id="L124">                (Some(_)) =&gt; Ok(Table(digest, erase(root, h, key))),</span>
+<span id="L125">                (None) =&gt; Ok(Table(digest, root)),</span>
+<span id="L126">            }(lookup(root, h, key))</span>
+<span id="L127">        },</span>
+<span id="L128">        (_, _) =&gt; Err(Dict.InvalidKey),</span>
+<span id="L129">    }</span>
+<span id="L130"></span>
+<span id="L131">    visit :: (s -&gt; k -&gt; v -&gt;{e} s) -&gt; s -&gt; Tree(k, v) -&gt;{e} s {</span>
+<span id="L132">        (_, state, Empty) =&gt; state,</span>
+<span id="L133">        (f, state, Bucket(_, items, _)) =&gt; List.foldLeft(match {</span>
+<span id="L134">            (acc, (key, value)) =&gt; f(acc, key, value),</span>
+<span id="L135">        }, state, items),</span>
+<span id="L136">        (f, state, Branch(_, _, l, r, _)) =&gt; visit(f, visit(f, state, l), r),</span>
+<span id="L137">    }</span>
+<span id="L138"></span>
+<span id="L139">    pub foldLeft :: (s -&gt; k -&gt; v -&gt;{e} s) -&gt; s -&gt; Map(k, v) -&gt;{e} s {</span>
+<span id="L140">        (f, state, Table(_, root)) =&gt; visit(f, state, root),</span>
+<span id="L141">    }</span>
+<span id="L142"></span>
+<span id="L143">    pub entries :: Map(k, v) -&gt; Array((k, v)) {</span>
+<span id="L144">        (table) =&gt; foldLeft(fn(xs, k, v) { Array.append(xs, (k, v)) }, [], table),</span>
+<span id="L145">    }</span>
+<span id="L146"></span>
+<span id="L147">    pub fromArray :: Array((k, v)) -&gt; Result(Dict.KeyError, Map(k, v)) where Equatable(k), Hashable(k) {</span>
+<span id="L148">        (xs) =&gt; Array.tryFold(match {</span>
+<span id="L149">            (table, (k, v)) =&gt; tryInsert(table, k, v),</span>
+<span id="L150">        }, empty(), xs),</span>
+<span id="L151">    }</span>
+<span id="L152"></span>
+<span id="L153">    pub unite :: Map(k, v) -&gt; Map(k, v) -&gt; Map(k, v) where Equatable(k) {</span>
+<span id="L154">        (Table(digest, root), right) =&gt; Table(digest,</span>
+<span id="L155">            foldLeft(fn(tree, k, v) { put(tree, digest(k), k, v) }, root, right)),</span>
+<span id="L156">    }</span>
+<span id="L157"></span>
+<span id="L158">    pub filter :: (k -&gt; v -&gt;{e} bool) -&gt; Map(k, v) -&gt;{e} Map(k, v) where Equatable(k) {</span>
+<span id="L159">        (p, Table(digest, root)) =&gt; {</span>
+<span id="L160">            kept := visit(fn(out, k, v) {</span>
+<span id="L161">                match {</span>
+<span id="L162">                    (true) =&gt; put(out, digest(k), k, v),</span>
+<span id="L163">                    (false) =&gt; out,</span>
+<span id="L164">                }(p(k, v))</span>
+<span id="L165">            }, Empty, root);</span>
+<span id="L166">            Table(digest, kept)</span>
+<span id="L167">        },</span>
+<span id="L168">    }</span>
+<span id="L169"></span>
+<span id="L170">    pub intersection :: Map(k, v) -&gt; Map(k, w) -&gt; Map(k, v) where Equatable(k) {</span>
+<span id="L171">        (l, r) =&gt; filter(fn(k, _) { contains(r, k) }, l),</span>
+<span id="L172">    }</span>
+<span id="L173"></span>
+<span id="L174">    pub difference :: Map(k, v) -&gt; Map(k, w) -&gt; Map(k, v) where Equatable(k) {</span>
+<span id="L175">        (l, r) =&gt; filter(fn(k, _) { contains(r, k) == false }, l),</span>
+<span id="L176">    }</span>
+<span id="L177"></span>
+<span id="L178">    pub equal :: Map(k, v) -&gt; Map(k, v) -&gt; bool where Equatable(k), Equatable(v) {</span>
+<span id="L179">        (l, r) if (size(l) == size(r)) =&gt; foldLeft(fn(ok, k, v) { ok &amp;&amp; get(r, k) == Some(v) }, true, l),</span>
+<span id="L180">        (_, _) =&gt; false,</span>
+<span id="L181">    }</span>
+<span id="L182">}</span>
+<span id="L183"></span>
+<span id="L184">HashSet :: module {</span>
+<span id="L185">    pub withHasher :: (a -&gt; u64) -&gt; Set(a) {</span>
+<span id="L186">        (digest) =&gt; Keys(HashMap.withHasher(digest)),</span>
+<span id="L187">    }</span>
+<span id="L188"></span>
+<span id="L189">    pub empty :: () -&gt; Set(a) where Hashable(a) {</span>
+<span id="L190">        () =&gt; Keys(HashMap.empty()),</span>
+<span id="L191">    }</span>
+<span id="L192"></span>
+<span id="L193">    pub size :: Set(a) -&gt; usize {</span>
+<span id="L194">        (Keys(table)) =&gt; HashMap.size(table),</span>
+<span id="L195">    }</span>
+<span id="L196"></span>
+<span id="L197">    pub isEmpty :: Set(a) -&gt; bool {</span>
+<span id="L198">        (Keys(table)) =&gt; HashMap.isEmpty(table),</span>
+<span id="L199">    }</span>
+<span id="L200"></span>
+<span id="L201">    pub contains :: Set(a) -&gt; a -&gt; bool where Equatable(a) {</span>
+<span id="L202">        (Keys(table), x) =&gt; HashMap.contains(table, x),</span>
+<span id="L203">    }</span>
+<span id="L204"></span>
+<span id="L205">    pub tryContains :: Set(a) -&gt; a -&gt; Result(Dict.KeyError, bool) where Equatable(a) {</span>
+<span id="L206">        (Keys(table), x) =&gt; Result.map(Option.isSome, HashMap.tryGet(table, x)),</span>
+<span id="L207">    }</span>
+<span id="L208"></span>
+<span id="L209">    pub tryInsert :: Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set(a)) where Equatable(a) {</span>
+<span id="L210">        (Keys(table), x) =&gt; Result.map(Keys, HashMap.tryInsert(table, x, ())),</span>
+<span id="L211">    }</span>
+<span id="L212"></span>
+<span id="L213">    pub tryRemove :: Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set(a)) where Equatable(a) {</span>
+<span id="L214">        (Keys(table), x) =&gt; Result.map(Keys, HashMap.tryRemove(table, x)),</span>
+<span id="L215">    }</span>
+<span id="L216"></span>
+<span id="L217">    pub toArray :: Set(a) -&gt; Array(a) {</span>
+<span id="L218">        (Keys(table)) =&gt; HashMap.foldLeft(fn(xs, x, _) { Array.append(xs, x) }, [], table),</span>
+<span id="L219">    }</span>
+<span id="L220"></span>
+<span id="L221">    pub fromArray :: Array(a) -&gt; Result(Dict.KeyError, Set(a)) where Equatable(a), Hashable(a) {</span>
+<span id="L222">        (xs) =&gt; Array.tryFold(tryInsert, empty(), xs),</span>
+<span id="L223">    }</span>
+<span id="L224"></span>
+<span id="L225">    pub unite :: Set(a) -&gt; Set(a) -&gt; Set(a) where Equatable(a) {</span>
+<span id="L226">        (Keys(l), Keys(r)) =&gt; Keys(HashMap.unite(l, r)),</span>
+<span id="L227">    }</span>
+<span id="L228"></span>
+<span id="L229">    pub intersection :: Set(a) -&gt; Set(a) -&gt; Set(a) where Equatable(a) {</span>
+<span id="L230">        (Keys(l), Keys(r)) =&gt; Keys(HashMap.intersection(l, r)),</span>
+<span id="L231">    }</span>
+<span id="L232"></span>
+<span id="L233">    pub difference :: Set(a) -&gt; Set(a) -&gt; Set(a) where Equatable(a) {</span>
+<span id="L234">        (Keys(l), Keys(r)) =&gt; Keys(HashMap.difference(l, r)),</span>
+<span id="L235">    }</span>
+<span id="L236"></span>
+<span id="L237">    pub symmetricDifference :: Set(a) -&gt; Set(a) -&gt; Set(a) where Equatable(a) {</span>
+<span id="L238">        (l, r) =&gt; unite(difference(l, r), difference(r, l)),</span>
+<span id="L239">    }</span>
+<span id="L240"></span>
+<span id="L241">    pub isSubset :: Set(a) -&gt; Set(a) -&gt; bool where Equatable(a) {</span>
+<span id="L242">        (l, r) if (size(l) &gt; size(r)) =&gt; false,</span>
+<span id="L243">        (l, r) =&gt; Array.all(x =&gt; contains(r, x), toArray(l)),</span>
+<span id="L244">    }</span>
+<span id="L245"></span>
+<span id="L246">    pub equal :: Set(a) -&gt; Set(a) -&gt; bool where Equatable(a) {</span>
+<span id="L247">        (Keys(l), Keys(r)) =&gt; HashMap.equal(l, r),</span>
+<span id="L248">    }</span>
+<span id="L249">}</span>
+<span id="L250"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

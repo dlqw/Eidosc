@@ -1,0 +1,98 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>系统与进程 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 系统与进程">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" aria-current="page">系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 系统与进程</div><h1 id="命令行程序怎样访问宿主系统">命令行程序怎样访问宿主系统</h1>
+<p><a href="../source/examples/system_info.eidos.html">系统信息示例</a>会先读取当前工作目录，再统计目录中的直接子项。随后，程序会检查环境变量 <code>EIDOS_PROFILE</code> 是否存在，并且会检查宿主能否提供当前时间和随机种子。程序不会输出环境变量的值。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>.\target\release\eidosc.exe interpret examples/system_info.eidos
+.\target\release\eidosc.exe run examples/system_info.eidos
+</code></pre></div><p>不同工作目录中的项目数量可能会变化。因为这些操作会依赖当前进程的状态，所以编译器会为它们记录 <code>IO</code> 效果，并且会拒绝在 <code>@eval</code> 中执行这些操作。</p>
+<h2 id="程序怎样读取环境变量">程序怎样读取环境变量</h2>
+<p><a href="../source/stdlib/system.eidos.html">环境变量接口</a>会保留缺少变量和变量值为空之间的区别。<code>Env.get</code> 会把缺少变量视为错误。配置项允许省略时，程序可以使用 <code>Env.lookup</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>变量的状态</th>
+<th><code>Env.get(name)</code> 的返回值</th>
+<th><code>Env.lookup(name)</code> 的返回值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>变量已经被设为 <code>&quot;test&quot;</code>。</td>
+<td><code>Ok(&quot;test&quot;)</code></td>
+<td><code>Ok(Some(&quot;test&quot;))</code></td>
+</tr>
+<tr>
+<td>变量已经被设为空字符串。</td>
+<td><code>Ok(&quot;&quot;)</code></td>
+<td><code>Ok(Some(&quot;&quot;))</code></td>
+</tr>
+<tr>
+<td>变量没有被定义。</td>
+<td><code>Err(NotFound)</code></td>
+<td><code>Ok(None)</code></td>
+</tr>
+<tr>
+<td>变量名为空或者包含等号或空字符。</td>
+<td><code>Err(InvalidName)</code></td>
+<td><code>Err(InvalidName)</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="程序怎样操作目录">程序怎样操作目录</h2>
+<p><code>Directory.current()</code> 会返回当前工作目录。<code>Directory.list(path)</code> 会返回直接子项的名称，结果会按文本升序排列，并且会排除 <code>.</code> 和 <code>..</code>。空目录会返回 <code>Ok([])</code>。如果一个名称无法被转换成有效的 Unicode 文本，整个操作就会返回 <code>Err(InvalidEncoding)</code>，调用者不会收到一个缺少部分文件的列表。</p>
+<p><code>Directory.create(path)</code> 只会创建指定的一层目录。路径已经存在时，调用者会收到 <code>Err(AlreadyExists)</code>。<code>Directory.removeEmpty(path)</code> 只会删除空目录。如果目录仍然包含文件，调用者就会收到 <code>Err(NotEmpty)</code>。<code>File.remove(path)</code> 会删除指定的文件。上述操作都会返回 <code>Result(System.Error, a)</code>。<a href="files.html">文件读写接口</a>则会使用 <code>File.Error</code> 报告流的打开、读写和关闭错误。</p>
+<p><a href="../source/runtime/system.rs.html">宿主实现</a>会在 Windows 上通过 <a href="https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfilew">FindFirstFileW</a> 开始枚举，并且会把 <a href="https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-win32_find_dataw">WIN32_FIND_DATAW</a> 中的宽字符名称转换为 UTF-8。Linux 的 64 位实现会通过 <a href="https://man7.org/linux/man-pages/man3/readdir.3.html">readdir</a> 读取目录项。程序如果只需要合并或拆分路径，就可以使用<a href="files.html">路径模块</a>提供的纯函数。</p>
+<h2 id="程序怎样启动子进程">程序怎样启动子进程</h2>
+<p><code>Process.run(program, arguments)</code> 会先启动指定的程序，再等待子进程结束。调用者会把程序路径和各个参数分开传入。程序不会自行对参数做变量展开、重定向或通配符替换。空参数会被保留。因为操作系统会用空字符标记字符串的结尾，所以程序名或参数含有空字符时，接口会返回 <code>Err(InvalidArgument)</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>运行结果</th>
+<th>调用者将收到的值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>子进程正常结束。</td>
+<td><code>Ok(Process.Exited(code))</code> 会保留退出码。非零退出码也会被返回给调用者。</td>
+</tr>
+<tr>
+<td>Linux 子进程被信号终止。</td>
+<td><code>Ok(Process.Signaled(signal))</code> 会保留信号编号。</td>
+</tr>
+<tr>
+<td>操作系统找不到程序。</td>
+<td><code>Err(System.NotFound)</code> 会表明启动失败。</td>
+</tr>
+</tbody>
+</table></div>
+<p>Windows 实现会根据 <a href="https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments">C 运行库的参数规则</a> 处理引号和反斜杠，并调用 <a href="https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw">CreateProcessW</a>。自行解析命令行的程序可能采用其他规则。Linux 上的文件作用域已经使用了 <a href="https://man7.org/linux/man-pages/man3/fopen.3.html">fopen</a> 的 <code>e</code> 标记，因此新程序不会继承这些文件流。Linux 实现会通过 <a href="https://man7.org/linux/man-pages/man3/posix_spawn.3.html">posix_spawnp</a> 传递参数数组，再用 <a href="https://man7.org/linux/man-pages/man2/waitpid.2.html">waitpid</a> 等待指定的子进程。</p>
+<p><a href="../source/tests/files.rs.html">宿主测试</a>已经用独立的子程序核对了空参数、中文、空格、引号、反斜杠和非零退出码。当前接口会同步等待子进程结束，暂时还没有提供输出捕获或取消操作。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#程序怎样读取环境变量">程序怎样读取环境变量</a><a href="#程序怎样操作目录">程序怎样操作目录</a><a href="#程序怎样启动子进程">程序怎样启动子进程</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

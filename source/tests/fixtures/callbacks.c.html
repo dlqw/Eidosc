@@ -1,0 +1,202 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/fixtures/callbacks.c · Eidos</title><meta name="description" content="Eidos · tests/fixtures/callbacks.c">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/fixtures/callbacks.c</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">#include &lt;stdint.h&gt;</span>
+<span id="L2">#include &lt;stdbool.h&gt;</span>
+<span id="L3">#include &lt;stdatomic.h&gt;</span>
+<span id="L4">#include &lt;stdlib.h&gt;</span>
+<span id="L5">#include &lt;stdio.h&gt;</span>
+<span id="L6">#ifdef _WIN32</span>
+<span id="L7">#include &lt;windows.h&gt;</span>
+<span id="L8">#include &lt;process.h&gt;</span>
+<span id="L9">#define YIELD() SwitchToThread()</span>
+<span id="L10">#else</span>
+<span id="L11">#include &lt;pthread.h&gt;</span>
+<span id="L12">#include &lt;sched.h&gt;</span>
+<span id="L13">#define YIELD() sched_yield()</span>
+<span id="L14">#endif</span>
+<span id="L15"></span>
+<span id="L16">typedef struct { bool ok; int32_t result; } Status;</span>
+<span id="L17">extern bool ed_install(int32_t);</span>
+<span id="L18">extern bool ed_scoped(int32_t);</span>
+<span id="L19">extern bool ed_reject(int32_t);</span>
+<span id="L20">extern Status ed_dispatch(uint64_t, int32_t);</span>
+<span id="L21">extern bool ed_forget(uint64_t);</span>
+<span id="L22">extern bool ed_wrongType(uint64_t);</span>
+<span id="L23">extern bool ed_wrongEffect(uint64_t);</span>
+<span id="L24"></span>
+<span id="L25">static _Atomic size_t allocations, releases;</span>
+<span id="L26">static _Atomic int phase;</span>
+<span id="L27">static uint64_t saved;</span>
+<span id="L28">static Status answer;</span>
+<span id="L29"></span>
+<span id="L30">static _Atomic bool fail_next;</span>
+<span id="L31">void arm_failure(void) { atomic_store(&amp;fail_next, true); }</span>
+<span id="L32">void *observed_alloc(size_t size) {</span>
+<span id="L33">    if (atomic_exchange(&amp;fail_next, false)) return NULL;</span>
+<span id="L34">    void *p = malloc(size);</span>
+<span id="L35">    if (p) ++allocations;</span>
+<span id="L36">    return p;</span>
+<span id="L37">}</span>
+<span id="L38">void observed_free(void *p) {</span>
+<span id="L39">    if (p) ++releases;</span>
+<span id="L40">    free(p);</span>
+<span id="L41">}</span>
+<span id="L42"></span>
+<span id="L43">bool save_token(uint64_t token) {</span>
+<span id="L44">    saved = token;</span>
+<span id="L45">    return token != 0;</span>
+<span id="L46">}</span>
+<span id="L47"></span>
+<span id="L48">int32_t checkpoint(int32_t x) {</span>
+<span id="L49">    if (x == -1) {</span>
+<span id="L50">        atomic_store(&amp;phase, 1);</span>
+<span id="L51">        while (atomic_load(&amp;phase) == 1) YIELD();</span>
+<span id="L52">    } else if (x == -2) {</span>
+<span id="L53">        // A callback can remove itself without deadlocking on the table.</span>
+<span id="L54">        if (!ed_forget(saved)) return -100;</span>
+<span id="L55">    }</span>
+<span id="L56">    return x;</span>
+<span id="L57">}</span>
+<span id="L58"></span>
+<span id="L59">#ifdef _WIN32</span>
+<span id="L60">typedef HANDLE Thread;</span>
+<span id="L61">#define THREAD_FN(name) static unsigned __stdcall name(void *arg)</span>
+<span id="L62">static Thread start(unsigned (__stdcall *fn)(void *)) {</span>
+<span id="L63">    Thread thread = (HANDLE)_beginthreadex(NULL, 0, fn, NULL, 0, NULL);</span>
+<span id="L64">    if (!thread) abort();</span>
+<span id="L65">    return thread;</span>
+<span id="L66">}</span>
+<span id="L67">static void join(Thread thread) {</span>
+<span id="L68">    if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) abort();</span>
+<span id="L69">    CloseHandle(thread);</span>
+<span id="L70">}</span>
+<span id="L71">#else</span>
+<span id="L72">typedef pthread_t Thread;</span>
+<span id="L73">#define THREAD_FN(name) static void *name(void *arg)</span>
+<span id="L74">static Thread start(void *(*fn)(void *)) {</span>
+<span id="L75">    Thread thread;</span>
+<span id="L76">    if (pthread_create(&amp;thread, NULL, fn, NULL)) abort();</span>
+<span id="L77">    return thread;</span>
+<span id="L78">}</span>
+<span id="L79">static void join(Thread thread) {</span>
+<span id="L80">    if (pthread_join(thread, NULL)) abort();</span>
+<span id="L81">}</span>
+<span id="L82">#endif</span>
+<span id="L83"></span>
+<span id="L84">THREAD_FN(worker) {</span>
+<span id="L85">    (void)arg;</span>
+<span id="L86">    answer = ed_dispatch(saved, -1);</span>
+<span id="L87">    atomic_store(&amp;phase, 3);</span>
+<span id="L88">    return 0;</span>
+<span id="L89">}</span>
+<span id="L90"></span>
+<span id="L91">static Thread pending;</span>
+<span id="L92">bool start_scoped(uint64_t token) {</span>
+<span id="L93">    saved = token;</span>
+<span id="L94">    atomic_store(&amp;phase, 0);</span>
+<span id="L95">    pending = start(worker);</span>
+<span id="L96">    while (!atomic_load(&amp;phase)) YIELD();</span>
+<span id="L97">    if (atomic_load(&amp;phase) != 1) abort();</span>
+<span id="L98">    return true;</span>
+<span id="L99">}</span>
+<span id="L100"></span>
+<span id="L101">static bool run_scoped(int32_t n) {</span>
+<span id="L102">    if (!ed_scoped(n)) abort();</span>
+<span id="L103">    // The token has expired, but the worker still needs its private edge.</span>
+<span id="L104">    bool gone = !ed_dispatch(saved, 7).ok &amp;&amp; !ed_forget(saved);</span>
+<span id="L105">    atomic_store(&amp;phase, 2);</span>
+<span id="L106">    join(pending);</span>
+<span id="L107">    return gone &amp;&amp; answer.ok &amp;&amp; answer.result == n &amp;&amp; allocations == releases;</span>
+<span id="L108">}</span>
+<span id="L109"></span>
+<span id="L110">static bool run_concurrent(int32_t n) {</span>
+<span id="L111">    if (!ed_install(n)) return false;</span>
+<span id="L112">    atomic_store(&amp;phase, 0);</span>
+<span id="L113">    Thread thread = start(worker);</span>
+<span id="L114">    while (!atomic_load(&amp;phase)) YIELD();</span>
+<span id="L115">    bool ok = atomic_load(&amp;phase) == 1 &amp;&amp; ed_forget(saved)</span>
+<span id="L116">        &amp;&amp; !ed_dispatch(saved, 7).ok &amp;&amp; !ed_forget(saved);</span>
+<span id="L117">    atomic_store(&amp;phase, 2);</span>
+<span id="L118">    join(thread);</span>
+<span id="L119">    return ok &amp;&amp; answer.ok &amp;&amp; answer.result == n &amp;&amp; allocations == releases;</span>
+<span id="L120">}</span>
+<span id="L121"></span>
+<span id="L122">enum { THREADS = 4 };</span>
+<span id="L123">static _Atomic int entered, finished, removed;</span>
+<span id="L124">THREAD_FN(contend) {</span>
+<span id="L125">    (void)arg;</span>
+<span id="L126">    ++entered;</span>
+<span id="L127">    while (entered != THREADS) YIELD();</span>
+<span id="L128">    for (int i = 0; i &lt; 2048; ++i) {</span>
+<span id="L129">        Status result = ed_dispatch(saved, i);</span>
+<span id="L130">        if (!result.ok || result.result != i+42) abort();</span>
+<span id="L131">    }</span>
+<span id="L132">    ++finished;</span>
+<span id="L133">    while (finished != THREADS) YIELD();</span>
+<span id="L134">    if (ed_forget(saved)) ++removed;</span>
+<span id="L135">    return 0;</span>
+<span id="L136">}</span>
+<span id="L137"></span>
+<span id="L138">static bool run_contended(void) {</span>
+<span id="L139">    if (!ed_install(41)) return false;</span>
+<span id="L140">    Thread threads[THREADS];</span>
+<span id="L141">    for (int i = 0; i &lt; THREADS; ++i) threads[i] = start(contend);</span>
+<span id="L142">    for (int i = 0; i &lt; THREADS; ++i) join(threads[i]);</span>
+<span id="L143">    return removed == 1 &amp;&amp; !ed_dispatch(saved, 5).ok;</span>
+<span id="L144">}</span>
+<span id="L145"></span>
+<span id="L146">#define CHECK(x) do { if (!(x)) { fprintf(stderr, &quot;callback check failed on line %d\n&quot;, __LINE__); return 0; } } while (0)</span>
+<span id="L147"></span>
+<span id="L148">int32_t verify_callbacks(void) {</span>
+<span id="L149">#ifdef OBSERVE_RC</span>
+<span id="L150">    CHECK(!ed_reject(17) &amp;&amp; !fail_next &amp;&amp; allocations &gt; 0 &amp;&amp; allocations == releases);</span>
+<span id="L151">#endif</span>
+<span id="L152">    CHECK(run_contended());</span>
+<span id="L153">    CHECK(!ed_dispatch(0, 0).ok &amp;&amp; !ed_forget(UINT64_MAX));</span>
+<span id="L154">    CHECK(ed_install(41));</span>
+<span id="L155">    uint64_t stale = saved;</span>
+<span id="L156">    CHECK(!ed_wrongType(saved) &amp;&amp; !ed_wrongEffect(saved));</span>
+<span id="L157">    Status self = ed_dispatch(saved, -2);</span>
+<span id="L158">    CHECK(self.ok &amp;&amp; self.result == 40 &amp;&amp; !ed_forget(saved));</span>
+<span id="L159">    // Keep collisions live and unlink from the middle, head and tail.</span>
+<span id="L160">    uint64_t ids[1024];</span>
+<span id="L161">    for (int i=0; i&lt;1024; ++i) {</span>
+<span id="L162">        CHECK(ed_install(i));</span>
+<span id="L163">        ids[i] = saved;</span>
+<span id="L164">        CHECK(!ed_dispatch(stale, i).ok);</span>
+<span id="L165">    }</span>
+<span id="L166">    for (int i=0; i&lt;1024; ++i) {</span>
+<span id="L167">        int k = (i * 593) % 1024;</span>
+<span id="L168">        Status s = ed_dispatch(ids[k], 9);</span>
+<span id="L169">        CHECK(s.ok &amp;&amp; s.result == k+10 &amp;&amp; ed_forget(ids[k]));</span>
+<span id="L170">        CHECK(!ed_dispatch(ids[k], 7).ok);</span>
+<span id="L171">    }</span>
+<span id="L172">    for (int n=0; n&lt;64; ++n) {</span>
+<span id="L173">        CHECK(run_concurrent(n));</span>
+<span id="L174">        CHECK(run_scoped(n));</span>
+<span id="L175">    }</span>
+<span id="L176">    return allocations == releases;</span>
+<span id="L177">}</span>
+<span id="L178"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/check/typed.rs · Eidos</title><meta name="description" content="Eidos · src/check/typed.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/check/typed.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/check/typed.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/check/typed.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! A by-value macro runs after constraining its runtime arguments. Its code</span>
+<span id="L2">//! sees only references to fresh locals. The checked input expressions remain</span>
+<span id="L3">//! outside the generated body, in their original evaluation order.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">impl Checker&lt;'_&gt; {</span>
+<span id="L7">    pub(super) fn typed_macro(&amp;mut self, e: &amp;mut Expr, scope: &amp;Scope) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L8">        if let Some(trace) = &amp;mut self.trace {</span>
+<span id="L9">            trace.typed_macro = true;</span>
+<span id="L10">        }</span>
+<span id="L11">        let at = e.at;</span>
+<span id="L12">        let Node::Macro(key, args) = &amp;mut e.node else {</span>
+<span id="L13">            unreachable!()</span>
+<span id="L14">        };</span>
+<span id="L15">        let key = key.trim_start_matches(&quot;::&quot;);</span>
+<span id="L16">        let signature = self.macros.as_ref().expect(&quot;macro stage&quot;).signature(key);</span>
+<span id="L17">        let signature = self.w.solver.named(signature, &amp;mut Subst::new());</span>
+<span id="L18">        let (inputs, result) = signature.split(args.len());</span>
+<span id="L19">        let start = self.numbers.len();</span>
+<span id="L20">        let mut rows = crate::effects::Application::default();</span>
+<span id="L21">        for (arg, expected) in args.iter_mut().zip(&amp;inputs) {</span>
+<span id="L22">            let ty = self.expr_in(arg, scope, Some(expected), Some(&amp;mut rows))?;</span>
+<span id="L23">            rows.accept(&amp;mut self.w.solver, expected, &amp;ty, arg.at)?;</span>
+<span id="L24">        }</span>
+<span id="L25">        let fixed = self.fixed_variables(scope);</span>
+<span id="L26">        rows.solve(&amp;mut self.w.solver, &amp;result, &amp;fixed)?;</span>
+<span id="L27">        self.default_numbers(start)?;</span>
+<span id="L28">        let mut inner = scope.clone();</span>
+<span id="L29">        inner.macro_depth += 1;</span>
+<span id="L30">        let macros = self.macros.as_deref_mut().unwrap();</span>
+<span id="L31">        let mut bindings = Vec::new();</span>
+<span id="L32">        for (arg, t) in args.iter_mut().zip(inputs) {</span>
+<span id="L33">            let ty = self.w.solver.resolve(&amp;t);</span>
+<span id="L34">            if !ty.vars().is_empty() {</span>
+<span id="L35">                return Err(Error::new(</span>
+<span id="L36">                    &quot;E502&quot;,</span>
+<span id="L37">                    arg.at,</span>
+<span id="L38">                    format!(&quot;@{key} requires an input type independent of its expansion&quot;),</span>
+<span id="L39">                ));</span>
+<span id="L40">            }</span>
+<span id="L41">            let name = macros.fresh();</span>
+<span id="L42">            let mut local = Expr::var(arg.at, &amp;name);</span>
+<span id="L43">            local.ty = ty.clone();</span>
+<span id="L44">            inner.locals.insert(name.clone(), Local::mono(ty));</span>
+<span id="L45">            bindings.push((name, std::mem::replace(arg, local)));</span>
+<span id="L46">        }</span>
+<span id="L47">        let result = self.w.solver.resolve(&amp;result);</span>
+<span id="L48">        if !result.vars().is_empty() {</span>
+<span id="L49">            return Err(Error::new(</span>
+<span id="L50">                &quot;E502&quot;,</span>
+<span id="L51">                at,</span>
+<span id="L52">                format!(&quot;undetermined result type of @{key}&quot;),</span>
+<span id="L53">            ));</span>
+<span id="L54">        }</span>
+<span id="L55">        macros.typed(self.w, e, &amp;self.module, scope.ffi, scope.macro_depth)?;</span>
+<span id="L56">        macros.observe_typed(self.definition, &amp;self.module, e)?;</span>
+<span id="L57">        let actual = self.expr(e, &amp;inner)?;</span>
+<span id="L58">        self.w</span>
+<span id="L59">            .solver</span>
+<span id="L60">            .accept(&amp;result, &amp;actual, at)</span>
+<span id="L61">            .map_err(|err| err.traced(&amp;e.expansion))?;</span>
+<span id="L62">        for (name, input) in bindings.into_iter().rev() {</span>
+<span id="L63">            let body = std::mem::replace(e, Expr::new(at, Node::Tuple(vec![])));</span>
+<span id="L64">            *e = input.bind(Pat::Bind(name), body);</span>
+<span id="L65">            e.ty = result.clone();</span>
+<span id="L66">        }</span>
+<span id="L67">        Ok(result)</span>
+<span id="L68">    }</span>
+<span id="L69">}</span>
+<span id="L70"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

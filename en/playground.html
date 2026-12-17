@@ -1,0 +1,47 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eidos Playground</title><meta name="description" content="Code runs in this browser. Files, networking and native calls require the local compiler.">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../playground.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../en/playground.html">Playground</a><a href="../en/examples.html">Examples</a><a href="../en/docs/compiler.html">Documentation</a><a href="../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../playground.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main id="main" class="play">
+    <div class="toolbar"><h1>Playground</h1>
+      <select id="preset" aria-label="Examples"><option value="main">My program</option><option id="triples" value="triples">Compile time</option><option id="derive" value="derive">Deriving map</option><option id="mirror" value="mirror">Syntax macros</option><option id="repeat" value="repeat">Polymorphic fields</option><option id="brighten" value="brighten">SIMD</option><option id="compose" value="compose">Function composition</option><option id="curry" value="curry">Partial application</option><option id="calibrate" value="calibrate">Higher-order functions</option><option id="share" value="share">Sharing immutable data</option></select>
+      <div class="tools-row">
+        <button id="format">Format</button>
+        <button id="type">Type</button>
+        <button id="share">Copy link</button>
+        <button id="execute" title="Ctrl + Enter">Run</button>
+      </div>
+    </div>
+    <div class="panes">
+      <section><div class="pane-title"><span id="filename"></span><button id="reset">Reset</button><button id="save">Download</button></div>
+        <div class="input"><pre aria-hidden="true" id="lines"></pre><pre aria-hidden="true" id="paint"></pre>
+          <textarea id="source" maxlength="65536" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off" aria-label="Eidos source"></textarea></div>
+      </section>
+      <section><div class="pane-title">Output<span id="status" role="status"></span></div>
+        <pre id="output" data-hint="Ctrl + Enter" aria-live="polite"></pre>
+      </section>
+    </div>
+    <div class="footnote">Code runs in this browser. Files, networking and native calls require the local compiler. <span>eidosc 1.0.0 · WebAssembly</span></div>
+    <script id="sources" type="application/json">{"main":"square :: (x) => x * x;\n\nmain :: () {\n    xs := range(1, 9);\n    xs.map(square)\n}\n","triples":"triangles :: (limit) => @collect{\n    a \u003c- range(1, limit);\n    b \u003c- range(a, limit);\n    c \u003c- range(b, limit);\n    if a * a + b * b == c * c;\n    (a, b, c)\n};\n\nmain :: () => @eval(triangles(14));\n","derive":"@derive(Functor)\nTrack :: union(a) { Track(i32 -> a) }\n\nsample :: match {\n    (Track(at), t) => at(t),\n}\n\nmain :: () {\n    x := Track(t => t * t);\n    y := x.map(n => 100 - n);\n    path := range(0, 4);\n    (path.map(sample(x)), path.map(sample(y)))\n}\n","mirror":"mirror :: macro Syntax(Expr) -> Syntax(Expr) {\n    (x) if (Syntax.isLiteral(x)) =>\n        quote { ($x, 360 - $x) },\n    (x) => quote {\n        angle := $x;\n        (angle, 360 - angle)\n    },\n}\n\nmain :: () {\n    angle := 30;\n    (@mirror(60), @mirror(angle + 15), angle)\n}\n","repeat":"Repeat :: union {\n    Repeat(forall a. (a -> a) -> a -> a)\n}\n\napply :: match {\n    (Repeat(twice)) => (\n        twice(x => x * 2, 3),\n        twice(xs => xs.map(n => n * 2), [3, 5])\n    ),\n}\n\nmain :: () =>\n    apply(Repeat(f => x => f(f(x))));\n","brighten":"@noalloc\n@requireSimd\nbrighten :: Simd(u8, 4) -> Simd(u8, 4) {\n    (pixel) => saturatingAdd(pixel, splat(24)),\n}\n\nmain :: () {\n    rgba := [42, 136, 240, 255];\n    color := load(rgba, 0) orelse splat(0);\n    lanes(brighten(color))\n}\n","compose":"compose :: (f, g) => x => f(g(x));\ndouble :: (x) => x * 2;\ninc :: (x) => x + 1;\n\nmain :: () {\n    next := compose(double, inc);\n    [1, 2, 3].map(next)\n}\n","curry":"add :: (x, y) => x + y;\n\nmain :: () {\n    inc := add(1);\n    [1, 2, 3].map(inc)\n}\n","calibrate":"add :: (x, y) => x + y;\n\ncalibrate :: (offset, xs) => xs.map(add(offset));\n\nmain :: () {\n    adjust := calibrate(2);\n    (adjust(Some(40)), adjust([40, 41, 42]))\n}\n","share":"total :: (xs) => xs.fold(fn(a, b) { a + b }, 0);\ndouble :: (x) => x * 2;\n\nmain :: () {\n    xs := [1, 2, 3];\n    (a, b) := Parallel.join(\n        fn() { total(xs) },\n        fn() { total(xs.map(double)) }\n    );\n    (a, b, xs)\n}\n"}</script>
+    <script defer src="../assets/interpreter.js"></script><script defer src="../assets/playground.js"></script>
+  </main>
+<footer><div class="wrap"><a class="brand" href="../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

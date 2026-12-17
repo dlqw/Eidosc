@@ -1,0 +1,103 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/integers/verify.py · Eidos</title><meta name="description" content="Eidos · tests/integers/verify.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/tests/integers/verify.py.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/tests/integers/verify.py.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/integers/verify.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Check the native integer ABI at every supported width with Python integers.&quot;&quot;&quot;</span>
+<span id="L2">import argparse</span>
+<span id="L3">import ctypes as ct</span>
+<span id="L4">from pathlib import Path</span>
+<span id="L5">import random</span>
+<span id="L6"></span>
+<span id="L7"></span>
+<span id="L8">def test(fixed, rng, bits, signed):</span>
+<span id="L9">    modulus = 1 &lt;&lt; bits</span>
+<span id="L10">    mask = modulus - 1</span>
+<span id="L11">    low = -(modulus &gt;&gt; 1) if signed else 0</span>
+<span id="L12">    high = low + mask</span>
+<span id="L13">    size = (bits + 7) // 8</span>
+<span id="L14">    pad = (1 &lt;&lt; (8 * size)) - modulus</span>
+<span id="L15">    width = -bits if signed else bits</span>
+<span id="L16"></span>
+<span id="L17">    def operand(value):</span>
+<span id="L18">        # Deliberately set bits outside the logical width.</span>
+<span id="L19">        return ct.create_string_buffer(((value &amp; mask) | pad).to_bytes(size, &quot;little&quot;), size)</span>
+<span id="L20"></span>
+<span id="L21">    def check(op, a, b, saturate=False):</span>
+<span id="L22">        out, rem = operand(-1), operand(-1)</span>
+<span id="L23">        flag = fixed(width, ord(op) | (256 if saturate else 0), operand(a), operand(b), out, rem)</span>
+<span id="L24">        if op == &quot;/&quot;:</span>
+<span id="L25">            invalid = b == 0 or (signed and a == low and b == -1)</span>
+<span id="L26">            if flag != int(invalid):</span>
+<span id="L27">                raise AssertionError((width, op, &quot;domain&quot;))</span>
+<span id="L28">            if invalid:</span>
+<span id="L29">                return</span>
+<span id="L30">            value, remainder = divmod(abs(a), abs(b))</span>
+<span id="L31">            if (a &lt; 0) != (b &lt; 0):</span>
+<span id="L32">                value = -value</span>
+<span id="L33">            if a &lt; 0:</span>
+<span id="L34">                remainder = -remainder</span>
+<span id="L35">            if int.from_bytes(rem.raw, &quot;little&quot;) != (remainder &amp; mask):</span>
+<span id="L36">                raise AssertionError((width, op, &quot;remainder&quot;))</span>
+<span id="L37">        else:</span>
+<span id="L38">            value = a * b if op == &quot;*&quot; else a + b if op == &quot;+&quot; else a - b</span>
+<span id="L39">            if flag != int(not low &lt;= value &lt;= high):</span>
+<span id="L40">                raise AssertionError((width, op, &quot;overflow&quot;))</span>
+<span id="L41">            if saturate:</span>
+<span id="L42">                value = min(high, max(low, value))</span>
+<span id="L43">        if int.from_bytes(out.raw, &quot;little&quot;) != (value &amp; mask):</span>
+<span id="L44">            raise AssertionError((width, op, &quot;result&quot;, saturate))</span>
+<span id="L45"></span>
+<span id="L46">    a = rng.getrandbits(bits) + low</span>
+<span id="L47">    n = rng.randrange(1, bits + 1)</span>
+<span id="L48">    b = rng.getrandbits(n) or 1</span>
+<span id="L49">    if signed:</span>
+<span id="L50">        b = min(b, high) if rng.randrange(2) else -min(b, -low)</span>
+<span id="L51">    check(&quot;/&quot;, a, b)</span>
+<span id="L52">    check(&quot;/&quot;, low, -1 if signed else 0)</span>
+<span id="L53">    check(&quot;*&quot;, a, b)</span>
+<span id="L54">    # A complementary pair of lengths also exercises products that fit.</span>
+<span id="L55">    x = rng.getrandbits(bits - n)</span>
+<span id="L56">    check(&quot;*&quot;, -x if signed else x, b, True)</span>
+<span id="L57">    check(&quot;+&quot;, a, b)</span>
+<span id="L58">    check(&quot;-&quot;, a, b, True)</span>
+<span id="L59"></span>
+<span id="L60"></span>
+<span id="L61">def main():</span>
+<span id="L62">    parser = argparse.ArgumentParser(description=__doc__)</span>
+<span id="L63">    parser.add_argument(&quot;library&quot;, type=Path)</span>
+<span id="L64">    args = parser.parse_args()</span>
+<span id="L65">    library = ct.CDLL(str(args.library.resolve(strict=True)))</span>
+<span id="L66">    fixed = library.eidos_rt_fixed</span>
+<span id="L67">    fixed.argtypes = [ct.c_int32, ct.c_uint32] + [ct.c_void_p] * 4</span>
+<span id="L68">    fixed.restype = ct.c_uint32</span>
+<span id="L69">    rng = random.Random(0xE1D05)</span>
+<span id="L70">    for bits in range(1, 65536):</span>
+<span id="L71">        for signed in (False, True):</span>
+<span id="L72">            test(fixed, rng, bits, signed)</span>
+<span id="L73">        if bits % 8192 == 0 or bits == 65535:</span>
+<span id="L74">            print(f&quot;verified {2*bits} integer types, {12*bits} native calls&quot;, flush=True)</span>
+<span id="L75"></span>
+<span id="L76"></span>
+<span id="L77">if __name__ == &quot;__main__&quot;:</span>
+<span id="L78">    main()</span>
+<span id="L79"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

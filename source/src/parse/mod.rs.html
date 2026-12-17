@@ -1,0 +1,395 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/parse/mod.rs · Eidos</title><meta name="description" content="Eidos · src/parse/mod.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/parse/mod.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/parse/mod.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/parse/mod.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">mod decl;</span>
+<span id="L2">mod expr;</span>
+<span id="L3">mod format;</span>
+<span id="L4">pub(crate) mod index;</span>
+<span id="L5">mod relocate;</span>
+<span id="L6">pub use format::format_source;</span>
+<span id="L7">mod tokens;</span>
+<span id="L8">use super::ast::*;</span>
+<span id="L9">use super::types::Ty;</span>
+<span id="L10">use logos::Logos;</span>
+<span id="L11">use std::boxed::Box as B;</span>
+<span id="L12">pub(crate) use tokens::Tokens;</span>
+<span id="L13"></span>
+<span id="L14">#[derive(Logos, Debug, PartialEq)]</span>
+<span id="L15">#[logos(skip r&quot;[ \t\r\n]+&quot;)]</span>
+<span id="L16">enum Lex {</span>
+<span id="L17">    #[regex(r&quot;//[^\r\n]*&quot;, allow_greedy = true)]</span>
+<span id="L18">    Comment,</span>
+<span id="L19">    #[regex(r&quot;[a-zA-Z_][a-zA-Z_0-9]*&quot;)]</span>
+<span id="L20">    Id,</span>
+<span id="L21">    #[regex(r&quot;[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?&quot;)]</span>
+<span id="L22">    Number,</span>
+<span id="L23">    #[regex(r#&quot;&quot;([^&quot;\\\r\n]|\\[&quot;\\nrt0])*&quot;&quot;#)]</span>
+<span id="L24">    Text,</span>
+<span id="L25">    #[regex(r&quot;::|:=|-&gt;|=&gt;|&lt;-|==|!=|&lt;=|&gt;=|&amp;&amp;|\|\||\.\.|[-+*/%(),.;:=&lt;&gt;{}\[\]@?!$|]&quot;)]</span>
+<span id="L26">    Symbol,</span>
+<span id="L27">}</span>
+<span id="L28">#[derive(Clone, Copy)]</span>
+<span id="L29">struct Token&lt;'a&gt; {</span>
+<span id="L30">    at: usize,</span>
+<span id="L31">    text: &amp;'a str,</span>
+<span id="L32">}</span>
+<span id="L33">struct Parser&lt;'a&gt; {</span>
+<span id="L34">    index: Option&lt;Box&lt;index::Index&gt;&gt;,</span>
+<span id="L35">    tokens: Vec&lt;Token&lt;'a&gt;&gt;,</span>
+<span id="L36">    pos: usize,</span>
+<span id="L37">    depth: u32,</span>
+<span id="L38">}</span>
+<span id="L39">pub fn parse(source: &amp;str) -&gt; Result&lt;Program&gt; {</span>
+<span id="L40">    parse_file(source, &quot;&quot;, 0)</span>
+<span id="L41">}</span>
+<span id="L42">pub(crate) fn parse_file(source: &amp;str, module: &amp;str, base: usize) -&gt; Result&lt;Program&gt; {</span>
+<span id="L43">    let mut p = lexer(source).map_err(|mut e| {</span>
+<span id="L44">        e.at += base;</span>
+<span id="L45">        e</span>
+<span id="L46">    })?;</span>
+<span id="L47">    for token in &amp;mut p.tokens {</span>
+<span id="L48">        token.at += base;</span>
+<span id="L49">    }</span>
+<span id="L50">    let mut program = Program::default();</span>
+<span id="L51">    p.declarations(&amp;mut program, module)?;</span>
+<span id="L52">    if !p.peek().is_empty() {</span>
+<span id="L53">        return p.err(&quot;E001&quot;, &quot;unexpected closing delimiter&quot;);</span>
+<span id="L54">    }</span>
+<span id="L55">    Ok(program)</span>
+<span id="L56">}</span>
+<span id="L57">pub fn parse_type(source: &amp;str) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L58">    lexer(source)?.signature()</span>
+<span id="L59">}</span>
+<span id="L60">pub(crate) fn identifier(source: &amp;str) -&gt; bool {</span>
+<span id="L61">    !matches!(source, &quot;_&quot; | &quot;true&quot; | &quot;false&quot;)</span>
+<span id="L62">        &amp;&amp; lexer(source).is_ok_and(|mut parser| parser.id().is_ok_and(|id| id == source))</span>
+<span id="L63">}</span>
+<span id="L64">fn lexer(source: &amp;str) -&gt; Result&lt;Parser&lt;'_&gt;&gt; {</span>
+<span id="L65">    scan(source, None)</span>
+<span id="L66">}</span>
+<span id="L67">fn scan&lt;'a&gt;(source: &amp;'a str, mut errors: Option&lt;&amp;mut Vec&lt;Error&gt;&gt;) -&gt; Result&lt;Parser&lt;'a&gt;&gt; {</span>
+<span id="L68">    let mut tokens = Vec::new();</span>
+<span id="L69">    let mut lex = Lex::lexer(source);</span>
+<span id="L70">    while let Some(kind) = lex.next() {</span>
+<span id="L71">        let span = lex.span();</span>
+<span id="L72">        let at = span.start;</span>
+<span id="L73">        match kind {</span>
+<span id="L74">            Ok(Lex::Comment) =&gt; continue,</span>
+<span id="L75">            Ok(_) =&gt; {}</span>
+<span id="L76">            Err(_) =&gt; {</span>
+<span id="L77">                let error = Error::new(&quot;E001&quot;, at, &quot;invalid character or string escape&quot;);</span>
+<span id="L78">                let Some(errors) = errors.as_deref_mut() else {</span>
+<span id="L79">                    return Err(error);</span>
+<span id="L80">                };</span>
+<span id="L81">                errors.push(error);</span>
+<span id="L82">                if source[at..].starts_with('&quot;') {</span>
+<span id="L83">                    // Keep the contents of a malformed literal out of the</span>
+<span id="L84">                    // declaration index, even if they resemble Eidos code.</span>
+<span id="L85">                    let end = index::string_end(source, at);</span>
+<span id="L86">                    lex.bump(end.saturating_sub(span.end));</span>
+<span id="L87">                }</span>
+<span id="L88">            }</span>
+<span id="L89">        }</span>
+<span id="L90">        tokens.push(Token {</span>
+<span id="L91">            at,</span>
+<span id="L92">            text: lex.slice(),</span>
+<span id="L93">        });</span>
+<span id="L94">    }</span>
+<span id="L95">    tokens.push(Token {</span>
+<span id="L96">        at: source.len(),</span>
+<span id="L97">        text: &quot;&quot;,</span>
+<span id="L98">    });</span>
+<span id="L99">    Ok(Parser {</span>
+<span id="L100">        index: None,</span>
+<span id="L101">        tokens,</span>
+<span id="L102">        pos: 0,</span>
+<span id="L103">        depth: 0,</span>
+<span id="L104">    })</span>
+<span id="L105">}</span>
+<span id="L106">fn upper(s: &amp;str) -&gt; bool {</span>
+<span id="L107">    s.as_bytes().first().is_some_and(u8::is_ascii_uppercase)</span>
+<span id="L108">}</span>
+<span id="L109">pub(crate) fn valid_text_literal(s: &amp;str) -&gt; bool {</span>
+<span id="L110">    let mut lex = Lex::lexer(s);</span>
+<span id="L111">    lex.next() == Some(Ok(Lex::Text)) &amp;&amp; lex.span() == (0..s.len())</span>
+<span id="L112">}</span>
+<span id="L113">fn literal(s: &amp;str) -&gt; bool {</span>
+<span id="L114">    matches!(s, &quot;true&quot; | &quot;false&quot;)</span>
+<span id="L115">        || s.starts_with('&quot;')</span>
+<span id="L116">        || s.starts_with(|c: char| c.is_ascii_digit())</span>
+<span id="L117">}</span>
+<span id="L118">fn unit_if_empty(mut xs: Vec&lt;Pat&gt;) -&gt; Vec&lt;Pat&gt; {</span>
+<span id="L119">    if xs.is_empty() {</span>
+<span id="L120">        xs.push(Pat::Tuple(vec![]))</span>
+<span id="L121">    }</span>
+<span id="L122">    xs</span>
+<span id="L123">}</span>
+<span id="L124">impl&lt;'a&gt; Parser&lt;'a&gt; {</span>
+<span id="L125">    fn peek(&amp;self) -&gt; &amp;'a str {</span>
+<span id="L126">        self.tokens[self.pos].text</span>
+<span id="L127">    }</span>
+<span id="L128">    fn next(&amp;self) -&gt; &amp;'a str {</span>
+<span id="L129">        self.tokens.get(self.pos + 1).map_or(&quot;&quot;, |t| t.text)</span>
+<span id="L130">    }</span>
+<span id="L131">    fn at(&amp;self) -&gt; usize {</span>
+<span id="L132">        self.tokens[self.pos].at</span>
+<span id="L133">    }</span>
+<span id="L134">    fn take(&amp;mut self) -&gt; &amp;'a str {</span>
+<span id="L135">        let s = self.peek();</span>
+<span id="L136">        if !s.is_empty() {</span>
+<span id="L137">            self.pos += 1</span>
+<span id="L138">        }</span>
+<span id="L139">        s</span>
+<span id="L140">    }</span>
+<span id="L141">    fn eat(&amp;mut self, s: &amp;str) -&gt; bool {</span>
+<span id="L142">        if self.peek() == s {</span>
+<span id="L143">            self.take();</span>
+<span id="L144">            true</span>
+<span id="L145">        } else {</span>
+<span id="L146">            false</span>
+<span id="L147">        }</span>
+<span id="L148">    }</span>
+<span id="L149">    fn err&lt;T&gt;(&amp;self, code: &amp;'static str, msg: impl Into&lt;String&gt;) -&gt; Result&lt;T&gt; {</span>
+<span id="L150">        Err(Error::new(code, self.at(), msg))</span>
+<span id="L151">    }</span>
+<span id="L152">    fn expect(&amp;mut self, s: &amp;str) -&gt; Result&lt;()&gt; {</span>
+<span id="L153">        if self.eat(s) {</span>
+<span id="L154">            Ok(())</span>
+<span id="L155">        } else {</span>
+<span id="L156">            let found = self.peek();</span>
+<span id="L157">            let hint = if self.peek() == &quot;|&quot; {</span>
+<span id="L158">                &quot;use (pattern) =&gt; value and separate branches with commas, without a leading bar&quot;</span>
+<span id="L159">            } else {</span>
+<span id="L160">                &quot;calls require parentheses, e.g. f(x, y)&quot;</span>
+<span id="L161">            };</span>
+<span id="L162">            self.err(</span>
+<span id="L163">                if found == &quot;|&quot; { &quot;E002&quot; } else { &quot;E001&quot; },</span>
+<span id="L164">                format!(&quot;expected '{s}', found '{found}' ({hint})&quot;),</span>
+<span id="L165">            )</span>
+<span id="L166">        }</span>
+<span id="L167">    }</span>
+<span id="L168">    fn id(&amp;mut self) -&gt; Result&lt;String&gt; {</span>
+<span id="L169">        if !self</span>
+<span id="L170">            .peek()</span>
+<span id="L171">            .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')</span>
+<span id="L172">        {</span>
+<span id="L173">            return self.err(&quot;E001&quot;, &quot;expected identifier&quot;);</span>
+<span id="L174">        }</span>
+<span id="L175">        if matches!(</span>
+<span id="L176">            self.peek(),</span>
+<span id="L177">            &quot;fn&quot; | &quot;match&quot;</span>
+<span id="L178">                | &quot;union&quot;</span>
+<span id="L179">                | &quot;module&quot;</span>
+<span id="L180">                | &quot;pub&quot;</span>
+<span id="L181">                | &quot;unsafe&quot;</span>
+<span id="L182">                | &quot;extern&quot;</span>
+<span id="L183">                | &quot;opaque&quot;</span>
+<span id="L184">                | &quot;impl&quot;</span>
+<span id="L185">                | &quot;protocol&quot;</span>
+<span id="L186">                | &quot;forall&quot;</span>
+<span id="L187">                | &quot;dyn&quot;</span>
+<span id="L188">                | &quot;where&quot;</span>
+<span id="L189">                | &quot;if&quot;</span>
+<span id="L190">                | &quot;orelse&quot;</span>
+<span id="L191">                | &quot;quote&quot;</span>
+<span id="L192">                | &quot;macro&quot;</span>
+<span id="L193">        ) {</span>
+<span id="L194">            return self.err(&quot;E001&quot;, &quot;reserved word cannot be an identifier&quot;);</span>
+<span id="L195">        }</span>
+<span id="L196">        Ok(self.take().into())</span>
+<span id="L197">    }</span>
+<span id="L198">    fn path(&amp;mut self) -&gt; Result&lt;String&gt; {</span>
+<span id="L199">        let mut n = self.id()?;</span>
+<span id="L200">        if upper(&amp;n) {</span>
+<span id="L201">            while self.eat(&quot;.&quot;) {</span>
+<span id="L202">                let x = self.id()?;</span>
+<span id="L203">                n.push('.');</span>
+<span id="L204">                n.push_str(&amp;x);</span>
+<span id="L205">                if !upper(&amp;x) {</span>
+<span id="L206">                    break;</span>
+<span id="L207">                }</span>
+<span id="L208">            }</span>
+<span id="L209">        }</span>
+<span id="L210">        Ok(n)</span>
+<span id="L211">    }</span>
+<span id="L212">    fn list&lt;T&gt;(</span>
+<span id="L213">        &amp;mut self,</span>
+<span id="L214">        end: &amp;str,</span>
+<span id="L215">        mut parse: impl FnMut(&amp;mut Self) -&gt; Result&lt;T&gt;,</span>
+<span id="L216">    ) -&gt; Result&lt;Vec&lt;T&gt;&gt; {</span>
+<span id="L217">        let mut xs = vec![];</span>
+<span id="L218">        while !self.eat(end) {</span>
+<span id="L219">            xs.push(parse(self)?);</span>
+<span id="L220">            if !self.eat(&quot;,&quot;) {</span>
+<span id="L221">                self.expect(end)?;</span>
+<span id="L222">                break;</span>
+<span id="L223">            }</span>
+<span id="L224">        }</span>
+<span id="L225">        Ok(xs)</span>
+<span id="L226">    }</span>
+<span id="L227">    fn nested&lt;T&gt;(&amp;mut self, parse: impl FnOnce(&amp;mut Self) -&gt; Result&lt;T&gt;) -&gt; Result&lt;T&gt; {</span>
+<span id="L228">        if self.depth &gt;= 128 {</span>
+<span id="L229">            return self.err(&quot;E004&quot;, &quot;nesting limit exceeded&quot;);</span>
+<span id="L230">        }</span>
+<span id="L231">        self.depth += 1;</span>
+<span id="L232">        let r = crate::recurse(|| parse(self));</span>
+<span id="L233">        self.depth -= 1;</span>
+<span id="L234">        r</span>
+<span id="L235">    }</span>
+<span id="L236">    fn ty(&amp;mut self) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L237">        self.nested(Self::read_ty)</span>
+<span id="L238">    }</span>
+<span id="L239">    fn read_ty(&amp;mut self) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L240">        if self.eat(&quot;forall&quot;) {</span>
+<span id="L241">            let names = self.list(&quot;.&quot;, Self::id)?;</span>
+<span id="L242">            if names.is_empty()</span>
+<span id="L243">                || names.iter().any(|n| !crate::solve::generic(n))</span>
+<span id="L244">                || names</span>
+<span id="L245">                    .iter()</span>
+<span id="L246">                    .collect::&lt;std::collections::BTreeSet&lt;_&gt;&gt;()</span>
+<span id="L247">                    .len()</span>
+<span id="L248">                    != names.len()</span>
+<span id="L249">            {</span>
+<span id="L250">                return self.err(&quot;E301&quot;, &quot;forall requires distinct lowercase type variables&quot;);</span>
+<span id="L251">            }</span>
+<span id="L252">            return Ok(Ty::Forall(names, B::new(self.ty()?)));</span>
+<span id="L253">        }</span>
+<span id="L254">        let mut t = if self.eat(&quot;(&quot;) {</span>
+<span id="L255">            if self.next() == &quot;:&quot; {</span>
+<span id="L256">                return self.err(</span>
+<span id="L257">                    &quot;E003&quot;,</span>
+<span id="L258">                    &quot;write A -&gt; B -&gt; C for two inputs, (A, B) -&gt; C for a pair&quot;,</span>
+<span id="L259">                );</span>
+<span id="L260">            }</span>
+<span id="L261">            let mut xs = self.list(&quot;)&quot;, Self::ty)?;</span>
+<span id="L262">            if xs.len() == 1 {</span>
+<span id="L263">                xs.remove(0)</span>
+<span id="L264">            } else {</span>
+<span id="L265">                Ty::Tuple(xs)</span>
+<span id="L266">            }</span>
+<span id="L267">        } else if self.peek() == &quot;fn&quot; {</span>
+<span id="L268">            return self.err(</span>
+<span id="L269">                &quot;E003&quot;,</span>
+<span id="L270">                &quot;replace fn(...) with A -&gt; B -&gt; C for two inputs or (A, B) -&gt; C for a pair&quot;,</span>
+<span id="L271">            );</span>
+<span id="L272">        } else if self.eat(&quot;dyn&quot;) {</span>
+<span id="L273">            Ty::name(&quot;dyn&quot;).app(Ty::name(self.type_path()?))</span>
+<span id="L274">        } else if self.peek().starts_with(|c: char| c.is_ascii_digit()) {</span>
+<span id="L275">            Ty::name(self.take())</span>
+<span id="L276">        } else {</span>
+<span id="L277">            Ty::name(self.type_path()?)</span>
+<span id="L278">        };</span>
+<span id="L279">        while self.eat(&quot;(&quot;) {</span>
+<span id="L280">            for arg in self.list(&quot;)&quot;, Self::ty)? {</span>
+<span id="L281">                t = t.app(arg)</span>
+<span id="L282">            }</span>
+<span id="L283">        }</span>
+<span id="L284">        if self.eat(&quot;-&gt;&quot;) {</span>
+<span id="L285">            let eff = if self.eat(&quot;{&quot;) {</span>
+<span id="L286">                self.effect_row()?</span>
+<span id="L287">            } else {</span>
+<span id="L288">                Ty::pure()</span>
+<span id="L289">            };</span>
+<span id="L290">            t = t.arrow(eff, self.ty()?);</span>
+<span id="L291">        }</span>
+<span id="L292">        Ok(t)</span>
+<span id="L293">    }</span>
+<span id="L294">    // Use the same set representation as inferred unions so that an</span>
+<span id="L295">    // inferred signature with several independent tails can be reused.</span>
+<span id="L296">    fn effect_row(&amp;mut self) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L297">        let mut row = crate::effects::Effects::default();</span>
+<span id="L298">        loop {</span>
+<span id="L299">            let open = self.eat(&quot;..&quot;);</span>
+<span id="L300">            let name = self.id()?;</span>
+<span id="L301">            if upper(&amp;name) &amp;&amp; !open &amp;&amp; row.tails.is_empty() {</span>
+<span id="L302">                row.labels.insert(name);</span>
+<span id="L303">            } else if crate::solve::generic(&amp;name)</span>
+<span id="L304">                &amp;&amp; (open || row.labels.is_empty() &amp;&amp; row.tails.is_empty())</span>
+<span id="L305">            {</span>
+<span id="L306">                row.tails.insert(Ty::name(format!(&quot;!{name}&quot;)));</span>
+<span id="L307">                if !open {</span>
+<span id="L308">                    self.expect(&quot;}&quot;)?;</span>
+<span id="L309">                    break;</span>
+<span id="L310">                }</span>
+<span id="L311">            } else {</span>
+<span id="L312">                return self.err(&quot;E304&quot;, &quot;expected an open row tail such as ..e&quot;);</span>
+<span id="L313">            }</span>
+<span id="L314">            if self.eat(&quot;}&quot;) {</span>
+<span id="L315">                break;</span>
+<span id="L316">            }</span>
+<span id="L317">            self.expect(&quot;,&quot;)?;</span>
+<span id="L318">        }</span>
+<span id="L319">        Ok(row.term())</span>
+<span id="L320">    }</span>
+<span id="L321">    fn signature(&amp;mut self) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L322">        let t = match self.ty()? {</span>
+<span id="L323">            Ty::Forall(_, inner) =&gt; *inner,</span>
+<span id="L324">            t =&gt; t,</span>
+<span id="L325">        };</span>
+<span id="L326">        if !matches!(t, Ty::Fn(..)) {</span>
+<span id="L327">            return self.err(&quot;E003&quot;, &quot;a function signature requires an arrow&quot;);</span>
+<span id="L328">        }</span>
+<span id="L329">        Ok(t)</span>
+<span id="L330">    }</span>
+<span id="L331">}</span>
+<span id="L332"></span>
+<span id="L333">/// Decode a validated text token for both CTFE and native constant emission.</span>
+<span id="L334">pub(crate) fn decode_text(s: &amp;str) -&gt; String {</span>
+<span id="L335">    let mut chars = s[1..s.len() - 1].chars();</span>
+<span id="L336">    let mut out = String::new();</span>
+<span id="L337">    while let Some(c) = chars.next() {</span>
+<span id="L338">        out.push(if c == '\\' {</span>
+<span id="L339">            match chars.next().unwrap() {</span>
+<span id="L340">                'n' =&gt; '\n',</span>
+<span id="L341">                't' =&gt; '\t',</span>
+<span id="L342">                'r' =&gt; '\r',</span>
+<span id="L343">                '0' =&gt; '\0',</span>
+<span id="L344">                x =&gt; x,</span>
+<span id="L345">            }</span>
+<span id="L346">        } else {</span>
+<span id="L347">            c</span>
+<span id="L348">        })</span>
+<span id="L349">    }</span>
+<span id="L350">    out</span>
+<span id="L351">}</span>
+<span id="L352"></span>
+<span id="L353">pub(crate) fn encode_text(s: &amp;str) -&gt; String {</span>
+<span id="L354">    let mut out = String::from(&quot;\&quot;&quot;);</span>
+<span id="L355">    for ch in s.chars() {</span>
+<span id="L356">        match ch {</span>
+<span id="L357">            '\n' =&gt; out.push_str(&quot;\\n&quot;),</span>
+<span id="L358">            '\t' =&gt; out.push_str(&quot;\\t&quot;),</span>
+<span id="L359">            '\r' =&gt; out.push_str(&quot;\\r&quot;),</span>
+<span id="L360">            '\0' =&gt; out.push_str(&quot;\\0&quot;),</span>
+<span id="L361">            '\\' | '&quot;' =&gt; {</span>
+<span id="L362">                out.push('\\');</span>
+<span id="L363">                out.push(ch);</span>
+<span id="L364">            }</span>
+<span id="L365">            _ =&gt; out.push(ch),</span>
+<span id="L366">        }</span>
+<span id="L367">    }</span>
+<span id="L368">    out.push('&quot;');</span>
+<span id="L369">    out</span>
+<span id="L370">}</span>
+<span id="L371"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

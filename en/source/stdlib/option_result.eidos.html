@@ -1,0 +1,149 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/option_result.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/option_result.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/option_result.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/option_result.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/option_result.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Option :: module {</span>
+<span id="L2">    pub isSome :: Option(a) -&gt; bool {</span>
+<span id="L3">        (Some(_)) =&gt; true,</span>
+<span id="L4">        (None) =&gt; false,</span>
+<span id="L5">    }</span>
+<span id="L6">    pub isNone :: Option(a) -&gt; bool {</span>
+<span id="L7">        (Some(_)) =&gt; false,</span>
+<span id="L8">        (None) =&gt; true,</span>
+<span id="L9">    }</span>
+<span id="L10">    pub map :: (a -&gt;{e} b) -&gt; Option(a) -&gt;{e} Option(b) {</span>
+<span id="L11">        (_, None) =&gt; None,</span>
+<span id="L12">        (f, Some(x)) =&gt; Some(f(x)),</span>
+<span id="L13">    }</span>
+<span id="L14">    pub andThen :: (a -&gt;{e} Option(b)) -&gt; Option(a) -&gt;{e} Option(b) {</span>
+<span id="L15">        (_, None) =&gt; None,</span>
+<span id="L16">        (f, Some(x)) =&gt; f(x),</span>
+<span id="L17">    }</span>
+<span id="L18">    pub filter :: (a -&gt;{e} bool) -&gt; Option(a) -&gt;{e} Option(a) {</span>
+<span id="L19">        (_, None) =&gt; None,</span>
+<span id="L20">        (p, Some(x)) =&gt; match {</span>
+<span id="L21">            (true) =&gt; Some(x),</span>
+<span id="L22">            (false) =&gt; None,</span>
+<span id="L23">        }(p(x)),</span>
+<span id="L24">    }</span>
+<span id="L25">    pub flatten :: Option(Option(a)) -&gt; Option(a) {</span>
+<span id="L26">        (None) =&gt; None,</span>
+<span id="L27">        (Some(x)) =&gt; x,</span>
+<span id="L28">    }</span>
+<span id="L29">    pub zip :: Option(a) -&gt; Option(b) -&gt; Option((a, b)) {</span>
+<span id="L30">        (Some(x), Some(y)) =&gt; Some((x, y)),</span>
+<span id="L31">        (_, _) =&gt; None,</span>
+<span id="L32">    }</span>
+<span id="L33">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; Option(a) -&gt; Option(b) -&gt;{e} Option(c) {</span>
+<span id="L34">        (f, Some(x), Some(y)) =&gt; Some(f(x, y)),</span>
+<span id="L35">        (_, _, _) =&gt; None,</span>
+<span id="L36">    }</span>
+<span id="L37">    pub unwrapOr :: a -&gt; Option(a) -&gt; a {</span>
+<span id="L38">        (fallback, None) =&gt; fallback,</span>
+<span id="L39">        (_, Some(x)) =&gt; x,</span>
+<span id="L40">    }</span>
+<span id="L41">    pub unwrapOrElse :: (() -&gt;{e} a) -&gt; Option(a) -&gt;{e} a {</span>
+<span id="L42">        (fallback, None) =&gt; fallback(),</span>
+<span id="L43">        (_, Some(x)) =&gt; x,</span>
+<span id="L44">    }</span>
+<span id="L45">    pub orElse :: (() -&gt;{e} Option(a)) -&gt; Option(a) -&gt;{e} Option(a) {</span>
+<span id="L46">        (fallback, None) =&gt; fallback(),</span>
+<span id="L47">        (_, value) =&gt; value,</span>
+<span id="L48">    }</span>
+<span id="L49">    pub toResult :: err -&gt; Option(a) -&gt; Result(err, a) {</span>
+<span id="L50">        (error, None) =&gt; Err(error),</span>
+<span id="L51">        (_, Some(x)) =&gt; Ok(x),</span>
+<span id="L52">    }</span>
+<span id="L53">    pub toResultElse :: (() -&gt;{e} err) -&gt; Option(a) -&gt;{e} Result(err, a) {</span>
+<span id="L54">        (error, None) =&gt; Err(error()),</span>
+<span id="L55">        (_, Some(x)) =&gt; Ok(x),</span>
+<span id="L56">    }</span>
+<span id="L57">    pub transpose :: Option(Result(err, a)) -&gt; Result(err, Option(a)) {</span>
+<span id="L58">        (None) =&gt; Ok(None),</span>
+<span id="L59">        (Some(Err(error))) =&gt; Err(error),</span>
+<span id="L60">        (Some(Ok(x))) =&gt; Ok(Some(x)),</span>
+<span id="L61">    }</span>
+<span id="L62">}</span>
+<span id="L63"></span>
+<span id="L64">Result :: module {</span>
+<span id="L65">    pub isOk :: Result(err, a) -&gt; bool {</span>
+<span id="L66">        (Ok(_)) =&gt; true,</span>
+<span id="L67">        (Err(_)) =&gt; false,</span>
+<span id="L68">    }</span>
+<span id="L69">    pub isErr :: Result(err, a) -&gt; bool {</span>
+<span id="L70">        (Ok(_)) =&gt; false,</span>
+<span id="L71">        (Err(_)) =&gt; true,</span>
+<span id="L72">    }</span>
+<span id="L73">    pub map :: (a -&gt;{e} b) -&gt; Result(err, a) -&gt;{e} Result(err, b) {</span>
+<span id="L74">        (_, Err(error)) =&gt; Err(error),</span>
+<span id="L75">        (f, Ok(x)) =&gt; Ok(f(x)),</span>
+<span id="L76">    }</span>
+<span id="L77">    pub mapError :: (err -&gt;{e} other) -&gt; Result(err, a) -&gt;{e} Result(other, a) {</span>
+<span id="L78">        (f, Err(error)) =&gt; Err(f(error)),</span>
+<span id="L79">        (_, Ok(x)) =&gt; Ok(x),</span>
+<span id="L80">    }</span>
+<span id="L81">    pub andThen :: (a -&gt;{e} Result(err, b)) -&gt; Result(err, a) -&gt;{e} Result(err, b) {</span>
+<span id="L82">        (_, Err(error)) =&gt; Err(error),</span>
+<span id="L83">        (f, Ok(x)) =&gt; f(x),</span>
+<span id="L84">    }</span>
+<span id="L85">    pub flatten :: Result(err, Result(err, a)) -&gt; Result(err, a) {</span>
+<span id="L86">        (Err(error)) =&gt; Err(error),</span>
+<span id="L87">        (Ok(x)) =&gt; x,</span>
+<span id="L88">    }</span>
+<span id="L89">    pub zip :: Result(err, a) -&gt; Result(err, b) -&gt; Result(err, (a, b)) {</span>
+<span id="L90">        (Err(error), _) =&gt; Err(error),</span>
+<span id="L91">        (_, Err(error)) =&gt; Err(error),</span>
+<span id="L92">        (Ok(x), Ok(y)) =&gt; Ok((x, y)),</span>
+<span id="L93">    }</span>
+<span id="L94">    pub zipWith :: (a -&gt; b -&gt;{e} c) -&gt; Result(err, a) -&gt; Result(err, b) -&gt;{e} Result(err, c) {</span>
+<span id="L95">        (_, Err(error), _) =&gt; Err(error),</span>
+<span id="L96">        (_, _, Err(error)) =&gt; Err(error),</span>
+<span id="L97">        (f, Ok(x), Ok(y)) =&gt; Ok(f(x, y)),</span>
+<span id="L98">    }</span>
+<span id="L99">    pub unwrapOr :: a -&gt; Result(err, a) -&gt; a {</span>
+<span id="L100">        (fallback, Err(_)) =&gt; fallback,</span>
+<span id="L101">        (_, Ok(x)) =&gt; x,</span>
+<span id="L102">    }</span>
+<span id="L103">    pub unwrapOrElse :: (err -&gt;{e} a) -&gt; Result(err, a) -&gt;{e} a {</span>
+<span id="L104">        (fallback, Err(error)) =&gt; fallback(error),</span>
+<span id="L105">        (_, Ok(x)) =&gt; x,</span>
+<span id="L106">    }</span>
+<span id="L107">    pub orElse :: (err -&gt;{e} Result(other, a)) -&gt; Result(err, a) -&gt;{e} Result(other, a) {</span>
+<span id="L108">        (fallback, Err(error)) =&gt; fallback(error),</span>
+<span id="L109">        (_, Ok(x)) =&gt; Ok(x),</span>
+<span id="L110">    }</span>
+<span id="L111">    pub toOption :: Result(err, a) -&gt; Option(a) {</span>
+<span id="L112">        (Err(_)) =&gt; None,</span>
+<span id="L113">        (Ok(x)) =&gt; Some(x),</span>
+<span id="L114">    }</span>
+<span id="L115">    pub error :: Result(err, a) -&gt; Option(err) {</span>
+<span id="L116">        (Err(error)) =&gt; Some(error),</span>
+<span id="L117">        (Ok(_)) =&gt; None,</span>
+<span id="L118">    }</span>
+<span id="L119">    pub transpose :: Result(err, Option(a)) -&gt; Option(Result(err, a)) {</span>
+<span id="L120">        (Err(error)) =&gt; Some(Err(error)),</span>
+<span id="L121">        (Ok(None)) =&gt; None,</span>
+<span id="L122">        (Ok(Some(x))) =&gt; Some(Ok(x)),</span>
+<span id="L123">    }</span>
+<span id="L124">}</span>
+<span id="L125"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,201 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目与依赖 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 项目与依赖">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../en/docs/projects.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/projects.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" aria-current="page">项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 项目与依赖</div><h1 id="如何构建多文件项目">如何构建多文件项目</h1>
+<p>我们接下来会在仓库根目录运行<a href="../source/examples/weather/Eidos.toml.html">温度换算项目</a>。这个项目已经包含了一个入口文件、一个独立的模块和一个本地依赖包。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler deps examples/weather
+&amp; $compiler check examples/weather --locked
+&amp; $compiler interpret examples/weather --locked
+&amp; $compiler run examples/weather --locked --cache-stats
+&amp; $compiler run examples/weather --locked --cache-stats
+</code></pre></div><p>解释器和原生程序都会输出以下结果。编译器会把缓存统计写入标准错误流，所以程序的标准输出会保持不变。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>((&quot;daily&quot;, &quot;°C&quot;), [0, 10, 20, 30])
+</code></pre></div><h2 id="编译器如何找到模块">编译器如何找到模块</h2>
+<p><a href="../source/src/project/mod.rs.html">项目加载器</a>会接受源文件、项目目录或者 <code>Eidos.toml</code> 的路径。传入单个源文件时，编译器会按原有方式处理该文件。传入项目目录时，编译器会读取目录中的清单，并且会相对于清单所在的目录解析文件路径。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>[package]
+name = &quot;weather&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;src/main.eidos&quot;
+
+[modules]
+Station = &quot;src/station.eidos&quot;
+
+[dependencies]
+Units = { path = &quot;units&quot;, package = &quot;units&quot;, version = &quot;^1.0&quot; }
+</code></pre></div><p><a href="../source/examples/weather/src/main.eidos.html">入口文件</a>会通过 <code>Station.readings()</code> 调用<a href="../source/examples/weather/src/station.eidos.html">测站模块</a>的公开函数。至于 <code>Units.celsius</code>，加载器会先在<a href="../source/examples/weather/units/Eidos.toml.html">依赖包的清单</a>中检查包名和版本，再把<a href="../source/examples/weather/units/temperatures.eidos.html">依赖包的入口</a>绑定到 <code>Units</code>。模块与依赖的名称都必须以大写字母开头。因为每个文件会被单独解析，所以跨文件的宏错误会分别指出调用位置和定义位置。</p>
+<h2 id="如何管理依赖版本和资源">如何管理依赖版本和资源</h2>
+<p>当前的包管理器已经支持本地路径依赖，并且会递归检查版本范围和依赖环。我们在确认依赖变更之后可以执行下面的命令。编译器会先检查项目，再原子地替换<a href="../source/examples/weather/Eidos.lock.html">锁文件</a>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler lock examples/weather
+&amp; $compiler build examples/weather --locked -o target/weather.exe
+</code></pre></div><p>锁文件会记录每个依赖的模块路径、包名、版本和内容摘要。因为摘要包含清单、源文件、已声明的资源和下游依赖的摘要，所以即使包的版本号没有变化，<code>--locked</code> 也会拒绝内容已经变化的依赖。开发者在不同平台之间交换项目时，需要保留参与计算的文件字节，包括换行符。</p>
+<p>如果多个包共享同一份本地仓库，根项目可以在 <code>[package]</code> 中写入 <code>registry = &quot;vendor&quot;</code>，随后在 <code>[dependencies]</code> 中写入 <code>Lib = { package = &quot;lib&quot;, version = &quot;^1&quot; }</code>。<a href="../source/src/project/registry.rs.html">加载器</a>会在 <code>vendor/lib</code> 中查找版本目录，例如 <code>vendor/lib/1.2.3/Eidos.toml</code>。所有间接依赖都会沿用根项目指定的仓库。</p>
+<p>普通构建会优先选择仍然符合要求的锁定版本。如果该版本已经缺失，加载器会报告缺失的包、版本和路径。开发者确认需要更新依赖后，可以执行 <code>eidosc lock</code>，让加载器重新选择符合要求的最新版本。<a href="../source/tests/project.rs.html">项目测试</a>和<a href="../source/tests/lsp.rs.html">编辑器测试</a>已经核对了多层依赖、签名变化和未保存的修改。</p>
+<p><a href="../source/examples/weather/units/Eidos.toml.html">温度换算包</a>已经在 <code>[resources]</code> 中把 <code>label</code> 绑定到了一个 UTF-8 文本文件。该包的宏会通过 <code>Syntax.resource(&quot;label&quot;)</code> 读取文本，再通过 <code>Syntax.text</code> 构造文本字面量。编译器会按照宏定义所在包的清单解析资源名称。调用包即使声明了同名资源，也无法替换该值。<a href="../source/tests/project.rs.html">跨包测试</a>已经验证了两种情况。模板直接生成的资源引用会使用模板定义所在包的清单。通过插值传入的引用会保留原表达式所在包的资源权限。宏请求未声明的资源时，编译器会报告 <code>E502</code>。</p>
+<h2 id="如何打包并使用远程依赖">如何打包并使用远程依赖</h2>
+<p>我们接下来会先用<a href="../source/examples/weather/units/Eidos.toml.html">温度换算包</a>生成静态仓库。下面的第一条命令会把文件写入本地目录。第二条命令会在本机启动测试服务器。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler package examples/weather/units -o target/registry
+python -m http.server 8765 --bind 127.0.0.1 --directory target/registry
+</code></pre></div><p>接下来，我们会在另一个终端中使用<a href="../source/examples/weather/Eidos.toml.html">示例项目</a>的副本。我们会在副本的清单中保留入口和模块配置，并且把仓库地址写入根项目的 <code>[package]</code> 表。因为依赖将由仓库提供，所以我们会从 <code>Units</code> 的配置中删除 <code>path</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>[package]
+name = &quot;weather&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;src/main.eidos&quot;
+registry = &quot;http://127.0.0.1:8765&quot;
+
+[modules]
+Station = &quot;src/station.eidos&quot;
+
+[dependencies]
+Units = { package = &quot;units&quot;, version = &quot;^1.0&quot; }
+</code></pre></div><p>我们会在项目副本中执行 <code>eidosc lock .</code>。编译器会选择满足版本条件的最新版本，并且会在检查成功后更新锁文件。此后，即使我们关闭了服务器，<code>eidosc run . --locked --offline</code> 也会使用已经验证的本地副本。<a href="../source/tests/remote.rs.html">远程仓库测试</a>已经覆盖了间接依赖、版本归属、内容变更、路径越界和下载中断。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>使用场景</th>
+<th><a href="../source/src/project/remote.rs.html">包管理器</a>会怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>维护者准备发布文件</td>
+<td><code>package</code> 会先检查项目，再把清单、入口、模块和资源写入按包名和版本命名的 UTF-8 JSON 文件。文件中的键为相对路径，值为文件内容。命令会先写入包文件，再原子替换版本索引。维护者可以重复打包相同的内容，但是修改内容后必须更换版本号。</td>
+</tr>
+<tr>
+<td>维护者托管仓库</td>
+<td>维护者会把 <code>units/1.0.0.json</code> 和 <code>units/index.json</code> 放在同一个 HTTPS 站点上。索引会把版本号映射到包文件原始字节的 BLAKE3 十六进制摘要。索引上限为 1 MiB，单个包的上限为 32 MiB。只有本机回环地址可以使用 HTTP。客户端不会跟随重定向。</td>
+</tr>
+<tr>
+<td>项目首次取包</td>
+<td>根项目会指定所有依赖的仓库。客户端会信任这个仓库提供的首份索引，随后会检查包名、版本和摘要。远程包只能声明仓库依赖。编译器会拒绝绝对路径、上级路径和未声明的文件。</td>
+</tr>
+<tr>
+<td>项目复用锁文件</td>
+<td>锁文件会同时保存来源地址、包文件的摘要和完整依赖树的摘要。编译器会直接读取锁定版本，并且会再次检查缓存中的文件。项目需要检查整棵依赖树时，开发者可以使用 <code>--locked</code>。</td>
+</tr>
+<tr>
+<td>项目离线构建</td>
+<td><code>--offline</code> 会禁止联网。编译器会从 <code>target/eidos-registry</code> 中读取已经验证的版本。没有锁定版本时，编译器会查询缓存中的索引。缺少文件或者内容不符时，编译器会报告错误。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="编译器会复用哪些结果">编译器会复用哪些结果</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>使用位置</th>
+<th>编译器会复用的结果</th>
+<th>编译器会重新执行的工作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../source/src/project/session.rs.html">Rust 库的编译会话</a></td>
+<td>当项目内容完全相同时，<code>Session::analyze</code> 会返回已经检查的程序。编辑某个文件之后，会话会复用内容和模块名都没有变化的文件的语法树。如果前一个文件的长度跨过了 64 KiB 的对齐边界，<a href="../source/src/parse/relocate.rs.html">位置转换器</a>会在私有副本中更新声明、字段、表达式和宏参数的位置。</td>
+<td>当宏定义、宏依赖的函数体和协议方法体、可见名称、包的作用域、资源、数据类型、协议声明和实例签名保持一致时，会话会复用<a href="../source/src/expand/cache.rs.html">已经检查的宏及其派生结果</a>。编译器仍然会展开表达式宏，随后会检查函数并且验证中间表示。只有这些检查全部成功之后，会话才会更新缓存。</td>
+</tr>
+<tr>
+<td><a href="../source/src/check/cache.rs.html">函数的类型检查</a></td>
+<td>编译器会把同一次推断中同时检查的函数保存在一起。因为组内的函数可能互相递归，所以其中一个函数的逻辑发生变化时，整组都会重新接受检查。</td>
+<td>如果声明和表达式只改变了位置，<a href="../source/src/check/cache/positions.rs.html">位置映射器</a>会先更新旧语法树的位置，再与新语法树逐项比较。<a href="../source/src/check/cache/environment.rs.html">环境检查器</a>会核对函数组所依赖的协议、实例前提和被引用的签名。新增或删除的函数与方法也会使使用同名标识符的函数组重新接受检查。只有这些依赖、语法树和展开来源都保持一致时，编译器才会恢复这组函数的类型、约束和警告。带类型的宏仍然会重新执行。编译器随后会重新执行常量求值、内联与所有权检查。</td>
+</tr>
+<tr>
+<td><a href="../source/src/llvm/cache.rs.html">LLVM 构建过程</a></td>
+<td>项目默认会在 <code>target/eidos-cache</code> 中保存目标文件或汇编。缓存键会包含生成的 LLVM IR、编译器版本和 Clang 解析出的目标及编译选项。</td>
+<td>编译器会检查缓存内容的摘要。生成可执行文件时，链接器会重新读取运行时和外部链接输入。编译器也会重新验证显式的 SIMD 约束。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>--cache-dir DIR</code> 会指定缓存目录，<code>--no-cache</code> 会禁用原生目标文件缓存。<a href="../source/tests/project.rs.html">项目测试</a>会比较缓存命中前后的结果，并且会检查损坏的缓存、链接失败和资源变更。</p>
+<h2 id="如何在编辑器中使用-eidos">如何在编辑器中使用 Eidos</h2>
+<p>我们接下来会先预览<a href="../source/examples/weather/src/station.eidos.html">气象站模块</a>的排版，再检查整个示例项目。因为第三条命令会改写本地源文件，所以我们可以先在项目副本里试用该命令。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler fmt examples/weather/src/station.eidos --stdout
+&amp; $compiler fmt examples/weather --check
+&amp; $compiler fmt examples/weather
+</code></pre></div><p><a href="../source/src/parse/format.rs.html">格式化工具</a>会先解析源码，再调整缩进、空格和换行。工具会逐个核对词法单元和注释，并且会重新解析输出。<code>--stdout</code> 会输出指定文件或项目入口的格式化结果。<code>--check</code> 会列出需要改动的路径，并且会在存在差异时返回非零退出码。项目格式化会处理入口文件和清单列出的本地模块，依赖包的文件会保持原样。</p>
+<p>编辑器可以通过标准输入和输出启动 <code>eidosc lsp</code>。我们会把文件扩展名设置为 <code>.eidos</code>，并且把语言标识符设置为 <code>eidos</code>。<a href="../source/src/project/lsp/mod.rs.html">语言服务器</a>已经实现了<a href="https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/specification.md">语言服务器协议</a>中的下列功能。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>编辑操作</th>
+<th>服务器会怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>打开和修改文件</td>
+<td>服务器会按 UTF-16 的位置应用修改，并且会用内存里的文档覆盖磁盘上的同名文件。服务器会忽略过期的文档版本。</td>
+</tr>
+<tr>
+<td>检查项目</td>
+<td>服务器会查找上级目录中最近的 <code>Eidos.toml</code>，并且会把没有列入项目的文件作为单文件程序检查。服务器会把诊断发送给对应的文件。</td>
+</tr>
+<tr>
+<td>查询名称</td>
+<td>服务器会提供文档符号、补全、悬停提示、定义跳转和引用查询。类型与同名构造器的引用会分别列出。</td>
+</tr>
+<tr>
+<td>调用签名</td>
+<td>服务器会按照<a href="https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/signatureHelp.md">调用签名的规范</a>标出当前参数。编辑器可以在输入左圆括号或逗号后请求提示，并且可以在输入右圆括号后重新查询外层调用。</td>
+</tr>
+<tr>
+<td>重命名</td>
+<td>当项目通过检查后，服务器会按照<a href="https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/rename.md">重命名规范</a>提供名称范围和跨文件修改建议。服务器会使用编辑器中尚未保存的内容，并且会把实际修改留给编辑器。</td>
+</tr>
+<tr>
+<td>格式化和关闭文件</td>
+<td>服务器会向编辑器返回文本修改建议。关闭文件后，服务器会移除内存中的副本，并且会重新检查仍然打开的项目。</td>
+</tr>
+</tbody>
+</table></div>
+<p>对于 <code>add(1, 2)</code> 和 <code>add(1)(2)</code>，当光标位于 <code>2</code> 前面时，<a href="../source/src/project/lsp/symbols/signature.rs.html">签名提示</a>都会标出第二个参数。因为方法调用会在显式实参之后加上接收者，所以 <code>x.add(2)(3)</code> 中的 <code>3</code> 会对应第三个参数。至于包含元组、数组或其他调用的实参，内部的逗号不会改变外层参数的位置。</p>
+<p>如果当前文件还没有写完，那么语言服务器会另外检查已经解析成功的声明。例如，当程序已经通过 <code>step := add(3);</code> 绑定了一个局部函数，并且开发者刚刚输入了 <code>step(1,</code> 时，服务器会尝试根据当前文档里的局部绑定推断第二个参数的类型。<a href="../source/tests/lsp.rs.html">编辑器测试</a>已经覆盖了局部函数和顶层函数同名的情况。</p>
+<p>如果检查失败了，服务器仍然可以使用当前文档中的显式签名。因为这次检查只会服务于当前的提示请求，所以服务器会保留原来的错误诊断，并且不会把临时结果用于构建和重命名。如果程序还没有提供足够的信息来确定局部函数的类型，那么编辑器可能无法显示该函数的签名。</p>
+<p>服务器已经将项目检查移到了独立的工作线程。输入线程会继续读取消息，并且会接收 <code>$/cancelRequest</code>。工作线程会按文档版本的先后顺序处理请求。对于已经取消的查询，服务器会跳过尚未开始的查询，或者在当前查询结束后丢弃结果。<a href="../source/src/parse/index.rs.html">编辑器的语法索引</a>会在遇到非法字符、无效字符串或错误声明后尝试定位同一模块中的下一条声明。服务器已经可以同时报告多处错误，并且可以在部分出错的文件中跳转到后面的声明。当圆括号、方括号和大括号发生错配时，<a href="../source/src/parse/index/recovery.rs.html">恢复逻辑</a>会尝试在声明边界补齐缺失的分隔符。因为未完成的输入可能有多种解释，所以编辑器有时仍然无法定位后续名称。严格编译不会使用这些修复。</p>
+<p>当文档中缺少结束分隔符时，<a href="../source/src/parse/index/recovery.rs.html">编辑器索引</a>会在文件末尾补齐分隔符。随后，服务器会单独展开能够解析的声明，并且会保留原来的诊断。如果开发者只输入了标识符的前几个字母，服务器仍会根据已经展开的作用域提供补全和定义跳转。只有通过了正式检查的项目才能用于重命名。</p>
+<p>至于宏引入的局部变量，<a href="../source/src/project/lsp/bindings.rs.html">语言服务器</a>会根据宏展开后的匿名函数定位由 <code>Syntax.lambda</code> 引入的源码绑定。例如，<code>@collect{ x &lt;- [x]; x }</code> 的数组表达式会引用外层的 <code>x</code>，最后的表达式则会引用推导式的参数。仅由模板生成的临时变量没有对应的源码标识符，所以服务器不会为它们提供跳转位置。<a href="../source/tests/lsp.rs.html">协议测试</a>已经覆盖了包含中文路径、表情符号和局部同名变量的示例。</p>
+<h2 id="包之间怎样解析名称">包之间怎样解析名称</h2>
+<p>依赖包会先查找当前模块和上级模块中的声明。编译器已经禁止依赖包访问调用包的声明，也已经禁止源文件通过同名内联模块重新打开其他文件的模块。标准库提供的类型和协议仍然可以直接使用。我们可以在<a href="../source/tests/project.rs.html">项目测试</a>中查看通过函数、构造器、类型、协议和宏访问其他包的反例。</p>
+<h2 id="如何调试原生程序">如何调试原生程序</h2>
+<p>我们接下来会先用 <code>-g</code> 编译示例项目，再检查生成的调试信息。<a href="../source/src/llvm/debug.rs.html">调试信息生成器</a>会把 Eidos 的函数名、源码行列、变量和复合类型的字段布局写入 <a href="https://llvm.org/docs/LangRef.html#disubprogram">LLVM 的调试元数据</a>。调试构建会关闭 LLVM 优化，并且会保留帧指针。常规构建仍然会使用 <code>-O3</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/weather --locked -g -o target/weather.exe
+llvm-readobj --coff-debug-directory target/weather.exe
+llvm-pdbutil dump -symbols -l -modi=0 target/weather.pdb
+</code></pre></div><p>在 Windows MSVC 目标上，链接器会生成与可执行文件同名的 PDB 文件。我们可以在支持 PDB 的调试器里打开程序，再在<a href="../source/examples/weather/units/temperatures.eidos.html#L4">温度转换函数</a>中设置断点。调试符号会保留形参 <code>fahrenheit</code> 的名称和寄存器位置。<a href="../source/src/llvm/debug/types.rs.html">复合类型的调试信息</a>已经覆盖了元组、记录、向量和带标签的联合类型。调试器会保留记录中的字段名，并且会把未命名的字段按顺序显示为 <code>_0</code>、<code>_1</code> 等名称。数组的 <code>length</code> 字段会记录元素个数，<code>data</code> 字段会指向元素存储区域的起点。调试器查看非空链表时，可以沿 <code>payload</code> 和 <code>Cons</code> 字段访问首项与尾部指针。调试构建会为内联复合值保留固定的栈空间，并且不会为调试副本增加引用计数。<a href="../source/src/ir/ownership.rs.html">存活分析</a>会排除已经失效的绑定。随后，<a href="../source/src/llvm/debug.rs.html">代码生成器</a>会在最后一次使用或者分支释放时终止相关变量的位置记录。因此，即使调试副本仍然占用栈空间，调试器也不会继续把它标注为有效值。调试器已经能够显示宏模板中具名的局部变量，并且能够按实际布局显示多态函数的适配参数。编译器仍会省略没有对应源码名称的临时值和没有存储空间的参数。</p>
+<p>至于 Linux 目标，我们可以通过下面的命令核对 DWARF 信息。<a href="../source/tests/debug.rs.html">自动化测试</a>已经检查了 x86_64 和 AArch64 目标文件中的函数、文件名和变量位置。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/weather -g --emit obj --target aarch64-unknown-linux-gnu -o target/weather.o
+llvm-dwarfdump --verify target/weather.o
+llvm-dwarfdump --debug-info --debug-line target/weather.o
+</code></pre></div><h2 id="哪个包可以实现协议">哪个包可以实现协议</h2>
+<p><a href="../source/src/world/instances.rs.html">实例检查器</a>已经会根据声明所属的包检查每个实例。声明协议的包或者声明最外层名义类型的包可以添加实现。假设依赖包 <code>Lib</code> 声明了协议 <code>Key</code> 和类型 <code>Item</code>，当前项目就可以为自己的类型 <code>Local</code> 实现 <code>Lib.Key</code>，也可以为 <code>Lib.Item</code> 实现自己的协议。但是当前项目无法为 <code>Lib.Item</code> 实现 <code>Lib.Key</code>，也无法通过 <code>Array(Local)</code> 取得数组类型的所有权。</p>
+<p>编译器还会分析实例所需的其他约束。如果一组实例能够递归地互相依赖，那么每个递归前提都需要具有更小的类型结构。类型变量在前提中出现的次数也不能超过它在实例目标中出现的次数。因为替换类型变量可能会放大重复的部分，所以检查器会同时核对这两个条件。</p>
+<p><a href="../source/src/project/lsp/symbols/rename.rs.html">重命名检查器</a>会先在内存中应用建议的修改，再检查修改后的项目。随后，检查器会按源文件和词法单元的顺序核对声明与引用的对应关系。即使修改后的项目仍然符合类型要求，只要原来的名称指向了另一个声明，检查器就会拒绝这次修改。内置函数、依赖包中的声明、外部函数和显式导出的函数都不会被列为可直接改名的目标。</p>
+<p>如果客户端支持带版本的<a href="https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/types/workspaceEdit.md">工作区修改</a>，服务器就会在 <code>documentChanges</code> 中附上已打开文档的版本号。其他客户端会收到按文档地址分组的 <code>changes</code>。多个模块共用一个文件时，语言服务器会先核对各个模块所需的修改是否一致。如果修改一致，服务器就只会发送一组修改，否则服务器会拒绝这次重命名。<a href="../source/tests/lsp.rs.html">协议测试</a>已经覆盖了中文路径、文档中的表情符号、宏引入的变量、同名构造器和类型，以及协议方法的实现。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#编译器如何找到模块">编译器如何找到模块</a><a href="#如何管理依赖版本和资源">如何管理依赖版本和资源</a><a href="#如何打包并使用远程依赖">如何打包并使用远程依赖</a><a href="#编译器会复用哪些结果">编译器会复用哪些结果</a><a href="#如何在编辑器中使用-eidos">如何在编辑器中使用 Eidos</a><a href="#包之间怎样解析名称">包之间怎样解析名称</a><a href="#如何调试原生程序">如何调试原生程序</a><a href="#哪个包可以实现协议">哪个包可以实现协议</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

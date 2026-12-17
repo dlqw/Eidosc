@@ -1,0 +1,381 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/bigint.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/bigint.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/bigint.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/bigint.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/bigint.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">BigInt :: module {</span>
+<span id="L2">    // Each limb contains nine decimal digits, least significant first.</span>
+<span id="L3">    // Zero has no limbs and never carries a negative sign.</span>
+<span id="L4">    base :: () -&gt; u64 { () =&gt; 1000000000 }</span>
+<span id="L5">    pub zero :: () -&gt; BigInt { () =&gt; Parts(false, []) }</span>
+<span id="L6">    pub isZero :: BigInt -&gt; bool { (Parts(_, xs)) =&gt; Array.size(xs) == 0 }</span>
+<span id="L7">    pub isNegative :: BigInt -&gt; bool { (Parts(neg, _)) =&gt; neg }</span>
+<span id="L8">    pub negate :: BigInt -&gt; BigInt {</span>
+<span id="L9">        (Parts(neg, xs)) =&gt; Parts(neg == false &amp;&amp; Array.size(xs) &gt; 0, xs),</span>
+<span id="L10">    }</span>
+<span id="L11">    pub abs :: BigInt -&gt; BigInt { (Parts(_, xs)) =&gt; Parts(false, xs) }</span>
+<span id="L12">    limb :: Array(u64) -&gt; usize -&gt; u64 {</span>
+<span id="L13">        (xs, i) =&gt; Array.get(xs, i) orelse 0,</span>
+<span id="L14">    }</span>
+<span id="L15">    @tailrec</span>
+<span id="L16">    readDigits :: Array(u8) -&gt; usize -&gt; u64 -&gt; List(u64) -&gt; bool -&gt; Result(Int.ParseError, BigInt) {</span>
+<span id="L17">        (bytes, i, _, limbs, neg) if (i == Array.size(bytes)) =&gt; match {</span>
+<span id="L18">            (Nil) =&gt; Ok(zero()),</span>
+<span id="L19">            (_) =&gt; Ok(Parts(neg, List.toArray(limbs))),</span>
+<span id="L20">        }(limbs),</span>
+<span id="L21">        (bytes, i, acc, limbs, neg) =&gt; match {</span>
+<span id="L22">            (Some(c)) if (c &gt;= 48 &amp;&amp; c &lt;= 57) =&gt; {</span>
+<span id="L23">                next := acc * 10 + Int.wrapCast(c - 48);</span>
+<span id="L24">                match {</span>
+<span id="L25">                    (true) =&gt; readDigits(bytes, i + 1, next, limbs, neg),</span>
+<span id="L26">                    (false) =&gt; match {</span>
+<span id="L27">                        (Nil) if (next == 0) =&gt; readDigits(bytes, i + 1, 0, Nil, neg),</span>
+<span id="L28">                        (_) =&gt; readDigits(bytes, i + 1, 0, Cons(next, limbs), neg),</span>
+<span id="L29">                    }(limbs),</span>
+<span id="L30">                }((Array.size(bytes) - i - 1) % 9 != 0)</span>
+<span id="L31">            },</span>
+<span id="L32">            (_) =&gt; Err(Int.InvalidDigit(i)),</span>
+<span id="L33">        }(Array.get(bytes, i)),</span>
+<span id="L34">    }</span>
+<span id="L35">    pub parse :: Text -&gt; Result(Int.ParseError, BigInt) {</span>
+<span id="L36">        (text) =&gt; {</span>
+<span id="L37">            bytes := Text.bytes(text);</span>
+<span id="L38">            match {</span>
+<span id="L39">                (None) =&gt; Err(Int.EmptyInput),</span>
+<span id="L40">                (Some(c)) if (c == 43 || c == 45) =&gt; match {</span>
+<span id="L41">                    (true) =&gt; Err(Int.InvalidDigit(1)),</span>
+<span id="L42">                    (false) =&gt; readDigits(bytes, 1, 0, Nil, c == 45),</span>
+<span id="L43">                }(Array.size(bytes) == 1),</span>
+<span id="L44">                (_) =&gt; readDigits(bytes, 0, 0, Nil, false),</span>
+<span id="L45">            }(Array.get(bytes, 0))</span>
+<span id="L46">        },</span>
+<span id="L47">    }</span>
+<span id="L48">    @tailrec</span>
+<span id="L49">    writeDigits :: Array(u64) -&gt; usize -&gt; Array(Text) -&gt; Text {</span>
+<span id="L50">        (_, 0, parts) =&gt; Text.concat(parts),</span>
+<span id="L51">        (xs, i, parts) =&gt; {</span>
+<span id="L52">            padded := show(base() + limb(xs, i - 1));</span>
+<span id="L53">            digits := Text.slice(padded, 1, 10) orelse &quot;&quot;;</span>
+<span id="L54">            writeDigits(xs, i - 1, Array.append(parts, digits))</span>
+<span id="L55">        },</span>
+<span id="L56">    }</span>
+<span id="L57">    pub toText :: BigInt -&gt; Text {</span>
+<span id="L58">        (Parts(_, xs)) if (Array.size(xs) == 0) =&gt; &quot;0&quot;,</span>
+<span id="L59">        (Parts(neg, xs)) =&gt; {</span>
+<span id="L60">            last := Array.size(xs) - 1;</span>
+<span id="L61">            sign := match {</span>
+<span id="L62">                (true) =&gt; &quot;-&quot;,</span>
+<span id="L63">                (false) =&gt; &quot;&quot;</span>
+<span id="L64">            }(neg);</span>
+<span id="L65">            writeDigits(xs, last, [sign, show(limb(xs, last))])</span>
+<span id="L66">        },</span>
+<span id="L67">    }</span>
+<span id="L68">    @tailrec</span>
+<span id="L69">    compareAt :: Array(u64) -&gt; Array(u64) -&gt; usize -&gt; i32 {</span>
+<span id="L70">        (_, _, 0) =&gt; 0,</span>
+<span id="L71">        (xs, ys, i) =&gt; {</span>
+<span id="L72">            a := limb(xs, i - 1);</span>
+<span id="L73">            b := limb(ys, i - 1);</span>
+<span id="L74">            match {</span>
+<span id="L75">                (true) =&gt; compareAt(xs, ys, i - 1),</span>
+<span id="L76">                (false) if (a &lt; b) =&gt; -1,</span>
+<span id="L77">                (_) =&gt; 1,</span>
+<span id="L78">            }(a == b)</span>
+<span id="L79">        },</span>
+<span id="L80">    }</span>
+<span id="L81">    compareMagnitude :: Array(u64) -&gt; Array(u64) -&gt; i32 {</span>
+<span id="L82">        (xs, ys) if (Array.size(xs) &lt; Array.size(ys)) =&gt; -1,</span>
+<span id="L83">        (xs, ys) if (Array.size(xs) &gt; Array.size(ys)) =&gt; 1,</span>
+<span id="L84">        (xs, ys) =&gt; compareAt(xs, ys, Array.size(xs)),</span>
+<span id="L85">    }</span>
+<span id="L86">    pub compare :: BigInt -&gt; BigInt -&gt; i32 {</span>
+<span id="L87">        (Parts(true, _), Parts(false, _)) =&gt; -1,</span>
+<span id="L88">        (Parts(false, _), Parts(true, _)) =&gt; 1,</span>
+<span id="L89">        (Parts(true, xs), Parts(true, ys)) =&gt; compareMagnitude(ys, xs),</span>
+<span id="L90">        (Parts(false, xs), Parts(false, ys)) =&gt; compareMagnitude(xs, ys),</span>
+<span id="L91">    }</span>
+<span id="L92">    @tailrec</span>
+<span id="L93">    pad :: Array(u64) -&gt; usize -&gt; Array(u64) {</span>
+<span id="L94">        (out, 0) =&gt; out,</span>
+<span id="L95">        (out, n) =&gt; pad(Array.append(out, 0), n - 1),</span>
+<span id="L96">    }</span>
+<span id="L97">    // Defer zero limbs until a nonzero limb follows. Subtraction may</span>
+<span id="L98">    // otherwise need to copy almost the entire array just to trim it.</span>
+<span id="L99">    @tailrec</span>
+<span id="L100">    combine :: Array(u64) -&gt; Array(u64) -&gt; bool -&gt; usize -&gt; u64 -&gt; usize -&gt; Array(u64) -&gt; Array(u64) {</span>
+<span id="L101">        (xs, _, _, i, 0, _, out) if (i == Array.size(xs)) =&gt; out,</span>
+<span id="L102">        (xs, _, _, i, carry, pending, out) if (i == Array.size(xs)) =&gt; Array.append(</span>
+<span id="L103">            pad(out, pending),</span>
+<span id="L104">            carry</span>
+<span id="L105">        ),</span>
+<span id="L106">        (xs, ys, sub, i, carry, pending, out) =&gt; {</span>
+<span id="L107">            a := limb(xs, i);</span>
+<span id="L108">            b := limb(ys, i);</span>
+<span id="L109">            (digit, next) := match {</span>
+<span id="L110">                (true) if (a &lt; b + carry) =&gt; (base() + a - b - carry, 1),</span>
+<span id="L111">                (true) =&gt; (a - b - carry, 0),</span>
+<span id="L112">                (false) if (a + b + carry &gt;= base()) =&gt; (a + b + carry - base(), 1),</span>
+<span id="L113">                (false) =&gt; (a + b + carry, 0),</span>
+<span id="L114">            }(sub);</span>
+<span id="L115">            match {</span>
+<span id="L116">                (0) =&gt; combine(xs, ys, sub, i + 1, next, pending + 1, out),</span>
+<span id="L117">                (_) =&gt; combine(xs, ys, sub, i + 1, next, 0, Array.append(pad(out, pending), digit)),</span>
+<span id="L118">            }(digit)</span>
+<span id="L119">        },</span>
+<span id="L120">    }</span>
+<span id="L121">    pub add :: BigInt -&gt; BigInt -&gt; BigInt {</span>
+<span id="L122">        (Parts(_, xs), y) if (Array.size(xs) == 0) =&gt; y,</span>
+<span id="L123">        (x, Parts(_, ys)) if (Array.size(ys) == 0) =&gt; x,</span>
+<span id="L124">        (Parts(a, xs), Parts(b, ys)) if (a == b &amp;&amp; Array.size(xs) &gt;= Array.size(ys)) =&gt; Parts(</span>
+<span id="L125">            a,</span>
+<span id="L126">            combine(xs, ys, false, 0, 0, 0, [])</span>
+<span id="L127">        ),</span>
+<span id="L128">        (Parts(a, xs), Parts(b, ys)) if (a == b) =&gt; Parts(b, combine(ys, xs, false, 0, 0, 0, [])),</span>
+<span id="L129">        (Parts(a, xs), Parts(b, ys)) =&gt; match {</span>
+<span id="L130">            (0) =&gt; zero(),</span>
+<span id="L131">            (1) =&gt; Parts(a, combine(xs, ys, true, 0, 0, 0, [])),</span>
+<span id="L132">            (_) =&gt; Parts(b, combine(ys, xs, true, 0, 0, 0, [])),</span>
+<span id="L133">        }(compareMagnitude(xs, ys)),</span>
+<span id="L134">    }</span>
+<span id="L135">    pub subtract :: BigInt -&gt; BigInt -&gt; BigInt { (x, y) =&gt; add(x, negate(y)) }</span>
+<span id="L136">    // Even usize.max products of two base-10^9 limbs, plus the incoming</span>
+<span id="L137">    // carry, fit in u128. This avoids repeated updates of shared arrays.</span>
+<span id="L138">    extend :: u64 -&gt; u128 { (x) =&gt; Int.wrapCast(x) }</span>
+<span id="L139">    @tailrec</span>
+<span id="L140">    diagonal :: Array(u64) -&gt; Array(u64) -&gt; usize -&gt; usize -&gt; u128 -&gt; u128 {</span>
+<span id="L141">        (xs, _, _, i, acc) if (i == Array.size(xs)) =&gt; acc,</span>
+<span id="L142">        (xs, ys, k, i, acc) =&gt; {</span>
+<span id="L143">            next := acc + extend(limb(xs, i)) * extend(limb(ys, k - i));</span>
+<span id="L144">            match {</span>
+<span id="L145">                (true) =&gt; next,</span>
+<span id="L146">                (false) =&gt; diagonal(xs, ys, k, i + 1, next),</span>
+<span id="L147">            }(i == k)</span>
+<span id="L148">        },</span>
+<span id="L149">    }</span>
+<span id="L150">    @tailrec</span>
+<span id="L151">    product :: Array(u64) -&gt; Array(u64) -&gt; usize -&gt; u128 -&gt; Array(u64) -&gt; Array(u64) {</span>
+<span id="L152">        (xs, ys, k, carry, out) if (k + 1 == Array.size(xs) + Array.size(ys)) =&gt; match {</span>
+<span id="L153">            (0) =&gt; out,</span>
+<span id="L154">            (_) =&gt; Array.append(out, Int.wrapCast(carry)),</span>
+<span id="L155">        }(carry),</span>
+<span id="L156">        (xs, ys, k, carry, out) =&gt; {</span>
+<span id="L157">            start := match {</span>
+<span id="L158">                (true) =&gt; 0,</span>
+<span id="L159">                (false) =&gt; k + 1 - Array.size(ys),</span>
+<span id="L160">            }(k &lt; Array.size(ys));</span>
+<span id="L161">            total := diagonal(xs, ys, k, start, carry);</span>
+<span id="L162">            digit := Int.wrapCast(total % extend(base()));</span>
+<span id="L163">            product(xs, ys, k + 1, total / extend(base()), Array.append(out, digit))</span>
+<span id="L164">        },</span>
+<span id="L165">    }</span>
+<span id="L166">    pub multiply :: BigInt -&gt; BigInt -&gt; BigInt {</span>
+<span id="L167">        (x, y) if (isZero(x) || isZero(y)) =&gt; zero(),</span>
+<span id="L168">        (Parts(a, xs), Parts(b, ys)) =&gt; Parts(a != b, product(xs, ys, 0, 0, [])),</span>
+<span id="L169">    }</span>
+<span id="L170">    @tailrec</span>
+<span id="L171">    scale :: Array(u64) -&gt; u64 -&gt; usize -&gt; u64 -&gt; Array(u64) -&gt; Array(u64) {</span>
+<span id="L172">        (_, 0, _, _, _) =&gt; [],</span>
+<span id="L173">        (xs, _, i, 0, out) if (i == Array.size(xs)) =&gt; out,</span>
+<span id="L174">        (xs, _, i, carry, out) if (i == Array.size(xs)) =&gt; Array.append(out, carry),</span>
+<span id="L175">        (xs, factor, i, carry, out) =&gt; {</span>
+<span id="L176">            value := limb(xs, i) * factor + carry;</span>
+<span id="L177">            scale(xs, factor, i + 1, value / base(), Array.append(out, value % base()))</span>
+<span id="L178">        },</span>
+<span id="L179">    }</span>
+<span id="L180">    @tailrec</span>
+<span id="L181">    smallPower :: usize -&gt; u64 -&gt; u64 {</span>
+<span id="L182">        (0, factor) =&gt; factor,</span>
+<span id="L183">        (n, factor) =&gt; smallPower(n - 1, factor * 10),</span>
+<span id="L184">    }</span>
+<span id="L185">    // Shift whole base-10^9 limbs, then multiply once for the remaining</span>
+<span id="L186">    // digits. The residual factor is at most 10^8.</span>
+<span id="L187">    pub timesPowerOfTen :: BigInt -&gt; usize -&gt; BigInt {</span>
+<span id="L188">        (x, 0) =&gt; x,</span>
+<span id="L189">        (x, _) if (isZero(x)) =&gt; x,</span>
+<span id="L190">        (Parts(sign, xs), n) =&gt; Parts(sign, scale(xs, smallPower(n % 9, 1), 0, 0, pad([], n / 9))),</span>
+<span id="L191">    }</span>
+<span id="L192">    // With a normalized divisor the leading limb is at least base()/2.</span>
+<span id="L193">    // Dividing the leading pair by that limb gives an upper bound at</span>
+<span id="L194">    // most two above the true quotient digit. All products fit in u64.</span>
+<span id="L195">    @tailrec</span>
+<span id="L196">    correctDigit :: Array(u64) -&gt; Array(u64) -&gt; u64 -&gt; (u64, Array(u64)) {</span>
+<span id="L197">        (rem, _, 0) =&gt; (0, rem),</span>
+<span id="L198">        (rem, ys, guess) =&gt; {</span>
+<span id="L199">            trial := scale(ys, guess, 0, 0, []);</span>
+<span id="L200">            match {</span>
+<span id="L201">                (0) =&gt; (guess, []),</span>
+<span id="L202">                (1) =&gt; correctDigit(rem, ys, guess - 1),</span>
+<span id="L203">                (_) =&gt; (guess, combine(rem, trial, true, 0, 0, 0, [])),</span>
+<span id="L204">            }(compareMagnitude(trial, rem))</span>
+<span id="L205">        },</span>
+<span id="L206">    }</span>
+<span id="L207"></span>
+<span id="L208">    chooseDigit :: Array(u64) -&gt; Array(u64) -&gt; (u64, Array(u64)) {</span>
+<span id="L209">        (rem, ys) =&gt; {</span>
+<span id="L210">            n := Array.size(ys);</span>
+<span id="L211">            pair := limb(rem, n) * base() + limb(rem, n - 1);</span>
+<span id="L212">            guess := pair / limb(ys, n - 1);</span>
+<span id="L213">            match {</span>
+<span id="L214">                (true) =&gt; correctDigit(rem, ys, base() - 1),</span>
+<span id="L215">                (false) =&gt; correctDigit(rem, ys, guess),</span>
+<span id="L216">            }(guess &gt;= base())</span>
+<span id="L217">        },</span>
+<span id="L218">    }</span>
+<span id="L219"></span>
+<span id="L220">    digitStep :: Array(u64) -&gt; Array(u64) -&gt; u64 -&gt; (u64, Array(u64)) {</span>
+<span id="L221">        (rem, ys, next) if (Array.size(ys) == 1) =&gt; {</span>
+<span id="L222">            value := limb(rem, 0) * base() + next;</span>
+<span id="L223">            divisor := limb(ys, 0);</span>
+<span id="L224">            rest := match {</span>
+<span id="L225">                (0) =&gt; [],</span>
+<span id="L226">                (r) =&gt; [r]</span>
+<span id="L227">            }(value % divisor);</span>
+<span id="L228">            (value / divisor, rest)</span>
+<span id="L229">        },</span>
+<span id="L230">        (rem, _, 0) if (Array.size(rem) == 0) =&gt; (0, []),</span>
+<span id="L231">        (rem, ys, next) =&gt; {</span>
+<span id="L232">            current := fold(Array.append, [next], rem);</span>
+<span id="L233">            match {</span>
+<span id="L234">                (-1) =&gt; (0, current),</span>
+<span id="L235">                (0) =&gt; (1, []),</span>
+<span id="L236">                (_) =&gt; chooseDigit(current, ys),</span>
+<span id="L237">            }(compareMagnitude(current, ys))</span>
+<span id="L238">        },</span>
+<span id="L239">    }</span>
+<span id="L240">    @tailrec</span>
+<span id="L241">    divideAt :: Array(u64) -&gt; Array(u64) -&gt; usize -&gt; Array(u64) -&gt; List(u64) -&gt; (</span>
+<span id="L242">        Array(u64),</span>
+<span id="L243">        Array(u64)</span>
+<span id="L244">    ) {</span>
+<span id="L245">        (_, _, 0, rem, digits) =&gt; (List.toArray(digits), rem),</span>
+<span id="L246">        (xs, ys, i, rem, digits) =&gt; {</span>
+<span id="L247">            (digit, rest) := digitStep(rem, ys, limb(xs, i - 1));</span>
+<span id="L248">            quotient := match {</span>
+<span id="L249">                (Nil) if (digit == 0) =&gt; Nil,</span>
+<span id="L250">                (_) =&gt; Cons(digit, digits),</span>
+<span id="L251">            }(digits);</span>
+<span id="L252">            divideAt(xs, ys, i - 1, rest, quotient)</span>
+<span id="L253">        },</span>
+<span id="L254">    }</span>
+<span id="L255">    // A prefix shorter than the divisor can be moved into the initial</span>
+<span id="L256">    // remainder at once, without constructing every intermediate prefix.</span>
+<span id="L257">    normalized :: Array(u64) -&gt; Array(u64) -&gt; (Array(u64), Array(u64)) {</span>
+<span id="L258">        (xs, ys) =&gt; {</span>
+<span id="L259">            count := Array.size(xs) - Array.size(ys) + 1;</span>
+<span id="L260">            divideAt(xs, ys, count, Array.drop(count, xs), Nil)</span>
+<span id="L261">        },</span>
+<span id="L262">    }</span>
+<span id="L263"></span>
+<span id="L264">    magnitudes :: Array(u64) -&gt; Array(u64) -&gt; (Array(u64), Array(u64)) {</span>
+<span id="L265">        (xs, ys) if (Array.size(ys) == 1) =&gt; divideAt(xs, ys, Array.size(xs), [], Nil),</span>
+<span id="L266">        (xs, ys) if (Array.size(xs) &lt; Array.size(ys)) =&gt; ([], xs),</span>
+<span id="L267">        (xs, ys) =&gt; {</span>
+<span id="L268">            factor := base() / (limb(ys, Array.size(ys) - 1) + 1);</span>
+<span id="L269">            match {</span>
+<span id="L270">                (1) =&gt; normalized(xs, ys),</span>
+<span id="L271">                (_) =&gt; {</span>
+<span id="L272">                    (q, rem) := normalized(scale(xs, factor, 0, 0, []), scale(ys, factor, 0, 0, []));</span>
+<span id="L273">                    (rest, _) := divideAt(rem, [factor], Array.size(rem), [], Nil);</span>
+<span id="L274">                    (q, rest)</span>
+<span id="L275">                },</span>
+<span id="L276">            }(factor)</span>
+<span id="L277">        },</span>
+<span id="L278">    }</span>
+<span id="L279"></span>
+<span id="L280">    pub divRem :: BigInt -&gt; BigInt -&gt; Result(DivisionError, (BigInt, BigInt)) {</span>
+<span id="L281">        (_, y) if (isZero(y)) =&gt; Err(DivisionByZero),</span>
+<span id="L282">        (Parts(a, xs), Parts(b, ys)) =&gt; {</span>
+<span id="L283">            (q, r) := magnitudes(xs, ys);</span>
+<span id="L284">            Ok((Parts(a != b &amp;&amp; Array.size(q) &gt; 0, q), Parts(a &amp;&amp; Array.size(r) &gt; 0, r)))</span>
+<span id="L285">        },</span>
+<span id="L286">    }</span>
+<span id="L287">    pub divide :: BigInt -&gt; BigInt -&gt; Result(DivisionError, BigInt) {</span>
+<span id="L288">        (x, y) =&gt; {</span>
+<span id="L289">            (q, _) := divRem(x, y)?;</span>
+<span id="L290">            Ok(q)</span>
+<span id="L291">        },</span>
+<span id="L292">    }</span>
+<span id="L293">    pub remainder :: BigInt -&gt; BigInt -&gt; Result(DivisionError, BigInt) {</span>
+<span id="L294">        (x, y) =&gt; {</span>
+<span id="L295">            (_, r) := divRem(x, y)?;</span>
+<span id="L296">            Ok(r)</span>
+<span id="L297">        },</span>
+<span id="L298">    }</span>
+<span id="L299">    // The magnitude of the minimum signed value has the same bit</span>
+<span id="L300">    // pattern as that minimum. Reading its unsigned bytes also handles</span>
+<span id="L301">    // that case without signed overflow in a wider temporary.</span>
+<span id="L302">    @tailrec</span>
+<span id="L303">    importBytes :: Array(u8) -&gt; usize -&gt; Array(u64) -&gt; BigInt {</span>
+<span id="L304">        (_, 0, out) =&gt; Parts(false, out),</span>
+<span id="L305">        (bytes, i, out) =&gt; {</span>
+<span id="L306">            next := Array.get(bytes, i - 1) orelse 0;</span>
+<span id="L307">            importBytes(bytes, i - 1, scale(out, 256, 0, Int.wrapCast(next), []))</span>
+<span id="L308">        },</span>
+<span id="L309">    }</span>
+<span id="L310">    scalarZero :: () -&gt; a where ScalarInteger(a) { () =&gt; Int.wrapCast(0) }</span>
+<span id="L311">    fromBytesOf :: a -&gt; BigInt where ScalarInteger(a) {</span>
+<span id="L312">        (x) if (x &lt; scalarZero()) =&gt; {</span>
+<span id="L313">            bytes := Int.toBytesLE(scalarZero() - x);</span>
+<span id="L314">            negate(importBytes(bytes, Array.size(bytes), []))</span>
+<span id="L315">        },</span>
+<span id="L316">        (x) =&gt; {</span>
+<span id="L317">            bytes := Int.toBytesLE(x);</span>
+<span id="L318">            importBytes(bytes, Array.size(bytes), [])</span>
+<span id="L319">        },</span>
+<span id="L320">    }</span>
+<span id="L321">    // Wide scalar formatting already divides by base() in the runtime.</span>
+<span id="L322">    // Reuse that conversion instead of rebuilding every prefix in Eidos.</span>
+<span id="L323">    pub fromInt :: a -&gt; BigInt where ScalarInteger(a) {</span>
+<span id="L324">        (x) if (Int.width(x) &lt;= 128) =&gt; fromBytesOf(x),</span>
+<span id="L325">        (x) =&gt; match {</span>
+<span id="L326">            (Ok(value)) =&gt; value,</span>
+<span id="L327">            (Err(_)) =&gt; fromBytesOf(x),</span>
+<span id="L328">        }(parse(show(x))),</span>
+<span id="L329">    }</span>
+<span id="L330">    pub checkedCast :: BigInt -&gt; Option(a) where ScalarInteger(a) {</span>
+<span id="L331">        (x) =&gt; match {</span>
+<span id="L332">            (Ok(n)) =&gt; Some(n),</span>
+<span id="L333">            (Err(_)) =&gt; None,</span>
+<span id="L334">        }(Int.parse(toText(x))),</span>
+<span id="L335">    }</span>
+<span id="L336">    pub saturatingCast :: BigInt -&gt; a where ScalarInteger(a) {</span>
+<span id="L337">        (x) =&gt; match {</span>
+<span id="L338">            (Some(n)) =&gt; n,</span>
+<span id="L339">            (None) if (isNegative(x)) =&gt; Int.minValue(),</span>
+<span id="L340">            (None) =&gt; Int.maxValue(),</span>
+<span id="L341">        }(checkedCast(x)),</span>
+<span id="L342">    }</span>
+<span id="L343">    @tailrec</span>
+<span id="L344">    wrapAt :: Array(u64) -&gt; usize -&gt; a -&gt; a where ScalarInteger(a) {</span>
+<span id="L345">        (_, 0, acc) =&gt; acc,</span>
+<span id="L346">        (xs, i, acc) =&gt; wrapAt(</span>
+<span id="L347">            xs,</span>
+<span id="L348">            i - 1,</span>
+<span id="L349">            acc * Int.wrapCast(base()) + Int.wrapCast(limb(xs, i - 1))</span>
+<span id="L350">        ),</span>
+<span id="L351">    }</span>
+<span id="L352">    pub wrapCast :: BigInt -&gt; a where ScalarInteger(a) {</span>
+<span id="L353">        (Parts(true, xs)) =&gt; scalarZero() - wrapAt(xs, Array.size(xs), scalarZero()),</span>
+<span id="L354">        (Parts(false, xs)) =&gt; wrapAt(xs, Array.size(xs), scalarZero()),</span>
+<span id="L355">    }</span>
+<span id="L356">}</span>
+<span id="L357"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

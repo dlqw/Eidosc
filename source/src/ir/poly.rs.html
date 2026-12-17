@@ -1,0 +1,561 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/poly.rs · Eidos</title><meta name="description" content="Eidos · src/ir/poly.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/poly.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Quantified functions travel as tuples of concrete unary adapters.</span>
+<span id="L2">//! A frame is a particular specialization of a body. A demand flows</span>
+<span id="L3">//! backwards from an instantiation through argument and capture bindings.</span>
+<span id="L4">use super::*;</span>
+<span id="L5">use crate::representation::LayoutContext;</span>
+<span id="L6">use crate::solve::Solver;</span>
+<span id="L7">mod calls;</span>
+<span id="L8">mod constructors;</span>
+<span id="L9">mod data;</span>
+<span id="L10"></span>
+<span id="L11">struct Context&lt;'a&gt; {</span>
+<span id="L12">    world: &amp;'a LayoutContext&lt;'a&gt;,</span>
+<span id="L13">    module: &amp;'a Module,</span>
+<span id="L14">    indirect: &amp;'a Indirect,</span>
+<span id="L15">}</span>
+<span id="L16"></span>
+<span id="L17">fn unsupported(at: usize, why: &amp;str) -&gt; Error {</span>
+<span id="L18">    Error::new(&quot;E620&quot;, at, why)</span>
+<span id="L19">}</span>
+<span id="L20"></span>
+<span id="L21">/// All first-class consumers of the same quantified argument must be</span>
+<span id="L22">/// callable through one ABI. Alpha-renaming does not change that ABI.</span>
+<span id="L23">#[derive(Default, Clone, PartialEq)]</span>
+<span id="L24">pub(crate) struct Indirect {</span>
+<span id="L25">    tables: std::sync::Arc&lt;Map&lt;Ty, Vec&lt;Ty&gt;&gt;&gt;,</span>
+<span id="L26">    open: bool,</span>
+<span id="L27">}</span>
+<span id="L28">impl Indirect {</span>
+<span id="L29">    // Inferred parameters can be freshened by generalizing the product</span>
+<span id="L30">    // containing this field. Number them by first occurrence, preserving</span>
+<span id="L31">    // equality between repeated parameters and separate forall scopes.</span>
+<span id="L32">    fn key(scheme: &amp;Ty) -&gt; Ty {</span>
+<span id="L33">        // Arrow effects constrain calls, but are not part of the calling</span>
+<span id="L34">        // convention. A consumer passed contravariantly and its caller</span>
+<span id="L35">        // must agree on the number and order of table entries.</span>
+<span id="L36">        let mut free = Map::new();</span>
+<span id="L37">        Self::arrows(scheme, scheme, false)</span>
+<span id="L38">            .canonical_binders()</span>
+<span id="L39">            .transform(&amp;mut |ty| {</span>
+<span id="L40">                if let Ty::Var(id) = ty {</span>
+<span id="L41">                    let next = free.len() as u32;</span>
+<span id="L42">                    Some(Ty::Var(*free.entry(*id).or_insert(next)))</span>
+<span id="L43">                } else {</span>
+<span id="L44">                    None</span>
+<span id="L45">                }</span>
+<span id="L46">            })</span>
+<span id="L47">    }</span>
+<span id="L48"></span>
+<span id="L49">    pub fn has_open_schemes(&amp;self) -&gt; bool {</span>
+<span id="L50">        self.open</span>
+<span id="L51">    }</span>
+<span id="L52"></span>
+<span id="L53">    // Change only arrows present in the scheme, never a function supplied</span>
+<span id="L54">    // as a type argument. Retain variable rows and their instantiations.</span>
+<span id="L55">    fn arrows(pattern: &amp;Ty, ty: &amp;Ty, restore: bool) -&gt; Ty {</span>
+<span id="L56">        match (pattern, ty) {</span>
+<span id="L57">            (Ty::Fn(x, row, z), Ty::Fn(a, effect, b)) =&gt; {</span>
+<span id="L58">                let term = if matches!(&amp;**row, Ty::Name(n) if n.starts_with('!') &amp;&amp; !crate::solve::generic(n))</span>
+<span id="L59">                {</span>
+<span id="L60">                    if restore { *row.clone() } else { Ty::pure() }</span>
+<span id="L61">                } else {</span>
+<span id="L62">                    *effect.clone()</span>
+<span id="L63">                };</span>
+<span id="L64">                Self::arrows(x, a, restore).arrow(term, Self::arrows(z, b, restore))</span>
+<span id="L65">            }</span>
+<span id="L66">            (Ty::Forall(_, p), Ty::Forall(names, body)) =&gt; {</span>
+<span id="L67">                Ty::Forall(names.clone(), Box::new(Self::arrows(p, body, restore)))</span>
+<span id="L68">            }</span>
+<span id="L69">            _ =&gt; ty.clone(),</span>
+<span id="L70">        }</span>
+<span id="L71">    }</span>
+<span id="L72">    pub fn slots(&amp;self, quantified: &amp;Ty) -&gt; Vec&lt;Ty&gt; {</span>
+<span id="L73">        let Ty::Forall(_, pattern) = quantified else {</span>
+<span id="L74">            return vec![];</span>
+<span id="L75">        };</span>
+<span id="L76">        self.tables</span>
+<span id="L77">            .get(&amp;Self::key(quantified))</span>
+<span id="L78">            .into_iter()</span>
+<span id="L79">            .flatten()</span>
+<span id="L80">            .map(|ty| Self::arrows(pattern, ty, true))</span>
+<span id="L81">            .collect()</span>
+<span id="L82">    }</span>
+<span id="L83">    /// A quantified data field has a printable value even if no projection</span>
+<span id="L84">    /// instantiates it. Pick a closed representation using the entry rules.</span>
+<span id="L85">    /// Function fields can be displayed without building any closures.</span>
+<span id="L86">    pub fn display_witness(&amp;self, w: &amp;World, scheme: &amp;Ty, at: usize) -&gt; Result&lt;Option&lt;Ty&gt;&gt; {</span>
+<span id="L87">        let Ty::Forall(_, body) = scheme else {</span>
+<span id="L88">            return Ok(None);</span>
+<span id="L89">        };</span>
+<span id="L90">        if matches!(**body, Ty::Fn(..)) || !self.slots(scheme).is_empty() {</span>
+<span id="L91">            return Ok(None);</span>
+<span id="L92">        }</span>
+<span id="L93">        let ty = w.solver.isolated().named(body, &amp;mut Map::new());</span>
+<span id="L94">        let mut subst = Map::new();</span>
+<span id="L95">        w.witnesses(&amp;ty, &amp;Set::new(), &amp;mut subst, at)?;</span>
+<span id="L96">        Ok(Some(ty.substitute(&amp;subst)))</span>
+<span id="L97">    }</span>
+<span id="L98">    pub fn require(&amp;mut self, quantified: &amp;Ty, entries: &amp;[Ty], at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L99">        if entries.is_empty() {</span>
+<span id="L100">            return Ok(());</span>
+<span id="L101">        }</span>
+<span id="L102">        let key = Self::key(quantified);</span>
+<span id="L103">        let Ty::Forall(_, pattern) = quantified else {</span>
+<span id="L104">            return Err(unsupported(at, &quot;expected an indirect quantified argument&quot;));</span>
+<span id="L105">        };</span>
+<span id="L106">        let entries = entries</span>
+<span id="L107">            .iter()</span>
+<span id="L108">            .map(|ty| Self::arrows(pattern, ty, false))</span>
+<span id="L109">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L110">        if self</span>
+<span id="L111">            .tables</span>
+<span id="L112">            .get(&amp;key)</span>
+<span id="L113">            .is_some_and(|xs| entries.iter().all(|t| xs.binary_search(t).is_ok()))</span>
+<span id="L114">        {</span>
+<span id="L115">            return Ok(());</span>
+<span id="L116">        }</span>
+<span id="L117">        self.open |= !key.vars().is_empty();</span>
+<span id="L118">        let target = std::sync::Arc::make_mut(&amp;mut self.tables)</span>
+<span id="L119">            .entry(key)</span>
+<span id="L120">            .or_default();</span>
+<span id="L121">        for t in &amp;entries {</span>
+<span id="L122">            t.check_instantiation(&quot;indirect quantified argument&quot;, at)?;</span>
+<span id="L123">            if !t.vars().is_empty() {</span>
+<span id="L124">                return Err(unsupported(</span>
+<span id="L125">                    at,</span>
+<span id="L126">                    &quot;open type in an indirect quantified argument&quot;,</span>
+<span id="L127">                ));</span>
+<span id="L128">            }</span>
+<span id="L129">            if let Err(index) = target.binary_search(t) {</span>
+<span id="L130">                target.insert(index, t.clone());</span>
+<span id="L131">            }</span>
+<span id="L132">        }</span>
+<span id="L133">        Ok(())</span>
+<span id="L134">    }</span>
+<span id="L135">}</span>
+<span id="L136"></span>
+<span id="L137">#[derive(Default)]</span>
+<span id="L138">pub(crate) struct Adapters {</span>
+<span id="L139">    pub layouts: Map&lt;Ty, Vec&lt;Ty&gt;&gt;,</span>
+<span id="L140">    pub slots: Slots,</span>
+<span id="L141">    pub inputs: Inputs,</span>
+<span id="L142">}</span>
+<span id="L143"></span>
+<span id="L144">type Node = (usize, Reg);</span>
+<span id="L145">type Uses = Map&lt;Node, Set&lt;Ty&gt;&gt;;</span>
+<span id="L146">type Slots = Map&lt;Reg, Vec&lt;Ty&gt;&gt;;</span>
+<span id="L147">type Input = (Reg, usize, Option&lt;Ty&gt;);</span>
+<span id="L148">type Inputs = Map&lt;Input, Vec&lt;Ty&gt;&gt;;</span>
+<span id="L149"></span>
+<span id="L150">#[derive(Default)]</span>
+<span id="L151">struct Pending&lt;'a&gt; {</span>
+<span id="L152">    instances: Vec&lt;(Node, Node)&gt;,</span>
+<span id="L153">    calls: Vec&lt;(&amp;'a Instruction, &amp;'a Callee)&gt;,</span>
+<span id="L154">}</span>
+<span id="L155"></span>
+<span id="L156">struct Frame&lt;'a&gt; {</span>
+<span id="L157">    module: &amp;'a Module,</span>
+<span id="L158">    body: &amp;'a FunctionIr,</span>
+<span id="L159">    solver: Solver,</span>
+<span id="L160">    // Equal open arrows denote the same representation inside this</span>
+<span id="L161">    // specialization, including occurrences behind a projection or phi.</span>
+<span id="L162">    layouts: Map&lt;Ty, Node&gt;,</span>
+<span id="L163">}</span>
+<span id="L164">#[derive(Default)]</span>
+<span id="L165">struct Demands&lt;'a&gt; {</span>
+<span id="L166">    frames: Map&lt;calls::Key, usize&gt;,</span>
+<span id="L167">    jobs: Vec&lt;Frame&lt;'a&gt;&gt;,</span>
+<span id="L168">    inherited: Map&lt;Ty, Vec&lt;Ty&gt;&gt;,</span>
+<span id="L169">    edges: Map&lt;Node, Set&lt;Node&gt;&gt;,</span>
+<span id="L170">    uses: Uses,</span>
+<span id="L171">    inputs: Map&lt;Input, Node&gt;,</span>
+<span id="L172">    indirect: Inputs,</span>
+<span id="L173">    packages: Vec&lt;(Node, Ty)&gt;,</span>
+<span id="L174">    projections: Vec&lt;(Node, Ty)&gt;,</span>
+<span id="L175">    closures: Vec&lt;(usize, &amp;'a Instruction)&gt;,</span>
+<span id="L176">}</span>
+<span id="L177"></span>
+<span id="L178">impl&lt;'a&gt; Demands&lt;'a&gt; {</span>
+<span id="L179">    fn link(&amp;mut self, source: Node, target: Node) {</span>
+<span id="L180">        self.uses.entry(source).or_default();</span>
+<span id="L181">        self.uses.entry(target).or_default();</span>
+<span id="L182">        self.edges.entry(target).or_default().insert(source);</span>
+<span id="L183">    }</span>
+<span id="L184">    /// Recompute projection demands without invalidating the node IDs</span>
+<span id="L185">    /// allocated for fields discovered during the previous iteration.</span>
+<span id="L186">    fn restore(&amp;mut self, mut seeds: Uses) -&gt; Uses {</span>
+<span id="L187">        if seeds.len() &lt; self.uses.len() {</span>
+<span id="L188">            for &amp;node in self.uses.keys() {</span>
+<span id="L189">                seeds.entry(node).or_default();</span>
+<span id="L190">            }</span>
+<span id="L191">        }</span>
+<span id="L192">        std::mem::replace(&amp;mut self.uses, seeds)</span>
+<span id="L193">    }</span>
+<span id="L194"></span>
+<span id="L195">    fn propagate(&amp;mut self) {</span>
+<span id="L196">        let mut pending = self</span>
+<span id="L197">            .uses</span>
+<span id="L198">            .iter()</span>
+<span id="L199">            .filter_map(|(&amp;k, v)| (!v.is_empty()).then_some(k))</span>
+<span id="L200">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L201">        while let Some(key) = pending.pop() {</span>
+<span id="L202">            let types = self.uses[&amp;key].clone();</span>
+<span id="L203">            for &amp;prev in self.edges.get(&amp;key).into_iter().flatten() {</span>
+<span id="L204">                let target = self.uses.entry(prev).or_default();</span>
+<span id="L205">                let old = target.len();</span>
+<span id="L206">                target.extend(types.iter().cloned());</span>
+<span id="L207">                if target.len() != old {</span>
+<span id="L208">                    pending.push(prev)</span>
+<span id="L209">                }</span>
+<span id="L210">            }</span>
+<span id="L211">        }</span>
+<span id="L212">    }</span>
+<span id="L213"></span>
+<span id="L214">    fn aliases(&amp;mut self, frame: usize) {</span>
+<span id="L215">        let f = &amp;self.jobs[frame];</span>
+<span id="L216">        let mut layouts = f.layouts.clone();</span>
+<span id="L217">        let mut aliases = Vec::new();</span>
+<span id="L218">        for (r, t) in f.body.types.iter().enumerate() {</span>
+<span id="L219">            if !matches!(t, Ty::Fn(..) | Ty::Var(_)) {</span>
+<span id="L220">                continue;</span>
+<span id="L221">            }</span>
+<span id="L222">            let t = f.solver.resolve(t);</span>
+<span id="L223">            if !matches!(t, Ty::Fn(..)) || t.vars().is_empty() {</span>
+<span id="L224">                continue;</span>
+<span id="L225">            }</span>
+<span id="L226">            let node = (frame, r);</span>
+<span id="L227">            if self.uses.contains_key(&amp;node) {</span>
+<span id="L228">                layouts.entry(t.clone()).or_insert(node);</span>
+<span id="L229">            }</span>
+<span id="L230">            aliases.push((node, t));</span>
+<span id="L231">        }</span>
+<span id="L232">        for (node, ty) in aliases {</span>
+<span id="L233">            if let Some(&amp;other) = layouts.get(&amp;ty)</span>
+<span id="L234">                &amp;&amp; node != other</span>
+<span id="L235">            {</span>
+<span id="L236">                self.link(node, other);</span>
+<span id="L237">                self.link(other, node);</span>
+<span id="L238">            }</span>
+<span id="L239">        }</span>
+<span id="L240">        self.jobs[frame].layouts = layouts;</span>
+<span id="L241">    }</span>
+<span id="L242"></span>
+<span id="L243">    fn indirect_input(</span>
+<span id="L244">        &amp;mut self,</span>
+<span id="L245">        b: &amp;Context&lt;'_&gt;,</span>
+<span id="L246">        frame: usize,</span>
+<span id="L247">        i: &amp;Instruction,</span>
+<span id="L248">        index: usize,</span>
+<span id="L249">        ty: &amp;Ty,</span>
+<span id="L250">    ) {</span>
+<span id="L251">        if !matches!(ty, Ty::Forall(..)) {</span>
+<span id="L252">            return;</span>
+<span id="L253">        }</span>
+<span id="L254">        let slots = b.indirect.slots(ty);</span>
+<span id="L255">        self.uses</span>
+<span id="L256">            .entry((frame, i.args[index].reg()))</span>
+<span id="L257">            .or_default()</span>
+<span id="L258">            .extend(slots.iter().cloned());</span>
+<span id="L259">        if frame == 0 {</span>
+<span id="L260">            self.indirect.insert((i.dst, index, None), slots);</span>
+<span id="L261">        }</span>
+<span id="L262">    }</span>
+<span id="L263"></span>
+<span id="L264">    fn seed(&amp;mut self, w: &amp;LayoutContext&lt;'_&gt;, frame: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L265">        let body = self.jobs[frame].body;</span>
+<span id="L266">        for &amp;r in &amp;body.schemes {</span>
+<span id="L267">            let ty = self.jobs[frame].solver.resolve(&amp;body.types[r]);</span>
+<span id="L268">            if matches!(ty, Ty::Fn(..) | Ty::Forall(..)) {</span>
+<span id="L269">                self.uses.entry((frame, r)).or_default();</span>
+<span id="L270">            } else {</span>
+<span id="L271">                self.open_fields(w, frame, &amp;ty)?;</span>
+<span id="L272">            }</span>
+<span id="L273">        }</span>
+<span id="L274">        for &amp;r in &amp;body.blocks[0].params {</span>
+<span id="L275">            if matches!(body.types[r], Ty::Forall(..)) {</span>
+<span id="L276">                self.uses.entry((frame, r)).or_default();</span>
+<span id="L277">            }</span>
+<span id="L278">        }</span>
+<span id="L279">        Ok(())</span>
+<span id="L280">    }</span>
+<span id="L281"></span>
+<span id="L282">    fn scan(&amp;mut self, b: &amp;Context&lt;'a&gt;, frame: usize) -&gt; Result&lt;Pending&lt;'a&gt;&gt; {</span>
+<span id="L283">        let body = self.jobs[frame].body;</span>
+<span id="L284">        let mut todo = Pending::default();</span>
+<span id="L285">        for i in body.blocks.iter().flat_map(|block| &amp;block.code) {</span>
+<span id="L286">            if i.unused {</span>
+<span id="L287">                let t = self.jobs[frame].solver.resolve(&amp;body.types[i.dst]);</span>
+<span id="L288">                if matches!(t, Ty::Fn(..)) &amp;&amp; !t.vars().is_empty() {</span>
+<span id="L289">                    self.uses.entry((frame, i.dst)).or_default();</span>
+<span id="L290">                }</span>
+<span id="L291">            }</span>
+<span id="L292">            if i.publishes_scheme(body) {</span>
+<span id="L293">                let scheme = self.jobs[frame].solver.resolve(&amp;body.types[i.dst]);</span>
+<span id="L294">                self.uses</span>
+<span id="L295">                    .entry((frame, i.dst))</span>
+<span id="L296">                    .or_default()</span>
+<span id="L297">                    .extend(b.indirect.slots(&amp;scheme));</span>
+<span id="L298">            }</span>
+<span id="L299">            match &amp;i.op {</span>
+<span id="L300">                Op::Construct { .. } | Op::Tuple</span>
+<span id="L301">                    if i.has_quantified_fields(b.world, &amp;body.types[i.dst]) =&gt;</span>
+<span id="L302">                {</span>
+<span id="L303">                    let owner = self.jobs[frame].solver.resolve(&amp;body.types[i.dst]);</span>
+<span id="L304">                    for (index, field) in i.quantified_fields(b.world, &amp;owner)? {</span>
+<span id="L305">                        self.indirect_input(b, frame, i, index, &amp;field);</span>
+<span id="L306">                    }</span>
+<span id="L307">                }</span>
+<span id="L308">                Op::Widen =&gt; {</span>
+<span id="L309">                    self.interface(frame, &amp;body.types[i.args[0].reg()], &amp;body.types[i.dst])</span>
+<span id="L310">                }</span>
+<span id="L311">                Op::Quantify =&gt; {</span>
+<span id="L312">                    let node = (frame, i.dst);</span>
+<span id="L313">                    let ty = self.jobs[frame]</span>
+<span id="L314">                        .solver</span>
+<span id="L315">                        .resolve(&amp;body.types[i.args[0].reg()]);</span>
+<span id="L316">                    self.uses.entry(node).or_default();</span>
+<span id="L317">                    if matches!(ty, Ty::Fn(..) | Ty::Forall(..)) {</span>
+<span id="L318">                        self.link((frame, i.args[0].reg()), node);</span>
+<span id="L319">                    } else {</span>
+<span id="L320">                        self.open_fields(b.world, frame, &amp;ty)?;</span>
+<span id="L321">                        self.packages.push((node, ty));</span>
+<span id="L322">                    }</span>
+<span id="L323">                }</span>
+<span id="L324">                Op::Instantiate =&gt; {</span>
+<span id="L325">                    let source = (frame, i.args[0].reg());</span>
+<span id="L326">                    let solver = &amp;self.jobs[frame].solver;</span>
+<span id="L327">                    let from = solver.resolve(&amp;body.types[source.1]);</span>
+<span id="L328">                    if !matches!(from, Ty::Fn(..) | Ty::Forall(..)) {</span>
+<span id="L329">                        let to = solver.resolve(&amp;body.types[i.dst]);</span>
+<span id="L330">                        self.specialize_fields(b.world, frame, &amp;from, &amp;to)?;</span>
+<span id="L331">                        continue;</span>
+<span id="L332">                    }</span>
+<span id="L333">                    self.uses.entry(source).or_default();</span>
+<span id="L334">                    todo.instances.push((source, (frame, i.dst)));</span>
+<span id="L335">                }</span>
+<span id="L336">                Op::Apply =&gt; {</span>
+<span id="L337">                    let ty = self.jobs[frame]</span>
+<span id="L338">                        .solver</span>
+<span id="L339">                        .resolve(&amp;body.types[i.args[0].reg()]);</span>
+<span id="L340">                    if let Ty::Fn(input, _, _) = ty {</span>
+<span id="L341">                        self.indirect_input(b, frame, i, 1, &amp;input);</span>
+<span id="L342">                    }</span>
+<span id="L343">                }</span>
+<span id="L344">                Op::Partial(c) =&gt; {</span>
+<span id="L345">                    let params = c.signature.split(i.args.len()).0;</span>
+<span id="L346">                    for (index, t) in params.iter().enumerate() {</span>
+<span id="L347">                        if matches!(t, Ty::Forall(..)) {</span>
+<span id="L348">                            let t = self.jobs[frame].solver.resolve(t);</span>
+<span id="L349">                            self.indirect_input(b, frame, i, index, &amp;t);</span>
+<span id="L350">                        }</span>
+<span id="L351">                    }</span>
+<span id="L352">                }</span>
+<span id="L353">                Op::Direct(c) =&gt; todo.calls.push((i, c)),</span>
+<span id="L354">                Op::Closure(_)</span>
+<span id="L355">                    if i.args.iter().any(|v| {</span>
+<span id="L356">                        body.schemes.contains(&amp;v.reg())</span>
+<span id="L357">                            || matches!(body.types[v.reg()], Ty::Forall(..))</span>
+<span id="L358">                    }) =&gt;</span>
+<span id="L359">                {</span>
+<span id="L360">                    self.closures.push((frame, i));</span>
+<span id="L361">                }</span>
+<span id="L362">                _ =&gt; {}</span>
+<span id="L363">            }</span>
+<span id="L364">        }</span>
+<span id="L365">        Ok(todo)</span>
+<span id="L366">    }</span>
+<span id="L367"></span>
+<span id="L368">    fn visit(&amp;mut self, b: &amp;Context&lt;'a&gt;, frame: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L369">        self.seed(b.world, frame)?;</span>
+<span id="L370">        let Pending { calls, instances } = self.scan(b, frame)?;</span>
+<span id="L371">        self.aliases(frame);</span>
+<span id="L372">        // Register all uses before visiting producers, so a returned</span>
+<span id="L373">        // closure can flow directly into a higher-rank parameter.</span>
+<span id="L374">        for (i, c) in calls.into_iter().rev() {</span>
+<span id="L375">            if !self.uses.contains_key(&amp;(frame, i.dst))</span>
+<span id="L376">                &amp;&amp; !c</span>
+<span id="L377">                    .signature</span>
+<span id="L378">                    .split(i.args.len())</span>
+<span id="L379">                    .0</span>
+<span id="L380">                    .iter()</span>
+<span id="L381">                    .any(|p| matches!(p, Ty::Forall(..)))</span>
+<span id="L382">            {</span>
+<span id="L383">                continue;</span>
+<span id="L384">            }</span>
+<span id="L385">            let sig = self.jobs[frame].solver.resolve(&amp;c.signature);</span>
+<span id="L386">            let params = sig.split(i.args.len()).0;</span>
+<span id="L387">            // The interface name has no code. Follow the same instance</span>
+<span id="L388">            // that will consume the caller's quantified argument.</span>
+<span id="L389">            if let Some(target) = c.specialized_target(b.world, &amp;sig) {</span>
+<span id="L390">                self.bind(b, frame, i, &amp;target, sig, params)?;</span>
+<span id="L391">            }</span>
+<span id="L392">        }</span>
+<span id="L393">        self.aliases(frame);</span>
+<span id="L394">        let body = self.jobs[frame].body;</span>
+<span id="L395">        for (source, dst) in instances {</span>
+<span id="L396">            if self.uses.contains_key(&amp;dst) {</span>
+<span id="L397">                self.link(source, dst);</span>
+<span id="L398">            } else {</span>
+<span id="L399">                let ty = self.jobs[frame].solver.resolve(&amp;body.types[dst.1]);</span>
+<span id="L400">                if !ty.vars().is_empty() {</span>
+<span id="L401">                    if !matches!(ty, Ty::Fn(..)) {</span>
+<span id="L402">                        self.open_fields(b.world, frame, &amp;ty)?;</span>
+<span id="L403">                    }</span>
+<span id="L404">                    self.projections.push((source, ty));</span>
+<span id="L405">                } else {</span>
+<span id="L406">                    self.uses.entry(source).or_default().insert(ty);</span>
+<span id="L407">                }</span>
+<span id="L408">            }</span>
+<span id="L409">        }</span>
+<span id="L410">        Ok(())</span>
+<span id="L411">    }</span>
+<span id="L412"></span>
+<span id="L413">    // A closure can itself be generalized. Discover its concrete calls first,</span>
+<span id="L414">    // then ask each specialized body which of the captured adapters it uses.</span>
+<span id="L415">    fn collect(&amp;mut self, b: &amp;Context&lt;'a&gt;, root: &amp;'a FunctionIr, context: &amp;Solver) -&gt; Result&lt;()&gt; {</span>
+<span id="L416">        self.jobs.push(Frame {</span>
+<span id="L417">            module: b.module,</span>
+<span id="L418">            body: root,</span>
+<span id="L419">            solver: context.clone(),</span>
+<span id="L420">            layouts: Map::new(),</span>
+<span id="L421">        });</span>
+<span id="L422">        for (ty, slots) in std::mem::take(&amp;mut self.inherited) {</span>
+<span id="L423">            let node = self.field_node(0, &amp;ty);</span>
+<span id="L424">            self.uses.entry(node).or_default().extend(slots);</span>
+<span id="L425">        }</span>
+<span id="L426">        let mut next = 0;</span>
+<span id="L427">        let mut seen = Set::new();</span>
+<span id="L428">        loop {</span>
+<span id="L429">            while next &lt; self.jobs.len() {</span>
+<span id="L430">                self.visit(b, next)?;</span>
+<span id="L431">                next += 1;</span>
+<span id="L432">            }</span>
+<span id="L433">            let seeds = (!self.projections.is_empty() &amp;&amp; !self.closures.is_empty())</span>
+<span id="L434">                .then(|| self.uses.clone());</span>
+<span id="L435">            self.propagate_data(b.world)?;</span>
+<span id="L436">            let mut pending = vec![];</span>
+<span id="L437">            for &amp;(frame, i) in &amp;self.closures {</span>
+<span id="L438">                let Op::Closure(name) = &amp;i.op else {</span>
+<span id="L439">                    unreachable!()</span>
+<span id="L440">                };</span>
+<span id="L441">                let Frame { body, solver, .. } = &amp;self.jobs[frame];</span>
+<span id="L442">                let ty = solver.resolve(&amp;body.types[i.dst]);</span>
+<span id="L443">                let types = self</span>
+<span id="L444">                    .uses</span>
+<span id="L445">                    .get(&amp;(frame, i.dst))</span>
+<span id="L446">                    .cloned()</span>
+<span id="L447">                    .unwrap_or_else(|| Set::from([ty]));</span>
+<span id="L448">                let params = i</span>
+<span id="L449">                    .args</span>
+<span id="L450">                    .iter()</span>
+<span id="L451">                    .map(|v| solver.resolve(&amp;body.types[v.reg()]))</span>
+<span id="L452">                    .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L453">                for sig in types {</span>
+<span id="L454">                    if seen.insert((frame, i.dst, sig.clone())) {</span>
+<span id="L455">                        pending.push((frame, i, name, sig, params.clone()));</span>
+<span id="L456">                    }</span>
+<span id="L457">                }</span>
+<span id="L458">            }</span>
+<span id="L459">            if pending.is_empty() {</span>
+<span id="L460">                return Ok(());</span>
+<span id="L461">            }</span>
+<span id="L462">            if let Some(seeds) = seeds {</span>
+<span id="L463">                self.restore(seeds);</span>
+<span id="L464">            }</span>
+<span id="L465">            for (frame, i, name, sig, params) in pending {</span>
+<span id="L466">                self.bind(b, frame, i, name, sig, params)?;</span>
+<span id="L467">            }</span>
+<span id="L468">        }</span>
+<span id="L469">    }</span>
+<span id="L470">}</span>
+<span id="L471">impl Adapters {</span>
+<span id="L472">    pub(crate) fn infer(</span>
+<span id="L473">        world: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L474">        module: &amp;Module,</span>
+<span id="L475">        body: &amp;FunctionIr,</span>
+<span id="L476">        solver: &amp;Solver,</span>
+<span id="L477">        outputs: Option&lt;&amp;[Ty]&gt;,</span>
+<span id="L478">        inherited: &amp;Map&lt;Ty, Vec&lt;Ty&gt;&gt;,</span>
+<span id="L479">        indirect: &amp;Indirect,</span>
+<span id="L480">    ) -&gt; Result&lt;Self&gt; {</span>
+<span id="L481">        let mut demands = Demands {</span>
+<span id="L482">            inherited: inherited.clone(),</span>
+<span id="L483">            ..Default::default()</span>
+<span id="L484">        };</span>
+<span id="L485">        let result = solver.resolve(&amp;body.result);</span>
+<span id="L486">        let fallback = (outputs.is_none() &amp;&amp; matches!(result, Ty::Forall(..)))</span>
+<span id="L487">            .then(|| indirect.slots(&amp;result));</span>
+<span id="L488">        let outputs = outputs.or(fallback.as_deref());</span>
+<span id="L489">        if let Some(outputs) = outputs {</span>
+<span id="L490">            for block in &amp;body.blocks {</span>
+<span id="L491">                if let End::Return(v) = block.end {</span>
+<span id="L492">                    demands</span>
+<span id="L493">                        .uses</span>
+<span id="L494">                        .entry((0, v.reg()))</span>
+<span id="L495">                        .or_default()</span>
+<span id="L496">                        .extend(outputs.iter().cloned());</span>
+<span id="L497">                }</span>
+<span id="L498">            }</span>
+<span id="L499">        }</span>
+<span id="L500">        demands.collect(</span>
+<span id="L501">            &amp;Context {</span>
+<span id="L502">                world,</span>
+<span id="L503">                module,</span>
+<span id="L504">                indirect,</span>
+<span id="L505">            },</span>
+<span id="L506">            body,</span>
+<span id="L507">            solver,</span>
+<span id="L508">        )?;</span>
+<span id="L509">        let layouts = demands.layouts(0);</span>
+<span id="L510">        let inputs = demands</span>
+<span id="L511">            .inputs</span>
+<span id="L512">            .into_iter()</span>
+<span id="L513">            .map(|(id, node)| (id, demands.uses[&amp;node].iter().cloned().collect()))</span>
+<span id="L514">            .chain(demands.indirect)</span>
+<span id="L515">            .collect();</span>
+<span id="L516">        let mut slots = Slots::new();</span>
+<span id="L517">        for ((frame, reg), uses) in demands.uses {</span>
+<span id="L518">            if frame != 0 || reg &gt;= body.types.len() {</span>
+<span id="L519">                continue;</span>
+<span id="L520">            }</span>
+<span id="L521">            if !matches!(</span>
+<span id="L522">                solver.resolve(&amp;body.types[reg]),</span>
+<span id="L523">                Ty::Fn(..) | Ty::Forall(..)</span>
+<span id="L524">            ) {</span>
+<span id="L525">                return Err(unsupported(body.at, &quot;non-function polymorphism&quot;));</span>
+<span id="L526">            }</span>
+<span id="L527">            let uses = uses.into_iter().collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L528">            slots.insert(reg, uses);</span>
+<span id="L529">        }</span>
+<span id="L530">        Ok(Self {</span>
+<span id="L531">            layouts,</span>
+<span id="L532">            slots,</span>
+<span id="L533">            inputs,</span>
+<span id="L534">        })</span>
+<span id="L535">    }</span>
+<span id="L536">}</span>
+<span id="L537"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

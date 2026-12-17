@@ -1,0 +1,13 @@
+ring :: macro Syntax(Expr) -> Syntax(Expr) {
+    (rule) => quote {
+        next := $rule;
+        @collect{
+            i <- range(0, 360);
+            (i, next(i) % 360)
+        }
+    },
+}
+
+draw :: (k) => @ring(i => i * k);
+
+main :: () => range(2, 13).map(draw);

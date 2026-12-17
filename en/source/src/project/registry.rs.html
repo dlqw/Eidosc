@@ -1,0 +1,180 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/project/registry.rs · Eidos</title><meta name="description" content="Eidos · src/project/registry.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/src/project/registry.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/src/project/registry.rs.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/project/registry.rs</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Resolve one package per qualified module path. Only the root project</span>
+<span id="L2">//! chooses the local or remote registry. Dependencies cannot redirect lookups to a</span>
+<span id="L3">//! different registry by changing their own manifests.</span>
+<span id="L4">use super::*;</span>
+<span id="L5">use semver::{Version, VersionReq};</span>
+<span id="L6"></span>
+<span id="L7">pub(super) struct Resolver&lt;'a&gt; {</span>
+<span id="L8">    pub overlays: &amp;'a Overlays,</span>
+<span id="L9">    pub stack: Vec&lt;PathBuf&gt;,</span>
+<span id="L10">    registry: Option&lt;PathBuf&gt;,</span>
+<span id="L11">    remote: Option&lt;remote::Registry&gt;,</span>
+<span id="L12">    pub sources: BTreeMap&lt;String, String&gt;,</span>
+<span id="L13">    offline: bool,</span>
+<span id="L14">    lock: Option&lt;PathBuf&gt;,</span>
+<span id="L15">    pins: BTreeMap&lt;String, Locked&gt;,</span>
+<span id="L16">    versions: BTreeMap&lt;String, BTreeSet&lt;Version&gt;&gt;,</span>
+<span id="L17">}</span>
+<span id="L18"></span>
+<span id="L19">impl&lt;'a&gt; Resolver&lt;'a&gt; {</span>
+<span id="L20">    pub fn new(root: &amp;Path, overlays: &amp;'a Overlays, update: bool, offline: bool) -&gt; Self {</span>
+<span id="L21">        Self {</span>
+<span id="L22">            overlays,</span>
+<span id="L23">            stack: vec![],</span>
+<span id="L24">            registry: None,</span>
+<span id="L25">            remote: None,</span>
+<span id="L26">            sources: BTreeMap::new(),</span>
+<span id="L27">            offline,</span>
+<span id="L28">            lock: (!update).then(|| root.with_file_name(&quot;Eidos.lock&quot;)),</span>
+<span id="L29">            pins: BTreeMap::new(),</span>
+<span id="L30">            versions: BTreeMap::new(),</span>
+<span id="L31">        }</span>
+<span id="L32">    }</span>
+<span id="L33"></span>
+<span id="L34">    pub fn configure(&amp;mut self, root: &amp;Path, package: &amp;manifest::Package) -&gt; Load&lt;()&gt; {</span>
+<span id="L35">        if let Some(registry) = &amp;package.registry {</span>
+<span id="L36">            let path = registry.to_string_lossy();</span>
+<span id="L37">            if path.contains(&quot;://&quot;) {</span>
+<span id="L38">                self.remote = Some(remote::Registry::new(root, &amp;path, self.offline)?);</span>
+<span id="L39">            } else {</span>
+<span id="L40">                self.registry = Some(root.join(registry));</span>
+<span id="L41">            }</span>
+<span id="L42">        }</span>
+<span id="L43">        Ok(())</span>
+<span id="L44">    }</span>
+<span id="L45"></span>
+<span id="L46">    fn read_pins(&amp;mut self) -&gt; Load&lt;()&gt; {</span>
+<span id="L47">        let Some(path) = self.lock.take() else {</span>
+<span id="L48">            return Ok(());</span>
+<span id="L49">        };</span>
+<span id="L50">        if !path</span>
+<span id="L51">            .try_exists()</span>
+<span id="L52">            .map_err(|e| format!(&quot;{}: {e}&quot;, path.display()))?</span>
+<span id="L53">        {</span>
+<span id="L54">            return Ok(());</span>
+<span id="L55">        }</span>
+<span id="L56">        let saved = Lock::read(&amp;path)?;</span>
+<span id="L57">        for pin in saved.packages {</span>
+<span id="L58">            let module = pin.module.clone();</span>
+<span id="L59">            if self.pins.insert(module.clone(), pin).is_some() {</span>
+<span id="L60">                return Err(format!(</span>
+<span id="L61">                    &quot;{}: duplicate lock entry for {module}&quot;,</span>
+<span id="L62">                    path.display()</span>
+<span id="L63">                ));</span>
+<span id="L64">            }</span>
+<span id="L65">        }</span>
+<span id="L66">        Ok(())</span>
+<span id="L67">    }</span>
+<span id="L68"></span>
+<span id="L69">    fn pinned(</span>
+<span id="L70">        &amp;self,</span>
+<span id="L71">        module: &amp;str,</span>
+<span id="L72">        package: &amp;str,</span>
+<span id="L73">        requirement: &amp;VersionReq,</span>
+<span id="L74">    ) -&gt; Load&lt;Option&lt;Version&gt;&gt; {</span>
+<span id="L75">        let Some(pin) = self.pins.get(module).filter(|p| p.package == package) else {</span>
+<span id="L76">            return Ok(None);</span>
+<span id="L77">        };</span>
+<span id="L78">        let version = Version::parse(&amp;pin.version)</span>
+<span id="L79">            .map_err(|e| format!(&quot;{module}: invalid locked version: {e}&quot;))?;</span>
+<span id="L80">        Ok(requirement.matches(&amp;version).then_some(version))</span>
+<span id="L81">    }</span>
+<span id="L82"></span>
+<span id="L83">    pub fn resolve(&amp;mut self, root: &amp;Path, module: &amp;str, dep: &amp;Dependency) -&gt; Load&lt;PathBuf&gt; {</span>
+<span id="L84">        if let Some(path) = &amp;dep.path {</span>
+<span id="L85">            let path = root.join(path);</span>
+<span id="L86">            return Ok(if path.is_dir() {</span>
+<span id="L87">                path.join(&quot;Eidos.toml&quot;)</span>
+<span id="L88">            } else {</span>
+<span id="L89">                path</span>
+<span id="L90">            });</span>
+<span id="L91">        }</span>
+<span id="L92">        let name = dep</span>
+<span id="L93">            .package</span>
+<span id="L94">            .as_deref()</span>
+<span id="L95">            .filter(|n| manifest::valid_name(n))</span>
+<span id="L96">            .ok_or_else(|| {</span>
+<span id="L97">                format!(&quot;{module}: a registry dependency requires a valid package name&quot;)</span>
+<span id="L98">            })?;</span>
+<span id="L99">        let requirement = dep.requirement(module)?;</span>
+<span id="L100">        self.read_pins()?;</span>
+<span id="L101">        let pinned = self.pinned(module, name, &amp;requirement)?;</span>
+<span id="L102">        if let Some(remote) = &amp;mut self.remote {</span>
+<span id="L103">            let pin = pinned.map(|version| (version, self.pins[module].source.as_deref()));</span>
+<span id="L104">            let (path, source) = remote.resolve(name, &amp;requirement, pin)?;</span>
+<span id="L105">            self.sources.insert(module.into(), source);</span>
+<span id="L106">            return Ok(path);</span>
+<span id="L107">        }</span>
+<span id="L108">        let registry = self.registry.as_ref().ok_or_else(|| {</span>
+<span id="L109">            format!(&quot;{module}: specify a path or set package.registry in the root manifest&quot;)</span>
+<span id="L110">        })?;</span>
+<span id="L111">        let directory = registry.join(name);</span>
+<span id="L112">        let version = if let Some(pin) = pinned {</span>
+<span id="L113">            // Never silently substitute a newer release for a missing pin.</span>
+<span id="L114">            pin</span>
+<span id="L115">        } else {</span>
+<span id="L116">            if !self.versions.contains_key(name) {</span>
+<span id="L117">                self.versions.insert(name.to_owned(), versions(&amp;directory)?);</span>
+<span id="L118">            }</span>
+<span id="L119">            self.versions[name]</span>
+<span id="L120">                .iter()</span>
+<span id="L121">                .rev()</span>
+<span id="L122">                .find(|v| requirement.matches(v))</span>
+<span id="L123">                .ok_or_else(|| {</span>
+<span id="L124">                    format!(</span>
+<span id="L125">                        &quot;{module}: no version of {name} matching {requirement} in {}&quot;,</span>
+<span id="L126">                        directory.display()</span>
+<span id="L127">                    )</span>
+<span id="L128">                })?</span>
+<span id="L129">                .clone()</span>
+<span id="L130">        };</span>
+<span id="L131">        let path = directory.join(version.to_string()).join(&quot;Eidos.toml&quot;);</span>
+<span id="L132">        if !path.is_file() {</span>
+<span id="L133">            return Err(format!(</span>
+<span id="L134">                &quot;{module}: missing {name} {version} at {}&quot;,</span>
+<span id="L135">                path.display()</span>
+<span id="L136">            ));</span>
+<span id="L137">        }</span>
+<span id="L138">        Ok(path)</span>
+<span id="L139">    }</span>
+<span id="L140">}</span>
+<span id="L141"></span>
+<span id="L142">fn versions(directory: &amp;Path) -&gt; Load&lt;BTreeSet&lt;Version&gt;&gt; {</span>
+<span id="L143">    let fail = |e: std::io::Error| format!(&quot;{}: {e}&quot;, directory.display());</span>
+<span id="L144">    let mut versions = BTreeSet::new();</span>
+<span id="L145">    for item in fs::read_dir(directory).map_err(fail)? {</span>
+<span id="L146">        let item = item.map_err(fail)?;</span>
+<span id="L147">        if let Some(name) = item.file_name().to_str()</span>
+<span id="L148">            &amp;&amp; let Ok(version) = Version::parse(name)</span>
+<span id="L149">            &amp;&amp; item.path().is_dir()</span>
+<span id="L150">        {</span>
+<span id="L151">            versions.insert(version);</span>
+<span id="L152">        }</span>
+<span id="L153">    }</span>
+<span id="L154">    Ok(versions)</span>
+<span id="L155">}</span>
+<span id="L156"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

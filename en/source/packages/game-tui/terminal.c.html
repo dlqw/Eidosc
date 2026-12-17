@@ -1,0 +1,221 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>packages/game-tui/terminal.c · Eidos</title><meta name="description" content="Eidos · packages/game-tui/terminal.c">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../../source/packages/game-tui/terminal.c.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../../en/playground.html">Playground</a><a href="../../../../en/examples.html">Examples</a><a href="../../../../en/docs/compiler.html">Documentation</a><a href="../../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../source/packages/game-tui/terminal.c.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>packages/game-tui/terminal.c</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">// The Eidos loop owns the simulation, input policy, drawing and frame diff.</span>
+<span id="L2">// This adapter translates a fixed viewport into terminal coordinates.</span>
+<span id="L3">#ifndef _WIN32</span>
+<span id="L4">#define _POSIX_C_SOURCE 200809L</span>
+<span id="L5">#endif</span>
+<span id="L6">#include &lt;stdint.h&gt;</span>
+<span id="L7">#include &lt;stdio.h&gt;</span>
+<span id="L8">#include &lt;stdlib.h&gt;</span>
+<span id="L9">#ifdef _WIN32</span>
+<span id="L10">#define WIN32_LEAN_AND_MEAN</span>
+<span id="L11">#include &lt;windows.h&gt;</span>
+<span id="L12">static HANDLE in_handle, out_handle;</span>
+<span id="L13">static DWORD old_in, old_out;</span>
+<span id="L14">static int64_t now_ms(void) { return (int64_t)GetTickCount64(); }</span>
+<span id="L15">static void delay(int ms) { Sleep((DWORD)ms); }</span>
+<span id="L16">static int dimensions(int *cols, int *rows) {</span>
+<span id="L17">    CONSOLE_SCREEN_BUFFER_INFO info;</span>
+<span id="L18">    if (!GetConsoleScreenBufferInfo(out_handle, &amp;info)) return 0;</span>
+<span id="L19">    *cols = info.srWindow.Right - info.srWindow.Left + 1;</span>
+<span id="L20">    *rows = info.srWindow.Bottom - info.srWindow.Top + 1;</span>
+<span id="L21">    return 1;</span>
+<span id="L22">}</span>
+<span id="L23">#else</span>
+<span id="L24">#include &lt;signal.h&gt;</span>
+<span id="L25">#include &lt;termios.h&gt;</span>
+<span id="L26">#include &lt;time.h&gt;</span>
+<span id="L27">#include &lt;unistd.h&gt;</span>
+<span id="L28">#include &lt;sys/ioctl.h&gt;</span>
+<span id="L29">static struct termios original;</span>
+<span id="L30">static volatile sig_atomic_t interrupted;</span>
+<span id="L31">static void stop(int sig) { interrupted = sig; }</span>
+<span id="L32">static int64_t now_ms(void) {</span>
+<span id="L33">    struct timespec ts;</span>
+<span id="L34">    clock_gettime(CLOCK_MONOTONIC, &amp;ts);</span>
+<span id="L35">    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;</span>
+<span id="L36">}</span>
+<span id="L37">static void delay(int ms) {</span>
+<span id="L38">    struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};</span>
+<span id="L39">    nanosleep(&amp;ts, NULL);</span>
+<span id="L40">}</span>
+<span id="L41">static int dimensions(int *cols, int *rows) {</span>
+<span id="L42">    struct winsize size;</span>
+<span id="L43">    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &amp;size)) return 0;</span>
+<span id="L44">    *cols = size.ws_col;</span>
+<span id="L45">    *rows = size.ws_row;</span>
+<span id="L46">    return 1;</span>
+<span id="L47">}</span>
+<span id="L48">#endif</span>
+<span id="L49"></span>
+<span id="L50">static int active, width, height, period, left, top, last_style, next_column, last_row;</span>
+<span id="L51">static int64_t deadline;</span>
+<span id="L52">static int keys[128], head, count;</span>
+<span id="L53">static void enqueue(int code) {</span>
+<span id="L54">    if (code &gt;= 'A' &amp;&amp; code &lt;= 'Z') code += 'a' - 'A';</span>
+<span id="L55">    if (code &amp;&amp; count &lt; 128) keys[count++] = code;</span>
+<span id="L56">}</span>
+<span id="L57">int32_t tui_key(void) { return head &lt; count ? keys[head++] : 0; }</span>
+<span id="L58"></span>
+<span id="L59">static int collect(void) {</span>
+<span id="L60">    head = count = 0;</span>
+<span id="L61">#ifdef _WIN32</span>
+<span id="L62">    INPUT_RECORD records[128];</span>
+<span id="L63">    DWORD available, n;</span>
+<span id="L64">    if (!GetNumberOfConsoleInputEvents(in_handle, &amp;available)) return 0;</span>
+<span id="L65">    if (!available) return 1;</span>
+<span id="L66">    if (!ReadConsoleInputW(in_handle, records, 128, &amp;n)) return 0;</span>
+<span id="L67">    for (DWORD i = 0; i &lt; n; ++i) {</span>
+<span id="L68">        KEY_EVENT_RECORD k = records[i].Event.KeyEvent;</span>
+<span id="L69">        if (records[i].EventType != KEY_EVENT || !k.bKeyDown) continue;</span>
+<span id="L70">        switch (k.wVirtualKeyCode) {</span>
+<span id="L71">            case VK_UP: enqueue(256); break;</span>
+<span id="L72">            case VK_RIGHT: enqueue(257); break;</span>
+<span id="L73">            case VK_DOWN: enqueue(258); break;</span>
+<span id="L74">            case VK_LEFT: enqueue(259); break;</span>
+<span id="L75">            default: if (k.uChar.UnicodeChar &lt; 128) enqueue(k.uChar.UnicodeChar);</span>
+<span id="L76">        }</span>
+<span id="L77">    }</span>
+<span id="L78">#else</span>
+<span id="L79">    static int escape;</span>
+<span id="L80">    unsigned char buf[128];</span>
+<span id="L81">    ssize_t n = read(STDIN_FILENO, buf, sizeof buf);</span>
+<span id="L82">    if (interrupted || n &lt; 0) return 0;</span>
+<span id="L83">    for (ssize_t i = 0; i &lt; n; i++) {</span>
+<span id="L84">        int c = buf[i];</span>
+<span id="L85">        if (c == 27) { escape = 1; continue; }</span>
+<span id="L86">        if (escape == 1 &amp;&amp; (c == '[' || c == 'O')) { escape = 2; continue; }</span>
+<span id="L87">        if (escape == 2 &amp;&amp; c &gt;= 0x30 &amp;&amp; c &lt;= 0x3f) continue;</span>
+<span id="L88">        if (escape == 2) {</span>
+<span id="L89">            if (c &gt;= 'A' &amp;&amp; c &lt;= 'D') enqueue(256 + (int[]){0,2,1,3}[c-'A']);</span>
+<span id="L90">        } else if (c &lt; 128) enqueue(c == '\n' ? 13 : c);</span>
+<span id="L91">        escape = 0;</span>
+<span id="L92">    }</span>
+<span id="L93">#endif</span>
+<span id="L94">    return 1;</span>
+<span id="L95">}</span>
+<span id="L96"></span>
+<span id="L97">void tui_close(void) {</span>
+<span id="L98">    if (!active) return;</span>
+<span id="L99">    active = 0;</span>
+<span id="L100">    fputs(&quot;\033[0m\033[?25h\033[?1049l&quot;, stdout);</span>
+<span id="L101">    fflush(stdout);</span>
+<span id="L102">#ifdef _WIN32</span>
+<span id="L103">    SetConsoleMode(in_handle, old_in);</span>
+<span id="L104">    SetConsoleMode(out_handle, old_out);</span>
+<span id="L105">#else</span>
+<span id="L106">    tcsetattr(STDIN_FILENO, TCSANOW, &amp;original);</span>
+<span id="L107">    signal(SIGINT, SIG_DFL);</span>
+<span id="L108">    signal(SIGTERM, SIG_DFL);</span>
+<span id="L109">    signal(SIGHUP, SIG_DFL);</span>
+<span id="L110">#endif</span>
+<span id="L111">}</span>
+<span id="L112"></span>
+<span id="L113">int32_t tui_open(int32_t w, int32_t h, int32_t ms) {</span>
+<span id="L114">    if (active || w &lt;= 0 || h &lt;= 0 || ms &lt; 1 || ms &gt; 1000) return 0;</span>
+<span id="L115">#ifdef _WIN32</span>
+<span id="L116">    in_handle = GetStdHandle(STD_INPUT_HANDLE);</span>
+<span id="L117">    out_handle = GetStdHandle(STD_OUTPUT_HANDLE);</span>
+<span id="L118">    if (!GetConsoleMode(in_handle, &amp;old_in) || !GetConsoleMode(out_handle, &amp;old_out)) return 0;</span>
+<span id="L119">    DWORD mode = (old_in | ENABLE_EXTENDED_FLAGS) &amp;</span>
+<span id="L120">        ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE |</span>
+<span id="L121">          ENABLE_PROCESSED_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT);</span>
+<span id="L122">    if (!SetConsoleMode(in_handle, mode)) return 0;</span>
+<span id="L123">    if (!SetConsoleMode(out_handle, old_out | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) {</span>
+<span id="L124">        SetConsoleMode(in_handle, old_in);</span>
+<span id="L125">        return 0;</span>
+<span id="L126">    }</span>
+<span id="L127">#else</span>
+<span id="L128">    if (!isatty(STDOUT_FILENO) || tcgetattr(STDIN_FILENO, &amp;original)) return 0;</span>
+<span id="L129">    struct termios raw = original;</span>
+<span id="L130">    raw.c_lflag &amp;= ~(ICANON | ECHO | ISIG);</span>
+<span id="L131">    raw.c_iflag &amp;= ~(IXON | ICRNL);</span>
+<span id="L132">    raw.c_cc[VMIN] = raw.c_cc[VTIME] = 0;</span>
+<span id="L133">    if (tcsetattr(STDIN_FILENO, TCSANOW, &amp;raw)) return 0;</span>
+<span id="L134">    interrupted = 0;</span>
+<span id="L135">    signal(SIGINT, stop);</span>
+<span id="L136">    signal(SIGTERM, stop);</span>
+<span id="L137">    signal(SIGHUP, stop);</span>
+<span id="L138">#endif</span>
+<span id="L139">    active = 1;</span>
+<span id="L140">    atexit(tui_close);</span>
+<span id="L141">    width = w;</span>
+<span id="L142">    height = h;</span>
+<span id="L143">    period = ms;</span>
+<span id="L144">    left = top = -1;</span>
+<span id="L145">    deadline = now_ms();</span>
+<span id="L146">    fputs(&quot;\033[?1049h\033[?25l&quot;, stdout);</span>
+<span id="L147">    return 1;</span>
+<span id="L148">}</span>
+<span id="L149"></span>
+<span id="L150">int32_t tui_wait(void) {</span>
+<span id="L151">    for (;;) {</span>
+<span id="L152">        int64_t remaining = deadline - now_ms();</span>
+<span id="L153">        if (remaining &gt; 0) delay((int)remaining);</span>
+<span id="L154">        deadline += period;</span>
+<span id="L155">        if (deadline &lt; now_ms()) deadline = now_ms() + period;</span>
+<span id="L156">        int cols, rows;</span>
+<span id="L157">        if (ferror(stdout) || !collect() || !dimensions(&amp;cols, &amp;rows)) return -1;</span>
+<span id="L158">        if (cols &lt; width || rows &lt; height) {</span>
+<span id="L159">            if (left != -2) {</span>
+<span id="L160">                printf(&quot;\033[0m\033[2J\033[HResize to %d x %d  [Q] quit&quot;, width, height);</span>
+<span id="L161">                fflush(stdout);</span>
+<span id="L162">                left = -2;</span>
+<span id="L163">            }</span>
+<span id="L164">            while (head &lt; count) {</span>
+<span id="L165">                int c = tui_key();</span>
+<span id="L166">                if (c == 'q' || c == 3) return -1;</span>
+<span id="L167">            }</span>
+<span id="L168">            continue;</span>
+<span id="L169">        }</span>
+<span id="L170">        int x = (cols - width) / 2, y = (rows - height) / 2;</span>
+<span id="L171">        if (left == x &amp;&amp; top == y) return 0;</span>
+<span id="L172">        left = x;</span>
+<span id="L173">        top = y;</span>
+<span id="L174">        last_style = last_row = -1;</span>
+<span id="L175">        fputs(&quot;\033[0m\033[2J&quot;, stdout);</span>
+<span id="L176">        return 1;</span>
+<span id="L177">    }</span>
+<span id="L178">}</span>
+<span id="L179"></span>
+<span id="L180">void tui_write(int32_t i, int32_t cell) {</span>
+<span id="L181">    if (i &lt; 0 || i &gt;= width * height) return;</span>
+<span id="L182">    int x = i % width, y = i / width, glyph = cell &amp; 255;</span>
+<span id="L183">    int style = (cell &gt;&gt; 8) &amp; 65535;</span>
+<span id="L184">    if (y != last_row || x != next_column) printf(&quot;\033[%d;%dH&quot;, top+y+1, left+x+1);</span>
+<span id="L185">    if (style != last_style) printf(&quot;\033[38;5;%d;48;5;%dm&quot;, style &amp; 255, style &gt;&gt; 8);</span>
+<span id="L186">    putchar(glyph &gt;= 32 &amp;&amp; glyph &lt;= 126 ? glyph : '?');</span>
+<span id="L187">    last_row = y;</span>
+<span id="L188">    next_column = x + 1;</span>
+<span id="L189">    last_style = style;</span>
+<span id="L190">}</span>
+<span id="L191"></span>
+<span id="L192">void tui_flush(void) { fflush(stdout); }</span>
+<span id="L193"></span>
+<span id="L194">void tui_ascii(int32_t ch) {</span>
+<span id="L195">    if (ch == 10 || (ch &gt;= 32 &amp;&amp; ch &lt;= 126)) putchar(ch);</span>
+<span id="L196">}</span>
+<span id="L197"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,259 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eidos 编程语言</title><meta name="description" content="Eidos 是一门静态类型的函数式编程语言。编译器会推断类型、检查副作用，并通过 LLVM 生成原生代码。">
+<link rel="icon" href="assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="en/index.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="assets/style.css"><script defer src="assets/runner.js"></script><script defer src="assets/site.js"></script><script defer src="assets/flow.js"></script>
+</head><body>
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="playground.html">Playground</a><a href="examples.html">示例</a><a href="docs/compiler.html">文档</a><a href="docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main id="main"><section class="hero">
+    <canvas id="flow" aria-hidden="true"></canvas>
+    <div class="wrap intro">
+      <h1>Eidos</h1>
+      <p>Eidos 是一门静态类型的函数式编程语言。编译器会推断类型、检查副作用，并通过 LLVM 生成原生代码。</p>
+      <div class="actions">
+        <a href="#valley">体验演示</a>
+        <a href="#code">阅读代码</a>
+      </div>
+    </div>
+    <button id="motion" aria-label="暂停动效"><span></span></button>
+  </section><section class="wrap spread demo" id="valley">
+      <div class="prose">
+        <h2>用模式匹配绘制夜空</h2>
+        <pre><code><b class="fn">sun</b> <b class="op">::</b> (h, x, <b class="fn">y</b>) {
+    dx <b class="op">:=</b> x - (h - <b class="value">14</b>) * <b class="value">6</b> - <b class="value">98</b>;
+    dy <b class="op">:=</b> <b class="fn">y</b> - (h - <b class="value">12</b>) * <b class="value">8</b>;
+    square(dx) + square(dy) &lt;= <b class="key">@eval</b>(square(<b class="value">15</b>))
+}
+
+<b class="key">@noalloc</b>
+<b class="fn">sky</b> <b class="op">::</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> <b class="op">-&gt;</b> <b class="type">i32</b> {
+    (h, x, <b class="fn">y</b>) <b class="key">if</b> (<b class="fn">sun</b>(h, x, <b class="fn">y</b>)) <b class="op">=&gt;</b> <b class="value">9</b>,
+    (h, x, <b class="fn">y</b>) <b class="key">if</b> (h &gt;= <b class="value">19</b> &amp;&amp; star(x, <b class="fn">y</b>)) <b class="op">=&gt;</b> <b class="value">9</b>,
+    (_, x, <b class="fn">y</b>) <b class="key">if</b> (cloud(x, <b class="fn">y</b>)) <b class="op">=&gt;</b> <b class="value">8</b>,
+    (_, _, <b class="fn">y</b>) <b class="op">=&gt;</b> <b class="fn">y</b> / <b class="value">10</b>,
+}</code></pre>
+        <a href="demos/valley.eidos" download="valley.eidos"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-download" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>下载完整源码</a>
+        <template>distance :: i32 -&gt; i32 {
+    (d) if (d &lt; 0) =&gt; 0 - d,
+    (d) =&gt; d,
+}
+
+square :: (x) =&gt; x * x;
+
+wave :: (x, width) =&gt;
+    distance(x % (2 * width) - width);
+
+// A pine with tiered branches. The last two arguments locate its tip.
+pine :: i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; bool {
+    (x, y, cx, top) if (y &lt; top) =&gt; false,
+    (x, y, cx, top) =&gt;
+        distance(x - cx) * 4 &lt;= y - top + (y - top) % 8 * 2 - 4
+        || x == cx,
+}
+
+shore :: (x) =&gt; 80 + wave(x + 93, 96) / 3 + wave(x + 5, 11) / 3;
+ridge :: (x) =&gt; 32 + distance(x - 42) / 2
+    + wave(x + 4, 11) / 2 + wave(x * 7, 5) / 2;
+far :: (x) =&gt; 46 + wave(x + 9, 64) / 3
+    + wave(x + 9, 12) / 2 + wave(x * 9, 7) / 3;
+
+water :: i32 -&gt; i32 -&gt; i32 -&gt; i32 {
+    (x, y, dx) if (distance(dx + wave(y * 11, 8) - 4)
+        &lt; 14 - (y - 74) / 4 &amp;&amp; (x / 5 + y * 7) % 9 &lt; 6) =&gt; 9,
+    (x, y, dx) if ((x / 7 + y * 25 + (y * y) / 3) % 19 == 0) =&gt; 8,
+    (x, y, dx) if (y &lt; 79) =&gt; 10,
+    (x, y, dx) if (y &lt; 89) =&gt; 11,
+    (x, y, dx) =&gt; 12,
+}
+
+star :: (x, y) =&gt; y &lt; 42 &amp;&amp; (x * 41 + square(y) * 17) % 249 == 0;
+
+cloud :: (x, y) =&gt;
+    y == 24 &amp;&amp; x &lt; 41 || y == 22 &amp;&amp; x &lt; 21
+    || y == 27 &amp;&amp; x &gt; 38 &amp;&amp; x &lt; 60 || y == 39 &amp;&amp; x &gt; 146
+    || y == 38 &amp;&amp; x &gt; 161 || y == 43 &amp;&amp; x &gt; 124 &amp;&amp; x &lt; 148
+    || y == 47 &amp;&amp; x &gt; 79 &amp;&amp; x &lt; 113;
+
+sun :: (h, x, y) {
+    dx := x - (h - 14) * 6 - 98;
+    dy := y - (h - 12) * 8;
+    square(dx) + square(dy) &lt;= @eval(square(15))
+}
+
+@noalloc
+sky :: i32 -&gt; i32 -&gt; i32 -&gt; i32 {
+    (h, x, y) if (sun(h, x, y)) =&gt; 9,
+    (h, x, y) if (h &gt;= 19 &amp;&amp; star(x, y)) =&gt; 9,
+    (_, x, y) if (cloud(x, y)) =&gt; 8,
+    (_, _, y) =&gt; y / 10,
+}
+
+// The result of each branch is a palette index.
+light :: i32 -&gt; i32 -&gt; i32 -&gt; i32 -&gt; i32 {
+    (hour, y, x, dx) if (y &gt;= shore(x)
+        || pine(x, y, 9, 32) || pine(x, y, 22, 51)
+        || pine(x, y, 32, 71) || pine(x, y, 186, 47)
+        || pine(x, y, 171, 66) || pine(x, y, 162, 80)) =&gt; 17,
+    (hour, y, x, dx) if (y &gt;= 74) =&gt; water(x, y, dx),
+    (hour, y, x, dx) if (y &gt;= 44 + x / 4 + wave(x * 9, 7) / 2
+        || y &gt;= 37 + (192 - x) / 3 + wave(x * 5, 6) / 2) =&gt; 16,
+    (hour, y, x, dx) if (y &gt;= ridge(x) + 6 + wave(x * 3, 9) / 2) =&gt; 15,
+    (hour, y, x, dx) if (y &gt;= ridge(x)) =&gt; 14,
+    (hour, y, x, dx) if (y &gt;= far(x)) =&gt; 13,
+    (hour, y, x, _) =&gt; sky(hour, x, y),
+}
+
+pixel :: (hour, y, x) =&gt; light(hour, y, x, x - (hour - 14) * 6 - 98);
+
+row :: (hour, y) =&gt;
+    range(0, 192).map(pixel(hour, y));
+
+frame :: (hour) =&gt;
+    range(0, 108).map(row(hour));
+
+main :: () =&gt; range(14, 21).map(frame);
+</template>
+      </div>
+      <figure class="illustration valley">
+      <img src="demos/valley-17.svg" alt="群山和湖面上方的天空会随时间变色。" width="192" height="108">
+      <figcaption>
+        <label for="set-valley">时间</label>
+        <input id="set-valley" type="range" min="14" max="20" value="17" data-suffix=":00">
+        <output for="set-valley" aria-live="off">17:00</output>
+        <button class="playback" type="button" hidden><span></span></button>
+      </figcaption>
+    </figure>
+    </section><section class="wrap spread demo" id="chords">
+      <div class="prose">
+        <h2>用宏定义连线规则</h2>
+        <pre><code><b class="fn">ring</b> <b class="op">::</b> <b class="key">macro</b> <b class="type">Syntax</b>(<b class="type">Expr</b>) <b class="op">-&gt;</b> <b class="type">Syntax</b>(<b class="type">Expr</b>) {
+    (rule) <b class="op">=&gt;</b> <b class="key">quote</b> {
+        next <b class="op">:=</b> $rule;
+        <b class="key">@collect</b>{
+            i <b class="op">&lt;-</b> range(<b class="value">0</b>, <b class="value">360</b>);
+            (i, next(i) % <b class="value">360</b>)
+        }
+    },
+}
+
+<b class="fn">draw</b> <b class="op">::</b> (k) <b class="op">=&gt;</b> <b class="key">@ring</b>(i <b class="op">=&gt;</b> i * k);</code></pre>
+        <a href="demos/chords.eidos" download="chords.eidos"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-download" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>下载完整源码</a>
+        <template>ring :: macro Syntax(Expr) -&gt; Syntax(Expr) {
+    (rule) =&gt; quote {
+        next := $rule;
+        @collect{
+            i &lt;- range(0, 360);
+            (i, next(i) % 360)
+        }
+    },
+}
+
+draw :: (k) =&gt; @ring(i =&gt; i * k);
+
+main :: () =&gt; range(2, 13).map(draw);
+</template>
+      </div>
+      <figure class="illustration chords">
+      <img src="demos/chords-3.svg" alt="圆周上的点相互连接，形成了弧形的轮廓。" width="400" height="400">
+      <figcaption>
+        <label for="set-chords">倍数</label>
+        <input id="set-chords" type="range" min="2" max="12" value="3" data-suffix="">
+        <output for="set-chords" aria-live="off">3</output>
+        <button class="playback" type="button" hidden><span></span></button>
+      </figcaption>
+    </figure>
+    </section><section id="code" aria-labelledby="code-title">
+    <div class="wrap">
+      <div class="examples-heading">
+        <h2 id="code-title">完整示例</h2>
+        <a href="examples.html">全部示例<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></a>
+      </div>
+      <div class="reader">
+        <div class="reader-bar">
+          <div role="tablist" aria-labelledby="code-title"><a href="examples.html#triples" id="tab-triples" role="tab" aria-selected="true" aria-controls="code-triples" tabindex="0">编译期计算</a><a href="examples.html#derive" id="tab-derive" role="tab" aria-selected="false" aria-controls="code-derive" tabindex="-1">派生 map</a><a href="examples.html#mirror" id="tab-mirror" role="tab" aria-selected="false" aria-controls="code-mirror" tabindex="-1">语法宏</a><a href="examples.html#repeat" id="tab-repeat" role="tab" aria-selected="false" aria-controls="code-repeat" tabindex="-1">多态字段</a><a href="examples.html#brighten" id="tab-brighten" role="tab" aria-selected="false" aria-controls="code-brighten" tabindex="-1">向量运算</a></div>
+          <div class="reader-actions">
+            <a class="details" href="examples.html#triples"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-code" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 5-7 7 7 7m8-14 7 7-7 7"/></svg>示例详解</a>
+            <button class="run" aria-controls="run-result"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-play" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3 21 12 5 21Z"/></svg>运行</button>
+          </div>
+        </div>
+        <div class="programs"><div role="tabpanel" id="code-triples" aria-labelledby="tab-triples" tabindex="0"  data-wasm="AGFzbQEAAAABJAdgA39/fwF/YAF/AX9gAX4Bf2ABfwBgAX4AYAJ/fwF/YAABfwInAwNlbnYHcHV0Y2hhcgABA2VudgZtYWxsb2MAAgNlbnYEZnJlZQADAwcGAwQFAAYFBAUBcAEDAwUDAQABBg8CfwFBgIAEC38AQYCABAsHHwMGbWVtb3J5AgAEbWFpbgAIC19faGVhcF9iYXNlAwEJCAEAQQELAgYFCuMFBisBAX4gAKwhAQJAIABBf0oNAEEtEICAgIAAGkIAIAF9IQELIAEQhICAgAALLgEBfyAApyEBAkAgAEIKVA0AIAFBCm6tEISAgIAACyABQQpwQTByEICAgIAAGgs7AQF+AkACQCAARQ0AIAApAgAiAkJ/UQ0AIAAgAkJ/fCICNwIAIAJQDQELIAEPCyAAQQhqIAE2AgAgAAsEACABC7sEAQd/AkBCxAAQgYCAgAAiAEUNACAAQgE3AgAgAEEQakGBgICAADYCACAAQcAAaiIBQQo2AgAgAEE4aiICQoaAgICAATcDACAAQTBqIgNCjICAgNABNwMAIABBKGpChYCAgNAANwMAIABBIGpCg4CAgMAANwMAIABBGGpCAzcDACAAQQhqIgRCAzcDAEHbABCAgICAABpBKBCAgICAABpBAxCDgICAAEEsEICAgIAAGkEgEICAgIAAGkEEEIOAgIAAQSwQgICAgAAaQSAQgICAgAAaQQUQg4CAgABBKRCAgICAABpBLBCAgICAABpBIBCAgICAABogAEE0aigAACEFIAMoAAAhAyAAQSxqKAAAIQZBKBCAgICAABogBhCDgICAAEEsEICAgIAAGkEgEICAgIAAGiADEIOAgIAAQSwQgICAgAAaQSAQgICAgAAaIAUQg4CAgABBKRCAgICAABpBLBCAgICAABpBIBCAgICAABogASgAACEBIABBPGooAAAhAyACKAAAIQJBKBCAgICAABogAhCDgICAAEEsEICAgIAAGkEgEICAgIAAGiADEIOAgIAAQSwQgICAgAAaQSAQgICAgAAaIAEQg4CAgABBKRCAgICAABpB3QAQgICAgAAaQQoQgICAgAAaIARBADYCACAAQgA3AgACQANAIABFDQEgACAAQQhqKAIAQYKAgIAAIABBEGooAgARgICAgACAgICAACEBIAAQgoCAgAAgASEADAALC0EADwsACwgAEIeAgIAACw=="><pre><code><b class="fn">triangles</b> <b class="op">::</b> (limit) <b class="op">=&gt;</b> <b class="key">@collect</b>{
+    a <b class="op">&lt;-</b> range(<b class="value">1</b>, limit);
+    b <b class="op">&lt;-</b> range(a, limit);
+    c <b class="op">&lt;-</b> range(b, limit);
+    <b class="key">if</b> a * a + b * b == c * c;
+    (a, b, c)
+};
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b> <b class="key">@eval</b>(<b class="fn">triangles</b>(<b class="value">14</b>)); <b class="comment">// 编译器会在编译时算出全部结果。</b></code></pre></div><div role="tabpanel" id="code-derive" aria-labelledby="tab-derive" tabindex="0" inert data-wasm="AGFzbQEAAAABNQpgA39/fwF/YAJ/fwF/YAF/AX9gAX8AYAF+AX9gAX4AYAJ+fwF/YAR/f39/AX9gAABgAAF/AicDA2VudgdwdXRjaGFyAAIDZW52BGZyZWUAAwNlbnYGbWFsbG9jAAQDERADBQMBAwYBAQAEBwgBAAkBBAUBcAEHBwUDAQABBg8CfwFBgIAEC38AQYCABAsHHwMGbWVtb3J5AgAEbWFpbgASC19faGVhcF9iYXNlAwEJDAEAQQELBgYLEAkKDwrfCRC4AQEDfkHbABCAgICAABoCQCAAQRhqKQAAIgFQDQACQCAAQSBqNAAAIgJCf1UNAEEtEICAgIAAGkIAIAJ9IQILIAIQhICAgAAgAEEkaiEAQgEhAgNAIAEgAlENAQJAIAJQDQBBLBCAgICAABpBIBCAgICAABoLAkAgADQAACIDQn9VDQBBLRCAgICAABpCACADfSEDCyADEISAgIAAIABBBGohACACQgF8IQIMAAsLQd0AEICAgIAAGgsuAQF/IACnIQECQCAAQgpUDQAgAUEKbq0QhICAgAALIAFBCnBBMHIQgICAgAAaCzABAX4CQAJAIABFDQAgACkCACIBQn9RDQAgAUIBfCIBQn9RDQEgACABNwIACw8LAAs7AQF+AkACQCAARQ0AIAApAgAiAkJ/UQ0AIAAgAkJ/fCICNwIAIAJQDQELIAEPCyAAQQhqIAE2AgAgAAtCAQF/AkADQCAARQ0BIAAgAEEIaigCAEGBgICAACAAQRBqKAIAEYCAgIAAgICAgAAhASAAEIGAgIAAIAEhAAwACwsLJwEBfwJAIAAQgoCAgAAiAg0AAAsgAkIBNwIAIAJBEGogATYCACACCwcAIAEgAWwLCABB5AAgAWsLBAAgAQtPAgF+AX8CQAJAIABC//////////8/Vg0AIABCAoYiAUJgVA0BCwALIAFCIHxBgoCAgAAQiICAgAAiAkEYaiAANwIAIAJBCGogADcCACACC+UBBgF+AX8BfgF/AX4BfyADQRhqKQAAIQQgAyEFAkAgAykCACIGQgFRDQAgBBCMgICAACEFC0EgIQcgBCEIAkADQCAIUA0BIAMgB2ooAAAhCSACEIWAgIAAIAUgB2ogAiAJIAERgYCAgACAgICAADYAACAIQn98IQggB0EEaiEHDAALCyAFQRhqIAQ3AAACQCAGQgFRDQBBACEHAkAgAykCACIIQn9RDQAgAyAIQn98Igg3AgAgCEIAUg0AIANBCGpBADYCACADIQcLIAcQh4CAgAALIAJBABCGgICAABCHgICAACAFCwoAQQAQh4CAgAALhgEBBH8gAEEkaigAACECIABBIGooAAAhAyAAQRxqKAAAIQQgAEEYaigAACEFAkACQCAAKQIAQgFSDQAgABCBgICAAAwBCyAEEIWAgIAAIAIQhYCAgAAgAEEAEIaAgIAAEIeAgIAACyAEIAIgASADEYGAgIAAgICAgAAgBRGBgICAAICAgIAACy4AIABBJGooAAAgAEEcaigAACABIAIRgYCAgACAgICAACACEYGAgIAAgICAgAALgwIBA38CQEEBDQAQjoCAgAAAC0EAEIWAgIAAQihBg4CAgAAQiICAgAAiAEEkakEANgAAIABBIGpBhICAgAA2AAAgAEEcakEANgAAIABBGGpBhYCAgAA2AABCBBCMgICAACIBQShqQoKAgIAwNwAAIAFBIGpCgICAgBA3AAAgARCFgICAAEEAQYSAgIAAQQAgARCNgICAACECQQBBhoCAgAAgACABEI2AgIAAIQBBKBCAgICAABogAhCDgICAAEEsEICAgIAAGkEgEICAgIAAGiAAEIOAgIAAQSkQgICAgAAaQQoQgICAgAAaIAAgAkEAEIaAgIAAEIaAgIAAEIeAgIAAQQALCAAQkYCAgAAL"><pre><code><b class="key">@derive</b>(<b class="type">Functor</b>)
+<b class="type">Track</b> <b class="op">::</b> <b class="key">union</b>(a) { <b class="type">Track</b>(<b class="type">i32</b> <b class="op">-&gt;</b> a) }
+
+<b class="fn">sample</b> <b class="op">::</b> <b class="key">match</b> {
+    (<b class="type">Track</b>(at), t) <b class="op">=&gt;</b> at(t),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    x <b class="op">:=</b> <b class="type">Track</b>(t <b class="op">=&gt;</b> t * t);
+    y <b class="op">:=</b> x.<b class="fn">map</b>(<b class="fn">n</b> <b class="op">=&gt;</b> <b class="value">100</b> - <b class="fn">n</b>);
+    path <b class="op">:=</b> range(<b class="value">0</b>, <b class="value">4</b>);
+    (path.<b class="fn">map</b>(<b class="fn">sample</b>(x)), path.<b class="fn">map</b>(<b class="fn">sample</b>(y)))
+}</code></pre></div><div role="tabpanel" id="code-mirror" aria-labelledby="tab-mirror" tabindex="0" inert data-wasm="AGFzbQEAAAABHQZgAX8Bf2ABfwBgAX4AYAJ/fwBgAAF/YAJ/fwF/Ag8BA2VudgdwdXRjaGFyAAADBgUBAgMEBQUDAQABBg8CfwFBgIAEC38AQYCABAsHHwMGbWVtb3J5AgAEbWFpbgAFC19faGVhcF9iYXNlAwEK9wEFKwEBfiAArCEBAkAgAEF/Sg0AQS0QgICAgAAaQgAgAX0hAQsgARCCgICAAAsnAAJAIABCClQNACAAQgqAEIKAgIAACyAAQgqCp0EwchCAgICAABoLNgBBKBCAgICAABogABCBgICAAEEsEICAgIAAGkEgEICAgIAAGiABEIGAgIAAQSkQgICAgAAaC2EAQSgQgICAgAAaQTxBrAIQg4CAgABBLBCAgICAABpBIBCAgICAABpBLUG7AhCDgICAAEEsEICAgIAAGkEgEICAgIAAGkIeEIKAgIAAQSkQgICAgAAaQQoQgICAgAAaQQALCAAQhICAgAAL"><pre><code><b class="fn">mirror</b> <b class="op">::</b> <b class="key">macro</b> <b class="type">Syntax</b>(<b class="type">Expr</b>) <b class="op">-&gt;</b> <b class="type">Syntax</b>(<b class="type">Expr</b>) {
+    (x) <b class="key">if</b> (<b class="type">Syntax</b>.isLiteral(x)) <b class="op">=&gt;</b>
+        <b class="key">quote</b> { ($x, <b class="value">360</b> - $x) },
+    (x) <b class="op">=&gt;</b> <b class="key">quote</b> {
+        angle <b class="op">:=</b> $x;
+        (angle, <b class="value">360</b> - angle)
+    },
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    angle <b class="op">:=</b> <b class="value">30</b>;
+    (<b class="key">@mirror</b>(<b class="value">60</b>), <b class="key">@mirror</b>(angle + <b class="value">15</b>), angle)
+}</code></pre></div><div role="tabpanel" id="code-repeat" aria-labelledby="tab-repeat" tabindex="0" inert data-wasm="AGFzbQEAAAABOQpgA39/fwF/YAJ/fwF/YAR/f39/AGABfwF/YAF/AGABfgF/YAF+AGACfn8Bf2AFf39/f38AYAABfwInAwNlbnYHcHV0Y2hhcgADA2VudgRmcmVlAAQDZW52Bm1hbGxvYwAFAxQTBAYEAQQHAgABAgABCAEBBQAJAQQFAXABCwsFAwEAAQYPAn8BQYCABAt/AEGAgAQLBx8DBm1lbW9yeQIABG1haW4AFQtfX2hlYXBfYmFzZQMBCRABAEEBCwoGCgsNDhMQCREMCtALEysBAX4gAKwhAQJAIABBf0oNAEEtEICAgIAAGkIAIAF9IQELIAEQhICAgAALJwACQCAAQgpUDQAgAEIKgBCEgICAAAsgAEIKgqdBMHIQgICAgAAaCzABAX4CQAJAIABFDQAgACkCACIBQn9RDQAgAUIBfCIBQn9RDQEgACABNwIACw8LAAs7AQF+AkACQCAARQ0AIAApAgAiAkJ/UQ0AIAAgAkJ/fCICNwIAIAJQDQELIAEPCyAAQQhqIAE2AgAgAAtCAQF/AkADQCAARQ0BIAAgAEEIaigCAEGBgICAACAAQRBqKAIAEYCAgIAAgICAgAAhASAAEIGAgIAAIAEhAAwACwsLJwEBfwJAIAAQgoCAgAAiAg0AAAsgAkIBNwIAIAJBEGogATYCACACCzgBAX9CIEGCgICAABCIgICAACIEQRxqIAM2AAAgBEEYaiACNgAAIAAgBDYCBCAAQYOAgIAANgIACxkAIABBHGooAAAgASACEYGAgIAAgICAgAALcgECfyAAQRxqKAAAIQIgAEEYaigAACEDAkACQCAAKQIAQgFSDQAgABCBgICAAAwBCyACEIWAgIAAIABBABCGgICAABCHgICAAAsgAhCFgICAACACIAIgASADEYGAgIAAgICAgAAgAxGBgICAAICAgIAACzgBAX9CIEGEgICAABCIgICAACIEQRxqIAM2AAAgBEEYaiACNgAAIAAgBDYCBCAAQYWAgIAANgIACxkAIABBHGooAAAgASACEYGAgIAAgICAgAALcgECfyAAQRxqKAAAIQIgAEEYaigAACEDAkACQCAAKQIAQgFSDQAgABCBgICAAAwBCyACEIWAgIAAIABBABCGgICAABCHgICAAAsgAhCFgICAACACIAIgASADEYGAgIAAgICAgAAgAxGBgICAAICAgIAACxoAIAQgAkEAEIaAgIAAEIaAgIAAEIeAgIAACwcAIAFBAXQL3AEEAX8BfgF/AX5BICECIAFBGGopAAAhAwJAIAEpAgBCAVINACABQSBqIQIDQAJAIANQRQ0AIAEPCyACIAIoAABBAXQ2AAAgA0J/fCEDIAJBBGohAgwACwsgAxCSgICAACEEIAMhBQJAA0AgBVANASAEIAJqIAEgAmooAABBAXQ2AAAgBUJ/fCEFIAJBBGohAgwACwsgBEEYaiADNwAAQQAhAgJAIAEpAgAiA0J/UQ0AIAEgA0J/fCIDNwIAIANCAFINACABQQhqQQA2AgAgASECCyACEIeAgIAAIAQLTwIBfgF/AkACQCAAQv//////////P1YNACAAQgKGIgFCYFQNAQsACyABQiB8QYaAgIAAEIiAgIAAIgJBGGogADcCACACQQhqIAA3AgAgAgsEACABC7YDAgV/AX4jgICAgABBEGsiACSAgICAAAJAQQFFDQBBAEEAQQBBAEEAEI+AgIAAQQAQhYCAgAAgAEEIakEAQYeAgIAAQQBBiICAgAARgoCAgACAgICAACAAKAIMQQMgACgCCBGBgICAAICAgIAAIQFBAEEAEIaAgIAAEIeAgIAAIABBAEGJgICAAEEAQYqAgIAAEYKAgIAAgICAgAAgACgCBCECIAAoAgAhA0ICEJKAgIAAIgRBIGpCg4CAgNAANwAAIAIgBCADEYGAgIAAgICAgAAhAkEoEICAgIAAGiABEIOAgIAAQSwQgICAgAAaQSAQgICAgAAaQdsAEICAgIAAGgJAIAJBGGopAAAiBVANACACQSBqKAAAEIOAgIAAIAVCf3whBSACQSRqIQEDQCAFUA0BQSwQgICAgAAaQSAQgICAgAAaIAEoAAAQg4CAgAAgBUJ/fCEFIAFBBGohAQwACwtB3QAQgICAgAAaQSkQgICAgAAaQQoQgICAgAAaIAJBABCGgICAABCHgICAACAAQRBqJICAgIAAQQAPC0EAQYiAgIAAQQBBioCAgABBABCPgICAAAALCAAQlICAgAAL"><pre><code><b class="type">Repeat</b> <b class="op">::</b> <b class="key">union</b> {
+    <b class="type">Repeat</b>(<b class="key">forall</b> a. (a <b class="op">-&gt;</b> a) <b class="op">-&gt;</b> a <b class="op">-&gt;</b> a)
+}
+
+<b class="fn">apply</b> <b class="op">::</b> <b class="key">match</b> {
+    (<b class="type">Repeat</b>(twice)) <b class="op">=&gt;</b> (
+        twice(x <b class="op">=&gt;</b> x * <b class="value">2</b>, <b class="value">3</b>),
+        twice(xs <b class="op">=&gt;</b> xs.<b class="fn">map</b>(<b class="fn">n</b> <b class="op">=&gt;</b> <b class="fn">n</b> * <b class="value">2</b>), [<b class="value">3</b>, <b class="value">5</b>])
+    ),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () <b class="op">=&gt;</b>
+    <b class="fn">apply</b>(<b class="type">Repeat</b>(f <b class="op">=&gt;</b> x <b class="op">=&gt;</b> f(f(x))));</code></pre></div><div role="tabpanel" id="code-brighten" aria-labelledby="tab-brighten" tabindex="0" inert data-wasm="AGFzbQEAAAABJAdgA39/fwF/YAF/AGABfgF/YAF/AX9gAn9/AX9gAAF/YAF+AAInAwNlbnYEZnJlZQABA2VudgZtYWxsb2MAAgNlbnYHcHV0Y2hhcgADAwgHBAEABQUGBAQFAXABAwMFAwEAAQYPAn8BQYCABAt/AEGAgAQLBx8DBm1lbW9yeQIABG1haW4ACQtfX2hlYXBfYmFzZQMBCQgBAEEBCwIDBQrIBQc7AQF+AkACQCAARQ0AIAApAgAiAkJ/UQ0AIAAgAkJ/fCICNwIAIAJQDQELIAEPCyAAQQhqIAE2AgAgAAt4AgF/AX5BACEBAkAgACkCACICQn9RDQAgACACQn98IgI3AgAgAkIAUg0AIABBCGpBADYCACAAIQELAkADQCABRQ0BIAEgAUEIaigCAEGBgICAACABQRBqKAIAEYCAgIAAgICAgAAhACABEICAgIAAIAAhAQwACwsLBAAgAQs/AQF/AkBCJBCBgICAACIADQAACyAAQgE3AgAgAEEQakGCgICAADYCACAAQRhqQgQ3AwAgAEEIakIENwMAIAALiwMCCH8BfhCGgICAACIAQSBqIgFBqpBCNgAAAkACQCAAQRhqKQAAQgRaDQBBACECQQAhA0EAIQRBACEFQQAhBgwBCyAAQSNqLQAAIQYgAEEiai0AACEFIABBIWotAAAhBCABLQAAIQNBASECCyAAEISAgIAAEIaAgIAAIgFBIGogA0H/AXFBGGoiAEH/ASAAQf8BSRtBGCACQQFGIgIbIgc6AAAgAUEhaiIAIARB/wFxQRhqIgNB/wEgA0H/AUkbQRggAhs6AAAgAUEiaiAFQf8BcUEYaiIDQf8BIANB/wFJG0EYIAIbOgAAIAFBI2ogBkH/AXFBGGoiA0H/ASADQf8BSRtBGCACGzoAAEHbABCCgICAABoCQCABQRhqKQAAIghQDQAgB61C/wGDEIiAgIAAIAhCf3whCANAIAhQDQFBLBCCgICAABpBIBCCgICAABogADEAABCIgICAACAIQn98IQggAEEBaiEADAALC0HdABCCgICAABpBChCCgICAABogARCEgICAAEEACzYBAX8gAKchAQJAIABCClQNACABQf8BcUEKbq0QiICAgAALIAFB/wFxQQpwQTByEIKAgIAAGgsIABCHgICAAAs="><pre><code><b class="key">@noalloc</b>
+<b class="key">@requireSimd</b>
+<b class="fn">brighten</b> <b class="op">::</b> <b class="type">Simd</b>(<b class="type">u8</b>, <b class="value">4</b>) <b class="op">-&gt;</b> <b class="type">Simd</b>(<b class="type">u8</b>, <b class="value">4</b>) {
+    (pixel) <b class="op">=&gt;</b> saturatingAdd(pixel, splat(<b class="value">24</b>)),
+}
+
+<b class="fn">main</b> <b class="op">::</b> () {
+    rgba <b class="op">:=</b> [<b class="value">42</b>, <b class="value">136</b>, <b class="value">240</b>, <b class="value">255</b>];
+    color <b class="op">:=</b> load(rgba, <b class="value">0</b>) <b class="key">orelse</b> splat(<b class="value">0</b>);
+    lanes(<b class="fn">brighten</b>(color))
+}</code></pre></div></div>
+        <div class="stdout" hidden>
+          <span>运行结果</span>
+          <samp id="run-result" role="status" aria-live="polite"></samp>
+          <button aria-label="收起运行结果"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section><section class="wrap spread resources"><h2>文档</h2>
+  <nav aria-label="文档索引"><a href="docs/compiler.html">入门指南</a><a href="docs/game-tui.html">终端坦克大战</a><a href="docs/protocols.html">协议与约束</a><a href="docs/projects.html">项目与依赖</a><a href="docs/api.html">标准库参考</a><a href="docs/macros.html">宏和反射</a><a href="docs/control-flow.html">LLVM 后端</a><a href="docs/parallel.html">并行计算</a><a href="docs/benchmarks.html">性能实验</a></nav></section></main>
+<footer><div class="wrap"><a class="brand" href="index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,346 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/tests.rs · Eidos</title><meta name="description" content="Eidos · src/ir/tests.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/tests.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">use crate::CheckedProgram;</span>
+<span id="L3"></span>
+<span id="L4">fn rejected(source: &amp;str, edit: impl FnOnce(&amp;mut FunctionIr)) {</span>
+<span id="L5">    let CheckedProgram(w, mut m) = CheckedProgram::analyze(source).unwrap();</span>
+<span id="L6">    edit(m.bodies.get_mut(&quot;main&quot;).unwrap());</span>
+<span id="L7">    assert_eq!(</span>
+<span id="L8">        verify::verify(&amp;m.bodies[&quot;main&quot;], &amp;w, &amp;m).unwrap_err().code,</span>
+<span id="L9">        &quot;E610&quot;</span>
+<span id="L10">    );</span>
+<span id="L11">}</span>
+<span id="L12"></span>
+<span id="L13">#[test]</span>
+<span id="L14">fn equality_rechecks_the_concrete_operand_after_specialization() {</span>
+<span id="L15">    let CheckedProgram(w, m) = CheckedProgram::analyze(&quot;same :: (x,y) =&gt; x == y;&quot;).unwrap();</span>
+<span id="L16">    let body = &amp;m.bodies[&quot;same&quot;];</span>
+<span id="L17">    let param = &amp;body.types[body.blocks[0].params[0]];</span>
+<span id="L18">    for (concrete, valid) in [</span>
+<span id="L19">        (Ty::name(&quot;i32&quot;), true),</span>
+<span id="L20">        (Ty::unit().arrow(Ty::pure(), Ty::unit()), false),</span>
+<span id="L21">        (</span>
+<span id="L22">            Ty::name(&quot;Simd&quot;).app(Ty::name(&quot;i32&quot;)).app(Ty::name(&quot;4&quot;)),</span>
+<span id="L23">            false,</span>
+<span id="L24">        ),</span>
+<span id="L25">    ] {</span>
+<span id="L26">        let mut solver = w.solver.isolated();</span>
+<span id="L27">        solver.unify(param, &amp;concrete, 0).unwrap();</span>
+<span id="L28">        let checked = verify::verify_in(body, &amp;w, &amp;m, Some(&amp;solver));</span>
+<span id="L29">        assert_eq!(checked.is_ok(), valid, &quot;{concrete}: {checked:?}&quot;);</span>
+<span id="L30">    }</span>
+<span id="L31">}</span>
+<span id="L32"></span>
+<span id="L33">#[test]</span>
+<span id="L34">fn transfer_proof_detects_double_moves_and_leaks() {</span>
+<span id="L35">    let twice = &quot;main :: () { x := Cons(1,Nil); (x,x) }&quot;;</span>
+<span id="L36">    rejected(twice, |f| {</span>
+<span id="L37">        let pair = f.blocks[0].code.last_mut().unwrap();</span>
+<span id="L38">        assert!(matches!(pair.args[0], Operand::Dup(_)));</span>
+<span id="L39">        pair.args[0] = Operand::Take(pair.args[0].reg());</span>
+<span id="L40">    });</span>
+<span id="L41">    rejected(twice, |f| {</span>
+<span id="L42">        let pair = f.blocks[0].code.last_mut().unwrap();</span>
+<span id="L43">        pair.args[1] = Operand::Dup(pair.args[1].reg());</span>
+<span id="L44">    });</span>
+<span id="L45">}</span>
+<span id="L46"></span>
+<span id="L47">#[test]</span>
+<span id="L48">fn joins_require_equal_ownership_and_typed_parameters() {</span>
+<span id="L49">    let src = &quot;main :: () { xs := [1]; (Some(2) orelse len(xs)) + 1 }&quot;;</span>
+<span id="L50">    rejected(src, |f| {</span>
+<span id="L51">        let End::Branch(_, _, yes, _) = &amp;mut f.blocks[0].end else {</span>
+<span id="L52">            panic!()</span>
+<span id="L53">        };</span>
+<span id="L54">        assert!(!yes.drops.is_empty());</span>
+<span id="L55">        yes.drops.clear();</span>
+<span id="L56">    });</span>
+<span id="L57">    rejected(src, |f| {</span>
+<span id="L58">        let p = f</span>
+<span id="L59">            .blocks</span>
+<span id="L60">            .iter()</span>
+<span id="L61">            .skip(1)</span>
+<span id="L62">            .find_map(|b| b.params.first())</span>
+<span id="L63">            .unwrap();</span>
+<span id="L64">        f.types[*p] = Ty::name(&quot;bool&quot;);</span>
+<span id="L65">    });</span>
+<span id="L66">    rejected(src, |f| {</span>
+<span id="L67">        let End::Branch(_, _, yes, no) = &amp;mut f.blocks[0].end else {</span>
+<span id="L68">            panic!()</span>
+<span id="L69">        };</span>
+<span id="L70">        std::mem::swap(yes, no);</span>
+<span id="L71">    });</span>
+<span id="L72">}</span>
+<span id="L73"></span>
+<span id="L74">#[test]</span>
+<span id="L75">fn projection_requires_the_correct_variant() {</span>
+<span id="L76">    rejected(&quot;main :: () =&gt; Some(42) orelse 0;&quot;, |f| {</span>
+<span id="L77">        let End::Branch(Test::Tag(n), _, _, _) = &amp;mut f.blocks[0].end else {</span>
+<span id="L78">            panic!()</span>
+<span id="L79">        };</span>
+<span id="L80">        *n = &quot;None&quot;.into();</span>
+<span id="L81">    })</span>
+<span id="L82">}</span>
+<span id="L83"></span>
+<span id="L84">#[test]</span>
+<span id="L85">fn method_evidence_must_match_the_selected_instance() {</span>
+<span id="L86">    let source = &quot;unrelated :: i32 -&gt; i32 -&gt; i32 { (x,y) =&gt; x+y }</span>
+<span id="L87">                  main :: (f) =&gt; map(f, Some(1));&quot;;</span>
+<span id="L88">    for wrong in [</span>
+<span id="L89">        Evidence::Ordinary,</span>
+<span id="L90">        Evidence::Static(&quot;#map_array&quot;.into()),</span>
+<span id="L91">        Evidence::Static(&quot;unrelated&quot;.into()),</span>
+<span id="L92">        Evidence::Dynamic(&quot;Functor&quot;.into()),</span>
+<span id="L93">        Evidence::Parameter(&quot;Functor&quot;.into()),</span>
+<span id="L94">    ] {</span>
+<span id="L95">        rejected(source, |f| {</span>
+<span id="L96">            let call = f</span>
+<span id="L97">                .blocks</span>
+<span id="L98">                .iter_mut()</span>
+<span id="L99">                .flat_map(|b| &amp;mut b.code)</span>
+<span id="L100">                .find_map(|i| match &amp;mut i.op {</span>
+<span id="L101">                    Op::Direct(c) if c.name == &quot;map&quot; =&gt; Some(c),</span>
+<span id="L102">                    _ =&gt; None,</span>
+<span id="L103">                })</span>
+<span id="L104">                .unwrap();</span>
+<span id="L105">            call.evidence = wrong;</span>
+<span id="L106">        });</span>
+<span id="L107">    }</span>
+<span id="L108">}</span>
+<span id="L109"></span>
+<span id="L110">#[test]</span>
+<span id="L111">fn reuse_cannot_cross_a_call() {</span>
+<span id="L112">    let src = &quot;bump :: match { (Cons(x,xs)) =&gt; Cons(trace(x),xs), (Nil) =&gt; Nil }&quot;;</span>
+<span id="L113">    let p = CheckedProgram::analyze(src).unwrap();</span>
+<span id="L114">    let ops = p.1.bodies[&quot;bump&quot;].blocks.iter().flat_map(|b| &amp;b.code);</span>
+<span id="L115">    assert!(</span>
+<span id="L116">        ops.filter(|i| matches!(&amp;i.op,Op::Construct{tag,..} if tag==&quot;Cons&quot;))</span>
+<span id="L117">            .all(|i| matches!(i.op, Op::Construct { reuse: None, .. }))</span>
+<span id="L118">    )</span>
+<span id="L119">}</span>
+<span id="L120"></span>
+<span id="L121">#[test]</span>
+<span id="L122">fn malformed_constructor_reaches_verification_before_reuse() {</span>
+<span id="L123">    let CheckedProgram(w, mut module) = CheckedProgram::analyze(&quot;main :: () =&gt; Some(1);&quot;).unwrap();</span>
+<span id="L124">    let body = module.bodies.get_mut(&quot;main&quot;).unwrap();</span>
+<span id="L125">    let reg = body.blocks[0]</span>
+<span id="L126">        .code</span>
+<span id="L127">        .iter()</span>
+<span id="L128">        .find(|i| matches!(i.op, Op::Construct { .. }))</span>
+<span id="L129">        .unwrap()</span>
+<span id="L130">        .dst;</span>
+<span id="L131">    body.types[reg] = Ty::name(&quot;i32&quot;);</span>
+<span id="L132">    ownership::schedule(body, &amp;w, true).unwrap();</span>
+<span id="L133">    assert_eq!(</span>
+<span id="L134">        verify::verify(&amp;module.bodies[&quot;main&quot;], &amp;w, &amp;module)</span>
+<span id="L135">            .unwrap_err()</span>
+<span id="L136">            .code,</span>
+<span id="L137">        &quot;E610&quot;</span>
+<span id="L138">    );</span>
+<span id="L139">}</span>
+<span id="L140"></span>
+<span id="L141">#[test]</span>
+<span id="L142">fn packed_dictionary_requires_the_declared_receiver_order_effects_and_instances() {</span>
+<span id="L143">    let src = r#&quot;</span>
+<span id="L144">        P :: protocol(a: Type) { first: a -&gt; i32; second: a -&gt;{IO} i32; }</span>
+<span id="L145">        impl P(i32) { first :: (x)=&gt;x; second :: (x)=&gt;trace(x); }</span>
+<span id="L146">        impl P(bool) { first :: (_)=&gt;0; second :: (_)=&gt;trace(1); }</span>
+<span id="L147">        main :: () =&gt; @pack(P,7);</span>
+<span id="L148">    &quot;#;</span>
+<span id="L149">    for change in 0..6 {</span>
+<span id="L150">        rejected(src, |body| {</span>
+<span id="L151">            let table = body</span>
+<span id="L152">                .blocks</span>
+<span id="L153">                .iter_mut()</span>
+<span id="L154">                .flat_map(|b| &amp;mut b.code)</span>
+<span id="L155">                .find_map(|i| match &amp;mut i.op {</span>
+<span id="L156">                    Op::Pack(t) =&gt; Some(t),</span>
+<span id="L157">                    _ =&gt; None,</span>
+<span id="L158">                })</span>
+<span id="L159">                .unwrap();</span>
+<span id="L160">            match change {</span>
+<span id="L161">                0 =&gt; table.class = &quot;Other&quot;.into(),</span>
+<span id="L162">                1 =&gt; {</span>
+<span id="L163">                    table.slots.pop();</span>
+<span id="L164">                }</span>
+<span id="L165">                2 =&gt; table.slots.swap(0, 1),</span>
+<span id="L166">                3 =&gt; table.slots[1].signature = table.slots[0].signature.clone(),</span>
+<span id="L167">                4 =&gt; table.slots[0].evidence = Evidence::Parameter(&quot;P&quot;.into()),</span>
+<span id="L168">                _ =&gt; table.slots[0].evidence = Evidence::Static(&quot;#1:first&quot;.into()),</span>
+<span id="L169">            }</span>
+<span id="L170">        });</span>
+<span id="L171">    }</span>
+<span id="L172">}</span>
+<span id="L173"></span>
+<span id="L174">#[test]</span>
+<span id="L175">fn empty_protocol_still_requires_instance_evidence_for_a_concrete_receiver() {</span>
+<span id="L176">    let src = &quot;Flag :: protocol(a:Type) {} impl Flag(i32) {} main :: () =&gt; @pack(Flag,1);&quot;;</span>
+<span id="L177">    rejected(src, |body| {</span>
+<span id="L178">        let input = body</span>
+<span id="L179">            .blocks</span>
+<span id="L180">            .iter()</span>
+<span id="L181">            .flat_map(|b| &amp;b.code)</span>
+<span id="L182">            .find(|i| matches!(i.op, Op::Pack(_)))</span>
+<span id="L183">            .unwrap()</span>
+<span id="L184">            .args[0]</span>
+<span id="L185">            .reg();</span>
+<span id="L186">        let literal = body</span>
+<span id="L187">            .blocks</span>
+<span id="L188">            .iter_mut()</span>
+<span id="L189">            .flat_map(|b| &amp;mut b.code)</span>
+<span id="L190">            .find(|i| i.dst == input)</span>
+<span id="L191">            .unwrap();</span>
+<span id="L192">        literal.op = Op::Literal(&quot;true&quot;.into());</span>
+<span id="L193">        body.types[input] = Ty::name(&quot;bool&quot;);</span>
+<span id="L194">    });</span>
+<span id="L195">}</span>
+<span id="L196"></span>
+<span id="L197">#[test]</span>
+<span id="L198">fn effects_are_rechecked_after_call_elimination() {</span>
+<span id="L199">    for src in [</span>
+<span id="L200">        &quot;main :: () =&gt; trace(1);&quot;,</span>
+<span id="L201">        &quot;main :: () { f := get([trace],0) orelse trace; f(42) }&quot;,</span>
+<span id="L202">        &quot;main :: () { xs:=[1,2]; f:=x=&gt;trace(x+len(xs)); f(1) }&quot;,</span>
+<span id="L203">    ] {</span>
+<span id="L204">        rejected(src, |body| {</span>
+<span id="L205">            body.signature = Ty::unit().arrow(Ty::pure(), Ty::name(&quot;i32&quot;));</span>
+<span id="L206">        });</span>
+<span id="L207">    }</span>
+<span id="L208">    rejected(&quot;main :: (x,y) =&gt; x+y;&quot;, |body| {</span>
+<span id="L209">        let Ty::Fn(_, fx, _) = &amp;mut body.signature else {</span>
+<span id="L210">            panic!()</span>
+<span id="L211">        };</span>
+<span id="L212">        **fx = Ty::name(&quot;!IO&quot;);</span>
+<span id="L213">    });</span>
+<span id="L214">}</span>
+<span id="L215"></span>
+<span id="L216">#[test]</span>
+<span id="L217">fn malformed_literals_patterns_and_operations_are_rejected_before_emission() {</span>
+<span id="L218">    for bad in [&quot;--1&quot;, &quot;-+1&quot;, &quot;+-1&quot;, &quot;++1&quot;, &quot;--0&quot;, &quot;+1&quot;, &quot;-&quot;] {</span>
+<span id="L219">        rejected(&quot;main :: () -&gt; i257 { () =&gt; 1 }&quot;, |body| {</span>
+<span id="L220">            body.blocks[0].code[0].op = Op::Literal(bad.into());</span>
+<span id="L221">        });</span>
+<span id="L222">    }</span>
+<span id="L223">    for bad in [&quot;2147483648&quot;, &quot;false&quot;, &quot;2.0&quot;, &quot;1 2&quot;, &quot;NaN&quot;, &quot;+1&quot;] {</span>
+<span id="L224">        rejected(&quot;main :: () =&gt; 1;&quot;, |body| {</span>
+<span id="L225">            body.blocks[0].code[0].op = Op::Literal(bad.into());</span>
+<span id="L226">        });</span>
+<span id="L227">    }</span>
+<span id="L228">    rejected(r#&quot;main :: () =&gt; &quot;abc&quot;;&quot;#, |body| {</span>
+<span id="L229">        body.blocks[0].code[0].op = Op::Literal(r#&quot;&quot;unclosed&quot;#.into());</span>
+<span id="L230">    });</span>
+<span id="L231">    rejected(&quot;main :: () =&gt; (match { (1)=&gt;42, (_)=&gt;0 }(2));&quot;, |body| {</span>
+<span id="L232">        let End::Branch(test, ..) = &amp;mut body.blocks[0].end else {</span>
+<span id="L233">            panic!()</span>
+<span id="L234">        };</span>
+<span id="L235">        *test = Test::Literal(&quot;true&quot;.into());</span>
+<span id="L236">    });</span>
+<span id="L237">    rejected(&quot;main :: () =&gt; 1+2;&quot;, |body| {</span>
+<span id="L238">        body.blocks[0].code.last_mut().unwrap().op = Op::Binary(&quot;unsupported&quot;.into());</span>
+<span id="L239">    });</span>
+<span id="L240">    rejected(&quot;main :: () =&gt; true==false;&quot;, |body| {</span>
+<span id="L241">        body.blocks[0].code.last_mut().unwrap().op = Op::Binary(&quot;+&quot;.into());</span>
+<span id="L242">    });</span>
+<span id="L243">}</span>
+<span id="L244"></span>
+<span id="L245">#[test]</span>
+<span id="L246">fn fail_requires_an_exhaustive_decision_tree() {</span>
+<span id="L247">    for source in [</span>
+<span id="L248">        &quot;main :: () =&gt; match { (true) =&gt; 1, (false) =&gt; 2 }(true);&quot;,</span>
+<span id="L249">        &quot;main :: () =&gt; match { (Some(true)) =&gt; 1, (None) =&gt; 0, (Some(false)) =&gt; 2 }(Some(true));&quot;,</span>
+<span id="L250">        &quot;main :: () =&gt; match { (Some(x)) if (x) =&gt; 3, (Some(true)) =&gt; 1, (None) =&gt; 0, (Some(false)) =&gt; 2 }(Some(true));&quot;,</span>
+<span id="L251">        &quot;main :: () =&gt; match { (true, _) =&gt; 1, (_, true) =&gt; 2, (false, false) =&gt; 0 }(true, false);&quot;,</span>
+<span id="L252">    ] {</span>
+<span id="L253">        rejected(source, |f| {</span>
+<span id="L254">            let literal = f</span>
+<span id="L255">                .blocks</span>
+<span id="L256">                .iter_mut()</span>
+<span id="L257">                .find_map(|b| match &amp;mut b.end {</span>
+<span id="L258">                    End::Branch(Test::Literal(s), ..) if s == &quot;false&quot; =&gt; Some(s),</span>
+<span id="L259">                    _ =&gt; None,</span>
+<span id="L260">                })</span>
+<span id="L261">                .unwrap();</span>
+<span id="L262">            *literal = &quot;true&quot;.into();</span>
+<span id="L263">        });</span>
+<span id="L264">    }</span>
+<span id="L265">}</span>
+<span id="L266"></span>
+<span id="L267">#[test]</span>
+<span id="L268">fn different_fields_cannot_share_exhaustiveness_evidence() {</span>
+<span id="L269">    let src = &quot;main :: () =&gt; match { ((true, _)) =&gt; 1, ((false, _)) =&gt; 0 }((true, false));&quot;;</span>
+<span id="L270">    rejected(src, |f| {</span>
+<span id="L271">        let mut projections = f</span>
+<span id="L272">            .blocks</span>
+<span id="L273">            .iter_mut()</span>
+<span id="L274">            .flat_map(|b| &amp;mut b.code)</span>
+<span id="L275">            .filter_map(|i| match &amp;mut i.op {</span>
+<span id="L276">                Op::Project(None, field) =&gt; Some(field),</span>
+<span id="L277">                _ =&gt; None,</span>
+<span id="L278">            });</span>
+<span id="L279">        *projections.nth(1).unwrap() = 1;</span>
+<span id="L280">    });</span>
+<span id="L281">}</span>
+<span id="L282"></span>
+<span id="L283">#[test]</span>
+<span id="L284">fn a_call_invalidates_a_pending_cell_even_if_its_tag_is_known() {</span>
+<span id="L285">    let src =</span>
+<span id="L286">        &quot;main :: List(i32) -&gt;{IO} List(i32) { (Cons(x,xs)) =&gt; Cons(trace(x),xs), (Nil) =&gt; Nil }&quot;;</span>
+<span id="L287">    rejected(src, |f| {</span>
+<span id="L288">        let parent = f.blocks[0].params[0];</span>
+<span id="L289">        let mut changed = false;</span>
+<span id="L290">        for inst in f.blocks.iter_mut().flat_map(|b| &amp;mut b.code) {</span>
+<span id="L291">            match &amp;mut inst.op {</span>
+<span id="L292">                Op::Project(..) =&gt; inst.args[0] = Operand::Dup(parent),</span>
+<span id="L293">                Op::Construct { tag, reuse } if tag == &quot;Cons&quot; =&gt; {</span>
+<span id="L294">                    assert!(reuse.is_none());</span>
+<span id="L295">                    *reuse = Some(Operand::Take(parent));</span>
+<span id="L296">                    changed = true;</span>
+<span id="L297">                }</span>
+<span id="L298">                _ =&gt; {}</span>
+<span id="L299">            }</span>
+<span id="L300">        }</span>
+<span id="L301">        assert!(changed);</span>
+<span id="L302">    });</span>
+<span id="L303">}</span>
+<span id="L304"></span>
+<span id="L305">#[test]</span>
+<span id="L306">fn method_constraints_are_revalidated_on_calls_and_dictionary_construction() {</span>
+<span id="L307">    let declarations = r#&quot;</span>
+<span id="L308">        Metric :: protocol(t:Type) { measure:t-&gt;i32; }</span>
+<span id="L309">        Value :: protocol(t:Type) { value:t-&gt;i32 where Metric(t); }</span>
+<span id="L310">        impl Value(i32) { value :: (x) =&gt; x; }</span>
+<span id="L311">        impl Metric(i32) { measure :: (x) =&gt; x; }</span>
+<span id="L312">    &quot;#;</span>
+<span id="L313">    for expr in [&quot;value(41)&quot;, &quot;@pack(Value,41)&quot;] {</span>
+<span id="L314">        let src = format!(&quot;{declarations} main :: () =&gt; {expr};&quot;);</span>
+<span id="L315">        let CheckedProgram(mut w, m) = CheckedProgram::analyze(&amp;src).unwrap();</span>
+<span id="L316">        w.instances.retain(|instance| instance.class != &quot;Metric&quot;);</span>
+<span id="L317">        let err = verify::verify(&amp;m.bodies[&quot;main&quot;], &amp;w, &amp;m).unwrap_err();</span>
+<span id="L318">        assert_eq!(err.code, &quot;E610&quot;);</span>
+<span id="L319">        assert!(err.message.contains(&quot;Metric(i32)&quot;), &quot;{err:?}&quot;);</span>
+<span id="L320">    }</span>
+<span id="L321">}</span>
+<span id="L322"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

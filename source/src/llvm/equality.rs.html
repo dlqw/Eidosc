@@ -1,0 +1,205 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/equality.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/equality.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/equality.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Structural equality borrows operands and compares only active fields.</span>
+<span id="L2">//! Never use address equality: even a shared object can contain a NaN.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">mod containers;</span>
+<span id="L5">mod walk;</span>
+<span id="L6"></span>
+<span id="L7">impl Backend&lt;'_&gt; {</span>
+<span id="L8">    pub(super) fn equality(&amp;mut self, t: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L9">        t.check_instantiation(&quot;equality&quot;, at)?;</span>
+<span id="L10">        if t.root() == &quot;NodeId&quot; {</span>
+<span id="L11">            return self.equality(&amp;layout::storage(self.world, t, at)?, at);</span>
+<span id="L12">        }</span>
+<span id="L13">        let name = format!(&quot;eq.{}&quot;, self.memory_id(t));</span>
+<span id="L14">        if self.symbols.insert(name.clone()) {</span>
+<span id="L15">            self.pending_equality.push((t.clone(), at));</span>
+<span id="L16">        }</span>
+<span id="L17">        Ok(name)</span>
+<span id="L18">    }</span>
+<span id="L19"></span>
+<span id="L20">    pub(super) fn emit_comparisons(&amp;mut self) -&gt; Result&lt;()&gt; {</span>
+<span id="L21">        while let Some((t, at)) = self.pending_equality.pop() {</span>
+<span id="L22">            self.emit_equality(&amp;t, at)?;</span>
+<span id="L23">        }</span>
+<span id="L24">        Ok(())</span>
+<span id="L25">    }</span>
+<span id="L26"></span>
+<span id="L27">    fn emit_equality(&amp;mut self, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L28">        let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L29">        let name = format!(&quot;eq.{}&quot;, self.memory_id(t));</span>
+<span id="L30">        let mut code = format!(&quot;define internal i1 @{name}({repr} %a, {repr} %b) {{\nentry:\n&quot;);</span>
+<span id="L31">        match t.root() {</span>
+<span id="L32">            &quot;Text&quot; =&gt; {</span>
+<span id="L33">                self.compare_text();</span>
+<span id="L34">                code.push_str(&quot;  %cmp = call i32 @text.compare(ptr %a, ptr %b)\n  %same = icmp eq i32 %cmp, 0\n  ret i1 %same\n&quot;);</span>
+<span id="L35">            }</span>
+<span id="L36">            &quot;Array&quot; =&gt; self.eq_array(&amp;mut code, array::element(t, at)?, at)?,</span>
+<span id="L37">            &quot;Simd&quot; | &quot;Mask&quot; =&gt; {</span>
+<span id="L38">                let args = t.parts().1;</span>
+<span id="L39">                let width = args.last().unwrap().root();</span>
+<span id="L40">                let cmp = if matches!(args[0].root(), &quot;f32&quot; | &quot;f64&quot;) {</span>
+<span id="L41">                    &quot;fcmp oeq&quot;</span>
+<span id="L42">                } else {</span>
+<span id="L43">                    &quot;icmp eq&quot;</span>
+<span id="L44">                };</span>
+<span id="L45">                writeln!(code,&quot;  %lanes = {cmp} {repr} %a, %b\n  %bits = bitcast &lt;{width} x i1&gt; %lanes to i{width}\n  %all = icmp eq i{width} %bits, -1\n  ret i1 %all&quot;).unwrap();</span>
+<span id="L46">            }</span>
+<span id="L47">            _ if let Some(fields) = layout::record(self.world, t) =&gt; {</span>
+<span id="L48">                self.eq_fields(&amp;mut code, &amp;repr, None, fields, at)?</span>
+<span id="L49">            }</span>
+<span id="L50">            &quot;Queue.Queue&quot; =&gt; self.iterative_equality(&amp;mut code, t, at)?,</span>
+<span id="L51">            _ if memory::managed(self.world, t)</span>
+<span id="L52">                &amp;&amp; self</span>
+<span id="L53">                    .world</span>
+<span id="L54">                    .comparison_storage(t, at, |ty, i| self.has_payload(ty, i))? =&gt;</span>
+<span id="L55">            {</span>
+<span id="L56">                self.iterative_equality(&amp;mut code, t, at)?</span>
+<span id="L57">            }</span>
+<span id="L58">            _ if self.world.data.contains_key(t.root()) =&gt; self.eq_variants(&amp;mut code, t, at)?,</span>
+<span id="L59">            _ if matches!(t, Ty::Tuple(_)) =&gt; {</span>
+<span id="L60">                let Ty::Tuple(fields) = t else { unreachable!() };</span>
+<span id="L61">                self.eq_fields(&amp;mut code, &amp;repr, None, fields, at)?;</span>
+<span id="L62">            }</span>
+<span id="L63">            _ if repr.starts_with('i') || matches!(repr.as_str(), &quot;float&quot; | &quot;double&quot;) =&gt; {</span>
+<span id="L64">                let op = if repr.starts_with('i') {</span>
+<span id="L65">                    &quot;icmp eq&quot;</span>
+<span id="L66">                } else {</span>
+<span id="L67">                    &quot;fcmp oeq&quot;</span>
+<span id="L68">                };</span>
+<span id="L69">                writeln!(code, &quot;  %same = {op} {repr} %a, %b\n  ret i1 %same&quot;).unwrap();</span>
+<span id="L70">            }</span>
+<span id="L71">            _ =&gt; return Err(unsupported(at, format!(&quot;equality on {t}&quot;))),</span>
+<span id="L72">        }</span>
+<span id="L73">        code.push_str(&quot;different:\n  ret i1 false\n}\n&quot;);</span>
+<span id="L74">        self.output.push_str(&amp;code);</span>
+<span id="L75">        Ok(())</span>
+<span id="L76">    }</span>
+<span id="L77">    fn eq_variants(&amp;mut self, code: &amp;mut String, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L78">        let repr = layout::payload(self.world, t, at)?;</span>
+<span id="L79">        for side in [&quot;a&quot;, &quot;b&quot;] {</span>
+<span id="L80">            if memory::managed(self.world, t) {</span>
+<span id="L81">                writeln!(code,&quot;  %{side}.addr = getelementptr %header, ptr %{side}, i64 1\n  %{side}.data = load {repr}, ptr %{side}.addr, align 1&quot;).unwrap()</span>
+<span id="L82">            } else {</span>
+<span id="L83">                writeln!(code, &quot;  %{side}.data = freeze {repr} %{side}&quot;).unwrap()</span>
+<span id="L84">            }</span>
+<span id="L85">            writeln!(code, &quot;  %{side}.tag = extractvalue {repr} %{side}.data, 0&quot;).unwrap()</span>
+<span id="L86">        }</span>
+<span id="L87">        let variants = self.reachable_variants(t, at)?;</span>
+<span id="L88">        code.push_str(&quot;  %same = icmp eq i32 %a.tag, %b.tag\n  br i1 %same, label %match, label %different\nmatch:\n  switch i32 %a.tag, label %different [\n&quot;);</span>
+<span id="L89">        for (id, _) in &amp;variants {</span>
+<span id="L90">            writeln!(code, &quot;    i32 {id}, label %case{id}&quot;).unwrap()</span>
+<span id="L91">        }</span>
+<span id="L92">        code.push_str(&quot;  ]\n&quot;);</span>
+<span id="L93">        for (id, (_, fields)) in &amp;variants {</span>
+<span id="L94">            writeln!(code, &quot;case{id}:&quot;).unwrap();</span>
+<span id="L95">            self.eq_fields(code, &amp;repr, Some((*id, t)), fields, at)?;</span>
+<span id="L96">        }</span>
+<span id="L97">        Ok(())</span>
+<span id="L98">    }</span>
+<span id="L99">    fn eq_fields(</span>
+<span id="L100">        &amp;mut self,</span>
+<span id="L101">        code: &amp;mut String,</span>
+<span id="L102">        repr: &amp;str,</span>
+<span id="L103">        variant: Option&lt;(usize, &amp;Ty)&gt;,</span>
+<span id="L104">        fields: &amp;[Ty],</span>
+<span id="L105">        at: usize,</span>
+<span id="L106">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L107">        let (suffix, path, prefix) = match variant {</span>
+<span id="L108">            Some((v, _)) =&gt; (&quot;.data&quot;, format!(&quot;{}, &quot;, v + 1), format!(&quot;v{v}&quot;)),</span>
+<span id="L109">            None =&gt; (&quot;&quot;, String::new(), String::new()),</span>
+<span id="L110">        };</span>
+<span id="L111">        for (k, field) in fields.iter().enumerate() {</span>
+<span id="L112">            let id = format!(&quot;{prefix}.f{k}&quot;);</span>
+<span id="L113">            let ty = layout::ty(self.world, field, at)?;</span>
+<span id="L114">            let key = self.equality(field, at)?;</span>
+<span id="L115">            for side in [&quot;a&quot;, &quot;b&quot;] {</span>
+<span id="L116">                writeln!(</span>
+<span id="L117">                    code,</span>
+<span id="L118">                    &quot;  %{side}{id} = extractvalue {repr} %{side}{suffix}, {path}{k}&quot;</span>
+<span id="L119">                )</span>
+<span id="L120">                .unwrap();</span>
+<span id="L121">            }</span>
+<span id="L122">            let last = k + 1 == fields.len();</span>
+<span id="L123">            let tail = if last</span>
+<span id="L124">                &amp;&amp; variant.is_some_and(|(_, parent)| {</span>
+<span id="L125">                    crate::world::comparison::tail_field(self.world, parent, field)</span>
+<span id="L126">                }) {</span>
+<span id="L127">                &quot;musttail &quot;</span>
+<span id="L128">            } else {</span>
+<span id="L129">                &quot;&quot;</span>
+<span id="L130">            };</span>
+<span id="L131">            writeln!(</span>
+<span id="L132">                code,</span>
+<span id="L133">                &quot;  %same{id} = {tail}call i1 @{key}({ty} %a{id}, {ty} %b{id})&quot;</span>
+<span id="L134">            )</span>
+<span id="L135">            .unwrap();</span>
+<span id="L136">            if last {</span>
+<span id="L137">                writeln!(code, &quot;  ret i1 %same{id}&quot;).unwrap();</span>
+<span id="L138">                return Ok(());</span>
+<span id="L139">            }</span>
+<span id="L140">            writeln!(</span>
+<span id="L141">                code,</span>
+<span id="L142">                &quot;  br i1 %same{id}, label %next{id}, label %different\nnext{id}:&quot;</span>
+<span id="L143">            )</span>
+<span id="L144">            .unwrap()</span>
+<span id="L145">        }</span>
+<span id="L146">        code.push_str(&quot;  ret i1 true\n&quot;);</span>
+<span id="L147">        Ok(())</span>
+<span id="L148">    }</span>
+<span id="L149">    fn eq_array(&amp;mut self, code: &amp;mut String, item: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L150">        let key = self.equality(item, at)?;</span>
+<span id="L151">        let ty = layout::ty(self.world, item, at)?;</span>
+<span id="L152">        writeln!(</span>
+<span id="L153">            code,</span>
+<span id="L154">            r#&quot;  %left = getelementptr %header, ptr %a, i64 1</span>
+<span id="L155">  %right = getelementptr %header, ptr %b, i64 1</span>
+<span id="L156">  %n = load i64, ptr %left, align 1</span>
+<span id="L157">  %m = load i64, ptr %right, align 1</span>
+<span id="L158">  %xs = getelementptr i64, ptr %left, i64 1</span>
+<span id="L159">  %ys = getelementptr i64, ptr %right, i64 1</span>
+<span id="L160">  %size = icmp eq i64 %n, %m</span>
+<span id="L161">  br i1 %size, label %test, label %different</span>
+<span id="L162">test:</span>
+<span id="L163">  %index = phi i64 [ 0, %entry ], [ %next, %compare ]</span>
+<span id="L164">  %end = icmp eq i64 %index, %n</span>
+<span id="L165">  br i1 %end, label %done, label %compare</span>
+<span id="L166">compare:</span>
+<span id="L167">  %px = getelementptr {ty}, ptr %xs, i64 %index</span>
+<span id="L168">  %py = getelementptr {ty}, ptr %ys, i64 %index</span>
+<span id="L169">  %x = load {ty}, ptr %px, align 1</span>
+<span id="L170">  %y = load {ty}, ptr %py, align 1</span>
+<span id="L171">  %same = call i1 @{key}({ty} %x, {ty} %y)</span>
+<span id="L172">  %next = add i64 %index, 1</span>
+<span id="L173">  br i1 %same, label %test, label %different</span>
+<span id="L174">done:</span>
+<span id="L175">  ret i1 true&quot;#</span>
+<span id="L176">        )</span>
+<span id="L177">        .unwrap();</span>
+<span id="L178">        Ok(())</span>
+<span id="L179">    }</span>
+<span id="L180">}</span>
+<span id="L181"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

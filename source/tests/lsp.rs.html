@@ -1,0 +1,1376 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/lsp.rs · Eidos</title><meta name="description" content="Eidos · tests/lsp.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/tests/lsp.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/tests/lsp.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/lsp.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use serde_json::{Value, json};</span>
+<span id="L2">use std::{</span>
+<span id="L3">    fs,</span>
+<span id="L4">    io::{BufRead, Read, Write},</span>
+<span id="L5">    process::{Command, Stdio},</span>
+<span id="L6">};</span>
+<span id="L7"></span>
+<span id="L8">fn frame(data: &amp;str) -&gt; String {</span>
+<span id="L9">    format!(</span>
+<span id="L10">        &quot;Content-Length: {}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{data}&quot;,</span>
+<span id="L11">        data.len()</span>
+<span id="L12">    )</span>
+<span id="L13">}</span>
+<span id="L14">fn messages(bytes: &amp;[u8]) -&gt; Vec&lt;Value&gt; {</span>
+<span id="L15">    let mut out = vec![];</span>
+<span id="L16">    let mut input = bytes;</span>
+<span id="L17">    while !input.is_empty() {</span>
+<span id="L18">        let mut header = String::new();</span>
+<span id="L19">        input.read_line(&amp;mut header).unwrap();</span>
+<span id="L20">        let size = header</span>
+<span id="L21">            .strip_prefix(&quot;Content-Length: &quot;)</span>
+<span id="L22">            .unwrap()</span>
+<span id="L23">            .trim()</span>
+<span id="L24">            .parse::&lt;usize&gt;()</span>
+<span id="L25">            .unwrap();</span>
+<span id="L26">        let mut sep = String::new();</span>
+<span id="L27">        input.read_line(&amp;mut sep).unwrap();</span>
+<span id="L28">        assert_eq!(sep, &quot;\r\n&quot;);</span>
+<span id="L29">        let mut body = vec![0; size];</span>
+<span id="L30">        input.read_exact(&amp;mut body).unwrap();</span>
+<span id="L31">        out.push(serde_json::from_slice(&amp;body).unwrap());</span>
+<span id="L32">    }</span>
+<span id="L33">    out</span>
+<span id="L34">}</span>
+<span id="L35">fn rpc(id: i32, method: &amp;str, params: Value) -&gt; Value {</span>
+<span id="L36">    let mut data = json!({&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;method&quot;:method,&quot;params&quot;:params});</span>
+<span id="L37">    if id &gt;= 0 {</span>
+<span id="L38">        data[&quot;id&quot;] = json!(id)</span>
+<span id="L39">    }</span>
+<span id="L40">    data</span>
+<span id="L41">}</span>
+<span id="L42">fn run(items: Vec&lt;Value&gt;) -&gt; Vec&lt;Value&gt; {</span>
+<span id="L43">    let input = items</span>
+<span id="L44">        .iter()</span>
+<span id="L45">        .map(|v| frame(&amp;v.to_string()))</span>
+<span id="L46">        .collect::&lt;String&gt;();</span>
+<span id="L47">    let mut child = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L48">        .arg(&quot;lsp&quot;)</span>
+<span id="L49">        .stdin(Stdio::piped())</span>
+<span id="L50">        .stdout(Stdio::piped())</span>
+<span id="L51">        .stderr(Stdio::piped())</span>
+<span id="L52">        .spawn()</span>
+<span id="L53">        .unwrap();</span>
+<span id="L54">    child</span>
+<span id="L55">        .stdin</span>
+<span id="L56">        .take()</span>
+<span id="L57">        .unwrap()</span>
+<span id="L58">        .write_all(input.as_bytes())</span>
+<span id="L59">        .unwrap();</span>
+<span id="L60">    let result = child.wait_with_output().unwrap();</span>
+<span id="L61">    assert!(</span>
+<span id="L62">        result.status.success(),</span>
+<span id="L63">        &quot;{}&quot;,</span>
+<span id="L64">        String::from_utf8_lossy(&amp;result.stderr)</span>
+<span id="L65">    );</span>
+<span id="L66">    messages(&amp;result.stdout)</span>
+<span id="L67">}</span>
+<span id="L68">fn open(url: &amp;str, text: &amp;str) -&gt; Value {</span>
+<span id="L69">    rpc(</span>
+<span id="L70">        -1,</span>
+<span id="L71">        &quot;textDocument/didOpen&quot;,</span>
+<span id="L72">        json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;text&quot;:text,&quot;version&quot;:1,&quot;languageId&quot;:&quot;eidos&quot;}}),</span>
+<span id="L73">    )</span>
+<span id="L74">}</span>
+<span id="L75">fn request(id: i32, method: &amp;str, uri: &amp;str, character: usize) -&gt; Value {</span>
+<span id="L76">    rpc(</span>
+<span id="L77">        id,</span>
+<span id="L78">        &amp;format!(&quot;textDocument/{method}&quot;),</span>
+<span id="L79">        json!({&quot;textDocument&quot;:{&quot;uri&quot;:uri},&quot;position&quot;:{&quot;line&quot;:0,&quot;character&quot;:character},&quot;context&quot;:{&quot;includeDeclaration&quot;:true}}),</span>
+<span id="L80">    )</span>
+<span id="L81">}</span>
+<span id="L82">fn response(replies: &amp;[Value], id: i32) -&gt; &amp;Value {</span>
+<span id="L83">    let reply = replies.iter().find(|v| v[&quot;id&quot;] == id).unwrap();</span>
+<span id="L84">    assert!(reply.get(&quot;result&quot;).is_some(), &quot;{reply}&quot;);</span>
+<span id="L85">    &amp;reply[&quot;result&quot;]</span>
+<span id="L86">}</span>
+<span id="L87">fn init() -&gt; Value {</span>
+<span id="L88">    rpc(0, &quot;initialize&quot;, json!({&quot;capabilities&quot;:{}}))</span>
+<span id="L89">}</span>
+<span id="L90">fn stop() -&gt; Value {</span>
+<span id="L91">    rpc(100, &quot;shutdown&quot;, Value::Null)</span>
+<span id="L92">}</span>
+<span id="L93">fn exit() -&gt; Value {</span>
+<span id="L94">    rpc(-1, &quot;exit&quot;, Value::Null)</span>
+<span id="L95">}</span>
+<span id="L96"></span>
+<span id="L97">#[test]</span>
+<span id="L98">fn registry_dependency_overlays_refresh_callers_and_restore_on_close() {</span>
+<span id="L99">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L100">    let root = tmp.path();</span>
+<span id="L101">    let package = root.join(&quot;vendor/lib/1.0.0&quot;);</span>
+<span id="L102">    fs::create_dir_all(&amp;package).unwrap();</span>
+<span id="L103">    fs::write(root.join(&quot;Eidos.toml&quot;), &quot;[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\nregistry='vendor'\n[dependencies]\nLib={package='lib',version='^1'}&quot;).unwrap();</span>
+<span id="L104">    fs::write(</span>
+<span id="L105">        package.join(&quot;Eidos.toml&quot;),</span>
+<span id="L106">        &quot;[package]\nname='lib'\nversion='1.0.0'\nentry='lib.eidos'&quot;,</span>
+<span id="L107">    )</span>
+<span id="L108">    .unwrap();</span>
+<span id="L109">    let source = &quot;main :: () -&gt; i32 { () =&gt; Lib.value() }&quot;;</span>
+<span id="L110">    let lib = &quot;pub value :: () -&gt; i32 { () =&gt; 42 }&quot;;</span>
+<span id="L111">    let file = root.join(&quot;main.eidos&quot;);</span>
+<span id="L112">    let dependency = package.join(&quot;lib.eidos&quot;);</span>
+<span id="L113">    fs::write(&amp;file, source).unwrap();</span>
+<span id="L114">    fs::write(&amp;dependency, lib).unwrap();</span>
+<span id="L115">    let main = url::Url::from_file_path(file).unwrap().to_string();</span>
+<span id="L116">    let other = url::Url::from_file_path(&amp;dependency).unwrap().to_string();</span>
+<span id="L117">    let col = source.find(&quot;value&quot;).unwrap();</span>
+<span id="L118">    let replies = run(vec![</span>
+<span id="L119">        init(),</span>
+<span id="L120">        open(&amp;main, source),</span>
+<span id="L121">        open(&amp;other, lib),</span>
+<span id="L122">        request(1, &quot;definition&quot;, &amp;main, col),</span>
+<span id="L123">        rpc(</span>
+<span id="L124">            -1,</span>
+<span id="L125">            &quot;textDocument/didChange&quot;,</span>
+<span id="L126">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:other,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:&quot;pub value :: () -&gt; bool { () =&gt; false }&quot;}]}),</span>
+<span id="L127">        ),</span>
+<span id="L128">        rpc(</span>
+<span id="L129">            -1,</span>
+<span id="L130">            &quot;textDocument/didClose&quot;,</span>
+<span id="L131">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:other}}),</span>
+<span id="L132">        ),</span>
+<span id="L133">        request(2, &quot;hover&quot;, &amp;main, col),</span>
+<span id="L134">        stop(),</span>
+<span id="L135">        exit(),</span>
+<span id="L136">    ]);</span>
+<span id="L137">    assert_eq!(response(&amp;replies, 1)[&quot;uri&quot;], other);</span>
+<span id="L138">    let messages = replies</span>
+<span id="L139">        .iter()</span>
+<span id="L140">        .map(|v| &amp;v[&quot;params&quot;])</span>
+<span id="L141">        .filter(|p| p[&quot;uri&quot;] == main)</span>
+<span id="L142">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L143">    assert_eq!(messages.len(), 3, &quot;{replies:?}&quot;);</span>
+<span id="L144">    assert_eq!(messages[1][&quot;diagnostics&quot;][0][&quot;code&quot;], &quot;E202&quot;);</span>
+<span id="L145">    assert_eq!(messages[2][&quot;diagnostics&quot;], json!([]));</span>
+<span id="L146">    assert_eq!(</span>
+<span id="L147">        response(&amp;replies, 2)[&quot;contents&quot;][&quot;value&quot;],</span>
+<span id="L148">        &quot;Lib.value :: () -&gt; i32&quot;</span>
+<span id="L149">    );</span>
+<span id="L150">    assert_eq!(fs::read_to_string(dependency).unwrap(), lib);</span>
+<span id="L151">}</span>
+<span id="L152"></span>
+<span id="L153">#[test]</span>
+<span id="L154">fn workspace_handles_unicode_overlays_and_cross_module_navigation() {</span>
+<span id="L155">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L156">    let root = tmp.path().join(&quot;测试 space&quot;);</span>
+<span id="L157">    fs::create_dir(&amp;root).unwrap();</span>
+<span id="L158">    fs::write(</span>
+<span id="L159">        root.join(&quot;Eidos.toml&quot;),</span>
+<span id="L160">        &quot;[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\n[modules]\nMath='math.eidos'&quot;,</span>
+<span id="L161">    )</span>
+<span id="L162">    .unwrap();</span>
+<span id="L163">    let url = |p: &amp;str| url::Url::from_file_path(root.join(p)).unwrap().to_string();</span>
+<span id="L164">    let main = url(&quot;main.eidos&quot;);</span>
+<span id="L165">    let math = url(&quot;math.eidos&quot;);</span>
+<span id="L166">    let a = &quot;main::()=&gt;(\&quot;🌙一\&quot;,Math.add(40));&quot;;</span>
+<span id="L167">    let b = &quot;pub add :: i32 -&gt; i32 { (x) =&gt; x + 2 }&quot;;</span>
+<span id="L168">    fs::write(root.join(&quot;main.eidos&quot;), &quot;main :: () =&gt; 0;&quot;).unwrap();</span>
+<span id="L169">    fs::write(root.join(&quot;math.eidos&quot;), b).unwrap();</span>
+<span id="L170">    let col = a[..a.find(&quot;add&quot;).unwrap()].encode_utf16().count();</span>
+<span id="L171">    let change = |version, from, to, text: &amp;str| {</span>
+<span id="L172">        rpc(</span>
+<span id="L173">            -1,</span>
+<span id="L174">            &quot;textDocument/didChange&quot;,</span>
+<span id="L175">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:main,&quot;version&quot;:version},&quot;contentChanges&quot;:[{&quot;range&quot;:{&quot;start&quot;:{&quot;line&quot;:0,&quot;character&quot;:from},&quot;end&quot;:{&quot;line&quot;:0,&quot;character&quot;:to}},&quot;text&quot;:text}]}),</span>
+<span id="L176">        )</span>
+<span id="L177">    };</span>
+<span id="L178">    let replies = run(vec![</span>
+<span id="L179">        init(),</span>
+<span id="L180">        open(&amp;main, a),</span>
+<span id="L181">        open(&amp;math, b),</span>
+<span id="L182">        request(1, &quot;definition&quot;, &amp;main, col + 1),</span>
+<span id="L183">        request(2, &quot;hover&quot;, &amp;main, col),</span>
+<span id="L184">        request(3, &quot;references&quot;, &amp;math, 5),</span>
+<span id="L185">        request(4, &quot;completion&quot;, &amp;main, col),</span>
+<span id="L186">        request(5, &quot;documentSymbol&quot;, &amp;math, 0),</span>
+<span id="L187">        request(6, &quot;formatting&quot;, &amp;main, 0),</span>
+<span id="L188">        change(2, col, col + 3, &quot;bad&quot;),</span>
+<span id="L189">        change(3, col, col + 3, &quot;add&quot;),</span>
+<span id="L190">        change(2, col, col + 3, &quot;bad&quot;),</span>
+<span id="L191">        request(7, &quot;hover&quot;, &amp;main, col),</span>
+<span id="L192">        rpc(</span>
+<span id="L193">            -1,</span>
+<span id="L194">            &quot;textDocument/didChange&quot;,</span>
+<span id="L195">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:math,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:&quot;pub add :: Text -&gt; Text { (x) =&gt; x }&quot;}]}),</span>
+<span id="L196">        ),</span>
+<span id="L197">        rpc(</span>
+<span id="L198">            -1,</span>
+<span id="L199">            &quot;textDocument/didClose&quot;,</span>
+<span id="L200">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:math}}),</span>
+<span id="L201">        ),</span>
+<span id="L202">        stop(),</span>
+<span id="L203">        exit(),</span>
+<span id="L204">    ]);</span>
+<span id="L205">    let r = |id| response(&amp;replies, id);</span>
+<span id="L206">    assert_eq!(r(0)[&quot;capabilities&quot;][&quot;textDocumentSync&quot;][&quot;change&quot;], 2);</span>
+<span id="L207">    assert_eq!(r(1)[&quot;uri&quot;], math, &quot;{replies:?}&quot;);</span>
+<span id="L208">    assert_eq!(r(1)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;], 4);</span>
+<span id="L209">    assert_eq!(r(2)[&quot;contents&quot;][&quot;value&quot;], &quot;Math.add :: i32 -&gt; i32&quot;);</span>
+<span id="L210">    assert_eq!(r(3).as_array().unwrap().len(), 2);</span>
+<span id="L211">    assert_eq!(r(4)[0][&quot;label&quot;], &quot;add&quot;);</span>
+<span id="L212">    assert_eq!(r(5)[0][&quot;name&quot;], &quot;Math.add&quot;);</span>
+<span id="L213">    assert_eq!(r(6)[0][&quot;newText&quot;], eidosc::format_source(a).unwrap());</span>
+<span id="L214">    assert_eq!(r(2), r(7));</span>
+<span id="L215">    let notes = replies</span>
+<span id="L216">        .iter()</span>
+<span id="L217">        .map(|v| &amp;v[&quot;params&quot;])</span>
+<span id="L218">        .filter(|v| v[&quot;uri&quot;] == main)</span>
+<span id="L219">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L220">    assert_eq!(notes[1][&quot;diagnostics&quot;][0][&quot;code&quot;], &quot;E200&quot;);</span>
+<span id="L221">    assert_eq!(</span>
+<span id="L222">        notes[1][&quot;diagnostics&quot;][0][&quot;range&quot;][&quot;end&quot;][&quot;character&quot;],</span>
+<span id="L223">        col + 3</span>
+<span id="L224">    );</span>
+<span id="L225">    assert_eq!(notes[2][&quot;diagnostics&quot;], json!([]));</span>
+<span id="L226">    assert_eq!(notes[3][&quot;diagnostics&quot;][0][&quot;code&quot;], &quot;E202&quot;);</span>
+<span id="L227">    assert_eq!(notes[4][&quot;diagnostics&quot;], json!([]));</span>
+<span id="L228">    assert_eq!(</span>
+<span id="L229">        fs::read_to_string(root.join(&quot;main.eidos&quot;)).unwrap(),</span>
+<span id="L230">        &quot;main :: () =&gt; 0;&quot;</span>
+<span id="L231">    );</span>
+<span id="L232">}</span>
+<span id="L233"></span>
+<span id="L234">#[test]</span>
+<span id="L235">fn editor_recovers_scoped_declarations_after_lexical_and_syntax_errors() {</span>
+<span id="L236">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L237">    let url = url::Url::from_file_path(tmp.path().join(&quot;broken.eidos&quot;))</span>
+<span id="L238">        .unwrap()</span>
+<span id="L239">        .to_string();</span>
+<span id="L240">    let text = r#&quot;Bad :: module { broken :: () =&gt; ; pub next :: () -&gt; i32 { () =&gt; 42 } } invalid :: () =&gt; &quot;bad\q hidden :: () =&gt; 0;&quot;; main :: () =&gt; Bad.next();&quot;#;</span>
+<span id="L241">    assert_eq!(eidosc::check(text).unwrap_err().code, &quot;E001&quot;);</span>
+<span id="L242">    let repaired = text.replace(&quot;=&gt; ;&quot;, &quot;=&gt; 0;&quot;).replace(&quot;\\q&quot;, &quot;q&quot;);</span>
+<span id="L243">    let replies = run(vec![</span>
+<span id="L244">        init(),</span>
+<span id="L245">        open(&amp;url, text),</span>
+<span id="L246">        request(1, &quot;documentSymbol&quot;, &amp;url, 0),</span>
+<span id="L247">        request(2, &quot;definition&quot;, &amp;url, text.rfind(&quot;next&quot;).unwrap()),</span>
+<span id="L248">        request(3, &quot;formatting&quot;, &amp;url, 0),</span>
+<span id="L249">        rpc(</span>
+<span id="L250">            -1,</span>
+<span id="L251">            &quot;textDocument/didChange&quot;,</span>
+<span id="L252">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:repaired}]}),</span>
+<span id="L253">        ),</span>
+<span id="L254">        request(4, &quot;hover&quot;, &amp;url, repaired.rfind(&quot;next&quot;).unwrap()),</span>
+<span id="L255">        stop(),</span>
+<span id="L256">        exit(),</span>
+<span id="L257">    ]);</span>
+<span id="L258">    let names = response(&amp;replies, 1)</span>
+<span id="L259">        .as_array()</span>
+<span id="L260">        .unwrap()</span>
+<span id="L261">        .iter()</span>
+<span id="L262">        .map(|v| v[&quot;name&quot;].as_str().unwrap())</span>
+<span id="L263">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L264">    assert!(</span>
+<span id="L265">        names.contains(&amp;&quot;Bad.next&quot;) &amp;&amp; names.contains(&amp;&quot;main&quot;),</span>
+<span id="L266">        &quot;{names:?}&quot;</span>
+<span id="L267">    );</span>
+<span id="L268">    assert!(!names.contains(&amp;&quot;hidden&quot;));</span>
+<span id="L269">    assert_eq!(</span>
+<span id="L270">        response(&amp;replies, 2)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L271">        text.find(&quot;next&quot;).unwrap()</span>
+<span id="L272">    );</span>
+<span id="L273">    assert_eq!(response(&amp;replies, 3), &amp;json!([]));</span>
+<span id="L274">    assert_eq!(</span>
+<span id="L275">        response(&amp;replies, 4)[&quot;contents&quot;][&quot;value&quot;],</span>
+<span id="L276">        &quot;Bad.next :: () -&gt; i32&quot;</span>
+<span id="L277">    );</span>
+<span id="L278">    let reports = replies</span>
+<span id="L279">        .iter()</span>
+<span id="L280">        .filter(|r| r[&quot;method&quot;] == &quot;textDocument/publishDiagnostics&quot;)</span>
+<span id="L281">        .map(|r| &amp;r[&quot;params&quot;][&quot;diagnostics&quot;])</span>
+<span id="L282">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L283">    assert_eq!(reports[0].as_array().unwrap().len(), 2, &quot;{reports:?}&quot;);</span>
+<span id="L284">    assert_eq!(reports[1], &amp;json!([]));</span>
+<span id="L285">}</span>
+<span id="L286"></span>
+<span id="L287">#[test]</span>
+<span id="L288">fn type_and_constructor_references_are_disjoint() {</span>
+<span id="L289">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L290">    let url = url::Url::from_file_path(tmp.path().join(&quot;packet.eidos&quot;))</span>
+<span id="L291">        .unwrap()</span>
+<span id="L292">        .to_string();</span>
+<span id="L293">    let src = &quot;Packet :: union { Packet(i32) } make :: i32 -&gt; Packet { (x) =&gt; Packet(x) } main :: () =&gt; trace(make(7));&quot;;</span>
+<span id="L294">    let offsets = src</span>
+<span id="L295">        .match_indices(&quot;Packet&quot;)</span>
+<span id="L296">        .map(|(i, _)| i)</span>
+<span id="L297">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L298">    let replies = run(vec![</span>
+<span id="L299">        init(),</span>
+<span id="L300">        open(&amp;url, src),</span>
+<span id="L301">        request(1, &quot;definition&quot;, &amp;url, offsets[2]),</span>
+<span id="L302">        request(2, &quot;definition&quot;, &amp;url, offsets[3]),</span>
+<span id="L303">        request(3, &quot;references&quot;, &amp;url, offsets[0]),</span>
+<span id="L304">        request(4, &quot;hover&quot;, &amp;url, src.find(&quot;trace&quot;).unwrap()),</span>
+<span id="L305">        stop(),</span>
+<span id="L306">        exit(),</span>
+<span id="L307">    ]);</span>
+<span id="L308">    assert_eq!(</span>
+<span id="L309">        response(&amp;replies, 1)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L310">        offsets[0]</span>
+<span id="L311">    );</span>
+<span id="L312">    assert_eq!(</span>
+<span id="L313">        response(&amp;replies, 2)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L314">        offsets[1]</span>
+<span id="L315">    );</span>
+<span id="L316">    assert_eq!(response(&amp;replies, 3).as_array().unwrap().len(), 2);</span>
+<span id="L317">    assert!(</span>
+<span id="L318">        response(&amp;replies, 4)[&quot;contents&quot;][&quot;value&quot;]</span>
+<span id="L319">            .as_str()</span>
+<span id="L320">            .unwrap()</span>
+<span id="L321">            .contains(&quot;IO&quot;)</span>
+<span id="L322">    );</span>
+<span id="L323">}</span>
+<span id="L324"></span>
+<span id="L325">#[test]</span>
+<span id="L326">fn nested_bindings_do_not_capture_their_initializer() {</span>
+<span id="L327">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L328">    let url = url::Url::from_file_path(tmp.path().join(&quot;new.eidos&quot;))</span>
+<span id="L329">        .unwrap()</span>
+<span id="L330">        .to_string();</span>
+<span id="L331">    let src = &quot;main :: () { x := 1; x := x + 1; x }&quot;;</span>
+<span id="L332">    let positions = src.match_indices('x').map(|(i, _)| i).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L333">    let result = run(vec![</span>
+<span id="L334">        init(),</span>
+<span id="L335">        open(&amp;url, src),</span>
+<span id="L336">        request(1, &quot;definition&quot;, &amp;url, positions[2]),</span>
+<span id="L337">        request(2, &quot;references&quot;, &amp;url, positions[3]),</span>
+<span id="L338">        request(3, &quot;definition&quot;, &amp;url, positions[3]),</span>
+<span id="L339">        stop(),</span>
+<span id="L340">        exit(),</span>
+<span id="L341">    ]);</span>
+<span id="L342">    assert_eq!(</span>
+<span id="L343">        response(&amp;result, 1)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L344">        positions[0]</span>
+<span id="L345">    );</span>
+<span id="L346">    assert_eq!(response(&amp;result, 2).as_array().unwrap().len(), 2);</span>
+<span id="L347">    assert_eq!(</span>
+<span id="L348">        response(&amp;result, 3)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L349">        positions[1]</span>
+<span id="L350">    );</span>
+<span id="L351">}</span>
+<span id="L352"></span>
+<span id="L353">#[test]</span>
+<span id="L354">fn malformed_json_and_unsupported_methods_do_not_break_framing() {</span>
+<span id="L355">    let mut input = frame(&quot;{&quot;);</span>
+<span id="L356">    for item in [</span>
+<span id="L357">        rpc(1, &quot;unknown&quot;, Value::Null),</span>
+<span id="L358">        init(),</span>
+<span id="L359">        rpc(2, &quot;unknown&quot;, Value::Null),</span>
+<span id="L360">        stop(),</span>
+<span id="L361">        exit(),</span>
+<span id="L362">    ] {</span>
+<span id="L363">        input += &amp;frame(&amp;item.to_string());</span>
+<span id="L364">    }</span>
+<span id="L365">    let mut bytes = vec![];</span>
+<span id="L366">    assert!(eidosc::lsp::serve(input.as_bytes(), &amp;mut bytes).unwrap());</span>
+<span id="L367">    let output = messages(&amp;bytes);</span>
+<span id="L368">    assert_eq!(output[0][&quot;error&quot;][&quot;code&quot;], -32700);</span>
+<span id="L369">    assert_eq!(output[1][&quot;error&quot;][&quot;code&quot;], -32002);</span>
+<span id="L370">    assert_eq!(output[3][&quot;error&quot;][&quot;code&quot;], -32601);</span>
+<span id="L371">    assert!(!eidosc::lsp::serve(frame(&amp;exit().to_string()).as_bytes(), vec![]).unwrap());</span>
+<span id="L372">}</span>
+<span id="L373"></span>
+<span id="L374">fn checked_position(version: &amp;str, pos: &amp;Value) -&gt; (usize, usize) {</span>
+<span id="L375">    let line = pos[&quot;line&quot;].as_u64().unwrap() as usize;</span>
+<span id="L376">    let col = pos[&quot;character&quot;].as_u64().unwrap() as usize;</span>
+<span id="L377">    let lines = version.replace(&quot;\r\n&quot;, &quot;\n&quot;).replace('\r', &quot;\n&quot;);</span>
+<span id="L378">    let text = lines.split('\n').nth(line).unwrap();</span>
+<span id="L379">    // Count only legal UTF-16 cursor boundaries, including end of line.</span>
+<span id="L380">    assert!(</span>
+<span id="L381">        text.char_indices()</span>
+<span id="L382">            .map(|(i, _)| i)</span>
+<span id="L383">            .chain([text.len()])</span>
+<span id="L384">            .any(|end| text[..end].encode_utf16().count() == col),</span>
+<span id="L385">        &quot;{pos} in {version:?}&quot;</span>
+<span id="L386">    );</span>
+<span id="L387">    (line, col)</span>
+<span id="L388">}</span>
+<span id="L389"></span>
+<span id="L390">#[test]</span>
+<span id="L391">fn incomplete_unicode_edits_keep_diagnostics_in_their_own_snapshot() {</span>
+<span id="L392">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L393">    let uri = url::Url::from_file_path(tmp.path().join(&quot;编辑.eidos&quot;))</span>
+<span id="L394">        .unwrap()</span>
+<span id="L395">        .to_string();</span>
+<span id="L396">    let start = &quot;id :: (x) =&gt; x;\r\n&quot;;</span>
+<span id="L397">    let end = &quot;\r\nnext :: () =&gt; id(42);\r&quot;;</span>
+<span id="L398">    let good = r#&quot;main :: () =&gt; (&quot;🌙一&quot;,next());&quot;#;</span>
+<span id="L399">    let snapshot = |line: &amp;str| format!(&quot;{start}{line}{end}&quot;);</span>
+<span id="L400">    let mut versions = vec![snapshot(good)];</span>
+<span id="L401">    let mut input = vec![init(), open(&amp;uri, &amp;versions[0])];</span>
+<span id="L402">    let mut previous = good.to_owned();</span>
+<span id="L403">    let mut edit = |line: &amp;str| {</span>
+<span id="L404">        let common = line</span>
+<span id="L405">            .chars()</span>
+<span id="L406">            .zip(previous.chars())</span>
+<span id="L407">            .take_while(|(a, b)| a == b)</span>
+<span id="L408">            .map(|(c, _)| c.len_utf8())</span>
+<span id="L409">            .sum::&lt;usize&gt;();</span>
+<span id="L410">        versions.push(snapshot(line));</span>
+<span id="L411">        let version = versions.len();</span>
+<span id="L412">        let change = json!({</span>
+<span id="L413">            &quot;range&quot;:{&quot;start&quot;:{&quot;line&quot;:1,&quot;character&quot;:previous[..common].encode_utf16().count()},</span>
+<span id="L414">                     &quot;end&quot;:{&quot;line&quot;:1,&quot;character&quot;:previous.encode_utf16().count()}},</span>
+<span id="L415">            &quot;text&quot;:&amp;line[common..]</span>
+<span id="L416">        });</span>
+<span id="L417">        input.push(rpc(</span>
+<span id="L418">            -1,</span>
+<span id="L419">            &quot;textDocument/didChange&quot;,</span>
+<span id="L420">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:uri,&quot;version&quot;:version},&quot;contentChanges&quot;:[change]}),</span>
+<span id="L421">        ));</span>
+<span id="L422">        input.push(request(1000 + version as i32, &quot;documentSymbol&quot;, &amp;uri, 0));</span>
+<span id="L423">        previous = line.to_owned();</span>
+<span id="L424">    };</span>
+<span id="L425">    for snippet in [</span>
+<span id="L426">        r#&quot;main :: () { s := &quot;🍊字\&quot;&quot;; (s, id(1)) }&quot;#,</span>
+<span id="L427">        r#&quot;main :: () =&gt; &quot;字🌕&quot; + λ(1);&quot;#,</span>
+<span id="L428">        &quot;main :: () { \0 } } @derive(Functor)&quot;,</span>
+<span id="L429">        &quot;test :: (forall a. a -&gt; a) -&gt; i32 { (f) =&gt; f(1) }&quot;,</span>
+<span id="L430">        &quot;Nested :: module { pub x :: () =&gt; (1, 2); }&quot;,</span>
+<span id="L431">        good,</span>
+<span id="L432">    ] {</span>
+<span id="L433">        for end in snippet</span>
+<span id="L434">            .char_indices()</span>
+<span id="L435">            .map(|(i, _)| i)</span>
+<span id="L436">            .chain([snippet.len()])</span>
+<span id="L437">        {</span>
+<span id="L438">            edit(&amp;snippet[..end]);</span>
+<span id="L439">        }</span>
+<span id="L440">    }</span>
+<span id="L441">    input.extend([stop(), exit()]);</span>
+<span id="L442">    let framed = input</span>
+<span id="L443">        .iter()</span>
+<span id="L444">        .map(|v| frame(&amp;v.to_string()))</span>
+<span id="L445">        .collect::&lt;String&gt;();</span>
+<span id="L446">    let mut bytes = vec![];</span>
+<span id="L447">    assert!(eidosc::lsp::serve(framed.as_bytes(), &amp;mut bytes).unwrap());</span>
+<span id="L448">    let replies = messages(&amp;bytes);</span>
+<span id="L449">    let reports = replies</span>
+<span id="L450">        .iter()</span>
+<span id="L451">        .filter(|v| v[&quot;method&quot;] == &quot;textDocument/publishDiagnostics&quot;)</span>
+<span id="L452">        .map(|v| &amp;v[&quot;params&quot;])</span>
+<span id="L453">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L454">    assert_eq!(reports.len(), versions.len());</span>
+<span id="L455">    let mut failed = 0;</span>
+<span id="L456">    for (index, (report, text)) in reports.iter().zip(&amp;versions).enumerate() {</span>
+<span id="L457">        assert_eq!(report[&quot;uri&quot;], uri);</span>
+<span id="L458">        assert_eq!(report[&quot;version&quot;], index + 1);</span>
+<span id="L459">        let errors = report[&quot;diagnostics&quot;].as_array().unwrap();</span>
+<span id="L460">        failed += usize::from(!errors.is_empty());</span>
+<span id="L461">        for item in errors {</span>
+<span id="L462">            let range = &amp;item[&quot;range&quot;];</span>
+<span id="L463">            assert!(</span>
+<span id="L464">                checked_position(text, &amp;range[&quot;start&quot;]) &lt;= checked_position(text, &amp;range[&quot;end&quot;])</span>
+<span id="L465">            );</span>
+<span id="L466">        }</span>
+<span id="L467">        if index &gt; 0 {</span>
+<span id="L468">            let symbols = response(&amp;replies, 1001 + index as i32).as_array().unwrap();</span>
+<span id="L469">            assert!(</span>
+<span id="L470">                symbols.iter().any(|s| s[&quot;name&quot;] == &quot;id&quot;),</span>
+<span id="L471">                &quot;{text:?} {symbols:?}&quot;</span>
+<span id="L472">            );</span>
+<span id="L473">        }</span>
+<span id="L474">    }</span>
+<span id="L475">    assert!(failed &gt; 0);</span>
+<span id="L476">    assert_eq!(reports.last().unwrap()[&quot;diagnostics&quot;], json!([]));</span>
+<span id="L477">    let symbols = response(&amp;replies, 1000 + versions.len() as i32)</span>
+<span id="L478">        .as_array()</span>
+<span id="L479">        .unwrap();</span>
+<span id="L480">    assert!(symbols.iter().any(|s| s[&quot;name&quot;] == &quot;next&quot;));</span>
+<span id="L481">    assert!(symbols.iter().any(|s| s[&quot;name&quot;] == &quot;main&quot;));</span>
+<span id="L482">}</span>
+<span id="L483"></span>
+<span id="L484">#[test]</span>
+<span id="L485">fn missing_braces_do_not_hide_siblings_or_export_declarations_from_balanced_blocks() {</span>
+<span id="L486">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L487">    let url = url::Url::from_file_path(tmp.path().join(&quot;scopes.eidos&quot;))</span>
+<span id="L488">        .unwrap()</span>
+<span id="L489">        .to_string();</span>
+<span id="L490">    let broken = &quot;Outer :: module {\r\n    broken :: () {\r\n        1\r\n    sibling :: () =&gt; 42;\r\nmain :: () =&gt; 7;&quot;;</span>
+<span id="L491">    let balanced =</span>
+<span id="L492">        &quot;Outer :: module {\nfirst :: () =&gt; 1;\nsecond :: () =&gt; first();\n}\nmain :: () =&gt; 7;&quot;;</span>
+<span id="L493">    assert_eq!(eidosc::check(broken).unwrap_err().code, &quot;E001&quot;);</span>
+<span id="L494">    eidosc::check(balanced).unwrap();</span>
+<span id="L495">    let replies = run(vec![</span>
+<span id="L496">        init(),</span>
+<span id="L497">        open(&amp;url, broken),</span>
+<span id="L498">        request(1, &quot;documentSymbol&quot;, &amp;url, 0),</span>
+<span id="L499">        rpc(</span>
+<span id="L500">            -1,</span>
+<span id="L501">            &quot;textDocument/didChange&quot;,</span>
+<span id="L502">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:balanced}]}),</span>
+<span id="L503">        ),</span>
+<span id="L504">        request(2, &quot;documentSymbol&quot;, &amp;url, 0),</span>
+<span id="L505">        stop(),</span>
+<span id="L506">        exit(),</span>
+<span id="L507">    ]);</span>
+<span id="L508">    let names = |id| {</span>
+<span id="L509">        response(&amp;replies, id)</span>
+<span id="L510">            .as_array()</span>
+<span id="L511">            .unwrap()</span>
+<span id="L512">            .iter()</span>
+<span id="L513">            .map(|s| s[&quot;name&quot;].as_str().unwrap())</span>
+<span id="L514">            .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L515">    };</span>
+<span id="L516">    assert_eq!(names(1), [&quot;Outer&quot;, &quot;Outer.broken&quot;, &quot;Outer.sibling&quot;, &quot;main&quot;]);</span>
+<span id="L517">    assert_eq!(names(2), [&quot;Outer&quot;, &quot;Outer.first&quot;, &quot;Outer.second&quot;, &quot;main&quot;]);</span>
+<span id="L518">    let reports = replies</span>
+<span id="L519">        .iter()</span>
+<span id="L520">        .filter(|r| r[&quot;method&quot;] == &quot;textDocument/publishDiagnostics&quot;)</span>
+<span id="L521">        .map(|r| &amp;r[&quot;params&quot;][&quot;diagnostics&quot;])</span>
+<span id="L522">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L523">    assert!(</span>
+<span id="L524">        reports[0]</span>
+<span id="L525">            .as_array()</span>
+<span id="L526">            .unwrap()</span>
+<span id="L527">            .iter()</span>
+<span id="L528">            .any(|d| d[&quot;range&quot;][&quot;start&quot;][&quot;line&quot;] == 4)</span>
+<span id="L529">    );</span>
+<span id="L530">    assert_eq!(reports[1], &amp;json!([]));</span>
+<span id="L531">}</span>
+<span id="L532"></span>
+<span id="L533">#[test]</span>
+<span id="L534">fn macro_bindings_resolve_against_the_expanded_scope_and_keep_source_offsets() {</span>
+<span id="L535">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L536">    let url = url::Url::from_file_path(tmp.path().join(&quot;syntax.eidos&quot;))</span>
+<span id="L537">        .unwrap()</span>
+<span id="L538">        .to_string();</span>
+<span id="L539">    let src = &quot;main :: () { _ := \&quot;💬\&quot;; x := 1; (@collect{ x &lt;- [x]; x &lt;- range(x,3); x },@do{ x &lt;- Some(x); Some(x) },x) }&quot;;</span>
+<span id="L540">    let x = src</span>
+<span id="L541">        .match_indices('x')</span>
+<span id="L542">        .map(|(at, _)| src[..at].encode_utf16().count())</span>
+<span id="L543">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L544">    let mut items = vec![init(), open(&amp;url, src)];</span>
+<span id="L545">    for (k, &amp;at) in x.iter().enumerate() {</span>
+<span id="L546">        items.push(request(1 + k as i32, &quot;definition&quot;, &amp;url, at));</span>
+<span id="L547">    }</span>
+<span id="L548">    items.push(request(20, &quot;references&quot;, &amp;url, x[1]));</span>
+<span id="L549">    items.push(request(21, &quot;references&quot;, &amp;url, x[0]));</span>
+<span id="L550">    items.push(request(22, &quot;hover&quot;, &amp;url, x[6]));</span>
+<span id="L551">    items.extend([stop(), exit()]);</span>
+<span id="L552">    let replies = run(items);</span>
+<span id="L553">    for (k, owner) in [0, 1, 0, 3, 1, 3, 6, 0, 6, 0].into_iter().enumerate() {</span>
+<span id="L554">        assert_eq!(</span>
+<span id="L555">            response(&amp;replies, 1 + k as i32)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L556">            x[owner],</span>
+<span id="L557">            &quot;binding {k}: {replies:?}&quot;</span>
+<span id="L558">        );</span>
+<span id="L559">    }</span>
+<span id="L560">    assert_eq!(response(&amp;replies, 20).as_array().unwrap().len(), 2);</span>
+<span id="L561">    assert_eq!(response(&amp;replies, 21).as_array().unwrap().len(), 4);</span>
+<span id="L562">    assert_eq!(response(&amp;replies, 22)[&quot;contents&quot;][&quot;value&quot;], &quot;x :: i32&quot;);</span>
+<span id="L563">}</span>
+<span id="L564"></span>
+<span id="L565">#[test]</span>
+<span id="L566">fn delimiter_recovery_preserves_the_enclosing_module_and_its_siblings() {</span>
+<span id="L567">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L568">    let url = url::Url::from_file_path(tmp.path().join(&quot;nested.eidos&quot;))</span>
+<span id="L569">        .unwrap()</span>
+<span id="L570">        .to_string();</span>
+<span id="L571">    for broken in [&quot;{ get([1,2&quot;, &quot;{ get([1,2),0) }&quot;, &quot;{ [1,2} ]&quot;, &quot;{ [1,2]&quot;] {</span>
+<span id="L572">        let src = format!(</span>
+<span id="L573">            &quot;M :: module {{\r\n    bad :: () {broken}\r\n    pub next :: () =&gt; 42;\r\n}}\r\nmain :: () =&gt; M.next();&quot;</span>
+<span id="L574">        );</span>
+<span id="L575">        assert!(eidosc::check(&amp;src).is_err());</span>
+<span id="L576">        let replies = run(vec![</span>
+<span id="L577">            init(),</span>
+<span id="L578">            open(&amp;url, &amp;src),</span>
+<span id="L579">            request(1, &quot;documentSymbol&quot;, &amp;url, 0),</span>
+<span id="L580">            stop(),</span>
+<span id="L581">            exit(),</span>
+<span id="L582">        ]);</span>
+<span id="L583">        let names = response(&amp;replies, 1)</span>
+<span id="L584">            .as_array()</span>
+<span id="L585">            .unwrap()</span>
+<span id="L586">            .iter()</span>
+<span id="L587">            .map(|s| s[&quot;name&quot;].as_str().unwrap())</span>
+<span id="L588">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L589">        assert_eq!(names, [&quot;M&quot;, &quot;M.bad&quot;, &quot;M.next&quot;, &quot;main&quot;], &quot;{src}&quot;);</span>
+<span id="L590">    }</span>
+<span id="L591">}</span>
+<span id="L592"></span>
+<span id="L593">fn rename(id: i32, uri: &amp;str, at: usize, name: &amp;str) -&gt; Value {</span>
+<span id="L594">    let mut req = request(id, &quot;rename&quot;, uri, at);</span>
+<span id="L595">    req[&quot;params&quot;][&quot;newName&quot;] = json!(name);</span>
+<span id="L596">    req</span>
+<span id="L597">}</span>
+<span id="L598"></span>
+<span id="L599">#[test]</span>
+<span id="L600">fn rename_uses_the_current_unicode_buffers_and_versions_without_touching_disk() {</span>
+<span id="L601">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L602">    let root = tmp.path();</span>
+<span id="L603">    fs::write(</span>
+<span id="L604">        root.join(&quot;Eidos.toml&quot;),</span>
+<span id="L605">        &quot;[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\n[modules]\nMath='math.eidos'&quot;,</span>
+<span id="L606">    )</span>
+<span id="L607">    .unwrap();</span>
+<span id="L608">    let url = |name: &amp;str| {</span>
+<span id="L609">        url::Url::from_file_path(root.join(name))</span>
+<span id="L610">            .unwrap()</span>
+<span id="L611">            .to_string()</span>
+<span id="L612">    };</span>
+<span id="L613">    let main = url(&quot;main.eidos&quot;);</span>
+<span id="L614">    let math = url(&quot;math.eidos&quot;);</span>
+<span id="L615">    let text = r#&quot;main :: () =&gt; (&quot;🌙add&quot;,Math.add(40),Math.add(1)); // add&quot;#;</span>
+<span id="L616">    let module = &quot;pub add :: i32 -&gt; i32 { (n) =&gt; n+2 }&quot;;</span>
+<span id="L617">    fs::write(root.join(&quot;main.eidos&quot;), &quot;main :: () =&gt; 1;&quot;).unwrap();</span>
+<span id="L618">    fs::write(root.join(&quot;math.eidos&quot;), module).unwrap();</span>
+<span id="L619">    let col = text[..text.find(&quot;add(40)&quot;).unwrap()].encode_utf16().count();</span>
+<span id="L620">    let mut setup = init();</span>
+<span id="L621">    setup[&quot;params&quot;][&quot;capabilities&quot;][&quot;workspace&quot;][&quot;workspaceEdit&quot;][&quot;documentChanges&quot;] = json!(true);</span>
+<span id="L622">    let replies = run(vec![</span>
+<span id="L623">        setup,</span>
+<span id="L624">        open(&amp;main, text),</span>
+<span id="L625">        request(1, &quot;prepareRename&quot;, &amp;main, col + 2),</span>
+<span id="L626">        rename(2, &amp;main, col, &quot;offset&quot;),</span>
+<span id="L627">        request(3, &quot;references&quot;, &amp;main, col),</span>
+<span id="L628">        stop(),</span>
+<span id="L629">        exit(),</span>
+<span id="L630">    ]);</span>
+<span id="L631">    assert_eq!(</span>
+<span id="L632">        response(&amp;replies, 0)[&quot;capabilities&quot;][&quot;renameProvider&quot;][&quot;prepareProvider&quot;],</span>
+<span id="L633">        true</span>
+<span id="L634">    );</span>
+<span id="L635">    let prepared = response(&amp;replies, 1);</span>
+<span id="L636">    assert_eq!(prepared[&quot;placeholder&quot;], &quot;add&quot;);</span>
+<span id="L637">    assert_eq!(prepared[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;], col);</span>
+<span id="L638">    assert_eq!(prepared[&quot;range&quot;][&quot;end&quot;][&quot;character&quot;], col + 3);</span>
+<span id="L639">    let docs = response(&amp;replies, 2)[&quot;documentChanges&quot;].as_array().unwrap();</span>
+<span id="L640">    assert_eq!(docs.len(), 2);</span>
+<span id="L641">    assert_eq!(docs[0][&quot;textDocument&quot;], json!({&quot;uri&quot;:main,&quot;version&quot;:1}));</span>
+<span id="L642">    assert_eq!(docs[0][&quot;edits&quot;].as_array().unwrap().len(), 2);</span>
+<span id="L643">    assert_eq!(docs[0][&quot;edits&quot;][0][&quot;range&quot;], prepared[&quot;range&quot;]);</span>
+<span id="L644">    assert_eq!(docs[1][&quot;textDocument&quot;], json!({&quot;uri&quot;:math,&quot;version&quot;:null}));</span>
+<span id="L645">    assert_eq!(docs[1][&quot;edits&quot;][0][&quot;newText&quot;], &quot;offset&quot;);</span>
+<span id="L646">    assert_eq!(response(&amp;replies, 3).as_array().unwrap().len(), 3);</span>
+<span id="L647">    assert_eq!(fs::read_to_string(root.join(&quot;math.eidos&quot;)).unwrap(), module);</span>
+<span id="L648">    assert_eq!(</span>
+<span id="L649">        fs::read_to_string(root.join(&quot;main.eidos&quot;)).unwrap(),</span>
+<span id="L650">        &quot;main :: () =&gt; 1;&quot;</span>
+<span id="L651">    );</span>
+<span id="L652">}</span>
+<span id="L653"></span>
+<span id="L654">#[test]</span>
+<span id="L655">fn local_rename_checks_binding_identity_in_both_directions() {</span>
+<span id="L656">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L657">    let url = url::Url::from_file_path(tmp.path().join(&quot;scope.eidos&quot;))</span>
+<span id="L658">        .unwrap()</span>
+<span id="L659">        .to_string();</span>
+<span id="L660">    let text = &quot;main :: () { x := 2; y := 3; x+y }&quot;;</span>
+<span id="L661">    let x = text.find('x').unwrap();</span>
+<span id="L662">    let y = text.find('y').unwrap();</span>
+<span id="L663">    let replies = run(vec![</span>
+<span id="L664">        init(),</span>
+<span id="L665">        open(&amp;url, text),</span>
+<span id="L666">        rename(1, &amp;url, x, &quot;number&quot;),</span>
+<span id="L667">        rename(2, &amp;url, x, &quot;y&quot;),</span>
+<span id="L668">        rename(3, &amp;url, y, &quot;x&quot;),</span>
+<span id="L669">        rename(4, &amp;url, x, &quot;foo.bar&quot;),</span>
+<span id="L670">        rename(5, &amp;url, x, &quot;if&quot;),</span>
+<span id="L671">        rename(6, &amp;url, x, &quot;_&quot;),</span>
+<span id="L672">        rename(7, &amp;url, x, &quot;x&quot;),</span>
+<span id="L673">        stop(),</span>
+<span id="L674">        exit(),</span>
+<span id="L675">    ]);</span>
+<span id="L676">    let edits = response(&amp;replies, 1)[&quot;changes&quot;][&amp;url].as_array().unwrap();</span>
+<span id="L677">    assert_eq!(edits.len(), 2);</span>
+<span id="L678">    assert_eq!(</span>
+<span id="L679">        edits[1][&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L680">        text.rfind('x').unwrap()</span>
+<span id="L681">    );</span>
+<span id="L682">    for id in 2..=6 {</span>
+<span id="L683">        let err = &amp;replies.iter().find(|r| r[&quot;id&quot;] == id).unwrap()[&quot;error&quot;];</span>
+<span id="L684">        assert!(err[&quot;message&quot;].is_string(), &quot;{id}: {replies:?}&quot;);</span>
+<span id="L685">        if id &lt;= 3 {</span>
+<span id="L686">            assert!(err[&quot;message&quot;].as_str().unwrap().contains(&quot;binding&quot;));</span>
+<span id="L687">        }</span>
+<span id="L688">    }</span>
+<span id="L689">    assert_eq!(response(&amp;replies, 7), &amp;Value::Null);</span>
+<span id="L690">}</span>
+<span id="L691"></span>
+<span id="L692">#[test]</span>
+<span id="L693">fn rename_distinguishes_macro_binders_types_constructors_and_protocol_methods() {</span>
+<span id="L694">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L695">    let url = url::Url::from_file_path(tmp.path().join(&quot;names.eidos&quot;))</span>
+<span id="L696">        .unwrap()</span>
+<span id="L697">        .to_string();</span>
+<span id="L698">    let src = &quot;Packet :: union { Packet(i32) } Extract :: protocol(a:Type) { read: a -&gt; i32; } impl Extract(Packet) { read :: match { (Packet(n)) =&gt; n } } main :: () { x := 7; @collect{ x &lt;- [x]; read(Packet(x)) } }&quot;;</span>
+<span id="L699">    let positions = |word: &amp;str| src.match_indices(word).map(|(i, _)| i).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L700">    let packets = positions(&quot;Packet&quot;);</span>
+<span id="L701">    let x = positions(&quot;x &quot;)</span>
+<span id="L702">        .into_iter()</span>
+<span id="L703">        .filter(|i| src.as_bytes()[i - 1] == b' ')</span>
+<span id="L704">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L705">    let replies = run(vec![</span>
+<span id="L706">        init(),</span>
+<span id="L707">        open(&amp;url, src),</span>
+<span id="L708">        rename(1, &amp;url, packets[0], &quot;Message&quot;),</span>
+<span id="L709">        rename(2, &amp;url, packets[1], &quot;Wrap&quot;),</span>
+<span id="L710">        rename(3, &amp;url, src.find(&quot;read&quot;).unwrap(), &quot;extract&quot;),</span>
+<span id="L711">        rename(4, &amp;url, x[1], &quot;byte&quot;),</span>
+<span id="L712">        stop(),</span>
+<span id="L713">        exit(),</span>
+<span id="L714">    ]);</span>
+<span id="L715">    let edits = |id| {</span>
+<span id="L716">        response(&amp;replies, id)[&quot;changes&quot;][&amp;url]</span>
+<span id="L717">            .as_array()</span>
+<span id="L718">            .unwrap()</span>
+<span id="L719">            .iter()</span>
+<span id="L720">            .map(|edit| edit[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;].as_u64().unwrap() as usize)</span>
+<span id="L721">            .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L722">    };</span>
+<span id="L723">    assert_eq!(edits(1), [packets[0], packets[2]]);</span>
+<span id="L724">    assert_eq!(edits(2), [packets[1], packets[3], packets[4]]);</span>
+<span id="L725">    assert_eq!(edits(3), positions(&quot;read&quot;));</span>
+<span id="L726">    assert_eq!(edits(4), [x[1], src.rfind('x').unwrap()]);</span>
+<span id="L727">}</span>
+<span id="L728"></span>
+<span id="L729">#[test]</span>
+<span id="L730">fn rename_respects_package_and_external_boundaries_and_requires_a_checked_snapshot() {</span>
+<span id="L731">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L732">    let dir = tmp.path();</span>
+<span id="L733">    fs::create_dir(dir.join(&quot;lib&quot;)).unwrap();</span>
+<span id="L734">    let manifest = &quot;[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\n&quot;;</span>
+<span id="L735">    fs::write(</span>
+<span id="L736">        dir.join(&quot;Eidos.toml&quot;),</span>
+<span id="L737">        format!(&quot;{manifest}[dependencies]\nLib={{path='lib',version='1'}}&quot;),</span>
+<span id="L738">    )</span>
+<span id="L739">    .unwrap();</span>
+<span id="L740">    fs::write(</span>
+<span id="L741">        dir.join(&quot;lib/Eidos.toml&quot;),</span>
+<span id="L742">        manifest.replace(&quot;'app'&quot;, &quot;'lib'&quot;),</span>
+<span id="L743">    )</span>
+<span id="L744">    .unwrap();</span>
+<span id="L745">    fs::write(</span>
+<span id="L746">        dir.join(&quot;lib/main.eidos&quot;),</span>
+<span id="L747">        &quot;pub add :: i32 -&gt; i32 { (x) =&gt; x+1 }&quot;,</span>
+<span id="L748">    )</span>
+<span id="L749">    .unwrap();</span>
+<span id="L750">    let text =</span>
+<span id="L751">        &quot;@export pub addOne :: i32 -&gt; i32 { (n) =&gt; Lib.add(n) } main :: () =&gt; trace(addOne(41));&quot;;</span>
+<span id="L752">    fs::write(dir.join(&quot;main.eidos&quot;), text).unwrap();</span>
+<span id="L753">    let url = url::Url::from_file_path(dir.join(&quot;main.eidos&quot;))</span>
+<span id="L754">        .unwrap()</span>
+<span id="L755">        .to_string();</span>
+<span id="L756">    let bad = rpc(</span>
+<span id="L757">        -1,</span>
+<span id="L758">        &quot;textDocument/didChange&quot;,</span>
+<span id="L759">        json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:&quot;main :: () =&gt; missing;&quot;}]}),</span>
+<span id="L760">    );</span>
+<span id="L761">    let replies = run(vec![</span>
+<span id="L762">        init(),</span>
+<span id="L763">        open(&amp;url, text),</span>
+<span id="L764">        request(1, &quot;prepareRename&quot;, &amp;url, text.find(&quot;addOne&quot;).unwrap()),</span>
+<span id="L765">        request(2, &quot;prepareRename&quot;, &amp;url, text.find(&quot;trace&quot;).unwrap()),</span>
+<span id="L766">        request(3, &quot;prepareRename&quot;, &amp;url, text.find(&quot;add(n)&quot;).unwrap()),</span>
+<span id="L767">        request(4, &quot;prepareRename&quot;, &amp;url, text.find(&quot;main&quot;).unwrap()),</span>
+<span id="L768">        bad,</span>
+<span id="L769">        request(5, &quot;prepareRename&quot;, &amp;url, 1),</span>
+<span id="L770">        stop(),</span>
+<span id="L771">        exit(),</span>
+<span id="L772">    ]);</span>
+<span id="L773">    assert_eq!(response(&amp;replies, 4)[&quot;placeholder&quot;], &quot;main&quot;);</span>
+<span id="L774">    for id in [1, 2, 3, 5] {</span>
+<span id="L775">        assert!(response(&amp;replies, id).is_null(), &quot;{id}: {replies:?}&quot;);</span>
+<span id="L776">    }</span>
+<span id="L777">}</span>
+<span id="L778"></span>
+<span id="L779">#[test]</span>
+<span id="L780">fn references_and_rename_edit_a_shared_source_once_for_all_its_modules() {</span>
+<span id="L781">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L782">    let root = tmp.path();</span>
+<span id="L783">    fs::write(</span>
+<span id="L784">        root.join(&quot;Eidos.toml&quot;),</span>
+<span id="L785">        &quot;[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\n[modules]\nA='same.eidos'\nB='same.eidos'&quot;,</span>
+<span id="L786">    ).unwrap();</span>
+<span id="L787">    let entry = &quot;pub step :: i32 -&gt; i32 { (x) =&gt; x+1 } main :: () =&gt; A.f(B.f(1));&quot;;</span>
+<span id="L788">    let shared = &quot;pub f :: i32 -&gt; i32 { (x) =&gt; step(step(x)) }&quot;;</span>
+<span id="L789">    fs::write(root.join(&quot;main.eidos&quot;), entry).unwrap();</span>
+<span id="L790">    fs::write(root.join(&quot;same.eidos&quot;), shared).unwrap();</span>
+<span id="L791">    let uri = |file: &amp;str| {</span>
+<span id="L792">        url::Url::from_file_path(root.join(file))</span>
+<span id="L793">            .unwrap()</span>
+<span id="L794">            .to_string()</span>
+<span id="L795">    };</span>
+<span id="L796">    let main = uri(&quot;main.eidos&quot;);</span>
+<span id="L797">    let same = uri(&quot;same.eidos&quot;);</span>
+<span id="L798">    let at = entry.find(&quot;step&quot;).unwrap();</span>
+<span id="L799">    let mut setup = init();</span>
+<span id="L800">    setup[&quot;params&quot;][&quot;capabilities&quot;][&quot;workspace&quot;][&quot;workspaceEdit&quot;][&quot;documentChanges&quot;] = json!(true);</span>
+<span id="L801">    let replies = run(vec![</span>
+<span id="L802">        setup,</span>
+<span id="L803">        open(&amp;main, entry),</span>
+<span id="L804">        request(1, &quot;references&quot;, &amp;main, at),</span>
+<span id="L805">        rename(2, &amp;main, at, &quot;increment&quot;),</span>
+<span id="L806">        request(3, &quot;prepareRename&quot;, &amp;main, entry.find(&quot;f(B&quot;).unwrap()),</span>
+<span id="L807">        stop(),</span>
+<span id="L808">        exit(),</span>
+<span id="L809">    ]);</span>
+<span id="L810">    let edits = response(&amp;replies, 2)[&quot;documentChanges&quot;].as_array().unwrap();</span>
+<span id="L811">    assert_eq!(edits.len(), 2, &quot;{edits:?}&quot;);</span>
+<span id="L812">    assert_eq!(edits[1][&quot;textDocument&quot;][&quot;uri&quot;], same);</span>
+<span id="L813">    assert_eq!(edits[1][&quot;edits&quot;].as_array().unwrap().len(), 2);</span>
+<span id="L814">    assert_eq!(response(&amp;replies, 1).as_array().unwrap().len(), 3);</span>
+<span id="L815">    assert_eq!(response(&amp;replies, 3), &amp;Value::Null);</span>
+<span id="L816">}</span>
+<span id="L817"></span>
+<span id="L818">fn signature_request(id: i32, url: &amp;str, text: &amp;str, prefix: &amp;str) -&gt; Value {</span>
+<span id="L819">    let end = text.find(prefix).unwrap() + prefix.len();</span>
+<span id="L820">    request(id, &quot;signatureHelp&quot;, url, text[..end].encode_utf16().count())</span>
+<span id="L821">}</span>
+<span id="L822"></span>
+<span id="L823">#[test]</span>
+<span id="L824">fn signature_help_tracks_applied_groups_nested_arguments_and_local_calls() {</span>
+<span id="L825">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L826">    let url = url::Url::from_file_path(tmp.path().join(&quot;签名.eidos&quot;))</span>
+<span id="L827">        .unwrap()</span>
+<span id="L828">        .to_string();</span>
+<span id="L829">    let text = r#&quot;add :: i32 -&gt; i32 -&gt; i32 { (a,b) =&gt; a+b } main :: () { f:=add(3); (&quot;🌙&quot;,add(1)(f(2)),add(f(3),4)) }&quot;#;</span>
+<span id="L830">    let mut setup = init();</span>
+<span id="L831">    setup[&quot;params&quot;][&quot;capabilities&quot;][&quot;textDocument&quot;][&quot;signatureHelp&quot;][&quot;signatureInformation&quot;][&quot;parameterInformation&quot;]</span>
+<span id="L832">        [&quot;labelOffsetSupport&quot;] = json!(true);</span>
+<span id="L833">    let replies = run(vec![</span>
+<span id="L834">        setup,</span>
+<span id="L835">        open(&amp;url, text),</span>
+<span id="L836">        signature_request(1, &amp;url, text, &quot;add(1)(&quot;),</span>
+<span id="L837">        signature_request(2, &amp;url, text, &quot;f(2&quot;),</span>
+<span id="L838">        signature_request(3, &amp;url, text, &quot;add(f(3),&quot;),</span>
+<span id="L839">        signature_request(4, &amp;url, text, &quot;add(f(3),4)&quot;),</span>
+<span id="L840">        signature_request(5, &amp;url, text, &quot;add(1&quot;),</span>
+<span id="L841">        stop(),</span>
+<span id="L842">        exit(),</span>
+<span id="L843">    ]);</span>
+<span id="L844">    assert_eq!(</span>
+<span id="L845">        response(&amp;replies, 0)[&quot;capabilities&quot;][&quot;signatureHelpProvider&quot;][&quot;triggerCharacters&quot;],</span>
+<span id="L846">        json!([&quot;(&quot;, &quot;,&quot;])</span>
+<span id="L847">    );</span>
+<span id="L848">    for id in [1, 3, 5] {</span>
+<span id="L849">        let helper = response(&amp;replies, id);</span>
+<span id="L850">        assert_eq!(</span>
+<span id="L851">            helper[&quot;activeParameter&quot;],</span>
+<span id="L852">            usize::from(id != 5),</span>
+<span id="L853">            &quot;{replies:#?}&quot;</span>
+<span id="L854">        );</span>
+<span id="L855">        let signature = &amp;helper[&quot;signatures&quot;][0];</span>
+<span id="L856">        assert_eq!(signature[&quot;label&quot;], &quot;add :: i32 -&gt; i32 -&gt; i32&quot;);</span>
+<span id="L857">        assert_eq!(</span>
+<span id="L858">            signature[&quot;parameters&quot;],</span>
+<span id="L859">            json!([{&quot;label&quot;:[7,10]},{&quot;label&quot;:[14,17]}])</span>
+<span id="L860">        );</span>
+<span id="L861">    }</span>
+<span id="L862">    assert_eq!(</span>
+<span id="L863">        response(&amp;replies, 2)[&quot;signatures&quot;][0][&quot;label&quot;],</span>
+<span id="L864">        &quot;f :: i32 -&gt; i32&quot;</span>
+<span id="L865">    );</span>
+<span id="L866">    assert!(response(&amp;replies, 4).is_null());</span>
+<span id="L867">}</span>
+<span id="L868"></span>
+<span id="L869">#[test]</span>
+<span id="L870">fn unfinished_calls_use_live_headers_and_preserve_effects_and_callback_types() {</span>
+<span id="L871">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L872">    let root = tmp.path();</span>
+<span id="L873">    fs::write(</span>
+<span id="L874">        root.join(&quot;Eidos.toml&quot;),</span>
+<span id="L875">        &quot;[package]\nname='app'\nversion='1.0.0'\nentry='main.eidos'\n[modules]\nApi='api.eidos'&quot;,</span>
+<span id="L876">    )</span>
+<span id="L877">    .unwrap();</span>
+<span id="L878">    let url = |p: &amp;str| url::Url::from_file_path(root.join(p)).unwrap().to_string();</span>
+<span id="L879">    let main = url(&quot;main.eidos&quot;);</span>
+<span id="L880">    let api = url(&quot;api.eidos&quot;);</span>
+<span id="L881">    fs::write(</span>
+<span id="L882">        root.join(&quot;api.eidos&quot;),</span>
+<span id="L883">        &quot;pub combine :: bool -&gt; bool { (x)=&gt;x }&quot;,</span>
+<span id="L884">    )</span>
+<span id="L885">    .unwrap();</span>
+<span id="L886">    let header = &quot;pub combine :: (i32 -&gt; i32) -&gt; (Text, Array(i32)) -&gt; i32 -&gt;{IO} i32 { (f,_,x) =&gt; trace(f(x)) }&quot;;</span>
+<span id="L887">    let text = r#&quot;main :: () =&gt; Api.combine(x =&gt; x, (&quot;字,)&quot;,[1,2]), get([1,2],&quot;#;</span>
+<span id="L888">    let replies = run(vec![</span>
+<span id="L889">        init(),</span>
+<span id="L890">        open(&amp;api, header),</span>
+<span id="L891">        open(&amp;main, text),</span>
+<span id="L892">        signature_request(1, &amp;main, text, &quot;[1,&quot;),</span>
+<span id="L893">        signature_request(2, &amp;main, text, &quot;[1,2]),&quot;),</span>
+<span id="L894">        signature_request(3, &amp;main, text, &quot;get([1,2],&quot;),</span>
+<span id="L895">        stop(),</span>
+<span id="L896">        exit(),</span>
+<span id="L897">    ]);</span>
+<span id="L898">    for id in [1, 2] {</span>
+<span id="L899">        let help = response(&amp;replies, id);</span>
+<span id="L900">        assert_eq!(help[&quot;activeParameter&quot;], id, &quot;{replies:#?}&quot;);</span>
+<span id="L901">        let signature = &amp;help[&quot;signatures&quot;][0];</span>
+<span id="L902">        assert_eq!(</span>
+<span id="L903">            signature[&quot;label&quot;],</span>
+<span id="L904">            &quot;Api.combine :: (i32 -&gt; i32) -&gt; (Text, Array(i32)) -&gt; i32 -&gt;{IO} i32&quot;</span>
+<span id="L905">        );</span>
+<span id="L906">        assert_eq!(</span>
+<span id="L907">            signature[&quot;parameters&quot;],</span>
+<span id="L908">            json!([{&quot;label&quot;:&quot;(i32 -&gt; i32)&quot;},{&quot;label&quot;:&quot;(Text, Array(i32))&quot;},{&quot;label&quot;:&quot;i32&quot;}])</span>
+<span id="L909">        );</span>
+<span id="L910">    }</span>
+<span id="L911">    assert_eq!(response(&amp;replies, 3)[&quot;activeParameter&quot;], 1);</span>
+<span id="L912">    assert_eq!(</span>
+<span id="L913">        response(&amp;replies, 3)[&quot;signatures&quot;][0][&quot;parameters&quot;][1][&quot;label&quot;],</span>
+<span id="L914">        &quot;i32&quot;</span>
+<span id="L915">    );</span>
+<span id="L916">}</span>
+<span id="L917"></span>
+<span id="L918">#[test]</span>
+<span id="L919">fn recovered_signature_help_never_publishes_an_invalid_document_as_checked() {</span>
+<span id="L920">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L921">    let url = url::Url::from_file_path(tmp.path().join(&quot;probe.eidos&quot;))</span>
+<span id="L922">        .unwrap()</span>
+<span id="L923">        .to_string();</span>
+<span id="L924">    let broken = &quot;pair :: (x,y) =&gt; (x,y); main :: () =&gt; pair(1,&quot;;</span>
+<span id="L925">    let fixed = &quot;pair :: (x,y,z) =&gt; (z,x,y); main :: () =&gt; pair(1,2,true);&quot;;</span>
+<span id="L926">    let replies = run(vec![</span>
+<span id="L927">        init(),</span>
+<span id="L928">        open(&amp;url, broken),</span>
+<span id="L929">        signature_request(1, &amp;url, broken, &quot;pair(1,&quot;),</span>
+<span id="L930">        request(2, &quot;prepareRename&quot;, &amp;url, 1),</span>
+<span id="L931">        rpc(</span>
+<span id="L932">            -1,</span>
+<span id="L933">            &quot;textDocument/didChange&quot;,</span>
+<span id="L934">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:fixed}]}),</span>
+<span id="L935">        ),</span>
+<span id="L936">        signature_request(3, &amp;url, fixed, &quot;pair(1,2,&quot;),</span>
+<span id="L937">        stop(),</span>
+<span id="L938">        exit(),</span>
+<span id="L939">    ]);</span>
+<span id="L940">    let label = |id| &amp;response(&amp;replies, id)[&quot;signatures&quot;][0][&quot;label&quot;];</span>
+<span id="L941">    assert_eq!(label(1), &quot;pair :: a -&gt; b -&gt; (a, b)&quot;);</span>
+<span id="L942">    assert_eq!(label(3), &quot;pair :: a -&gt; b -&gt; c -&gt; (c, a, b)&quot;);</span>
+<span id="L943">    let reports = replies</span>
+<span id="L944">        .iter()</span>
+<span id="L945">        .filter(|m| m[&quot;method&quot;] == &quot;textDocument/publishDiagnostics&quot;)</span>
+<span id="L946">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L947">    assert_eq!(reports.len(), 2);</span>
+<span id="L948">    assert!(</span>
+<span id="L949">        !reports[0][&quot;params&quot;][&quot;diagnostics&quot;]</span>
+<span id="L950">            .as_array()</span>
+<span id="L951">            .unwrap()</span>
+<span id="L952">            .is_empty()</span>
+<span id="L953">    );</span>
+<span id="L954">    assert_eq!(reports[1][&quot;params&quot;][&quot;diagnostics&quot;], json!([]));</span>
+<span id="L955">    assert!(</span>
+<span id="L956">        replies</span>
+<span id="L957">            .iter()</span>
+<span id="L958">            .any(|r| r[&quot;id&quot;] == 2 &amp;&amp; (r.get(&quot;error&quot;).is_some() || r[&quot;result&quot;].is_null()))</span>
+<span id="L959">    );</span>
+<span id="L960">}</span>
+<span id="L961"></span>
+<span id="L962">#[test]</span>
+<span id="L963">fn method_receivers_units_and_trailing_commas_count_as_applied_arguments() {</span>
+<span id="L964">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L965">    let url = url::Url::from_file_path(tmp.path().join(&quot;calls.eidos&quot;))</span>
+<span id="L966">        .unwrap()</span>
+<span id="L967">        .to_string();</span>
+<span id="L968">    let text = &quot;add :: i32 -&gt; i32 -&gt; i32 -&gt; i32 { (a,b,c)=&gt;a+b+c } start :: () -&gt; i32 -&gt; i32 { ((),x)=&gt;x } main :: () { x:=1; (x.add(2)(3), add(1,)(2,3), start()(4), x.add()(2,3)) }&quot;;</span>
+<span id="L969">    let replies = run(vec![</span>
+<span id="L970">        init(),</span>
+<span id="L971">        open(&amp;url, text),</span>
+<span id="L972">        signature_request(1, &amp;url, text, &quot;x.add(2)(&quot;),</span>
+<span id="L973">        signature_request(2, &amp;url, text, &quot;add(1,)(&quot;),</span>
+<span id="L974">        signature_request(3, &amp;url, text, &quot;start()(&quot;),</span>
+<span id="L975">        signature_request(4, &amp;url, text, &quot;x.add()(&quot;),</span>
+<span id="L976">        stop(),</span>
+<span id="L977">        exit(),</span>
+<span id="L978">    ]);</span>
+<span id="L979">    for (id, index) in [(1, 2), (2, 1), (3, 1), (4, 1)] {</span>
+<span id="L980">        assert_eq!(</span>
+<span id="L981">            response(&amp;replies, id)[&quot;activeParameter&quot;],</span>
+<span id="L982">            index,</span>
+<span id="L983">            &quot;{replies:#?}&quot;</span>
+<span id="L984">        );</span>
+<span id="L985">    }</span>
+<span id="L986">    assert!(</span>
+<span id="L987">        !replies.iter().any(|v| v[&quot;params&quot;][&quot;diagnostics&quot;]</span>
+<span id="L988">            .as_array()</span>
+<span id="L989">            .is_some_and(|d| !d.is_empty())),</span>
+<span id="L990">        &quot;{replies:?}&quot;</span>
+<span id="L991">    );</span>
+<span id="L992">}</span>
+<span id="L993"></span>
+<span id="L994">#[test]</span>
+<span id="L995">fn unfinished_local_application_uses_the_binding_in_the_active_buffer() {</span>
+<span id="L996">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L997">    let url = url::Url::from_file_path(tmp.path().join(&quot;partial.eidos&quot;))</span>
+<span id="L998">        .unwrap()</span>
+<span id="L999">        .to_string();</span>
+<span id="L1000">    let declarations =</span>
+<span id="L1001">        &quot;step :: bool -&gt; bool { (x)=&gt;x } add :: i32 -&gt; i32 -&gt; i32 -&gt; i32 { (x,y,z)=&gt;x+y+z }&quot;;</span>
+<span id="L1002">    for (fragment, index) in [</span>
+<span id="L1003">        (&quot;step(&quot;, 0),</span>
+<span id="L1004">        (&quot;step(1,&quot;, 1),</span>
+<span id="L1005">        (&quot;step() }&quot;, 0),</span>
+<span id="L1006">        (&quot;step(1, }&quot;, 1),</span>
+<span id="L1007">    ] {</span>
+<span id="L1008">        let text = format!(&quot;{declarations} main :: () {{ step := add(3); {fragment}&quot;);</span>
+<span id="L1009">        let cursor = text.find(&quot;; step(&quot;).unwrap() + &quot;; step(&quot;.len() + 2 * index;</span>
+<span id="L1010">        let replies = run(vec![</span>
+<span id="L1011">            init(),</span>
+<span id="L1012">            open(&amp;url, &amp;text),</span>
+<span id="L1013">            request(1, &quot;signatureHelp&quot;, &amp;url, cursor),</span>
+<span id="L1014">            stop(),</span>
+<span id="L1015">            exit(),</span>
+<span id="L1016">        ]);</span>
+<span id="L1017">        let help = response(&amp;replies, 1);</span>
+<span id="L1018">        assert_eq!(help[&quot;activeParameter&quot;], index, &quot;{fragment}: {replies:#?}&quot;);</span>
+<span id="L1019">        assert_eq!(help[&quot;signatures&quot;][0][&quot;label&quot;], &quot;step :: i32 -&gt; i32 -&gt; i32&quot;);</span>
+<span id="L1020">    }</span>
+<span id="L1021">}</span>
+<span id="L1022">#[test]</span>
+<span id="L1023">fn incomplete_macro_groups_keep_expanded_bindings_but_cannot_authorize_renames() {</span>
+<span id="L1024">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1025">    let url = url::Url::from_file_path(tmp.path().join(&quot;partial.eidos&quot;))</span>
+<span id="L1026">        .unwrap()</span>
+<span id="L1027">        .to_string();</span>
+<span id="L1028">    for src in [</span>
+<span id="L1029">        &quot;main :: () { x := 1; @collect{ x &lt;- [x]; x &lt;- range(x,3); x&quot;,</span>
+<span id="L1030">        &quot;main :: () { x := 1; @collect{ x &lt;- [x]; x &lt;- range(x,3); x } }\nbroken :: (&quot;,</span>
+<span id="L1031">    ] {</span>
+<span id="L1032">        let x = src.match_indices('x').map(|(i, _)| i).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L1033">        let replies = run(vec![</span>
+<span id="L1034">            init(),</span>
+<span id="L1035">            open(&amp;url, src),</span>
+<span id="L1036">            request(1, &quot;definition&quot;, &amp;url, x[5]),</span>
+<span id="L1037">            request(2, &quot;definition&quot;, &amp;url, x[4]),</span>
+<span id="L1038">            request(3, &quot;references&quot;, &amp;url, x[1]),</span>
+<span id="L1039">            request(4, &quot;hover&quot;, &amp;url, x[5]),</span>
+<span id="L1040">            request(5, &quot;prepareRename&quot;, &amp;url, x[5]),</span>
+<span id="L1041">            request(6, &quot;completion&quot;, &amp;url, x[5] + 1),</span>
+<span id="L1042">            stop(),</span>
+<span id="L1043">            exit(),</span>
+<span id="L1044">        ]);</span>
+<span id="L1045">        assert_eq!(</span>
+<span id="L1046">            response(&amp;replies, 1)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L1047">            x[3],</span>
+<span id="L1048">            &quot;{replies:?}&quot;</span>
+<span id="L1049">        );</span>
+<span id="L1050">        assert_eq!(response(&amp;replies, 2)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;], x[1]);</span>
+<span id="L1051">        assert_eq!(response(&amp;replies, 3).as_array().unwrap().len(), 2);</span>
+<span id="L1052">        assert_eq!(response(&amp;replies, 4)[&quot;contents&quot;][&quot;value&quot;], &quot;x :: i32&quot;);</span>
+<span id="L1053">        assert!(response(&amp;replies, 5).is_null());</span>
+<span id="L1054">        assert!(</span>
+<span id="L1055">            response(&amp;replies, 6)</span>
+<span id="L1056">                .as_array()</span>
+<span id="L1057">                .unwrap()</span>
+<span id="L1058">                .iter()</span>
+<span id="L1059">                .any(|v| v[&quot;label&quot;] == &quot;x&quot; &amp;&amp; v[&quot;detail&quot;] == &quot;i32&quot;)</span>
+<span id="L1060">        );</span>
+<span id="L1061">    }</span>
+<span id="L1062">}</span>
+<span id="L1063"></span>
+<span id="L1064">#[test]</span>
+<span id="L1065">fn macro_completion_survives_an_unresolved_prefix_and_derived_names_lead_to_fields() {</span>
+<span id="L1066">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1067">    let uri = url::Url::from_file_path(tmp.path().join(&quot;names.eidos&quot;))</span>
+<span id="L1068">        .unwrap()</span>
+<span id="L1069">        .to_string();</span>
+<span id="L1070">    let src = &quot;main :: () { @collect{ item &lt;- [1]; item + it&quot;;</span>
+<span id="L1071">    let replies = run(vec![</span>
+<span id="L1072">        init(),</span>
+<span id="L1073">        open(&amp;uri, src),</span>
+<span id="L1074">        request(1, &quot;completion&quot;, &amp;uri, src.len()),</span>
+<span id="L1075">        request(2, &quot;definition&quot;, &amp;uri, src.rfind(&quot;item&quot;).unwrap()),</span>
+<span id="L1076">        stop(),</span>
+<span id="L1077">        exit(),</span>
+<span id="L1078">    ]);</span>
+<span id="L1079">    assert!(</span>
+<span id="L1080">        response(&amp;replies, 1)</span>
+<span id="L1081">            .as_array()</span>
+<span id="L1082">            .unwrap()</span>
+<span id="L1083">            .iter()</span>
+<span id="L1084">            .any(|item| item[&quot;label&quot;] == &quot;item&quot;)</span>
+<span id="L1085">    );</span>
+<span id="L1086">    assert_eq!(</span>
+<span id="L1087">        response(&amp;replies, 2)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L1088">        src.find(&quot;item&quot;).unwrap()</span>
+<span id="L1089">    );</span>
+<span id="L1090">    let src = &quot;@derive(Accessors) Point :: union { Point(left: i32) } main :: () =&gt; Point.left(Point(42));&quot;;</span>
+<span id="L1091">    let replies = run(vec![</span>
+<span id="L1092">        init(),</span>
+<span id="L1093">        open(&amp;uri, src),</span>
+<span id="L1094">        request(3, &quot;definition&quot;, &amp;uri, src.rfind(&quot;left&quot;).unwrap()),</span>
+<span id="L1095">        stop(),</span>
+<span id="L1096">        exit(),</span>
+<span id="L1097">    ]);</span>
+<span id="L1098">    assert_eq!(</span>
+<span id="L1099">        response(&amp;replies, 3)[&quot;range&quot;][&quot;start&quot;][&quot;character&quot;],</span>
+<span id="L1100">        src.find(&quot;left&quot;).unwrap()</span>
+<span id="L1101">    );</span>
+<span id="L1102">}</span>
+<span id="L1103"></span>
+<span id="L1104">#[test]</span>
+<span id="L1105">fn incomplete_body_before_an_attribute_preserves_the_following_definition() {</span>
+<span id="L1106">    let temp = tempfile::tempdir().unwrap();</span>
+<span id="L1107">    let file = temp.path().join(&quot;input.eidos&quot;);</span>
+<span id="L1108">    let uri = url::Url::from_file_path(&amp;file).unwrap().to_string();</span>
+<span id="L1109">    let source =</span>
+<span id="L1110">        &quot;unfinished :: () {\n    x := 1;\n@noalloc\nanswer :: () =&gt; 42;\nmain :: () =&gt; answer();&quot;;</span>
+<span id="L1111">    fs::write(&amp;file, source).unwrap();</span>
+<span id="L1112">    let replies = run(vec![</span>
+<span id="L1113">        init(),</span>
+<span id="L1114">        open(&amp;uri, source),</span>
+<span id="L1115">        rpc(</span>
+<span id="L1116">            1,</span>
+<span id="L1117">            &quot;textDocument/definition&quot;,</span>
+<span id="L1118">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:uri},&quot;position&quot;:{&quot;line&quot;:4,&quot;character&quot;:15}}),</span>
+<span id="L1119">        ),</span>
+<span id="L1120">        stop(),</span>
+<span id="L1121">        exit(),</span>
+<span id="L1122">    ]);</span>
+<span id="L1123">    assert_eq!(response(&amp;replies, 1)[&quot;range&quot;][&quot;start&quot;][&quot;line&quot;], 3);</span>
+<span id="L1124">    assert!(eidosc::check(source).is_err());</span>
+<span id="L1125">}</span>
+<span id="L1126"></span>
+<span id="L1127">#[test]</span>
+<span id="L1128">fn editor_tree_semantics_and_repairs_use_the_live_snapshot() {</span>
+<span id="L1129">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1130">    let file = tmp.path().join(&quot;editor.eidos&quot;);</span>
+<span id="L1131">    fs::write(&amp;file, &quot;main :: () { 0 }&quot;).unwrap();</span>
+<span id="L1132">    let url = url::Url::from_file_path(file).unwrap().to_string();</span>
+<span id="L1133">    let source =</span>
+<span id="L1134">        &quot;// 🌙\r\nColor :: union { Red, Blue(i32) }\r\nid :: (x) =&gt; x;\r\nmain :: () { id(42) }&quot;;</span>
+<span id="L1135">    let broken = &quot;main :: () { x := 1 // 🌙\r\n x&quot;;</span>
+<span id="L1136">    let range = json!({&quot;start&quot;:{&quot;line&quot;:0,&quot;character&quot;:0},&quot;end&quot;:{&quot;line&quot;:3,&quot;character&quot;:25}});</span>
+<span id="L1137">    let actions = |id, only: Value| {</span>
+<span id="L1138">        rpc(</span>
+<span id="L1139">            id,</span>
+<span id="L1140">            &quot;textDocument/codeAction&quot;,</span>
+<span id="L1141">            json!({</span>
+<span id="L1142">                &quot;textDocument&quot;:{&quot;uri&quot;:url},&quot;range&quot;:{&quot;start&quot;:{&quot;line&quot;:0,&quot;character&quot;:0},&quot;end&quot;:{&quot;line&quot;:1,&quot;character&quot;:2}},</span>
+<span id="L1143">                &quot;context&quot;:{&quot;diagnostics&quot;:[],&quot;only&quot;:only}</span>
+<span id="L1144">            }),</span>
+<span id="L1145">        )</span>
+<span id="L1146">    };</span>
+<span id="L1147">    let replies = run(vec![</span>
+<span id="L1148">        rpc(</span>
+<span id="L1149">            0,</span>
+<span id="L1150">            &quot;initialize&quot;,</span>
+<span id="L1151">            json!({&quot;capabilities&quot;:{&quot;workspace&quot;:{&quot;workspaceEdit&quot;:{&quot;documentChanges&quot;:true}}}}),</span>
+<span id="L1152">        ),</span>
+<span id="L1153">        open(&amp;url, source),</span>
+<span id="L1154">        rpc(1, &quot;eidos/syntaxTree&quot;, json!({&quot;textDocument&quot;:{&quot;uri&quot;:url}})),</span>
+<span id="L1155">        request(2, &quot;semanticTokens/full&quot;, &amp;url, 0),</span>
+<span id="L1156">        rpc(</span>
+<span id="L1157">            3,</span>
+<span id="L1158">            &quot;textDocument/inlayHint&quot;,</span>
+<span id="L1159">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:url},&quot;range&quot;:range}),</span>
+<span id="L1160">        ),</span>
+<span id="L1161">        rpc(</span>
+<span id="L1162">            -1,</span>
+<span id="L1163">            &quot;textDocument/didChange&quot;,</span>
+<span id="L1164">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;version&quot;:2},&quot;contentChanges&quot;:[{&quot;text&quot;:broken}]}),</span>
+<span id="L1165">        ),</span>
+<span id="L1166">        actions(4, json!([&quot;source.fixAll&quot;])),</span>
+<span id="L1167">        actions(5, json!([&quot;quickfix&quot;])),</span>
+<span id="L1168">        rpc(6, &quot;eidos/syntaxTree&quot;, json!({&quot;textDocument&quot;:{&quot;uri&quot;:url}})),</span>
+<span id="L1169">        stop(),</span>
+<span id="L1170">        exit(),</span>
+<span id="L1171">    ]);</span>
+<span id="L1172">    let tree = response(&amp;replies, 1);</span>
+<span id="L1173">    assert_eq!(tree[&quot;errors&quot;], 0);</span>
+<span id="L1174">    let nodes = tree[&quot;nodes&quot;].as_array().unwrap();</span>
+<span id="L1175">    let blue = nodes.iter().find(|n| n[&quot;label&quot;] == &quot;Blue&quot;).unwrap();</span>
+<span id="L1176">    assert_eq!(blue[&quot;arity&quot;], 1);</span>
+<span id="L1177">    assert_eq!(</span>
+<span id="L1178">        blue[&quot;start&quot;],</span>
+<span id="L1179">        source[..source.find(&quot;Blue&quot;).unwrap()]</span>
+<span id="L1180">            .encode_utf16()</span>
+<span id="L1181">            .count()</span>
+<span id="L1182">    );</span>
+<span id="L1183">    assert_eq!(</span>
+<span id="L1184">        nodes[blue[&quot;parent&quot;].as_u64().unwrap() as usize][&quot;kind&quot;],</span>
+<span id="L1185">        &quot;Union&quot;</span>
+<span id="L1186">    );</span>
+<span id="L1187">    assert!(</span>
+<span id="L1188">        nodes</span>
+<span id="L1189">            .iter()</span>
+<span id="L1190">            .any(|n| n[&quot;kind&quot;] == &quot;Call&quot; &amp;&amp; n[&quot;label&quot;] == &quot;id&quot;)</span>
+<span id="L1191">    );</span>
+<span id="L1192">    let data = response(&amp;replies, 2)[&quot;data&quot;].as_array().unwrap();</span>
+<span id="L1193">    assert_eq!(</span>
+<span id="L1194">        &amp;data[..5],</span>
+<span id="L1195">        &amp;[json!(1), json!(0), json!(5), json!(3), json!(1)]</span>
+<span id="L1196">    );</span>
+<span id="L1197">    assert!(</span>
+<span id="L1198">        response(&amp;replies, 3)</span>
+<span id="L1199">            .as_array()</span>
+<span id="L1200">            .unwrap()</span>
+<span id="L1201">            .iter()</span>
+<span id="L1202">            .any(|h| h[&quot;position&quot;][&quot;line&quot;] == 2)</span>
+<span id="L1203">    );</span>
+<span id="L1204">    let edit = &amp;response(&amp;replies, 4)[0][&quot;edit&quot;][&quot;documentChanges&quot;][0];</span>
+<span id="L1205">    assert_eq!(edit[&quot;textDocument&quot;][&quot;version&quot;], 2);</span>
+<span id="L1206">    assert_eq!(</span>
+<span id="L1207">        edit[&quot;edits&quot;][0][&quot;newText&quot;],</span>
+<span id="L1208">        &quot;main :: () { x := 1; // 🌙\r\n x}&quot;</span>
+<span id="L1209">    );</span>
+<span id="L1210">    assert_eq!(response(&amp;replies, 5)[0][&quot;kind&quot;], &quot;quickfix&quot;);</span>
+<span id="L1211">    assert_eq!(response(&amp;replies, 6)[&quot;version&quot;], 2);</span>
+<span id="L1212">    assert_ne!(response(&amp;replies, 6)[&quot;errors&quot;], 0);</span>
+<span id="L1213">}</span>
+<span id="L1214"></span>
+<span id="L1215">#[test]</span>
+<span id="L1216">fn receiver_completion_and_non_automatic_repairs_are_scoped() {</span>
+<span id="L1217">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1218">    let file = tmp.path().join(&quot;editor.eidos&quot;);</span>
+<span id="L1219">    fs::write(&amp;file, &quot;&quot;).unwrap();</span>
+<span id="L1220">    let url = url::Url::from_file_path(file).unwrap().to_string();</span>
+<span id="L1221">    let source = &quot;main :: () { values := [1]; values.ma&quot;;</span>
+<span id="L1222">    let actions = |id, kind: &amp;str| {</span>
+<span id="L1223">        rpc(</span>
+<span id="L1224">            id,</span>
+<span id="L1225">            &quot;textDocument/codeAction&quot;,</span>
+<span id="L1226">            json!({</span>
+<span id="L1227">                &quot;textDocument&quot;:{&quot;uri&quot;:url},&quot;range&quot;:{&quot;start&quot;:{&quot;line&quot;:0,&quot;character&quot;:0},&quot;end&quot;:{&quot;line&quot;:0,&quot;character&quot;:80}},</span>
+<span id="L1228">                &quot;context&quot;:{&quot;diagnostics&quot;:[],&quot;only&quot;:[kind]}</span>
+<span id="L1229">            }),</span>
+<span id="L1230">        )</span>
+<span id="L1231">    };</span>
+<span id="L1232">    let change = |v, text: &amp;str| {</span>
+<span id="L1233">        rpc(</span>
+<span id="L1234">            -1,</span>
+<span id="L1235">            &quot;textDocument/didChange&quot;,</span>
+<span id="L1236">            json!({&quot;textDocument&quot;:{&quot;uri&quot;:url,&quot;version&quot;:v},&quot;contentChanges&quot;:[{&quot;text&quot;:text}]}),</span>
+<span id="L1237">        )</span>
+<span id="L1238">    };</span>
+<span id="L1239">    let replies = run(vec![</span>
+<span id="L1240">        init(),</span>
+<span id="L1241">        open(&amp;url, source),</span>
+<span id="L1242">        request(1, &quot;completion&quot;, &amp;url, source.len()),</span>
+<span id="L1243">        change(2, &quot;Color :: union { Red Blue }&quot;),</span>
+<span id="L1244">        actions(2, &quot;quickfix&quot;),</span>
+<span id="L1245">        actions(3, &quot;source.fixAll&quot;),</span>
+<span id="L1246">        change(3, &quot;main := () { 1 }&quot;),</span>
+<span id="L1247">        actions(4, &quot;quickfix&quot;),</span>
+<span id="L1248">        actions(5, &quot;source.fixAll&quot;),</span>
+<span id="L1249">        stop(),</span>
+<span id="L1250">        exit(),</span>
+<span id="L1251">    ]);</span>
+<span id="L1252">    assert!(</span>
+<span id="L1253">        response(&amp;replies, 1)</span>
+<span id="L1254">            .as_array()</span>
+<span id="L1255">            .unwrap()</span>
+<span id="L1256">            .iter()</span>
+<span id="L1257">            .any(|x| x[&quot;label&quot;] == &quot;map&quot; &amp;&amp; x[&quot;kind&quot;] == 2)</span>
+<span id="L1258">    );</span>
+<span id="L1259">    assert_eq!(</span>
+<span id="L1260">        response(&amp;replies, 2)[0][&quot;edit&quot;][&quot;changes&quot;][&amp;url][0][&quot;newText&quot;],</span>
+<span id="L1261">        &quot;,&quot;</span>
+<span id="L1262">    );</span>
+<span id="L1263">    assert_eq!(response(&amp;replies, 3), &amp;json!([]));</span>
+<span id="L1264">    assert_eq!(</span>
+<span id="L1265">        response(&amp;replies, 4)[0][&quot;edit&quot;][&quot;changes&quot;][&amp;url][0][&quot;newText&quot;],</span>
+<span id="L1266">        &quot;::&quot;</span>
+<span id="L1267">    );</span>
+<span id="L1268">    assert_eq!(response(&amp;replies, 5), &amp;json!([]));</span>
+<span id="L1269">}</span>
+<span id="L1270"></span>
+<span id="L1271">#[test]</span>
+<span id="L1272">fn scalar_integer_hovers_and_completions_respect_type_positions() {</span>
+<span id="L1273">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1274">    let url = url::Url::from_file_path(tmp.path().join(&quot;integers.eidos&quot;))</span>
+<span id="L1275">        .unwrap()</span>
+<span id="L1276">        .to_string();</span>
+<span id="L1277">    let text = &quot;read :: Text -&gt; Result(Int.ParseError,u257) { (s) =&gt; Int.parse(s) } f :: i7 -&gt; i7 { (u257) =&gt; u257 }&quot;;</span>
+<span id="L1278">    let ty = text.find(&quot;u257&quot;).unwrap();</span>
+<span id="L1279">    let call = text.find(&quot;parse(s)&quot;).unwrap();</span>
+<span id="L1280">    let local = text.rfind(&quot;u257&quot;).unwrap();</span>
+<span id="L1281">    let replies = run(vec![</span>
+<span id="L1282">        init(),</span>
+<span id="L1283">        open(&amp;url, text),</span>
+<span id="L1284">        request(1, &quot;hover&quot;, &amp;url, ty + 1),</span>
+<span id="L1285">        request(2, &quot;completion&quot;, &amp;url, ty + 4),</span>
+<span id="L1286">        request(3, &quot;hover&quot;, &amp;url, call + 2),</span>
+<span id="L1287">        request(4, &quot;hover&quot;, &amp;url, local + 1),</span>
+<span id="L1288">        request(5, &quot;completion&quot;, &amp;url, call),</span>
+<span id="L1289">        stop(),</span>
+<span id="L1290">        exit(),</span>
+<span id="L1291">    ]);</span>
+<span id="L1292">    assert_eq!(</span>
+<span id="L1293">        response(&amp;replies, 1)[&quot;contents&quot;][&quot;value&quot;],</span>
+<span id="L1294">        &quot;u257 :: Type (257-bit unsigned integer)&quot;</span>
+<span id="L1295">    );</span>
+<span id="L1296">    assert!(</span>
+<span id="L1297">        response(&amp;replies, 2)</span>
+<span id="L1298">            .as_array()</span>
+<span id="L1299">            .unwrap()</span>
+<span id="L1300">            .iter()</span>
+<span id="L1301">            .any(|v| v[&quot;label&quot;] == &quot;u257&quot;)</span>
+<span id="L1302">    );</span>
+<span id="L1303">    assert!(</span>
+<span id="L1304">        response(&amp;replies, 3)[&quot;contents&quot;][&quot;value&quot;]</span>
+<span id="L1305">            .as_str()</span>
+<span id="L1306">            .unwrap()</span>
+<span id="L1307">            .contains(&quot;ScalarInteger(a)&quot;)</span>
+<span id="L1308">    );</span>
+<span id="L1309">    assert_eq!(response(&amp;replies, 4)[&quot;contents&quot;][&quot;value&quot;], &quot;u257 :: i7&quot;);</span>
+<span id="L1310">    let names = response(&amp;replies, 5).as_array().unwrap();</span>
+<span id="L1311">    for name in [&quot;ParseError&quot;, &quot;InvalidDigit&quot;, &quot;parse&quot;, &quot;fromBytesLE&quot;] {</span>
+<span id="L1312">        assert!(names.iter().any(|v| v[&quot;label&quot;] == name), &quot;{names:?}&quot;);</span>
+<span id="L1313">    }</span>
+<span id="L1314">}</span>
+<span id="L1315"></span>
+<span id="L1316">#[test]</span>
+<span id="L1317">fn completions_expose_public_numeric_apis_without_private_limbs() {</span>
+<span id="L1318">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1319">    let url = url::Url::from_file_path(tmp.path().join(&quot;numeric.eidos&quot;))</span>
+<span id="L1320">        .unwrap()</span>
+<span id="L1321">        .to_string();</span>
+<span id="L1322">    for call in [&quot;BigInt.zero()&quot;, &quot;BigInt.z&quot;] {</span>
+<span id="L1323">        let text = format!(&quot;main :: () =&gt; {call};&quot;);</span>
+<span id="L1324">        let replies = run(vec![</span>
+<span id="L1325">            init(),</span>
+<span id="L1326">            open(&amp;url, &amp;text),</span>
+<span id="L1327">            request(1, &quot;completion&quot;, &amp;url, text.find('.').unwrap() + 1),</span>
+<span id="L1328">            stop(),</span>
+<span id="L1329">            exit(),</span>
+<span id="L1330">        ]);</span>
+<span id="L1331">        let labels = response(&amp;replies, 1)</span>
+<span id="L1332">            .as_array()</span>
+<span id="L1333">            .unwrap()</span>
+<span id="L1334">            .iter()</span>
+<span id="L1335">            .map(|v| v[&quot;label&quot;].as_str().unwrap())</span>
+<span id="L1336">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L1337">        for name in [</span>
+<span id="L1338">            &quot;BigInt&quot;,</span>
+<span id="L1339">            &quot;parse&quot;,</span>
+<span id="L1340">            &quot;zero&quot;,</span>
+<span id="L1341">            &quot;DivisionError&quot;,</span>
+<span id="L1342">            &quot;DivisionByZero&quot;,</span>
+<span id="L1343">            &quot;timesPowerOfTen&quot;,</span>
+<span id="L1344">        ] {</span>
+<span id="L1345">            assert!(labels.contains(&amp;name), &quot;{name}: {labels:?}&quot;);</span>
+<span id="L1346">        }</span>
+<span id="L1347">        for name in [&quot;Parts&quot;, &quot;limb&quot;, &quot;scale&quot;, &quot;readDigits&quot;] {</span>
+<span id="L1348">            assert!(!labels.contains(&amp;name), &quot;{name}: {labels:?}&quot;);</span>
+<span id="L1349">        }</span>
+<span id="L1350">    }</span>
+<span id="L1351">}</span>
+<span id="L1352"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

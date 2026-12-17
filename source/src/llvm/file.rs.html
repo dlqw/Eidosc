@@ -1,0 +1,225 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/file.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/file.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/file.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! The callback consumes its environment only if the open succeeds. Every</span>
+<span id="L2">//! normal return, including propagation through ?, closes the handle here.</span>
+<span id="L3">use super::*;</span>
+<span id="L4"></span>
+<span id="L5">use layout::OptionLayout;</span>
+<span id="L6">mod result;</span>
+<span id="L7"></span>
+<span id="L8">impl Backend&lt;'_&gt; {</span>
+<span id="L9">    pub(super) fn file_operation(&amp;mut self, name: &amp;str, result: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L10">        let key = format!(&quot;file.{name}.{}&quot;, self.memory_id(result));</span>
+<span id="L11">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L12">            return Ok(key);</span>
+<span id="L13">        }</span>
+<span id="L14">        self.ensure_rc();</span>
+<span id="L15">        self.format_runtime = true;</span>
+<span id="L16">        if self.symbols.insert(&quot;file.runtime&quot;.into()) {</span>
+<span id="L17">            self.output.push_str(&quot;declare ptr @eidos_rt_open(ptr, i64, i32)\ndeclare void @eidos_rt_close(ptr)\ndeclare i32 @eidos_rt_write(ptr, ptr, i64)\n&quot;);</span>
+<span id="L18">        }</span>
+<span id="L19">        if name.starts_with(&quot;File.try&quot;) {</span>
+<span id="L20">            self.try_file_operation(name, &amp;key, result, at)?;</span>
+<span id="L21">            return Ok(key);</span>
+<span id="L22">        }</span>
+<span id="L23">        match name {</span>
+<span id="L24">            &quot;File.writeText&quot; | &quot;File.writeBytes&quot; =&gt; writeln!(</span>
+<span id="L25">                self.output,</span>
+<span id="L26">                r#&quot;define internal i1 @{key}(ptr %file, ptr %text) {{</span>
+<span id="L27">  %size = getelementptr %header, ptr %text, i64 1</span>
+<span id="L28">  %n = load i64, ptr %size, align 1</span>
+<span id="L29">  %data = getelementptr i64, ptr %size, i64 1</span>
+<span id="L30">  %status = call i32 @eidos_rt_write(ptr %file, ptr %data, i64 %n)</span>
+<span id="L31">  %ok = icmp ne i32 %status, 0</span>
+<span id="L32">  ret i1 %ok</span>
+<span id="L33">}}&quot;#</span>
+<span id="L34">            )</span>
+<span id="L35">            .unwrap(),</span>
+<span id="L36">            &quot;File.readText&quot; | &quot;File.readBytes&quot; =&gt; {</span>
+<span id="L37">                self.read_file(&amp;key, result, name == &quot;File.readText&quot;, at)?</span>
+<span id="L38">            }</span>
+<span id="L39">            &quot;File.withRead&quot; | &quot;File.withWrite&quot; | &quot;File.withCreate&quot; =&gt; self.file_scope(</span>
+<span id="L40">                &amp;key,</span>
+<span id="L41">                &amp;OptionLayout::new(self.world, result, at)?,</span>
+<span id="L42">                match name {</span>
+<span id="L43">                    &quot;File.withRead&quot; =&gt; 0,</span>
+<span id="L44">                    &quot;File.withWrite&quot; =&gt; 1,</span>
+<span id="L45">                    _ =&gt; 2,</span>
+<span id="L46">                },</span>
+<span id="L47">            ),</span>
+<span id="L48">            _ =&gt; return Err(unsupported(at, name)),</span>
+<span id="L49">        }</span>
+<span id="L50">        Ok(key)</span>
+<span id="L51">    }</span>
+<span id="L52">    fn reader(&amp;mut self, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L53">        self.format_runtime = true;</span>
+<span id="L54">        if self.symbols.insert(&quot;file.read&quot;.into()) {</span>
+<span id="L55">            self.text_storage(at)?;</span>
+<span id="L56">            self.symbols.insert(&quot;host.resize&quot;.into());</span>
+<span id="L57">            self.intrinsic(&quot;llvm.umin.i64&quot;, &quot;i64&quot;, &quot;i64, i64&quot;);</span>
+<span id="L58">            runtime_ir!(self, &quot;file_read.ll&quot;);</span>
+<span id="L59">        }</span>
+<span id="L60">        Ok(())</span>
+<span id="L61">    }</span>
+<span id="L62">    fn read_file(&amp;mut self, key: &amp;str, result: &amp;Ty, text: bool, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L63">        self.reader(at)?;</span>
+<span id="L64">        let out = OptionLayout::new(self.world, result, at)?;</span>
+<span id="L65">        let repr = &amp;out.repr;</span>
+<span id="L66">        let (args, limit, success) = if text {</span>
+<span id="L67">            let decode = self.text_operation(&quot;Text.fromBytes&quot;, result, at)?;</span>
+<span id="L68">            (</span>
+<span id="L69">                &quot;&quot;,</span>
+<span id="L70">                &quot;9223372036854775807&quot;,</span>
+<span id="L71">                format!(&quot;  %text = call {repr} @{decode}(ptr %value)\n  ret {repr} %text&quot;),</span>
+<span id="L72">            )</span>
+<span id="L73">        } else {</span>
+<span id="L74">            (&quot;, i32 %count&quot;, &quot;%limit&quot;, out.success())</span>
+<span id="L75">        };</span>
+<span id="L76">        writeln!(</span>
+<span id="L77">            self.output,</span>
+<span id="L78">            &quot;define internal {repr} @{key}(ptr %file{args}) {{&quot;</span>
+<span id="L79">        )</span>
+<span id="L80">        .unwrap();</span>
+<span id="L81">        if !text {</span>
+<span id="L82">            self.output.push_str(&quot;  %limit = sext i32 %count to i64\n&quot;);</span>
+<span id="L83">        }</span>
+<span id="L84">        writeln!(</span>
+<span id="L85">            self.output,</span>
+<span id="L86">            r#&quot;  %value = call ptr @file.read(ptr %file, i64 {limit},ptr null)</span>
+<span id="L87">  %ok = icmp ne ptr %value, null</span>
+<span id="L88">  br i1 %ok, label %success, label %failure</span>
+<span id="L89">success:</span>
+<span id="L90">{success}</span>
+<span id="L91">failure:</span>
+<span id="L92">{}</span>
+<span id="L93">}}&quot;#,</span>
+<span id="L94">            out.failure()</span>
+<span id="L95">        )</span>
+<span id="L96">        .unwrap();</span>
+<span id="L97">        Ok(())</span>
+<span id="L98">    }</span>
+<span id="L99">    pub(super) fn fold_bytes(</span>
+<span id="L100">        &amp;mut self,</span>
+<span id="L101">        result: &amp;Ty,</span>
+<span id="L102">        callback: Option&lt;&amp;callback::Callback&gt;,</span>
+<span id="L103">        at: usize,</span>
+<span id="L104">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L105">        let indirect = callback::Callback::indirect();</span>
+<span id="L106">        let cb = callback.unwrap_or(&amp;indirect);</span>
+<span id="L107">        let callback::Callback {</span>
+<span id="L108">            repr,</span>
+<span id="L109">            setup,</span>
+<span id="L110">            retain,</span>
+<span id="L111">            release,</span>
+<span id="L112">            ..</span>
+<span id="L113">        } = cb;</span>
+<span id="L114">        let out = OptionLayout::new(self.world, result, at)?;</span>
+<span id="L115">        let acc = &amp;out.payload;</span>
+<span id="L116">        let name = cb.check(self, &amp;[acc, &quot;ptr&quot;], acc, at)?;</span>
+<span id="L117">        let key = format!(&quot;file.fold.{}{name}&quot;, self.memory_id(result));</span>
+<span id="L118">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L119">            return Ok(key);</span>
+<span id="L120">        }</span>
+<span id="L121">        self.reader(at)?;</span>
+<span id="L122">        let mut drop_acc = String::new();</span>
+<span id="L123">        self.reference(&amp;mut drop_acc, result.parts().1[0], &quot;%acc&quot;, false, at)?;</span>
+<span id="L124">        let step = cb.fold_step(acc, &quot;ptr&quot;);</span>
+<span id="L125">        // A consuming step may return the entire chunk as part of its</span>
+<span id="L126">        // accumulator. Only a borrowed chunk may be filled again.</span>
+<span id="L127">        let prior = if cb.borrows_item { &quot;%value&quot; } else { &quot;null&quot; };</span>
+<span id="L128">        let success = out.success_with(&quot;%acc&quot;);</span>
+<span id="L129">        writeln!(</span>
+<span id="L130">            self.output,</span>
+<span id="L131">            r#&quot;define internal {} @{key}(ptr %file, i32 %count, {repr} %f, {acc} %init) {{</span>
+<span id="L132">entry:</span>
+<span id="L133">{setup}  %positive = icmp sgt i32 %count, 0</span>
+<span id="L134">  %limit = zext i32 %count to i64</span>
+<span id="L135">  br label %test</span>
+<span id="L136">test:</span>
+<span id="L137">  %acc = phi {acc} [ %init, %entry ], [ %result, %step ]</span>
+<span id="L138">  %prior = phi ptr [ null, %entry ], [ {prior}, %step ]</span>
+<span id="L139">  br i1 %positive, label %read, label %done</span>
+<span id="L140">read:</span>
+<span id="L141">  %value = call ptr @file.read(ptr %file, i64 %limit, ptr %prior)</span>
+<span id="L142">  %failed = icmp eq ptr %value, null</span>
+<span id="L143">  br i1 %failed, label %done, label %inspect</span>
+<span id="L144">inspect:</span>
+<span id="L145">  %n = call i64 @text.length(ptr %value)</span>
+<span id="L146">  %empty = icmp eq i64 %n, 0</span>
+<span id="L147">  br i1 %empty, label %eof, label %step</span>
+<span id="L148">step:</span>
+<span id="L149">{retain}{step}</span>
+<span id="L150">  br label %test</span>
+<span id="L151">eof:</span>
+<span id="L152">  %last = call ptr @rc.release(ptr %value, ptr null)</span>
+<span id="L153">  call void @rc.drain(ptr %last)</span>
+<span id="L154">  br label %done</span>
+<span id="L155">done:</span>
+<span id="L156">  %ok = phi i1 [ false, %test ], [ false, %read ], [ true, %eof ]</span>
+<span id="L157">{release}  br i1 %ok, label %success, label %failure</span>
+<span id="L158">success:</span>
+<span id="L159">{success}</span>
+<span id="L160">failure:</span>
+<span id="L161">{drop_acc}{}</span>
+<span id="L162">}}&quot;#,</span>
+<span id="L163">            out.repr,</span>
+<span id="L164">            out.failure()</span>
+<span id="L165">        )</span>
+<span id="L166">        .unwrap();</span>
+<span id="L167">        Ok(key)</span>
+<span id="L168">    }</span>
+<span id="L169">    fn file_scope(&amp;mut self, key: &amp;str, out: &amp;OptionLayout, mode: u8) {</span>
+<span id="L170">        writeln!(</span>
+<span id="L171">            self.output,</span>
+<span id="L172">            r#&quot;define internal {} @{key}(ptr %path, {{ptr,ptr}} %callback) {{</span>
+<span id="L173">  %env = extractvalue {{ptr,ptr}} %callback, 1</span>
+<span id="L174">  %size = getelementptr %header, ptr %path, i64 1</span>
+<span id="L175">  %n = load i64, ptr %size, align 1</span>
+<span id="L176">  %data = getelementptr i64, ptr %size, i64 1</span>
+<span id="L177">  %file = call ptr @eidos_rt_open(ptr %data, i64 %n, i32 {})</span>
+<span id="L178">  %work = call ptr @rc.release(ptr %path, ptr null)</span>
+<span id="L179">  call void @rc.drain(ptr %work)</span>
+<span id="L180">  %opened = icmp ne ptr %file, null</span>
+<span id="L181">  br i1 %opened, label %use, label %failure</span>
+<span id="L182">use:</span>
+<span id="L183">  %fn = extractvalue {{ptr,ptr}} %callback, 0</span>
+<span id="L184">  %value = call {} %fn(ptr %env, ptr %file)</span>
+<span id="L185">  call void @eidos_rt_close(ptr %file)</span>
+<span id="L186">{}</span>
+<span id="L187">failure:</span>
+<span id="L188">  %pending = call ptr @rc.release(ptr %env, ptr null)</span>
+<span id="L189">  call void @rc.drain(ptr %pending)</span>
+<span id="L190">{}</span>
+<span id="L191">}}&quot;#,</span>
+<span id="L192">            out.repr,</span>
+<span id="L193">            mode,</span>
+<span id="L194">            out.payload,</span>
+<span id="L195">            out.success(),</span>
+<span id="L196">            out.failure()</span>
+<span id="L197">        )</span>
+<span id="L198">        .unwrap();</span>
+<span id="L199">    }</span>
+<span id="L200">}</span>
+<span id="L201"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

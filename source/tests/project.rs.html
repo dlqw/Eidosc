@@ -1,0 +1,1654 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/project.rs · Eidos</title><meta name="description" content="Eidos · tests/project.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/tests/project.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/tests/project.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/project.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::{Project, Session};</span>
+<span id="L2">use std::{fs, path::Path, process::Command};</span>
+<span id="L3"></span>
+<span id="L4">#[test]</span>
+<span id="L5">fn inventory_reconciles_unicode_rows_and_only_commits_successful_transactions() {</span>
+<span id="L6">    let project = load(Path::new(&quot;examples/inventory&quot;));</span>
+<span id="L7">    project.verify_lock().unwrap();</span>
+<span id="L8">    let program = project.analyze().unwrap();</span>
+<span id="L9">    let temp = tempfile::tempdir().unwrap();</span>
+<span id="L10">    let source = temp.path().join(&quot;input.txt&quot;);</span>
+<span id="L11">    let report = temp.path().join(&quot;output.json&quot;);</span>
+<span id="L12">    let args = [</span>
+<span id="L13">        source.to_string_lossy().into_owned(),</span>
+<span id="L14">        report.to_string_lossy().into_owned(),</span>
+<span id="L15">    ];</span>
+<span id="L16">    let run = || program.interpret_with_args(&quot;main&quot;, &amp;args).unwrap();</span>
+<span id="L17">    fs::write(&amp;report, &quot;preserve&quot;).unwrap();</span>
+<span id="L18">    assert!(run().contains(&quot;cannot open input&quot;));</span>
+<span id="L19">    fs::write(&amp;source, [255]).unwrap();</span>
+<span id="L20">    assert!(run().contains(&quot;cannot read UTF-8&quot;));</span>
+<span id="L21">    assert_eq!(fs::read_to_string(&amp;report).unwrap(), &quot;preserve&quot;);</span>
+<span id="L22">    let input =</span>
+<span id="L23">        &quot;a|梨|2147483647\r\nb|梨|1\r\n\r\nb|梨|-1\na|梨|-3\nc|apple|-1\nd|apple|0\ne|apple|4\nbad&quot;;</span>
+<span id="L24">    fs::write(&amp;source, input).unwrap();</span>
+<span id="L25">    assert!(run().contains(&quot;cannot create new output&quot;));</span>
+<span id="L26">    assert_eq!(fs::read_to_string(&amp;report).unwrap(), &quot;preserve&quot;);</span>
+<span id="L27">    fs::remove_file(&amp;report).unwrap();</span>
+<span id="L28">    let link = temp.path().join(&quot;alias&quot;);</span>
+<span id="L29">    fs::hard_link(&amp;source, &amp;link).unwrap();</span>
+<span id="L30">    for alias in [temp.path().join(&quot;.&quot;).join(&quot;input.txt&quot;), link] {</span>
+<span id="L31">        let output = program</span>
+<span id="L32">            .interpret_with_args(</span>
+<span id="L33">                &quot;main&quot;,</span>
+<span id="L34">                &amp;[args[0].clone(), alias.to_string_lossy().into_owned()],</span>
+<span id="L35">            )</span>
+<span id="L36">            .unwrap();</span>
+<span id="L37">        assert!(output.contains(&quot;cannot create new output&quot;), &quot;{output}&quot;);</span>
+<span id="L38">        assert_eq!(fs::read_to_string(&amp;source).unwrap(), input);</span>
+<span id="L39">    }</span>
+<span id="L40">    assert!(run().contains(&quot;saved&quot;));</span>
+<span id="L41">    let expected = serde_json::json!({&quot;Report.Summary&quot;: {</span>
+<span id="L42">        &quot;accepted&quot;: 3,</span>
+<span id="L43">        &quot;stock&quot;: [</span>
+<span id="L44">            {&quot;Report.Balance&quot;:{&quot;item&quot;:&quot;apple&quot;, &quot;quantity&quot;:4}},</span>
+<span id="L45">            {&quot;Report.Balance&quot;:{&quot;item&quot;:&quot;梨&quot;, &quot;quantity&quot;:2147483646}}</span>
+<span id="L46">        ],</span>
+<span id="L47">        &quot;rejected&quot;: [</span>
+<span id="L48">            {&quot;Report.Issue&quot;:{&quot;line&quot;:2,&quot;reason&quot;:&quot;quantity overflow&quot;}},</span>
+<span id="L49">            {&quot;Report.Issue&quot;:{&quot;line&quot;:5,&quot;reason&quot;:&quot;duplicate id&quot;}},</span>
+<span id="L50">            {&quot;Report.Issue&quot;:{&quot;line&quot;:6,&quot;reason&quot;:&quot;insufficient stock&quot;}},</span>
+<span id="L51">            {&quot;Report.Issue&quot;:{&quot;line&quot;:7,&quot;reason&quot;:&quot;zero quantity&quot;}},</span>
+<span id="L52">            {&quot;Report.Issue&quot;:{&quot;line&quot;:9,&quot;reason&quot;:&quot;expected three fields&quot;}}</span>
+<span id="L53">        ]</span>
+<span id="L54">    }});</span>
+<span id="L55">    let read = || serde_json::from_slice::&lt;serde_json::Value&gt;(&amp;fs::read(&amp;report).unwrap()).unwrap();</span>
+<span id="L56">    assert_eq!(read(), expected);</span>
+<span id="L57">    fs::remove_file(&amp;report).unwrap();</span>
+<span id="L58">    let result = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L59">        .args([&quot;run&quot;, &quot;examples/inventory&quot;, &quot;--locked&quot;, &quot;--no-cache&quot;, &quot;--&quot;])</span>
+<span id="L60">        .args(&amp;args)</span>
+<span id="L61">        .output()</span>
+<span id="L62">        .unwrap();</span>
+<span id="L63">    assert!(</span>
+<span id="L64">        result.status.success(),</span>
+<span id="L65">        &quot;{}&quot;,</span>
+<span id="L66">        String::from_utf8_lossy(&amp;result.stderr)</span>
+<span id="L67">    );</span>
+<span id="L68">    assert_eq!(read(), expected);</span>
+<span id="L69">    assert_eq!(fs::read_to_string(&amp;source).unwrap(), input);</span>
+<span id="L70">}</span>
+<span id="L71"></span>
+<span id="L72">fn write(root: &amp;Path, file: &amp;str, text: &amp;str) {</span>
+<span id="L73">    let path = root.join(file);</span>
+<span id="L74">    fs::create_dir_all(path.parent().unwrap()).unwrap();</span>
+<span id="L75">    fs::write(path, text).unwrap();</span>
+<span id="L76">}</span>
+<span id="L77">fn manifest(name: &amp;str, extra: &amp;str) -&gt; String {</span>
+<span id="L78">    format!(&quot;[package]\nname='{name}'\nversion='1.2.3'\nentry='lib.eidos'\n{extra}\n&quot;)</span>
+<span id="L79">}</span>
+<span id="L80">fn load(dir: &amp;Path) -&gt; Project {</span>
+<span id="L81">    Project::open(dir).unwrap()</span>
+<span id="L82">}</span>
+<span id="L83">fn rejection(project: &amp;Project) -&gt; String {</span>
+<span id="L84">    let e = project.analyze().err().expect(&quot;expected failure&quot;);</span>
+<span id="L85">    project.render(&amp;e)</span>
+<span id="L86">}</span>
+<span id="L87"></span>
+<span id="L88">#[test]</span>
+<span id="L89">fn embedded_modules_cannot_be_reopened_by_the_manifest_or_inline() {</span>
+<span id="L90">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L91">    let root = tmp.path();</span>
+<span id="L92">    write(</span>
+<span id="L93">        root,</span>
+<span id="L94">        &quot;Eidos.toml&quot;,</span>
+<span id="L95">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nQueue='queue.eidos'&quot;),</span>
+<span id="L96">    );</span>
+<span id="L97">    write(root, &quot;lib.eidos&quot;, &quot;main :: () =&gt; Queue.bogus();&quot;);</span>
+<span id="L98">    write(</span>
+<span id="L99">        root,</span>
+<span id="L100">        &quot;queue.eidos&quot;,</span>
+<span id="L101">        &quot;pub bogus :: () -&gt; Queue(i32) { () =&gt; Parts(Nil,Nil,42) }&quot;,</span>
+<span id="L102">    );</span>
+<span id="L103">    assert!(rejection(&amp;load(root)).contains(&quot;E401&quot;));</span>
+<span id="L104">    for source in [</span>
+<span id="L105">        &quot;Queue :: module { pub bogus :: () -&gt; Queue(i32) { () =&gt; Parts(Nil,Nil,42) } }&quot;,</span>
+<span id="L106">        &quot;Text :: module { bogus :: () =&gt; hexDigit(10); }&quot;,</span>
+<span id="L107">        &quot;Dict :: module { bogus :: () =&gt; Node(1,7,Empty,Empty,1,42); }&quot;,</span>
+<span id="L108">        &quot;Set :: module { leak :: match { (Keys(m)) =&gt; m } }&quot;,</span>
+<span id="L109">        &quot;Queue :: module { inspect :: macro Syntax(Expr) -&gt; Syntax(Expr) { (ty) =&gt; Syntax.reflect(ty) } }&quot;,</span>
+<span id="L110">    ] {</span>
+<span id="L111">        assert_eq!(eidosc::check(source).unwrap_err().code, &quot;E401&quot;, &quot;{source}&quot;);</span>
+<span id="L112">    }</span>
+<span id="L113">}</span>
+<span id="L114"></span>
+<span id="L115">#[test]</span>
+<span id="L116">fn a_package_cannot_reopen_another_packages_module_or_capture_its_names() {</span>
+<span id="L117">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L118">    let root = tmp.path();</span>
+<span id="L119">    write(</span>
+<span id="L120">        root,</span>
+<span id="L121">        &quot;Eidos.toml&quot;,</span>
+<span id="L122">        &amp;manifest(&quot;app&quot;, &quot;[dependencies]\nLib={path='lib',version='1'}&quot;),</span>
+<span id="L123">    );</span>
+<span id="L124">    write(root, &quot;lib/Eidos.toml&quot;, &amp;manifest(&quot;lib&quot;, &quot;&quot;));</span>
+<span id="L125">    write(root, &quot;lib/lib.eidos&quot;, &quot;secret :: () =&gt; 42;&quot;);</span>
+<span id="L126">    write(</span>
+<span id="L127">        root,</span>
+<span id="L128">        &quot;lib.eidos&quot;,</span>
+<span id="L129">        &quot;Lib :: module { pub leak :: () -&gt; i32 { () =&gt; secret() } } main :: () =&gt; Lib.leak();&quot;,</span>
+<span id="L130">    );</span>
+<span id="L131">    let report = rejection(&amp;load(root));</span>
+<span id="L132">    assert!(</span>
+<span id="L133">        report.contains(&quot;E401&quot;) &amp;&amp; report.contains(&quot;another source&quot;),</span>
+<span id="L134">        &quot;{report}&quot;</span>
+<span id="L135">    );</span>
+<span id="L136">    write(</span>
+<span id="L137">        root,</span>
+<span id="L138">        &quot;lib.eidos&quot;,</span>
+<span id="L139">        r#&quot;</span>
+<span id="L140">        pub Root :: union { Hidden }</span>
+<span id="L141">        pub Key :: protocol(a: Type) { key: a -&gt; i32; }</span>
+<span id="L142">        pub answer :: () -&gt; i32 { () =&gt; 42 }</span>
+<span id="L143">        pub make :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { 42 } }</span>
+<span id="L144">        main :: () =&gt; Lib.read();</span>
+<span id="L145">    &quot;#,</span>
+<span id="L146">    );</span>
+<span id="L147">    for dep in [</span>
+<span id="L148">        &quot;pub read :: () -&gt; i32 { () =&gt; answer() }&quot;,</span>
+<span id="L149">        &quot;pub read :: () -&gt; Root { () =&gt; Hidden }&quot;,</span>
+<span id="L150">        &quot;pub read :: () -&gt; i32 { () =&gt; @make(0) }&quot;,</span>
+<span id="L151">        &quot;pub read :: () -&gt; i32 { () =&gt; 1 } bad :: a -&gt; i32 where Key(a) { (x) =&gt; key(x) }&quot;,</span>
+<span id="L152">        &quot;pub read :: () -&gt; i32 { () =&gt; 1 } bad :: () =&gt; Hidden;&quot;,</span>
+<span id="L153">    ] {</span>
+<span id="L154">        write(root, &quot;lib/lib.eidos&quot;, dep);</span>
+<span id="L155">        let report = rejection(&amp;load(root));</span>
+<span id="L156">        assert!(</span>
+<span id="L157">            report.contains(&quot;E401&quot;) &amp;&amp; report.contains(&quot;outside package Lib&quot;),</span>
+<span id="L158">            &quot;{dep}: {report}&quot;</span>
+<span id="L159">        );</span>
+<span id="L160">    }</span>
+<span id="L161">    write(</span>
+<span id="L162">        root,</span>
+<span id="L163">        &quot;lib/lib.eidos&quot;,</span>
+<span id="L164">        &quot;pub read :: () -&gt; Option(i32) { () =&gt; map(x =&gt; x + 1, Some(41)) }&quot;,</span>
+<span id="L165">    );</span>
+<span id="L166">    assert_eq!(</span>
+<span id="L167">        load(root)</span>
+<span id="L168">            .analyze()</span>
+<span id="L169">            .unwrap()</span>
+<span id="L170">            .interpret(&quot;main&quot;)</span>
+<span id="L171">            .unwrap()</span>
+<span id="L172">            .trim(),</span>
+<span id="L173">        &quot;Some(42)&quot;</span>
+<span id="L174">    );</span>
+<span id="L175">}</span>
+<span id="L176"></span>
+<span id="L177">#[test]</span>
+<span id="L178">fn packaged_program_builds_and_interprets_the_same_result() {</span>
+<span id="L179">    let dir = Path::new(env!(&quot;CARGO_MANIFEST_DIR&quot;)).join(&quot;examples/weather&quot;);</span>
+<span id="L180">    let project = load(&amp;dir);</span>
+<span id="L181">    project.verify_lock().unwrap();</span>
+<span id="L182">    let result = project.analyze().unwrap().interpret(&quot;main&quot;).unwrap();</span>
+<span id="L183">    assert_eq!(result.trim(), r#&quot;((&quot;daily&quot;, &quot;°C&quot;), [0, 10, 20, 30])&quot;#);</span>
+<span id="L184">    for backend in [&quot;llvm&quot;, &quot;rust&quot;] {</span>
+<span id="L185">        let out = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L186">            .arg(&quot;run&quot;)</span>
+<span id="L187">            .arg(dir.join(&quot;Eidos.toml&quot;))</span>
+<span id="L188">            .args([&quot;--locked&quot;, &quot;--backend&quot;, backend])</span>
+<span id="L189">            .output()</span>
+<span id="L190">            .unwrap();</span>
+<span id="L191">        assert!(</span>
+<span id="L192">            out.status.success(),</span>
+<span id="L193">            &quot;{}&quot;,</span>
+<span id="L194">            String::from_utf8_lossy(&amp;out.stderr)</span>
+<span id="L195">        );</span>
+<span id="L196">        assert_eq!(String::from_utf8_lossy(&amp;out.stdout).trim(), result.trim());</span>
+<span id="L197">    }</span>
+<span id="L198">}</span>
+<span id="L199"></span>
+<span id="L200">#[test]</span>
+<span id="L201">fn incremental_session_reuses_only_verified_inputs() {</span>
+<span id="L202">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L203">    let dir = tmp.path();</span>
+<span id="L204">    write(</span>
+<span id="L205">        dir,</span>
+<span id="L206">        &quot;Eidos.toml&quot;,</span>
+<span id="L207">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nMath='math.eidos'&quot;),</span>
+<span id="L208">    );</span>
+<span id="L209">    write(dir, &quot;lib.eidos&quot;, &quot;main :: () =&gt; Math.add(40);&quot;);</span>
+<span id="L210">    let module = &quot;pub add :: i32 -&gt; i32 { (x) =&gt; x + 2 }&quot;;</span>
+<span id="L211">    write(dir, &quot;math.eidos&quot;, module);</span>
+<span id="L212">    let mut session = Session::default();</span>
+<span id="L213">    let run = |session: &amp;mut Session| {</span>
+<span id="L214">        session</span>
+<span id="L215">            .analyze(&amp;load(dir))</span>
+<span id="L216">            .unwrap()</span>
+<span id="L217">            .interpret(&quot;main&quot;)</span>
+<span id="L218">            .unwrap()</span>
+<span id="L219">    };</span>
+<span id="L220">    assert_eq!(run(&amp;mut session).trim(), &quot;42&quot;);</span>
+<span id="L221">    assert_eq!(session.stats().parsed, 2);</span>
+<span id="L222">    run(&amp;mut session);</span>
+<span id="L223">    assert!(session.stats().reused_analysis);</span>
+<span id="L224">    write(dir, &quot;math.eidos&quot;, &amp;module.replace(&quot;+ 2&quot;, &quot;+ 3&quot;));</span>
+<span id="L225">    assert_eq!(run(&amp;mut session).trim(), &quot;43&quot;);</span>
+<span id="L226">    assert_eq!(session.stats().reused, 1);</span>
+<span id="L227">    assert_eq!(session.stats().parsed, 1);</span>
+<span id="L228">    assert_eq!(session.stats().inferred_functions, 1);</span>
+<span id="L229">    assert!(session.stats().reused_functions &gt; 0);</span>
+<span id="L230">    write(dir, &quot;math.eidos&quot;, &amp;module.replace(&quot;+ 2&quot;, &quot;+ missing&quot;));</span>
+<span id="L231">    let e = session.analyze(&amp;load(dir)).err().unwrap();</span>
+<span id="L232">    assert_eq!(e.code, &quot;E200&quot;);</span>
+<span id="L233">    assert!(load(dir).render(&amp;e).contains(&quot;math.eidos:1:&quot;));</span>
+<span id="L234">    write(dir, &quot;math.eidos&quot;, &amp;module.replace(&quot;+ 2&quot;, &quot;+ 3&quot;));</span>
+<span id="L235">    assert_eq!(run(&amp;mut session).trim(), &quot;43&quot;);</span>
+<span id="L236">    assert!(session.stats().reused_analysis);</span>
+<span id="L237">    write(dir, &quot;math.eidos&quot;, &quot;pub add :: Text -&gt; Text { (x) =&gt; x }&quot;);</span>
+<span id="L238">    assert_eq!(session.analyze(&amp;load(dir)).err().unwrap().code, &quot;E202&quot;);</span>
+<span id="L239">}</span>
+<span id="L240"></span>
+<span id="L241">#[test]</span>
+<span id="L242">fn inference_replay_rebases_types_and_recomputes_constants_after_private_edits() {</span>
+<span id="L243">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L244">    let dir = tmp.path();</span>
+<span id="L245">    write(</span>
+<span id="L246">        dir,</span>
+<span id="L247">        &quot;Eidos.toml&quot;,</span>
+<span id="L248">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nMath='math.eidos'&quot;),</span>
+<span id="L249">    );</span>
+<span id="L250">    write(</span>
+<span id="L251">        dir,</span>
+<span id="L252">        &quot;lib.eidos&quot;,</span>
+<span id="L253">        r#&quot;</span>
+<span id="L254">        identity :: (x) =&gt; x;</span>
+<span id="L255">        main :: () =&gt; (@eval(Math.answer()), identity(true), identity(Math.answer()));</span>
+<span id="L256">        unreachable :: bool -&gt; i32 { (_) =&gt; 1, (false) =&gt; 2 }</span>
+<span id="L257">    &quot;#,</span>
+<span id="L258">    );</span>
+<span id="L259">    let mut session = Session::default();</span>
+<span id="L260">    for (body, answer) in [(&quot;42&quot;, 42), (&quot;20+1+2&quot;, 23), (&quot;1+8&quot;, 9), (&quot;42&quot;, 42)] {</span>
+<span id="L261">        // Both the position of Math.answer and the number of solver variables change.</span>
+<span id="L262">        write(</span>
+<span id="L263">            dir,</span>
+<span id="L264">            &quot;math.eidos&quot;,</span>
+<span id="L265">            &amp;format!(</span>
+<span id="L266">                &quot;adjust :: () -&gt; i32 {{ () =&gt; {body} }}\npub answer :: () -&gt; i32 {{ () =&gt; adjust() }}&quot;</span>
+<span id="L267">            ),</span>
+<span id="L268">        );</span>
+<span id="L269">        let project = load(dir);</span>
+<span id="L270">        let fresh = project.analyze().unwrap();</span>
+<span id="L271">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L272">        assert_eq!(</span>
+<span id="L273">            cached.interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L274">            format!(&quot;({answer}, true, {answer})&quot;)</span>
+<span id="L275">        );</span>
+<span id="L276">        assert_eq!(cached.ir(), fresh.ir());</span>
+<span id="L277">        assert_eq!(</span>
+<span id="L278">            cached.compile_llvm(Some(&quot;main&quot;), None).unwrap().source,</span>
+<span id="L279">            fresh.compile_llvm(Some(&quot;main&quot;), None).unwrap().source</span>
+<span id="L280">        );</span>
+<span id="L281">        let warnings = |p: &amp;eidosc::CheckedProgram| {</span>
+<span id="L282">            p.warnings()</span>
+<span id="L283">                .iter()</span>
+<span id="L284">                .map(|e| (e.at, e.code, e.message.clone()))</span>
+<span id="L285">                .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L286">        };</span>
+<span id="L287">        assert!(!warnings(&amp;fresh).is_empty());</span>
+<span id="L288">        assert_eq!(warnings(&amp;cached), warnings(&amp;fresh));</span>
+<span id="L289">        if session.stats().reused &gt; 0 {</span>
+<span id="L290">            assert_eq!(session.stats().inferred_functions, 1);</span>
+<span id="L291">            assert!(session.stats().reused_functions &gt;= 4);</span>
+<span id="L292">        }</span>
+<span id="L293">    }</span>
+<span id="L294">}</span>
+<span id="L295"></span>
+<span id="L296">#[test]</span>
+<span id="L297">fn replay_rechecks_mutual_groups_and_changed_imported_signatures() {</span>
+<span id="L298">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L299">    let dir = tmp.path();</span>
+<span id="L300">    write(</span>
+<span id="L301">        dir,</span>
+<span id="L302">        &quot;Eidos.toml&quot;,</span>
+<span id="L303">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nMath='math.eidos'&quot;),</span>
+<span id="L304">    );</span>
+<span id="L305">    write(</span>
+<span id="L306">        dir,</span>
+<span id="L307">        &quot;lib.eidos&quot;,</span>
+<span id="L308">        &quot;main :: () -&gt; bool { () =&gt; Math.even(2) }&quot;,</span>
+<span id="L309">    );</span>
+<span id="L310">    let input = &quot;pub even :: i32 -&gt; bool { (0) =&gt; true, (n) =&gt; odd(n-1) }</span>
+<span id="L311">                    odd :: i32 -&gt; bool { (0) =&gt; false, (n) =&gt; even(n-1) }&quot;;</span>
+<span id="L312">    let mut session = Session::default();</span>
+<span id="L313">    for (module, expected) in [</span>
+<span id="L314">        (input.to_owned(), &quot;true&quot;),</span>
+<span id="L315">        (input.replace(&quot;odd(n-1)&quot;, &quot;odd(n-2)&quot;), &quot;false&quot;),</span>
+<span id="L316">    ] {</span>
+<span id="L317">        write(dir, &quot;math.eidos&quot;, &amp;module);</span>
+<span id="L318">        let project = load(dir);</span>
+<span id="L319">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L320">        assert_eq!(cached.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L321">        assert_eq!(cached.ir(), project.analyze().unwrap().ir());</span>
+<span id="L322">    }</span>
+<span id="L323">    assert_eq!(session.stats().inferred_functions, 2);</span>
+<span id="L324">    for module in [</span>
+<span id="L325">        input.replace(&quot;pub even&quot;, &quot;    even&quot;),</span>
+<span id="L326">        input</span>
+<span id="L327">            .replace(&quot;bool&quot;, &quot;i32&quot;)</span>
+<span id="L328">            .replace(&quot;true&quot;, &quot;1&quot;)</span>
+<span id="L329">            .replace(&quot;false&quot;, &quot;0&quot;),</span>
+<span id="L330">    ] {</span>
+<span id="L331">        write(dir, &quot;math.eidos&quot;, &amp;module);</span>
+<span id="L332">        let project = load(dir);</span>
+<span id="L333">        let error = session.analyze(&amp;project).err().unwrap();</span>
+<span id="L334">        assert_eq!(project.render(&amp;error), rejection(&amp;project));</span>
+<span id="L335">    }</span>
+<span id="L336">}</span>
+<span id="L337"></span>
+<span id="L338">#[test]</span>
+<span id="L339">fn resources_belong_to_definitions_and_are_part_of_package_digests() {</span>
+<span id="L340">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L341">    let dir = tmp.path();</span>
+<span id="L342">    write(</span>
+<span id="L343">        dir,</span>
+<span id="L344">        &quot;Eidos.toml&quot;,</span>
+<span id="L345">        &amp;manifest(</span>
+<span id="L346">            &quot;app&quot;,</span>
+<span id="L347">            &quot;[resources]\nlabel='root.txt'\n[dependencies]\nLib={path='lib',version='^1.0'}&quot;,</span>
+<span id="L348">        ),</span>
+<span id="L349">    );</span>
+<span id="L350">    write(dir, &quot;root.txt&quot;, &quot;root&quot;);</span>
+<span id="L351">    write(dir, &quot;lib.eidos&quot;, &quot;main :: () =&gt; @Lib.read(0);&quot;);</span>
+<span id="L352">    write(</span>
+<span id="L353">        dir,</span>
+<span id="L354">        &quot;lib/Eidos.toml&quot;,</span>
+<span id="L355">        &amp;manifest(&quot;lib&quot;, &quot;[resources]\nlabel='label.txt'&quot;),</span>
+<span id="L356">    );</span>
+<span id="L357">    write(</span>
+<span id="L358">        dir,</span>
+<span id="L359">        &quot;lib/lib.eidos&quot;,</span>
+<span id="L360">        r#&quot;pub read :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L361">        (_) =&gt; Syntax.text(Syntax.resource(&quot;label&quot;))</span>
+<span id="L362">    }&quot;#,</span>
+<span id="L363">    );</span>
+<span id="L364">    write(dir, &quot;lib/label.txt&quot;, &quot;one&quot;);</span>
+<span id="L365">    let project = load(dir);</span>
+<span id="L366">    let mut session = Session::default();</span>
+<span id="L367">    assert_eq!(</span>
+<span id="L368">        session</span>
+<span id="L369">            .analyze(&amp;project)</span>
+<span id="L370">            .unwrap()</span>
+<span id="L371">            .interpret(&quot;main&quot;)</span>
+<span id="L372">            .unwrap()</span>
+<span id="L373">            .trim(),</span>
+<span id="L374">        r#&quot;&quot;one&quot;&quot;#</span>
+<span id="L375">    );</span>
+<span id="L376">    project.write_lock().unwrap();</span>
+<span id="L377">    project.verify_lock().unwrap();</span>
+<span id="L378">    write(dir, &quot;lib/label.txt&quot;, &quot;two&quot;);</span>
+<span id="L379">    let changed = load(dir);</span>
+<span id="L380">    assert!(changed.verify_lock().is_err());</span>
+<span id="L381">    assert_ne!(project.fingerprint(), changed.fingerprint());</span>
+<span id="L382">    assert_eq!(</span>
+<span id="L383">        session</span>
+<span id="L384">            .analyze(&amp;changed)</span>
+<span id="L385">            .unwrap()</span>
+<span id="L386">            .interpret(&quot;main&quot;)</span>
+<span id="L387">            .unwrap()</span>
+<span id="L388">            .trim(),</span>
+<span id="L389">        r#&quot;&quot;two&quot;&quot;#</span>
+<span id="L390">    );</span>
+<span id="L391">    assert_eq!(session.stats().parsed, 0);</span>
+<span id="L392">    assert!(!session.stats().reused_analysis);</span>
+<span id="L393">    assert!(!session.stats().reused_macro_stage);</span>
+<span id="L394">    write(dir, &quot;lib/Eidos.toml&quot;, &amp;manifest(&quot;lib&quot;, &quot;&quot;));</span>
+<span id="L395">    let report = rejection(&amp;load(dir));</span>
+<span id="L396">    assert!(</span>
+<span id="L397">        report.contains(&quot;E502&quot;) &amp;&amp; report.contains(&quot;undeclared macro resource&quot;),</span>
+<span id="L398">        &quot;{report}&quot;</span>
+<span id="L399">    );</span>
+<span id="L400">}</span>
+<span id="L401"></span>
+<span id="L402">#[test]</span>
+<span id="L403">fn incremental_derives_restore_hygiene_and_recheck_inputs() {</span>
+<span id="L404">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L405">    let dir = tmp.path();</span>
+<span id="L406">    let original = r#&quot;</span>
+<span id="L407">        @derive(Functor) Wrap :: union(a) { Wrap(a) }</span>
+<span id="L408">        inc :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L409">            (v) =&gt; quote { fn(x) { x + 1 }($v) }</span>
+<span id="L410">        }</span>
+<span id="L411">        main :: () { x := 10; map(y =&gt; @inc(y), Wrap(x)) }</span>
+<span id="L412">    &quot;#;</span>
+<span id="L413">    let mut session = Session::default();</span>
+<span id="L414">    let check = |session: &amp;mut Session, src: &amp;str, expected: &amp;str, reuse: bool| {</span>
+<span id="L415">        write(dir, &quot;lib.eidos&quot;, src);</span>
+<span id="L416">        let project = Project::open(dir.join(&quot;lib.eidos&quot;)).unwrap();</span>
+<span id="L417">        let incremental = session.analyze(&amp;project).unwrap();</span>
+<span id="L418">        let fresh = project.analyze().unwrap();</span>
+<span id="L419">        assert_eq!(incremental.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L420">        assert_eq!(incremental.expanded(), fresh.expanded());</span>
+<span id="L421">        assert_eq!(incremental.ir(), fresh.ir());</span>
+<span id="L422">        assert_eq!(</span>
+<span id="L423">            incremental.compile_llvm(Some(&quot;main&quot;), None).unwrap().source,</span>
+<span id="L424">            fresh.compile_llvm(Some(&quot;main&quot;), None).unwrap().source</span>
+<span id="L425">        );</span>
+<span id="L426">        assert_eq!(session.stats().reused_macro_stage, reuse);</span>
+<span id="L427">        assert_eq!(session.stats().reused_derivations, usize::from(reuse));</span>
+<span id="L428">    };</span>
+<span id="L429">    check(&amp;mut session, original, &quot;Wrap(11)&quot;, false);</span>
+<span id="L430">    check(</span>
+<span id="L431">        &amp;mut session,</span>
+<span id="L432">        &amp;original.replace(&quot;10&quot;, &quot;23&quot;),</span>
+<span id="L433">        &quot;Wrap(24)&quot;,</span>
+<span id="L434">        true,</span>
+<span id="L435">    );</span>
+<span id="L436">    let changed = original.replace(&quot;x + 1&quot;, &quot;x + 2&quot;);</span>
+<span id="L437">    write(dir, &quot;lib.eidos&quot;, &amp;changed.replace(&quot;10&quot;, &quot;missing&quot;));</span>
+<span id="L438">    let invalid = Project::open(dir.join(&quot;lib.eidos&quot;)).unwrap();</span>
+<span id="L439">    assert!(session.analyze(&amp;invalid).is_err());</span>
+<span id="L440">    check(</span>
+<span id="L441">        &amp;mut session,</span>
+<span id="L442">        &amp;original.replace(&quot;10&quot;, &quot;55&quot;),</span>
+<span id="L443">        &quot;Wrap(56)&quot;,</span>
+<span id="L444">        true,</span>
+<span id="L445">    );</span>
+<span id="L446">    check(&amp;mut session, &amp;changed, &quot;Wrap(12)&quot;, false);</span>
+<span id="L447">    let data = changed.replace(&quot;Wrap(a) }&quot;, &quot;Wrap(a), Empty }&quot;);</span>
+<span id="L448">    check(&amp;mut session, &amp;data, &quot;Wrap(12)&quot;, false);</span>
+<span id="L449">    let global = format!(&quot;{data}\nextra :: () =&gt; 1;&quot;);</span>
+<span id="L450">    check(&amp;mut session, &amp;global, &quot;Wrap(12)&quot;, false);</span>
+<span id="L451">    check(</span>
+<span id="L452">        &amp;mut session,</span>
+<span id="L453">        &amp;global.replace(&quot;@inc(y)&quot;, &quot;@inc(@inc(y))&quot;),</span>
+<span id="L454">        &quot;Wrap(14)&quot;,</span>
+<span id="L455">        true,</span>
+<span id="L456">    );</span>
+<span id="L457">}</span>
+<span id="L458"></span>
+<span id="L459">#[test]</span>
+<span id="L460">fn cycles_and_unsatisfied_versions_report_the_dependency() {</span>
+<span id="L461">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L462">    let dir = tmp.path();</span>
+<span id="L463">    for (name, path) in [(&quot;app&quot;, &quot;&quot;), (&quot;lib&quot;, &quot;lib/&quot;)] {</span>
+<span id="L464">        let (dep, relative) = if name == &quot;app&quot; {</span>
+<span id="L465">            (&quot;Lib&quot;, &quot;lib&quot;)</span>
+<span id="L466">        } else {</span>
+<span id="L467">            (&quot;App&quot;, &quot;..&quot;)</span>
+<span id="L468">        };</span>
+<span id="L469">        write(</span>
+<span id="L470">            dir,</span>
+<span id="L471">            &amp;format!(&quot;{path}Eidos.toml&quot;),</span>
+<span id="L472">            &amp;manifest(</span>
+<span id="L473">                name,</span>
+<span id="L474">                &amp;format!(&quot;[dependencies]\n{dep}={{path='{relative}',version='1'}}&quot;),</span>
+<span id="L475">            ),</span>
+<span id="L476">        );</span>
+<span id="L477">        write(dir, &amp;format!(&quot;{path}lib.eidos&quot;), &quot;&quot;);</span>
+<span id="L478">    }</span>
+<span id="L479">    let cycle = Project::open(dir).err().unwrap();</span>
+<span id="L480">    assert!(</span>
+<span id="L481">        cycle.contains(&quot;dependency cycle&quot;) &amp;&amp; cycle.matches(&quot;Eidos.toml&quot;).count() == 3,</span>
+<span id="L482">        &quot;{cycle}&quot;</span>
+<span id="L483">    );</span>
+<span id="L484">    write(</span>
+<span id="L485">        dir,</span>
+<span id="L486">        &quot;Eidos.toml&quot;,</span>
+<span id="L487">        &amp;manifest(&quot;app&quot;, &quot;[dependencies]\nLib={path='lib',version='2'}&quot;),</span>
+<span id="L488">    );</span>
+<span id="L489">    let mismatch = Project::open(dir).err().unwrap();</span>
+<span id="L490">    assert!(</span>
+<span id="L491">        mismatch.contains(&quot;Lib&quot;) &amp;&amp; mismatch.contains(&quot;1.2.3&quot;),</span>
+<span id="L492">        &quot;{mismatch}&quot;</span>
+<span id="L493">    );</span>
+<span id="L494">}</span>
+<span id="L495"></span>
+<span id="L496">#[test]</span>
+<span id="L497">fn diagnostics_follow_the_macro_across_files() {</span>
+<span id="L498">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L499">    let dir = tmp.path();</span>
+<span id="L500">    write(</span>
+<span id="L501">        dir,</span>
+<span id="L502">        &quot;Eidos.toml&quot;,</span>
+<span id="L503">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nM='m.eidos'&quot;),</span>
+<span id="L504">    );</span>
+<span id="L505">    write(dir, &quot;lib.eidos&quot;, &quot;main :: () =&gt; @M.bad(1);&quot;);</span>
+<span id="L506">    write(</span>
+<span id="L507">        dir,</span>
+<span id="L508">        &quot;m.eidos&quot;,</span>
+<span id="L509">        &quot;hidden :: (x) =&gt; x;\npub bad :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { hidden($x) } }&quot;,</span>
+<span id="L510">    );</span>
+<span id="L511">    let report = rejection(&amp;load(dir));</span>
+<span id="L512">    for fragment in [&quot;lib.eidos:1:15&quot;, &quot;E401&quot;, &quot;@M.bad defined at&quot;, &quot;m.eidos:2:5&quot;] {</span>
+<span id="L513">        assert!(report.contains(fragment), &quot;{report}&quot;);</span>
+<span id="L514">    }</span>
+<span id="L515">    write(dir, &quot;m.eidos&quot;, &quot;pub X :: union { X }\n}&quot;);</span>
+<span id="L516">    assert!(rejection(&amp;load(dir)).contains(&quot;m.eidos:2:1&quot;));</span>
+<span id="L517">}</span>
+<span id="L518"></span>
+<span id="L519">#[test]</span>
+<span id="L520">fn sibling_paths_inside_a_dependency_do_not_resolve_to_the_root_module() {</span>
+<span id="L521">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L522">    let dir = tmp.path();</span>
+<span id="L523">    write(</span>
+<span id="L524">        dir,</span>
+<span id="L525">        &quot;Eidos.toml&quot;,</span>
+<span id="L526">        &amp;manifest(</span>
+<span id="L527">            &quot;app&quot;,</span>
+<span id="L528">            &quot;[modules]\nData='data.eidos'\n[dependencies]\nLib={path='lib',version='1'}&quot;,</span>
+<span id="L529">        ),</span>
+<span id="L530">    );</span>
+<span id="L531">    write(dir, &quot;data.eidos&quot;, &quot;pub answer :: () -&gt; i32 { () =&gt; 0 }&quot;);</span>
+<span id="L532">    write(</span>
+<span id="L533">        dir,</span>
+<span id="L534">        &quot;lib.eidos&quot;,</span>
+<span id="L535">        &quot;main :: () =&gt; (Lib.read(), Data.answer());&quot;,</span>
+<span id="L536">    );</span>
+<span id="L537">    write(</span>
+<span id="L538">        dir,</span>
+<span id="L539">        &quot;lib/Eidos.toml&quot;,</span>
+<span id="L540">        &amp;manifest(&quot;lib&quot;, &quot;[modules]\nData='data.eidos'\nReader='reader.eidos'&quot;),</span>
+<span id="L541">    );</span>
+<span id="L542">    write(</span>
+<span id="L543">        dir,</span>
+<span id="L544">        &quot;lib/data.eidos&quot;,</span>
+<span id="L545">        &quot;pub answer :: () -&gt; i32 { () =&gt; 42 }&quot;,</span>
+<span id="L546">    );</span>
+<span id="L547">    write(</span>
+<span id="L548">        dir,</span>
+<span id="L549">        &quot;lib/reader.eidos&quot;,</span>
+<span id="L550">        &quot;pub read :: () -&gt; i32 { () =&gt; Data.answer() }&quot;,</span>
+<span id="L551">    );</span>
+<span id="L552">    write(</span>
+<span id="L553">        dir,</span>
+<span id="L554">        &quot;lib/lib.eidos&quot;,</span>
+<span id="L555">        &quot;pub read :: () -&gt; i32 { () =&gt; Reader.read() }&quot;,</span>
+<span id="L556">    );</span>
+<span id="L557">    assert_eq!(</span>
+<span id="L558">        load(dir)</span>
+<span id="L559">            .analyze()</span>
+<span id="L560">            .unwrap()</span>
+<span id="L561">            .interpret(&quot;main&quot;)</span>
+<span id="L562">            .unwrap()</span>
+<span id="L563">            .trim(),</span>
+<span id="L564">        &quot;(42, 0)&quot;</span>
+<span id="L565">    );</span>
+<span id="L566">}</span>
+<span id="L567"></span>
+<span id="L568">#[test]</span>
+<span id="L569">fn private_types_and_protocols_cannot_escape_module_signatures() {</span>
+<span id="L570">    for source in [</span>
+<span id="L571">        &quot;M :: module { Secret :: union { Secret } } f :: M.Secret -&gt; i32 { (_) =&gt; 0 }&quot;,</span>
+<span id="L572">        &quot;M :: module { Secret :: protocol(a: Type) { value: a -&gt; i32; } } f :: dyn M.Secret -&gt; i32 { (_) =&gt; 0 }&quot;,</span>
+<span id="L573">        &quot;M :: module { Secret :: protocol(a: Type) { value: a -&gt; i32; } pub f :: a -&gt; i32 where Secret(a) { (x) =&gt; value(x) } }&quot;,</span>
+<span id="L574">    ] {</span>
+<span id="L575">        let e = eidosc::check(source).unwrap_err();</span>
+<span id="L576">        assert_eq!(e.code, &quot;E401&quot;, &quot;{source}: {e}&quot;);</span>
+<span id="L577">    }</span>
+<span id="L578">}</span>
+<span id="L579"></span>
+<span id="L580">#[test]</span>
+<span id="L581">fn object_cache_checks_options_damage_and_link_success() {</span>
+<span id="L582">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L583">    let dir = tmp.path();</span>
+<span id="L584">    write(dir, &quot;Eidos.toml&quot;, &amp;manifest(&quot;demo&quot;, &quot;&quot;));</span>
+<span id="L585">    write(dir, &quot;lib.eidos&quot;, &quot;main :: () =&gt; 6 * 7;&quot;);</span>
+<span id="L586">    let cache = dir.join(&quot;cache&quot;);</span>
+<span id="L587">    let run = |args: &amp;[&amp;str]| {</span>
+<span id="L588">        Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L589">            .current_dir(dir)</span>
+<span id="L590">            .args([&quot;run&quot;, &quot;.&quot;, &quot;--cache-dir&quot;, &quot;cache&quot;, &quot;--cache-stats&quot;])</span>
+<span id="L591">            .args(args)</span>
+<span id="L592">            .output()</span>
+<span id="L593">            .unwrap()</span>
+<span id="L594">    };</span>
+<span id="L595">    let verify = |args: &amp;[&amp;str], status: &amp;str| {</span>
+<span id="L596">        let result = run(args);</span>
+<span id="L597">        let stderr = String::from_utf8_lossy(&amp;result.stderr);</span>
+<span id="L598">        assert!(</span>
+<span id="L599">            result.status.success() &amp;&amp; stderr.contains(status),</span>
+<span id="L600">            &quot;{stderr}&quot;</span>
+<span id="L601">        );</span>
+<span id="L602">        assert_eq!(String::from_utf8_lossy(&amp;result.stdout).trim(), &quot;42&quot;);</span>
+<span id="L603">    };</span>
+<span id="L604">    assert!(!run(&amp;[&quot;--link&quot;, &quot;missing.o&quot;]).status.success());</span>
+<span id="L605">    assert!(!cache.exists());</span>
+<span id="L606">    verify(&amp;[], &quot;miss&quot;);</span>
+<span id="L607">    verify(&amp;[], &quot;hit&quot;);</span>
+<span id="L608">    let item = fs::read_dir(&amp;cache)</span>
+<span id="L609">        .unwrap()</span>
+<span id="L610">        .next()</span>
+<span id="L611">        .unwrap()</span>
+<span id="L612">        .unwrap()</span>
+<span id="L613">        .path();</span>
+<span id="L614">    fs::write(item, b&quot;corrupt&quot;).unwrap();</span>
+<span id="L615">    verify(&amp;[], &quot;miss&quot;);</span>
+<span id="L616">    verify(&amp;[&quot;--scalar&quot;], &quot;miss&quot;);</span>
+<span id="L617">    verify(&amp;[], &quot;hit&quot;);</span>
+<span id="L618">    verify(&amp;[&quot;--no-cache&quot;], &quot;disabled&quot;);</span>
+<span id="L619">    write(dir, &quot;lib.eidos&quot;, &quot;main :: () =&gt; missing;&quot;);</span>
+<span id="L620">    assert!(!run(&amp;[]).status.success());</span>
+<span id="L621">    assert_eq!(fs::read_dir(&amp;cache).unwrap().count(), 2);</span>
+<span id="L622">}</span>
+<span id="L623"></span>
+<span id="L624">#[test]</span>
+<span id="L625">fn failed_macro_expansion_does_not_publish_a_lock_or_artifact() {</span>
+<span id="L626">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L627">    let dir = tmp.path();</span>
+<span id="L628">    write(dir, &quot;Eidos.toml&quot;, &amp;manifest(&quot;demo&quot;, &quot;&quot;));</span>
+<span id="L629">    write(</span>
+<span id="L630">        dir,</span>
+<span id="L631">        &quot;lib.eidos&quot;,</span>
+<span id="L632">        r#&quot;read :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L633">        (_) =&gt; Syntax.text(Syntax.resource(&quot;secret&quot;))</span>
+<span id="L634">    } main :: () =&gt; @read(0);&quot;#,</span>
+<span id="L635">    );</span>
+<span id="L636">    for action in [&quot;lock&quot;, &quot;build&quot;] {</span>
+<span id="L637">        let result = Command::new(env!(&quot;CARGO_BIN_EXE_eidosc&quot;))</span>
+<span id="L638">            .arg(action)</span>
+<span id="L639">            .arg(dir)</span>
+<span id="L640">            .output()</span>
+<span id="L641">            .unwrap();</span>
+<span id="L642">        assert!(!result.status.success());</span>
+<span id="L643">        assert!(String::from_utf8_lossy(&amp;result.stderr).contains(&quot;E502&quot;));</span>
+<span id="L644">    }</span>
+<span id="L645">    assert!(!dir.join(&quot;Eidos.lock&quot;).exists());</span>
+<span id="L646">    assert!(!dir.join(&quot;target&quot;).exists());</span>
+<span id="L647">}</span>
+<span id="L648"></span>
+<span id="L649">#[test]</span>
+<span id="L650">fn an_instance_requires_ownership_of_the_protocol_or_outer_nominal_type() {</span>
+<span id="L651">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L652">    let root = dir.path();</span>
+<span id="L653">    write(</span>
+<span id="L654">        root,</span>
+<span id="L655">        &quot;Eidos.toml&quot;,</span>
+<span id="L656">        &amp;manifest(&quot;app&quot;, &quot;[dependencies]\nLib={path='lib',version='1'}&quot;),</span>
+<span id="L657">    );</span>
+<span id="L658">    write(root, &quot;lib/Eidos.toml&quot;, &amp;manifest(&quot;lib&quot;, &quot;&quot;));</span>
+<span id="L659">    write(</span>
+<span id="L660">        root,</span>
+<span id="L661">        &quot;lib/lib.eidos&quot;,</span>
+<span id="L662">        &quot;pub Item :: union { Item(i32) }</span>
+<span id="L663">        pub Key :: protocol(a: Type) { key: a -&gt; i32; }&quot;,</span>
+<span id="L664">    );</span>
+<span id="L665">    for target in [&quot;Lib.Item&quot;, &quot;i32&quot;, &quot;Array(Local)&quot;] {</span>
+<span id="L666">        write(</span>
+<span id="L667">            root,</span>
+<span id="L668">            &quot;lib.eidos&quot;,</span>
+<span id="L669">            &amp;format!(</span>
+<span id="L670">                &quot;Local :: union {{ Local(i32) }}</span>
+<span id="L671">            impl Lib.Key({target}) {{ key :: (_) =&gt; 42; }} main :: () =&gt; 0;&quot;</span>
+<span id="L672">            ),</span>
+<span id="L673">        );</span>
+<span id="L674">        let error = rejection(&amp;load(root));</span>
+<span id="L675">        assert!(</span>
+<span id="L676">            error.contains(&quot;E401&quot;) &amp;&amp; error.contains(&quot;outer type&quot;),</span>
+<span id="L677">            &quot;{error}&quot;</span>
+<span id="L678">        );</span>
+<span id="L679">    }</span>
+<span id="L680">    write(</span>
+<span id="L681">        root,</span>
+<span id="L682">        &quot;lib.eidos&quot;,</span>
+<span id="L683">        &quot;</span>
+<span id="L684">        Local :: union { Local(i32) }</span>
+<span id="L685">        impl Lib.Key(Local) { key :: match { (Local(n)) =&gt; n } }</span>
+<span id="L686">        Rank :: protocol(a: Type) { rank: a -&gt; i32; }</span>
+<span id="L687">        impl Rank(Lib.Item) { rank :: match { (Lib.Item(n)) =&gt; n } }</span>
+<span id="L688">        main :: () =&gt; (Lib.key(Local(2)),rank(Lib.Item(40)));&quot;,</span>
+<span id="L689">    );</span>
+<span id="L690">    assert_eq!(</span>
+<span id="L691">        load(root)</span>
+<span id="L692">            .analyze()</span>
+<span id="L693">            .unwrap()</span>
+<span id="L694">            .interpret(&quot;main&quot;)</span>
+<span id="L695">            .unwrap()</span>
+<span id="L696">            .trim(),</span>
+<span id="L697">        &quot;(2, 40)&quot;</span>
+<span id="L698">    );</span>
+<span id="L699">}</span>
+<span id="L700"></span>
+<span id="L701">#[test]</span>
+<span id="L702">fn a_forward_declaration_invalidates_consumers_when_its_constraints_change() {</span>
+<span id="L703">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L704">    let root = dir.path();</span>
+<span id="L705">    write(root, &quot;Eidos.toml&quot;, &amp;manifest(&quot;app&quot;, &quot;&quot;));</span>
+<span id="L706">    let mut session = Session::default();</span>
+<span id="L707">    for class in [&quot;Equatable&quot;, &quot;Ordered&quot;, &quot;Equatable&quot;] {</span>
+<span id="L708">        write(</span>
+<span id="L709">            root,</span>
+<span id="L710">            &quot;lib.eidos&quot;,</span>
+<span id="L711">            &amp;format!(</span>
+<span id="L712">                &quot;main :: () =&gt; zsame([1],[2]); zsame :: a -&gt; a -&gt; bool where {class}(a) {{ (x,y) =&gt; x==y }}&quot;</span>
+<span id="L713">            ),</span>
+<span id="L714">        );</span>
+<span id="L715">        let project = load(root);</span>
+<span id="L716">        let incremental = session.analyze(&amp;project);</span>
+<span id="L717">        if class == &quot;Ordered&quot; {</span>
+<span id="L718">            assert_eq!(</span>
+<span id="L719">                project.render(&amp;incremental.err().unwrap()),</span>
+<span id="L720">                rejection(&amp;project)</span>
+<span id="L721">            );</span>
+<span id="L722">        } else {</span>
+<span id="L723">            let program = incremental.unwrap();</span>
+<span id="L724">            assert_eq!(program.ir(), project.analyze().unwrap().ir());</span>
+<span id="L725">            assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), &quot;false&quot;);</span>
+<span id="L726">        }</span>
+<span id="L727">    }</span>
+<span id="L728">}</span>
+<span id="L729"></span>
+<span id="L730">#[test]</span>
+<span id="L731">fn cached_derivations_preserve_the_heaviest_expansion_path_and_failure_location() {</span>
+<span id="L732">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L733">    let root = tmp.path();</span>
+<span id="L734">    let path = root.join(&quot;lib.eidos&quot;);</span>
+<span id="L735">    let program = |body: &amp;str| {</span>
+<span id="L736">        let defs = r#&quot;</span>
+<span id="L737">            @derive(Functor) Packet :: union(a) { Packet(a) }</span>
+<span id="L738">            big :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L739">                (x) =&gt; fold(fn(t,i) { Syntax.tuple(Cons(t,Cons(t,Nil))) }, x, range(0,15))</span>
+<span id="L740">            }</span>
+<span id="L741">            again :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; big(x) }</span>
+<span id="L742">        &quot;#;</span>
+<span id="L743">        fs::write(&amp;path, format!(&quot;{defs} main :: () =&gt; {body};&quot;)).unwrap();</span>
+<span id="L744">        Project::open(&amp;path).unwrap()</span>
+<span id="L745">    };</span>
+<span id="L746">    let mut session = Session::default();</span>
+<span id="L747">    session.analyze(&amp;program(&quot;1&quot;)).unwrap();</span>
+<span id="L748">    let p = program(&quot;(@big(1),@again(2))&quot;);</span>
+<span id="L749">    let full = rejection(&amp;p);</span>
+<span id="L750">    assert!(full.contains(&quot;[E503]&quot;), &quot;{full}&quot;);</span>
+<span id="L751">    assert!(full.contains(&quot;on expansion path @again&quot;), &quot;{full}&quot;);</span>
+<span id="L752">    assert!(full.contains(&quot;most generated nodes: @big&quot;), &quot;{full}&quot;);</span>
+<span id="L753">    for _ in 0..2 {</span>
+<span id="L754">        let err = session.analyze(&amp;p).err().unwrap();</span>
+<span id="L755">        assert_eq!(p.render(&amp;err), full);</span>
+<span id="L756">    }</span>
+<span id="L757">    session.analyze(&amp;program(&quot;2&quot;)).unwrap();</span>
+<span id="L758">    assert!(session.stats().reused_macro_stage);</span>
+<span id="L759">    assert_eq!(session.stats().reused_derivations, 1);</span>
+<span id="L760">}</span>
+<span id="L761"></span>
+<span id="L762">#[test]</span>
+<span id="L763">fn macro_cache_tracks_reachable_helpers_and_keeps_the_last_successful_snapshot() {</span>
+<span id="L764">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L765">    let mut session = Session::default();</span>
+<span id="L766">    let project = |program: &amp;str| {</span>
+<span id="L767">        let file = dir.path().join(&quot;stage.eidos&quot;);</span>
+<span id="L768">        fs::write(&amp;file, program).unwrap();</span>
+<span id="L769">        Project::open(file).unwrap()</span>
+<span id="L770">    };</span>
+<span id="L771">    let original = r#&quot;</span>
+<span id="L772">        scale :: (x) =&gt; x*2;</span>
+<span id="L773">        helper :: (x) =&gt; scale(x)+1;</span>
+<span id="L774">        apply :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { helper($x) } }</span>
+<span id="L775">        constant :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.integer(@apply(20)) }</span>
+<span id="L776">        runtime :: () =&gt; 1;</span>
+<span id="L777">        main :: () =&gt; @constant(0)+runtime();</span>
+<span id="L778">    &quot;#;</span>
+<span id="L779">    let verify = |session: &amp;mut Session, text: &amp;str, expected: &amp;str, hit: bool| {</span>
+<span id="L780">        let input = project(text);</span>
+<span id="L781">        let checked = session.analyze(&amp;input).unwrap();</span>
+<span id="L782">        let clean = input.analyze().unwrap();</span>
+<span id="L783">        assert_eq!(checked.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L784">        assert_eq!(checked.ir(), clean.ir());</span>
+<span id="L785">        assert_eq!(checked.expanded(), clean.expanded());</span>
+<span id="L786">        assert_eq!(session.stats().reused_macro_stage, hit);</span>
+<span id="L787">    };</span>
+<span id="L788">    verify(&amp;mut session, original, &quot;42&quot;, false);</span>
+<span id="L789">    verify(</span>
+<span id="L790">        &amp;mut session,</span>
+<span id="L791">        &amp;original.replace(&quot;=&gt; 1;&quot;, &quot;=&gt; 2;&quot;),</span>
+<span id="L792">        &quot;43&quot;,</span>
+<span id="L793">        true,</span>
+<span id="L794">    );</span>
+<span id="L795">    let updated = original.replace(&quot;x*2&quot;, &quot;x*3&quot;);</span>
+<span id="L796">    verify(&amp;mut session, &amp;updated, &quot;62&quot;, false);</span>
+<span id="L797">    let failed = project(&amp;original.replace(&quot;x*2&quot;, &quot;@constant(x)&quot;));</span>
+<span id="L798">    let error = session.analyze(&amp;failed).err().unwrap();</span>
+<span id="L799">    assert_eq!(error.code, &quot;E502&quot;);</span>
+<span id="L800">    assert_eq!(failed.render(&amp;error), rejection(&amp;failed));</span>
+<span id="L801">    verify(&amp;mut session, &amp;updated.replace(&quot;=&gt; 1;&quot;, &quot;=&gt; 3;&quot;), &quot;64&quot;, true);</span>
+<span id="L802">}</span>
+<span id="L803"></span>
+<span id="L804">#[test]</span>
+<span id="L805">fn staged_recursion_and_indirect_callbacks_invalidate_cached_macro_results() {</span>
+<span id="L806">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L807">    let file = dir.path().join(&quot;stage.eidos&quot;);</span>
+<span id="L808">    let mut session = Session::default();</span>
+<span id="L809">    let src = r#&quot;</span>
+<span id="L810">        left :: (x) =&gt; x + 1;</span>
+<span id="L811">        right :: (x) =&gt; x + 2;</span>
+<span id="L812">        applyAt :: match {</span>
+<span id="L813">            (0, index, xs, x) =&gt; (get(xs, index) orelse left)(x),</span>
+<span id="L814">            (n, index, xs, x) =&gt; applyAt(n-1, index, xs, x),</span>
+<span id="L815">        }</span>
+<span id="L816">        answer :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L817">            (_) =&gt; Syntax.integer(applyAt(4, 1, [left, right], 40))</span>
+<span id="L818">        }</span>
+<span id="L819">        main :: () =&gt; @answer(0);</span>
+<span id="L820">    &quot;#;</span>
+<span id="L821">    for (text, expected) in [</span>
+<span id="L822">        (src.to_owned(), &quot;42&quot;),</span>
+<span id="L823">        (src.replace(&quot;x + 2&quot;, &quot;x + 3&quot;), &quot;43&quot;),</span>
+<span id="L824">        (src.replace(&quot;4, 1&quot;, &quot;4, 2&quot;), &quot;41&quot;),</span>
+<span id="L825">        (src.replace(&quot;x + 1&quot;, &quot;x + 9&quot;).replace(&quot;4, 1&quot;, &quot;4, 0&quot;), &quot;49&quot;),</span>
+<span id="L826">    ] {</span>
+<span id="L827">        fs::write(&amp;file, &amp;text).unwrap();</span>
+<span id="L828">        let p = Project::open(&amp;file).unwrap();</span>
+<span id="L829">        let cached = session.analyze(&amp;p).unwrap();</span>
+<span id="L830">        let clean = p.analyze().unwrap();</span>
+<span id="L831">        assert_eq!(cached.ir(), clean.ir());</span>
+<span id="L832">        assert_eq!(cached.expanded(), clean.expanded());</span>
+<span id="L833">        assert_eq!(cached.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L834">    }</span>
+<span id="L835">}</span>
+<span id="L836"></span>
+<span id="L837">#[test]</span>
+<span id="L838">fn macro_cache_distinguishes_used_and_unrelated_instance_bodies() {</span>
+<span id="L839">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L840">    let mut session = Session::default();</span>
+<span id="L841">    let src = r#&quot;</span>
+<span id="L842">        Measure :: protocol(a: Type) { measure: a -&gt; i32; }</span>
+<span id="L843">        impl Measure(i32) { measure :: (x) =&gt; x+1; }</span>
+<span id="L844">        impl Measure(bool) { measure :: (_) =&gt; 7; }</span>
+<span id="L845">        helper :: (x) =&gt; measure(x);</span>
+<span id="L846">        answer :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.integer(helper(41)) }</span>
+<span id="L847">        main :: () =&gt; (@answer(0),measure(true));</span>
+<span id="L848">    &quot;#;</span>
+<span id="L849">    let file = dir.path().join(&quot;test.eidos&quot;);</span>
+<span id="L850">    for (program, expected, reused) in [</span>
+<span id="L851">        (src.to_string(), &quot;(42, 7)&quot;, false),</span>
+<span id="L852">        (src.replace(&quot;=&gt; 7&quot;, &quot;=&gt; 8&quot;), &quot;(42, 8)&quot;, true),</span>
+<span id="L853">        (src.replace(&quot;x+1&quot;, &quot;x+2&quot;), &quot;(43, 7)&quot;, false),</span>
+<span id="L854">    ] {</span>
+<span id="L855">        fs::write(&amp;file, program).unwrap();</span>
+<span id="L856">        let project = Project::open(&amp;file).unwrap();</span>
+<span id="L857">        let p = session.analyze(&amp;project).unwrap();</span>
+<span id="L858">        assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L859">        assert_eq!(p.ir(), project.analyze().unwrap().ir());</span>
+<span id="L860">        assert_eq!(session.stats().reused_macro_stage, reused);</span>
+<span id="L861">    }</span>
+<span id="L862">}</span>
+<span id="L863"></span>
+<span id="L864">#[test]</span>
+<span id="L865">fn staged_resource_references_preserve_definition_and_splice_authority() {</span>
+<span id="L866">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L867">    let dir = tmp.path();</span>
+<span id="L868">    write(</span>
+<span id="L869">        dir,</span>
+<span id="L870">        &quot;Eidos.toml&quot;,</span>
+<span id="L871">        &amp;manifest(</span>
+<span id="L872">            &quot;app&quot;,</span>
+<span id="L873">            &quot;[resources]\nlabel='root.txt'\n[dependencies]\nLib={path='lib',version='^1.0'}&quot;,</span>
+<span id="L874">        ),</span>
+<span id="L875">    );</span>
+<span id="L876">    write(dir, &quot;root.txt&quot;, &quot;root&quot;);</span>
+<span id="L877">    write(</span>
+<span id="L878">        dir,</span>
+<span id="L879">        &quot;lib/Eidos.toml&quot;,</span>
+<span id="L880">        &amp;manifest(&quot;lib&quot;, &quot;[resources]\nlabel='label.txt'&quot;),</span>
+<span id="L881">    );</span>
+<span id="L882">    write(dir, &quot;lib/label.txt&quot;, &quot;library&quot;);</span>
+<span id="L883">    write(</span>
+<span id="L884">        dir,</span>
+<span id="L885">        &quot;lib/lib.eidos&quot;,</span>
+<span id="L886">        r#&quot;</span>
+<span id="L887">        build :: Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { Syntax.resource($x) } }</span>
+<span id="L888">        pub direct :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; build(x) }</span>
+<span id="L889">        pub typed :: macro Typed(Text) -&gt; Typed(Text) { (x) =&gt; quote { Syntax.resource($x) } }</span>
+<span id="L890">        pub splice :: macro Syntax(Expr) -&gt; Syntax(Expr) { (x) =&gt; quote { $x(&quot;label&quot;) } }</span>
+<span id="L891">    &quot;#,</span>
+<span id="L892">    );</span>
+<span id="L893">    write(</span>
+<span id="L894">        dir,</span>
+<span id="L895">        &quot;lib.eidos&quot;,</span>
+<span id="L896">        r#&quot;</span>
+<span id="L897">        a :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.text(@Lib.direct(&quot;label&quot;)) }</span>
+<span id="L898">        b :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.text(@Lib.typed(&quot;label&quot;)) }</span>
+<span id="L899">        c :: macro Syntax(Expr) -&gt; Syntax(Expr) { (_) =&gt; Syntax.text(@Lib.splice(Syntax.resource)) }</span>
+<span id="L900">        main :: () =&gt; (@a(0),@b(0),@c(0));</span>
+<span id="L901">    &quot;#,</span>
+<span id="L902">    );</span>
+<span id="L903">    let mut session = Session::default();</span>
+<span id="L904">    for (value, expected) in [</span>
+<span id="L905">        (&quot;library&quot;, r#&quot;(&quot;library&quot;, &quot;library&quot;, &quot;root&quot;)&quot;#),</span>
+<span id="L906">        (&quot;updated&quot;, r#&quot;(&quot;updated&quot;, &quot;updated&quot;, &quot;root&quot;)&quot;#),</span>
+<span id="L907">    ] {</span>
+<span id="L908">        write(dir, &quot;lib/label.txt&quot;, value);</span>
+<span id="L909">        let p = load(dir);</span>
+<span id="L910">        let program = session.analyze(&amp;p).unwrap();</span>
+<span id="L911">        assert_eq!(program.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L912">        assert_eq!(program.ir(), p.analyze().unwrap().ir());</span>
+<span id="L913">        assert!(!session.stats().reused_macro_stage);</span>
+<span id="L914">    }</span>
+<span id="L915">    write(dir, &quot;lib/Eidos.toml&quot;, &amp;manifest(&quot;lib&quot;, &quot;&quot;));</span>
+<span id="L916">    let report = rejection(&amp;load(dir));</span>
+<span id="L917">    assert!(</span>
+<span id="L918">        report.contains(&quot;E502&quot;) &amp;&amp; report.contains(&quot;undeclared macro resource&quot;),</span>
+<span id="L919">        &quot;{report}&quot;</span>
+<span id="L920">    );</span>
+<span id="L921">}</span>
+<span id="L922"></span>
+<span id="L923">#[test]</span>
+<span id="L924">fn stage_cache_tracks_methods_individually_within_one_protocol() {</span>
+<span id="L925">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L926">    let file = dir.path().join(&quot;methods.eidos&quot;);</span>
+<span id="L927">    let source = r#&quot;</span>
+<span id="L928">        Metric :: protocol(a: Type) { first: a -&gt; i32; second: a -&gt; i32; }</span>
+<span id="L929">        impl Metric(i32) { first :: (v) =&gt; v+1; second :: (_) =&gt; 7; }</span>
+<span id="L930">        impl Metric(bool) { first :: (_) =&gt; 8; second :: (_) =&gt; 2; }</span>
+<span id="L931">        useFirst :: (x) =&gt; first(x);</span>
+<span id="L932">        useSecond :: (y) =&gt; second(y);</span>
+<span id="L933">        answer :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L934">            (_) =&gt; Syntax.integer(useFirst(@pack(Metric,39))+useSecond(true))</span>
+<span id="L935">        }</span>
+<span id="L936">        main :: () =&gt; (@answer(0),second(0),first(true));</span>
+<span id="L937">    &quot;#;</span>
+<span id="L938">    for expr in [</span>
+<span id="L939">        &quot;useFirst(@pack(Metric,39))+useSecond(true)&quot;,</span>
+<span id="L940">        &quot;apply(first,wrap(39))+apply(second,wrap(true))&quot;,</span>
+<span id="L941">        &quot;(get([wrap(39)].map(first),0) orelse 0)+second(wrap(true))&quot;,</span>
+<span id="L942">        &quot;first(get([wrap(39),wrap(true)],0) orelse wrap(0))+second(wrap(true))&quot;,</span>
+<span id="L943">    ] {</span>
+<span id="L944">        let source = source</span>
+<span id="L945">            .replace(&quot;useFirst(@pack(Metric,39))+useSecond(true)&quot;, expr)</span>
+<span id="L946">            .replace(</span>
+<span id="L947">                &quot;answer :: macro&quot;,</span>
+<span id="L948">                &quot;wrap :: (x) =&gt; @pack(Metric,x); apply :: (f,x) =&gt; f(x); answer :: macro&quot;,</span>
+<span id="L949">            );</span>
+<span id="L950">        let mut session = Session::default();</span>
+<span id="L951">        for (program, expected, hit) in [</span>
+<span id="L952">            (source.to_owned(), &quot;(42, 7, 8)&quot;, false),</span>
+<span id="L953">            (</span>
+<span id="L954">                source.replace(&quot;=&gt; 7&quot;, &quot;=&gt; 4&quot;).replace(&quot;=&gt; 8&quot;, &quot;=&gt; 5&quot;),</span>
+<span id="L955">                &quot;(42, 4, 5)&quot;,</span>
+<span id="L956">                true,</span>
+<span id="L957">            ),</span>
+<span id="L958">            (source.replace(&quot;v+1&quot;, &quot;v+3&quot;), &quot;(44, 7, 8)&quot;, false),</span>
+<span id="L959">            (</span>
+<span id="L960">                source.replace(&quot;v+1&quot;, &quot;v+3&quot;).replace(&quot;=&gt; 2&quot;, &quot;=&gt; 3&quot;),</span>
+<span id="L961">                &quot;(45, 7, 8)&quot;,</span>
+<span id="L962">                false,</span>
+<span id="L963">            ),</span>
+<span id="L964">        ] {</span>
+<span id="L965">            fs::write(&amp;file, program).unwrap();</span>
+<span id="L966">            let project = Project::open(&amp;file).unwrap();</span>
+<span id="L967">            let p = session.analyze(&amp;project).unwrap();</span>
+<span id="L968">            assert_eq!(p.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L969">            assert_eq!(p.ir(), project.analyze().unwrap().ir());</span>
+<span id="L970">            assert_eq!(session.stats().reused_macro_stage, hit);</span>
+<span id="L971">        }</span>
+<span id="L972">    }</span>
+<span id="L973">}</span>
+<span id="L974"></span>
+<span id="L975">#[test]</span>
+<span id="L976">fn moving_a_module_across_source_pages_relocates_macros_warnings_and_debug_records() {</span>
+<span id="L977">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L978">    let dir = tmp.path();</span>
+<span id="L979">    write(</span>
+<span id="L980">        dir,</span>
+<span id="L981">        &quot;Eidos.toml&quot;,</span>
+<span id="L982">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nMath='math.eidos'&quot;),</span>
+<span id="L983">    );</span>
+<span id="L984">    write(</span>
+<span id="L985">        dir,</span>
+<span id="L986">        &quot;math.eidos&quot;,</span>
+<span id="L987">        r#&quot;</span>
+<span id="L988">        Wrapped :: union { Boxed(i32) }</span>
+<span id="L989">        Value :: protocol(a:Type) { unpack: a -&gt; i32; }</span>
+<span id="L990">        impl Value(Wrapped) { unpack :: match { (Boxed(n)) =&gt; n } }</span>
+<span id="L991">        Nested :: module { pub offset :: i32 -&gt; i32 { (x) =&gt; x+1 } }</span>
+<span id="L992">        unused :: bool -&gt; i32 { (_) =&gt; 0, (true) =&gt; 9 }</span>
+<span id="L993">        pub answer :: i32 -&gt; Array(i32) {</span>
+<span id="L994">            (x) =&gt; [@pipe{ Boxed(x) | unpack }].map(Nested.offset)</span>
+<span id="L995">        }</span>
+<span id="L996">    &quot;#,</span>
+<span id="L997">    );</span>
+<span id="L998">    let mut session = Session::default();</span>
+<span id="L999">    for (index, lines) in [0, 68000, 140000, 1, 0].into_iter().enumerate() {</span>
+<span id="L1000">        write(</span>
+<span id="L1001">            dir,</span>
+<span id="L1002">            &quot;lib.eidos&quot;,</span>
+<span id="L1003">            &amp;format!(&quot;//{}\nmain :: () =&gt; Math.answer(41);&quot;, &quot;x&quot;.repeat(lines)),</span>
+<span id="L1004">        );</span>
+<span id="L1005">        let project = load(dir);</span>
+<span id="L1006">        let checked = session.analyze(&amp;project).unwrap();</span>
+<span id="L1007">        let fresh = project.analyze().unwrap();</span>
+<span id="L1008">        assert_eq!(checked.interpret(&quot;main&quot;).unwrap(), &quot;[42]\n&quot;);</span>
+<span id="L1009">        assert_eq!(checked.ir(), fresh.ir());</span>
+<span id="L1010">        assert_eq!(checked.warnings().len(), 1);</span>
+<span id="L1011">        let report = project.render(&amp;checked.warnings()[0]);</span>
+<span id="L1012">        assert!(report.contains(&quot;math.eidos:6:&quot;), &quot;{report}&quot;);</span>
+<span id="L1013">        assert_eq!(report, project.render(&amp;fresh.warnings()[0]));</span>
+<span id="L1014">        let debug = |p: &amp;eidosc::CheckedProgram| {</span>
+<span id="L1015">            p.compile_llvm_debug(Some(&quot;main&quot;), None, &amp;project)</span>
+<span id="L1016">                .unwrap()</span>
+<span id="L1017">                .source</span>
+<span id="L1018">        };</span>
+<span id="L1019">        assert_eq!(debug(&amp;checked), debug(&amp;fresh));</span>
+<span id="L1020">        if index &gt; 0 {</span>
+<span id="L1021">            let stats = session.stats();</span>
+<span id="L1022">            assert_eq!((stats.parsed, stats.reused), (1, 1));</span>
+<span id="L1023">            assert_eq!(stats.inferred_functions, 0);</span>
+<span id="L1024">        }</span>
+<span id="L1025">    }</span>
+<span id="L1026">}</span>
+<span id="L1027"></span>
+<span id="L1028">#[test]</span>
+<span id="L1029">fn whitespace_inside_a_function_relocates_cached_source_positions_but_never_hides_an_edit() {</span>
+<span id="L1030">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1031">    let path = tmp.path().join(&quot;source.eidos&quot;);</span>
+<span id="L1032">    let mut session = Session::default();</span>
+<span id="L1033">    for (gap, delta, changed) in [</span>
+<span id="L1034">        (&quot; &quot;, 1, true),</span>
+<span id="L1035">        (&quot;\n// 月\n&quot;, 1, false),</span>
+<span id="L1036">        (&quot;   &quot;, 2, true),</span>
+<span id="L1037">        (&quot;&quot;, 2, false),</span>
+<span id="L1038">    ] {</span>
+<span id="L1039">        fs::write(</span>
+<span id="L1040">            &amp;path,</span>
+<span id="L1041">            format!(&quot;main :: () {{ xs := [1,2];{gap}xs.map(x=&gt;x+{delta}) }}&quot;),</span>
+<span id="L1042">        )</span>
+<span id="L1043">        .unwrap();</span>
+<span id="L1044">        let project = load(&amp;path);</span>
+<span id="L1045">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L1046">        let fresh = project.analyze().unwrap();</span>
+<span id="L1047">        assert_eq!(cached.ir(), fresh.ir());</span>
+<span id="L1048">        assert_eq!(</span>
+<span id="L1049">            cached.interpret(&quot;main&quot;).unwrap(),</span>
+<span id="L1050">            format!(&quot;[{}, {}]\n&quot;, 1 + delta, 2 + delta)</span>
+<span id="L1051">        );</span>
+<span id="L1052">        assert_eq!(session.stats().inferred_functions != 0, changed);</span>
+<span id="L1053">        let debug = |p: &amp;eidosc::CheckedProgram| {</span>
+<span id="L1054">            p.compile_llvm_debug(Some(&quot;main&quot;), None, &amp;project)</span>
+<span id="L1055">                .unwrap()</span>
+<span id="L1056">                .source</span>
+<span id="L1057">        };</span>
+<span id="L1058">        assert_eq!(debug(&amp;cached), debug(&amp;fresh));</span>
+<span id="L1059">    }</span>
+<span id="L1060">}</span>
+<span id="L1061"></span>
+<span id="L1062">#[test]</span>
+<span id="L1063">fn protocol_edits_recheck_consumers_without_invalidating_unrelated_inference_groups() {</span>
+<span id="L1064">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1065">    let path = tmp.path().join(&quot;protocol.eidos&quot;);</span>
+<span id="L1066">    let mut session = Session::default();</span>
+<span id="L1067">    let input = r#&quot;</span>
+<span id="L1068">        Metric :: protocol(a: Type) { measure: a -&gt; i32; }</span>
+<span id="L1069">        impl Metric(i32) { measure :: (x) =&gt; x+2; }</span>
+<span id="L1070">        Label :: protocol(a: Type) { label: a -&gt; bool; }</span>
+<span id="L1071">        impl Label(bool) { label :: (x) =&gt; x; }</span>
+<span id="L1072">        aUnrelated :: () =&gt; label(true);</span>
+<span id="L1073">        bIdentity :: (x) =&gt; x;</span>
+<span id="L1074">        cContainer :: (x) =&gt; Some(bIdentity(x));</span>
+<span id="L1075">        dStatic :: () =&gt; measure(40);</span>
+<span id="L1076">        eDynamic :: () =&gt; measure(@pack(Metric,40));</span>
+<span id="L1077">        main :: () =&gt; (dStatic(),eDynamic(),aUnrelated(),cContainer(false));</span>
+<span id="L1078">    &quot;#;</span>
+<span id="L1079">    let changed = input</span>
+<span id="L1080">        .replace(&quot;a -&gt; i32&quot;, &quot;a -&gt; bool&quot;)</span>
+<span id="L1081">        .replace(&quot;x+2&quot;, &quot;x==40&quot;);</span>
+<span id="L1082">    for (index, (src, expected)) in [</span>
+<span id="L1083">        (input, &quot;(42, 42, true, Some(false))&quot;),</span>
+<span id="L1084">        (&amp;changed, &quot;(true, true, true, Some(false))&quot;),</span>
+<span id="L1085">        (input, &quot;(42, 42, true, Some(false))&quot;),</span>
+<span id="L1086">    ]</span>
+<span id="L1087">    .into_iter()</span>
+<span id="L1088">    .enumerate()</span>
+<span id="L1089">    {</span>
+<span id="L1090">        fs::write(&amp;path, src).unwrap();</span>
+<span id="L1091">        let project = load(&amp;path);</span>
+<span id="L1092">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L1093">        let fresh = project.analyze().unwrap();</span>
+<span id="L1094">        assert_eq!(cached.ir(), fresh.ir());</span>
+<span id="L1095">        assert_eq!(cached.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1096">        assert_eq!(</span>
+<span id="L1097">            cached.compile_llvm(Some(&quot;main&quot;), None).unwrap().source,</span>
+<span id="L1098">            fresh.compile_llvm(Some(&quot;main&quot;), None).unwrap().source</span>
+<span id="L1099">        );</span>
+<span id="L1100">        if index &gt; 0 {</span>
+<span id="L1101">            assert_eq!(session.stats().inferred_functions, 4);</span>
+<span id="L1102">            assert!(session.stats().reused_functions &gt;= 4);</span>
+<span id="L1103">        }</span>
+<span id="L1104">    }</span>
+<span id="L1105">}</span>
+<span id="L1106"></span>
+<span id="L1107">#[test]</span>
+<span id="L1108">fn cached_obligations_include_prerequisites_and_dynamic_receiver_checks() {</span>
+<span id="L1109">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1110">    let path = tmp.path().join(&quot;protocol.eidos&quot;);</span>
+<span id="L1111">    let input = r#&quot;</span>
+<span id="L1112">        Wrap :: union(a) { W(a) }</span>
+<span id="L1113">        Inner :: protocol(a:Type) { inner: a -&gt; i32; }</span>
+<span id="L1114">        Outer :: protocol(a:Type) { outer: a -&gt; i32; }</span>
+<span id="L1115">        impl Inner(bool) { inner :: (_) =&gt; 1; }</span>
+<span id="L1116">        impl Outer(Wrap(a)) where Inner(a) { outer :: (_) =&gt; 42; }</span>
+<span id="L1117">        main :: () =&gt; outer(W(true));</span>
+<span id="L1118">    &quot;#;</span>
+<span id="L1119">    let packed = r#&quot;</span>
+<span id="L1120">        Value :: protocol(a:Type) { value: a -&gt; i32; }</span>
+<span id="L1121">        impl Value(i32) { value :: (x) =&gt; x; }</span>
+<span id="L1122">        main :: () { _ := @pack(Value,1); 42 }</span>
+<span id="L1123">    &quot;#;</span>
+<span id="L1124">    for (valid, invalid, code) in [</span>
+<span id="L1125">        (</span>
+<span id="L1126">            input,</span>
+<span id="L1127">            input.replace(&quot;impl Inner(bool)&quot;, &quot;impl Inner(i32)&quot;),</span>
+<span id="L1128">            &quot;E303&quot;,</span>
+<span id="L1129">        ),</span>
+<span id="L1130">        (packed, packed.replace(&quot;a -&gt; i32&quot;, &quot;a -&gt; a&quot;), &quot;E301&quot;),</span>
+<span id="L1131">    ] {</span>
+<span id="L1132">        let mut session = Session::default();</span>
+<span id="L1133">        fs::write(&amp;path, valid).unwrap();</span>
+<span id="L1134">        session.analyze(&amp;load(&amp;path)).unwrap();</span>
+<span id="L1135">        fs::write(&amp;path, invalid).unwrap();</span>
+<span id="L1136">        let project = load(&amp;path);</span>
+<span id="L1137">        let error = session.analyze(&amp;project).err().unwrap();</span>
+<span id="L1138">        assert_eq!(error.code, code);</span>
+<span id="L1139">        assert_eq!(project.render(&amp;error), rejection(&amp;project));</span>
+<span id="L1140">        fs::write(&amp;path, valid).unwrap();</span>
+<span id="L1141">        assert_eq!(</span>
+<span id="L1142">            session</span>
+<span id="L1143">                .analyze(&amp;load(&amp;path))</span>
+<span id="L1144">                .unwrap()</span>
+<span id="L1145">                .interpret(&quot;main&quot;)</span>
+<span id="L1146">                .unwrap()</span>
+<span id="L1147">                .trim(),</span>
+<span id="L1148">            &quot;42&quot;</span>
+<span id="L1149">        );</span>
+<span id="L1150">        assert!(session.stats().reused_analysis);</span>
+<span id="L1151">    }</span>
+<span id="L1152">}</span>
+<span id="L1153"></span>
+<span id="L1154">#[test]</span>
+<span id="L1155">fn replay_tracks_shadowing_by_new_methods_functions_and_local_collision_keys() {</span>
+<span id="L1156">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1157">    let path = tmp.path().join(&quot;scope.eidos&quot;);</span>
+<span id="L1158">    let mut session = Session::default();</span>
+<span id="L1159">    let input = r#&quot;</span>
+<span id="L1160">        adjust :: (x) =&gt; x+1;</span>
+<span id="L1161">        Box :: module {</span>
+<span id="L1162">            Calc :: protocol(a: Type) { bias: a -&gt; i32; }</span>
+<span id="L1163">            impl Calc(i32) { bias :: (x) =&gt; x; }</span>
+<span id="L1164">            pub run :: i32 -&gt; i32 { (x) =&gt; adjust(x) }</span>
+<span id="L1165">        }</span>
+<span id="L1166">        local :: (factor) =&gt; factor+1;</span>
+<span id="L1167">        stable :: (s) =&gt; Some(s);</span>
+<span id="L1168">        main :: () =&gt; (Box.run(10),local(3),stable(false));</span>
+<span id="L1169">    &quot;#;</span>
+<span id="L1170">    let method = input</span>
+<span id="L1171">        .replace(&quot;bias: a -&gt; i32;&quot;, &quot;bias: a -&gt; i32; adjust: a -&gt; i32;&quot;)</span>
+<span id="L1172">        .replace(</span>
+<span id="L1173">            &quot;bias :: (x) =&gt; x;&quot;,</span>
+<span id="L1174">            &quot;bias :: (x) =&gt; x; adjust :: (x) =&gt; x+2;&quot;,</span>
+<span id="L1175">        );</span>
+<span id="L1176">    let function = input.replace(&quot;pub run&quot;, &quot;adjust :: (x) =&gt; x+3; pub run&quot;);</span>
+<span id="L1177">    let local = format!(&quot;{input} factor :: () =&gt; 99;&quot;);</span>
+<span id="L1178">    for (index, (src, n)) in [</span>
+<span id="L1179">        (input, 11),</span>
+<span id="L1180">        (&amp;method, 12),</span>
+<span id="L1181">        (&amp;function, 13),</span>
+<span id="L1182">        (&amp;local, 11),</span>
+<span id="L1183">        (input, 11),</span>
+<span id="L1184">    ]</span>
+<span id="L1185">    .into_iter()</span>
+<span id="L1186">    .enumerate()</span>
+<span id="L1187">    {</span>
+<span id="L1188">        fs::write(&amp;path, src).unwrap();</span>
+<span id="L1189">        let project = load(&amp;path);</span>
+<span id="L1190">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L1191">        let fresh = project.analyze().unwrap();</span>
+<span id="L1192">        assert_eq!(</span>
+<span id="L1193">            cached.interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L1194">            format!(&quot;({n}, 4, Some(false))&quot;)</span>
+<span id="L1195">        );</span>
+<span id="L1196">        assert_eq!(cached.ir(), fresh.ir());</span>
+<span id="L1197">        assert_eq!(</span>
+<span id="L1198">            cached.compile_llvm(Some(&quot;main&quot;), None).unwrap().source,</span>
+<span id="L1199">            fresh.compile_llvm(Some(&quot;main&quot;), None).unwrap().source</span>
+<span id="L1200">        );</span>
+<span id="L1201">        if index &gt; 0 {</span>
+<span id="L1202">            assert!(session.stats().reused_functions &gt;= 2);</span>
+<span id="L1203">        }</span>
+<span id="L1204">    }</span>
+<span id="L1205">}</span>
+<span id="L1206"></span>
+<span id="L1207">#[test]</span>
+<span id="L1208">fn cached_method_constraints_follow_receiver_renaming_and_independent_requirements() {</span>
+<span id="L1209">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1210">    let path = tmp.path().join(&quot;conditional.eidos&quot;);</span>
+<span id="L1211">    let mut session = Session::default();</span>
+<span id="L1212">    let src = r#&quot;</span>
+<span id="L1213">        Metric :: protocol(a:Type) { measure:a-&gt;i32; }</span>
+<span id="L1214">        impl Metric(i32) { measure :: (x)=&gt;x; }</span>
+<span id="L1215">        Readable :: protocol(a:Type) { read:a-&gt;i32 where Metric(a); }</span>
+<span id="L1216">        impl Readable(i32) { read :: (x)=&gt;x; }</span>
+<span id="L1217">        Box :: union(t) { Box(t) }</span>
+<span id="L1218">        impl Readable(Box(t)) { read :: (_)=&gt;0; }</span>
+<span id="L1219">        impl Metric(Box(t)) where Num(t) { measure :: (_)=&gt;0; }</span>
+<span id="L1220">        aFirst :: (x)=&gt;x;</span>
+<span id="L1221">        forward :: (x)=&gt;read(x);</span>
+<span id="L1222">        pass :: (x)=&gt;forward(x);</span>
+<span id="L1223">        main :: () =&gt; (pass(@pack(Readable,42)),pass(21));</span>
+<span id="L1224">    &quot;#;</span>
+<span id="L1225">    let shifted = src.replace(</span>
+<span id="L1226">        &quot;aFirst :: (x)=&gt;x;&quot;,</span>
+<span id="L1227">        &quot;aFirst :: (x)=&gt;(x,x); another :: (x)=&gt;Some(x);&quot;,</span>
+<span id="L1228">    );</span>
+<span id="L1229">    let unrestricted = shifted</span>
+<span id="L1230">        .replace(&quot; where Metric(a)&quot;, &quot;&quot;)</span>
+<span id="L1231">        .replace(&quot;pass(21)&quot;, &quot;pass(Box(true))&quot;);</span>
+<span id="L1232">    for (input, expected) in [</span>
+<span id="L1233">        (src, &quot;(42, 21)&quot;),</span>
+<span id="L1234">        (shifted.as_str(), &quot;(42, 21)&quot;),</span>
+<span id="L1235">        (unrestricted.as_str(), &quot;(42, 0)&quot;),</span>
+<span id="L1236">        (shifted.as_str(), &quot;(42, 21)&quot;),</span>
+<span id="L1237">    ] {</span>
+<span id="L1238">        fs::write(&amp;path, input).unwrap();</span>
+<span id="L1239">        let project = load(&amp;path);</span>
+<span id="L1240">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L1241">        let fresh = project.analyze().unwrap();</span>
+<span id="L1242">        assert_eq!(cached.ir(), fresh.ir());</span>
+<span id="L1243">        assert_eq!(cached.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1244">        assert_eq!(</span>
+<span id="L1245">            cached.compile_llvm(Some(&quot;main&quot;), None).unwrap().source,</span>
+<span id="L1246">            fresh.compile_llvm(Some(&quot;main&quot;), None).unwrap().source</span>
+<span id="L1247">        );</span>
+<span id="L1248">        if input != src {</span>
+<span id="L1249">            assert!(session.stats().reused_functions &gt; 0);</span>
+<span id="L1250">        }</span>
+<span id="L1251">    }</span>
+<span id="L1252">    for invalid in [</span>
+<span id="L1253">        shifted.replace(</span>
+<span id="L1254">            &quot;forward :: (x)=&gt;read(x);&quot;,</span>
+<span id="L1255">            &quot;forward :: (x)=&gt;{ _ := measure(x); read(x) };&quot;,</span>
+<span id="L1256">        ),</span>
+<span id="L1257">        shifted.replace(&quot;pass(21)&quot;, &quot;pass(Box(true))&quot;),</span>
+<span id="L1258">        shifted.replace(&quot;Readable,42&quot;, &quot;Readable,Box(true)&quot;),</span>
+<span id="L1259">    ] {</span>
+<span id="L1260">        fs::write(&amp;path, invalid).unwrap();</span>
+<span id="L1261">        let project = load(&amp;path);</span>
+<span id="L1262">        let err = session.analyze(&amp;project).err().unwrap();</span>
+<span id="L1263">        assert_eq!(err.code, &quot;E303&quot;);</span>
+<span id="L1264">        assert_eq!(project.render(&amp;err), rejection(&amp;project));</span>
+<span id="L1265">    }</span>
+<span id="L1266">}</span>
+<span id="L1267"></span>
+<span id="L1268">#[test]</span>
+<span id="L1269">fn cached_partial_calls_keep_disjunctive_effect_bounds() {</span>
+<span id="L1270">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1271">    let path = tmp.path().join(&quot;effects.eidos&quot;);</span>
+<span id="L1272">    let mut session = Session::default();</span>
+<span id="L1273">    let original = include_str!(&quot;fixtures/effect_union.eidos&quot;);</span>
+<span id="L1274">    let moved = format!(&quot;aFirst :: (x) =&gt; (x, x);\n{original}&quot;);</span>
+<span id="L1275">    let pure = moved</span>
+<span id="L1276">        .replace(</span>
+<span id="L1277">            &quot;prefix :: () =&gt; route(trace);&quot;,</span>
+<span id="L1278">            &quot;prefix :: () =&gt; route(inc);&quot;,</span>
+<span id="L1279">        )</span>
+<span id="L1280">        .replace(</span>
+<span id="L1281">            &quot;prefix((), pureInput, ioInput, 46)&quot;,</span>
+<span id="L1282">            &quot;prefix((), pureInput, pureInput, 46)&quot;,</span>
+<span id="L1283">        );</span>
+<span id="L1284">    let invalid = pure.replace(&quot;route(inc);&quot;, &quot;route(trace);&quot;);</span>
+<span id="L1285">    for input in [original, &amp;moved, &amp;pure, &amp;invalid, &amp;moved] {</span>
+<span id="L1286">        fs::write(&amp;path, input).unwrap();</span>
+<span id="L1287">        let project = load(&amp;path);</span>
+<span id="L1288">        if input == invalid {</span>
+<span id="L1289">            let err = session.analyze(&amp;project).err().unwrap();</span>
+<span id="L1290">            assert_eq!(err.code, &quot;E304&quot;);</span>
+<span id="L1291">            assert_eq!(project.render(&amp;err), rejection(&amp;project));</span>
+<span id="L1292">            continue;</span>
+<span id="L1293">        }</span>
+<span id="L1294">        let cached = session.analyze(&amp;project).unwrap();</span>
+<span id="L1295">        let fresh = project.analyze().unwrap();</span>
+<span id="L1296">        assert_eq!(</span>
+<span id="L1297">            cached.signature(&quot;prefix&quot;).unwrap(),</span>
+<span id="L1298">            fresh.signature(&quot;prefix&quot;).unwrap()</span>
+<span id="L1299">        );</span>
+<span id="L1300">        assert_eq!(cached.ir(), fresh.ir());</span>
+<span id="L1301">        assert_eq!(</span>
+<span id="L1302">            cached.interpret(&quot;main&quot;).unwrap(),</span>
+<span id="L1303">            fresh.interpret(&quot;main&quot;).unwrap()</span>
+<span id="L1304">        );</span>
+<span id="L1305">        assert_eq!(</span>
+<span id="L1306">            cached.compile_llvm(Some(&quot;main&quot;), None).unwrap().source,</span>
+<span id="L1307">            fresh.compile_llvm(Some(&quot;main&quot;), None).unwrap().source</span>
+<span id="L1308">        );</span>
+<span id="L1309">        if input != original {</span>
+<span id="L1310">            assert!(session.stats().reused_functions &gt; 0);</span>
+<span id="L1311">        }</span>
+<span id="L1312">    }</span>
+<span id="L1313">}</span>
+<span id="L1314"></span>
+<span id="L1315">#[test]</span>
+<span id="L1316">fn transitive_registry_pins_isolate_updates_and_invalidate_cached_callers() {</span>
+<span id="L1317">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1318">    let root = tmp.path();</span>
+<span id="L1319">    write(</span>
+<span id="L1320">        root,</span>
+<span id="L1321">        &quot;Eidos.toml&quot;,</span>
+<span id="L1322">        &amp;manifest(</span>
+<span id="L1323">            &quot;app&quot;,</span>
+<span id="L1324">            &quot;registry='vendor'\n[dependencies]\nLib={package='lib',version='^1'}&quot;,</span>
+<span id="L1325">        ),</span>
+<span id="L1326">    );</span>
+<span id="L1327">    write(root, &quot;lib.eidos&quot;, &quot;main :: () =&gt; Lib.value();&quot;);</span>
+<span id="L1328">    let lib = root.join(&quot;vendor/lib/1.2.3&quot;);</span>
+<span id="L1329">    write(</span>
+<span id="L1330">        &amp;lib,</span>
+<span id="L1331">        &quot;Eidos.toml&quot;,</span>
+<span id="L1332">        &amp;manifest(</span>
+<span id="L1333">            &quot;lib&quot;,</span>
+<span id="L1334">            &quot;registry='ignored'\n[dependencies]\nUtil={package='util',version='^1'}&quot;,</span>
+<span id="L1335">        ),</span>
+<span id="L1336">    );</span>
+<span id="L1337">    write(</span>
+<span id="L1338">        &amp;lib,</span>
+<span id="L1339">        &quot;lib.eidos&quot;,</span>
+<span id="L1340">        &quot;pub value :: () -&gt; i32 { () =&gt; Util.value()+1 }&quot;,</span>
+<span id="L1341">    );</span>
+<span id="L1342">    let release = |version: &amp;str, source: &amp;str| {</span>
+<span id="L1343">        let path = root.join(&quot;vendor/util&quot;).join(version);</span>
+<span id="L1344">        write(</span>
+<span id="L1345">            &amp;path,</span>
+<span id="L1346">            &quot;Eidos.toml&quot;,</span>
+<span id="L1347">            &amp;manifest(&quot;util&quot;, &quot;&quot;).replace(&quot;1.2.3&quot;, version),</span>
+<span id="L1348">        );</span>
+<span id="L1349">        write(&amp;path, &quot;lib.eidos&quot;, source);</span>
+<span id="L1350">    };</span>
+<span id="L1351">    release(&quot;1.2.3&quot;, &quot;pub value :: () -&gt; i32 { () =&gt; 41 }&quot;);</span>
+<span id="L1352">    let mut session = Session::default();</span>
+<span id="L1353">    let original = load(root);</span>
+<span id="L1354">    let lock = original.write_lock().unwrap();</span>
+<span id="L1355">    let saved = fs::read(&amp;lock).unwrap();</span>
+<span id="L1356">    let verify = |session: &amp;mut Session, p: &amp;Project, expected: &amp;str| {</span>
+<span id="L1357">        let cached = session.analyze(p).unwrap().interpret(&quot;main&quot;).unwrap();</span>
+<span id="L1358">        assert_eq!(cached, expected);</span>
+<span id="L1359">        assert_eq!(cached, p.analyze().unwrap().interpret(&quot;main&quot;).unwrap());</span>
+<span id="L1360">    };</span>
+<span id="L1361">    verify(&amp;mut session, &amp;original, &quot;42\n&quot;);</span>
+<span id="L1362">    release(&quot;1.3.0&quot;, &quot;pub value :: () -&gt; i32 { () =&gt; 99 }&quot;);</span>
+<span id="L1363">    verify(&amp;mut session, &amp;load(root), &quot;42\n&quot;);</span>
+<span id="L1364">    assert!(session.stats().reused_analysis);</span>
+<span id="L1365">    fs::remove_file(root.join(&quot;vendor/util/1.2.3/Eidos.toml&quot;)).unwrap();</span>
+<span id="L1366">    assert!(</span>
+<span id="L1367">        Project::open(root)</span>
+<span id="L1368">            .err()</span>
+<span id="L1369">            .unwrap()</span>
+<span id="L1370">            .contains(&quot;Lib.Util: missing util 1.2.3&quot;)</span>
+<span id="L1371">    );</span>
+<span id="L1372">    assert_eq!(fs::read(&amp;lock).unwrap(), saved);</span>
+<span id="L1373">    let updated = Project::for_update(root).unwrap();</span>
+<span id="L1374">    assert!(updated.verify_lock().is_err());</span>
+<span id="L1375">    verify(&amp;mut session, &amp;updated, &quot;100\n&quot;);</span>
+<span id="L1376">    assert!(!session.stats().reused_analysis);</span>
+<span id="L1377">    updated.write_lock().unwrap();</span>
+<span id="L1378">    load(root).verify_lock().unwrap();</span>
+<span id="L1379">    release(&quot;1.3.0&quot;, &quot;pub value :: () -&gt; bool { () =&gt; true }&quot;);</span>
+<span id="L1380">    let incompatible = load(root);</span>
+<span id="L1381">    assert!(incompatible.verify_lock().is_err());</span>
+<span id="L1382">    let cold = rejection(&amp;incompatible);</span>
+<span id="L1383">    let error = session.analyze(&amp;incompatible).err().unwrap();</span>
+<span id="L1384">    assert_eq!(cold, incompatible.render(&amp;error));</span>
+<span id="L1385">    verify(&amp;mut session, &amp;updated, &quot;100\n&quot;);</span>
+<span id="L1386">    assert!(session.stats().reused_analysis);</span>
+<span id="L1387">}</span>
+<span id="L1388"></span>
+<span id="L1389">#[test]</span>
+<span id="L1390">fn registry_resolution_preserves_compatible_pins_until_explicit_update() {</span>
+<span id="L1391">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1392">    let root = tmp.path();</span>
+<span id="L1393">    write(</span>
+<span id="L1394">        root,</span>
+<span id="L1395">        &quot;Eidos.toml&quot;,</span>
+<span id="L1396">        &amp;manifest(</span>
+<span id="L1397">            &quot;app&quot;,</span>
+<span id="L1398">            &quot;registry='vendor'\n[dependencies]\nLib={package='lib',version='^1'}&quot;,</span>
+<span id="L1399">        ),</span>
+<span id="L1400">    );</span>
+<span id="L1401">    write(root, &quot;lib.eidos&quot;, &quot;main :: () =&gt; Lib.value();&quot;);</span>
+<span id="L1402">    let release = |version: &amp;str, n: i32| {</span>
+<span id="L1403">        let path = root.join(&quot;vendor/lib&quot;).join(version);</span>
+<span id="L1404">        write(</span>
+<span id="L1405">            &amp;path,</span>
+<span id="L1406">            &quot;Eidos.toml&quot;,</span>
+<span id="L1407">            &amp;manifest(&quot;lib&quot;, &quot;&quot;).replace(&quot;1.2.3&quot;, version),</span>
+<span id="L1408">        );</span>
+<span id="L1409">        write(</span>
+<span id="L1410">            &amp;path,</span>
+<span id="L1411">            &quot;lib.eidos&quot;,</span>
+<span id="L1412">            &amp;format!(&quot;pub value :: () -&gt; i32 {{ () =&gt; {n} }}&quot;),</span>
+<span id="L1413">        );</span>
+<span id="L1414">    };</span>
+<span id="L1415">    release(&quot;1.2.3&quot;, 1);</span>
+<span id="L1416">    release(&quot;2.0.0&quot;, 2);</span>
+<span id="L1417">    release(&quot;1.9.0-beta.1&quot;, 9);</span>
+<span id="L1418">    let value = |project: &amp;Project| project.analyze().unwrap().interpret(&quot;main&quot;).unwrap();</span>
+<span id="L1419">    let original = load(root);</span>
+<span id="L1420">    assert_eq!(value(&amp;original), &quot;1\n&quot;);</span>
+<span id="L1421">    original.write_lock().unwrap();</span>
+<span id="L1422">    release(&quot;1.10.0&quot;, 10);</span>
+<span id="L1423">    release(&quot;1.3.0&quot;, 3);</span>
+<span id="L1424">    let pinned = load(root);</span>
+<span id="L1425">    pinned.verify_lock().unwrap();</span>
+<span id="L1426">    assert_eq!(value(&amp;pinned), &quot;1\n&quot;);</span>
+<span id="L1427">    let updated = Project::for_update(root).unwrap();</span>
+<span id="L1428">    assert_eq!(value(&amp;updated), &quot;10\n&quot;);</span>
+<span id="L1429">    assert!(updated.verify_lock().is_err());</span>
+<span id="L1430">    updated.write_lock().unwrap();</span>
+<span id="L1431">    release(&quot;1.10.0&quot;, 11);</span>
+<span id="L1432">    assert!(load(root).verify_lock().is_err());</span>
+<span id="L1433">    write(root, &quot;vendor/lib/1.10.0/Eidos.toml&quot;, &amp;manifest(&quot;lib&quot;, &quot;&quot;));</span>
+<span id="L1434">    assert!(</span>
+<span id="L1435">        Project::open(root)</span>
+<span id="L1436">            .err()</span>
+<span id="L1437">            .unwrap()</span>
+<span id="L1438">            .contains(&quot;does not match registry directory&quot;)</span>
+<span id="L1439">    );</span>
+<span id="L1440">}</span>
+<span id="L1441">#[test]</span>
+<span id="L1442">fn staged_indices_follow_call_context_and_unknown_choices_keep_all_possible_methods() {</span>
+<span id="L1443">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L1444">    let file = dir.path().join(&quot;indexed.eidos&quot;);</span>
+<span id="L1445">    let source = r#&quot;</span>
+<span id="L1446">        Metric :: protocol(a: Type) { first: a -&gt; i32; second: a -&gt; i32; }</span>
+<span id="L1447">        impl Metric(i32) { first :: (v) =&gt; v+1; second :: (_) =&gt; 7; }</span>
+<span id="L1448">        impl Metric(bool) { first :: (_) =&gt; 8; second :: (_) =&gt; 2; }</span>
+<span id="L1449">        pick :: (xs,i) =&gt; get(xs,i) orelse @pack(Metric,0);</span>
+<span id="L1450">        relay :: (xs,i) =&gt; pick(xs,i);</span>
+<span id="L1451">        choose :: macro Typed(i32) -&gt; Typed(i32) { (i) =&gt; quote { $i } }</span>
+<span id="L1452">        answer :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L1453">            (_) =&gt; {</span>
+<span id="L1454">                idx := @choose(0);</span>
+<span id="L1455">                Syntax.integer(first(relay([@pack(Metric,41),@pack(Metric,true)],idx)))</span>
+<span id="L1456">            }</span>
+<span id="L1457">        }</span>
+<span id="L1458">        main :: () =&gt; (@answer(0),first(true));</span>
+<span id="L1459">    &quot;#;</span>
+<span id="L1460">    let mut session = Session::default();</span>
+<span id="L1461">    for (index, b, expected, hit) in [</span>
+<span id="L1462">        (&quot;0&quot;, 8, 42, false),</span>
+<span id="L1463">        (&quot;0&quot;, 9, 42, true),</span>
+<span id="L1464">        (&quot;1&quot;, 9, 9, false),</span>
+<span id="L1465">        (&quot;1&quot;, 5, 5, false),</span>
+<span id="L1466">        (&quot;1-1&quot;, 5, 42, false),</span>
+<span id="L1467">        (&quot;1-1&quot;, 6, 42, false),</span>
+<span id="L1468">    ] {</span>
+<span id="L1469">        fs::write(</span>
+<span id="L1470">            &amp;file,</span>
+<span id="L1471">            source</span>
+<span id="L1472">                .replace(&quot;@choose(0)&quot;, &amp;format!(&quot;@choose({index})&quot;))</span>
+<span id="L1473">                .replace(&quot;=&gt; 8&quot;, &amp;format!(&quot;=&gt; {b}&quot;)),</span>
+<span id="L1474">        )</span>
+<span id="L1475">        .unwrap();</span>
+<span id="L1476">        let p = Project::open(&amp;file).unwrap();</span>
+<span id="L1477">        let clean = p.analyze().unwrap();</span>
+<span id="L1478">        let cached = session.analyze(&amp;p).unwrap();</span>
+<span id="L1479">        assert_eq!(clean.ir(), cached.ir());</span>
+<span id="L1480">        assert_eq!(clean.expanded(), cached.expanded());</span>
+<span id="L1481">        assert_eq!(</span>
+<span id="L1482">            cached.interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L1483">            format!(&quot;({expected}, {b})&quot;)</span>
+<span id="L1484">        );</span>
+<span id="L1485">        assert_eq!(session.stats().reused_macro_stage, hit, &quot;{index} {b}&quot;);</span>
+<span id="L1486">    }</span>
+<span id="L1487">}</span>
+<span id="L1488"></span>
+<span id="L1489">#[test]</span>
+<span id="L1490">fn cached_projections_and_instances_restore_and_invalidate_together() {</span>
+<span id="L1491">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1492">    let file = tmp.path().join(&quot;derive.eidos&quot;);</span>
+<span id="L1493">    let mut session = Session::default();</span>
+<span id="L1494">    for (name, n, hit) in [</span>
+<span id="L1495">        (&quot;x&quot;, 41, false),</span>
+<span id="L1496">        (&quot;x&quot;, 42, true),</span>
+<span id="L1497">        (&quot;y&quot;, 43, false),</span>
+<span id="L1498">        (&quot;y&quot;, 44, true),</span>
+<span id="L1499">    ] {</span>
+<span id="L1500">        let src = format!(</span>
+<span id="L1501">            &quot;@derive(Accessors, Serialize) Point :: union(a) {{ Point({name}:a) }} main :: () =&gt; (Point.{name}(Point({n})),serialize(Point({n})));&quot;</span>
+<span id="L1502">        );</span>
+<span id="L1503">        fs::write(&amp;file, src).unwrap();</span>
+<span id="L1504">        let p = Project::open(&amp;file).unwrap();</span>
+<span id="L1505">        let program = session.analyze(&amp;p).unwrap();</span>
+<span id="L1506">        assert_eq!(program.ir(), p.analyze().unwrap().ir());</span>
+<span id="L1507">        assert_eq!(</span>
+<span id="L1508">            program.interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L1509">            format!(r#&quot;({n}, &quot;{{\&quot;Point\&quot;:{{\&quot;{name}\&quot;:{n}}}}}&quot;)&quot;#)</span>
+<span id="L1510">        );</span>
+<span id="L1511">        assert_eq!(session.stats().reused_derivations, if hit { 2 } else { 0 });</span>
+<span id="L1512">    }</span>
+<span id="L1513">}</span>
+<span id="L1514"></span>
+<span id="L1515">#[test]</span>
+<span id="L1516">fn incremental_type_macro_and_instance_edits_agree_with_clean_debug_builds() {</span>
+<span id="L1517">    let temp = tempfile::tempdir().unwrap();</span>
+<span id="L1518">    let root = temp.path();</span>
+<span id="L1519">    write(</span>
+<span id="L1520">        root,</span>
+<span id="L1521">        &quot;Eidos.toml&quot;,</span>
+<span id="L1522">        &amp;manifest(&quot;app&quot;, &quot;[modules]\nLib='lib2.eidos'&quot;),</span>
+<span id="L1523">    );</span>
+<span id="L1524">    let mut session = Session::default();</span>
+<span id="L1525">    for (kind, offset, arg) in [</span>
+<span id="L1526">        (&quot;i32&quot;, 1, 41),</span>
+<span id="L1527">        (&quot;i32&quot;, 3, 41),</span>
+<span id="L1528">        (&quot;i64&quot;, 3, 41),</span>
+<span id="L1529">        (&quot;i64&quot;, 3, 50),</span>
+<span id="L1530">        (&quot;i32&quot;, 1, 41),</span>
+<span id="L1531">    ] {</span>
+<span id="L1532">        write(</span>
+<span id="L1533">            root,</span>
+<span id="L1534">            &quot;lib2.eidos&quot;,</span>
+<span id="L1535">            &amp;format!(</span>
+<span id="L1536">                r#&quot;</span>
+<span id="L1537">            Box :: union {{ Box({kind}) }}</span>
+<span id="L1538">            Score :: protocol(a:Type) {{ score: a -&gt; {kind}; }}</span>
+<span id="L1539">            impl Score(Box) {{ score :: match {{ (Box(x)) =&gt; x+{offset} }} }}</span>
+<span id="L1540">            pub answer :: {kind} -&gt; {kind} {{ (x) =&gt; score(Box(x)) }}</span>
+<span id="L1541">            pub apply :: (forall a. a -&gt; a) -&gt; ({kind},bool) {{</span>
+<span id="L1542">                (transform) =&gt; (transform(answer({arg})),transform(true))</span>
+<span id="L1543">            }}</span>
+<span id="L1544">        &quot;#</span>
+<span id="L1545">            ),</span>
+<span id="L1546">        );</span>
+<span id="L1547">        write(</span>
+<span id="L1548">            root,</span>
+<span id="L1549">            &quot;lib.eidos&quot;,</span>
+<span id="L1550">            &amp;format!(</span>
+<span id="L1551">                r#&quot;</span>
+<span id="L1552">            local :: macro Syntax(Expr) -&gt; Syntax(Expr) {{</span>
+<span id="L1553">                (x) =&gt; quote {{ {{ saved_value := $x; saved_value }} }}</span>
+<span id="L1554">            }}</span>
+<span id="L1555">            main :: () =&gt; (Lib.apply(x =&gt; x), @local(Lib.answer({arg})));</span>
+<span id="L1556">        &quot;#</span>
+<span id="L1557">            ),</span>
+<span id="L1558">        );</span>
+<span id="L1559">        let p = load(root);</span>
+<span id="L1560">        let cached = session.analyze(&amp;p).unwrap();</span>
+<span id="L1561">        let clean = p.analyze().unwrap();</span>
+<span id="L1562">        assert_eq!(cached.ir(), clean.ir());</span>
+<span id="L1563">        assert_eq!(cached.expanded(), clean.expanded());</span>
+<span id="L1564">        assert_eq!(</span>
+<span id="L1565">            cached.interpret(&quot;main&quot;).unwrap(),</span>
+<span id="L1566">            format!(&quot;(({0}, true), {0})\n&quot;, arg + offset)</span>
+<span id="L1567">        );</span>
+<span id="L1568">        let debug = |program: &amp;eidosc::CheckedProgram| {</span>
+<span id="L1569">            program</span>
+<span id="L1570">                .compile_llvm_debug(Some(&quot;main&quot;), None, &amp;p)</span>
+<span id="L1571">                .unwrap()</span>
+<span id="L1572">                .source</span>
+<span id="L1573">        };</span>
+<span id="L1574">        let ir = debug(&amp;cached);</span>
+<span id="L1575">        assert_eq!(ir, debug(&amp;clean));</span>
+<span id="L1576">        for name in [&quot;transform&quot;, &quot;saved_value&quot;] {</span>
+<span id="L1577">            assert!(</span>
+<span id="L1578">                ir.contains(&amp;format!(&quot;!DILocalVariable(name: \&quot;{name}\&quot;&quot;)),</span>
+<span id="L1579">                &quot;{name}&quot;</span>
+<span id="L1580">            );</span>
+<span id="L1581">        }</span>
+<span id="L1582">        assert!(!ir.contains(&quot;!DILocalVariable(name: \&quot;#macro&quot;));</span>
+<span id="L1583">    }</span>
+<span id="L1584">}</span>
+<span id="L1585"></span>
+<span id="L1586">#[test]</span>
+<span id="L1587">fn width_parameters_survive_module_boundaries_and_incremental_rechecking() {</span>
+<span id="L1588">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L1589">    let root = tmp.path();</span>
+<span id="L1590">    write(</span>
+<span id="L1591">        root,</span>
+<span id="L1592">        &quot;Eidos.toml&quot;,</span>
+<span id="L1593">        &amp;manifest(&quot;numbers&quot;, &quot;[modules]\nScale='scale.eidos'&quot;),</span>
+<span id="L1594">    );</span>
+<span id="L1595">    write(</span>
+<span id="L1596">        root,</span>
+<span id="L1597">        &quot;scale.eidos&quot;,</span>
+<span id="L1598">        &quot;pub twice :: UInt(n) -&gt; UInt(n) { (x) =&gt; x + x }&quot;,</span>
+<span id="L1599">    );</span>
+<span id="L1600">    let mut session = Session::default();</span>
+<span id="L1601">    for (width, expected) in [(7, &quot;72&quot;), (257, &quot;200&quot;), (7, &quot;72&quot;)] {</span>
+<span id="L1602">        write(</span>
+<span id="L1603">            root,</span>
+<span id="L1604">            &quot;lib.eidos&quot;,</span>
+<span id="L1605">            &amp;format!(</span>
+<span id="L1606">                &quot;scaled :: UInt({width}) -&gt; u{width} {{ (x) =&gt; Scale.twice(x) }} main :: () =&gt; scaled(100);&quot;</span>
+<span id="L1607">            ),</span>
+<span id="L1608">        );</span>
+<span id="L1609">        let p = load(root);</span>
+<span id="L1610">        let cached = session.analyze(&amp;p).unwrap();</span>
+<span id="L1611">        assert_eq!(cached.interpret(&quot;main&quot;).unwrap().trim(), expected);</span>
+<span id="L1612">        assert_eq!(</span>
+<span id="L1613">            cached.signature(&quot;scaled&quot;).unwrap(),</span>
+<span id="L1614">            format!(&quot;u{width} -&gt; u{width}&quot;)</span>
+<span id="L1615">        );</span>
+<span id="L1616">        let llvm = cached.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L1617">        assert!(llvm.source.contains(&amp;format!(&quot;i{width} &quot;)));</span>
+<span id="L1618">        assert_eq!(</span>
+<span id="L1619">            p.analyze().unwrap().interpret(&quot;main&quot;).unwrap().trim(),</span>
+<span id="L1620">            expected</span>
+<span id="L1621">        );</span>
+<span id="L1622">    }</span>
+<span id="L1623">    write(</span>
+<span id="L1624">        root,</span>
+<span id="L1625">        &quot;scale.eidos&quot;,</span>
+<span id="L1626">        &quot;pub twice :: Int(n) -&gt; Int(n) { (x) =&gt; x + x }&quot;,</span>
+<span id="L1627">    );</span>
+<span id="L1628">    assert!(session.analyze(&amp;load(root)).is_err());</span>
+<span id="L1629">}</span>
+<span id="L1630"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

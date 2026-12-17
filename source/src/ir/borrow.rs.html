@@ -1,0 +1,257 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/borrow.rs · Eidos</title><meta name="description" content="Eidos · src/ir/borrow.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/borrow.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Consuming uses propagate backwards across calls and block arguments.</span>
+<span id="L2">//! A readonly field can then inherit the lifetime of a borrowed parent.</span>
+<span id="L3">//! The reverse is unnecessary: escaping fields acquire their own references.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">#[derive(Default)]</span>
+<span id="L7">pub(crate) struct Borrows(Map&lt;String, ReadOnly&gt;);</span>
+<span id="L8"></span>
+<span id="L9">struct ReadOnly {</span>
+<span id="L10">    arity: usize,</span>
+<span id="L11">    arguments: Set&lt;usize&gt;,</span>
+<span id="L12">    registers: Set&lt;Reg&gt;,</span>
+<span id="L13">}</span>
+<span id="L14"></span>
+<span id="L15">type Source&lt;'a&gt; = (&amp;'a str, Reg);</span>
+<span id="L16">#[derive(Default)]</span>
+<span id="L17">struct Uses&lt;'a&gt; {</span>
+<span id="L18">    consumed: Set&lt;Source&lt;'a&gt;&gt;,</span>
+<span id="L19">    sources: Map&lt;Source&lt;'a&gt;, Vec&lt;Source&lt;'a&gt;&gt;&gt;,</span>
+<span id="L20">}</span>
+<span id="L21">fn target(i: &amp;Instruction) -&gt; Option&lt;&amp;str&gt; {</span>
+<span id="L22">    if let Op::Invoke(n) = &amp;i.op {</span>
+<span id="L23">        return Some(n);</span>
+<span id="L24">    }</span>
+<span id="L25">    let Op::Direct(c) = &amp;i.op else { return None };</span>
+<span id="L26">    c.static_target()</span>
+<span id="L27">}</span>
+<span id="L28"></span>
+<span id="L29">impl End {</span>
+<span id="L30">    pub(super) fn successors(&amp;self) -&gt; impl Iterator&lt;Item = &amp;Edge&gt; {</span>
+<span id="L31">        match self {</span>
+<span id="L32">            End::Branch(_, _, a, b) =&gt; [Some(a), Some(b)],</span>
+<span id="L33">            End::Jump(edge) =&gt; [Some(edge), None],</span>
+<span id="L34">            _ =&gt; [None, None],</span>
+<span id="L35">        }</span>
+<span id="L36">        .into_iter()</span>
+<span id="L37">        .flatten()</span>
+<span id="L38">    }</span>
+<span id="L39">}</span>
+<span id="L40"></span>
+<span id="L41">impl&lt;'a&gt; Uses&lt;'a&gt; {</span>
+<span id="L42">    fn body(&amp;mut self, module: &amp;'a Module, name: &amp;'a str, f: &amp;'a FunctionIr) {</span>
+<span id="L43">        for (reg, ty) in f.types.iter().enumerate() {</span>
+<span id="L44">            if matches!(ty, Ty::Forall(..)) {</span>
+<span id="L45">                self.consumed.insert((name, reg));</span>
+<span id="L46">            }</span>
+<span id="L47">        }</span>
+<span id="L48">        for block in &amp;f.blocks {</span>
+<span id="L49">            for i in &amp;block.code {</span>
+<span id="L50">                if let Op::Construct {</span>
+<span id="L51">                    reuse: Some(value), ..</span>
+<span id="L52">                } = i.op</span>
+<span id="L53">                {</span>
+<span id="L54">                    self.consumed.insert((name, value.reg()));</span>
+<span id="L55">                }</span>
+<span id="L56">                if i.op.borrows_inputs() {</span>
+<span id="L57">                    continue;</span>
+<span id="L58">                }</span>
+<span id="L59">                let callee = target(i).and_then(|key| {</span>
+<span id="L60">                    let params = &amp;module.bodies.get(key)?.blocks[0].params;</span>
+<span id="L61">                    (params.len() == i.args.len()).then_some((key, params))</span>
+<span id="L62">                });</span>
+<span id="L63">                for (k, arg) in i.args.iter().enumerate() {</span>
+<span id="L64">                    let source = (name, arg.reg());</span>
+<span id="L65">                    if let Some((key, params)) = callee {</span>
+<span id="L66">                        self.sources</span>
+<span id="L67">                            .entry((key, params[k]))</span>
+<span id="L68">                            .or_default()</span>
+<span id="L69">                            .push(source);</span>
+<span id="L70">                    } else {</span>
+<span id="L71">                        self.consumed.insert(source);</span>
+<span id="L72">                    }</span>
+<span id="L73">                }</span>
+<span id="L74">            }</span>
+<span id="L75">            if let End::Return(v) = block.end {</span>
+<span id="L76">                self.consumed.insert((name, v.reg()));</span>
+<span id="L77">            }</span>
+<span id="L78">            for edge in block.end.successors() {</span>
+<span id="L79">                for (&amp;param, arg) in f.blocks[edge.target].params.iter().zip(&amp;edge.args) {</span>
+<span id="L80">                    self.sources</span>
+<span id="L81">                        .entry((name, param))</span>
+<span id="L82">                        .or_default()</span>
+<span id="L83">                        .push((name, arg.reg()));</span>
+<span id="L84">                }</span>
+<span id="L85">            }</span>
+<span id="L86">        }</span>
+<span id="L87">    }</span>
+<span id="L88"></span>
+<span id="L89">    fn propagate(&amp;mut self) {</span>
+<span id="L90">        let mut pending = self.consumed.iter().copied().collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L91">        while let Some(param) = pending.pop() {</span>
+<span id="L92">            for source in self.sources.remove(&amp;param).unwrap_or_default() {</span>
+<span id="L93">                if self.consumed.insert(source) {</span>
+<span id="L94">                    pending.push(source);</span>
+<span id="L95">                }</span>
+<span id="L96">            }</span>
+<span id="L97">        }</span>
+<span id="L98">    }</span>
+<span id="L99">}</span>
+<span id="L100"></span>
+<span id="L101">impl Borrows {</span>
+<span id="L102">    pub fn infer(module: &amp;Module, w: &amp;World) -&gt; Self {</span>
+<span id="L103">        let mut uses = Uses::default();</span>
+<span id="L104">        for (name, f) in &amp;module.bodies {</span>
+<span id="L105">            if w.functions</span>
+<span id="L106">                .get(name)</span>
+<span id="L107">                .is_some_and(|def| def.head.has(&quot;export&quot;) || def.head.has(&quot;requireSimd&quot;))</span>
+<span id="L108">            {</span>
+<span id="L109">                uses.consumed</span>
+<span id="L110">                    .extend(f.blocks[0].params.iter().map(|&amp;reg| (name.as_str(), reg)));</span>
+<span id="L111">            } else {</span>
+<span id="L112">                uses.body(module, name, f)</span>
+<span id="L113">            }</span>
+<span id="L114">        }</span>
+<span id="L115">        uses.propagate();</span>
+<span id="L116">        let mut result = Self::default();</span>
+<span id="L117">        for (name, f) in &amp;module.bodies {</span>
+<span id="L118">            let params = &amp;f.blocks[0].params;</span>
+<span id="L119">            let registers = (0..f.types.len())</span>
+<span id="L120">                .filter(|&amp;r| !uses.consumed.contains(&amp;(name, r)))</span>
+<span id="L121">                .collect::&lt;Set&lt;_&gt;&gt;();</span>
+<span id="L122">            let arguments = params</span>
+<span id="L123">                .iter()</span>
+<span id="L124">                .enumerate()</span>
+<span id="L125">                .filter_map(|(k, r)| registers.contains(r).then_some(k))</span>
+<span id="L126">                .collect::&lt;Set&lt;_&gt;&gt;();</span>
+<span id="L127">            if !arguments.is_empty() {</span>
+<span id="L128">                result.0.insert(</span>
+<span id="L129">                    name.clone(),</span>
+<span id="L130">                    ReadOnly {</span>
+<span id="L131">                        arity: params.len(),</span>
+<span id="L132">                        arguments,</span>
+<span id="L133">                        registers,</span>
+<span id="L134">                    },</span>
+<span id="L135">                );</span>
+<span id="L136">            }</span>
+<span id="L137">        }</span>
+<span id="L138">        result</span>
+<span id="L139">    }</span>
+<span id="L140">    pub fn read_only(&amp;self, name: &amp;str, index: usize) -&gt; bool {</span>
+<span id="L141">        self.0</span>
+<span id="L142">            .get(name)</span>
+<span id="L143">            .is_some_and(|body| body.arguments.contains(&amp;index))</span>
+<span id="L144">    }</span>
+<span id="L145"></span>
+<span id="L146">    /// Every inherited root is kept alive by an outer frame, including</span>
+<span id="L147">    /// through tail calls. A join may remain borrowed only if *all* incoming</span>
+<span id="L148">    /// edges have that guarantee. Mixed joins acquire at the edge instead.</span>
+<span id="L149">    pub fn extend(</span>
+<span id="L150">        &amp;self,</span>
+<span id="L151">        name: &amp;str,</span>
+<span id="L152">        f: &amp;FunctionIr,</span>
+<span id="L153">        borrowed: &amp;mut Set&lt;Reg&gt;,</span>
+<span id="L154">        repr: &amp;[String],</span>
+<span id="L155">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L156">        if borrowed.is_empty() {</span>
+<span id="L157">            return Ok(());</span>
+<span id="L158">        }</span>
+<span id="L159">        let info = self</span>
+<span id="L160">            .0</span>
+<span id="L161">            .get(name)</span>
+<span id="L162">            .ok_or_else(|| invalid(f.at, &quot;missing borrow summary&quot;))?;</span>
+<span id="L163">        let eligible = |r: Reg| info.registers.contains(&amp;r) &amp;&amp; repr[r].contains(&quot;ptr&quot;);</span>
+<span id="L164">        let mut owned = Set::new();</span>
+<span id="L165">        for label in ownership::order(f)? {</span>
+<span id="L166">            let block = &amp;f.blocks[label];</span>
+<span id="L167">            if label != 0 {</span>
+<span id="L168">                borrowed.extend(</span>
+<span id="L169">                    block</span>
+<span id="L170">                        .params</span>
+<span id="L171">                        .iter()</span>
+<span id="L172">                        .copied()</span>
+<span id="L173">                        .filter(|&amp;r| eligible(r) &amp;&amp; !owned.contains(&amp;r)),</span>
+<span id="L174">                );</span>
+<span id="L175">            }</span>
+<span id="L176">            for i in &amp;block.code {</span>
+<span id="L177">                if (matches!(i.op, Op::Project(..)) || i.op.reads_element())</span>
+<span id="L178">                    &amp;&amp; eligible(i.dst)</span>
+<span id="L179">                    &amp;&amp; borrowed.contains(&amp;i.args[0].reg())</span>
+<span id="L180">                {</span>
+<span id="L181">                    borrowed.insert(i.dst);</span>
+<span id="L182">                }</span>
+<span id="L183">            }</span>
+<span id="L184">            for edge in block.end.successors() {</span>
+<span id="L185">                for (&amp;param, arg) in f.blocks[edge.target].params.iter().zip(&amp;edge.args) {</span>
+<span id="L186">                    if !borrowed.contains(&amp;arg.reg()) {</span>
+<span id="L187">                        owned.insert(param);</span>
+<span id="L188">                    }</span>
+<span id="L189">                }</span>
+<span id="L190">            }</span>
+<span id="L191">        }</span>
+<span id="L192">        Ok(())</span>
+<span id="L193">    }</span>
+<span id="L194"></span>
+<span id="L195">    /// The loop owns its environment through the last iteration. A</span>
+<span id="L196">    /// read-only capture therefore never needs an iteration-local owner.</span>
+<span id="L197">    pub fn captures(&amp;self, name: &amp;str, held: &amp;[Operand], repr: &amp;[String]) -&gt; Set&lt;usize&gt; {</span>
+<span id="L198">        self.0</span>
+<span id="L199">            .get(name)</span>
+<span id="L200">            .map(|body| &amp;body.arguments)</span>
+<span id="L201">            .into_iter()</span>
+<span id="L202">            .flatten()</span>
+<span id="L203">            .copied()</span>
+<span id="L204">            .filter(|&amp;k| held.get(k).is_some_and(|v| repr[v.reg()].contains(&quot;ptr&quot;)))</span>
+<span id="L205">            .collect()</span>
+<span id="L206">    }</span>
+<span id="L207">    pub fn call(&amp;self, i: &amp;Instruction, inherited: &amp;Set&lt;Reg&gt;, repr: &amp;[String]) -&gt; Set&lt;usize&gt; {</span>
+<span id="L208">        let Some(indices) = target(i)</span>
+<span id="L209">            .and_then(|key| self.0.get(key))</span>
+<span id="L210">            .filter(|body| body.arity == i.args.len())</span>
+<span id="L211">            .map(|body| &amp;body.arguments)</span>
+<span id="L212">        else {</span>
+<span id="L213">            return Set::new();</span>
+<span id="L214">        };</span>
+<span id="L215">        // A repeated argument whose final use is in this very call has no</span>
+<span id="L216">        // surviving owner. Its consuming alias may be released first.</span>
+<span id="L217">        indices</span>
+<span id="L218">            .iter()</span>
+<span id="L219">            .copied()</span>
+<span id="L220">            .filter(|&amp;k| {</span>
+<span id="L221">                let Some(arg) = i.args.get(k) else {</span>
+<span id="L222">                    return false;</span>
+<span id="L223">                };</span>
+<span id="L224">                let r = arg.reg();</span>
+<span id="L225">                repr[r].contains(&quot;ptr&quot;)</span>
+<span id="L226">                    &amp;&amp; (inherited.contains(&amp;r)</span>
+<span id="L227">                        || matches!(arg, Operand::Dup(_))</span>
+<span id="L228">                            &amp;&amp; !i.args.iter().any(|v| matches!(v,Operand::Take(s) if *s==r)))</span>
+<span id="L229">            })</span>
+<span id="L230">            .collect()</span>
+<span id="L231">    }</span>
+<span id="L232">}</span>
+<span id="L233"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

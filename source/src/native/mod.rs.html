@@ -1,0 +1,662 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/native/mod.rs · Eidos</title><meta name="description" content="Eidos · src/native/mod.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/native/mod.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">mod calls;</span>
+<span id="L2">mod dynamic;</span>
+<span id="L3">mod expressions;</span>
+<span id="L4">mod matching;</span>
+<span id="L5">mod partials;</span>
+<span id="L6">mod poly;</span>
+<span id="L7">mod reify;</span>
+<span id="L8">mod scalar;</span>
+<span id="L9">mod tuples;</span>
+<span id="L10">use crate::representation::FieldLayout;</span>
+<span id="L11">use crate::{ast::*, solve::Subst, types::Ty, world::*};</span>
+<span id="L12">use std::collections::{BTreeMap as Map, BTreeSet as Set};</span>
+<span id="L13">use std::fmt::Write;</span>
+<span id="L14"></span>
+<span id="L15">fn fixed(ty: &amp;Ty) -&gt; Option&lt;crate::numeric::Integer&gt; {</span>
+<span id="L16">    crate::numeric::Integer::of(ty).filter(|i| !matches!(i.bits, 8 | 16 | 32 | 64 | 128))</span>
+<span id="L17">}</span>
+<span id="L18"></span>
+<span id="L19">fn fixed_literal(ty: &amp;Ty, literal: &amp;str) -&gt; Option&lt;String&gt; {</span>
+<span id="L20">    let int = fixed(ty)?;</span>
+<span id="L21">    let value = literal.parse::&lt;num_bigint::BigInt&gt;().ok()?;</span>
+<span id="L22">    let residue = value &amp; ((num_bigint::BigInt::from(1) &lt;&lt; int.bits) - 1u32);</span>
+<span id="L23">    let mut bytes = residue.to_bytes_le().1;</span>
+<span id="L24">    let count = int.bits.div_ceil(8);</span>
+<span id="L25">    bytes.resize(count as usize, 0);</span>
+<span id="L26">    Some(format!(</span>
+<span id="L27">        &quot;Fixed::&lt;{count},{},{}&gt;({bytes:?})&quot;,</span>
+<span id="L28">        int.bits, int.signed</span>
+<span id="L29">    ))</span>
+<span id="L30">}</span>
+<span id="L31"></span>
+<span id="L32">fn join(xs: impl IntoIterator&lt;Item = String&gt;) -&gt; String {</span>
+<span id="L33">    xs.into_iter().collect::&lt;Vec&lt;_&gt;&gt;().join(&quot;,&quot;)</span>
+<span id="L34">}</span>
+<span id="L35">fn tuple(xs: impl IntoIterator&lt;Item = String&gt;) -&gt; String {</span>
+<span id="L36">    let s = join(xs);</span>
+<span id="L37">    if s.is_empty() {</span>
+<span id="L38">        &quot;()&quot;.into()</span>
+<span id="L39">    } else {</span>
+<span id="L40">        format!(&quot;({s},)&quot;)</span>
+<span id="L41">    }</span>
+<span id="L42">}</span>
+<span id="L43">fn label(n: &amp;str) -&gt; &amp;str {</span>
+<span id="L44">    n.rsplit('.').next().unwrap()</span>
+<span id="L45">}</span>
+<span id="L46">fn symbol(n: &amp;str) -&gt; String {</span>
+<span id="L47">    format!(&quot;ed_{}&quot;, n.replace('.', &quot;__&quot;))</span>
+<span id="L48">}</span>
+<span id="L49"></span>
+<span id="L50">type Key = (String, Ty);</span>
+<span id="L51">pub struct Unit {</span>
+<span id="L52">    pub source: String,</span>
+<span id="L53">    pub(crate) simd: Vec&lt;crate::simd::Requirement&gt;,</span>
+<span id="L54">    pub(crate) executable: bool,</span>
+<span id="L55">}</span>
+<span id="L56"></span>
+<span id="L57">struct RecursiveType {</span>
+<span id="L58">    name: String,</span>
+<span id="L59">    ty: Ty,</span>
+<span id="L60">    layouts: Map&lt;Ty, Vec&lt;Ty&gt;&gt;,</span>
+<span id="L61">}</span>
+<span id="L62"></span>
+<span id="L63">struct Native&lt;'a&gt; {</span>
+<span id="L64">    w: &amp;'a crate::representation::LayoutContext&lt;'a&gt;,</span>
+<span id="L65">    ir: &amp;'a crate::ir::Module,</span>
+<span id="L66">    rank: crate::ir::Indirect,</span>
+<span id="L67">    layouts: Map&lt;Ty, Vec&lt;Ty&gt;&gt;,</span>
+<span id="L68">    inherited: Map&lt;Key, Map&lt;Ty, Vec&lt;Ty&gt;&gt;&gt;,</span>
+<span id="L69">    conversions: Map&lt;(Ty, Ty), reify::Job&gt;,</span>
+<span id="L70">    expansion_error: Option&lt;Error&gt;,</span>
+<span id="L71">    types: Map&lt;Ty, String&gt;,</span>
+<span id="L72">    jobs: Map&lt;Key, String&gt;,</span>
+<span id="L73">    pending: Vec&lt;Key&gt;,</span>
+<span id="L74">    recursive_types: Vec&lt;RecursiveType&gt;,</span>
+<span id="L75">    node_tags: crate::representation::Constructors,</span>
+<span id="L76">    out: String,</span>
+<span id="L77">    simd: Vec&lt;crate::simd::Requirement&gt;,</span>
+<span id="L78">    wide_tuples: Set&lt;usize&gt;,</span>
+<span id="L79">    net: bool,</span>
+<span id="L80">    locales: bool,</span>
+<span id="L81">    deflate: bool,</span>
+<span id="L82">    zones: bool,</span>
+<span id="L83">    unicode: bool,</span>
+<span id="L84">    counter: usize,</span>
+<span id="L85">}</span>
+<span id="L86">impl World {</span>
+<span id="L87">    pub fn native(&amp;self, ir: &amp;crate::ir::Module, entry: Option&lt;&amp;str&gt;) -&gt; Result&lt;Unit&gt; {</span>
+<span id="L88">        let mut rank = crate::ir::Indirect::default();</span>
+<span id="L89">        loop {</span>
+<span id="L90">            let previous = rank.clone();</span>
+<span id="L91">            let (unit, next) = self.native_pass(ir, entry, rank)?;</span>
+<span id="L92">            if previous == next {</span>
+<span id="L93">                return Ok(unit);</span>
+<span id="L94">            }</span>
+<span id="L95">            rank = next;</span>
+<span id="L96">        }</span>
+<span id="L97">    }</span>
+<span id="L98">    fn native_pass(</span>
+<span id="L99">        &amp;self,</span>
+<span id="L100">        ir: &amp;crate::ir::Module,</span>
+<span id="L101">        entry: Option&lt;&amp;str&gt;,</span>
+<span id="L102">        rank: crate::ir::Indirect,</span>
+<span id="L103">    ) -&gt; Result&lt;(Unit, crate::ir::Indirect)&gt; {</span>
+<span id="L104">        let mut genr = Native {</span>
+<span id="L105">            rank,</span>
+<span id="L106">            w: &amp;self.layouts(),</span>
+<span id="L107">            ir,</span>
+<span id="L108">            layouts: Map::new(),</span>
+<span id="L109">            inherited: Map::new(),</span>
+<span id="L110">            conversions: Map::new(),</span>
+<span id="L111">            expansion_error: None,</span>
+<span id="L112">            types: Map::new(),</span>
+<span id="L113">            jobs: Map::new(),</span>
+<span id="L114">            pending: vec![],</span>
+<span id="L115">            recursive_types: vec![],</span>
+<span id="L116">            node_tags: Default::default(),</span>
+<span id="L117">            wide_tuples: Set::new(),</span>
+<span id="L118">            net: false,</span>
+<span id="L119">            locales: false,</span>
+<span id="L120">            deflate: false,</span>
+<span id="L121">            zones: false,</span>
+<span id="L122">            unicode: false,</span>
+<span id="L123">            counter: 0,</span>
+<span id="L124">            simd: vec![],</span>
+<span id="L125">            out: format!(</span>
+<span id="L126">                &quot;#![allow(dead_code,non_snake_case,non_camel_case_types,unused_variables,unused_parens,unused_mut,unreachable_code,unused_must_use,unused_imports,dropping_copy_types)]\n{}\n&quot;,</span>
+<span id="L127">                concat!(</span>
+<span id="L128">                    &quot;mod parallel {\n&quot;,</span>
+<span id="L129">                    include_str!(&quot;../parallel.rs&quot;),</span>
+<span id="L130">                    &quot;\n}\nmod file_io {\n&quot;,</span>
+<span id="L131">                    include_str!(&quot;../file_io.rs&quot;),</span>
+<span id="L132">                    &quot;\n}\n&quot;,</span>
+<span id="L133">                    &quot;mod random {\n&quot;,</span>
+<span id="L134">                    include_str!(&quot;../../runtime/random.rs&quot;),</span>
+<span id="L135">                    &quot;\n}\n&quot;,</span>
+<span id="L136">                    &quot;mod system {\n&quot;,</span>
+<span id="L137">                    include_str!(&quot;../../runtime/system.rs&quot;),</span>
+<span id="L138">                    &quot;\n}\n&quot;,</span>
+<span id="L139">                    &quot;mod clock {\n&quot;,</span>
+<span id="L140">                    include_str!(&quot;../../runtime/clock.rs&quot;),</span>
+<span id="L141">                    &quot;\n}\n&quot;,</span>
+<span id="L142">                    &quot;mod graph {\n&quot;,</span>
+<span id="L143">                    include_str!(&quot;../graph.rs&quot;),</span>
+<span id="L144">                    &quot;\n}\nuse graph::{Graph,NodeId};\n&quot;,</span>
+<span id="L145">                    &quot;mod integer {\n&quot;,</span>
+<span id="L146">                    include_str!(&quot;../../runtime/integer.rs&quot;),</span>
+<span id="L147">                    &quot;\n}\n&quot;,</span>
+<span id="L148">                    include_str!(&quot;fixed.rs&quot;),</span>
+<span id="L149">                    &quot;\n&quot;,</span>
+<span id="L150">                    include_str!(&quot;runtime.rs&quot;)</span>
+<span id="L151">                )</span>
+<span id="L152">            ),</span>
+<span id="L153">        };</span>
+<span id="L154">        for (key, f) in &amp;self.functions {</span>
+<span id="L155">            if f.head.native_root() &amp;&amp; self.names[key].ty.vars().is_empty() {</span>
+<span id="L156">                genr.function(key, &amp;self.names[key].ty);</span>
+<span id="L157">            }</span>
+<span id="L158">        }</span>
+<span id="L159">        if let Some(key) = entry {</span>
+<span id="L160">            let signature = self.entry_signature(key)?;</span>
+<span id="L161">            let out = signature.split(1).1;</span>
+<span id="L162">            let name = genr.function(key, &amp;signature);</span>
+<span id="L163">            let action = if out == Ty::unit() {</span>
+<span id="L164">                format!(&quot;{name}(());&quot;)</span>
+<span id="L165">            } else if let Ty::Forall(_, body) = &amp;out {</span>
+<span id="L166">                if matches!(**body, Ty::Fn(..)) {</span>
+<span id="L167">                    format!(&quot;let _ = {name}(());println!(\&quot;&lt;function&gt;\&quot;);&quot;)</span>
+<span id="L168">                } else {</span>
+<span id="L169">                    if let Some(witness) = genr.rank.display_witness(self, &amp;out, 0)? {</span>
+<span id="L170">                        genr.rank.require(&amp;out, &amp;[witness], 0)?;</span>
+<span id="L171">                    }</span>
+<span id="L172">                    format!(&quot;println!(\&quot;{{:?}}\&quot;,{name}(()).0);&quot;)</span>
+<span id="L173">                }</span>
+<span id="L174">            } else {</span>
+<span id="L175">                format!(&quot;println!(\&quot;{{:?}}\&quot;,{name}(()));&quot;)</span>
+<span id="L176">            };</span>
+<span id="L177">            writeln!(genr.out, &quot;fn main(){{{action}}}&quot;).unwrap();</span>
+<span id="L178">        }</span>
+<span id="L179">        while let Some((n, t)) = genr.pending.pop() {</span>
+<span id="L180">            if !self.names[&amp;n].ty.vars().is_empty() {</span>
+<span id="L181">                t.check_instantiation(&amp;n, self.functions[&amp;n].head.at)?;</span>
+<span id="L182">            }</span>
+<span id="L183">            genr.emit_fn(&amp;n, &amp;t)?;</span>
+<span id="L184">            if let Some(err) = genr.expansion_error.take() {</span>
+<span id="L185">                return Err(err);</span>
+<span id="L186">            }</span>
+<span id="L187">        }</span>
+<span id="L188">        genr.emit_conversions()?;</span>
+<span id="L189">        // All variants referenced by constructors, conversions and</span>
+<span id="L190">        // patterns are known now. Only their fields require definitions.</span>
+<span id="L191">        while let Some(RecursiveType { name, ty, layouts }) = genr.recursive_types.pop() {</span>
+<span id="L192">            genr.layouts = layouts;</span>
+<span id="L193">            genr.define_adt(&amp;name, &amp;ty);</span>
+<span id="L194">            if let Some(err) = genr.expansion_error.take() {</span>
+<span id="L195">                return Err(err);</span>
+<span id="L196">            }</span>
+<span id="L197">        }</span>
+<span id="L198">        if genr.types.keys().any(|ty| ty.root() == &quot;Callback&quot;) {</span>
+<span id="L199">            genr.out.push_str(concat!(</span>
+<span id="L200">                &quot;\nmod registry {\n&quot;,</span>
+<span id="L201">                include_str!(&quot;../registry.rs&quot;),</span>
+<span id="L202">                &quot;\n}\n&quot;,</span>
+<span id="L203">                include_str!(&quot;registration.rs&quot;)</span>
+<span id="L204">            ));</span>
+<span id="L205">        }</span>
+<span id="L206">        if genr.net {</span>
+<span id="L207">            genr.out.push_str(concat!(</span>
+<span id="L208">                &quot;\nmod net {\n&quot;,</span>
+<span id="L209">                include_str!(&quot;../../runtime/net.rs&quot;),</span>
+<span id="L210">                &quot;\n}\n&quot;</span>
+<span id="L211">            ));</span>
+<span id="L212">        }</span>
+<span id="L213">        if genr.locales {</span>
+<span id="L214">            genr.out.push_str(concat!(</span>
+<span id="L215">                &quot;\nmod locales_core {\n&quot;,</span>
+<span id="L216">                include_str!(&quot;../../runtime/locales_data.rs&quot;),</span>
+<span id="L217">                &quot;\n&quot;,</span>
+<span id="L218">                include_str!(&quot;../../runtime/locales.rs&quot;),</span>
+<span id="L219">                &quot;\n}\n&quot;</span>
+<span id="L220">            ));</span>
+<span id="L221">        }</span>
+<span id="L222">        if genr.deflate {</span>
+<span id="L223">            genr.out.push_str(concat!(</span>
+<span id="L224">                &quot;\nmod deflate {\n&quot;,</span>
+<span id="L225">                include_str!(&quot;../../runtime/deflate.rs&quot;),</span>
+<span id="L226">                &quot;\n}\n&quot;</span>
+<span id="L227">            ));</span>
+<span id="L228">        }</span>
+<span id="L229">        if genr.zones {</span>
+<span id="L230">            genr.out.push_str(concat!(</span>
+<span id="L231">                &quot;\nmod zones_core {\n&quot;,</span>
+<span id="L232">                include_str!(&quot;../../runtime/zones_data.rs&quot;),</span>
+<span id="L233">                &quot;\n&quot;,</span>
+<span id="L234">                include_str!(&quot;../../runtime/zones.rs&quot;),</span>
+<span id="L235">                &quot;\n}\n&quot;</span>
+<span id="L236">            ));</span>
+<span id="L237">        }</span>
+<span id="L238">        if genr.unicode {</span>
+<span id="L239">            genr.out.push_str(concat!(</span>
+<span id="L240">                &quot;\nmod unicode_core {\n&quot;,</span>
+<span id="L241">                include_str!(&quot;../../runtime/unicode_data.rs&quot;),</span>
+<span id="L242">                &quot;\n&quot;,</span>
+<span id="L243">                include_str!(&quot;../../runtime/unicode.rs&quot;),</span>
+<span id="L244">                &quot;\n}\n&quot;</span>
+<span id="L245">            ));</span>
+<span id="L246">        }</span>
+<span id="L247">        Ok((</span>
+<span id="L248">            Unit {</span>
+<span id="L249">                source: genr.out,</span>
+<span id="L250">                simd: genr.simd,</span>
+<span id="L251">                executable: entry.is_some(),</span>
+<span id="L252">            },</span>
+<span id="L253">            genr.rank,</span>
+<span id="L254">        ))</span>
+<span id="L255">    }</span>
+<span id="L256">}</span>
+<span id="L257">impl Native&lt;'_&gt; {</span>
+<span id="L258">    fn fresh(&amp;mut self) -&gt; String {</span>
+<span id="L259">        self.counter += 1;</span>
+<span id="L260">        format!(&quot;v{}&quot;, self.counter)</span>
+<span id="L261">    }</span>
+<span id="L262">    fn function(&amp;mut self, n: &amp;str, t: &amp;Ty) -&gt; String {</span>
+<span id="L263">        let key = (n.to_owned(), t.clone());</span>
+<span id="L264">        if let Some(name) = self.jobs.get(&amp;key) {</span>
+<span id="L265">            return name.clone();</span>
+<span id="L266">        }</span>
+<span id="L267">        let name = if self.w.names[n].ty.vars().is_empty() &amp;&amp; !n.starts_with('#') {</span>
+<span id="L268">            symbol(n)</span>
+<span id="L269">        } else {</span>
+<span id="L270">            format!(&quot;specialized_{}&quot;, self.jobs.len())</span>
+<span id="L271">        };</span>
+<span id="L272">        if !self.layouts.is_empty() &amp;&amp; !t.vars().is_empty() {</span>
+<span id="L273">            let vars = t.vars();</span>
+<span id="L274">            let inherited = self</span>
+<span id="L275">                .layouts</span>
+<span id="L276">                .iter()</span>
+<span id="L277">                .filter(|(f, _)| f.vars().is_subset(&amp;vars))</span>
+<span id="L278">                .map(|(f, entries)| (f.clone(), entries.clone()))</span>
+<span id="L279">                .collect();</span>
+<span id="L280">            self.inherited.insert(key.clone(), inherited);</span>
+<span id="L281">        }</span>
+<span id="L282">        self.jobs.insert(key.clone(), name.clone());</span>
+<span id="L283">        self.pending.push(key);</span>
+<span id="L284">        name</span>
+<span id="L285">    }</span>
+<span id="L286">    fn emit_fn(&amp;mut self, n: &amp;str, t: &amp;Ty) -&gt; Result&lt;()&gt; {</span>
+<span id="L287">        let f = &amp;self.w.functions[n];</span>
+<span id="L288">        let sym = &amp;self.w.names[n];</span>
+<span id="L289">        let name = self.jobs[&amp;(n.into(), t.clone())].clone();</span>
+<span id="L290">        let (params, result) = t.split(sym.arity);</span>
+<span id="L291">        let mut solver = self.w.solver.clone();</span>
+<span id="L292">        solver.unify(&amp;sym.ty, t, f.head.at)?;</span>
+<span id="L293">        self.layouts = self</span>
+<span id="L294">            .inherited</span>
+<span id="L295">            .remove(&amp;(n.into(), t.clone()))</span>
+<span id="L296">            .unwrap_or_default();</span>
+<span id="L297">        if let Some(body) = self.ir.bodies.get(n) {</span>
+<span id="L298">            self.prepare_layouts(body, &amp;solver, &amp;params)?;</span>
+<span id="L299">        }</span>
+<span id="L300">        let mut arms = match &amp;f.body {</span>
+<span id="L301">            Body::Arms(a) =&gt; a.clone(),</span>
+<span id="L302">            _ =&gt; vec![],</span>
+<span id="L303">        };</span>
+<span id="L304">        for a in &amp;mut arms {</span>
+<span id="L305">            for x in a.guard.iter_mut().chain([&amp;mut a.body]) {</span>
+<span id="L306">                partials::simplify(x, self.w, &amp;mut 0)?;</span>
+<span id="L307">                specialize(x, &amp;solver)?</span>
+<span id="L308">            }</span>
+<span id="L309">        }</span>
+<span id="L310">        let args = join(</span>
+<span id="L311">            params</span>
+<span id="L312">                .iter()</span>
+<span id="L313">                .enumerate()</span>
+<span id="L314">                .filter(|(_, x)| !matches!(sym.origin, Origin::Foreign) || **x != Ty::unit())</span>
+<span id="L315">                .map(|(i, x)| format!(&quot;a{i}:{}&quot;, self.rust_ty(x))),</span>
+<span id="L316">        );</span>
+<span id="L317">        let ret = self.rust_ty(&amp;result);</span>
+<span id="L318">        if let Body::Foreign = &amp;f.body {</span>
+<span id="L319">            writeln!(</span>
+<span id="L320">                self.out,</span>
+<span id="L321">                &quot;unsafe extern \&quot;C\&quot; {{#[link_name={:?}] fn {name}({args})-&gt;{ret};}}&quot;,</span>
+<span id="L322">                f.head.name</span>
+<span id="L323">            )</span>
+<span id="L324">            .unwrap();</span>
+<span id="L325">            return Ok(());</span>
+<span id="L326">        }</span>
+<span id="L327">        let names = (0..sym.arity).map(|i| format!(&quot;a{i}&quot;)).collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L328">        let body = self.branches(</span>
+<span id="L329">            &amp;arms,</span>
+<span id="L330">            &amp;params,</span>
+<span id="L331">            &amp;names,</span>
+<span id="L332">            &amp;Env::default(),</span>
+<span id="L333">            Some((n, t)),</span>
+<span id="L334">            &amp;result,</span>
+<span id="L335">        )?;</span>
+<span id="L336">        let exported = f.head.native_root();</span>
+<span id="L337">        let attrs = if f.head.has(&quot;export&quot;) {</span>
+<span id="L338">            &quot;#[unsafe(no_mangle)] pub extern \&quot;C\&quot; &quot;</span>
+<span id="L339">        } else if exported {</span>
+<span id="L340">            &quot;#[unsafe(no_mangle)] pub &quot;</span>
+<span id="L341">        } else {</span>
+<span id="L342">            &quot;#[inline] &quot;</span>
+<span id="L343">        };</span>
+<span id="L344">        if f.head.has(&quot;requireSimd&quot;) {</span>
+<span id="L345">            self.simd.push(crate::simd::Requirement::from_ir(</span>
+<span id="L346">                self.w,</span>
+<span id="L347">                name.clone(),</span>
+<span id="L348">                &amp;self.ir.bodies[n],</span>
+<span id="L349">            ))</span>
+<span id="L350">        }</span>
+<span id="L351">        writeln!(self.out, &quot;{attrs}fn {name}({args})-&gt;{ret}{{{body}}}&quot;).unwrap();</span>
+<span id="L352">        Ok(())</span>
+<span id="L353">    }</span>
+<span id="L354">    fn rust_ty(&amp;mut self, t: &amp;Ty) -&gt; String {</span>
+<span id="L355">        if let Some(i) = fixed(t) {</span>
+<span id="L356">            return format!(&quot;Fixed&lt;{},{},{}&gt;&quot;, i.bits.div_ceil(8), i.bits, i.signed);</span>
+<span id="L357">        }</span>
+<span id="L358">        if matches!(t, Ty::Forall(..)) {</span>
+<span id="L359">            let slots = self.rank.slots(t);</span>
+<span id="L360">            return tuple(slots.iter().map(|entry| self.rust_ty(entry)));</span>
+<span id="L361">        }</span>
+<span id="L362">        if let Some(entries) = t.adapter_fields() {</span>
+<span id="L363">            return tuple(entries.iter().map(|entry| self.rust_ty(entry)));</span>
+<span id="L364">        }</span>
+<span id="L365">        if let Some(entries) = self.layouts.get(t).cloned() {</span>
+<span id="L366">            return tuple(entries.iter().map(|entry| self.rust_ty(entry)));</span>
+<span id="L367">        }</span>
+<span id="L368">        match t {</span>
+<span id="L369">            Ty::Fn(a, _, b) =&gt; return format!(&quot;Fun&lt;{},{}&gt;&quot;, self.rust_ty(a), self.rust_ty(b)),</span>
+<span id="L370">            Ty::Tuple(ts) =&gt; {</span>
+<span id="L371">                let fields = ts</span>
+<span id="L372">                    .iter()</span>
+<span id="L373">                    .map(|x| {</span>
+<span id="L374">                        let repr = self.rust_ty(x);</span>
+<span id="L375">                        if matches!(x, Ty::Forall(..)) {</span>
+<span id="L376">                            format!(&quot;PolyField&lt;{repr}&gt;&quot;)</span>
+<span id="L377">                        } else {</span>
+<span id="L378">                            repr</span>
+<span id="L379">                        }</span>
+<span id="L380">                    })</span>
+<span id="L381">                    .collect();</span>
+<span id="L382">                return self.tuple_type(fields);</span>
+<span id="L383">            }</span>
+<span id="L384">            Ty::Var(_) =&gt; return &quot;std::convert::Infallible&quot;.into(),</span>
+<span id="L385">            Ty::Forall(_, _) | Ty::Hole =&gt; return &quot;()&quot;.into(),</span>
+<span id="L386">            _ =&gt; {}</span>
+<span id="L387">        }</span>
+<span id="L388">        let (head, xs) = t.parts();</span>
+<span id="L389">        let n = t.root();</span>
+<span id="L390">        match n {</span>
+<span id="L391">            &quot;Callback&quot; =&gt; {</span>
+<span id="L392">                if let Some(known) = self.types.get(t) {</span>
+<span id="L393">                    return known.clone();</span>
+<span id="L394">                }</span>
+<span id="L395">                let signature = self.rust_ty(xs[0]);</span>
+<span id="L396">                let repr = format!(&quot;Callback&lt;{signature},{}&gt;&quot;, self.types.len());</span>
+<span id="L397">                self.types.insert(t.clone(), repr.clone());</span>
+<span id="L398">                repr</span>
+<span id="L399">            }</span>
+<span id="L400">            &quot;#empty&quot; =&gt; &quot;std::convert::Infallible&quot;.into(),</span>
+<span id="L401">            &quot;Text&quot; =&gt; &quot;String&quot;.into(),</span>
+<span id="L402">            &quot;File.Reader&quot; | &quot;File.Writer&quot; =&gt; &quot;Arc&lt;std::sync::Mutex&lt;std::fs::File&gt;&gt;&quot;.into(),</span>
+<span id="L403">            &quot;Async.Shared&quot; =&gt; format!(&quot;Arc&lt;std::sync::Mutex&lt;Option&lt;{}&gt;&gt;&gt;&quot;, self.rust_ty(xs[0])),</span>
+<span id="L404">            &quot;Builder&quot; =&gt; format!(&quot;Arc&lt;std::sync::Mutex&lt;Vec&lt;{}&gt;&gt;&gt;&quot;, self.rust_ty(xs[0])),</span>
+<span id="L405">            &quot;dyn&quot; =&gt; self.dyn_type(t),</span>
+<span id="L406">            &quot;Mask&quot; =&gt; format!(&quot;Simd&lt;bool,{}&gt;&quot;, xs[0]),</span>
+<span id="L407">            // Eidos partially applies the error type; Rust places it last.</span>
+<span id="L408">            &quot;Result&quot; =&gt; format!(&quot;Result&lt;{},{}&gt;&quot;, self.rust_ty(xs[1]), self.rust_ty(xs[0])),</span>
+<span id="L409">            &quot;Graph&quot; | &quot;Array&quot; | &quot;Option&quot; | &quot;Simd&quot; =&gt; {</span>
+<span id="L410">                format!(&quot;{n}&lt;{}&gt;&quot;, join(xs.into_iter().map(|x| self.rust_ty(x))))</span>
+<span id="L411">            }</span>
+<span id="L412">            _ if self.w.data.contains_key(n) =&gt; self.adt(t),</span>
+<span id="L413">            _ if matches!(head, Ty::Var(_)) =&gt; &quot;()&quot;.into(),</span>
+<span id="L414">            _ =&gt; n.to_owned(),</span>
+<span id="L415">        }</span>
+<span id="L416">    }</span>
+<span id="L417">    fn adt(&amp;mut self, t: &amp;Ty) -&gt; String {</span>
+<span id="L418">        let key = crate::representation::physical(self.w, t, &amp;self.layouts);</span>
+<span id="L419">        if let Some(n) = self.types.get(&amp;key) {</span>
+<span id="L420">            return n.clone();</span>
+<span id="L421">        }</span>
+<span id="L422">        let d = &amp;self.w.data[t.root()];</span>
+<span id="L423">        if let Err(err) = t.check_instantiation(t.root(), d.head.at) {</span>
+<span id="L424">            self.expansion_error = Some(err);</span>
+<span id="L425">            return String::new();</span>
+<span id="L426">        }</span>
+<span id="L427">        let name = format!(&quot;D{}&quot;, self.types.len());</span>
+<span id="L428">        let recursive = d.recursive;</span>
+<span id="L429">        let ty = if recursive {</span>
+<span id="L430">            format!(&quot;Shared&lt;{name}&gt;&quot;)</span>
+<span id="L431">        } else {</span>
+<span id="L432">            name.clone()</span>
+<span id="L433">        };</span>
+<span id="L434">        self.types.insert(key, ty.clone());</span>
+<span id="L435">        if recursive {</span>
+<span id="L436">            let vars = t.vars();</span>
+<span id="L437">            let layouts = self</span>
+<span id="L438">                .layouts</span>
+<span id="L439">                .iter()</span>
+<span id="L440">                .filter(|(f, _)| !vars.is_disjoint(&amp;f.vars()))</span>
+<span id="L441">                .map(|(f, slots)| (f.clone(), slots.clone()))</span>
+<span id="L442">                .collect();</span>
+<span id="L443">            self.recursive_types.push(RecursiveType {</span>
+<span id="L444">                name,</span>
+<span id="L445">                ty: t.clone(),</span>
+<span id="L446">                layouts,</span>
+<span id="L447">            });</span>
+<span id="L448">        } else {</span>
+<span id="L449">            self.define_adt(&amp;name, t);</span>
+<span id="L450">        }</span>
+<span id="L451">        ty</span>
+<span id="L452">    }</span>
+<span id="L453"></span>
+<span id="L454">    fn define_adt(&amp;mut self, name: &amp;str, t: &amp;Ty) {</span>
+<span id="L455">        let d = &amp;self.w.data[t.root()];</span>
+<span id="L456">        let recursive = d.recursive;</span>
+<span id="L457">        let key = crate::representation::physical(self.w, t, &amp;self.layouts);</span>
+<span id="L458">        let custom_debug = !d.opaque &amp;&amp; d.stores_schemes();</span>
+<span id="L459">        let logical = self.w.equatable(t)</span>
+<span id="L460">            &amp;&amp; match t.root() {</span>
+<span id="L461">                &quot;Queue.Queue&quot; =&gt; {</span>
+<span id="L462">                    // Make the Cons variant available even for empty queues.</span>
+<span id="L463">                    let list = FieldLayout::new(d, t).fields(self.w, &amp;d.variants[0].1)[0].clone();</span>
+<span id="L464">                    let (cons, _) = self.variant(&amp;list, &quot;Cons&quot;);</span>
+<span id="L465">                    writeln!(</span>
+<span id="L466">                        self.out,</span>
+<span id="L467">                        r#&quot;impl PartialEq for {name} {{</span>
+<span id="L468">                    fn eq(&amp;self, other: &amp;Self) -&gt; bool {{</span>
+<span id="L469">                        let (Self::Parts(a,b,n), Self::Parts(c,d,m)) = (self, other);</span>
+<span id="L470">                        if n != m {{ return false }}</span>
+<span id="L471">                        macro_rules! items {{ ($front:expr,$back:expr) =&gt; {{{{</span>
+<span id="L472">                            let mut items = Vec::new();</span>
+<span id="L473">                            for (side,list) in [$front, $back].into_iter().enumerate() {{</span>
+<span id="L474">                                let start = items.len();</span>
+<span id="L475">                                let mut node = &amp;**list;</span>
+<span id="L476">                                while let {cons}(v,next) = node {{</span>
+<span id="L477">                                    items.push(v);</span>
+<span id="L478">                                    node = &amp;**next;</span>
+<span id="L479">                                }}</span>
+<span id="L480">                                if side == 1 {{ items[start..].reverse(); }}</span>
+<span id="L481">                            }}</span>
+<span id="L482">                            items</span>
+<span id="L483">                        }}}} }}</span>
+<span id="L484">                        items!(a,b) == items!(c,d)</span>
+<span id="L485">                    }}</span>
+<span id="L486">                }}&quot;#</span>
+<span id="L487">                    )</span>
+<span id="L488">                    .unwrap();</span>
+<span id="L489">                    true</span>
+<span id="L490">                }</span>
+<span id="L491">                &quot;Dict.Map&quot; if self.node_tags.contains(&amp;key, 1) =&gt; {</span>
+<span id="L492">                    writeln!(</span>
+<span id="L493">                        self.out,</span>
+<span id="L494">                        r#&quot;impl PartialEq for {name} {{</span>
+<span id="L495">                    fn eq(&amp;self, other: &amp;Self) -&gt; bool {{</span>
+<span id="L496">                        macro_rules! entries {{ ($root:expr) =&gt; {{{{</span>
+<span id="L497">                            let mut items = Vec::new();</span>
+<span id="L498">                            let mut stack = Vec::new();</span>
+<span id="L499">                            let mut node = $root;</span>
+<span id="L500">                            loop {{</span>
+<span id="L501">                                while let Self::Node(k,v,l,r,_,_) = node {{</span>
+<span id="L502">                                    stack.push((k,v,&amp;**r));</span>
+<span id="L503">                                    node = &amp;**l;</span>
+<span id="L504">                                }}</span>
+<span id="L505">                                let Some((k,v,r)) = stack.pop() else {{ break }};</span>
+<span id="L506">                                items.push((k,v));</span>
+<span id="L507">                                node = r;</span>
+<span id="L508">                            }}</span>
+<span id="L509">                            items</span>
+<span id="L510">                        }}}} }}</span>
+<span id="L511">                        entries!(self) == entries!(other)</span>
+<span id="L512">                    }}</span>
+<span id="L513">                }}&quot;#</span>
+<span id="L514">                    )</span>
+<span id="L515">                    .unwrap();</span>
+<span id="L516">                    true</span>
+<span id="L517">                }</span>
+<span id="L518">                _ =&gt; false,</span>
+<span id="L519">            };</span>
+<span id="L520">        let mut debug = String::new();</span>
+<span id="L521">        let mut variants = vec![];</span>
+<span id="L522">        let mut drain = String::new();</span>
+<span id="L523">        let layout = FieldLayout::new(d, t);</span>
+<span id="L524">        for (tag, (v, fs)) in d.variants.iter().enumerate() {</span>
+<span id="L525">            if recursive &amp;&amp; !fs.is_empty() &amp;&amp; !self.node_tags.contains(&amp;key, tag) {</span>
+<span id="L526">                continue;</span>
+<span id="L527">            }</span>
+<span id="L528">            let fields = layout.fields(self.w, fs);</span>
+<span id="L529">            if custom_debug</span>
+<span id="L530">                &amp;&amp; let Err(error) = self.debug_variant(&amp;mut debug, v, &amp;fields, d.head.at)</span>
+<span id="L531">            {</span>
+<span id="L532">                self.expansion_error = Some(error);</span>
+<span id="L533">                return;</span>
+<span id="L534">            }</span>
+<span id="L535">            let types = crate::recurse(|| join(fields.iter().map(|x| self.rust_ty(x))));</span>
+<span id="L536">            variants.push(if fields.is_empty() {</span>
+<span id="L537">                format!(&quot;{v}()&quot;)</span>
+<span id="L538">            } else {</span>
+<span id="L539">                format!(&quot;{v}({types})&quot;)</span>
+<span id="L540">            });</span>
+<span id="L541">            if recursive {</span>
+<span id="L542">                let args = join((0..fs.len()).map(|i| format!(&quot;x{i}&quot;)));</span>
+<span id="L543">                let edges = fields</span>
+<span id="L544">                    .iter()</span>
+<span id="L545">                    .enumerate()</span>
+<span id="L546">                    .filter(|(_, ft)| *ft == t)</span>
+<span id="L547">                    .map(|(i, _)| format!(&quot;x{i}.detach(work);&quot;))</span>
+<span id="L548">                    .collect::&lt;String&gt;();</span>
+<span id="L549">                write!(drain, &quot;Self::{v}({args})=&gt;{{{edges}}},&quot;).unwrap()</span>
+<span id="L550">            }</span>
+<span id="L551">        }</span>
+<span id="L552">        if variants.is_empty() {</span>
+<span id="L553">            debug.push_str(&quot;_=&gt;match *self {},&quot;);</span>
+<span id="L554">            drain.push_str(&quot;_=&gt;match *self {},&quot;);</span>
+<span id="L555">        }</span>
+<span id="L556">        if d.head.attrs.get(&quot;repr&quot;).is_some_and(|a| a == &amp;[&quot;C&quot;]) {</span>
+<span id="L557">            let fs = layout.fields(self.w, &amp;d.variants[0].1);</span>
+<span id="L558">            let ty = join(fs.iter().map(|x| self.rust_ty(x)));</span>
+<span id="L559">            writeln!(</span>
+<span id="L560">                self.out,</span>
+<span id="L561">                &quot;#[repr(C)] #[derive(Clone,Copy{},PartialEq)] pub struct {name}({ty});&quot;,</span>
+<span id="L562">                if d.opaque { &quot;&quot; } else { &quot;,Debug&quot; }</span>
+<span id="L563">            )</span>
+<span id="L564">            .unwrap()</span>
+<span id="L565">        } else {</span>
+<span id="L566">            writeln!(</span>
+<span id="L567">                self.out,</span>
+<span id="L568">                &quot;#[derive(Clone{}{})] pub enum {name}{{{}}}&quot;,</span>
+<span id="L569">                if custom_debug || d.opaque {</span>
+<span id="L570">                    &quot;&quot;</span>
+<span id="L571">                } else {</span>
+<span id="L572">                    &quot;,Debug&quot;</span>
+<span id="L573">                },</span>
+<span id="L574">                if !logical &amp;&amp; self.w.equatable(t) {</span>
+<span id="L575">                    &quot;,PartialEq&quot;</span>
+<span id="L576">                } else {</span>
+<span id="L577">                    &quot;&quot;</span>
+<span id="L578">                },</span>
+<span id="L579">                variants.join(&quot;,&quot;)</span>
+<span id="L580">            )</span>
+<span id="L581">            .unwrap()</span>
+<span id="L582">        }</span>
+<span id="L583">        if d.opaque {</span>
+<span id="L584">            writeln!(self.out, r#&quot;impl std::fmt::Debug for {name} {{ fn fmt(&amp;self,f:&amp;mut std::fmt::Formatter&lt;'_&gt;)-&gt;std::fmt::Result {{f.write_str(&quot;&lt;opaque&gt;&quot;)}} }}&quot;#).unwrap();</span>
+<span id="L585">        } else if custom_debug {</span>
+<span id="L586">            writeln!(self.out, &quot;impl std::fmt::Debug for {name} {{ fn fmt(&amp;self,f:&amp;mut std::fmt::Formatter&lt;'_&gt;)-&gt;std::fmt::Result {{match self {{{debug}}}}} }}&quot;).unwrap();</span>
+<span id="L587">        }</span>
+<span id="L588">        if recursive {</span>
+<span id="L589">            writeln!(self.out,&quot;impl Edges for {name}{{fn drain(&amp;mut self,work:&amp;mut Vec&lt;Arc&lt;Self&gt;&gt;){{match self{{{drain}}}}}}}&quot;).unwrap()</span>
+<span id="L590">        }</span>
+<span id="L591">    }</span>
+<span id="L592">    fn variant(&amp;mut self, t: &amp;Ty, tag: &amp;str) -&gt; (String, bool) {</span>
+<span id="L593">        if matches!(t.root(), &quot;Option&quot; | &quot;Result&quot;) {</span>
+<span id="L594">            return (label(tag).into(), false);</span>
+<span id="L595">        }</span>
+<span id="L596">        let ty = self.rust_ty(t);</span>
+<span id="L597">        let d = &amp;self.w.data[t.root()];</span>
+<span id="L598">        if d.head.has(&quot;repr&quot;) {</span>
+<span id="L599">            return (ty, false);</span>
+<span id="L600">        }</span>
+<span id="L601">        let name = ty</span>
+<span id="L602">            .strip_prefix(&quot;Shared&lt;&quot;)</span>
+<span id="L603">            .and_then(|x| x.strip_suffix('&gt;'))</span>
+<span id="L604">            .unwrap_or(&amp;ty);</span>
+<span id="L605">        if d.recursive {</span>
+<span id="L606">            let index = d</span>
+<span id="L607">                .variants</span>
+<span id="L608">                .iter()</span>
+<span id="L609">                .position(|(v, _)| v == label(tag))</span>
+<span id="L610">                .expect(&quot;checked variant&quot;);</span>
+<span id="L611">            let key = crate::representation::physical(self.w, t, &amp;self.layouts);</span>
+<span id="L612">            self.node_tags.register(&amp;key, index);</span>
+<span id="L613">        }</span>
+<span id="L614">        (format!(&quot;{name}::{}&quot;, label(tag)), d.recursive)</span>
+<span id="L615">    }</span>
+<span id="L616">}</span>
+<span id="L617">fn specialize(e: &amp;mut Expr, solver: &amp;crate::solve::Solver) -&gt; Result&lt;()&gt; {</span>
+<span id="L618">    e.ty = solver.resolve(&amp;e.ty);</span>
+<span id="L619">    e.visit_mut(&amp;mut |x| specialize(x, solver))</span>
+<span id="L620">}</span>
+<span id="L621">#[derive(Default, Clone)]</span>
+<span id="L622">struct Env {</span>
+<span id="L623">    values: Map&lt;String, String&gt;,</span>
+<span id="L624">    schemes: Map&lt;String, Ty&gt;,</span>
+<span id="L625">    polymorphic: Map&lt;String, Expr&gt;,</span>
+<span id="L626">    last: Set&lt;String&gt;,</span>
+<span id="L627">}</span>
+<span id="L628">impl Env {</span>
+<span id="L629">    fn read(&amp;mut self, n: &amp;str) -&gt; Option&lt;String&gt; {</span>
+<span id="L630">        let x = self.values.get(n)?;</span>
+<span id="L631">        Some(if self.last.remove(n) {</span>
+<span id="L632">            x.clone()</span>
+<span id="L633">        } else {</span>
+<span id="L634">            format!(&quot;({x}).clone()&quot;)</span>
+<span id="L635">        })</span>
+<span id="L636">    }</span>
+<span id="L637">}</span>
+<span id="L638"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/dictionary.rs · Eidos</title><meta name="description" content="Eidos · src/ir/dictionary.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/dictionary.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Existential packages retain an ordered, typed method dictionary in IR.</span>
+<span id="L2">//! Each slot fixes the first argument to the hidden receiver. Only an</span>
+<span id="L3">//! unresolved constraint may defer implementation selection to specialization.</span>
+<span id="L4">use super::*;</span>
+<span id="L5">use crate::solve::{Solver, Subst};</span>
+<span id="L6"></span>
+<span id="L7">#[derive(Clone, Debug)]</span>
+<span id="L8">pub(crate) struct Dictionary {</span>
+<span id="L9">    pub class: String,</span>
+<span id="L10">    pub slots: Vec&lt;Callee&gt;,</span>
+<span id="L11">}</span>
+<span id="L12"></span>
+<span id="L13">impl Dictionary {</span>
+<span id="L14">    pub(super) fn new(w: &amp;World, class: &amp;str, receiver: &amp;Ty, at: usize) -&gt; Result&lt;Self&gt; {</span>
+<span id="L15">        let proto = w.dynamic(class, at)?;</span>
+<span id="L16">        let subst = Subst::from([(Ty::name(&amp;proto.param), receiver.clone())]);</span>
+<span id="L17">        let slots = proto</span>
+<span id="L18">            .methods</span>
+<span id="L19">            .iter()</span>
+<span id="L20">            .map(|(method, decl)| {</span>
+<span id="L21">                let name = format!(&quot;{}{method}&quot;, proto.head.module);</span>
+<span id="L22">                let signature = decl.signature.substitute(&amp;subst);</span>
+<span id="L23">                let evidence = if signature.dynamic_receiver(class) {</span>
+<span id="L24">                    Evidence::Dynamic(class.into())</span>
+<span id="L25">                } else if let Some(key) = w.method(&amp;name, &amp;signature) {</span>
+<span id="L26">                    Evidence::Static(key)</span>
+<span id="L27">                } else {</span>
+<span id="L28">                    Evidence::Parameter(class.into())</span>
+<span id="L29">                };</span>
+<span id="L30">                Callee {</span>
+<span id="L31">                    name,</span>
+<span id="L32">                    signature,</span>
+<span id="L33">                    evidence,</span>
+<span id="L34">                }</span>
+<span id="L35">            })</span>
+<span id="L36">            .collect();</span>
+<span id="L37">        Ok(Self {</span>
+<span id="L38">            class: class.into(),</span>
+<span id="L39">            slots,</span>
+<span id="L40">        })</span>
+<span id="L41">    }</span>
+<span id="L42"></span>
+<span id="L43">    pub(crate) fn verify(</span>
+<span id="L44">        &amp;self,</span>
+<span id="L45">        w: &amp;World,</span>
+<span id="L46">        object: &amp;Ty,</span>
+<span id="L47">        receiver: &amp;Ty,</span>
+<span id="L48">        solver: Option&lt;&amp;Solver&gt;,</span>
+<span id="L49">        at: usize,</span>
+<span id="L50">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L51">        if *object != Ty::name(&quot;dyn&quot;).app(Ty::name(&amp;self.class)) {</span>
+<span id="L52">            return Err(invalid(at, &quot;packed object and dictionary name disagree&quot;));</span>
+<span id="L53">        }</span>
+<span id="L54">        let proto = w</span>
+<span id="L55">            .dynamic(&amp;self.class, at)</span>
+<span id="L56">            .map_err(|e| invalid(at, e.message))?;</span>
+<span id="L57">        if proto.methods.len() != self.slots.len() {</span>
+<span id="L58">            return Err(invalid(at, &quot;incomplete method dictionary&quot;));</span>
+<span id="L59">        }</span>
+<span id="L60">        let target = solver.map_or_else(|| receiver.clone(), |s| s.resolve(receiver));</span>
+<span id="L61">        let requirements = w</span>
+<span id="L62">            .dictionary_requirements(&amp;self.class, &amp;target, at)</span>
+<span id="L63">            .map_err(|e| invalid(at, e.message))?;</span>
+<span id="L64">        for ((method, decl), slot) in proto.methods.iter().zip(&amp;self.slots) {</span>
+<span id="L65">            let name = format!(&quot;{}{method}&quot;, proto.head.module);</span>
+<span id="L66">            if target != *object &amp;&amp; !decl.requires.is_empty() {</span>
+<span id="L67">                for (class, ty) in decl.for_receiver(&amp;proto.param, &amp;target).requires {</span>
+<span id="L68">                    w.dictionary_requirements(&amp;class, &amp;ty, at)</span>
+<span id="L69">                        .map_err(|e| invalid(at, e.message))?;</span>
+<span id="L70">                }</span>
+<span id="L71">            }</span>
+<span id="L72">            let Ty::Fn(_, fx, out) = &amp;decl.signature else {</span>
+<span id="L73">                return Err(invalid(at, &quot;method without receiver&quot;));</span>
+<span id="L74">            };</span>
+<span id="L75">            let expected = receiver.clone().arrow((**fx).clone(), (**out).clone());</span>
+<span id="L76">            if name != slot.name || expected != slot.signature {</span>
+<span id="L77">                return Err(invalid(at, format!(&quot;invalid dictionary entry for {name}&quot;)));</span>
+<span id="L78">            }</span>
+<span id="L79">            // At a macro stage the instance header exists even when this</span>
+<span id="L80">            // particular method is unavailable until a later stage. A pack</span>
+<span id="L81">            // checks selection, while a call also needs the body arity.</span>
+<span id="L82">            let specialized = target.clone().arrow((**fx).clone(), (**out).clone());</span>
+<span id="L83">            let valid = match &amp;slot.evidence {</span>
+<span id="L84">                Evidence::Dynamic(class) =&gt; class == &amp;self.class &amp;&amp; object == receiver,</span>
+<span id="L85">                Evidence::Static(key) =&gt; {</span>
+<span id="L86">                    receiver != object &amp;&amp; w.method(&amp;name, &amp;specialized).as_ref() == Some(key)</span>
+<span id="L87">                }</span>
+<span id="L88">                Evidence::Parameter(class) =&gt; {</span>
+<span id="L89">                    class == &amp;self.class</span>
+<span id="L90">                        &amp;&amp; receiver != object</span>
+<span id="L91">                        &amp;&amp; w.method(&amp;name, &amp;expected).is_none()</span>
+<span id="L92">                        &amp;&amp; (!requirements.is_empty()</span>
+<span id="L93">                            || target == *object</span>
+<span id="L94">                            || w.method(&amp;name, &amp;specialized).is_some())</span>
+<span id="L95">                }</span>
+<span id="L96">                Evidence::Ordinary =&gt; false,</span>
+<span id="L97">            };</span>
+<span id="L98">            if !valid {</span>
+<span id="L99">                return Err(invalid(</span>
+<span id="L100">                    at,</span>
+<span id="L101">                    format!(&quot;invalid dictionary evidence for {name}&quot;),</span>
+<span id="L102">                ));</span>
+<span id="L103">            }</span>
+<span id="L104">        }</span>
+<span id="L105">        Ok(())</span>
+<span id="L106">    }</span>
+<span id="L107">}</span>
+<span id="L108"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

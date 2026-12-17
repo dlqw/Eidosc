@@ -1,0 +1,251 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/report.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/report.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/llvm/report.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/llvm/report.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/report.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Static ownership and storage choices for each emitted specialization.</span>
+<span id="L2">//! A site can execute zero or many times. Runtime helpers and LLVM's</span>
+<span id="L3">//! subsequent stack promotion or dead code elimination are outside this log.</span>
+<span id="L4">use super::*;</span>
+<span id="L5">use location::Files;</span>
+<span id="L6"></span>
+<span id="L7">pub(super) struct Report {</span>
+<span id="L8">    sources: Files&lt;String&gt;,</span>
+<span id="L9">    output: String,</span>
+<span id="L10">}</span>
+<span id="L11"></span>
+<span id="L12">#[derive(Default)]</span>
+<span id="L13">pub(super) struct Trace {</span>
+<span id="L14">    pub block: Label,</span>
+<span id="L15">    pub at: usize,</span>
+<span id="L16">    events: Vec&lt;Event&gt;,</span>
+<span id="L17">}</span>
+<span id="L18"></span>
+<span id="L19">struct Event {</span>
+<span id="L20">    block: Label,</span>
+<span id="L21">    at: usize,</span>
+<span id="L22">    reg: Reg,</span>
+<span id="L23">    action: &amp;'static str,</span>
+<span id="L24">    detail: String,</span>
+<span id="L25">}</span>
+<span id="L26"></span>
+<span id="L27">impl Report {</span>
+<span id="L28">    pub fn new(project: &amp;crate::Project) -&gt; Self {</span>
+<span id="L29">        Self {</span>
+<span id="L30">            sources: Files::new(project, |path| {</span>
+<span id="L31">                let path = path.to_string_lossy();</span>
+<span id="L32">                path.strip_prefix(r&quot;\\?\&quot;).unwrap_or(&amp;path).to_owned()</span>
+<span id="L33">            }),</span>
+<span id="L34">            output: &quot;memory report (static SSA sites before LLVM optimization)\n&quot;.into(),</span>
+<span id="L35">        }</span>
+<span id="L36">    }</span>
+<span id="L37"></span>
+<span id="L38">    pub fn append(&amp;mut self, world: &amp;World, definition: &amp;str, symbol: &amp;str, trace: Trace) {</span>
+<span id="L39">        let outer = definition.split('$').next().unwrap();</span>
+<span id="L40">        let library = world.functions.get(outer).and_then(|f| f.head.source);</span>
+<span id="L41">        writeln!(self.output, &quot;  {definition} @{symbol}&quot;).unwrap();</span>
+<span id="L42">        if trace.events.is_empty() {</span>
+<span id="L43">            self.output.push_str(&quot;    no recorded sites\n&quot;);</span>
+<span id="L44">        }</span>
+<span id="L45">        for event in trace.events {</span>
+<span id="L46">            let Event {</span>
+<span id="L47">                block,</span>
+<span id="L48">                at,</span>
+<span id="L49">                reg,</span>
+<span id="L50">                action,</span>
+<span id="L51">                detail,</span>
+<span id="L52">            } = event;</span>
+<span id="L53">            let (file, line, column) = if let Some((path, src)) = library {</span>
+<span id="L54">                let prefix = &amp;src[..src.floor_char_boundary(at.min(src.len()))];</span>
+<span id="L55">                let line = prefix.bytes().filter(|c| *c == b'\n').count() + 1;</span>
+<span id="L56">                let column = prefix.rsplit('\n').next().unwrap().len() + 1;</span>
+<span id="L57">                (path, line, column)</span>
+<span id="L58">            } else {</span>
+<span id="L59">                let (file, line, col) = self.sources.position(at);</span>
+<span id="L60">                (file.as_str(), line, col)</span>
+<span id="L61">            };</span>
+<span id="L62">            writeln!(</span>
+<span id="L63">                self.output,</span>
+<span id="L64">                &quot;    {file}:{line}:{column} bb{block} %r{reg} {action} {detail}&quot;</span>
+<span id="L65">            )</span>
+<span id="L66">            .unwrap();</span>
+<span id="L67">        }</span>
+<span id="L68">    }</span>
+<span id="L69"></span>
+<span id="L70">    pub fn finish(self) -&gt; String {</span>
+<span id="L71">        self.output</span>
+<span id="L72">    }</span>
+<span id="L73">}</span>
+<span id="L74"></span>
+<span id="L75">impl Trace {</span>
+<span id="L76">    pub fn record(&amp;mut self, reg: Reg, action: &amp;'static str, detail: impl std::fmt::Display) {</span>
+<span id="L77">        self.events.push(Event {</span>
+<span id="L78">            block: self.block,</span>
+<span id="L79">            at: self.at,</span>
+<span id="L80">            reg,</span>
+<span id="L81">            action,</span>
+<span id="L82">            detail: detail.to_string(),</span>
+<span id="L83">        });</span>
+<span id="L84">    }</span>
+<span id="L85"></span>
+<span id="L86">    pub fn builtin(&amp;mut self, n: &amp;str, i: &amp;Instruction) {</span>
+<span id="L87">        match n {</span>
+<span id="L88">            &quot;#map.range&quot; | &quot;#filter.range&quot; =&gt; {</span>
+<span id="L89">                let action = if n == &quot;#map.range&quot; { &quot;map&quot; } else { &quot;filter&quot; };</span>
+<span id="L90">                self.record(i.dst, &quot;fused loop&quot;, format_args!(&quot;range + {action}&quot;));</span>
+<span id="L91">                self.record(i.dst, &quot;heap array&quot;, action);</span>
+<span id="L92">            }</span>
+<span id="L93">            &quot;#fold.range&quot; =&gt; self.record(i.dst, &quot;fused loop&quot;, &quot;range + fold&quot;),</span>
+<span id="L94">            &quot;Async.fork&quot; =&gt; self.record(i.dst, &quot;stack context&quot;, &quot;Async.fork worker&quot;),</span>
+<span id="L95">            &quot;Async.create&quot; =&gt; self.record(i.dst, &quot;heap cell&quot;, &quot;Async.Shared&quot;),</span>
+<span id="L96">            &quot;Parallel.join&quot; =&gt; self.record(i.dst, &quot;stack context&quot;, &quot;Parallel.join worker&quot;),</span>
+<span id="L97">            &quot;filter&quot; | &quot;Array.append&quot; | &quot;Array.replace&quot; | &quot;#graph.replace&quot; | &quot;#graph.append&quot; =&gt; {</span>
+<span id="L98">                let source = i.args[usize::from(n == &quot;filter&quot;)].reg();</span>
+<span id="L99">                self.record(</span>
+<span id="L100">                    i.dst,</span>
+<span id="L101">                    &quot;array update&quot;,</span>
+<span id="L102">                    format_args!(&quot;{n} %r{source} (copy if shared)&quot;),</span>
+<span id="L103">                );</span>
+<span id="L104">            }</span>
+<span id="L105">            &quot;Int.toBytesLE&quot; | &quot;Int.toBytesBE&quot; | &quot;args&quot; | &quot;range&quot; | &quot;lanes&quot;</span>
+<span id="L106">            | &quot;#graph.emptyArray&quot; | &quot;buildArray&quot; =&gt; self.record(i.dst, &quot;heap array&quot;, n),</span>
+<span id="L107">            &quot;Net.request&quot; | &quot;Compression.run&quot; | &quot;Locale.render&quot; | &quot;Unicode.transform&quot;</span>
+<span id="L108">            | &quot;Unicode.graphemes&quot; | &quot;Text.join&quot; | &quot;Text.slice&quot; | &quot;Text.trim&quot; | &quot;Text.replace&quot;</span>
+<span id="L109">            | &quot;Text.lines&quot; | &quot;Text.split&quot; | &quot;show&quot; | &quot;push&quot; | &quot;File.tryReadText&quot;</span>
+<span id="L110">            | &quot;File.tryReadBytes&quot; | &quot;File.readText&quot; | &quot;File.readBytes&quot; | &quot;Callback.register&quot; =&gt; {</span>
+<span id="L111">                self.record(i.dst, &quot;may allocate&quot;, n)</span>
+<span id="L112">            }</span>
+<span id="L113">            &quot;File.withRead&quot; | &quot;File.withWrite&quot; | &quot;File.withCreate&quot; | &quot;File.tryWithRead&quot;</span>
+<span id="L114">            | &quot;File.tryWithWrite&quot; | &quot;File.tryWithCreate&quot; =&gt; {</span>
+<span id="L115">                self.record(i.dst, &quot;may allocate&quot;, format_args!(&quot;{n} path and stream&quot;))</span>
+<span id="L116">            }</span>
+<span id="L117">            _ =&gt; {}</span>
+<span id="L118">        }</span>
+<span id="L119">    }</span>
+<span id="L120"></span>
+<span id="L121">    pub fn instruction(&amp;mut self, fun: &amp;emit::Function&lt;'_&gt;, module: &amp;Module, i: &amp;Instruction) {</span>
+<span id="L122">        self.at = i.at;</span>
+<span id="L123">        let dst = i.dst;</span>
+<span id="L124">        let ty = &amp;fun.types[dst];</span>
+<span id="L125">        let count = i.args.len();</span>
+<span id="L126">        match &amp;i.op {</span>
+<span id="L127">            op if op.reads_element() =&gt; {</span>
+<span id="L128">                use access::Read;</span>
+<span id="L129">                let action = match Read::select(fun, i) {</span>
+<span id="L130">                    Read::Plain =&gt; return,</span>
+<span id="L131">                    Read::Borrow if i.unused =&gt; &quot;discard element&quot;,</span>
+<span id="L132">                    Read::Borrow =&gt; &quot;borrow element&quot;,</span>
+<span id="L133">                    Read::Retain =&gt; &quot;retain element&quot;,</span>
+<span id="L134">                    Read::Transfer =&gt; &quot;move element or retain if shared&quot;,</span>
+<span id="L135">                };</span>
+<span id="L136">                self.record(dst, action, format_args!(&quot;from %r{}&quot;, i.args[0].reg()));</span>
+<span id="L137">            }</span>
+<span id="L138">            Op::Direct(c) if matches!(c.name.as_str(), &quot;File.foldBytes&quot; | &quot;File.tryFoldBytes&quot;) =&gt; {</span>
+<span id="L139">                let borrowed = fun</span>
+<span id="L140">                    .callbacks</span>
+<span id="L141">                    .get(&amp;i.args[2].reg())</span>
+<span id="L142">                    .is_some_and(|cb| cb.borrows_item);</span>
+<span id="L143">                self.record(</span>
+<span id="L144">                    dst,</span>
+<span id="L145">                    &quot;file buffer&quot;,</span>
+<span id="L146">                    format_args!(</span>
+<span id="L147">                        &quot;{} ({})&quot;,</span>
+<span id="L148">                        c.name,</span>
+<span id="L149">                        if borrowed {</span>
+<span id="L150">                            &quot;reuse after read-only step&quot;</span>
+<span id="L151">                        } else {</span>
+<span id="L152">                            &quot;transfer each chunk&quot;</span>
+<span id="L153">                        }</span>
+<span id="L154">                    ),</span>
+<span id="L155">                );</span>
+<span id="L156">            }</span>
+<span id="L157">            Op::Invoke(n) =&gt; {</span>
+<span id="L158">                let held = count - module.bodies[n].arity;</span>
+<span id="L159">                self.record(dst, &quot;direct callback&quot;, format_args!(&quot;{n} captures={held}&quot;));</span>
+<span id="L160">            }</span>
+<span id="L161">            Op::Apply =&gt; self.record(dst, &quot;indirect call&quot;, &quot;allocation depends on target&quot;),</span>
+<span id="L162">            Op::Closure(_) | Op::Partial(_) if fun.callbacks.contains_key(&amp;dst) =&gt; {</span>
+<span id="L163">                self.record(</span>
+<span id="L164">                    dst,</span>
+<span id="L165">                    &quot;inline environment&quot;,</span>
+<span id="L166">                    format_args!(&quot;array callback captures={count}&quot;),</span>
+<span id="L167">                );</span>
+<span id="L168">            }</span>
+<span id="L169">            Op::Closure(_) | Op::Partial(_) =&gt; {</span>
+<span id="L170">                let entries = fun.adapters.slots.get(&amp;dst).map_or(1, Vec::len);</span>
+<span id="L171">                let action = if entries == 0 {</span>
+<span id="L172">                    &quot;unused environment&quot;</span>
+<span id="L173">                } else if count == 0 {</span>
+<span id="L174">                    &quot;empty environment&quot;</span>
+<span id="L175">                } else {</span>
+<span id="L176">                    &quot;heap environment&quot;</span>
+<span id="L177">                };</span>
+<span id="L178">                self.record(</span>
+<span id="L179">                    dst,</span>
+<span id="L180">                    action,</span>
+<span id="L181">                    format_args!(&quot;captures={count} entries={entries}&quot;),</span>
+<span id="L182">                );</span>
+<span id="L183">            }</span>
+<span id="L184">            Op::Array =&gt; self.record(dst, &quot;heap array&quot;, ty),</span>
+<span id="L185">            Op::Construct { reuse, .. } if fun.repr[dst] == &quot;ptr&quot; =&gt; {</span>
+<span id="L186">                if count == 0 {</span>
+<span id="L187">                    self.record(dst, &quot;static node&quot;, ty);</span>
+<span id="L188">                } else if let Some(Operand::Take(parent)) = reuse</span>
+<span id="L189">                    &amp;&amp; fun.types[*parent] == *ty</span>
+<span id="L190">                {</span>
+<span id="L191">                    self.record(</span>
+<span id="L192">                        dst,</span>
+<span id="L193">                        &quot;reuse candidate&quot;,</span>
+<span id="L194">                        format_args!(&quot;%r{parent} {ty} (allocate if shared)&quot;),</span>
+<span id="L195">                    );</span>
+<span id="L196">                } else {</span>
+<span id="L197">                    self.record(dst, &quot;heap node&quot;, ty);</span>
+<span id="L198">                }</span>
+<span id="L199">            }</span>
+<span id="L200">            Op::Pack(_) =&gt; {</span>
+<span id="L201">                let action = if fun.types[i.args[0].reg()] == *ty {</span>
+<span id="L202">                    &quot;forward receiver&quot;</span>
+<span id="L203">                } else {</span>
+<span id="L204">                    &quot;heap receiver&quot;</span>
+<span id="L205">                };</span>
+<span id="L206">                self.record(dst, action, ty);</span>
+<span id="L207">            }</span>
+<span id="L208">            Op::Project(_, field) if fun.repr[dst].contains(&quot;ptr&quot;) =&gt; {</span>
+<span id="L209">                let parent = i.args[0].reg();</span>
+<span id="L210">                let action = if fun.borrowed.contains(&amp;dst) {</span>
+<span id="L211">                    &quot;borrow field&quot;</span>
+<span id="L212">                } else if fun.transfers.moves.contains(&amp;dst) {</span>
+<span id="L213">                    if fun.repr[parent] == &quot;ptr&quot; {</span>
+<span id="L214">                        &quot;move field or retain if shared&quot;</span>
+<span id="L215">                    } else {</span>
+<span id="L216">                        &quot;move field&quot;</span>
+<span id="L217">                    }</span>
+<span id="L218">                } else {</span>
+<span id="L219">                    return;</span>
+<span id="L220">                };</span>
+<span id="L221">                self.record(dst, action, format_args!(&quot;%r{parent}.{field}&quot;));</span>
+<span id="L222">            }</span>
+<span id="L223">            _ =&gt; {}</span>
+<span id="L224">        }</span>
+<span id="L225">    }</span>
+<span id="L226">}</span>
+<span id="L227"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

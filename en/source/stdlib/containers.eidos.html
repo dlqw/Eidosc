@@ -1,0 +1,343 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/containers.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/containers.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/containers.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/containers.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/containers.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Queue :: module {</span>
+<span id="L2">    pub empty :: () -&gt; Queue(a) {</span>
+<span id="L3">        () =&gt; Parts(Nil, Nil, 0),</span>
+<span id="L4">    }</span>
+<span id="L5"></span>
+<span id="L6">    pub size :: Queue(a) -&gt; usize {</span>
+<span id="L7">        (Parts(_, _, n)) =&gt; n,</span>
+<span id="L8">    }</span>
+<span id="L9"></span>
+<span id="L10">    pub enqueue :: Queue(a) -&gt; a -&gt; Queue(a) {</span>
+<span id="L11">        (Parts(front, back, n), x) =&gt; Parts(front, Cons(x, back), n + 1),</span>
+<span id="L12">    }</span>
+<span id="L13"></span>
+<span id="L14">    take :: List(a) -&gt; List(a) -&gt; usize -&gt; Option((a, Queue(a))) {</span>
+<span id="L15">        (Nil, _, _) =&gt; None,</span>
+<span id="L16">        (Cons(x, rest), back, n) =&gt; Some((x, Parts(rest, back, n - 1))),</span>
+<span id="L17">    }</span>
+<span id="L18"></span>
+<span id="L19">    pub dequeue :: Queue(a) -&gt; Option((a, Queue(a))) {</span>
+<span id="L20">        (Parts(Nil, back, n)) =&gt; take(List.reverse(back), Nil, n),</span>
+<span id="L21">        (Parts(front, back, n)) =&gt; take(front, back, n),</span>
+<span id="L22">    }</span>
+<span id="L23"></span>
+<span id="L24">    pub isEmpty :: Queue(a) -&gt; bool {</span>
+<span id="L25">        (q) =&gt; size(q) == 0,</span>
+<span id="L26">    }</span>
+<span id="L27"></span>
+<span id="L28">    pub peek :: Queue(a) -&gt; Option(a) {</span>
+<span id="L29">        (Parts(Cons(x, _), _, _)) =&gt; Some(x),</span>
+<span id="L30">        (Parts(Nil, back, _)) =&gt; List.foldLeft(fn(_, x) { Some(x) }, None, back),</span>
+<span id="L31">    }</span>
+<span id="L32"></span>
+<span id="L33">    pub fromArray :: Array(a) -&gt; Queue(a) {</span>
+<span id="L34">        (xs) =&gt; Parts(List.fromArray(xs), Nil, Array.size(xs)),</span>
+<span id="L35">    }</span>
+<span id="L36"></span>
+<span id="L37">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Queue(a) -&gt;{e} s {</span>
+<span id="L38">        (f, init, Parts(front, back, _)) =&gt; List.foldLeft(f, List.foldLeft(f, init, front), List.reverse(back)),</span>
+<span id="L39">    }</span>
+<span id="L40"></span>
+<span id="L41">    pub map :: (a -&gt;{e} b) -&gt; Queue(a) -&gt;{e} Queue(b) {</span>
+<span id="L42">        (f, q) =&gt; foldLeft(fn(out, x) { enqueue(out, f(x)) }, empty(), q),</span>
+<span id="L43">    }</span>
+<span id="L44"></span>
+<span id="L45">    pub toArray :: Queue(a) -&gt; Array(a) {</span>
+<span id="L46">        (Parts(front, back, _)) =&gt; List.toArray(List.foldLeft(fn(xs, x) { Cons(x, xs) }, List.reverse(back), List.reverse(front))),</span>
+<span id="L47">    }</span>
+<span id="L48">}</span>
+<span id="L49"></span>
+<span id="L50">Dict :: module {</span>
+<span id="L51">    pub empty :: () -&gt; Map(k, v) {</span>
+<span id="L52">        () =&gt; Empty,</span>
+<span id="L53">    }</span>
+<span id="L54"></span>
+<span id="L55">    pub size :: Map(k, v) -&gt; usize {</span>
+<span id="L56">        (Empty) =&gt; 0,</span>
+<span id="L57">        (Node(_, _, _, _, _, n)) =&gt; n,</span>
+<span id="L58">    }</span>
+<span id="L59"></span>
+<span id="L60">    height :: Map(k, v) -&gt; usize {</span>
+<span id="L61">        (Empty) =&gt; 0,</span>
+<span id="L62">        (Node(_, _, _, _, h, _)) =&gt; h,</span>
+<span id="L63">    }</span>
+<span id="L64"></span>
+<span id="L65">    maximum :: usize -&gt; usize -&gt; usize {</span>
+<span id="L66">        (a, b) if (a &gt; b) =&gt; a,</span>
+<span id="L67">        (_, b) =&gt; b,</span>
+<span id="L68">    }</span>
+<span id="L69"></span>
+<span id="L70">    node :: k -&gt; v -&gt; Map(k, v) -&gt; Map(k, v) -&gt; Map(k, v) {</span>
+<span id="L71">        (key, value, l, r) =&gt; Node(key, value, l, r, 1 + maximum(height(l), height(r)), size(l) + size(r) + 1),</span>
+<span id="L72">    }</span>
+<span id="L73"></span>
+<span id="L74">    balance :: k -&gt; v -&gt; Map(k, v) -&gt; Map(k, v) -&gt; Map(k, v) {</span>
+<span id="L75">        (z, c, Node(x, a, ll, Node(y, b, ml, mr, h, _), lh, _), r) if (lh &gt; height(r) + 1 &amp;&amp; h &gt; height(ll)) =&gt;</span>
+<span id="L76">            node(y, b, node(x, a, ll, ml), node(z, c, mr, r)),</span>
+<span id="L77">        (z, c, Node(y, b, ll, lr, h, _), r) if (h &gt; height(r) + 1) =&gt;</span>
+<span id="L78">            node(y, b, ll, node(z, c, lr, r)),</span>
+<span id="L79">        (x, a, l, Node(z, c, Node(y, b, ml, mr, h, _), rr, rh, _)) if (rh &gt; height(l) + 1 &amp;&amp; h &gt; height(rr)) =&gt;</span>
+<span id="L80">            node(y, b, node(x, a, l, ml), node(z, c, mr, rr)),</span>
+<span id="L81">        (x, a, l, Node(y, b, rl, rr, h, _)) if (h &gt; height(l) + 1) =&gt;</span>
+<span id="L82">            node(y, b, node(x, a, l, rl), rr),</span>
+<span id="L83">        (key, value, l, r) =&gt; node(key, value, l, r),</span>
+<span id="L84">    }</span>
+<span id="L85"></span>
+<span id="L86">    @tailrec</span>
+<span id="L87">    pub get :: Map(k, v) -&gt; k -&gt; Option(v) where Ordered(k) {</span>
+<span id="L88">        (Empty, _) =&gt; None,</span>
+<span id="L89">        (Node(x, v, _, _, _, _), key) if (key == x) =&gt; Some(v),</span>
+<span id="L90">        (Node(x, _, l, _, _, _), key) if (key &lt; x) =&gt; get(l, key),</span>
+<span id="L91">        (Node(_, _, _, r, _, _), key) =&gt; get(r, key),</span>
+<span id="L92">    }</span>
+<span id="L93"></span>
+<span id="L94">    pub insert :: Map(k, v) -&gt; k -&gt; v -&gt; Map(k, v) where Ordered(k) {</span>
+<span id="L95">        (tree, key, _) if (key != key) =&gt; tree,</span>
+<span id="L96">        (Empty, key, value) =&gt; node(key, value, Empty, Empty),</span>
+<span id="L97">        (Node(x, _, l, r, h, n), key, value) if (key == x) =&gt; Node(x, value, l, r, h, n),</span>
+<span id="L98">        (Node(x, v, l, r, _, _), key, value) if (key &lt; x) =&gt; balance(x, v, insert(l, key, value), r),</span>
+<span id="L99">        (Node(x, v, l, r, _, _), key, value) =&gt; balance(x, v, l, insert(r, key, value)),</span>
+<span id="L100">    }</span>
+<span id="L101"></span>
+<span id="L102">    extract :: k -&gt; v -&gt; Map(k, v) -&gt; Map(k, v) -&gt; (k, v, Map(k, v)) {</span>
+<span id="L103">        (x, v, Empty, r) =&gt; (x, v, r),</span>
+<span id="L104">        (x, v, Node(y, w, ll, lr, _, _), r) =&gt; {</span>
+<span id="L105">            (key, value, rest) := extract(y, w, ll, lr);</span>
+<span id="L106">            (key, value, balance(x, v, rest, r))</span>
+<span id="L107">        },</span>
+<span id="L108">    }</span>
+<span id="L109"></span>
+<span id="L110">    pub remove :: Map(k, v) -&gt; k -&gt; Map(k, v) where Ordered(k) {</span>
+<span id="L111">        (Empty, _) =&gt; Empty,</span>
+<span id="L112">        (Node(x, _, l, Empty, _, _), key) if (key == x) =&gt; l,</span>
+<span id="L113">        (Node(x, _, l, Node(y, w, rl, rr, _, _), _, _), key) if (key == x) =&gt; {</span>
+<span id="L114">            (next, value, rest) := extract(y, w, rl, rr);</span>
+<span id="L115">            balance(next, value, l, rest)</span>
+<span id="L116">        },</span>
+<span id="L117">        (Node(x, v, l, r, _, _), key) if (key &lt; x) =&gt; balance(x, v, remove(l, key), r),</span>
+<span id="L118">        (Node(x, v, l, r, _, _), key) =&gt; balance(x, v, l, remove(r, key)),</span>
+<span id="L119">    }</span>
+<span id="L120"></span>
+<span id="L121">    pub foldLeft :: (s -&gt; k -&gt; v -&gt;{e} s) -&gt; s -&gt; Map(k, v) -&gt;{e} s {</span>
+<span id="L122">        (_, state, Empty) =&gt; state,</span>
+<span id="L123">        (f, state, Node(x, v, l, r, _, _)) =&gt; {</span>
+<span id="L124">            before := foldLeft(f, state, l);</span>
+<span id="L125">            foldLeft(f, f(before, x, v), r)</span>
+<span id="L126">        },</span>
+<span id="L127">    }</span>
+<span id="L128"></span>
+<span id="L129">    pub isEmpty :: Map(k, v) -&gt; bool {</span>
+<span id="L130">        (tree) =&gt; size(tree) == 0,</span>
+<span id="L131">    }</span>
+<span id="L132"></span>
+<span id="L133">    pub contains :: Map(k, v) -&gt; k -&gt; bool where Ordered(k) {</span>
+<span id="L134">        (tree, key) =&gt; Option.isSome(get(tree, key)),</span>
+<span id="L135">    }</span>
+<span id="L136"></span>
+<span id="L137">    pub tryGet :: Map(k, v) -&gt; k -&gt; Result(KeyError, Option(v)) where Ordered(k) {</span>
+<span id="L138">        (tree, key) if (key == key) =&gt; Ok(get(tree, key)),</span>
+<span id="L139">        (_, _) =&gt; Err(InvalidKey),</span>
+<span id="L140">    }</span>
+<span id="L141"></span>
+<span id="L142">    pub tryInsert :: Map(k, v) -&gt; k -&gt; v -&gt; Result(KeyError, Map(k, v)) where Ordered(k) {</span>
+<span id="L143">        (tree, key, value) if (key == key) =&gt; Ok(insert(tree, key, value)),</span>
+<span id="L144">        (_, _, _) =&gt; Err(InvalidKey),</span>
+<span id="L145">    }</span>
+<span id="L146"></span>
+<span id="L147">    pub tryRemove :: Map(k, v) -&gt; k -&gt; Result(KeyError, Map(k, v)) where Ordered(k) {</span>
+<span id="L148">        (tree, key) if (key == key) =&gt; Ok(remove(tree, key)),</span>
+<span id="L149">        (_, _) =&gt; Err(InvalidKey),</span>
+<span id="L150">    }</span>
+<span id="L151"></span>
+<span id="L152">    pub fromArray :: Array((k, v)) -&gt; Result(KeyError, Map(k, v)) where Ordered(k) {</span>
+<span id="L153">        (xs) =&gt; Array.tryFold(match {</span>
+<span id="L154">            (tree, (key, value)) =&gt; tryInsert(tree, key, value),</span>
+<span id="L155">        }, empty(), xs),</span>
+<span id="L156">    }</span>
+<span id="L157"></span>
+<span id="L158">    pub keys :: Map(k, v) -&gt; Array(k) {</span>
+<span id="L159">        (tree) =&gt; foldLeft(fn(xs, k, _) { Array.append(xs, k) }, [], tree),</span>
+<span id="L160">    }</span>
+<span id="L161"></span>
+<span id="L162">    pub values :: Map(k, v) -&gt; Array(v) {</span>
+<span id="L163">        (tree) =&gt; foldLeft(fn(xs, _, v) { Array.append(xs, v) }, [], tree),</span>
+<span id="L164">    }</span>
+<span id="L165"></span>
+<span id="L166">    pub mapValues :: (k -&gt; a -&gt;{e} b) -&gt; Map(k, a) -&gt;{e} Map(k, b) {</span>
+<span id="L167">        (_, Empty) =&gt; Empty,</span>
+<span id="L168">        (f, Node(k, v, l, r, h, n)) =&gt; {</span>
+<span id="L169">            left := mapValues(f, l);</span>
+<span id="L170">            value := f(k, v);</span>
+<span id="L171">            Node(k, value, left, mapValues(f, r), h, n)</span>
+<span id="L172">        },</span>
+<span id="L173">    }</span>
+<span id="L174"></span>
+<span id="L175">    pub filter :: (k -&gt; v -&gt;{e} bool) -&gt; Map(k, v) -&gt;{e} Map(k, v) where Ordered(k) {</span>
+<span id="L176">        (p, tree) =&gt; foldLeft(fn(out, k, v) {</span>
+<span id="L177">            match {</span>
+<span id="L178">                (true) =&gt; insert(out, k, v),</span>
+<span id="L179">                (false) =&gt; out,</span>
+<span id="L180">            }(p(k, v))</span>
+<span id="L181">        }, empty(), tree),</span>
+<span id="L182">    }</span>
+<span id="L183"></span>
+<span id="L184">    pub unionWith :: (v -&gt; v -&gt;{e} v) -&gt; Map(k, v) -&gt; Map(k, v) -&gt;{e} Map(k, v) where Ordered(k) {</span>
+<span id="L185">        (combine, left, right) =&gt; foldLeft(fn(out, k, v) {</span>
+<span id="L186">            match {</span>
+<span id="L187">                (None) =&gt; insert(out, k, v),</span>
+<span id="L188">                (Some(old)) =&gt; insert(out, k, combine(old, v)),</span>
+<span id="L189">            }(get(out, k))</span>
+<span id="L190">        }, left, right),</span>
+<span id="L191">    }</span>
+<span id="L192"></span>
+<span id="L193">    pub unite :: Map(k, v) -&gt; Map(k, v) -&gt; Map(k, v) where Ordered(k) {</span>
+<span id="L194">        (left, right) =&gt; unionWith(fn(_, v) { v }, left, right),</span>
+<span id="L195">    }</span>
+<span id="L196"></span>
+<span id="L197">    pub intersection :: Map(k, v) -&gt; Map(k, w) -&gt; Map(k, v) where Ordered(k) {</span>
+<span id="L198">        (left, right) =&gt; filter(fn(k, _) { contains(right, k) }, left),</span>
+<span id="L199">    }</span>
+<span id="L200"></span>
+<span id="L201">    pub difference :: Map(k, v) -&gt; Map(k, w) -&gt; Map(k, v) where Ordered(k) {</span>
+<span id="L202">        (left, right) =&gt; foldLeft(fn(out, k, _) { remove(out, k) }, left, right),</span>
+<span id="L203">    }</span>
+<span id="L204"></span>
+<span id="L205">    pub entries :: Map(k, v) -&gt; Array((k, v)) {</span>
+<span id="L206">        (tree) =&gt; foldLeft(fn(xs, key, value) { Array.append(xs, (key, value)) }, [], tree),</span>
+<span id="L207">    }</span>
+<span id="L208">}</span>
+<span id="L209"></span>
+<span id="L210">Set :: module {</span>
+<span id="L211">    pub empty :: () -&gt; Set(a) {</span>
+<span id="L212">        () =&gt; Keys(Dict.empty()),</span>
+<span id="L213">    }</span>
+<span id="L214"></span>
+<span id="L215">    pub size :: Set(a) -&gt; usize {</span>
+<span id="L216">        (Keys(tree)) =&gt; Dict.size(tree),</span>
+<span id="L217">    }</span>
+<span id="L218"></span>
+<span id="L219">    pub contains :: Set(a) -&gt; a -&gt; bool where Ordered(a) {</span>
+<span id="L220">        (Keys(tree), x) =&gt; Dict.get(tree, x) == Some(()),</span>
+<span id="L221">    }</span>
+<span id="L222"></span>
+<span id="L223">    pub insert :: Set(a) -&gt; a -&gt; Set(a) where Ordered(a) {</span>
+<span id="L224">        (Keys(tree), x) =&gt; Keys(Dict.insert(tree, x, ())),</span>
+<span id="L225">    }</span>
+<span id="L226"></span>
+<span id="L227">    pub remove :: Set(a) -&gt; a -&gt; Set(a) where Ordered(a) {</span>
+<span id="L228">        (Keys(tree), x) =&gt; Keys(Dict.remove(tree, x)),</span>
+<span id="L229">    }</span>
+<span id="L230"></span>
+<span id="L231">    pub isEmpty :: Set(a) -&gt; bool {</span>
+<span id="L232">        (Keys(tree)) =&gt; Dict.isEmpty(tree),</span>
+<span id="L233">    }</span>
+<span id="L234"></span>
+<span id="L235">    pub tryContains :: Set(a) -&gt; a -&gt; Result(Dict.KeyError, bool) where Ordered(a) {</span>
+<span id="L236">        (Keys(tree), x) =&gt; Result.map(Option.isSome, Dict.tryGet(tree, x)),</span>
+<span id="L237">    }</span>
+<span id="L238"></span>
+<span id="L239">    pub tryInsert :: Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set(a)) where Ordered(a) {</span>
+<span id="L240">        (Keys(tree), x) =&gt; Result.map(Keys, Dict.tryInsert(tree, x, ())),</span>
+<span id="L241">    }</span>
+<span id="L242"></span>
+<span id="L243">    pub tryRemove :: Set(a) -&gt; a -&gt; Result(Dict.KeyError, Set(a)) where Ordered(a) {</span>
+<span id="L244">        (Keys(tree), x) =&gt; Result.map(Keys, Dict.tryRemove(tree, x)),</span>
+<span id="L245">    }</span>
+<span id="L246"></span>
+<span id="L247">    pub fromArray :: Array(a) -&gt; Result(Dict.KeyError, Set(a)) where Ordered(a) {</span>
+<span id="L248">        (xs) =&gt; Array.tryFold(tryInsert, empty(), xs),</span>
+<span id="L249">    }</span>
+<span id="L250"></span>
+<span id="L251">    pub unite :: Set(a) -&gt; Set(a) -&gt; Set(a) where Ordered(a) {</span>
+<span id="L252">        (Keys(left), Keys(right)) =&gt; Keys(Dict.unite(left, right)),</span>
+<span id="L253">    }</span>
+<span id="L254"></span>
+<span id="L255">    pub intersection :: Set(a) -&gt; Set(a) -&gt; Set(a) where Ordered(a) {</span>
+<span id="L256">        (Keys(left), Keys(right)) =&gt; Keys(Dict.intersection(left, right)),</span>
+<span id="L257">    }</span>
+<span id="L258"></span>
+<span id="L259">    pub difference :: Set(a) -&gt; Set(a) -&gt; Set(a) where Ordered(a) {</span>
+<span id="L260">        (Keys(left), Keys(right)) =&gt; Keys(Dict.difference(left, right)),</span>
+<span id="L261">    }</span>
+<span id="L262"></span>
+<span id="L263">    pub symmetricDifference :: Set(a) -&gt; Set(a) -&gt; Set(a) where Ordered(a) {</span>
+<span id="L264">        (left, right) =&gt; unite(difference(left, right), difference(right, left)),</span>
+<span id="L265">    }</span>
+<span id="L266"></span>
+<span id="L267">    pub isSubset :: Set(a) -&gt; Set(a) -&gt; bool where Ordered(a) {</span>
+<span id="L268">        (left, right) if (size(left) &gt; size(right)) =&gt; false,</span>
+<span id="L269">        (left, right) =&gt; Array.all(x =&gt; contains(right, x), toArray(left)),</span>
+<span id="L270">    }</span>
+<span id="L271"></span>
+<span id="L272">    pub foldLeft :: (s -&gt; a -&gt;{e} s) -&gt; s -&gt; Set(a) -&gt;{e} s {</span>
+<span id="L273">        (f, init, Keys(tree)) =&gt; Dict.foldLeft(fn(acc, x, _) { f(acc, x) }, init, tree),</span>
+<span id="L274">    }</span>
+<span id="L275"></span>
+<span id="L276">    pub toArray :: Set(a) -&gt; Array(a) {</span>
+<span id="L277">        (Keys(tree)) =&gt; Dict.foldLeft(fn(xs, x, _) { Array.append(xs, x) }, [], tree),</span>
+<span id="L278">    }</span>
+<span id="L279">}</span>
+<span id="L280"></span>
+<span id="L281">Graph :: module {</span>
+<span id="L282">    pub contains :: Graph(a) -&gt; NodeId -&gt; bool {</span>
+<span id="L283">        (graph, id) =&gt; Option.isSome(Graph.get(graph, id)),</span>
+<span id="L284">    }</span>
+<span id="L285"></span>
+<span id="L286">    pub hasEdge :: Graph(a) -&gt; NodeId -&gt; NodeId -&gt; bool {</span>
+<span id="L287">        (graph, from, to) =&gt; Array.any(id =&gt; id == to, Graph.neighbors(graph, from)),</span>
+<span id="L288">    }</span>
+<span id="L289"></span>
+<span id="L290">    pub size :: Graph(a) -&gt; usize {</span>
+<span id="L291">        (graph) =&gt; Array.size(Graph.nodes(graph)),</span>
+<span id="L292">    }</span>
+<span id="L293"></span>
+<span id="L294">    pub edges :: Graph(a) -&gt; Array((NodeId, NodeId)) {</span>
+<span id="L295">        (graph) =&gt; Array.flatMap(from =&gt; map(to =&gt; (from, to), Graph.neighbors(graph, from)), Graph.nodes(graph)),</span>
+<span id="L296">    }</span>
+<span id="L297"></span>
+<span id="L298">    pub foldLeft :: (s -&gt; NodeId -&gt; a -&gt;{e} s) -&gt; s -&gt; Graph(a) -&gt;{e} s {</span>
+<span id="L299">        (f, init, graph) =&gt; fold(fn(state, id) {</span>
+<span id="L300">            match {</span>
+<span id="L301">                (Some(value)) =&gt; f(state, id, value),</span>
+<span id="L302">                (None) =&gt; state,</span>
+<span id="L303">            }(Graph.get(graph, id))</span>
+<span id="L304">        }, init, Graph.nodes(graph)),</span>
+<span id="L305">    }</span>
+<span id="L306"></span>
+<span id="L307">    pub transpose :: Graph(a) -&gt; Graph(a) {</span>
+<span id="L308">        (graph) =&gt; {</span>
+<span id="L309">            links := edges(graph);</span>
+<span id="L310">            cleared := fold(match {</span>
+<span id="L311">                (g, (from, to)) =&gt; Graph.disconnect(g, from, to),</span>
+<span id="L312">            }, graph, links);</span>
+<span id="L313">            fold(match {</span>
+<span id="L314">                (g, (from, to)) =&gt; Graph.connect(g, to, from),</span>
+<span id="L315">            }, cleared, links)</span>
+<span id="L316">        },</span>
+<span id="L317">    }</span>
+<span id="L318">}</span>
+<span id="L319"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

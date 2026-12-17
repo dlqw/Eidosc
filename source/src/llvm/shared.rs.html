@@ -1,0 +1,283 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/shared.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/shared.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/shared.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Layout sharing for generic calls beyond the specialization budget.</span>
+<span id="L2">//! A descriptor contains the worker followed by its call targets. Ordinary</span>
+<span id="L3">//! callers enter through a thin adapter. Compatible tail edges carry the</span>
+<span id="L4">//! next descriptor directly so recursion never re-enters an adapter.</span>
+<span id="L5">use super::*;</span>
+<span id="L6"></span>
+<span id="L7">// LLVM can introduce a hidden result pointer for aggregate and wide</span>
+<span id="L8">// vector returns. A musttail edge cannot rely on that pointer being</span>
+<span id="L9">// forwarded by the target. Make it an explicit parameter on both sides.</span>
+<span id="L10">pub(super) fn forwards_result(</span>
+<span id="L11">    world: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L12">    body: &amp;FunctionIr,</span>
+<span id="L13">    solver: &amp;Solver,</span>
+<span id="L14">    signature: &amp;Ty,</span>
+<span id="L15">    adapters: &amp;Adapters,</span>
+<span id="L16">    tables: &amp;poly::Tables,</span>
+<span id="L17">) -&gt; Result&lt;bool&gt; {</span>
+<span id="L18">    use crate::representation::Layout;</span>
+<span id="L19">    match Layout::of(</span>
+<span id="L20">        world,</span>
+<span id="L21">        &amp;tables.output(world, &amp;solver.resolve(&amp;body.result)),</span>
+<span id="L22">        body.at,</span>
+<span id="L23">    )? {</span>
+<span id="L24">        Layout::Product(fields) if !fields.is_empty() =&gt; {}</span>
+<span id="L25">        Layout::Vector(..) =&gt; {}</span>
+<span id="L26">        _ =&gt; return Ok(false),</span>
+<span id="L27">    }</span>
+<span id="L28">    Ok(body.blocks.iter().any(|block| {</span>
+<span id="L29">        let Some(i) = block.code.last() else {</span>
+<span id="L30">            return false;</span>
+<span id="L31">        };</span>
+<span id="L32">        let Op::Direct(c) = &amp;i.op else { return false };</span>
+<span id="L33">        matches!(block.end, End::Return(v) if v.reg() == i.dst)</span>
+<span id="L34">            &amp;&amp; !matches!(world.names[&amp;c.name].origin, Origin::Builtin)</span>
+<span id="L35">            &amp;&amp; body.tail_compatible(world, signature, &amp;solver.resolve(&amp;c.signature), i, adapters)</span>
+<span id="L36">    }))</span>
+<span id="L37">}</span>
+<span id="L38"></span>
+<span id="L39">pub(super) struct Sharing {</span>
+<span id="L40">    limit: usize,</span>
+<span id="L41">    counts: Map&lt;String, usize&gt;,</span>
+<span id="L42">    descriptors: Map&lt;Instance, String&gt;,</span>
+<span id="L43">    entries: Set&lt;String&gt;,</span>
+<span id="L44">    workers: Map&lt;Shape, String&gt;,</span>
+<span id="L45">}</span>
+<span id="L46"></span>
+<span id="L47">// Exact structural equality of the ABI and lowered instructions is required.</span>
+<span id="L48">// In particular, integer signedness, field offsets, ownership operations and</span>
+<span id="L49">// destructor selection must not be inferred from the parameter sizes alone.</span>
+<span id="L50">#[derive(PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L51">struct Shape {</span>
+<span id="L52">    definition: String,</span>
+<span id="L53">    params: String,</span>
+<span id="L54">    result: String,</span>
+<span id="L55">    code: String,</span>
+<span id="L56">}</span>
+<span id="L57"></span>
+<span id="L58">impl Sharing {</span>
+<span id="L59">    pub fn new(limit: usize) -&gt; Self {</span>
+<span id="L60">        Self {</span>
+<span id="L61">            limit,</span>
+<span id="L62">            counts: Map::new(),</span>
+<span id="L63">            descriptors: Map::new(),</span>
+<span id="L64">            entries: Set::new(),</span>
+<span id="L65">            workers: Map::new(),</span>
+<span id="L66">        }</span>
+<span id="L67">    }</span>
+<span id="L68">    pub fn reserve(&amp;mut self, name: &amp;str) -&gt; bool {</span>
+<span id="L69">        let count = self.counts.entry(name.to_owned()).or_default();</span>
+<span id="L70">        if *count == self.limit {</span>
+<span id="L71">            return false;</span>
+<span id="L72">        }</span>
+<span id="L73">        *count += 1;</span>
+<span id="L74">        true</span>
+<span id="L75">    }</span>
+<span id="L76">    pub fn needs_dictionary(&amp;self, name: &amp;str) -&gt; bool {</span>
+<span id="L77">        self.entries.contains(name)</span>
+<span id="L78">    }</span>
+<span id="L79">}</span>
+<span id="L80"></span>
+<span id="L81">#[derive(Default)]</span>
+<span id="L82">pub(super) struct Dictionary {</span>
+<span id="L83">    targets: Vec&lt;String&gt;,</span>
+<span id="L84">    pub forwarded: Option&lt;Reg&gt;,</span>
+<span id="L85">}</span>
+<span id="L86"></span>
+<span id="L87">impl emit::Function&lt;'_&gt; {</span>
+<span id="L88">    // A direct recurrence uses the same call table on every iteration.</span>
+<span id="L89">    // Replace only saturated calls with identical types and ownership ABI.</span>
+<span id="L90">    pub(super) fn loop_edges(&amp;self, name: &amp;str) -&gt; Set&lt;Reg&gt; {</span>
+<span id="L91">        if !self.adapters.slots.is_empty() || !self.adapters.inputs.is_empty() {</span>
+<span id="L92">            return Set::new();</span>
+<span id="L93">        }</span>
+<span id="L94">        let params = &amp;self.body.blocks[0].params;</span>
+<span id="L95">        self.body</span>
+<span id="L96">            .blocks</span>
+<span id="L97">            .iter()</span>
+<span id="L98">            .filter_map(|block| {</span>
+<span id="L99">                let i = block.code.last()?;</span>
+<span id="L100">                let Op::Direct(c) = &amp;i.op else { return None };</span>
+<span id="L101">                let target = c.static_target()?;</span>
+<span id="L102">                let borrowed = self.borrow_calls.get(&amp;i.dst);</span>
+<span id="L103">                (target == name</span>
+<span id="L104">                    &amp;&amp; matches!(block.end, End::Return(Operand::Take(r)) if r == i.dst)</span>
+<span id="L105">                    &amp;&amp; i.args.len() == params.len()</span>
+<span id="L106">                    &amp;&amp; self.solver.resolve(&amp;c.signature) == *self.signature</span>
+<span id="L107">                    &amp;&amp; params.iter().enumerate().all(|(k, r)| {</span>
+<span id="L108">                        self.borrowed.contains(r) == borrowed.is_some_and(|set| set.contains(&amp;k))</span>
+<span id="L109">                    }))</span>
+<span id="L110">                .then_some(i.dst)</span>
+<span id="L111">            })</span>
+<span id="L112">            .collect()</span>
+<span id="L113">    }</span>
+<span id="L114">}</span>
+<span id="L115"></span>
+<span id="L116">impl Dictionary {</span>
+<span id="L117">    pub fn target(</span>
+<span id="L118">        &amp;mut self,</span>
+<span id="L119">        code: &amp;mut String,</span>
+<span id="L120">        key: String,</span>
+<span id="L121">        dst: Reg,</span>
+<span id="L122">        args: &amp;mut Vec&lt;String&gt;,</span>
+<span id="L123">        continuation: bool,</span>
+<span id="L124">    ) -&gt; String {</span>
+<span id="L125">        let slot = self.targets.len() + 1;</span>
+<span id="L126">        self.targets.push(if continuation {</span>
+<span id="L127">            format!(&quot;ptr @dict.{key}&quot;)</span>
+<span id="L128">        } else {</span>
+<span id="L129">            format!(&quot;ptr @{key}&quot;)</span>
+<span id="L130">        });</span>
+<span id="L131">        writeln!(</span>
+<span id="L132">            code,</span>
+<span id="L133">            &quot;  %slot{dst} = getelementptr ptr, ptr %dictionary, i64 {slot}&quot;</span>
+<span id="L134">        )</span>
+<span id="L135">        .unwrap();</span>
+<span id="L136">        let address = if continuation {</span>
+<span id="L137">            writeln!(code, &quot;  %next{dst} = load ptr, ptr %slot{dst}&quot;).unwrap();</span>
+<span id="L138">            args.insert(0, format!(&quot;ptr %next{dst}, ptr %output&quot;));</span>
+<span id="L139">            self.forwarded = Some(dst);</span>
+<span id="L140">            format!(&quot;%next{dst}&quot;)</span>
+<span id="L141">        } else {</span>
+<span id="L142">            format!(&quot;%slot{dst}&quot;)</span>
+<span id="L143">        };</span>
+<span id="L144">        writeln!(code, &quot;  %callee{dst} = load ptr, ptr {address}&quot;).unwrap();</span>
+<span id="L145">        format!(&quot;%callee{dst}&quot;)</span>
+<span id="L146">    }</span>
+<span id="L147"></span>
+<span id="L148">    fn emit(self, output: &amp;mut String, entry: &amp;str, worker: &amp;str, params: &amp;str, result: &amp;str) {</span>
+<span id="L149">        let mut slots = vec![format!(&quot;ptr @{worker}&quot;)];</span>
+<span id="L150">        slots.extend(self.targets);</span>
+<span id="L151">        writeln!(</span>
+<span id="L152">            output,</span>
+<span id="L153">            &quot;@dict.{entry} = private constant [{} x ptr] [{}]&quot;,</span>
+<span id="L154">            slots.len(),</span>
+<span id="L155">            slots.join(&quot;, &quot;)</span>
+<span id="L156">        )</span>
+<span id="L157">        .unwrap();</span>
+<span id="L158">        let linkage = if entry.starts_with(&quot;ed_&quot;) {</span>
+<span id="L159">            &quot;&quot;</span>
+<span id="L160">        } else {</span>
+<span id="L161">            &quot;internal &quot;</span>
+<span id="L162">        };</span>
+<span id="L163">        writeln!(</span>
+<span id="L164">            output,</span>
+<span id="L165">            &quot;define {linkage}{result} @{entry}({params}) {{</span>
+<span id="L166">  %output = alloca {result}</span>
+<span id="L167">  call void @{worker}(ptr @dict.{entry}, ptr %output, {params})</span>
+<span id="L168">  %value = load {result}, ptr %output</span>
+<span id="L169">  ret {result} %value</span>
+<span id="L170">}}&quot;</span>
+<span id="L171">        )</span>
+<span id="L172">        .unwrap();</span>
+<span id="L173">    }</span>
+<span id="L174">}</span>
+<span id="L175"></span>
+<span id="L176">impl Backend&lt;'_&gt; {</span>
+<span id="L177">    pub(super) fn shared_entry(&amp;mut self, key: Instance, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L178">        if let Some(entry) = self.sharing.descriptors.get(&amp;key) {</span>
+<span id="L179">            return Ok(entry.clone());</span>
+<span id="L180">        }</span>
+<span id="L181">        key.signature.check_instantiation(&amp;key.body, at)?;</span>
+<span id="L182">        let mut solver = self.world.solver.isolated();</span>
+<span id="L183">        solver.unify(&amp;self.module.bodies[&amp;key.body].signature, &amp;key.signature, at)?;</span>
+<span id="L184">        let name = format!(&quot;entry.{}&quot;, self.sharing.descriptors.len());</span>
+<span id="L185">        self.sharing.descriptors.insert(key.clone(), name.clone());</span>
+<span id="L186">        self.sharing.entries.insert(name.clone());</span>
+<span id="L187">        self.pending.push(Job {</span>
+<span id="L188">            instance: key,</span>
+<span id="L189">            symbol: name.clone(),</span>
+<span id="L190">            solver,</span>
+<span id="L191">        });</span>
+<span id="L192">        Ok(name)</span>
+<span id="L193">    }</span>
+<span id="L194"></span>
+<span id="L195">    pub(super) fn share(</span>
+<span id="L196">        &amp;mut self,</span>
+<span id="L197">        definition: &amp;str,</span>
+<span id="L198">        name: &amp;str,</span>
+<span id="L199">        params: String,</span>
+<span id="L200">        result: String,</span>
+<span id="L201">        mut fun: emit::Function&lt;'_&gt;,</span>
+<span id="L202">    ) {</span>
+<span id="L203">        let mut code = String::new();</span>
+<span id="L204">        if let Some(scope) = fun.scope {</span>
+<span id="L205">            self.debug</span>
+<span id="L206">                .as_mut()</span>
+<span id="L207">                .unwrap()</span>
+<span id="L208">                .annotate(&amp;mut code, scope, &amp;fun);</span>
+<span id="L209">        } else {</span>
+<span id="L210">            code = fun.code;</span>
+<span id="L211">        }</span>
+<span id="L212">        let dictionary = fun.dictionary.take().unwrap();</span>
+<span id="L213">        let shape = Shape {</span>
+<span id="L214">            definition: definition.into(),</span>
+<span id="L215">            params,</span>
+<span id="L216">            result,</span>
+<span id="L217">            code,</span>
+<span id="L218">        };</span>
+<span id="L219">        let slot = self.sharing.workers.entry(shape);</span>
+<span id="L220">        let shape = slot.key();</span>
+<span id="L221">        let worker = match &amp;slot {</span>
+<span id="L222">            std::collections::btree_map::Entry::Occupied(known) =&gt; known.get().clone(),</span>
+<span id="L223">            std::collections::btree_map::Entry::Vacant(_) =&gt; {</span>
+<span id="L224">                let worker = format!(&quot;worker.{name}&quot;);</span>
+<span id="L225">                let debug = fun.scope.map(|s| format!(&quot; !dbg !{s}&quot;)).unwrap_or_default();</span>
+<span id="L226">                let params = fun.body.blocks[0]</span>
+<span id="L227">                    .params</span>
+<span id="L228">                    .iter()</span>
+<span id="L229">                    .map(|&amp;r| format!(&quot;{} %initial{r}&quot;, fun.repr[r]))</span>
+<span id="L230">                    .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L231">                    .join(&quot;, &quot;);</span>
+<span id="L232">                writeln!(self.output,</span>
+<span id="L233">                    &quot;define internal void @{worker}(ptr %dictionary, ptr %output, {params}) noinline{debug} {{&quot;</span>
+<span id="L234">                ).unwrap();</span>
+<span id="L235">                self.output.push_str(&amp;shape.code);</span>
+<span id="L236">                if self</span>
+<span id="L237">                    .world</span>
+<span id="L238">                    .functions</span>
+<span id="L239">                    .get(definition)</span>
+<span id="L240">                    .is_some_and(|f| f.head.has(&quot;requireSimd&quot;))</span>
+<span id="L241">                {</span>
+<span id="L242">                    self.required.retain(|item| item.symbol != name);</span>
+<span id="L243">                    self.required</span>
+<span id="L244">                        .push(Requirement::from_ir(self.world, worker.clone(), fun.body));</span>
+<span id="L245">                }</span>
+<span id="L246">                worker</span>
+<span id="L247">            }</span>
+<span id="L248">        };</span>
+<span id="L249">        dictionary.emit(</span>
+<span id="L250">            &amp;mut self.output,</span>
+<span id="L251">            name,</span>
+<span id="L252">            &amp;worker,</span>
+<span id="L253">            &amp;shape.params,</span>
+<span id="L254">            &amp;shape.result,</span>
+<span id="L255">        );</span>
+<span id="L256">        slot.or_insert(worker);</span>
+<span id="L257">    }</span>
+<span id="L258">}</span>
+<span id="L259"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

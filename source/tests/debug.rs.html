@@ -1,0 +1,546 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/debug.rs · Eidos</title><meta name="description" content="Eidos · tests/debug.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/tests/debug.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/tests/debug.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/debug.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use eidosc::Project;</span>
+<span id="L2">use std::{path::Path, process::Command};</span>
+<span id="L3"></span>
+<span id="L4">fn run(program: &amp;str, args: &amp;[&amp;str], file: &amp;Path) -&gt; String {</span>
+<span id="L5">    let output = Command::new(program).args(args).arg(file).output().unwrap();</span>
+<span id="L6">    assert!(</span>
+<span id="L7">        output.status.success(),</span>
+<span id="L8">        &quot;{}: {}&quot;,</span>
+<span id="L9">        program,</span>
+<span id="L10">        String::from_utf8_lossy(&amp;output.stderr)</span>
+<span id="L11">    );</span>
+<span id="L12">    String::from_utf8(output.stdout).unwrap()</span>
+<span id="L13">}</span>
+<span id="L14">const COMPILER: &amp;str = env!(&quot;CARGO_BIN_EXE_eidosc&quot;);</span>
+<span id="L15">const VALUES: &amp;str = &quot;tests/fixtures/debug_values.eidos&quot;;</span>
+<span id="L16"></span>
+<span id="L17">#[test]</span>
+<span id="L18">fn numeric_and_sequence_examples_have_verified_cross_target_debug_info() {</span>
+<span id="L19">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L20">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L21">        for source in [</span>
+<span id="L22">            &quot;examples/integer_bytes.eidos&quot;,</span>
+<span id="L23">            &quot;tests/fixtures/max_integer.eidos&quot;,</span>
+<span id="L24">            &quot;tests/fixtures/integer_layout.eidos&quot;,</span>
+<span id="L25">            &quot;examples/bigint.eidos&quot;,</span>
+<span id="L26">            &quot;examples/decimal.eidos&quot;,</span>
+<span id="L27">            &quot;examples/sequence.eidos&quot;,</span>
+<span id="L28">        ] {</span>
+<span id="L29">            let stem = Path::new(source).file_stem().unwrap().to_str().unwrap();</span>
+<span id="L30">            let file = dir.path().join(format!(&quot;{target}-{stem}.o&quot;));</span>
+<span id="L31">            run(</span>
+<span id="L32">                COMPILER,</span>
+<span id="L33">                &amp;[</span>
+<span id="L34">                    &quot;build&quot;, source, &quot;--entry&quot;, &quot;main&quot;, &quot;-g&quot;, &quot;--target&quot;, target, &quot;--emit&quot;, &quot;obj&quot;,</span>
+<span id="L35">                    &quot;-o&quot;,</span>
+<span id="L36">                ],</span>
+<span id="L37">                &amp;file,</span>
+<span id="L38">            );</span>
+<span id="L39">            let report = run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--verify&quot;], &amp;file);</span>
+<span id="L40">            assert!(report.contains(&quot;No errors&quot;), &quot;{target} {source}: {report}&quot;);</span>
+<span id="L41">            if source.ends_with(&quot;integer_layout.eidos&quot;) {</span>
+<span id="L42">                let info = run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--debug-info&quot;], &amp;file);</span>
+<span id="L43">                // The 8192-byte u65535 follows a 48-byte u257 slot.</span>
+<span id="L44">                // Neither the sign bit nor unused padding is a field.</span>
+<span id="L45">                check_record_layout(</span>
+<span id="L46">                    &amp;info,</span>
+<span id="L47">                    &quot;Storage.Row.Storage.Row&quot;,</span>
+<span id="L48">                    8304,</span>
+<span id="L49">                    &amp;[0, 4, 16, 32, 48, 96, 8288],</span>
+<span id="L50">                );</span>
+<span id="L51">            }</span>
+<span id="L52">        }</span>
+<span id="L53">    }</span>
+<span id="L54">}</span>
+<span id="L55"></span>
+<span id="L56">fn check_record_layout(info: &amp;str, name: &amp;str, bytes: usize, offsets: &amp;[u32]) {</span>
+<span id="L57">    let record = info</span>
+<span id="L58">        .split(&quot;DW_TAG_structure_type&quot;)</span>
+<span id="L59">        .skip(1)</span>
+<span id="L60">        .find(|entry| {</span>
+<span id="L61">            entry</span>
+<span id="L62">                .lines()</span>
+<span id="L63">                .nth(1)</span>
+<span id="L64">                .unwrap()</span>
+<span id="L65">                .contains(&amp;format!(&quot;\&quot;{name}\&quot;&quot;))</span>
+<span id="L66">        })</span>
+<span id="L67">        .unwrap();</span>
+<span id="L68">    assert!(</span>
+<span id="L69">        record.contains(&amp;format!(&quot;DW_AT_byte_size\t(0x{bytes:02x})&quot;)),</span>
+<span id="L70">        &quot;{record}&quot;</span>
+<span id="L71">    );</span>
+<span id="L72">    let positions = record</span>
+<span id="L73">        .lines()</span>
+<span id="L74">        .filter_map(|line| line.split_once(&quot;DW_AT_data_member_location&quot;))</span>
+<span id="L75">        .map(|(_, s)| {</span>
+<span id="L76">            u32::from_str_radix(s.trim().trim_start_matches(&quot;(0x&quot;).trim_end_matches(')'), 16)</span>
+<span id="L77">                .unwrap()</span>
+<span id="L78">        })</span>
+<span id="L79">        .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L80">    assert_eq!(positions, offsets, &quot;{record}&quot;);</span>
+<span id="L81">}</span>
+<span id="L82"></span>
+<span id="L83">#[test]</span>
+<span id="L84">fn dwarf_layout_tracks_padding_vector_alignment_and_recursive_storage() {</span>
+<span id="L85">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L86">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L87">        let file = dir.path().join(&quot;values.o&quot;);</span>
+<span id="L88">        run(</span>
+<span id="L89">            COMPILER,</span>
+<span id="L90">            &amp;[</span>
+<span id="L91">                &quot;build&quot;, VALUES, &quot;--entry&quot;, &quot;main&quot;, &quot;-g&quot;, &quot;--target&quot;, target, &quot;--emit&quot;, &quot;obj&quot;, &quot;-o&quot;,</span>
+<span id="L92">            ],</span>
+<span id="L93">            &amp;file,</span>
+<span id="L94">        );</span>
+<span id="L95">        assert!(run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--verify&quot;], &amp;file).contains(&quot;No errors&quot;));</span>
+<span id="L96">        let info = run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--debug-info&quot;], &amp;file);</span>
+<span id="L97">        for (name, bytes, offsets) in [</span>
+<span id="L98">            (&quot;Packet&quot;, 24, &amp;[0, 8, 16][..]),</span>
+<span id="L99">            (&quot;(u7, u24, i65, u257, u8)&quot;, 96, &amp;[0, 4, 16, 32, 80][..]),</span>
+<span id="L100">            (&quot;(Packet, Option(i32))&quot;, 32, &amp;[0, 24][..]),</span>
+<span id="L101">            (&quot;(u8, Simd(f32, 3), u16)&quot;, 48, &amp;[0, 16, 32][..]),</span>
+<span id="L102">            (&quot;List(i32).Cons&quot;, 12, &amp;[0, 4][..]),</span>
+<span id="L103">            (&quot;List(i32)&quot;, 16, &amp;[0, 4][..]),</span>
+<span id="L104">            (&quot;List(i32).storage&quot;, 40, &amp;[0, 8, 16, 24][..]),</span>
+<span id="L105">            (&quot;Array(i32).storage&quot;, 32, &amp;[0, 8, 16, 24, 32][..]),</span>
+<span id="L106">        ] {</span>
+<span id="L107">            check_record_layout(&amp;info, name, bytes, offsets);</span>
+<span id="L108">        }</span>
+<span id="L109">        assert!(info.contains(&quot;List(i32).Cons&quot;) &amp;&amp; info.contains(&quot;List(i32).storage *&quot;));</span>
+<span id="L110">    }</span>
+<span id="L111">}</span>
+<span id="L112"></span>
+<span id="L113">#[cfg(all(windows, target_env = &quot;msvc&quot;))]</span>
+<span id="L114">#[test]</span>
+<span id="L115">fn codeview_records_include_fields_and_stack_locations() {</span>
+<span id="L116">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L117">    let file = dir.path().join(&quot;locals.exe&quot;);</span>
+<span id="L118">    run(COMPILER, &amp;[&quot;build&quot;, VALUES, &quot;-g&quot;, &quot;-o&quot;], &amp;file);</span>
+<span id="L119">    let out = Command::new(&amp;file).output().unwrap();</span>
+<span id="L120">    assert!(out.status.success());</span>
+<span id="L121">    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), &quot;Some(7)&quot;);</span>
+<span id="L122">    let dump = run(</span>
+<span id="L123">        &quot;llvm-pdbutil&quot;,</span>
+<span id="L124">        &amp;[&quot;dump&quot;, &quot;-types&quot;, &quot;-symbols&quot;, &quot;-modi=0&quot;],</span>
+<span id="L125">        &amp;file.with_extension(&quot;pdb&quot;),</span>
+<span id="L126">    );</span>
+<span id="L127">    for text in [</span>
+<span id="L128">        &quot;(Packet, Option(i32))&quot;,</span>
+<span id="L129">        &quot;List(i32).Cons&quot;,</span>
+<span id="L130">        &quot;Array(i32).storage&quot;,</span>
+<span id="L131">        &quot;S_DEFRANGE_FRAMEPOINTER_REL&quot;,</span>
+<span id="L132">    ] {</span>
+<span id="L133">        assert!(dump.contains(text), &quot;{text}&quot;);</span>
+<span id="L134">    }</span>
+<span id="L135">    for (field, offset) in [(&quot;_1&quot;, 8), (&quot;_1&quot;, 24), (&quot;_2&quot;, 16), (&quot;_2&quot;, 32)] {</span>
+<span id="L136">        assert!(</span>
+<span id="L137">            dump.lines()</span>
+<span id="L138">                .any(|s| s.contains(&amp;format!(&quot;name = `{field}`&quot;))</span>
+<span id="L139">                    &amp;&amp; s.contains(&amp;format!(&quot;offset = {offset},&quot;)))</span>
+<span id="L140">        );</span>
+<span id="L141">    }</span>
+<span id="L142">}</span>
+<span id="L143">#[test]</span>
+<span id="L144">fn elf_objects_carry_verified_line_tables_and_scalar_locations() {</span>
+<span id="L145">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L146">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L147">        let file = dir.path().join(&quot;weather.o&quot;);</span>
+<span id="L148">        run(</span>
+<span id="L149">            COMPILER,</span>
+<span id="L150">            &amp;[</span>
+<span id="L151">                &quot;build&quot;,</span>
+<span id="L152">                &quot;examples/weather&quot;,</span>
+<span id="L153">                &quot;-g&quot;,</span>
+<span id="L154">                &quot;--target&quot;,</span>
+<span id="L155">                target,</span>
+<span id="L156">                &quot;--emit&quot;,</span>
+<span id="L157">                &quot;obj&quot;,</span>
+<span id="L158">                &quot;--no-cache&quot;,</span>
+<span id="L159">                &quot;-o&quot;,</span>
+<span id="L160">            ],</span>
+<span id="L161">            &amp;file,</span>
+<span id="L162">        );</span>
+<span id="L163">        let verify = run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--verify&quot;], &amp;file);</span>
+<span id="L164">        assert!(verify.contains(&quot;No errors&quot;), &quot;{verify}&quot;);</span>
+<span id="L165">        let dump = run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--debug-info&quot;, &quot;--debug-line&quot;], &amp;file);</span>
+<span id="L166">        for expected in [</span>
+<span id="L167">            &quot;Units.celsius&quot;,</span>
+<span id="L168">            &quot;fahrenheit&quot;,</span>
+<span id="L169">            &quot;DW_AT_location&quot;,</span>
+<span id="L170">            &quot;Station.readings&quot;,</span>
+<span id="L171">            &quot;station.eidos&quot;,</span>
+<span id="L172">            &quot;temperatures.eidos&quot;,</span>
+<span id="L173">        ] {</span>
+<span id="L174">            assert!(dump.contains(expected), &quot;{expected}: {dump}&quot;);</span>
+<span id="L175">        }</span>
+<span id="L176">    }</span>
+<span id="L177">}</span>
+<span id="L178"></span>
+<span id="L179">#[cfg(all(windows, target_env = &quot;msvc&quot;))]</span>
+<span id="L180">#[test]</span>
+<span id="L181">fn windows_pdb_survives_the_staging_directory() {</span>
+<span id="L182">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L183">    let file = dir.path().join(&quot;weather output.exe&quot;);</span>
+<span id="L184">    for _ in 0..2 {</span>
+<span id="L185">        run(</span>
+<span id="L186">            COMPILER,</span>
+<span id="L187">            &amp;[</span>
+<span id="L188">                &quot;build&quot;,</span>
+<span id="L189">                &quot;examples/weather&quot;,</span>
+<span id="L190">                &quot;--locked&quot;,</span>
+<span id="L191">                &quot;--debug&quot;,</span>
+<span id="L192">                &quot;--cache-dir&quot;,</span>
+<span id="L193">                dir.path().to_str().unwrap(),</span>
+<span id="L194">                &quot;-o&quot;,</span>
+<span id="L195">            ],</span>
+<span id="L196">            &amp;file,</span>
+<span id="L197">        );</span>
+<span id="L198">        let exe = Command::new(&amp;file).output().unwrap();</span>
+<span id="L199">        assert!(exe.status.success());</span>
+<span id="L200">        assert_eq!(</span>
+<span id="L201">            String::from_utf8(exe.stdout).unwrap().trim(),</span>
+<span id="L202">            r#&quot;((&quot;daily&quot;, &quot;°C&quot;), [0, 10, 20, 30])&quot;#</span>
+<span id="L203">        );</span>
+<span id="L204">        let info = run(&quot;llvm-readobj&quot;, &amp;[&quot;--coff-debug-directory&quot;], &amp;file);</span>
+<span id="L205">        let pdb = file.with_extension(&quot;pdb&quot;);</span>
+<span id="L206">        assert!(info.contains(&amp;pdb.display().to_string()), &quot;{info}&quot;);</span>
+<span id="L207">        let dump = run(&quot;llvm-pdbutil&quot;, &amp;[&quot;dump&quot;, &quot;-symbols&quot;, &quot;-l&quot;, &quot;-modi=0&quot;], &amp;pdb);</span>
+<span id="L208">        for expected in [</span>
+<span id="L209">            &quot;main.eidos&quot;,</span>
+<span id="L210">            &quot;Units.celsius&quot;,</span>
+<span id="L211">            &quot;fahrenheit&quot;,</span>
+<span id="L212">            &quot;S_DEFRANGE&quot;,</span>
+<span id="L213">            &quot;temperatures.eidos&quot;,</span>
+<span id="L214">        ] {</span>
+<span id="L215">            assert!(dump.contains(expected), &quot;{expected}: {dump}&quot;);</span>
+<span id="L216">        }</span>
+<span id="L217">    }</span>
+<span id="L218">}</span>
+<span id="L219"></span>
+<span id="L220">#[test]</span>
+<span id="L221">fn debug_records_compose_with_sanitizer_and_tail_calls() {</span>
+<span id="L222">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L223">    let path = dir.path().join(&quot;测试 debug.eidos&quot;);</span>
+<span id="L224">    std::fs::write(&amp;path,&quot;@tailrec\npub count :: i32 -&gt; i32 {\n    (0) =&gt; 42,\n    (n) =&gt; count(n - 1),\n}\nmain :: () =&gt; count(10000);&quot;).unwrap();</span>
+<span id="L225">    let p = Project::open(&amp;path).unwrap();</span>
+<span id="L226">    let program = p.analyze().unwrap();</span>
+<span id="L227">    let normal = program.compile_llvm(Some(&quot;main&quot;), None).unwrap();</span>
+<span id="L228">    assert!(!normal.source.contains(&quot;!dbg&quot;));</span>
+<span id="L229">    let mut unit = program.compile_llvm_debug(Some(&quot;main&quot;), None, &amp;p).unwrap();</span>
+<span id="L230">    assert!(unit.source.contains(&quot;musttail call&quot;));</span>
+<span id="L231">    assert!(unit.source.contains(&quot;!DILocation(line: 4,&quot;));</span>
+<span id="L232">    unit.enable_address_sanitizer().unwrap();</span>
+<span id="L233">    assert!(unit.source.contains(&quot;sanitize_address !dbg&quot;));</span>
+<span id="L234">    eidosc::Build {</span>
+<span id="L235">        emit: eidosc::Emit::Object,</span>
+<span id="L236">        output: dir.path().join(&quot;count.o&quot;),</span>
+<span id="L237">        links: vec![],</span>
+<span id="L238">        native_cpu: false,</span>
+<span id="L239">        scalar: false,</span>
+<span id="L240">    }</span>
+<span id="L241">    .write_llvm(&amp;unit)</span>
+<span id="L242">    .unwrap();</span>
+<span id="L243">}</span>
+<span id="L244"></span>
+<span id="L245">const LOOPS: &amp;str = &quot;tests/fixtures/vector_report.eidos&quot;;</span>
+<span id="L246"></span>
+<span id="L247">#[test]</span>
+<span id="L248">fn numeric_maps_load_and_store_the_same_slot_only_on_the_unique_path() {</span>
+<span id="L249">    let program =</span>
+<span id="L250">        eidosc::CheckedProgram::analyze(include_str!(&quot;fixtures/vector_report.eidos&quot;)).unwrap();</span>
+<span id="L251">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L252">        let ir = program.compile_llvm(None, Some(target)).unwrap().source;</span>
+<span id="L253">        let (_, body) = ir</span>
+<span id="L254">            .split_once(&quot;br i1 %unique, label %inplace.test, label %start&quot;)</span>
+<span id="L255">            .unwrap();</span>
+<span id="L256">        let (unique, shared) = body.split_once(&quot;ret ptr %xs&quot;).unwrap();</span>
+<span id="L257">        assert!(unique.contains(&quot;load float, ptr %slot&quot;));</span>
+<span id="L258">        assert!(unique.contains(&quot;store float %updated, ptr %slot&quot;));</span>
+<span id="L259">        assert!(!unique.contains(&quot;@array.new&quot;));</span>
+<span id="L260">        let (copy, _) = shared.split_once(&quot;ret ptr %result&quot;).unwrap();</span>
+<span id="L261">        assert!(copy.contains(&quot;@array.new&quot;));</span>
+<span id="L262">        assert!(copy.contains(&quot;@array.consumed(ptr %xs, i1 false)&quot;));</span>
+<span id="L263">    }</span>
+<span id="L264">}</span>
+<span id="L265"></span>
+<span id="L266">#[test]</span>
+<span id="L267">fn optimized_loop_remarks_preserve_positions_without_debug_storage() {</span>
+<span id="L268">    let dir = tempfile::tempdir().unwrap();</span>
+<span id="L269">    for target in [&quot;x86_64-unknown-linux-gnu&quot;, &quot;aarch64-unknown-linux-gnu&quot;] {</span>
+<span id="L270">        let output = dir.path().join(&quot;loops.ll&quot;);</span>
+<span id="L271">        let result = Command::new(COMPILER)</span>
+<span id="L272">            .args([</span>
+<span id="L273">                &quot;emit&quot;,</span>
+<span id="L274">                LOOPS,</span>
+<span id="L275">                &quot;--target&quot;,</span>
+<span id="L276">                target,</span>
+<span id="L277">                &quot;--vector-report&quot;,</span>
+<span id="L278">                &quot;--cache-stats&quot;,</span>
+<span id="L279">                &quot;--cache-dir&quot;,</span>
+<span id="L280">            ])</span>
+<span id="L281">            .arg(dir.path().join(&quot;cache&quot;))</span>
+<span id="L282">            .arg(&quot;-o&quot;)</span>
+<span id="L283">            .arg(&amp;output)</span>
+<span id="L284">            .output()</span>
+<span id="L285">            .unwrap();</span>
+<span id="L286">        let report = String::from_utf8(result.stderr).unwrap();</span>
+<span id="L287">        assert!(result.status.success(), &quot;{report}&quot;);</span>
+<span id="L288">        assert!(report.contains(&quot;LLVM cache disabled for --vector-report&quot;));</span>
+<span id="L289">        assert!(!dir.path().join(&quot;cache&quot;).exists());</span>
+<span id="L290">        assert!(</span>
+<span id="L291">            report</span>
+<span id="L292">                .lines()</span>
+<span id="L293">                .any(|s| s.contains(&quot;vector_report.eidos:2:&quot;)</span>
+<span id="L294">                    &amp;&amp; s.contains(&quot;[-Rpass=loop-vectorize]&quot;)),</span>
+<span id="L295">            &quot;{report}&quot;</span>
+<span id="L296">        );</span>
+<span id="L297">        assert!(report.contains(&quot;src/llvm/rc.ll:&quot;), &quot;{report}&quot;);</span>
+<span id="L298">        assert!(!report.contains(&quot;-ffast-math&quot;));</span>
+<span id="L299">        let ir = std::fs::read_to_string(output).unwrap();</span>
+<span id="L300">        assert!(ir.contains(&quot;emissionKind: NoDebug&quot;));</span>
+<span id="L301">        assert!(!ir.contains(&quot;DILocalVariable&quot;));</span>
+<span id="L302">        assert!(!ir.contains(&quot;%local.&quot;));</span>
+<span id="L303">    }</span>
+<span id="L304">}</span>
+<span id="L305"></span>
+<span id="L306">#[test]</span>
+<span id="L307">fn vector_report_is_separate_from_program_output_and_rejects_disabled_modes() {</span>
+<span id="L308">    let output = Command::new(COMPILER)</span>
+<span id="L309">        .args([&quot;run&quot;, LOOPS, &quot;--vector-report&quot;])</span>
+<span id="L310">        .output()</span>
+<span id="L311">        .unwrap();</span>
+<span id="L312">    assert!(output.status.success(), &quot;{output:?}&quot;);</span>
+<span id="L313">    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), &quot;15.0&quot;);</span>
+<span id="L314">    let report = String::from_utf8(output.stderr).unwrap();</span>
+<span id="L315">    assert!(report.contains(&quot;[-Rpass-analysis=loop-vectorize]&quot;));</span>
+<span id="L316">    for args in [&amp;[&quot;--debug&quot;][..], &amp;[&quot;--scalar&quot;], &amp;[&quot;--backend&quot;, &quot;rust&quot;]] {</span>
+<span id="L317">        let output = Command::new(COMPILER)</span>
+<span id="L318">            .args([&quot;run&quot;, LOOPS, &quot;--vector-report&quot;])</span>
+<span id="L319">            .args(args)</span>
+<span id="L320">            .output()</span>
+<span id="L321">            .unwrap();</span>
+<span id="L322">        assert!(!output.status.success());</span>
+<span id="L323">        assert!(</span>
+<span id="L324">            String::from_utf8(output.stderr)</span>
+<span id="L325">                .unwrap()</span>
+<span id="L326">                .contains(&quot;--vector-report requires&quot;)</span>
+<span id="L327">        );</span>
+<span id="L328">    }</span>
+<span id="L329">}</span>
+<span id="L330"></span>
+<span id="L331">#[test]</span>
+<span id="L332">fn memory_report_tracks_codegen_sites_without_modifying_the_module() {</span>
+<span id="L333">    use eidosc::LlvmOptions;</span>
+<span id="L334">    for (file, sites) in [</span>
+<span id="L335">        (</span>
+<span id="L336">            &quot;examples/lists.eidos&quot;,</span>
+<span id="L337">            &amp;[</span>
+<span id="L338">                &quot;bumpHead @&quot;,</span>
+<span id="L339">                &quot;reuse candidate&quot;,</span>
+<span id="L340">                &quot;move field or retain if shared&quot;,</span>
+<span id="L341">                &quot;static node&quot;,</span>
+<span id="L342">                &quot;retain List(i32)&quot;,</span>
+<span id="L343">            ][..],</span>
+<span id="L344">        ),</span>
+<span id="L345">        (</span>
+<span id="L346">            &quot;examples/parallel.eidos&quot;,</span>
+<span id="L347">            &amp;[</span>
+<span id="L348">                &quot;heap environment captures=1&quot;,</span>
+<span id="L349">                &quot;inline environment&quot;,</span>
+<span id="L350">                &quot;stack context Parallel.join&quot;,</span>
+<span id="L351">                &quot;array update map&quot;,</span>
+<span id="L352">                &quot;heap array range&quot;,</span>
+<span id="L353">            ],</span>
+<span id="L354">        ),</span>
+<span id="L355">        (</span>
+<span id="L356">            &quot;tests/fixtures/shared_read.eidos&quot;,</span>
+<span id="L357">            &amp;[</span>
+<span id="L358">                &quot;borrow element&quot;,</span>
+<span id="L359">                &quot;discard element&quot;,</span>
+<span id="L360">                &quot;move element or retain if shared&quot;,</span>
+<span id="L361">                &quot;retain element&quot;,</span>
+<span id="L362">            ],</span>
+<span id="L363">        ),</span>
+<span id="L364">        (</span>
+<span id="L365">            &quot;examples/updates.eidos&quot;,</span>
+<span id="L366">            &amp;[</span>
+<span id="L367">                &quot;array update Array.replace&quot;,</span>
+<span id="L368">                &quot;array update Array.append&quot;,</span>
+<span id="L369">                &quot;move element or retain if shared&quot;,</span>
+<span id="L370">            ],</span>
+<span id="L371">        ),</span>
+<span id="L372">        (</span>
+<span id="L373">            &quot;examples/dictionaries.eidos&quot;,</span>
+<span id="L374">            &amp;[&quot;heap receiver&quot;, &quot;forward receiver&quot;],</span>
+<span id="L375">        ),</span>
+<span id="L376">    ] {</span>
+<span id="L377">        let project = Project::open(file).unwrap();</span>
+<span id="L378">        let mut program = project.analyze().unwrap();</span>
+<span id="L379">        for specialization_budget in [0, 4096] {</span>
+<span id="L380">            let options = LlvmOptions {</span>
+<span id="L381">                specialization_budget,</span>
+<span id="L382">                ..Default::default()</span>
+<span id="L383">            };</span>
+<span id="L384">            let report = LlvmOptions {</span>
+<span id="L385">                memory_sources: Some(&amp;project),</span>
+<span id="L386">                ..options</span>
+<span id="L387">            };</span>
+<span id="L388">            let plain = program.compile_llvm_with(Some(&quot;main&quot;), options).unwrap();</span>
+<span id="L389">            let observed = program.compile_llvm_with(Some(&quot;main&quot;), report).unwrap();</span>
+<span id="L390">            assert!(plain.memory_report.is_empty());</span>
+<span id="L391">            assert_eq!(plain.source, observed.source);</span>
+<span id="L392">            for site in sites {</span>
+<span id="L393">                assert!(</span>
+<span id="L394">                    observed.memory_report.contains(site),</span>
+<span id="L395">                    &quot;{site} in {}&quot;,</span>
+<span id="L396">                    observed.memory_report</span>
+<span id="L397">                );</span>
+<span id="L398">            }</span>
+<span id="L399">        }</span>
+<span id="L400">        program.disable_node_reuse().unwrap();</span>
+<span id="L401">        let report = program</span>
+<span id="L402">            .compile_llvm_with(</span>
+<span id="L403">                Some(&quot;main&quot;),</span>
+<span id="L404">                LlvmOptions {</span>
+<span id="L405">                    memory_sources: Some(&amp;project),</span>
+<span id="L406">                    ..Default::default()</span>
+<span id="L407">                },</span>
+<span id="L408">            )</span>
+<span id="L409">            .unwrap()</span>
+<span id="L410">            .memory_report;</span>
+<span id="L411">        assert!(!report.contains(&quot;reuse candidate&quot;), &quot;{report}&quot;);</span>
+<span id="L412">    }</span>
+<span id="L413">}</span>
+<span id="L414"></span>
+<span id="L415">#[test]</span>
+<span id="L416">fn memory_report_is_independent_of_program_output_and_object_cache() {</span>
+<span id="L417">    let folder = tempfile::tempdir().unwrap();</span>
+<span id="L418">    let file = folder.path().join(&quot;values.eidos&quot;);</span>
+<span id="L419">    std::fs::write(&amp;file, &quot;main :: () { xs := [1,2]; (xs,xs) }&quot;).unwrap();</span>
+<span id="L420">    let mut reports = vec![];</span>
+<span id="L421">    for status in [&quot;miss&quot;, &quot;hit&quot;] {</span>
+<span id="L422">        let output = Command::new(COMPILER)</span>
+<span id="L423">            .arg(&quot;run&quot;)</span>
+<span id="L424">            .arg(&amp;file)</span>
+<span id="L425">            .args([&quot;--memory-report&quot;, &quot;--cache-stats&quot;, &quot;--cache-dir&quot;])</span>
+<span id="L426">            .arg(folder.path())</span>
+<span id="L427">            .output()</span>
+<span id="L428">            .unwrap();</span>
+<span id="L429">        assert!(output.status.success(), &quot;{output:?}&quot;);</span>
+<span id="L430">        assert_eq!(</span>
+<span id="L431">            String::from_utf8(output.stdout).unwrap().trim(),</span>
+<span id="L432">            &quot;([1, 2], [1, 2])&quot;</span>
+<span id="L433">        );</span>
+<span id="L434">        let report = String::from_utf8(output.stderr).unwrap();</span>
+<span id="L435">        assert!(</span>
+<span id="L436">            report.contains(&quot;values.eidos:1:&quot;) &amp;&amp; report.contains(&quot;retain Array(i32)&quot;),</span>
+<span id="L437">            &quot;{report}&quot;</span>
+<span id="L438">        );</span>
+<span id="L439">        assert!(report.contains(&amp;format!(&quot;LLVM cache {status}&quot;)), &quot;{report}&quot;);</span>
+<span id="L440">        reports.push(report.split(&quot;LLVM cache&quot;).next().unwrap().to_owned());</span>
+<span id="L441">    }</span>
+<span id="L442">    assert_eq!(reports[0], reports[1]);</span>
+<span id="L443">    let invalid = Command::new(COMPILER)</span>
+<span id="L444">        .arg(&quot;interpret&quot;)</span>
+<span id="L445">        .arg(file)</span>
+<span id="L446">        .arg(&quot;--memory-report&quot;)</span>
+<span id="L447">        .output()</span>
+<span id="L448">        .unwrap();</span>
+<span id="L449">    assert!(!invalid.status.success());</span>
+<span id="L450">    assert!(String::from_utf8_lossy(&amp;invalid.stderr).contains(&quot;--memory-report requires&quot;));</span>
+<span id="L451">}</span>
+<span id="L452"></span>
+<span id="L453">#[test]</span>
+<span id="L454">fn debug_locations_end_at_last_use_and_at_branch_specific_drops() {</span>
+<span id="L455">    let tmp = tempfile::tempdir().unwrap();</span>
+<span id="L456">    let file = tmp.path().join(&quot;ranges.eidos&quot;);</span>
+<span id="L457">    std::fs::write(</span>
+<span id="L458">        &amp;file,</span>
+<span id="L459">        r#&quot;</span>
+<span id="L460">        @repr(C)</span>
+<span id="L461">        pub Point :: union { Point(horizontal:i32, vertical:i32) }</span>
+<span id="L462">        pub choose :: bool -&gt; Text -&gt; Point -&gt; i32 {</span>
+<span id="L463">            (flag,text,point) =&gt; match {</span>
+<span id="L464">                (Point(a,b)) =&gt; {</span>
+<span id="L465">                    pair := (a,b);</span>
+<span id="L466">                    (x,y) := pair;</span>
+<span id="L467">                    unused := Text.concat([text,&quot;!&quot;]);</span>
+<span id="L468">                    match {</span>
+<span id="L469">                        (true) =&gt; x + len(Text.bytes(text)),</span>
+<span id="L470">                        (false) =&gt; y,</span>
+<span id="L471">                    }(flag)</span>
+<span id="L472">                },</span>
+<span id="L473">            }(point),</span>
+<span id="L474">        }</span>
+<span id="L475">        main :: () =&gt; choose(true,&quot;a&quot;,Point(41,3));</span>
+<span id="L476">    &quot;#,</span>
+<span id="L477">    )</span>
+<span id="L478">    .unwrap();</span>
+<span id="L479">    let p = Project::open(&amp;file).unwrap();</span>
+<span id="L480">    let ir = p</span>
+<span id="L481">        .analyze()</span>
+<span id="L482">        .unwrap()</span>
+<span id="L483">        .compile_llvm_debug(Some(&quot;main&quot;), None, &amp;p)</span>
+<span id="L484">        .unwrap()</span>
+<span id="L485">        .source;</span>
+<span id="L486">    let id = |name: &amp;str| {</span>
+<span id="L487">        ir.lines()</span>
+<span id="L488">            .find(|line| line.contains(&amp;format!(&quot;!DILocalVariable(name: \&quot;{name}\&quot;&quot;)))</span>
+<span id="L489">            .unwrap()</span>
+<span id="L490">            .split_whitespace()</span>
+<span id="L491">            .next()</span>
+<span id="L492">            .unwrap()</span>
+<span id="L493">    };</span>
+<span id="L494">    let text = id(&quot;text&quot;);</span>
+<span id="L495">    let pair = id(&quot;pair&quot;);</span>
+<span id="L496">    assert!(</span>
+<span id="L497">        ir.matches(&amp;format!(&quot;#dbg_value(ptr poison, {text},&quot;))</span>
+<span id="L498">            .count()</span>
+<span id="L499">            &gt;= 2</span>
+<span id="L500">    );</span>
+<span id="L501">    assert!(ir.contains(&amp;format!(&quot;poison, {pair},&quot;)));</span>
+<span id="L502">    assert!(ir.contains(&quot;!DIExpression(DW_OP_deref)&quot;));</span>
+<span id="L503">    assert!(!ir.contains(&quot;!DILocalVariable(name: \&quot;unused\&quot;&quot;));</span>
+<span id="L504">    assert!(ir.contains(&quot;DW_TAG_member, name: \&quot;horizontal\&quot;&quot;));</span>
+<span id="L505">    let obj = tmp.path().join(&quot;ranges.o&quot;);</span>
+<span id="L506">    run(</span>
+<span id="L507">        COMPILER,</span>
+<span id="L508">        &amp;[</span>
+<span id="L509">            &quot;build&quot;,</span>
+<span id="L510">            file.to_str().unwrap(),</span>
+<span id="L511">            &quot;-g&quot;,</span>
+<span id="L512">            &quot;--target&quot;,</span>
+<span id="L513">            &quot;x86_64-unknown-linux-gnu&quot;,</span>
+<span id="L514">            &quot;--emit&quot;,</span>
+<span id="L515">            &quot;obj&quot;,</span>
+<span id="L516">            &quot;-o&quot;,</span>
+<span id="L517">        ],</span>
+<span id="L518">        &amp;obj,</span>
+<span id="L519">    );</span>
+<span id="L520">    assert!(run(&quot;llvm-dwarfdump&quot;, &amp;[&quot;--verify&quot;], &amp;obj).contains(&quot;No errors&quot;));</span>
+<span id="L521">}</span>
+<span id="L522"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

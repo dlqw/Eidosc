@@ -1,0 +1,423 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>函数、类型与模块 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 函数、类型与模块">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../en/docs/language.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/language.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" aria-current="page">函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 函数、类型与模块</div><h1 id="函数类型与模块">函数、类型与模块</h1>
+<h2 id="1-函数签名与函数体">1. 函数签名与函数体</h2>
+<h3 id="箭头如何决定函数的类型">箭头如何决定函数的类型</h3>
+<p><code>-&gt;</code> 将会向右结合，所以 <code>a -&gt; b -&gt; c</code> 与 <code>a -&gt; (b -&gt; c)</code> 表示相同的函数类型。<code>(a, b)</code> 中的逗号会组合元组的两个字段，<code>Result(a, b)</code> 中的逗号会分隔类型构造器的两个实参。编译器不会根据期望类型自动打包或拆开元组。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>签名</th>
+<th>函数会接收什么</th>
+<th>调用示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>a -&gt; b -&gt; c</code></td>
+<td>函数将会依次接收两个值，并且允许部分应用。</td>
+<td><code>f(x, y)</code> 或 <code>f(x)(y)</code></td>
+</tr>
+<tr>
+<td><code>(a, b) -&gt; c</code></td>
+<td>函数将会接收一个二元组。</td>
+<td><code>f((x, y))</code></td>
+</tr>
+<tr>
+<td><code>a -&gt; (b, c)</code></td>
+<td>函数将会接收一个值并且返回一个二元组。</td>
+<td><code>(p, q) := f(x);</code></td>
+</tr>
+<tr>
+<td><code>(a -&gt; b) -&gt; a -&gt; b</code></td>
+<td>第一个实参将会是函数，第二个实参将会是它的输入。</td>
+<td><code>apply(g, x)</code></td>
+</tr>
+<tr>
+<td><code>(a -&gt; b, a) -&gt; b</code></td>
+<td>函数将会接收一个二元组，首个字段本身是函数。</td>
+<td><code>f((g, z))</code></td>
+</tr>
+<tr>
+<td><code>() -&gt; a</code></td>
+<td>函数将会接收单位值。</td>
+<td><code>f()</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>类型 <code>(a)</code> 将会和 <code>a</code> 表示相同的类型。元组至少需要两个字段。<code>()</code> 将会表示单位类型或单位值，具体含义会由所在的语法位置决定。签名中的 <code>-&gt;</code> 将会描述类型，而分支中的 <code>=&gt;</code> 将会引出实现。普通调用仍然会使用圆括号。</p>
+<h3 id="函数体如何选择分支">函数体如何选择分支</h3>
+<p>我们先看一个合并两条链表的函数。<code>zipWith</code> 将会接收一个函数和两条链表，并且在任一链表结束时停止。因为每个分支都已经写出了要匹配的参数，所以公开签名只需要列出参数类型和返回类型。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pub List :: union(a) {
+    Nil,
+    Cons(a, List(a)),
+}
+
+pub zipWith :: (a -&gt; b -&gt; c) -&gt; List(a) -&gt; List(b) -&gt; List(c) {
+    (_, Nil, _)                   =&gt; Nil,
+    (_, Cons(_, _), Nil)          =&gt; Nil,
+    (f, Cons(x, xs), Cons(y, ys)) =&gt; Cons(f(x, y), zipWith(f, xs, ys)),
+}
+
+smaller :: match {
+    (x, y) if (x &lt; y) =&gt; x,
+    (_, y)            =&gt; y,
+}
+
+firstOr :: match {
+    (fallback, Nil) =&gt; fallback,
+    (_, Cons(x, _)) =&gt; x,
+}
+</code></pre></div><p>声明中的 <code>::</code> 会把左侧名称绑定到右侧的定义。如果作者已经写出了箭头签名，签名后的花括号将会直接包含匹配分支。私有函数也可以用 <code>match</code> 代替整个签名。编译器将会从第一组模式确定函数体的参数个数，并且用签名中相应数量的最外层箭头检查这些参数。剩余的类型将会约束每个分支的结果。每组模式的圆括号都会与调用时的参数列表对应，逗号将会分隔相邻分支，最后一个分支也可以保留逗号。</p>
+<p>当所有参数都已经求值后，程序将会按照源码顺序尝试每个分支，并且从左到右匹配各个参数。只有全部模式匹配成功后，程序才会计算可选的 <code>if</code> 条件。如果条件为假，程序将会尝试下一行。第一个成功的分支将会决定结果。条件必须具有 <code>bool</code> 类型和空效果行。同一行中的绑定名必须互异，作者可以使用 <code>if (x == y)</code> 检查相等关系。</p>
+<p>至于只需要绑定参数的函数，作者可以直接把形参写在 <code>::</code> 后面。下面三个函数将会按同一条内核规则执行。编译器会将普通形参转换为单个分支中的变量模式。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>first :: (x, y) =&gt; x;
+
+firstBlock :: (x, y) { x }
+
+firstExplicit :: match {
+    (x, y) =&gt; x,
+}
+</code></pre></div><p>单参数匿名函数可以简写成 <code>x =&gt; x + 1</code>。需要多个参数或者分支时，作者可以使用 <code>fn(x, y) { x + y }</code> 或者 <code>match { (x) =&gt; x + 1 }</code>。花括号中的最后一个表达式会给出结果。若一个分支需要局部变量，作者也可以把该分支的结果写成一个块。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>函数表达式</th>
+<th>编译器将会做出的判断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>match { (x, y) =&gt; x }</code></td>
+<td>函数将会接受两个值，类型为 <code>a -&gt; b -&gt; a</code>。</td>
+</tr>
+<tr>
+<td><code>match { ((x, y)) =&gt; x }</code></td>
+<td>函数将会接受一个二元组，类型为 <code>(a, b) -&gt; a</code>。</td>
+</tr>
+<tr>
+<td><code>match { (Nil) =&gt; 0, (Cons(x, xs), n) =&gt; n }</code></td>
+<td>编译器将会报告 <code>E101</code>，并且标出第二个分支多出的参数。</td>
+</tr>
+<tr>
+<td><code>match { (Cons(x, _)) =&gt; x }</code></td>
+<td>编译器将会报告 <code>E102</code>，并且给出缺失的反例 <code>Nil</code>。</td>
+</tr>
+<tr>
+<td><code>match { (x) if (x == x) =&gt; x }</code></td>
+<td>因为检查器无法依赖条件保证覆盖，所以它将会报告 <code>E102</code>，并且给出反例 <code>_</code>。</td>
+</tr>
+<tr>
+<td><code>match { (_) =&gt; 0, (Nil) =&gt; 1 }</code></td>
+<td>编译器将会通过类型检查，但是会对无法到达的第二个分支发出 <code>W103</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p>编译器将会使用模式矩阵检查每一行是否还能匹配新值。具体而言，检查器会按构造器拆开当前列，将字段插入剩余列，并且把通配模式展开为对应数量的通配字段。对于未列全的构造器，检查器会递归检查默认行并且重建一个缺失值。对于整数和字符串，检查器只会把通配模式视为完整覆盖。带条件的行不会排除后续行。检查结束后，编译器可以共享构造器测试，但是必须保留条件的原始求值顺序。</p>
+<h2 id="2-编译器如何处理自动应用">2. 编译器如何处理自动应用</h2>
+<p>本提案将会使用圆括号表示调用。<code>f(x, y)</code> 与 <code>f(x)(y)</code> 都会依次应用 <code>x</code> 和 <code>y</code>。单独的 <code>f</code> 将会保留函数值，<code>f()</code> 将会向它传入单位值。因为空白只用来分隔词法单元，所以编译器会拒绝 <code>f x y</code> 并且建议改写为 <code>f(x, y)</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>add :: i32 -&gt; i32 -&gt; i32 {
+    (x, y) =&gt; x + y,
+}
+
+makeAdder :: i32 -&gt; i32 -&gt; i32 {
+    (x) =&gt; y =&gt; x + y,
+}
+
+twice :: (f, x) =&gt; f(f(x));
+
+answer :: () {
+    inc := add(1);
+    twice(inc, 40)
+}
+</code></pre></div><p>局部声明 <code>inc := add(1);</code> 将会创建一个不可变的绑定。因为 <code>add</code> 还需要第二个参数，所以 <code>inc</code> 的类型将会被推断为 <code>i32 -&gt; i32</code>。<code>answer()</code> 将会得到 <code>42</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>写法</th>
+<th>编译器将会采用的解释</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>add(1, 2)</code></td>
+<td>调用方将会一次提供两个参数。</td>
+</tr>
+<tr>
+<td><code>add(1)(2)</code></td>
+<td>调用方将会先应用 <code>1</code>，再应用 <code>2</code>。如果中间值无需保存，编译器可以直接生成一次调用。</td>
+</tr>
+<tr>
+<td><code>first((x, y), z)</code></td>
+<td>第一个参数将会是二元组，第二个参数将会是 <code>z</code>。</td>
+</tr>
+<tr>
+<td><code>f((x, y))</code></td>
+<td>调用方将会只传入一个二元组。</td>
+</tr>
+<tr>
+<td><code>f()</code></td>
+<td>调用方将会传入单位值。编译器会把它转换为 <code>f(())</code>，并且检查该参数的类型。</td>
+</tr>
+</tbody>
+</table></div>
+<p>虽然 <code>add</code> 与 <code>makeAdder</code> 的类型相同，但是前者的函数体将会匹配两个实参，后者的函数体只会匹配一个实参。因为这个区别会影响求值时机，所以编译器不能只根据函数类型决定何时执行函数体。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>编译期已知的信息</th>
+<th>应用规则</th>
+<th>代码生成规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>当前函数体需要 <code>n</code> 个参数，调用方给出了 <code>k</code> 个参数，并且 <code>0 &lt; k &lt; n</code>。</td>
+<td>程序将会依次计算这 <code>k</code> 个实参各一次，随后保存结果。函数体尚未执行。</td>
+<td>编译器将会产生一个还需要 <code>n - k</code> 个参数的函数值。如果后续使用点已知，编译器可以直接传递捕获值。</td>
+</tr>
+<tr>
+<td>调用方已经给出了恰好 <code>n</code> 个参数。</td>
+<td>程序将会匹配整组参数并且执行选中的分支。</td>
+<td>已知入口将会接收全部参数，调用方无需逐级分配闭包。</td>
+</tr>
+<tr>
+<td>调用方给出了更多参数。</td>
+<td>程序将会先执行当前函数体，再对返回值应用其余参数。</td>
+<td>如果返回值的类型没有下一个箭头，编译器将会在首个多余参数处报告 <code>E201</code>。</td>
+</tr>
+<tr>
+<td>调用方只知道函数类型。</td>
+<td>每次应用将会消耗一个箭头，并且发生该箭头标明的效果。</td>
+<td>编译器将会生成固定的一元间接调用。函数值的适配入口将会负责保存参数或进入函数体。运行时无需比较实参与形参数量。</td>
+</tr>
+</tbody>
+</table></div>
+<p>说到效果，我们可以用一次带日志的调用来区分这几种情况。下例假定标准库的 <code>trace</code> 会记录并且原样返回一个整数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pairSum :: i32 -&gt; i32 -&gt;{IO} i32 {
+    (x, y) =&gt; trace(x + y),
+}
+
+stage :: i32 -&gt;{IO} i32 -&gt; i32 {
+    (x) =&gt; add(trace(x)),
+}
+</code></pre></div><div class="table"><table>
+<thead>
+<tr>
+<th>表达式</th>
+<th>程序将会依次记录的值</th>
+<th>表达式的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{ p := pairSum(trace(2)); 0 }</code></td>
+<td><code>2</code></td>
+<td><code>0</code></td>
+</tr>
+<tr>
+<td><code>{ p := pairSum(trace(2)); (p(3), p(4)) }</code></td>
+<td><code>2, 5, 6</code></td>
+<td><code>(5, 6)</code></td>
+</tr>
+<tr>
+<td><code>pairSum(trace(2), trace(3))</code></td>
+<td><code>2, 3, 5</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td><code>stage(trace(2), trace(3))</code></td>
+<td><code>2, 2, 3</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td><code>stage(trace(2))(trace(3))</code></td>
+<td><code>2, 2, 3</code></td>
+<td><code>5</code></td>
+</tr>
+<tr>
+<td><code>add(1, 2, 3)</code></td>
+<td>因为整个表达式已经被拒绝，所以程序不会运行。</td>
+<td><code>E201</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>编译器会先求值被调用的表达式，再从左到右求值实参。每当一次应用已经要求执行某个函数体时，程序就会先执行该函数体，然后才会计算下一个实参。即使某个函数没有可见效果，它仍然可能不终止，所以优化器也不能无条件提前计算后续实参。</p>
+<p>至于闭包，编译期能够确定的是应用步骤和捕获字段。因为返回的函数可能捕获运行时输入并且比原调用活得更久，所以逃逸的闭包有时仍然需要动态存储。编译器会对未逃逸的闭包优先采用寄存器或栈存储，并且通过<a href="../source/design/native.md.html#L82">分配检查</a>让程序员确认关键函数的实际行为。</p>
+<h2 id="3-高阶类型与协议">3. 高阶类型与协议</h2>
+<p>我们将会用种类来说明一个类型表达式还需要多少个类型参数。<code>i32</code> 的种类为 <code>Type</code>，<code>List</code> 的种类为 <code>Type -&gt; Type</code>，而 <code>Result</code> 的种类为 <code>Type -&gt; Type -&gt; Type</code>。因此，<code>Result(Error)</code> 可以像 <code>List</code> 一样被传给下面的 <code>Functor</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>Result :: union(err, a) { Err(err), Ok(a) }
+
+pub Functor :: protocol(f: Type -&gt; Type) {
+    map: (a -&gt; b) -&gt; f(a) -&gt; f(b);
+}
+
+impl Functor(Result(err)) {
+    map :: match {
+        (_, Err(reason)) =&gt; Err(reason),
+        (g, Ok(x))       =&gt; Ok(g(x)),
+    }
+}
+
+pub liftTwice :: (a -&gt; a) -&gt; f(a) -&gt; f(a) where Functor(f) {
+    (g, xs) =&gt; xs.map(g).map(g),
+}
+</code></pre></div><p>这里的 <code>f</code> 将会直接绑定到类型构造器，所以 <code>map</code> 可以改变元素类型。<code>liftTwice</code> 将会保留容器和元素类型。对于 <code>map(add(1), Ok(41))</code>，编译器将会推导出 <code>Result(err, i32)</code>。如果上下文还需要具体的错误类型，调用方可以提供结果注解。对于 <code>Functor(i32)</code>，检查器将会在实例声明处报告 <code>E301</code>，因为 <code>i32</code> 已经是完整类型。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>类型问题</th>
+<th>编译器将会采用的规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>编译器如何确定种类？</td>
+<td>检查器将会先为每个参数建立种类变量。每次类型应用 <code>t(u)</code> 都要求 <code>kind(t) = kind(u) -&gt; k</code>。检查器将会执行出现检查，并且把无约束的普通参数默认为 <code>Type</code>。效果行与向量宽度将会分别使用 <code>Row</code> 和 <code>Nat</code>。</td>
+</tr>
+<tr>
+<td>编译器如何推断 <code>f</code>？</td>
+<td>检查器将会展开透明别名，并且按应用树逐层合一。例如 <code>f(a) ~ Result(Error, i32)</code> 将会得到 <code>f = Result(Error)</code> 和 <code>a = i32</code>。检查器不会搜索任意类型级函数体。需要改换参数顺序时，作者可以定义新的名义包装类型。</td>
+</tr>
+<tr>
+<td>编译器何时会推广局部类型？</td>
+<td>检查器将会推广不在环境中自由出现的类型变量和行变量。右侧必须是值或者已经被证明具有空效果行。递归组内部会先按单态检查，再统一推广。多态递归需要完整签名。</td>
+</tr>
+<tr>
+<td>编译器怎样处理高阶多态？</td>
+<td>普通定义将会推断最外层的全称量化。对于作为参数传入的多态函数，作者需要写出 <code>forall</code>。检查器将会用新引入的刚性类型检查该参数，并且拒绝逃逸的类型变量。类型变量只能被实例化为单态类型。</td>
+</tr>
+<tr>
+<td>编译器如何确定协议实现？</td>
+<td>编译器将会优先使用作用域内的约束证据。否则，编译器将会匹配唯一的全局实例。实例只能由协议或最外层名义类型的所属包定义。能够合一的重复实例将会触发 <code>E302</code>。实例的递归前提必须在结构上变小。</td>
+</tr>
+<tr>
+<td>如果信息不足，编译器会怎么办？</td>
+<td>能够通过函数参数或结果确定的约束将会随类型一起推广。其余歧义将会触发 <code>E303</code>，诊断将会显示未确定的变量以及可添加注解的位置。编译器不会按导入顺序选择实例。</td>
+</tr>
+</tbody>
+</table></div>
+<p>例如下面的 <code>both</code> 将会分别使用同一个多态参数来处理整数和布尔值。因为签名已经给出了量化范围，所以检查器可以逐处实例化 <code>id</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>both :: (forall a. a -&gt; a) -&gt; (i32, bool) {
+    (id) =&gt; (id(42), id(true)),
+}
+</code></pre></div><p>协议的语义约定也会影响优化。标准库要求 <code>map</code> 满足恒等律和复合律，但是类型检查器无法证明任意用户实现都遵守约定。因此，优化器只会对已经验证过的标准库操作或者能够独立证明等价的代码执行融合。</p>
+<p><a href="../source/src/prelude.eidos.html">标准库</a>已经把可传播回调效果的遍历放在 <code>Traverse</code> 协议中。<code>mapEffect</code> 会按容器规定的顺序调用回调，并且会在结果箭头中保留回调的效果。<code>Functor.map</code> 仍然只会接受纯回调。因为回调可能会执行外部操作，所以优化器必须同时保留它的调用次数和先后顺序。</p>
+<p><a href="containers.html">哈希容器</a>会通过 <code>Hashable</code> 选择默认哈希函数，也允许调用者显式传入纯函数。相等的键必须产生相同的哈希值。哈希值相等时，容器仍然会逐项检查键是否相等。对于与自身不相等的键，带有错误返回值的更新函数会报告 <code>Dict.InvalidKey</code>。为了保留旧程序的类型，<code>Dict.insert</code> 和 <code>Set.insert</code> 仍然会返回容器。编译器会对可能接收非数的旧插入操作报告 <code>W104</code>。</p>
+<h2 id="4-效果与封装">4. 效果与封装</h2>
+<p>函数箭头上的效果行将会说明一次应用可能执行哪些外部操作。<code>a -&gt; b</code> 将会表示空效果行，<code>a -&gt;{IO} b</code> 将会允许输入输出，<code>a -&gt;{IO, ..e} b</code> 将会保留额外的效果行 <code>e</code>。单独的 <code>-&gt;{e}</code> 将会代表整行变量。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>pub applyTwice :: (a -&gt;{e} a) -&gt; a -&gt;{e} a {
+    (f, x) =&gt; f(f(x)),
+}
+
+Port :: module {
+    pub Port :: opaque union { Port(u16) }
+
+    pub create :: u16 -&gt; Option(Port) {
+        (0) =&gt; None,
+        (n) =&gt; Some(Port(n)),
+    }
+
+    pub value :: Port -&gt; u16 {
+        (Port(n)) =&gt; n,
+    }
+}
+</code></pre></div><p>因为 <code>applyTwice(f)</code> 只会保存 <code>f</code>，所以只有第二次应用才会产生 <code>e</code> 所描述的效果。效果检查器将会合并被调用表达式、实参和已消耗箭头的效果，并且对分支取并集。效果行将会按标签集合处理，重复的 <code>IO</code> 只会出现一次。对于开放行，检查器将会保留行包含约束，并且在实例化时求解。实际效果可以少于签名允许的效果，但是不能多于签名。具有多个模式参数的函数体只能把自身的效果标在最后一个参数对应的箭头上。</p>
+<p>本设计参考了 <a href="https://www.microsoft.com/en-us/research/publication/koka-programming-with-row-polymorphic-effect-types/">Koka 的行多态效果类型</a>。本草案采用集合语义，并且将可恢复失败建模为 <code>Result</code>。空效果行会排除外部操作和可观察的共享写入，但是不会证明终止、不会分配或者一定可以并行执行。</p>
+<p>至于封装，模块内的名称将会默认私有。<code>pub</code> 将会公开经过签名检查的接口，而 <code>pub Port :: opaque union</code> 只会公开类型名和种类。模块外的 <code>Port.create(0)</code> 会得到 <code>None</code>，直接构造、匹配或通过元编程读取 <code>Port</code> 的内部表示都会触发 <code>E401</code>。在显示结果时，程序会将不透明值统一显示为 <code>&lt;opaque&gt;</code>。该规则也会适用于嵌套的字段、编译期求值和跟踪输出。类型名与值构造器将会分别解析。公开函数需要签名，私有函数可以省略签名。</p>
+<p>当调用方需要把不同的具体类型放进同一集合时，程序员可以使用 <code>dyn Display</code>。这种值将会封装一个具体值及其协议字典。能够通过动态接口调用的方法必须将接收者放在首个参数中，其余参数和返回类型不能暴露隐藏类型，并且方法不能再带有未确定的类型参数。普通协议调用将会默认使用静态证据。</p>
+<p><a href="files.html">文件作用域</a>会把 <code>IO</code> 与回调的效果合并。检查器只会允许回调把句柄直接交给相应的读写操作。<code>File.tryFoldBytes</code> 的回调可以借用外层文件，因为折叠会在当前作用域结束之前同步完成。程序如果把句柄放入返回值、容器或可逃逸的闭包中，检查器就会报告 <code>E402</code>。如果回调通过 <code>?</code> 提前返回，文件作用域仍然会关闭文件。关闭失败不会覆盖已经产生的回调错误。</p>
+<p><a href="../source/stdlib/path.eidos.html">路径规范化</a>、<a href="../source/stdlib/calendar.eidos.html">日历换算</a>和固定种子的<a href="../source/stdlib/random.eidos.html">随机数生成</a>都已经被实现为纯计算。环境变量、目录、进程、时钟和系统种子则会依赖宿主环境，因此这些操作会产生 <code>IO</code> 效果，并且不能在常量求值中执行。</p>
+<h2 id="5-表层语法的解析范围">5. 表层语法的解析范围</h2>
+<p>编译器将会识别 UTF-8 源文件，并且把普通换行视为空白。代码中的 <code>//</code> 将会开始单行注释。下列文法中的 <code>lower</code> 和 <code>upper</code> 分别代表以小写字母和大写字母开头的标识符，<code>path</code> 将会允许模块限定名。关键字不能作为普通标识符。解析器将会把小写变量后的点号识别为链式调用，并且把大写名称开头的限定路径交给名称解析器区分模块和构造器。解析器将会优先识别 <code>::</code>、<code>:=</code>、<code>=&gt;</code> 与 <code>-&gt;</code> 等完整符号。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>function    = [ &quot;pub&quot; ] lower &quot;::&quot; ( typed | ordinary | matching ) ;
+typed       = signature arms ;
+ordinary    = formals ( block | &quot;=&gt;&quot; expr &quot;;&quot; ) ;
+formals     = &quot;(&quot; [ name { &quot;,&quot; name } [ &quot;,&quot; ] ] &quot;)&quot; ;
+name        = lower | &quot;_&quot; ;
+matching    = &quot;match&quot; arms ;
+arms        = &quot;{&quot; arm { &quot;,&quot; arm } [ &quot;,&quot; ] &quot;}&quot; ;
+arm         = &quot;(&quot; [ pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] ] &quot;)&quot; [ &quot;if&quot; &quot;(&quot; expr &quot;)&quot; ] &quot;=&gt;&quot; expr ;
+pattern     = &quot;_&quot; | lower | literal | ctor [ &quot;(&quot; pattern { &quot;,&quot; pattern } [ &quot;,&quot; ] &quot;)&quot; ]
+            | &quot;(&quot; &quot;)&quot; | &quot;(&quot; pattern &quot;,&quot; pattern { &quot;,&quot; pattern } &quot;)&quot; ;
+ctor        = upper { &quot;.&quot; upper } ;
+path        = lower | ctor [ &quot;.&quot; lower ] ;
+block       = &quot;{&quot; { binding } expr &quot;}&quot; ;
+binding     = binder &quot;:=&quot; expr &quot;;&quot; | lower &quot;:&quot; type &quot;=&quot; expr &quot;;&quot; ;
+binder      = name | &quot;(&quot; binder &quot;,&quot; binder { &quot;,&quot; binder } &quot;)&quot; ;
+expr        = lower &quot;=&gt;&quot; expr | fallback ;
+fallback    = infix [ &quot;orelse&quot; fallback ] ;
+infix       = postfix { operator postfix } ;
+postfix     = atom { args | &quot;.&quot; lower args | &quot;?&quot; } ;
+args        = &quot;(&quot; [ expr { &quot;,&quot; expr } [ &quot;,&quot; ] ] &quot;)&quot; ;
+atom        = path | literal | &quot;fn&quot; formals block | matching | block
+            | &quot;(&quot; &quot;)&quot; | &quot;(&quot; expr { &quot;,&quot; expr } &quot;)&quot; | &quot;[&quot; [ expr { &quot;,&quot; expr } [ &quot;,&quot; ] ] &quot;]&quot;
+            | &quot;unsafe&quot; block | &quot;quote&quot; &quot;{&quot; tokens &quot;}&quot; | &quot;@&quot; path ( args | &quot;{&quot; tokens &quot;}&quot; ) ;
+</code></pre></div><p>解析器将会先从左向右处理调用、链式调用和后缀 <code>?</code>，再处理中缀运算。<code>orelse</code> 的优先级会低于比较运算，并且向右结合。匿名函数的 <code>=&gt;</code> 将会包含右侧的完整表达式。<a href="../source/design/sugar.md.html">语法糖规范</a>已经列出了各项展开的作用域。乘法的优先级将会高于加减法，随后才是不可连续使用的比较运算。算术运算将会左结合。单个表达式外面的括号只会改变分组。<code>f(x, y)</code> 会传入两个参数，<code>f((x, y))</code> 才会传入一个元组。构造器在表达式中将会遵循相同的应用规则，但是在模式中必须完整匹配全部字段。没有字段的构造器将会直接写成 <code>Nil</code>。</p>
+<p>编译器将会拒绝只用空白分隔的调用并且报告 <code>E001</code>。如果模式分支以竖线开头，编译器将会报告 <code>E002</code>，并且建议作者把整组参数放进圆括号，再用逗号分隔分支。参数列表为空的普通函数与空模式列表的分支都会被转换为匹配一个单位值的函数。</p>
+<p>整数字面量将会优先使用上下文给出的整数类型，否则会默认为 <code>i32</code>。对于没有类型上下文的普通数值运算，编译器将会保留可推广的协议约束。字面量超出目标类型范围时，编译器将会报告错误。数组字面量将会要求所有元素具有相同的类型，并且空数组需要上下文确定元素类型。</p>
+<p>在类型位置，前缀 <code>i</code> 或 <code>u</code> 后面只要跟随一串十进制数字，编译器就会按整数类型检查该名称。合法位宽将从 1 到 65,535，并且不能带前导零。编译器会拒绝 <code>i0</code>、<code>u07</code> 和 <code>u65536</code>，以免这些名称被误认为泛型参数。类型构造器 <code>Int</code> 和 <code>UInt</code> 将接收一个编译期自然数。编译器在替换自然数参数之后会将 <code>Int(7)</code> 与 <code>i7</code> 视为同一类型，并且将 <code>UInt(24)</code> 与 <code>u24</code> 视为同一类型。只有符号和位宽都相同的整数才能直接参与二元运算。<a href="arithmetic.html">数值运算说明</a>已经给出了具体的溢出和除余规则。</p>
+<p><code>ScalarInteger(a)</code> 会将类型参数限定为标量整数，因此函数可以在泛型代码中使用 <a href="api.html">Int 模块</a>的位运算和转换函数。编译器会保留 <code>Integer(a)</code> 对整数向量的支持。因为目标位宽可能无法容纳源值，所以程序需要明确选择检查、回绕或饱和转换。程序员可以通过返回类型指定转换的目标类型。外部接口只会直接传递原有的兼容类型，程序可以在调用前后显式转换整数。</p>
+<p>至于类型，<code>List(a)</code> 将会表示类型构造器的应用，<code>a -&gt; b</code> 将会表示函数类型。因为语法位置已经区分了参数和类型，所以值调用与类型应用可以共用圆括号。解析器将会把 <code>i32</code>、<code>u16</code>、<code>u32</code>、<code>f32</code>、<code>bool</code> 等内建类型识别为具体类型，其余没有绑定的小写类型名称将会表示可量化的变量。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>signature   = [ quantifier ] typeAtom &quot;-&gt;&quot; [ row ] type [ constraints ] ;
+type        = [ quantifier ] typeAtom [ &quot;-&gt;&quot; [ row ] type ] ;
+quantifier  = &quot;forall&quot; lower { &quot;,&quot; lower } &quot;.&quot; ;
+typeAtom    = path { &quot;(&quot; typeArg { &quot;,&quot; typeArg } &quot;)&quot; } | &quot;dyn&quot; upper
+            | &quot;(&quot; &quot;)&quot; | &quot;(&quot; type &quot;)&quot; | &quot;(&quot; type &quot;,&quot; type { &quot;,&quot; type } &quot;)&quot; ;
+typeArg     = type | natural ;
+row         = &quot;{&quot; ( lower | upper { &quot;,&quot; upper } [ &quot;,&quot; &quot;..&quot; lower ] ) &quot;}&quot; ;
+constraints = &quot;where&quot; constraint { &quot;,&quot; constraint } ;
+constraint  = upper &quot;(&quot; type &quot;)&quot; ;
+module      = { declaration } ;
+declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+attribute   = &quot;@&quot; path [ &quot;(&quot; tokens &quot;)&quot; ] ;
+datatype    = [ &quot;pub&quot; ] upper &quot;::&quot; [ &quot;opaque&quot; ] &quot;union&quot; [ &quot;(&quot; lower { &quot;,&quot; lower } &quot;)&quot; ]
+              &quot;{&quot; variant { &quot;,&quot; variant } [ &quot;,&quot; ] &quot;}&quot; ;
+variant     = upper [ &quot;(&quot; type { &quot;,&quot; type } &quot;)&quot; ] ;
+protocol    = [ &quot;pub&quot; ] upper &quot;::&quot; &quot;protocol&quot; &quot;(&quot; lower &quot;:&quot; kind &quot;)&quot; &quot;{&quot; member { member } &quot;}&quot; ;
+kind        = kindAtom [ &quot;-&gt;&quot; kind ] ;
+kindAtom    = &quot;Type&quot; | &quot;Row&quot; | &quot;Nat&quot; | &quot;(&quot; kind &quot;)&quot; ;
+member      = lower &quot;:&quot; signature &quot;;&quot; ;
+instance    = &quot;impl&quot; constraint [ constraints ] &quot;{&quot; function { function } &quot;}&quot; ;
+namespace   = [ &quot;pub&quot; ] upper &quot;::&quot; &quot;module&quot; &quot;{&quot; module &quot;}&quot; ;
+macro       = [ &quot;pub&quot; ] lower &quot;::&quot; &quot;macro&quot; typed ;
+foreign     = &quot;extern&quot; string lower &quot;:&quot; signature &quot;;&quot; ;
+</code></pre></div><p>其中，<code>tokens</code> 将会表示分隔符已经配对的词法树。<code>quote</code> 中的 <code>$name</code> 将会插入语法对象。两种宏调用的分隔符会决定宏接收普通参数还是词法树。模块的公开签名只能引用外部可见的类型和协议。公开函数必须提供箭头签名。解析器会在成对的括号后检查下一个符号。<code>-&gt;</code> 将会继续构造类型，<code>=&gt;</code> 将会开始单表达式函数体，紧跟的 <code>{</code> 则会开始推断类型的普通函数体。旧式的 <code>fn</code> 类型前缀和具名形参类型列表将会触发 <code>E003</code>。因为逗号可能表示有意传入一个元组，所以修复建议必须说明两种签名各自需要的调用方式。</p>
+<h2 id="6-内核将会保留哪些能力">6. 内核将会保留哪些能力</h2>
+<p>编译器将会把表层程序转换为下面的带类型表达式。这里的 <code>prim</code> 将会引用具有固定类型和效果的内建操作表。用户宏无法向该表加入操作。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>T ::= variable | nominal | T(T) | T -&gt;{row} T | forall a:k. T | exists a:k. T
+e ::= variable | literal | lambda x:T. e | e(e) | let x = e in e
+    | letrec { f = lambda x:T. e } in e
+    | constructor(fields) | case e of alternatives
+    | typeLambda a:k. e | e [T] | pack T e | unpack a x = e in e
+    | prim[id](arguments)
+</code></pre></div><p>其中，<code>letrec</code> 只会绑定函数，编译器将会拒绝直接递归构造严格值。相互递归的函数将会共享不包含自身强引用的环境。多参数函数将会被转换为嵌套的一元函数，最内层才会执行模式判断。编译器将会保留原始分组信息，以便随后生成多参数入口。</p>
+<p>接下来，协议约束将会被转换为字典参数，动态封装将会被转换为存在类型。模块可见性会在转换前完成检查。派生实现与库语法将会在<a href="../source/design/metaprogramming.md.html">元编程阶段</a>生成普通声明。经过转换后，内核检查器仍然会独立验证类型、效果、构造器字段和分支覆盖范围。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#1-函数签名与函数体">1. 函数签名与函数体</a><a href="#2-编译器如何处理自动应用">2. 编译器如何处理自动应用</a><a href="#3-高阶类型与协议">3. 高阶类型与协议</a><a href="#4-效果与封装">4. 效果与封装</a><a href="#5-表层语法的解析范围">5. 表层语法的解析范围</a><a href="#6-内核将会保留哪些能力">6. 内核将会保留哪些能力</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

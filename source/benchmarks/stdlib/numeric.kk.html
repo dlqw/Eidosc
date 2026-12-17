@@ -1,0 +1,68 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/numeric.kk · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/numeric.kk">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/numeric.kk</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">module numeric</span>
+<span id="L2">import std/num/int32</span>
+<span id="L3">import std/num/int64</span>
+<span id="L4">import std/os/env</span>
+<span id="L5">extern import</span>
+<span id="L6">  c file &quot;ticks.c&quot;</span>
+<span id="L7">extern ticks() : console int64</span>
+<span id="L8">  c inline &quot;sampleticks()&quot;</span>
+<span id="L9"></span>
+<span id="L10">fun step32(n : int32, x : int32) : div int32</span>
+<span id="L11">  if n == 0.int32 then x else step32(n - 1.int32, x * 31.int32 + 1.int32)</span>
+<span id="L12"></span>
+<span id="L13">fun step64(n : int32, x : int64) : div int64</span>
+<span id="L14">  if n == 0.int32 then x else step64(n - 1.int32, x * 31.int64 + 1.int64)</span>
+<span id="L15"></span>
+<span id="L16">fun step(n : int32, x : int, modulus : int) : div int</span>
+<span id="L17">  if n == 0.int32 then x else step(n - 1.int32, (x * 31 + 1) % modulus, modulus)</span>
+<span id="L18"></span>
+<span id="L19">// FIFO batch built with Koka lists. All insertions precede all removals.</span>
+<span id="L20">fun enqueue(n : int32, back : list&lt;int32&gt;) : div list&lt;int32&gt;</span>
+<span id="L21">  if n == 0.int32 then back else enqueue(n - 1.int32, Cons(n,back))</span>
+<span id="L22"></span>
+<span id="L23">fun work(mode : string, n : int32) : div string</span>
+<span id="L24">  if mode == &quot;i32&quot; then step32(n, 7.int32).show</span>
+<span id="L25">  elif mode == &quot;i64&quot; then step64(n, 7.int64).show</span>
+<span id="L26">  elif mode == &quot;queue&quot; then enqueue(n,Nil).reverse.foldl(0.int32,fn(s,x) s * 31.int32 + x).show</span>
+<span id="L27">  elif mode == &quot;u24&quot; then step(n,7,16777216).show</span>
+<span id="L28">  elif mode == &quot;u65&quot; then step(n,7,36893488147419103232).show</span>
+<span id="L29">  elif mode == &quot;u128&quot; then step(n,7,340282366920938463463374607431768211456).show</span>
+<span id="L30">  elif mode == &quot;u257&quot; then step(n,7,231584178474632390847141970017375815706539969331281128078915168015826259279872).show</span>
+<span id="L31">  elif mode == &quot;u1024&quot; then step(n,7,179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216).show</span>
+<span id="L32">  else &quot;invalid mode&quot;</span>
+<span id="L33"></span>
+<span id="L34">pub fun main()</span>
+<span id="L35">  match get-args()</span>
+<span id="L36">    Cons(mode,Cons(num,_)) -&gt;</span>
+<span id="L37">      val n = num.parse-int.default(0).int32</span>
+<span id="L38">      val start = ticks()</span>
+<span id="L39">      val res = work(mode,n)</span>
+<span id="L40">      val stop = ticks()</span>
+<span id="L41">      println(res)</span>
+<span id="L42">      println((stop - start).show)</span>
+<span id="L43">    _ -&gt; println(&quot;args&quot;)</span>
+<span id="L44"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

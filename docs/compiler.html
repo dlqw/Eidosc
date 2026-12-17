@@ -1,0 +1,280 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编译器与命令行 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 编译器与命令行">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../en/docs/compiler.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/compiler.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" aria-current="page">编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 编译器与命令行</div><h1 id="如何使用-eidosc-100">如何使用 eidosc 1.0.0</h1>
+<p>我们已经在 Windows x86_64 的 MSVC 环境中使用 Rust 1.95.0 和 Clang 22 验证了本页的示例。Cargo 将会根据 <a href="../source/Cargo.lock.html">Cargo.lock</a> 构建编译器。命令行默认会使用<a href="control-flow.html">独立的 LLVM 后端</a>，由 Clang 生成目标文件，再由本机链接器生成可执行文件。程序员可以通过 <code>--backend rust</code> 选择原有的源码后端。单独指定 <code>--emit rust</code> 也会选择这个后端。</p>
+<h2 id="从源文件运行程序">从源文件运行程序</h2>
+<p><a href="macros.html">宏编写教程</a>已经给出了表达式宏、局部语法和标准库顺序绑定的完整示例。</p>
+<p>在<a href="game-tui.html">终端坦克大战教程</a>中，你会用 Eidos 编译一个完整的游戏，并且可以在终端里接手正在演示的对局。</p>
+<p>我们接下来会在仓库根目录打开 PowerShell，先检查<a href="../source/examples/readings.eidos.html">读数校准程序</a>，再分别使用两种执行方式运行同一份文件。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --release --locked
+$compiler = &quot;.\target\release\eidosc.exe&quot;
+&amp; $compiler check examples/readings.eidos
+&amp; $compiler type examples/readings.eidos --entry calibrate
+&amp; $compiler expand examples/readings.eidos
+&amp; $compiler interpret examples/readings.eidos
+&amp; $compiler run examples/readings.eidos
+</code></pre></div><p><code>type</code> 将会显示 <code>i32 -&gt; f(i32) -&gt; f(i32) where Functor(f)</code>。解释器和原生程序都会打印 <code>(42, [3, 7], [42, 43, 44])</code>。每次调用编译器时，前端会读取一份 UTF-8 源文件，并且加载内置的<a href="../source/src/prelude.eidos.html">标准定义</a>。当前版本允许在同一个文件内声明多个模块。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>命令</th>
+<th>编译器会执行哪些操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>check</code></td>
+<td>前端会展开宏，并且检查名称、类型、效果、模式覆盖和源码中的约束。该命令无需链接器。</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td>编译器会显示 <code>--entry</code> 指定的声明的签名。省略名称时，编译器会查询 <code>main</code>。</td>
+</tr>
+<tr>
+<td><code>expand</code></td>
+<td>编译器会显示展开后的程序，便于检查推导出来的实现和绑定。</td>
+</tr>
+<tr>
+<td><code>ir</code></td>
+<td>编译器会显示<a href="control-flow.html">带类型的基本块及所有权操作</a>。</td>
+</tr>
+<tr>
+<td><code>interpret</code></td>
+<td>解释器会执行已经验证的基本块，并且会把 <code>--</code> 后面的参数提供给 <code>args()</code>。调用 C 函数时需要改用原生后端。</td>
+</tr>
+<tr>
+<td><code>run</code></td>
+<td>编译器会在临时目录中构建并执行程序，并且把 <code>--</code> 后面的参数传给子进程。</td>
+</tr>
+<tr>
+<td><code>build</code></td>
+<td>编译器默认会保存可执行文件。<code>-o</code> 会指定输出路径，父目录需要已经存在。</td>
+</tr>
+<tr>
+<td><code>package</code></td>
+<td>编译器会把当前包和版本索引写入 <code>-o</code> 指定的<a href="projects.html#%E5%A6%82%E4%BD%95%E6%89%93%E5%8C%85%E5%B9%B6%E4%BD%BF%E7%94%A8%E8%BF%9C%E7%A8%8B%E4%BE%9D%E8%B5%96">静态仓库目录</a>。</td>
+</tr>
+<tr>
+<td><code>deps</code></td>
+<td>编译器会列出项目直接和间接依赖的模块、包名、版本和内容摘要。</td>
+</tr>
+<tr>
+<td><code>lock</code></td>
+<td>编译器会重新选择符合条件的版本，并且会在项目通过检查后更新锁文件。开发者可以用 <code>--offline</code> 限制编译器只读取本地文件。</td>
+</tr>
+<tr>
+<td><code>emit</code></td>
+<td>编译器默认会输出 LLVM IR。<code>build</code> 和 <code>emit</code> 都接受 <code>--emit</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p>运行入口会接收一个 <code>()</code> 参数。默认入口是 <code>main</code>。如果返回值的类型是 <code>()</code>，程序只会输出计算过程中产生的日志。否则启动代码还会按调试格式打印返回值。前端会在诊断中给出文件名、行列号和错误编号。例如，<code>E102</code> 表示分支没有覆盖所有输入，<code>E304</code> 表示效果不匹配。我们已经在<a href="../source/tests/diagnostics.rs.html">诊断测试</a>中保存了对应的反例。</p>
+<h2 id="如何检查生成的机器指令">如何检查生成的机器指令</h2>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler build examples/readings.eidos -o target/readings.exe
+.\target\readings.exe
+&amp; $compiler emit examples/simd.eidos --emit rust -o target/simd.rs
+&amp; $compiler emit examples/simd.eidos --emit llvm -o target/simd.ll
+&amp; $compiler emit examples/simd.eidos --emit asm -o target/simd.s
+&amp; $compiler emit examples/simd.eidos --emit obj -o target/simd.obj
+Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
+</code></pre></div><p><a href="../source/examples/simd.eidos.html">向量示例</a>中的 <code>affine4</code> 会对四个单精度浮点数分别进行乘法和加法。我们已经在本机生成的 LLVM IR 中看到了 <code>fmul &lt;4 x float&gt;</code> 和 <code>fadd &lt;4 x float&gt;</code>，并且在 <code>ed_affine4</code> 的汇编中找到了 <code>mulps</code> 和 <code>addps</code>。<code>--native</code> 会启用当前处理器支持的指令集。其他机器可能无法运行这种构建产物。</p>
+<p><code>--scalar</code> 会关闭 LLVM 的循环向量化和基本块向量化。因为示例要求使用 SIMD，所以运行 <code>&amp; $compiler run examples/simd.eidos --scalar</code> 时，编译器将会报告 <code>E602</code>。独立后端遇到 <code>@requireSimd</code> 时，会调用 <code>llvm-objdump</code> 检查实际生成或者从缓存恢复的目标文件。用户可以用环境变量 <code>LLVM_OBJDUMP</code> 指定工具路径。输出汇编时，编译器会直接检查生成的汇编。如果同一条返回路径上多次出现运算符、类型和有序操作数都相同的向量表达式，检查器就会将这些表达式计为一次计算。其他路径仍会独立接受检查。<code>check</code> 和 <code>--emit rust</code> 都不会执行汇编检查。</p>
+<p><a href="../source/src/simd/paths.rs.html">路径检查器</a>会先从带类型的中间表示中统计每条正常返回路径上的向量运算、元素类型和次数，再沿着目标函数中的跳转和顺序执行路径检查实际指令。每条机器代码的返回路径都必须满足至少一组源码要求，并且每组要求都必须有对应的返回路径。因为优化器可能把两个分支都改成无条件计算，所以同一条机器路径可以满足多组要求。检查器不会将互斥分支中的指令相加，也不会计入无条件跳转跳过的指令。</p>
+<p>程序仍然可以在向量运算后用标量处理剩余元素。如果某条源码返回路径完全没有可核对的向量运算，或者检查器无法解析跳转目标，那么编译器会报告 <code>E602</code>。为了限制复杂控制流的检查成本，两次分析各自最多会访问 131,072 个不同的位置与计数组合。超过限制时，编译器同样会报告 <code>E602</code>。因为检查器核对的是指令种类和次数，所以它无法证明每条指令与源码表达式的操作数一一对应。优化器消除重复计算时，检查器也可能因为指令数量不足而拒绝程序。</p>
+<h2 id="编译器怎样检查堆分配">编译器怎样检查堆分配</h2>
+<p><a href="../source/src/ir/contracts.rs.html">类型检查阶段</a>会追踪 <code>@noalloc</code> 函数的直接调用、回调和结构比较。<a href="../source/src/llvm/noalloc.rs.html">独立 LLVM 后端</a>随后会从每个实际生成的入口出发，检查共享调用表、运行时辅助函数、失败分支和释放引用时调用的析构函数。遇到分配器、调整堆存储大小的操作或者无法确定目标的调用时，编译器会报告 <code>E601</code>，并且会列出调用路径。</p>
+<p><a href="../source/build.rs.html">构建脚本</a>还会为每个随编译器提供的目标生成运行时的 LLVM IR。<a href="../source/runtime/noalloc.rs.html">运行时检查器</a>会从文本匹配、字符计数和 UTF-8 校验三个入口追踪实际调用。如果其中任意一个入口可能调用未获验证的函数，运行时构建就会失败。这项检查依赖编译器的内建指令以及宿主提供的基本内存操作和终止函数遵守约定。用户自行替换的外部运行时不在验证范围内。</p>
+<h2 id="如何定位闭包分配和节点复用">如何定位闭包分配和节点复用</h2>
+<p>我们接下来先让编译器生成<a href="../source/examples/lists.eidos.html">链表程序</a>的内存报告，再关闭节点复用并且比较同一个函数的报告。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler emit examples/lists.eidos --entry main --memory-report -o target/lists.ll 2&gt; target/memory.txt
+&amp; $compiler emit examples/lists.eidos --entry main --memory-report --no-node-reuse -o target/lists-copy.ll 2&gt; target/copy.txt
+Select-String -Path target/memory.txt,target/copy.txt -Pattern 'bumpHead|reuse candidate|heap node'
+</code></pre></div><p><a href="../source/src/llvm/memory.rs.html">代码生成器</a>会按构造器生成释放函数，并且会把函数地址保存在节点头部。当程序复用独占节点时，<a href="../source/src/llvm/rc.ll.html">分配函数</a>会先调用旧的释放函数，再写入新构造器的释放函数。因为共享节点还可能被其他调用方读取，所以程序会保留原节点的头部，并且会另外分配新节点。只有物理类型相同的节点才会参与复用。</p>
+<p><a href="../source/src/llvm/report.rs.html">报告生成器</a>会把每个函数实例的源码位置、基本块和寄存器写到标准错误流。行号和字节列号会从一开始计算。调用方也可以在 Rust 接口中把项目传给 <code>LlvmOptions.memory_sources</code>，随后读取 <code>LlvmUnit.memory_report</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>报告中的操作</th>
+<th>编译器已经确定了什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inline environment</code></td>
+<td>数组循环会按值接收回调的捕获字段。LLVM 仍然可以选择寄存器或者栈上的存储空间。</td>
+</tr>
+<tr>
+<td><code>fused loop</code></td>
+<td><a href="../source/examples/ranges.eidos.html">区间循环</a>将直接遍历整数区间。回调自身仍然可能分配存储，映射和筛选也会分配结果数组。</td>
+</tr>
+<tr>
+<td><code>heap environment</code></td>
+<td>程序会为闭包保存捕获值。报告还会列出捕获字段和调用表入口的数量。</td>
+</tr>
+<tr>
+<td><code>stack context</code></td>
+<td>并行调用会在调用方的栈上保存工作线程的回调和结果。回调本身仍然可能持有堆上环境。</td>
+</tr>
+<tr>
+<td><code>retain</code> 和 <code>release</code></td>
+<td>后端已经为这个值生成了引用复制或者释放操作。一个复合值可能包含多个引用。</td>
+</tr>
+<tr>
+<td><code>reuse candidate</code></td>
+<td>构造器会先检查原节点是否独占。共享节点仍然需要重新分配。</td>
+</tr>
+<tr>
+<td><code>array update</code></td>
+<td>数组操作会在输入共享时复制数据。即使数组独占，追加元素时也可能需要扩大存储空间。</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为报告记录了 LLVM 优化前的静态操作位置，所以报告行数无法表示程序执行时的分配次数。运行时辅助函数内部的操作也可能没有单独的源码位置。开发者可以结合<a href="benchmarks.html">分配计数与反汇编实验</a>核对实际行为。<a href="../source/tests/debug.rs.html">回归测试</a>已经检查了开启报告前后的 LLVM 输出以及目标文件缓存命中后的报告。</p>
+<h2 id="如何查询循环没有被向量化的原因">如何查询循环没有被向量化的原因</h2>
+<p>我们接下来会先编译<a href="../source/tests/fixtures/vector_report.eidos.html">数组映射与求和示例</a>，再检查同一次编译生成的汇编。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $compiler emit tests/fixtures/vector_report.eidos --emit asm --vector-report -o target/loops.s
+Select-String -Path target/loops.s -Pattern '^ed_adjust:|^ed_sum:' -Context 0,60
+</code></pre></div><p><code>--vector-report</code> 会把 <a href="https://llvm.org/docs/Vectorizers.html">LLVM 的循环向量化诊断</a>写到标准错误流。报告会保留源码位置、优化阶段和分析结果，并且会合并内容完全相同的提示。因为同一处调用可能引入多个循环，所以开发者需要结合汇编来判断每条提示对应的操作。<a href="../source/src/llvm/rc.ll.html">引用计数运行时</a>中的循环会保留运行时自身的文件名与行号。</p>
+<p>在这次 Windows x86_64 测试中，LLVM 已经为第二行的映射循环选择了四个通道。至于第五行的浮点求和，LLVM 报告了无法证明改变运算顺序仍然安全。其他目标可能会采用不同的指令。报告只会列出优化器实际发出的提示。它无法替代对最终指令的核查。</p>
+<p><code>build</code>、<code>emit</code> 和 <code>run</code> 都已经支持这个选项。因为缓存中的目标文件没有保存优化器的诊断，所以请求报告时，编译器会跳过目标文件缓存。报告需要启用优化的 LLVM 后端，因此它不能与 <code>--scalar</code>、<code>--debug</code> 或 <code>--backend rust</code> 一起使用。</p>
+<h2 id="如何与-c-程序交换结构体">如何与 C 程序交换结构体</h2>
+<p>我们接下来会使用 Clang 编译 <a href="../source/examples/ffi/layout.c.html">C 代码</a>，再把目标文件链接到 <a href="../source/examples/ffi/layout.eidos.html">Eidos 程序</a>。C 函数将会调用 Eidos 导出的 <code>ed_transpose</code>，并且把交换字段后的结构体返回给 Eidos。程序将会打印 <code>(7, 42)</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
+&amp; $compiler run examples/ffi/layout.eidos --link target/device.obj
+&amp; $compiler build examples/ffi/layout.eidos --emit lib -o target/layout.lib
+</code></pre></div><p><code>--emit obj</code> 和 <code>--emit lib</code> 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 <code>--entry</code> 时，编译器还会生成程序入口。<a href="cross-linux.html">交叉编译教程</a>已经给出了独立链接的示例。如果目标没有操作系统，我们可以按照<a href="freestanding.html">宿主接口说明</a>提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 <code>@export</code> 和 <code>pub</code>，结构体需要使用 <code>@repr(C)</code>。普通的 <code>pub</code> 函数没有承诺 C 调用约定。对于没有 <code>main</code> 的源文件，<code>rust</code>、<code>llvm</code> 和 <code>asm</code> 也可以直接输出库代码。</p>
+<h2 id="从示例了解语言功能">从示例了解语言功能</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>示例</th>
+<th>程序会演示哪些行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../source/examples/consumers.eidos.html">匿名函数</a>和<a href="../source/examples/quantified_fields.eidos.html">多态字段</a></td>
+<td>程序会在协议方法、局部绑定和递归数据中使用相同的多态函数。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/constraints.eidos.html">方法约束</a></td>
+<td><a href="protocols.html">协议教程</a>已经说明了编译器怎样检查局部别名、转发函数和动态封装所需的实例。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/polymorphism.eidos.html">多态</a>和<a href="../source/examples/dynamic.eidos.html">动态分派</a></td>
+<td>程序会在不同类型上调用同一个多态参数，并且通过协议访问不同类型的值。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/nested_calls.eidos.html">嵌套量化</a></td>
+<td>程序会分两次传入参数，然后会分别读取整数和布尔值。两个数组折叠操作将会共用一个捕获数组的闭包。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/chunks.eidos.html">文件的分块读取</a></td>
+<td>程序会统计文件中的数据块数量和总字节数。<a href="files.html">文件接口说明</a>已经给出了读取失败和到达文件末尾时的行为。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/effects.eidos.html">效果</a>与<a href="../source/examples/constants.eidos.html">常量</a></td>
+<td>日志会显示分阶段应用的求值顺序。常量示例会在编译期间计算出 <code>144</code>。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/options.eidos.html">可选值</a>与<a href="../source/examples/results.eidos.html">结果</a></td>
+<td>程序会演示缺失值的处理和提前返回的行为。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/reflection.eidos.html">反射与同名声明</a></td>
+<td>编译器会在用户已经定义了 <code>Constructor</code> 和 <code>FieldType</code> 时展开反射宏，并且会为 <code>Reading</code> 派生 <code>Functor</code>。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/staged.eidos.html">分阶段求值</a></td>
+<td>编译器和运行时程序将会分别调用 <code>scale</code>。程序将会先记录一次 <code>1</code>，再输出 <code>(42, 6)</code>。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/comprehensions.eidos.html">管道和数组推导式</a></td>
+<td>程序将会先求出循环的上限，再按顺序收集符合条件的数对。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/builder.eidos.html">构建器</a>与<a href="../source/examples/graph.eidos.html">图</a></td>
+<td>程序会在局部构建数组，并且验证删除节点之后旧标识已经失效。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/arrays.eidos.html">数组</a></td>
+<td>程序会用二分查找确定重复值的范围，并且会在发现第一个负数时返回错误。</td>
+</tr>
+<tr>
+<td><a href="../source/examples/lists.eidos.html">链表</a></td>
+<td>程序会比较共享和独占路径的结果，并且遍历一百万个节点。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="如何在-rust-项目中使用编译器">如何在 Rust 项目中使用编译器</h2>
+<p>调用者可以通过 <a href="../source/src/lib.rs.html">CheckedProgram</a> 复用一次分析的结果。我们可以把 <code>compile_llvm(Some(&quot;main&quot;), None)</code> 返回的编译单元交给 <a href="../source/src/llvm/build.rs.html">Build::write_llvm</a> 来生成文件。第一个参数会指定入口，生成库时可以传入 <code>None</code>。第二个参数会指定目标平台，省略目标时编译器将会采用本机配置。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>let source = &quot;add :: (x, y) =&gt; x + y; main :: () =&gt; add(40)(2);&quot;;
+let program = eidosc::CheckedProgram::analyze(source)?;
+assert_eq!(program.interpret(&quot;main&quot;)?.trim(), &quot;42&quot;);
+let unit = program.compile_llvm(Some(&quot;main&quot;), None)?;
+</code></pre></div><p><a href="../source/src/parse/mod.rs.html">解析器</a>和<a href="../source/src/expand.rs.html">宏展开器</a>会产生供<a href="../source/src/check/mod.rs.html">检查器</a>使用的语法树。<a href="../source/src/eval/execute.rs.html">解释器</a>和<a href="control-flow.html">直接生成 LLVM IR 的后端</a>会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 <code>compile</code> 和 <code>Build::write</code> 仍然会使用 <a href="../source/src/native/mod.rs.html">Rust 源码后端</a>。<a href="../source/tasklist.md.html">任务清单</a>已经列出了该实现与<a href="../source/design/native.md.html">获批设计</a>之间的差距。</p>
+<h2 id="如何运行测试">如何运行测试</h2>
+<p>完整测试会调用 <code>rustc</code>、Clang 和 <code>llvm-as</code>。如果 Clang 不在搜索路径中，测试人员可以将 <code>CLANG</code> 环境变量设置为可执行文件的路径。因为两个后端的运行时代码都不属于编译器的 Rust 模块，所以我们会单独检查它们的格式。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo fmt --all --check
+rustfmt --edition 2024 --check src/native/runtime.rs src/native/registration.rs runtime/format.rs
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+</code></pre></div><p><a href="../source/tests/generated/ownership.rs.html">所有权测试</a>会为每个种子生成 64 组链表。测试程序会重新排列、复制或丢弃前八个节点中的数组，并且会保留从不同位置开始的后缀。独立的数组模型会计算修改结果和原后缀。测试会在开启和关闭节点复用时分别核对解释器和两种特化预算的原生结果，并且会核对 Rust 后端的结果。</p>
+<p><a href="../source/tests/generated.rs.html">随机测试</a>每次会对示例程序执行 512 次变异。对于通过类型检查的源码，<a href="../source/tests/generated/mutation.rs.html">变异测试</a>会检查格式化的幂等性，并且会调用 <code>llvm-as</code> 验证生成的 LLVM IR。我们可以通过环境变量 <code>LLVM_AS</code> 指定工具路径。测试会交替使用 0、1 和 4096 三种特化预算。编译器无法生成代码时，测试会保留失败阶段和诊断编号，并且会先按行再按 Unicode 字符缩减触发错误的输入。</p>
+<p>测试还会生成 32 个有类型的表达式，覆盖整数运算、递归数据类型、高阶多态、结构比较和惰性分支。<a href="../source/tests/generated/typed.rs.html">表达式生成器</a>还会生成包含多态数据、嵌套量化、局部闭包和提前返回的调用，并且会独立计算期望值和效果顺序。解释器、两种特化预算下的 LLVM 后端和 Rust 源码后端都会分别与期望值比较。测试失败时，<a href="../source/tests/generated/reduce.rs.html">缩减器</a>会先移除无关的测试函数，再用子表达式或绝对值更小的整数替换表达式树中的节点。缩减器每次都会重新计算结果和效果顺序，并且只会保留能复现相同失败阶段的修改。我们可以在 PowerShell 中使用下面的命令复现指定的一组输入。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$env:EIDOS_TEST_SEED = &quot;20261215&quot;
+cargo test --locked --test generated
+Remove-Item Env:EIDOS_TEST_SEED
+</code></pre></div><h2 id="程序入口如何确定类型">程序入口如何确定类型</h2>
+<p>编译器会先保留函数签名中可以推广的变量。因为可执行程序的入口没有调用者提供类型实参，所以<a href="../source/src/kind.rs.html">入口检查器</a>会为剩余的无约束值类型选用 <code>()</code>，并且会将未指定的效果行尾设为空行。局部表达式中无法再获得类型信息的单态变量也会使用这个规则。例如 <code>@typeName(None)</code> 在没有其他上下文时将会返回 <code>&quot;Option(())&quot;</code>。如果编译器仍然需要选择具体的协议实例，入口检查器将会报告 <code>E303</code>。</p>
+<p><a href="../source/src/check/local.rs.html">局部类型推断器</a>会一起检查同一个解构模式引入的名字。对于已经证明具有空效果行的右侧表达式，检查器会推广没有被外层环境或数值字面量限定的变量。函数和数据都已经支持这种推广。如果所有使用位置都要求同一个具体类型，编译器会直接采用这个类型。程序员可以在<a href="control-flow.html#%E7%BC%96%E8%AF%91%E5%99%A8%E6%80%8E%E6%A0%B7%E4%BC%A0%E9%80%92%E5%A4%9A%E6%80%81%E6%95%B0%E6%8D%AE">局部值示例</a>中查看不同类型的使用方式。</p>
+<h2 id="泛型函数如何比较值">泛型函数如何比较值</h2>
+<p><a href="../source/src/world/comparison.rs.html">类型检查器</a>已经可以从比较表达式推断约束。显式签名需要列出相应的约束。因为两个向量的逐通道比较会返回掩码，所以返回布尔值的通用比较函数不能直接接收向量。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>same :: a -&gt; a -&gt; bool where Equatable(a) { (x,y) =&gt; x == y }
+before :: a -&gt; a -&gt; bool where Ordered(a) { (x,y) =&gt; x &lt; y || same(x,y) }
+equalArrays :: Array(a) -&gt; Array(a) -&gt; bool where StructuralEq(a) { (xs,ys) =&gt; same(xs,ys) }
+</code></pre></div><p>数值、文本和布尔值已经支持 <code>Ordered</code>。这个约束也会满足 <code>Equatable</code> 的要求。数组、元组和代数数据类型的相等比较会检查当前值中实际存在的字段。字段类型需要满足 <code>StructuralEq</code>。当字段本身是向量时，只有所有通道都相等，字段比较才会返回真。</p>
+<p>至于相互调用的函数，<a href="../source/src/check/groups.rs.html">递归组的推断器</a>会先检查整个递归组，再统一确定数值字面量的类型，并且检查每个函数公开的约束。这样一来，调用者从任何一个函数进入递归组时，检查器都会核对组内用到的约束。</p>
+<h2 id="多个回调怎样共享效果行">多个回调怎样共享效果行</h2>
+<p><a href="../source/src/effects/application.rs.html">调用检查器</a>会先收集同一次应用中各个回调的效果，再确定签名中共享的效果行。下面的程序会把 <code>inc</code> 和 <code>trace</code> 按照不同的顺序传给 <code>combine</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>combine :: (i32 -&gt;{e} i32) -&gt; (i32 -&gt;{e} i32) -&gt; i32 -&gt;{e} i32 {
+    (f,g,x) =&gt; f(g(x))
+}
+inc :: (x) =&gt; x + 1;
+main :: () {
+    first := combine(inc);
+    second := combine(trace);
+    _ := trace(0);
+    (first(trace,1),second(inc,2))
+}
+</code></pre></div><p>因为创建 <code>first</code> 和 <code>second</code> 时还没有提供全部实参，所以这两个操作都不会执行 <code>combine</code> 的函数体。程序会先记录 <code>0</code>。随后，第一次完整调用会记录 <code>1</code>，第二次完整调用会记录 <code>3</code>，最后程序会返回 <code>(2, 3)</code>。两次调用都需要 <code>IO</code> 效果。</p>
+<p>说到返回函数的模式分支，<a href="../source/src/effects/join.rs.html">类型检查器</a>会保留所有分支可能产生的效果。如果返回的函数还会接收一个回调，那么该回调必须能被每个分支接受。例如，一个分支要求纯回调，另一个分支允许回调执行 <code>IO</code>，所以调用者只能传入纯回调。数组元素和 <code>orelse</code> 两侧的函数值也会按照这条规则确定共同的函数类型。</p>
+<p>至于嵌套的 <code>forall</code>，<a href="../source/tests/specialization.rs.html">特化测试</a>已经覆盖了内外层量化参数同名的情况。当部分应用的结果被用于不同类型时，<a href="../source/src/llvm/partial.rs.html">原生后端</a>会在对应的应用步骤建立调用表。因为剩余参数尚未提供，所以程序会保留已经求值的实参，并且会等到最后一个参数到达后再执行函数体。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#从源文件运行程序">从源文件运行程序</a><a href="#如何检查生成的机器指令">如何检查生成的机器指令</a><a href="#编译器怎样检查堆分配">编译器怎样检查堆分配</a><a href="#如何定位闭包分配和节点复用">如何定位闭包分配和节点复用</a><a href="#如何查询循环没有被向量化的原因">如何查询循环没有被向量化的原因</a><a href="#如何与-c-程序交换结构体">如何与 C 程序交换结构体</a><a href="#从示例了解语言功能">从示例了解语言功能</a><a href="#如何在-rust-项目中使用编译器">如何在 Rust 项目中使用编译器</a><a href="#如何运行测试">如何运行测试</a><a href="#程序入口如何确定类型">程序入口如何确定类型</a><a href="#泛型函数如何比较值">泛型函数如何比较值</a><a href="#多个回调怎样共享效果行">多个回调怎样共享效果行</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

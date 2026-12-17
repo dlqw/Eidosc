@@ -1,0 +1,329 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integer types and arithmetic · Eidos</title><meta name="description" content="Eidos documentation · Integer types and arithmetic">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../docs/arithmetic.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../en/playground.html">Playground</a><a href="../../en/examples.html">Examples</a><a href="../../en/docs/compiler.html">Documentation</a><a href="../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../docs/arithmetic.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Contents<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="Contents"><div><strong>Getting started</strong><a href="compiler.html" >Compiler guide</a><a href="projects.html" >Projects and dependencies</a></div><div><strong>Language</strong><a href="language.html" >Functions, types and modules</a><a href="macros.html" >Macros and reflection</a><a href="arithmetic.html" aria-current="page">Integer types and arithmetic</a><a href="api.html" >Standard library</a></div><div><strong>Examples</strong><a href="game-tui.html" >Ion Relay</a><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> Integer types and arithmetic</div><h1 id="integer-widths-overflow-and-rounding">Integer widths, overflow and rounding</h1>
+<p>Run the <a href="../source/examples/arithmetic.eidos.html">arithmetic example</a> from the repository root. It scales two bytes and brightens four pixels.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- run examples/arithmetic.eidos
+</code></pre></div><p>The program prints the following result.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>((Some(84), 84), (None, 255), [20, 120, 255, 255], 7.0)
+</code></pre></div><h2 id="overflow-policies">Overflow policies</h2>
+<p>Ordinary integer addition, subtraction and multiplication wrap at the operand width. Multiplying <code>200</code> by <code>2</code> as <code>u8</code> gives <code>144</code>. Use a checked or saturating operation when wrapping is unsuitable.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Detect overflow</th>
+<th>Clamp to range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Addition</td>
+<td><code>checkedAdd(x, y)</code></td>
+<td><code>saturatingAdd(x, y)</code></td>
+</tr>
+<tr>
+<td>Subtraction</td>
+<td><code>checkedSub(x, y)</code></td>
+<td><code>saturatingSub(x, y)</code></td>
+</tr>
+<tr>
+<td>Multiplication</td>
+<td><code>checkedMul(x, y)</code></td>
+<td><code>saturatingMul(x, y)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Both arguments must have the same type. Checked functions return <code>Some(result)</code> on success and <code>None</code> on overflow. Saturating functions return the closest representable value.</p>
+<p>Checked vector arithmetic returns one option for the entire vector. One overflowing lane returns <code>None</code>. Saturating arithmetic clamps each lane independently. The last pixel in the example stops at 255.</p>
+<h2 id="choosing-a-width">Choosing a width</h2>
+<p>Write <code>iN</code> for a signed integer and <code>uN</code> for an unsigned integer. The decimal width ranges from 1 to 65,535. Zero and leading zeros are invalid.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Minimum</th>
+<th>Maximum</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>i1</code></td>
+<td>−1</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>u1</code></td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>i7</code></td>
+<td>−64</td>
+<td>63</td>
+</tr>
+<tr>
+<td><code>u24</code></td>
+<td>0</td>
+<td>16,777,215</td>
+</tr>
+<tr>
+<td><code>i65</code></td>
+<td>−18,446,744,073,709,551,616</td>
+<td>18,446,744,073,709,551,615</td>
+</tr>
+</tbody>
+</table></div>
+<p>Signed integers use two's complement. Literals must fit their contextual type and default to <code>i32</code>. Division truncates toward zero. A nonzero remainder has the sign of the dividend. Division and remainder both fail when the divisor is zero or when dividing the minimum signed value by negative one.</p>
+<p>The <a href="../source/examples/integer_widths.eidos.html">width example</a> applies a width-polymorphic function to a 24-bit value.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">twice</b> <b class="op">::</b> <b class="type">UInt</b>(n) <b class="op">-&gt;</b> <b class="type">UInt</b>(n) {
+    (x) <b class="op">=&gt;</b> x + x,
+}
+
+<b class="fn">sample</b> <b class="op">::</b> <b class="type">u24</b> <b class="op">-&gt;</b> (<b class="type">u24</b>, <b class="type">Option</b>(<b class="type">u24</b>), <b class="type">u24</b>) {
+    (x) <b class="op">=&gt;</b> (<b class="fn">twice</b>(x), checkedAdd(x, x), saturatingAdd(x, x)),
+}
+</code></pre></div><p>Doubling 8,388,608 exceeds <code>u24</code> by one, so <code>sample(8388608)</code> returns <code>(0, None, 16777215)</code>. The same program squares 2 to the power of 128 using <code>u257</code>. Compare the interpreter and native results with these commands.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- interpret examples/integer_widths.eidos
+cargo run --locked -- run examples/integer_widths.eidos
+</code></pre></div><p>A generic literal must fit every permitted width. <code>UInt(n)</code> admits <code>x + 1</code> because even <code>u1</code> can represent one. The same expression is invalid for unconstrained <code>Int(n)</code> because <code>i1</code> represents only negative one and zero.</p>
+<p>Width determines range. Alignment also affects array stride. Only ABI-compatible integer types can cross the C interface directly. Integer SIMD lanes have widths of 8, 16, 32 or 64 bits.</p>
+<p><code>isize</code> and <code>usize</code> use the target's pointer width. <code>Integer(a)</code> and <code>Floating(a)</code> allow the respective scalar and vector operations. A user protocol with the same name follows normal scope rules and cannot add built-in arithmetic to new types.</p>
+<h2 id="converting-integers">Converting integers</h2>
+<p>The <a href="../source/examples/integer_bytes.eidos.html">byte conversion example</a> parses <code>1193046</code> as <code>u24</code>, writes the big-endian bytes <code>[18, 52, 86]</code> and reads the value back. Converting it to <code>u8</code> illustrates three narrowing policies.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Rule</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Int.checkedCast</code></td>
+<td>Require exact representation in the target type.</td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td><code>Int.wrapCast</code></td>
+<td>Keep low bits on narrowing. On widening, extend according to source signedness before interpreting the target bits.</td>
+<td><code>86</code></td>
+</tr>
+<tr>
+<td><code>Int.saturatingCast</code></td>
+<td>Clamp to the nearest target bound.</td>
+<td><code>255</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>The result type determines the integer type of <code>Int.minValue()</code> and <code>Int.maxValue()</code>. <code>Int.width(x)</code> returns the number of value bits as <code>usize</code>. <code>Int.bitAnd</code>, <code>Int.bitOr</code>, <code>Int.bitXor</code> and <code>Int.bitNot</code> operate only within that width.</p>
+<p><code>Int.shiftLeft(x, n)</code> and <code>Int.shiftRight(x, n)</code> take a <code>usize</code> count. A left shift drops high bits and fills with zeros. A right shift fills with zeros for unsigned integers and the sign bit for signed integers. At or beyond the width, right-shifting a negative value produces negative one. All other cases produce zero.</p>
+<h2 id="parsing-and-byte-order">Parsing and byte order</h2>
+<p><code>Int.toBytesLE</code> and <code>Int.toBytesBE</code> use little-endian and big-endian order respectively. Round the width up to whole bytes. Unused high bits are zero, so negative one as <code>i9</code> becomes <code>[1, 255]</code> in big-endian order. <code>Int.fromBytesLE</code> and <code>Int.fromBytesBE</code> return <code>None</code> for a wrong length or nonzero padding.</p>
+<p><code>Int.parse</code> accepts ASCII decimal digits, leading zeros and an initial plus. Only signed types accept a minus sign. Errors identify the first invalid UTF-8 byte offset from zero. <code>parseInt</code> returns <code>Option(i32)</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Input and type</th>
+<th>Result</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;-64&quot;</code> as <code>i7</code></td>
+<td><code>Ok(-64)</code></td>
+<td>Lower bound.</td>
+</tr>
+<tr>
+<td><code>&quot;&quot;</code> as <code>i7</code></td>
+<td><code>Err(Int.EmptyInput)</code></td>
+<td>Empty input.</td>
+</tr>
+<tr>
+<td><code>&quot;+&quot;</code> as <code>i7</code></td>
+<td><code>Err(Int.InvalidDigit(1))</code></td>
+<td>Missing digit after sign.</td>
+</tr>
+<tr>
+<td><code>&quot;1 &quot;</code> as <code>u24</code></td>
+<td><code>Err(Int.InvalidDigit(1))</code></td>
+<td>Unexpected space.</td>
+</tr>
+<tr>
+<td><code>&quot;64&quot;</code> as <code>i7</code></td>
+<td><code>Err(Int.Overflow(1))</code></td>
+<td>The second digit takes the value above 63.</td>
+</tr>
+<tr>
+<td><code>&quot;-0&quot;</code> as <code>u24</code></td>
+<td><code>Err(Int.NegativeUnsigned)</code></td>
+<td>Unsigned target with a minus sign.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Serialize</code> writes every decimal digit. <a href="../source/tests/semantics.rs.html">Tests</a> cover records containing <code>u257</code> arrays. A JSON consumer that converts those numbers to floating point can lose precision.</p>
+<h2 id="native-implementation">Native implementation</h2>
+<p>The <a href="../source/runtime/integer.rs.html">runtime</a> processes little-endian 32-bit words and handles a partial high word separately. Comparisons mask padding. External byte conversion still validates it.</p>
+<p>Both native backends perform software division on magnitudes and restore signs afterward. For a one-word divisor the runtime divides from the high word downward. For a wider divisor it normalizes the top bit to bit 31, estimates each quotient digit from two high dividend words, corrects overestimates and shifts the remainder back. It reuses caller-provided buffers.</p>
+<p>The <a href="../source/tests/fixtures/wide_division.eidos.html">widest division test</a> checks signed remainders and reconstruction. The <a href="../source/tests/fixtures/integer_layout.eidos.html">layout test</a> reads fields of different widths across module boundaries.</p>
+<h3 id="verify-every-width">Verify every width</h3>
+<p>The <a href="../source/tests/integers/verify.py.html">verification script</a> calls the <a href="../source/runtime/format.rs.html">native runtime</a> through its C interface and uses Python integers as an independent reference. It sets padding bits and checks both signs at every width. The cases cover division and remainder, wrapped and saturated products, wrapped addition, saturated subtraction, zero divisors, minimum divided by negative one and overflow flags.</p>
+<p>The Windows x86_64 reference run covered 786,420 calls over 131,070 types. The script uses a fixed seed and samples inputs for each type. The <a href="../source/tests/integers.rs.html">integer tests</a> exhaust all input pairs for widths 1 through 8.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>New-Item -ItemType Directory -Path target -Force | Out-Null
+rustc --edition=2024 --crate-name=eidos_format --crate-type=cdylib -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Clto=fat -o target/wide-verify.dll runtime/format.rs
+if ($LASTEXITCODE) { throw &quot;Cannot build the native runtime&quot; }
+python -B tests/integers/verify.py target/wide-verify.dll
+cargo test --locked --test integers
+</code></pre></div><h2 id="integers-that-grow-at-runtime">Integers that grow at runtime</h2>
+<p>Use <a href="../source/stdlib/bigint.eidos.html"><code>BigInt.BigInt</code></a> when a fixed width is impractical. The <a href="../source/examples/bigint.eidos.html">example</a> multiplies, divides and serializes large signed values.</p>
+<p><code>BigInt.parse</code> accepts signed decimal text and follows <code>Int.ParseError</code> conventions for syntax and byte offsets. It removes leading zeros and normalizes negative zero. <code>BigInt.toText</code> and <code>serialize</code> preserve all significant digits.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BigInt.fromInt(x)</code></td>
+<td>Convert a fixed-width integer exactly.</td>
+</tr>
+<tr>
+<td><code>BigInt.checkedCast(x)</code></td>
+<td>Return <code>None</code> outside the target range.</td>
+</tr>
+<tr>
+<td><code>BigInt.wrapCast(x)</code></td>
+<td>Wrap at the target width.</td>
+</tr>
+<tr>
+<td><code>BigInt.saturatingCast(x)</code></td>
+<td>Clamp to the target range.</td>
+</tr>
+<tr>
+<td><code>BigInt.compare(x, y)</code></td>
+<td>Return -1, 0 or 1 for less than, equal or greater than.</td>
+</tr>
+<tr>
+<td><code>BigInt.add</code>, <code>BigInt.subtract</code> and <code>BigInt.multiply</code></td>
+<td>Compute the exact sum, difference or product.</td>
+</tr>
+<tr>
+<td><code>BigInt.divRem(x, y)</code></td>
+<td>Return a quotient truncated toward zero and a remainder with the dividend's sign or zero.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>BigInt.divide</code> returns only the quotient and <code>BigInt.remainder</code> only the remainder. All three operations return <code>Err(BigInt.DivisionByZero)</code> for a zero divisor.</p>
+<p><a href="../source/stdlib/bigint.eidos.html">Long division</a> uses base one billion. A single-digit divisor fits each step into a <code>u64</code> calculation. Otherwise the algorithm scales both operands until the divisor's leading digit is at least half the base. It estimates the quotient from the two leading dividend digits, corrects overestimates using the full divisor and rescales the remainder.</p>
+<h2 id="decimal-precision">Decimal precision</h2>
+<p><a href="../source/stdlib/decimal.eidos.html">Decimal</a> stores a signed <code>BigInt.BigInt</code> coefficient and a <code>usize</code> scale. <code>&quot;1.2300&quot;</code> has coefficient 12300 and scale 4. Serialization preserves the trailing zeros. <code>Decimal.compare</code> aligns scales, so <code>1.23</code> and <code>1.2300</code> compare equal.</p>
+<p><code>Decimal.parse</code> accepts an optional sign, digits and an optional fractional part. A decimal point requires digits on both sides. Whitespace and exponents are invalid. <code>InvalidDigit</code> reports a zero-based UTF-8 byte offset. A lone sign or trailing point places the error at end of input.</p>
+<p>Run the <a href="../source/examples/decimal.eidos.html">decimal example</a> to compare the rounding policies.</p>
+<div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- run examples/decimal.eidos
+</code></pre></div><p><code>Decimal.divide</code> and <code>Decimal.rescale</code> take a target scale. <code>Decimal.roundSignificant</code> leaves values alone when they already fit. At two significant digits, <code>HalfEven</code> rounds <code>-0.000125</code> to <code>-0.00012</code> and <code>12345</code> to <code>12000</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Rounding mode</th>
+<th>Inexact result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Decimal.TowardZero</code></td>
+<td>Round toward zero.</td>
+</tr>
+<tr>
+<td><code>Decimal.AwayFromZero</code></td>
+<td>Round away from zero.</td>
+</tr>
+<tr>
+<td><code>Decimal.Floor</code></td>
+<td>Round toward negative infinity.</td>
+</tr>
+<tr>
+<td><code>Decimal.Ceiling</code></td>
+<td>Round toward positive infinity.</td>
+</tr>
+<tr>
+<td><code>Decimal.HalfUp</code></td>
+<td>Round to nearest, breaking ties away from zero.</td>
+</tr>
+<tr>
+<td><code>Decimal.HalfDown</code></td>
+<td>Round to nearest, breaking ties toward zero.</td>
+</tr>
+<tr>
+<td><code>Decimal.HalfEven</code></td>
+<td>Round to nearest, breaking ties toward the even digit.</td>
+</tr>
+<tr>
+<td><code>Decimal.Exact</code></td>
+<td>Return <code>Err(Decimal.Inexact)</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Decimal.toBigInt</code> and <code>Decimal.toInt</code> round to an integer first. The latter can return <code>Err(Decimal.Overflow)</code>. Other errors include <code>DivisionByZero</code>, <code>ZeroPrecision</code> and <code>ScaleOverflow</code>. Available memory limits practical precision.</p>
+<h2 id="floating-point-rounding">Floating-point rounding</h2>
+<p><code>x * y + z</code> rounds twice. <code>fma(x, y, z)</code> rounds only the final result for <code>f32</code>, <code>f64</code> and their vector types. A target without fused instructions may use the system math library.</p>
+<p>The <a href="../source/src/llvm/arithmetic.rs.html">LLVM backend</a> preserves this distinction. <a href="../source/tests/semantics.rs.html">Semantic tests</a> compare the interpreter, compile-time evaluator and native code. A separate <a href="../source/tests/fixtures/arithmetic.c.html">C reference</a> checks all pairs of 8-bit inputs.</p>
+<h2 id="boundary-cases">Boundary cases</h2>
+<p>The <a href="../source/stdlib/math.eidos.html">math module</a> includes these integer operations.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Int.checkedAbs</code></td>
+<td>Return <code>None</code> for an unrepresentable magnitude.</td>
+</tr>
+<tr>
+<td><code>Int.gcd</code> and <code>Int.lcm</code></td>
+<td>Nonnegative results, <code>Some(0)</code> for two zeros and <code>None</code> on overflow.</td>
+</tr>
+<tr>
+<td><code>Int.pow</code> and <code>Int.checkedPow</code></td>
+<td>Take a <code>usize</code> exponent. The first wraps and the second returns <code>None</code> on overflow. The checked zeroth power of <code>i1</code> is <code>None</code> because one does not fit.</td>
+</tr>
+<tr>
+<td><code>Int.sqrt</code></td>
+<td>Return <code>None</code> for negative input, otherwise the integer square root.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Ord.min</code> and <code>Ord.max</code> preserve NaN. <code>Ord.clamp(lo, hi, x)</code> clamps to a closed interval. Reversed bounds or a NaN argument return <code>None</code>.</p>
+</article>
+      <aside class="outline"><strong>On this page</strong><a href="#overflow-policies">Overflow policies</a><a href="#choosing-a-width">Choosing a width</a><a href="#converting-integers">Converting integers</a><a href="#parsing-and-byte-order">Parsing and byte order</a><a href="#native-implementation">Native implementation</a><a href="#integers-that-grow-at-runtime">Integers that grow at runtime</a><a href="#decimal-precision">Decimal precision</a><a href="#floating-point-rounding">Floating-point rounding</a><a href="#boundary-cases">Boundary cases</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,153 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>design/metaprogramming.md · Eidos</title><meta name="description" content="Eidos · design/metaprogramming.md">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>design/metaprogramming.md</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1"># 元编程与内核的边界</span>
+<span id="L2"></span>
+<span id="L3">## 1. 库作者可以扩展哪些部分</span>
+<span id="L4"></span>
+<span id="L5">我们希望库作者能够为新领域提供自然的写法，并且让使用这些库的程序员仍然能够读懂生成的代码。因此，编译器将会提供带作用域的语法对象、受限的编译期求值器和只读的类型反射接口。标准库将会使用与第三方库相同的接口。</span>
+<span id="L6"></span>
+<span id="L7">| 所在位置 | 该位置将会承担的职责 | 选择依据 |</span>
+<span id="L8">| --- | --- | --- |</span>
+<span id="L9">| 普通函数库 | 库将会定义 `map`、`fold`、解析组合子和容器算法。 | 因为参数求值规则已经足够，所以调用方无需引入宏。 |</span>
+<span id="L10">| 语法宏 | 标准库将会实现管道、短路条件、推导式、顺序绑定和领域语法。 | 因为这些写法可能需要引入绑定或者延迟某个表达式，所以宏必须能读取尚未求值的语法。 |</span>
+<span id="L11">| 声明宏 | 库将会生成协议实现、记录访问器、序列化代码和结构化诊断。 | 因为这些实现依赖字段和构造器，所以宏需要读取已经解析的声明。 |</span>
+<span id="L12">| 带类型的表达式宏 | 库将会根据具体类型生成格式化代码、固定维度的计算和向量操作。 | 因为这些操作需要类型信息，所以宏将在实参类型已经确定后展开。 |</span>
+<span id="L13">| 编译器与内核 | 编译器将会负责作用域、类型与效果检查、模式覆盖检查、内存安全和原生操作的合法性。 | 因为所有扩展都必须经过同一套检查，所以这些判断将由编译器保留。 |</span>
+<span id="L14"></span>
+<span id="L15">## 2. 表达式宏如何保存求值顺序</span>
+<span id="L16"></span>
+<span id="L17">假设程序员需要把某个计算结果同时用于两个字段。下面的宏将会生成一个局部绑定，使有副作用的实参也只求值一次。</span>
+<span id="L18"></span>
+<span id="L19">```text</span>
+<span id="L20">duplicate :: macro Syntax(Expr) -&gt; Syntax(Expr) {</span>
+<span id="L21">    (input) =&gt; quote { saved := $input; (saved, saved) },</span>
+<span id="L22">}</span>
+<span id="L23"></span>
+<span id="L24">demo :: i32 -&gt;{IO} (i32, i32) {</span>
+<span id="L25">    (saved) =&gt; @duplicate(trace(saved)),</span>
+<span id="L26">}</span>
+<span id="L27">```</span>
+<span id="L28"></span>
+<span id="L29">当程序调用 `demo(7)` 时，程序将会记录一次 `7` 并且返回 `(7, 7)`。为了便于阅读，展开查看器会用不同的后缀展示两个绑定。</span>
+<span id="L30"></span>
+<span id="L31">```text</span>
+<span id="L32">demo :: i32 -&gt;{IO} (i32, i32) {</span>
+<span id="L33">    (saved_0) =&gt; {</span>
+<span id="L34">        saved_1 := trace(saved_0);</span>
+<span id="L35">        (saved_1, saved_1)</span>
+<span id="L36">    },</span>
+<span id="L37">}</span>
+<span id="L38">```</span>
+<span id="L39"></span>
+<span id="L40">`quote` 引入的局部名称将会获得新的作用域标识，自由名称将会在宏定义处解析。`$input` 插入的语法将会保留调用处的作用域。编译器会记录原始位置与展开位置之间的对应关系。宏作者如果确实需要引入可供用户引用的绑定，必须从调用处接收绑定标识符，并且显式使用绑定接口。</span>
+<span id="L41"></span>
+<span id="L42">至于领域语法，`@name{...}` 将会把平衡分隔符内的词法树传给宏。宏能够解析自己的局部语法，但是无法修改调用方所在模块的运算符优先级。标准库可以用这个机制提供 `@do{...}`。如果将来要允许省略 `@`，解析器也必须能在导入宏之前确定语法区域。</span>
+<span id="L43"></span>
+<span id="L44">### 顺序绑定如何利用高阶类型</span>
+<span id="L45"></span>
+<span id="L46">我们可以用下面的协议和标准库宏组合两次可能失败的计算。因为 `Result(err)` 仍然可以接受一个类型参数，所以相同的宏也可以用于其他实现了 `Bind` 的类型构造器。</span>
+<span id="L47"></span>
+<span id="L48">```text</span>
+<span id="L49">Bind :: protocol(m: Type -&gt; Type) {</span>
+<span id="L50">    bind: m(a) -&gt; (a -&gt; m(b)) -&gt; m(b);</span>
+<span id="L51">}</span>
+<span id="L52"></span>
+<span id="L53">impl Bind(Result(err)) {</span>
+<span id="L54">    bind :: match {</span>
+<span id="L55">        (Err(reason), _) =&gt; Err(reason),</span>
+<span id="L56">        (Ok(x), next)    =&gt; next(x),</span>
+<span id="L57">    }</span>
+<span id="L58">}</span>
+<span id="L59"></span>
+<span id="L60">loadPort :: (input) {</span>
+<span id="L61">    @do{</span>
+<span id="L62">        raw &lt;- parseNumber(input);</span>
+<span id="L63">        port &lt;- validatePort(raw);</span>
+<span id="L64">        Ok(port)</span>
+<span id="L65">    }</span>
+<span id="L66">}</span>
+<span id="L67">```</span>
+<span id="L68"></span>
+<span id="L69">这里假定 `parseNumber` 与 `validatePort` 会返回具有相同错误类型的 `Result` 值。宏将会从最后一行开始展开，每次把剩余表达式放入一个匿名函数中。第一次计算失败时，`bind` 的第一个分支将会直接返回失败原因，所以程序不会执行校验。</span>
+<span id="L70"></span>
+<span id="L71">```text</span>
+<span id="L72">loadPort :: (input) {</span>
+<span id="L73">    bind(parseNumber(input), fn(raw) {</span>
+<span id="L74">        bind(validatePort(raw), fn(port) { Ok(port) })</span>
+<span id="L75">    })</span>
+<span id="L76">}</span>
+<span id="L77">```</span>
+<span id="L78"></span>
+<span id="L79">当调用方只需要在 `Result` 失败时返回同一个错误时，调用方还可以使用[后缀问号](sugar.md)把函数体简写为 `validatePort(parseNumber(input)?)`。至于一般的 `Bind` 协议，`@do` 会引入普通的局部绑定和调用。编译器仍然会通过 `Bind` 检查计算的类型，并且在两个错误类型不相容时标出对应的绑定行。</span>
+<span id="L80"></span>
+<span id="L81">## 3. 声明宏如何生成高阶类型的实例</span>
+<span id="L82"></span>
+<span id="L83">我们接下来先解析[读数示例](../README.md)的类型声明，再运行 `@derive(Functor)`。宏将会得到类型的标识、参数种类、构造器及可见字段，并且通过声明构造接口生成如下代码。</span>
+<span id="L84"></span>
+<span id="L85">```text</span>
+<span id="L86">impl Functor(Reading) {</span>
+<span id="L87">    map :: match {</span>
+<span id="L88">        (_, Missing(reason)) =&gt; Missing(reason),</span>
+<span id="L89">        (g, Measured(value)) =&gt; Measured(g(value)),</span>
+<span id="L90">    }</span>
+<span id="L91">}</span>
+<span id="L92">```</span>
+<span id="L93"></span>
+<span id="L94">派生器将会把最后一个类型参数作为映射对象，并且保持其他参数不变。下表中的 `a` 代表该参数，`g` 的类型为 `a -&gt; b`。</span>
+<span id="L95"></span>
+<span id="L96">| 字段类型 | 派生器将会生成的操作 |</span>
+<span id="L97">| --- | --- |</span>
+<span id="L98">| `Reason` | 因为字段与 `a` 无关，所以派生器将会直接保留字段。 |</span>
+<span id="L99">| `a` | 派生器将会生成 `g(value)`。 |</span>
+<span id="L100">| `List(Option(a))` | 派生器将会生成 `map(map(g), value)`，并且检查两层实例。 |</span>
+<span id="L101">| `f(a)` | 派生器将会把 `Functor(f)` 加入实例的前提。 |</span>
+<span id="L102">| `Tree(a)` 在 `Tree` 自身的递归字段中出现。 | 派生器将会递归调用当前正在定义的实现，实例解析器无需再次搜索同一个目标。 |</span>
+<span id="L103">| `a -&gt; i32` | 因为现有的 `g` 无法把输入的 `b` 变回 `a`，所以派生器将会报告 `E501`，并且标出该字段。 |</span>
+<span id="L104">| `Pair(a, a)` | 如果字段的可见结构允许逐个映射，派生器将会转换两个位置。对于只公开最后一个参数的抽象构造器，派生器将会要求作者提供相应的映射操作。 |</span>
+<span id="L105"></span>
+<span id="L106">派生器无法证明转换合法时，编译器将会指出未能转换的类型位置。作者可以提供手写实例。若手写实例与派生实例同时存在，编译器将会按普通的实例冲突规则拒绝该模块。</span>
+<span id="L107"></span>
+<span id="L108">## 4. 编译器何时运行宏</span>
+<span id="L109"></span>
+<span id="L110">| 阶段 | 编译器将会允许的输入与输出 | 编译器将会拒绝的操作 |</span>
+<span id="L111">| --- | --- | --- |</span>
+<span id="L112">| 加载宏依赖时 | 编译器将会先编译宏定义及其编译期依赖。 | 编译器将会报告跨阶段的依赖环，并且给出完整的依赖路径。 |</span>
+<span id="L113">| 展开语法时 | 宏将会把词法树或者语法对象转换成普通表达式和声明。 | 宏无法访问尚未推断的局部变量类型。 |</span>
+<span id="L114">| 收集类型声明后 | 声明宏将会读取已经确定的类型形状，并且生成声明。编译器随后会检查名称和实例是否冲突。 | 宏无法修改已经存在的声明，也无法读取其他模块的私有字段。 |</span>
+<span id="L115">| 检查函数体时 | 带类型的宏将会先按其公开签名约束实参和结果，再根据已经确定的信息生成一个表达式。 | 如果宏需要依靠自己的展开结果来推断输入类型，编译器将会报告 `E502`。宏也无法在此时追加全局实例。 |</span>
+<span id="L116">| 展开结束后 | 编译器将会在调用方的权限范围内重新检查生成的程序，并且保留诊断来源。 | 宏生成的代码无法绕过效果检查，或者自行获得执行不安全操作的权限。 |</span>
+<span id="L117"></span>
+<span id="L118">例如，`@lanesOf(v)` 可以通过只读接口查询 `v` 的类型 `Simd(f32, 8)` 并且生成整数 `8`。如果宏承诺按值接收 `v`，编译器就会先为实参生成一次局部绑定，即使生成的表达式只会读取类型信息。只有明确接收语法对象的宏才能控制实参的求值次数。</span>
+<span id="L119"></span>
+<span id="L120">编译期求值器将会运行经过检查的纯函数，并且提供显式的语法构造、诊断与反射操作。编译器将会禁止直接访问系统时钟、网络、环境变量和任意文件。包中声明的资源将会按内容摘要参与缓存。缓存键也会包含宏实现、输入语法、可见接口、目标信息和语言版本。缓存命中后，编译器会重新分配本次展开的作用域标识。</span>
+<span id="L121"></span>
+<span id="L122">因为递归宏可能不会终止，所以编译器将会分别限制展开深度、求值步数和生成节点数。如果宏超出预算，编译器将会报告 `E503`，并且展示调用位置、宏定义位置及消耗预算最多的展开路径。编译器不会把未完成的结果交给后端。</span>
+<span id="L123"></span>
+<span id="L124">## 5. 标准库如何开始编译</span>
+<span id="L125"></span>
+<span id="L126">第一次构建时，Rust 前端将会直接识别函数、代数数据类型、签名、模块、协议声明、引用语法和宏调用。随后，编译器将会使用内核解释器执行已经检查的基础宏。标准库的其他模块才能使用这些宏生成更丰富的接口。因为编译器会单独编译宏依赖，所以编写派生器无需预先拥有它将要生成的实例。</span>
+<span id="L127"></span>
+<span id="L128">我们将会通过展开前后的类型、效果、名称解析结果及求值轨迹来评审宏。至于是否值得把某个库扩展提升为固定语法，我们会先检查该扩展能否在现有的宏接口下保留诊断位置和独立解析能力。</span>
+<span id="L129"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

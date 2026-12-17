@@ -1,0 +1,120 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/representation/constructors.rs · Eidos</title><meta name="description" content="Eidos · src/representation/constructors.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/representation/constructors.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! A polymorphic conversion preserves constructor tags. Track the concrete</span>
+<span id="L2">//! conversions implied by each field, including when one conversion produces</span>
+<span id="L3">//! the input to another. Pending edges are activated by their source tags.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">#[derive(Default, Debug, Clone)]</span>
+<span id="L7">pub(crate) struct Constructors(BTreeMap&lt;Ty, BTreeSet&lt;usize&gt;&gt;);</span>
+<span id="L8"></span>
+<span id="L9">type Edge = (Ty, Ty, usize);</span>
+<span id="L10"></span>
+<span id="L11">#[derive(Default)]</span>
+<span id="L12">struct Graph {</span>
+<span id="L13">    pending: Vec&lt;Edge&gt;,</span>
+<span id="L14">    seen: BTreeSet&lt;(Ty, Ty)&gt;,</span>
+<span id="L15">    waiting: BTreeMap&lt;(Ty, usize), Vec&lt;Edge&gt;&gt;,</span>
+<span id="L16">}</span>
+<span id="L17"></span>
+<span id="L18">impl Constructors {</span>
+<span id="L19">    pub fn register(&amp;mut self, t: &amp;Ty, tag: usize) -&gt; bool {</span>
+<span id="L20">        self.0.entry(t.canonical_binders()).or_default().insert(tag)</span>
+<span id="L21">    }</span>
+<span id="L22"></span>
+<span id="L23">    pub fn contains(&amp;self, t: &amp;Ty, tag: usize) -&gt; bool {</span>
+<span id="L24">        self.0</span>
+<span id="L25">            .get(&amp;t.canonical_binders())</span>
+<span id="L26">            .is_some_and(|set| set.contains(&amp;tag))</span>
+<span id="L27">    }</span>
+<span id="L28"></span>
+<span id="L29">    pub fn propagate(</span>
+<span id="L30">        &amp;mut self,</span>
+<span id="L31">        w: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L32">        roots: impl Iterator&lt;Item = Edge&gt;,</span>
+<span id="L33">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L34">        let mut graph = Graph::default();</span>
+<span id="L35">        graph.pending.extend(roots);</span>
+<span id="L36">        while let Some((a, z, at)) = graph.pending.pop() {</span>
+<span id="L37">            if a == z || a.root() != z.root() || !graph.seen.insert((a.clone(), z.clone())) {</span>
+<span id="L38">                continue;</span>
+<span id="L39">            }</span>
+<span id="L40">            a.check_instantiation(&quot;conversion source&quot;, at)?;</span>
+<span id="L41">            z.check_instantiation(&quot;conversion target&quot;, at)?;</span>
+<span id="L42">            if let (Ty::Tuple(xs), Ty::Tuple(ys)) = (&amp;a, &amp;z) {</span>
+<span id="L43">                graph.pending.extend(</span>
+<span id="L44">                    xs.iter()</span>
+<span id="L45">                        .cloned()</span>
+<span id="L46">                        .zip(ys.iter().cloned())</span>
+<span id="L47">                        .map(|(x, y)| (x, y, at)),</span>
+<span id="L48">                );</span>
+<span id="L49">            } else if a.root() == &quot;Array&quot; {</span>
+<span id="L50">                graph</span>
+<span id="L51">                    .pending</span>
+<span id="L52">                    .push((a.parts().1[0].clone(), z.parts().1[0].clone(), at));</span>
+<span id="L53">            } else if matches!(a.root(), &quot;Graph&quot; | &quot;NodeId&quot;) {</span>
+<span id="L54">                graph</span>
+<span id="L55">                    .pending</span>
+<span id="L56">                    .push((storage(w, &amp;a, at)?, storage(w, &amp;z, at)?, at));</span>
+<span id="L57">            } else if let Some(d) = w.data.get(a.root()) {</span>
+<span id="L58">                for (tag, (_, fields)) in d.variants.iter().enumerate() {</span>
+<span id="L59">                    if fields.is_empty() {</span>
+<span id="L60">                        continue;</span>
+<span id="L61">                    }</span>
+<span id="L62">                    if !d.recursive || self.contains(&amp;a, tag) {</span>
+<span id="L63">                        self.activate(w, &amp;mut graph, tag, (a.clone(), z.clone(), at));</span>
+<span id="L64">                    } else {</span>
+<span id="L65">                        graph</span>
+<span id="L66">                            .waiting</span>
+<span id="L67">                            .entry((a.canonical_binders(), tag))</span>
+<span id="L68">                            .or_default()</span>
+<span id="L69">                            .push((a.clone(), z.clone(), at));</span>
+<span id="L70">                    }</span>
+<span id="L71">                }</span>
+<span id="L72">            }</span>
+<span id="L73">        }</span>
+<span id="L74">        Ok(())</span>
+<span id="L75">    }</span>
+<span id="L76"></span>
+<span id="L77">    fn activate(&amp;mut self, w: &amp;LayoutContext&lt;'_&gt;, graph: &amp;mut Graph, tag: usize, edge: Edge) {</span>
+<span id="L78">        let mut ready = vec![edge];</span>
+<span id="L79">        while let Some((a, z, at)) = ready.pop() {</span>
+<span id="L80">            let d = &amp;w.data[a.root()];</span>
+<span id="L81">            if d.recursive</span>
+<span id="L82">                &amp;&amp; self.register(&amp;z, tag)</span>
+<span id="L83">                &amp;&amp; let Some(edges) = graph.waiting.remove(&amp;(z.canonical_binders(), tag))</span>
+<span id="L84">            {</span>
+<span id="L85">                ready.extend(edges);</span>
+<span id="L86">            }</span>
+<span id="L87">            let fields = &amp;d.variants[tag].1;</span>
+<span id="L88">            let source = FieldLayout::new(d, &amp;a).fields(w, fields);</span>
+<span id="L89">            let target = FieldLayout::new(d, &amp;z).fields(w, fields);</span>
+<span id="L90">            graph</span>
+<span id="L91">                .pending</span>
+<span id="L92">                .extend(source.into_iter().zip(target).map(|(x, y)| (x, y, at)));</span>
+<span id="L93">        }</span>
+<span id="L94">    }</span>
+<span id="L95">}</span>
+<span id="L96"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

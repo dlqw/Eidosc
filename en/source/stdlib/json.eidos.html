@@ -1,0 +1,450 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/json.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/json.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/json.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/json.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/json.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Json :: module {</span>
+<span id="L2">    pub kind :: Value -&gt; Kind {</span>
+<span id="L3">        (NullValue(_)) =&gt; Null,</span>
+<span id="L4">        (BooleanValue(_, _)) =&gt; Boolean,</span>
+<span id="L5">        (Numeric(_, _)) =&gt; Number,</span>
+<span id="L6">        (StringValue(_, _)) =&gt; String,</span>
+<span id="L7">        (Elements(_, _)) =&gt; Sequence,</span>
+<span id="L8">        (Members(_, _, _)) =&gt; Object,</span>
+<span id="L9">    }</span>
+<span id="L10"></span>
+<span id="L11">    pub position :: Value -&gt; usize {</span>
+<span id="L12">        (NullValue(i)) =&gt; i,</span>
+<span id="L13">        (BooleanValue(i, _)) =&gt; i,</span>
+<span id="L14">        (Numeric(i, _)) =&gt; i,</span>
+<span id="L15">        (StringValue(i, _)) =&gt; i,</span>
+<span id="L16">        (Elements(i, _)) =&gt; i,</span>
+<span id="L17">        (Members(i, _, _)) =&gt; i,</span>
+<span id="L18">    }</span>
+<span id="L19"></span>
+<span id="L20">    pub offset :: Error -&gt; usize { (At(i, _, _)) =&gt; i }</span>
+<span id="L21">    pub path :: Error -&gt; Array(Segment) { (At(_, segments, _)) =&gt; List.toArray(segments) }</span>
+<span id="L22">    pub reason :: Error -&gt; Reason { (At(_, _, cause)) =&gt; cause }</span>
+<span id="L23">    pub prepend :: Segment -&gt; Error -&gt; Error {</span>
+<span id="L24">        (part, At(i, segments, cause)) =&gt; At(i, Cons(part, segments), cause),</span>
+<span id="L25">    }</span>
+<span id="L26"></span>
+<span id="L27">    mismatch :: Value -&gt; Text -&gt; Result(Error, a) {</span>
+<span id="L28">        (x, expected) =&gt; Err(At(position(x), Nil, TypeMismatch(expected))),</span>
+<span id="L29">    }</span>
+<span id="L30"></span>
+<span id="L31">    pub asText :: Value -&gt; Result(Error, Text) {</span>
+<span id="L32">        (StringValue(_, text)) =&gt; Ok(text),</span>
+<span id="L33">        (x) =&gt; mismatch(x, &quot;string&quot;),</span>
+<span id="L34">    }</span>
+<span id="L35">    pub asBool :: Value -&gt; Result(Error, bool) {</span>
+<span id="L36">        (BooleanValue(_, b)) =&gt; Ok(b),</span>
+<span id="L37">        (x) =&gt; mismatch(x, &quot;boolean&quot;),</span>
+<span id="L38">    }</span>
+<span id="L39">    pub asNumber :: Value -&gt; Result(Error, Text) {</span>
+<span id="L40">        (Numeric(_, text)) =&gt; Ok(text),</span>
+<span id="L41">        (x) =&gt; mismatch(x, &quot;number&quot;),</span>
+<span id="L42">    }</span>
+<span id="L43">    pub asArray :: Value -&gt; Result(Error, Array(Value)) {</span>
+<span id="L44">        (Elements(_, xs)) =&gt; Ok(xs),</span>
+<span id="L45">        (x) =&gt; mismatch(x, &quot;array&quot;),</span>
+<span id="L46">    }</span>
+<span id="L47">    pub entries :: Value -&gt; Result(Error, Array((Text, usize, Value))) {</span>
+<span id="L48">        (Members(_, xs, _)) =&gt; Ok(xs),</span>
+<span id="L49">        (x) =&gt; mismatch(x, &quot;object&quot;),</span>
+<span id="L50">    }</span>
+<span id="L51">    pub field :: Text -&gt; Value -&gt; Result(Error, Value) {</span>
+<span id="L52">        (key, Members(i, xs, keys)) =&gt; match {</span>
+<span id="L53">            (Some((_, _, child))) =&gt; Ok(child),</span>
+<span id="L54">            (None) =&gt; Err(At(i, Cons(Field(key), Nil), MissingField(key))),</span>
+<span id="L55">        }(Option.andThen(j =&gt; Array.get(xs, j), Dict.get(keys, key))),</span>
+<span id="L56">        (_, x) =&gt; mismatch(x, &quot;object&quot;),</span>
+<span id="L57">    }</span>
+<span id="L58"></span>
+<span id="L59">    shift :: Int.ParseError -&gt; usize {</span>
+<span id="L60">        (Int.Overflow(i)) =&gt; i,</span>
+<span id="L61">        (Int.InvalidDigit(i)) =&gt; i,</span>
+<span id="L62">        (_) =&gt; 0,</span>
+<span id="L63">    }</span>
+<span id="L64">    numberError :: usize -&gt; Int.ParseError -&gt; Error {</span>
+<span id="L65">        (i, cause) =&gt; At(i + shift(cause), Nil, IntegerError(cause)),</span>
+<span id="L66">    }</span>
+<span id="L67">    pub integer :: Value -&gt; Result(Error, a) where ScalarInteger(a) {</span>
+<span id="L68">        (x) =&gt; {</span>
+<span id="L69">            text := asNumber(x)?;</span>
+<span id="L70">            Result.mapError(e =&gt; numberError(position(x), e), Int.parse(text))</span>
+<span id="L71">        },</span>
+<span id="L72">    }</span>
+<span id="L73">    pub bigInteger :: Value -&gt; Result(Error, BigInt.BigInt) {</span>
+<span id="L74">        (x) =&gt; {</span>
+<span id="L75">            text := asNumber(x)?;</span>
+<span id="L76">            Result.mapError(e =&gt; numberError(position(x), e), BigInt.parse(text))</span>
+<span id="L77">        },</span>
+<span id="L78">    }</span>
+<span id="L79">    pub decodeField :: Text -&gt; Value -&gt; Result(Error, a) where Deserialize(a) {</span>
+<span id="L80">        (key, obj) =&gt; {</span>
+<span id="L81">            child := field(key, obj)?;</span>
+<span id="L82">            Result.mapError(e =&gt; prepend(Field(key), e), deserialize(child))</span>
+<span id="L83">        },</span>
+<span id="L84">    }</span>
+<span id="L85"></span>
+<span id="L86">    // 255 cannot appear in valid UTF-8.</span>
+<span id="L87">    at :: Array(u8) -&gt; usize -&gt; u8 { (xs, i) =&gt; Array.get(xs, i) orelse 255 }</span>
+<span id="L88">    @tailrec</span>
+<span id="L89">    space :: Array(u8) -&gt; usize -&gt; usize {</span>
+<span id="L90">        (xs, i) =&gt; match {</span>
+<span id="L91">            (c) if (c == 32 || c == 9 || c == 10 || c == 13) =&gt; space(xs, i + 1),</span>
+<span id="L92">            (_) =&gt; i,</span>
+<span id="L93">        }(at(xs, i)),</span>
+<span id="L94">    }</span>
+<span id="L95">    digit :: u8 -&gt; bool { (c) =&gt; c &gt;= 48 &amp;&amp; c &lt;= 57 }</span>
+<span id="L96">    @tailrec</span>
+<span id="L97">    digits :: Array(u8) -&gt; usize -&gt; usize {</span>
+<span id="L98">        (xs, i) if (digit(at(xs, i))) =&gt; digits(xs, i + 1),</span>
+<span id="L99">        (_, i) =&gt; i,</span>
+<span id="L100">    }</span>
+<span id="L101">    requireDigits :: Array(u8) -&gt; usize -&gt; Result(Error, usize) {</span>
+<span id="L102">        (xs, i) if (digit(at(xs, i))) =&gt; Ok(digits(xs, i + 1)),</span>
+<span id="L103">        (_, i) =&gt; Err(At(i, Nil, InvalidNumber)),</span>
+<span id="L104">    }</span>
+<span id="L105">    whole :: Array(u8) -&gt; usize -&gt; Result(Error, usize) {</span>
+<span id="L106">        (xs, i) if (at(xs, i) == 48 &amp;&amp; digit(at(xs, i + 1))) =&gt; Err(At(i + 1, Nil, InvalidNumber)),</span>
+<span id="L107">        (xs, i) if (at(xs, i) == 48) =&gt; Ok(i + 1),</span>
+<span id="L108">        (xs, i) =&gt; requireDigits(xs, i),</span>
+<span id="L109">    }</span>
+<span id="L110">    fraction :: Array(u8) -&gt; usize -&gt; Result(Error, usize) {</span>
+<span id="L111">        (xs, i) if (at(xs, i) == 46) =&gt; requireDigits(xs, i + 1),</span>
+<span id="L112">        (_, i) =&gt; Ok(i),</span>
+<span id="L113">    }</span>
+<span id="L114">    exponent :: Array(u8) -&gt; usize -&gt; Result(Error, usize) {</span>
+<span id="L115">        (xs, i) if (at(xs, i) == 69 || at(xs, i) == 101) =&gt; match {</span>
+<span id="L116">            (c) if (c == 43 || c == 45) =&gt; requireDigits(xs, i + 2),</span>
+<span id="L117">            (_) =&gt; requireDigits(xs, i + 1),</span>
+<span id="L118">        }(at(xs, i + 1)),</span>
+<span id="L119">        (_, i) =&gt; Ok(i),</span>
+<span id="L120">    }</span>
+<span id="L121">    number :: Text -&gt; Array(u8) -&gt; usize -&gt; Result(Error, (Value, usize)) {</span>
+<span id="L122">        (text, xs, i) =&gt; {</span>
+<span id="L123">            start := match { (45) =&gt; i + 1, (_) =&gt; i }(at(xs, i));</span>
+<span id="L124">            a := whole(xs, start)?;</span>
+<span id="L125">            b := fraction(xs, a)?;</span>
+<span id="L126">            end := exponent(xs, b)?;</span>
+<span id="L127">            Ok((Numeric(i, Text.slice(text, i, end) orelse &quot;&quot;), end))</span>
+<span id="L128">        },</span>
+<span id="L129">    }</span>
+<span id="L130"></span>
+<span id="L131">    hex :: u8 -&gt; usize -&gt; Result(Error, u16) {</span>
+<span id="L132">        (c, _) if (digit(c)) =&gt; Ok(Int.wrapCast(c - 48)),</span>
+<span id="L133">        (c, _) if (c &gt;= 65 &amp;&amp; c &lt;= 70) =&gt; Ok(Int.wrapCast(c - 55)),</span>
+<span id="L134">        (c, _) if (c &gt;= 97 &amp;&amp; c &lt;= 102) =&gt; Ok(Int.wrapCast(c - 87)),</span>
+<span id="L135">        (_, i) =&gt; Err(At(i, Nil, InvalidUnicode)),</span>
+<span id="L136">    }</span>
+<span id="L137">    unit :: Array(u8) -&gt; usize -&gt; Result(Error, u16) {</span>
+<span id="L138">        (xs, i) =&gt; {</span>
+<span id="L139">            a := hex(at(xs, i), i)?;</span>
+<span id="L140">            b := hex(at(xs, i + 1), i + 1)?;</span>
+<span id="L141">            c := hex(at(xs, i + 2), i + 2)?;</span>
+<span id="L142">            d := hex(at(xs, i + 3), i + 3)?;</span>
+<span id="L143">            Ok(a * 4096 + b * 256 + c * 16 + d)</span>
+<span id="L144">        },</span>
+<span id="L145">    }</span>
+<span id="L146">    escapedScalar :: Array(u8) -&gt; usize -&gt; u16 -&gt; Result(Error, (u32, usize)) {</span>
+<span id="L147">        (_, i, u) if (u &lt; 55296 || u &gt;= 57344) =&gt; Ok((Int.wrapCast(u), i + 6)),</span>
+<span id="L148">        (xs, i, hi) if (hi &lt; 56320 &amp;&amp; at(xs, i + 6) == 92 &amp;&amp; at(xs, i + 7) == 117) =&gt; {</span>
+<span id="L149">            lo := unit(xs, i + 8)?;</span>
+<span id="L150">            match {</span>
+<span id="L151">                (Some(c)) =&gt; Ok((c, i + 12)),</span>
+<span id="L152">                (None) =&gt; Err(At(i + 6, Nil, InvalidUnicode)),</span>
+<span id="L153">            }(Unicode.surrogatePair(hi, lo))</span>
+<span id="L154">        },</span>
+<span id="L155">        (_, i, _) =&gt; Err(At(i, Nil, InvalidUnicode)),</span>
+<span id="L156">    }</span>
+<span id="L157">    escape :: Array(u8) -&gt; usize -&gt; Array(u8) -&gt; Result(Error, (Array(u8), usize)) {</span>
+<span id="L158">        (xs, i, out) =&gt; match {</span>
+<span id="L159">            (c) if (c == 34 || c == 92 || c == 47) =&gt; Ok((Array.append(out, c), i + 2)),</span>
+<span id="L160">            (98) =&gt; Ok((Array.append(out, 8), i + 2)),</span>
+<span id="L161">            (102) =&gt; Ok((Array.append(out, 12), i + 2)),</span>
+<span id="L162">            (110) =&gt; Ok((Array.append(out, 10), i + 2)),</span>
+<span id="L163">            (114) =&gt; Ok((Array.append(out, 13), i + 2)),</span>
+<span id="L164">            (116) =&gt; Ok((Array.append(out, 9), i + 2)),</span>
+<span id="L165">            (117) =&gt; {</span>
+<span id="L166">                hi := unit(xs, i + 2)?;</span>
+<span id="L167">                (c, end) := escapedScalar(xs, i, hi)?;</span>
+<span id="L168">                match {</span>
+<span id="L169">                    (Some(bytes)) =&gt; Ok((bytes, end)),</span>
+<span id="L170">                    (None) =&gt; Err(At(i, Nil, InvalidUnicode)),</span>
+<span id="L171">                }(Unicode.appendScalar(out, c))</span>
+<span id="L172">            },</span>
+<span id="L173">            (_) =&gt; Err(At(i + 1, Nil, InvalidEscape)),</span>
+<span id="L174">        }(at(xs, i + 1)),</span>
+<span id="L175">    }</span>
+<span id="L176"></span>
+<span id="L177">    @tailrec</span>
+<span id="L178">    stringBytes :: Array(u8) -&gt; usize -&gt; Array(u8) -&gt; Result(Error, (Text, usize)) {</span>
+<span id="L179">        (xs, i, out) =&gt; match {</span>
+<span id="L180">            (34) =&gt; Ok((Text.fromBytes(out) orelse &quot;&quot;, i + 1)),</span>
+<span id="L181">            (255) =&gt; Err(At(i, Nil, Expected(&quot;closing quote&quot;))),</span>
+<span id="L182">            (c) if (c &lt; 32) =&gt; Err(At(i, Nil, InvalidEscape)),</span>
+<span id="L183">            (92) =&gt; match {</span>
+<span id="L184">                (Err(e)) =&gt; Err(e),</span>
+<span id="L185">                (Ok((bytes, next))) =&gt; stringBytes(xs, next, bytes),</span>
+<span id="L186">            }(escape(xs, i, out)),</span>
+<span id="L187">            (c) =&gt; stringBytes(xs, i + 1, Array.append(out, c)),</span>
+<span id="L188">        }(at(xs, i)),</span>
+<span id="L189">    }</span>
+<span id="L190">    @tailrec</span>
+<span id="L191">    string :: Text -&gt; Array(u8) -&gt; usize -&gt; usize -&gt; Result(Error, (Text, usize)) {</span>
+<span id="L192">        (text, xs, start, i) =&gt; match {</span>
+<span id="L193">            (34) =&gt; Ok((Text.slice(text, start, i) orelse &quot;&quot;, i + 1)),</span>
+<span id="L194">            (255) =&gt; Err(At(i, Nil, Expected(&quot;closing quote&quot;))),</span>
+<span id="L195">            (c) if (c &lt; 32) =&gt; Err(At(i, Nil, InvalidEscape)),</span>
+<span id="L196">            (92) =&gt; stringBytes(xs, i, Text.bytes(Text.slice(text, start, i) orelse &quot;&quot;)),</span>
+<span id="L197">            (_) =&gt; string(text, xs, start, i + 1),</span>
+<span id="L198">        }(at(xs, i)),</span>
+<span id="L199">    }</span>
+<span id="L200">    @tailrec</span>
+<span id="L201">    keyword :: Array(u8) -&gt; usize -&gt; Text -&gt; Array(u8) -&gt; usize -&gt; Value -&gt; Result(Error, (Value, usize)) {</span>
+<span id="L202">        (_, i, _, word, j, x) if (j == Array.size(word)) =&gt; Ok((x, i)),</span>
+<span id="L203">        (xs, i, name, word, j, x) if (at(xs, i) == at(word, j)) =&gt; keyword(xs, i + 1, name, word, j + 1, x),</span>
+<span id="L204">        (_, i, name, _, _, _) =&gt; Err(At(i, Nil, Expected(name))),</span>
+<span id="L205">    }</span>
+<span id="L206">    atom :: Text -&gt; Array(u8) -&gt; usize -&gt; Result(Error, (Value, usize)) {</span>
+<span id="L207">        (text, xs, i) =&gt; match {</span>
+<span id="L208">            (34) =&gt; {</span>
+<span id="L209">                (s, end) := string(text, xs, i + 1, i + 1)?;</span>
+<span id="L210">                Ok((StringValue(i, s), end))</span>
+<span id="L211">            },</span>
+<span id="L212">            (110) =&gt; keyword(xs, i, &quot;null&quot;, Text.bytes(&quot;null&quot;), 0, NullValue(i)),</span>
+<span id="L213">            (116) =&gt; keyword(xs, i, &quot;true&quot;, Text.bytes(&quot;true&quot;), 0, BooleanValue(i, true)),</span>
+<span id="L214">            (102) =&gt; keyword(xs, i, &quot;false&quot;, Text.bytes(&quot;false&quot;), 0, BooleanValue(i, false)),</span>
+<span id="L215">            (c) if (c == 45 || digit(c)) =&gt; number(text, xs, i),</span>
+<span id="L216">            (_) =&gt; Err(At(i, Nil, Expected(&quot;value&quot;))),</span>
+<span id="L217">        }(at(xs, i)),</span>
+<span id="L218">    }</span>
+<span id="L219"></span>
+<span id="L220">    contextualize :: Error -&gt; Frame -&gt; Error {</span>
+<span id="L221">        (e, InArray(_, xs)) =&gt; prepend(Index(Array.size(xs)), e),</span>
+<span id="L222">        (e, InField(_, key, _, _, _)) =&gt; prepend(Field(key), e),</span>
+<span id="L223">    }</span>
+<span id="L224">    failed :: List(Frame) -&gt; Error -&gt; Result(Error, Value) {</span>
+<span id="L225">        (stack, cause) =&gt; Err(List.foldLeft(contextualize, cause, stack)),</span>
+<span id="L226">    }</span>
+<span id="L227"></span>
+<span id="L228">    // Frames store the partially constructed containers. Only the error path</span>
+<span id="L229">    // needs to walk the stack to build the root-to-leaf path.</span>
+<span id="L230">    @tailrec</span>
+<span id="L231">    drive :: Text -&gt; Array(u8) -&gt; List(Frame) -&gt; usize -&gt; State -&gt; Result(Error, Value) {</span>
+<span id="L232">        (text, xs, stack, depth, Read(i)) =&gt; match {</span>
+<span id="L233">            (c) if ((c == 91 || c == 123) &amp;&amp; depth == 0) =&gt; failed(stack, At(i, Nil, DepthLimit)),</span>
+<span id="L234">            (91) =&gt; {</span>
+<span id="L235">                next := space(xs, i + 1);</span>
+<span id="L236">                match {</span>
+<span id="L237">                    (93) =&gt; drive(text, xs, stack, depth, Ready(Elements(i, []), next + 1)),</span>
+<span id="L238">                    (_) =&gt; drive(text, xs, Cons(InArray(i, []), stack), depth - 1, Read(next)),</span>
+<span id="L239">                }(at(xs, next))</span>
+<span id="L240">            },</span>
+<span id="L241">            (123) =&gt; {</span>
+<span id="L242">                next := space(xs, i + 1);</span>
+<span id="L243">                match {</span>
+<span id="L244">                    (125) =&gt; drive(text, xs, stack, depth, Ready(Members(i, [], Dict.empty()), next + 1)),</span>
+<span id="L245">                    (_) =&gt; drive(text, xs, stack, depth - 1, Key(i, next, [], Dict.empty())),</span>
+<span id="L246">                }(at(xs, next))</span>
+<span id="L247">            },</span>
+<span id="L248">            (_) =&gt; match {</span>
+<span id="L249">                (Err(e)) =&gt; failed(stack, e),</span>
+<span id="L250">                (Ok((x, end))) =&gt; drive(text, xs, stack, depth, Ready(x, end)),</span>
+<span id="L251">            }(atom(text, xs, i)),</span>
+<span id="L252">        }(at(xs, i)),</span>
+<span id="L253"></span>
+<span id="L254">        (_, xs, stack, _, Key(_, i, _, _)) if (at(xs, i) != 34) =&gt; failed(stack, At(i, Nil, Expected(&quot;object key&quot;))),</span>
+<span id="L255">        (text, xs, stack, depth, Key(start, i, values, keys)) =&gt; match {</span>
+<span id="L256">            (Err(e)) =&gt; failed(stack, e),</span>
+<span id="L257">            (Ok((key, _))) if (Option.isSome(Dict.get(keys, key))) =&gt;</span>
+<span id="L258">                failed(stack, At(i, Cons(Field(key), Nil), DuplicateKey(key))),</span>
+<span id="L259">            (Ok((key, end))) =&gt; {</span>
+<span id="L260">                colon := space(xs, end);</span>
+<span id="L261">                match {</span>
+<span id="L262">                    (58) =&gt; {</span>
+<span id="L263">                        frame := InField(start, key, i, values, keys);</span>
+<span id="L264">                        drive(text, xs, Cons(frame, stack), depth, Read(space(xs, colon + 1)))</span>
+<span id="L265">                    },</span>
+<span id="L266">                    (_) =&gt; failed(stack, At(colon, Cons(Field(key), Nil), Expected(&quot;:&quot;))),</span>
+<span id="L267">                }(at(xs, colon))</span>
+<span id="L268">            },</span>
+<span id="L269">        }(string(text, xs, i + 1, i + 1)),</span>
+<span id="L270"></span>
+<span id="L271">        (_, xs, Nil, _, Ready(value, end)) =&gt; {</span>
+<span id="L272">            i := space(xs, end);</span>
+<span id="L273">            match {</span>
+<span id="L274">                (true) =&gt; Ok(value),</span>
+<span id="L275">                (false) =&gt; Err(At(i, Nil, TrailingInput)),</span>
+<span id="L276">            }(i == Array.size(xs))</span>
+<span id="L277">        },</span>
+<span id="L278">        (text, xs, Cons(InArray(start, values), rest), depth, Ready(value, end)) =&gt; {</span>
+<span id="L279">            i := space(xs, end);</span>
+<span id="L280">            items := Array.append(values, value);</span>
+<span id="L281">            match {</span>
+<span id="L282">                (93) =&gt; drive(text, xs, rest, depth + 1, Ready(Elements(start, items), i + 1)),</span>
+<span id="L283">                (44) =&gt; drive(text, xs, Cons(InArray(start, items), rest), depth, Read(space(xs, i + 1))),</span>
+<span id="L284">                (_) =&gt; failed(rest, At(i, Nil, Expected(&quot;comma or closing bracket&quot;))),</span>
+<span id="L285">            }(at(xs, i))</span>
+<span id="L286">        },</span>
+<span id="L287">        (text, xs, Cons(InField(start, key, offset, values, keys), rest), depth, Ready(value, end)) =&gt; {</span>
+<span id="L288">            i := space(xs, end);</span>
+<span id="L289">            index := Dict.insert(keys, key, Array.size(values));</span>
+<span id="L290">            items := Array.append(values, (key, offset, value));</span>
+<span id="L291">            match {</span>
+<span id="L292">                (125) =&gt; drive(text, xs, rest, depth + 1, Ready(Members(start, items, index), i + 1)),</span>
+<span id="L293">                (44) =&gt; drive(text, xs, rest, depth, Key(start, space(xs, i + 1), items, index)),</span>
+<span id="L294">                (_) =&gt; failed(rest, At(i, Nil, Expected(&quot;comma or closing brace&quot;))),</span>
+<span id="L295">            }(at(xs, i))</span>
+<span id="L296">        },</span>
+<span id="L297">    }</span>
+<span id="L298">    pub parseWithDepth :: usize -&gt; Text -&gt; Result(Error, Value) {</span>
+<span id="L299">        (limit, text) =&gt; {</span>
+<span id="L300">            xs := Text.bytes(text);</span>
+<span id="L301">            drive(text, xs, Nil, limit, Read(space(xs, 0)))</span>
+<span id="L302">        },</span>
+<span id="L303">    }</span>
+<span id="L304">    pub parse :: Text -&gt; Result(Error, Value) { (text) =&gt; parseWithDepth(128, text) }</span>
+<span id="L305">    pub decode :: Text -&gt; Result(Error, a) where Deserialize(a) {</span>
+<span id="L306">        (text) =&gt; {</span>
+<span id="L307">            x := parse(text)?;</span>
+<span id="L308">            deserialize(x)</span>
+<span id="L309">        },</span>
+<span id="L310">    }</span>
+<span id="L311"></span>
+<span id="L312">    comma :: Array(Text) -&gt; usize -&gt; Array(Text) {</span>
+<span id="L313">        (out, 0) =&gt; out,</span>
+<span id="L314">        (out, _) =&gt; Array.append(out, &quot;,&quot;),</span>
+<span id="L315">    }</span>
+<span id="L316"></span>
+<span id="L317">    // One pending cursor per container keeps the rendering depth independent</span>
+<span id="L318">    // of the evaluator's call limit. Join fragments only once, at the root.</span>
+<span id="L319">    @tailrec</span>
+<span id="L320">    emitAll :: List(Output) -&gt; Array(Text) -&gt; Text {</span>
+<span id="L321">        (Nil, out) =&gt; Text.concat(out),</span>
+<span id="L322">        (Cons(Emit(NullValue(_)), rest), out) =&gt; emitAll(rest, Array.append(out, &quot;null&quot;)),</span>
+<span id="L323">        (Cons(Emit(BooleanValue(_, b)), rest), out) =&gt; emitAll(rest, Array.append(out, show(b))),</span>
+<span id="L324">        (Cons(Emit(Numeric(_, raw)), rest), out) =&gt; emitAll(rest, Array.append(out, raw)),</span>
+<span id="L325">        (Cons(Emit(StringValue(_, s)), rest), out) =&gt; emitAll(rest, Array.append(out, Text.jsonString(s))),</span>
+<span id="L326">        (Cons(Emit(Elements(_, xs)), rest), out) =&gt;</span>
+<span id="L327">            emitAll(Cons(EmitArray(xs, 0), rest), Array.append(out, &quot;[&quot;)),</span>
+<span id="L328">        (Cons(Emit(Members(_, xs, _)), rest), out) =&gt;</span>
+<span id="L329">            emitAll(Cons(EmitObject(xs, 0), rest), Array.append(out, &quot;{&quot;)),</span>
+<span id="L330">        (Cons(EmitArray(xs, i), rest), out) =&gt; match {</span>
+<span id="L331">            (None) =&gt; emitAll(rest, Array.append(out, &quot;]&quot;)),</span>
+<span id="L332">            (Some(child)) =&gt; emitAll(Cons(Emit(child), Cons(EmitArray(xs, i + 1), rest)), comma(out, i)),</span>
+<span id="L333">        }(Array.get(xs, i)),</span>
+<span id="L334">        (Cons(EmitObject(xs, i), rest), out) =&gt; match {</span>
+<span id="L335">            (None) =&gt; emitAll(rest, Array.append(out, &quot;}&quot;)),</span>
+<span id="L336">            (Some((key, _, child))) =&gt; {</span>
+<span id="L337">                prefix := Array.append(Array.append(comma(out, i), Text.jsonString(key)), &quot;:&quot;);</span>
+<span id="L338">                emitAll(Cons(Emit(child), Cons(EmitObject(xs, i + 1), rest)), prefix)</span>
+<span id="L339">            },</span>
+<span id="L340">        }(Array.get(xs, i)),</span>
+<span id="L341">    }</span>
+<span id="L342"></span>
+<span id="L343">    pub render :: Value -&gt; Text { (x) =&gt; emitAll(Cons(Emit(x), Nil), []) }</span>
+<span id="L344"></span>
+<span id="L345">    @tailrec</span>
+<span id="L346">    decodeItems :: Array(Value) -&gt; usize -&gt; Array(a) -&gt; Result(Error, Array(a)) where Deserialize(a) {</span>
+<span id="L347">        (xs, i, out) =&gt; match {</span>
+<span id="L348">            (None) =&gt; Ok(out),</span>
+<span id="L349">            (Some(x)) =&gt; match {</span>
+<span id="L350">                (Err(e)) =&gt; Err(prepend(Index(i), e)),</span>
+<span id="L351">                (Ok(child)) =&gt; decodeItems(xs, i + 1, Array.append(out, child)),</span>
+<span id="L352">            }(deserialize(x)),</span>
+<span id="L353">        }(Array.get(xs, i)),</span>
+<span id="L354">    }</span>
+<span id="L355"></span>
+<span id="L356">    pub decodeArray :: Value -&gt; Result(Error, Array(a)) where Deserialize(a) {</span>
+<span id="L357">        (x) =&gt; {</span>
+<span id="L358">            xs := asArray(x)?;</span>
+<span id="L359">            decodeItems(xs, 0, [])</span>
+<span id="L360">        },</span>
+<span id="L361">    }</span>
+<span id="L362"></span>
+<span id="L363">    pub decodeTagged :: Value -&gt; (Text -&gt; usize -&gt; Value -&gt; Result(Error, a)) -&gt; Result(Error, a) {</span>
+<span id="L364">        (Members(_, xs, _), decodeTag) if (Array.size(xs) == 1) =&gt; match {</span>
+<span id="L365">            (Some((tag, i, value))) =&gt; Result.mapError(e =&gt; prepend(Field(tag), e), decodeTag(tag, i, value)),</span>
+<span id="L366">            (None) =&gt; Err(At(0, Nil, Expected(&quot;one constructor&quot;))),</span>
+<span id="L367">        }(Array.get(xs, 0)),</span>
+<span id="L368">        (x, _) =&gt; mismatch(x, &quot;single-key object&quot;),</span>
+<span id="L369">    }</span>
+<span id="L370"></span>
+<span id="L371">    @tailrec</span>
+<span id="L372">    known :: Array((Text, usize, Value)) -&gt; usize -&gt; List(Text) -&gt; Result(Error, ()) {</span>
+<span id="L373">        (xs, i, names) =&gt; match {</span>
+<span id="L374">            (None) =&gt; Ok(()),</span>
+<span id="L375">            (Some((key, _, _))) if (List.any(name =&gt; name == key, names)) =&gt; known(xs, i + 1, names),</span>
+<span id="L376">            (Some((key, start, _))) =&gt; Err(At(start, Cons(Field(key), Nil), UnknownField(key))),</span>
+<span id="L377">        }(Array.get(xs, i)),</span>
+<span id="L378">    }</span>
+<span id="L379"></span>
+<span id="L380">    pub decodeRecord :: Value -&gt; List(Text) -&gt; (Value -&gt; Result(Error, a)) -&gt; Result(Error, a) {</span>
+<span id="L381">        (x, names, construct) =&gt; {</span>
+<span id="L382">            xs := entries(x)?;</span>
+<span id="L383">            _ := known(xs, 0, names)?;</span>
+<span id="L384">            construct(x)</span>
+<span id="L385">        },</span>
+<span id="L386">    }</span>
+<span id="L387"></span>
+<span id="L388">    floating :: (Text -&gt; Option(a)) -&gt; Value -&gt; Result(Error, a) {</span>
+<span id="L389">        (convert, x) =&gt; {</span>
+<span id="L390">            raw := asNumber(x)?;</span>
+<span id="L391">            match {</span>
+<span id="L392">                (None) =&gt; Err(At(position(x), Nil, OutOfRange)),</span>
+<span id="L393">                (Some(n)) =&gt; Ok(n),</span>
+<span id="L394">            }(convert(raw))</span>
+<span id="L395">        },</span>
+<span id="L396">    }</span>
+<span id="L397">    pub asF32 :: Value -&gt; Result(Error, f32) { (x) =&gt; floating(parseF32, x) }</span>
+<span id="L398">    pub asF64 :: Value -&gt; Result(Error, f64) { (x) =&gt; floating(parseF64, x) }</span>
+<span id="L399"></span>
+<span id="L400">    @tailrec</span>
+<span id="L401">    exponentIndex :: Array(u8) -&gt; usize -&gt; usize {</span>
+<span id="L402">        (xs, i) =&gt; match {</span>
+<span id="L403">            (c) if (c == 69 || c == 101 || c == 255) =&gt; i,</span>
+<span id="L404">            (_) =&gt; exponentIndex(xs, i + 1),</span>
+<span id="L405">        }(at(xs, i)),</span>
+<span id="L406">    }</span>
+<span id="L407"></span>
+<span id="L408">    // Bound decimal expansion independently of the JSON number grammar.</span>
+<span id="L409">    decimalPower :: Text -&gt; usize -&gt; usize -&gt; i32 -&gt; Result(Error, i32) {</span>
+<span id="L410">        (text, i, _, _) if (i == Text.byteLength(text)) =&gt; Ok(0),</span>
+<span id="L411">        (text, i, start, limit) =&gt; match {</span>
+<span id="L412">            (Ok(n)) if (limit &gt;= 0 &amp;&amp; n &gt;= 0 - limit &amp;&amp; n &lt;= limit) =&gt; Ok(n),</span>
+<span id="L413">            (_) =&gt; Err(At(start + i + 1, Nil, OutOfRange)),</span>
+<span id="L414">        }(Int.parse(Text.slice(text, i + 1, Text.byteLength(text)) orelse &quot;&quot;)),</span>
+<span id="L415">    }</span>
+<span id="L416">    pub asDecimalWithLimit :: i32 -&gt; Value -&gt; Result(Error, Decimal.Decimal) {</span>
+<span id="L417">        (limit, x) =&gt; {</span>
+<span id="L418">            raw := asNumber(x)?;</span>
+<span id="L419">            i := exponentIndex(Text.bytes(raw), 0);</span>
+<span id="L420">            power := decimalPower(raw, i, position(x), limit)?;</span>
+<span id="L421">            n := Result.mapError(_ =&gt; At(position(x), Nil, InvalidNumber), Decimal.parse(Text.slice(raw, 0, i) orelse &quot;&quot;))?;</span>
+<span id="L422">            Result.mapError(_ =&gt; At(position(x), Nil, OutOfRange), Decimal.scaleByPowerOfTen(n, power))</span>
+<span id="L423">        },</span>
+<span id="L424">    }</span>
+<span id="L425">}</span>
+<span id="L426"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

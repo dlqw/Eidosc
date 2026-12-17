@@ -1,0 +1,282 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/poly.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/poly.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/poly.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Lower the per-call adapter sets computed on typed IR.</span>
+<span id="L2">use super::*;</span>
+<span id="L3"></span>
+<span id="L4">/// Within one specialization all occurrences of the same open arrow</span>
+<span id="L5">/// share the same type variables. An array, tuple, projection or SSA join</span>
+<span id="L6">/// must carry the same table as its source, even if it never calls it.</span>
+<span id="L7">/// Closed arrows and explicit forall arguments retain per-use layouts.</span>
+<span id="L8">#[derive(Default, Clone, PartialEq, Eq, PartialOrd, Ord)]</span>
+<span id="L9">pub(super) struct Tables(pub(super) Map&lt;Ty, Vec&lt;Ty&gt;&gt;);</span>
+<span id="L10"></span>
+<span id="L11">impl Tables {</span>
+<span id="L12">    pub fn with_suffix(</span>
+<span id="L13">        &amp;self,</span>
+<span id="L14">        s: &amp;Solver,</span>
+<span id="L15">        suffix: Option&lt;(Ty, Vec&lt;Ty&gt;)&gt;,</span>
+<span id="L16">    ) -&gt; std::borrow::Cow&lt;'_, Self&gt; {</span>
+<span id="L17">        let mut tables = std::borrow::Cow::Borrowed(self);</span>
+<span id="L18">        if let Some((key, slots)) = suffix {</span>
+<span id="L19">            tables.to_mut().0.insert(s.resolve(&amp;key), slots);</span>
+<span id="L20">        }</span>
+<span id="L21">        tables</span>
+<span id="L22">    }</span>
+<span id="L23">    pub fn result(&amp;self, t: &amp;Ty) -&gt; Option&lt;&amp;[Ty]&gt; {</span>
+<span id="L24">        self.0.get(t).map(Vec::as_slice)</span>
+<span id="L25">    }</span>
+<span id="L26"></span>
+<span id="L27">    pub fn bind(&amp;mut self, types: &amp;[Ty], adapters: &amp;Adapters, body: &amp;FunctionIr) -&gt; Result&lt;()&gt; {</span>
+<span id="L28">        self.0.extend(adapters.layouts.clone());</span>
+<span id="L29">        for (&amp;r, entries) in &amp;adapters.slots {</span>
+<span id="L30">            let t = &amp;types[r];</span>
+<span id="L31">            if !matches!(t, Ty::Fn(..)) || t.vars().is_empty() {</span>
+<span id="L32">                continue;</span>
+<span id="L33">            }</span>
+<span id="L34">            if self.0.entry(t.clone()).or_insert_with(|| entries.clone()) != entries {</span>
+<span id="L35">                return Err(unsupported(</span>
+<span id="L36">                    body.at,</span>
+<span id="L37">                    &quot;inconsistent adapter table across value aliases&quot;,</span>
+<span id="L38">                ));</span>
+<span id="L39">            }</span>
+<span id="L40">        }</span>
+<span id="L41">        Ok(())</span>
+<span id="L42">    }</span>
+<span id="L43"></span>
+<span id="L44">    /// Keep unrelated local specializations out of the worker cache key.</span>
+<span id="L45">    pub fn passing(&amp;self, signature: &amp;Ty) -&gt; Self {</span>
+<span id="L46">        let vars = signature.vars();</span>
+<span id="L47">        Self(</span>
+<span id="L48">            self.0</span>
+<span id="L49">                .iter()</span>
+<span id="L50">                .filter(|(t, _)| signature.contains(t) || t.vars().is_subset(&amp;vars))</span>
+<span id="L51">                .map(|(t, slots)| (t.clone(), slots.clone()))</span>
+<span id="L52">                .collect(),</span>
+<span id="L53">        )</span>
+<span id="L54">    }</span>
+<span id="L55">    pub fn physical(&amp;self, w: &amp;LayoutContext&lt;'_&gt;, ty: &amp;Ty) -&gt; Ty {</span>
+<span id="L56">        crate::representation::physical(w, ty, &amp;self.0)</span>
+<span id="L57">    }</span>
+<span id="L58">    /// Unlike a formal parameter, a universal result must have the</span>
+<span id="L59">    /// same representation for direct and indirect callers.</span>
+<span id="L60">    pub fn output(&amp;self, w: &amp;LayoutContext&lt;'_&gt;, ty: &amp;Ty) -&gt; Ty {</span>
+<span id="L61">        if let Ty::Forall(..) = ty</span>
+<span id="L62">            &amp;&amp; let Some(layouts) = &amp;w.field_layouts</span>
+<span id="L63">        {</span>
+<span id="L64">            Ty::adapter_table(layouts.slots(ty))</span>
+<span id="L65">        } else {</span>
+<span id="L66">            self.physical(w, ty)</span>
+<span id="L67">        }</span>
+<span id="L68">    }</span>
+<span id="L69">    /// A callable entry keeps each arrow up to saturation. Only the</span>
+<span id="L70">    /// argument values and the returned value acquire physical layouts.</span>
+<span id="L71">    pub fn abi(&amp;self, w: &amp;LayoutContext&lt;'_&gt;, sig: &amp;Ty, arity: usize) -&gt; Ty {</span>
+<span id="L72">        if arity &gt; 0</span>
+<span id="L73">            &amp;&amp; let Ty::Fn(arg, e, out) = sig</span>
+<span id="L74">        {</span>
+<span id="L75">            self.physical(w, arg)</span>
+<span id="L76">                .arrow((**e).clone(), self.abi(w, out, arity - 1))</span>
+<span id="L77">        } else {</span>
+<span id="L78">            self.output(w, sig)</span>
+<span id="L79">        }</span>
+<span id="L80">    }</span>
+<span id="L81">}</span>
+<span id="L82"></span>
+<span id="L83">pub(super) struct TableValue&lt;'a&gt; {</span>
+<span id="L84">    pub slots: &amp;'a [Ty],</span>
+<span id="L85">    pub repr: &amp;'a str,</span>
+<span id="L86">    pub reg: Reg,</span>
+<span id="L87">    pub at: usize,</span>
+<span id="L88">}</span>
+<span id="L89">impl TableValue&lt;'_&gt; {</span>
+<span id="L90">    fn project(</span>
+<span id="L91">        &amp;self,</span>
+<span id="L92">        world: &amp;LayoutContext&lt;'_&gt;,</span>
+<span id="L93">        code: &amp;mut String,</span>
+<span id="L94">        wanted: &amp;[Ty],</span>
+<span id="L95">        repr: &amp;str,</span>
+<span id="L96">        id: &amp;str,</span>
+<span id="L97">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L98">        let mut value = &quot;zeroinitializer&quot;.to_owned();</span>
+<span id="L99">        let r = self.reg;</span>
+<span id="L100">        for (k, t) in wanted.iter().enumerate() {</span>
+<span id="L101">            let source = self</span>
+<span id="L102">                .slots</span>
+<span id="L103">                .iter()</span>
+<span id="L104">                .position(|x| x == t)</span>
+<span id="L105">                .ok_or_else(|| unsupported(self.at, &quot;unknown instantiation&quot;))?;</span>
+<span id="L106">            writeln!(code,&quot;  %{id}.item{k} = extractvalue {} %r{r}, {source}\n  %{id}.table{k} = insertvalue {repr} {value}, {} %{id}.item{k}, {k}&quot;,self.repr,layout::ty(world,t,self.at)?).unwrap();</span>
+<span id="L107">            value = format!(&quot;%{id}.table{k}&quot;);</span>
+<span id="L108">        }</span>
+<span id="L109">        Ok(value)</span>
+<span id="L110">    }</span>
+<span id="L111"></span>
+<span id="L112">    /// The caller transferred ownership. Move the requested entries and</span>
+<span id="L113">    /// release exactly those references not forwarded by the adapter.</span>
+<span id="L114">    pub fn transfer(</span>
+<span id="L115">        &amp;self,</span>
+<span id="L116">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L117">        code: &amp;mut String,</span>
+<span id="L118">        wanted: &amp;[Ty],</span>
+<span id="L119">        repr: &amp;str,</span>
+<span id="L120">        id: &amp;str,</span>
+<span id="L121">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L122">        if self.slots == wanted {</span>
+<span id="L123">            return Ok(format!(&quot;%r{}&quot;, self.reg));</span>
+<span id="L124">        }</span>
+<span id="L125">        let value = self.project(b.world, code, wanted, repr, id)?;</span>
+<span id="L126">        self.balance(b, code, wanted, id)?;</span>
+<span id="L127">        Ok(value)</span>
+<span id="L128">    }</span>
+<span id="L129"></span>
+<span id="L130">    // project() chooses the first matching source slot for each request.</span>
+<span id="L131">    // Count uses by index so repeated requests never share an uncounted edge.</span>
+<span id="L132">    fn balance(</span>
+<span id="L133">        &amp;self,</span>
+<span id="L134">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L135">        code: &amp;mut String,</span>
+<span id="L136">        wanted: &amp;[Ty],</span>
+<span id="L137">        id: &amp;str,</span>
+<span id="L138">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L139">        let mut uses = vec![0usize; self.slots.len()];</span>
+<span id="L140">        for ty in wanted {</span>
+<span id="L141">            let slot = self</span>
+<span id="L142">                .slots</span>
+<span id="L143">                .iter()</span>
+<span id="L144">                .position(|t| t == ty)</span>
+<span id="L145">                .ok_or_else(|| unsupported(self.at, &quot;unknown instantiation&quot;))?;</span>
+<span id="L146">            uses[slot] += 1;</span>
+<span id="L147">        }</span>
+<span id="L148">        for (k, n) in uses.into_iter().enumerate().filter(|(_, n)| *n != 1) {</span>
+<span id="L149">            let value = format!(&quot;%{id}.adjust{k}&quot;);</span>
+<span id="L150">            writeln!(</span>
+<span id="L151">                code,</span>
+<span id="L152">                &quot;  {value} = extractvalue {} %r{}, {k}&quot;,</span>
+<span id="L153">                self.repr, self.reg</span>
+<span id="L154">            )</span>
+<span id="L155">            .unwrap();</span>
+<span id="L156">            for _ in 0..n.abs_diff(1) {</span>
+<span id="L157">                b.reference(code, &amp;self.slots[k], &amp;value, n &gt; 1, self.at)?;</span>
+<span id="L158">            }</span>
+<span id="L159">        }</span>
+<span id="L160">        Ok(())</span>
+<span id="L161">    }</span>
+<span id="L162">}</span>
+<span id="L163">impl emit::Function&lt;'_&gt; {</span>
+<span id="L164">    pub(super) fn instantiate(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, i: &amp;Instruction) -&gt; Result&lt;String&gt; {</span>
+<span id="L165">        let r = i.args[0].reg();</span>
+<span id="L166">        let table = TableValue {</span>
+<span id="L167">            slots: &amp;self.adapters.slots[&amp;r],</span>
+<span id="L168">            repr: &amp;self.repr[r],</span>
+<span id="L169">            reg: r,</span>
+<span id="L170">            at: i.at,</span>
+<span id="L171">        };</span>
+<span id="L172">        let id = format!(&quot;inst{}&quot;, i.dst);</span>
+<span id="L173">        let take = matches!(i.args[0], Operand::Take(_)) &amp;&amp; !self.borrowed.contains(&amp;r);</span>
+<span id="L174">        if take {</span>
+<span id="L175">            self.transfers.instances.insert(i.dst);</span>
+<span id="L176">        }</span>
+<span id="L177">        if let Some(wanted) = self.adapters.slots.get(&amp;i.dst) {</span>
+<span id="L178">            let repr = &amp;self.repr[i.dst];</span>
+<span id="L179">            let value = if take {</span>
+<span id="L180">                table.transfer(b, &amp;mut self.code, wanted, repr, &amp;id)?</span>
+<span id="L181">            } else {</span>
+<span id="L182">                table.project(b.world, &amp;mut self.code, wanted, repr, &amp;id)?</span>
+<span id="L183">            };</span>
+<span id="L184">            return Ok(format!(&quot;freeze {repr} {value}&quot;));</span>
+<span id="L185">        }</span>
+<span id="L186">        let wanted = crate::representation::entry(b.world, &amp;self.types[i.dst], &amp;self.tables.0);</span>
+<span id="L187">        let slot = table</span>
+<span id="L188">            .slots</span>
+<span id="L189">            .iter()</span>
+<span id="L190">            .position(|t| t == &amp;wanted)</span>
+<span id="L191">            .ok_or_else(|| unsupported(i.at, &quot;unknown instantiation&quot;))?;</span>
+<span id="L192">        if take {</span>
+<span id="L193">            table.balance(b, &amp;mut self.code, &amp;[wanted], &amp;id)?;</span>
+<span id="L194">        }</span>
+<span id="L195">        Ok(format!(&quot;extractvalue {} %r{r}, {slot}&quot;, self.repr[r]))</span>
+<span id="L196">    }</span>
+<span id="L197"></span>
+<span id="L198">    /// Argument ownership was already transferred by before(). Forward</span>
+<span id="L199">    /// the demanded entries and discharge the remaining ones exactly once.</span>
+<span id="L200">    pub(super) fn argument(</span>
+<span id="L201">        &amp;mut self,</span>
+<span id="L202">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L203">        i: &amp;Instruction,</span>
+<span id="L204">        index: usize,</span>
+<span id="L205">        closure: Option&lt;&amp;Ty&gt;,</span>
+<span id="L206">        id: &amp;str,</span>
+<span id="L207">    ) -&gt; Result&lt;(Ty, String)&gt; {</span>
+<span id="L208">        let r = i.args[index].reg();</span>
+<span id="L209">        let Some(wanted) = self</span>
+<span id="L210">            .adapters</span>
+<span id="L211">            .inputs</span>
+<span id="L212">            .get(&amp;(i.dst, index, closure.cloned()))</span>
+<span id="L213">            .cloned()</span>
+<span id="L214">            .filter(|v| *v != self.adapters.slots[&amp;r])</span>
+<span id="L215">        else {</span>
+<span id="L216">            return Ok((self.types[r].clone(), format!(&quot;%r{r}&quot;)));</span>
+<span id="L217">        };</span>
+<span id="L218">        let ty = Ty::adapter_table(wanted.clone());</span>
+<span id="L219">        let repr = layout::ty(b.world, &amp;ty, i.at)?;</span>
+<span id="L220">        let table = TableValue {</span>
+<span id="L221">            slots: &amp;self.adapters.slots[&amp;r],</span>
+<span id="L222">            repr: &amp;self.repr[r],</span>
+<span id="L223">            reg: r,</span>
+<span id="L224">            at: i.at,</span>
+<span id="L225">        };</span>
+<span id="L226">        let value = table.transfer(b, &amp;mut self.code, &amp;wanted, &amp;repr, id)?;</span>
+<span id="L227">        Ok((ty, value))</span>
+<span id="L228">    }</span>
+<span id="L229">    pub(super) fn function_value(</span>
+<span id="L230">        &amp;mut self,</span>
+<span id="L231">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L232">        i: &amp;Instruction,</span>
+<span id="L233">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L234">        let d = i.dst;</span>
+<span id="L235">        let Some(slots) = self.adapters.slots.get(&amp;d).cloned() else {</span>
+<span id="L236">            let t = self.types[d].clone();</span>
+<span id="L237">            return self.closure(b, i, &amp;t, &amp;format!(&quot;c{d}&quot;));</span>
+<span id="L238">        };</span>
+<span id="L239">        let mut table = &quot;zeroinitializer&quot;.to_owned();</span>
+<span id="L240">        if slots.is_empty() {</span>
+<span id="L241">            for arg in &amp;i.args {</span>
+<span id="L242">                self.rc(b, arg.reg(), false)?</span>
+<span id="L243">            }</span>
+<span id="L244">        }</span>
+<span id="L245">        for (id, t) in slots.iter().enumerate() {</span>
+<span id="L246">            if id + 1 &lt; slots.len() {</span>
+<span id="L247">                for arg in &amp;i.args {</span>
+<span id="L248">                    self.rc(b, arg.reg(), true)?</span>
+<span id="L249">                }</span>
+<span id="L250">            }</span>
+<span id="L251">            let value = self.closure(b, i, t, &amp;format!(&quot;c{d}.slot{id}&quot;))?;</span>
+<span id="L252">            writeln!(self.code,&quot;  %slot{d}.{id} = {value}\n  %dict{d}.{id} = insertvalue {} {table}, {{ptr, ptr}} %slot{d}.{id}, {id}&quot;,self.repr[d]).unwrap();</span>
+<span id="L253">            table = format!(&quot;%dict{d}.{id}&quot;);</span>
+<span id="L254">        }</span>
+<span id="L255">        Ok(format!(&quot;freeze {} {table}&quot;, self.repr[d]))</span>
+<span id="L256">    }</span>
+<span id="L257">}</span>
+<span id="L258"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

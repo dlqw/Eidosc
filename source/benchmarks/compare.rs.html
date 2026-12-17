@@ -1,0 +1,396 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/compare.rs · Eidos</title><meta name="description" content="Eidos · benchmarks/compare.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/compare.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Compile separate kernels, verify every sample, and archive the objects,</span>
+<span id="L2">//! compiler identities, machine code, raw observations and nearest ranks.</span>
+<span id="L3">use eidosc::{Build, Emit, Project};</span>
+<span id="L4">use serde_json::{Value, json};</span>
+<span id="L5">use std::{</span>
+<span id="L6">    collections::BTreeMap,</span>
+<span id="L7">    env,</span>
+<span id="L8">    error::Error,</span>
+<span id="L9">    fs,</span>
+<span id="L10">    io::Write,</span>
+<span id="L11">    path::{Path, PathBuf},</span>
+<span id="L12">    process::Command,</span>
+<span id="L13">    time::Instant,</span>
+<span id="L14">};</span>
+<span id="L15">mod budget;</span>
+<span id="L16">mod build_cost;</span>
+<span id="L17">mod memory;</span>
+<span id="L18">mod vectors;</span>
+<span id="L19">type Result&lt;T&gt; = std::result::Result&lt;T, Box&lt;dyn Error&gt;&gt;;</span>
+<span id="L20">const CASES: [&amp;str; 5] = [</span>
+<span id="L21">    &quot;repeatTwice&quot;,</span>
+<span id="L22">    &quot;readings&quot;,</span>
+<span id="L23">    &quot;repeatLocal&quot;,</span>
+<span id="L24">    &quot;readingsDirect&quot;,</span>
+<span id="L25">    &quot;rangeChecksum&quot;,</span>
+<span id="L26">];</span>
+<span id="L27">const LANGUAGES: [(&amp;str, &amp;str); 4] = [</span>
+<span id="L28">    (&quot;eidos&quot;, &quot;eidos.o&quot;),</span>
+<span id="L29">    (&quot;c&quot;, &quot;c.o&quot;),</span>
+<span id="L30">    (&quot;rust&quot;, &quot;rust.o&quot;),</span>
+<span id="L31">    (&quot;haskell&quot;, &quot;Kernels.o&quot;),</span>
+<span id="L32">];</span>
+<span id="L33"></span>
+<span id="L34">#[derive(Clone, Copy, PartialEq, Eq)]</span>
+<span id="L35">enum Experiment {</span>
+<span id="L36">    Kernels,</span>
+<span id="L37">    LinuxVectors,</span>
+<span id="L38">    Builds,</span>
+<span id="L39">    Budget,</span>
+<span id="L40">}</span>
+<span id="L41">struct Settings {</span>
+<span id="L42">    experiment: Experiment,</span>
+<span id="L43">    dir: PathBuf,</span>
+<span id="L44">    n: usize,</span>
+<span id="L45">    warm: usize,</span>
+<span id="L46">    count: usize,</span>
+<span id="L47">}</span>
+<span id="L48"></span>
+<span id="L49">// Arm Linux often reports numeric MIDR fields instead of a model name.</span>
+<span id="L50">fn linux_cpu(info: &amp;str) -&gt; Option&lt;String&gt; {</span>
+<span id="L51">    let mut fields = Vec::new();</span>
+<span id="L52">    for line in info.lines().take_while(|line| !line.trim().is_empty()) {</span>
+<span id="L53">        let Some((key, value)) = line.split_once(':') else {</span>
+<span id="L54">            continue;</span>
+<span id="L55">        };</span>
+<span id="L56">        if !value.trim().is_empty()</span>
+<span id="L57">            &amp;&amp; matches!(</span>
+<span id="L58">                key.trim(),</span>
+<span id="L59">                &quot;model name&quot;</span>
+<span id="L60">                    | &quot;CPU implementer&quot;</span>
+<span id="L61">                    | &quot;CPU architecture&quot;</span>
+<span id="L62">                    | &quot;CPU variant&quot;</span>
+<span id="L63">                    | &quot;CPU part&quot;</span>
+<span id="L64">                    | &quot;CPU revision&quot;</span>
+<span id="L65">                    | &quot;Hardware&quot;</span>
+<span id="L66">                    | &quot;Model&quot;</span>
+<span id="L67">            )</span>
+<span id="L68">        {</span>
+<span id="L69">            fields.push(format!(&quot;{} {}&quot;, key.trim(), value.trim()));</span>
+<span id="L70">        }</span>
+<span id="L71">    }</span>
+<span id="L72">    (!fields.is_empty()).then(|| fields.join(&quot;, &quot;))</span>
+<span id="L73">}</span>
+<span id="L74"></span>
+<span id="L75">#[test]</span>
+<span id="L76">fn linux_cpu_identifies_the_first_core_without_exposing_serial_numbers() {</span>
+<span id="L77">    assert_eq!(</span>
+<span id="L78">        linux_cpu(&quot;processor: 0\nmodel name\t: Xeon\n\nprocessor: 1\nmodel name: other&quot;).unwrap(),</span>
+<span id="L79">        &quot;model name Xeon&quot;</span>
+<span id="L80">    );</span>
+<span id="L81">    assert_eq!(</span>
+<span id="L82">        linux_cpu(&quot;CPU implementer : 0x41\nCPU part: 0xd0c\nSerial: private&quot;).unwrap(),</span>
+<span id="L83">        &quot;CPU implementer 0x41, CPU part 0xd0c&quot;</span>
+<span id="L84">    );</span>
+<span id="L85">    assert!(linux_cpu(&quot;processor: 0\nFeatures: fp asimd&quot;).is_none());</span>
+<span id="L86">}</span>
+<span id="L87"></span>
+<span id="L88">impl Settings {</span>
+<span id="L89">    fn parse() -&gt; Result&lt;Self&gt; {</span>
+<span id="L90">        let mut args = env::args().skip(1).peekable();</span>
+<span id="L91">        let experiment = match args</span>
+<span id="L92">            .next_if(|s| matches!(s.as_str(), &quot;builds&quot; | &quot;budget&quot; | &quot;linux-vectors&quot;))</span>
+<span id="L93">            .as_deref()</span>
+<span id="L94">        {</span>
+<span id="L95">            Some(&quot;builds&quot;) =&gt; Experiment::Builds,</span>
+<span id="L96">            Some(&quot;budget&quot;) =&gt; Experiment::Budget,</span>
+<span id="L97">            Some(&quot;linux-vectors&quot;) =&gt; Experiment::LinuxVectors,</span>
+<span id="L98">            _ =&gt; Experiment::Kernels,</span>
+<span id="L99">        };</span>
+<span id="L100">        let builds = matches!(experiment, Experiment::Builds | Experiment::Budget);</span>
+<span id="L101">        let root = args.next().unwrap_or_else(|| &quot;target/benchmarks&quot;.into());</span>
+<span id="L102">        let n = args</span>
+<span id="L103">            .next()</span>
+<span id="L104">            .map_or(Ok(if builds { 32 } else { 1 &lt;&lt; 20 }), |s| s.parse())?;</span>
+<span id="L105">        let warm = args.next().map_or(Ok(5), |s| s.parse())?;</span>
+<span id="L106">        let count = args.next().map_or(Ok(31), |s| s.parse())?;</span>
+<span id="L107">        if args.next().is_some()</span>
+<span id="L108">            || !(1..=if builds { 256 } else { 100_000_000 }).contains(&amp;n)</span>
+<span id="L109">            || !(1..=10000).contains(&amp;count)</span>
+<span id="L110">            || warm &gt; 10000</span>
+<span id="L111">        {</span>
+<span id="L112">            return Err(</span>
+<span id="L113">                &quot;usage: compare [builds|budget|linux-vectors] [output-parent [size [warmups [samples]]]]&quot;.into(),</span>
+<span id="L114">            );</span>
+<span id="L115">        }</span>
+<span id="L116">        fs::create_dir_all(&amp;root)?;</span>
+<span id="L117">        let dir = tempfile::Builder::new()</span>
+<span id="L118">            .prefix(match experiment {</span>
+<span id="L119">                Experiment::Builds =&gt; &quot;builds-&quot;,</span>
+<span id="L120">                Experiment::Budget =&gt; &quot;budget-&quot;,</span>
+<span id="L121">                Experiment::Kernels =&gt; &quot;comparison-&quot;,</span>
+<span id="L122">                Experiment::LinuxVectors =&gt; &quot;linux-vectors-&quot;,</span>
+<span id="L123">            })</span>
+<span id="L124">            .tempdir_in(root)?</span>
+<span id="L125">            .keep();</span>
+<span id="L126">        Ok(Self {</span>
+<span id="L127">            experiment,</span>
+<span id="L128">            dir,</span>
+<span id="L129">            n,</span>
+<span id="L130">            warm,</span>
+<span id="L131">            count,</span>
+<span id="L132">        })</span>
+<span id="L133">    }</span>
+<span id="L134">    fn invoke(&amp;self, cmd: &amp;mut Command) -&gt; Result&lt;String&gt; {</span>
+<span id="L135">        let result = cmd.current_dir(&amp;self.dir).output()?;</span>
+<span id="L136">        if !result.status.success() {</span>
+<span id="L137">            return Err(format!(</span>
+<span id="L138">                &quot;{cmd:?}\n{}\n{}&quot;,</span>
+<span id="L139">                String::from_utf8_lossy(&amp;result.stdout),</span>
+<span id="L140">                String::from_utf8_lossy(&amp;result.stderr)</span>
+<span id="L141">            )</span>
+<span id="L142">            .into());</span>
+<span id="L143">        }</span>
+<span id="L144">        Ok(String::from_utf8_lossy(&amp;result.stdout).into_owned())</span>
+<span id="L145">    }</span>
+<span id="L146">    fn tool(&amp;self, name: &amp;str, args: &amp;[&amp;str]) -&gt; Result&lt;String&gt; {</span>
+<span id="L147">        self.invoke(Command::new(name).args(args))</span>
+<span id="L148">    }</span>
+<span id="L149">    fn identity(&amp;self) -&gt; Result&lt;Value&gt; {</span>
+<span id="L150">        let cpu = env::var(&quot;PROCESSOR_IDENTIFIER&quot;)</span>
+<span id="L151">            .ok()</span>
+<span id="L152">            .or_else(|| linux_cpu(&amp;fs::read_to_string(&quot;/proc/cpuinfo&quot;).ok()?))</span>
+<span id="L153">            .or_else(|| {</span>
+<span id="L154">                self.tool(&quot;sysctl&quot;, &amp;[&quot;-n&quot;, &quot;machdep.cpu.brand_string&quot;])</span>
+<span id="L155">                    .ok()</span>
+<span id="L156">            })</span>
+<span id="L157">            .ok_or(&quot;unidentified CPU&quot;)?;</span>
+<span id="L158">        let clang = env::var(&quot;CLANG&quot;).unwrap_or_else(|_| &quot;clang&quot;.into());</span>
+<span id="L159">        let mut metadata = json!({&quot;cpu&quot;:cpu,&quot;host&quot;:env!(&quot;EIDOS_HOST_TARGET&quot;),&quot;os&quot;:env::consts::OS,</span>
+<span id="L160">            &quot;toolchains&quot;:{&quot;eidosc&quot;:env!(&quot;CARGO_PKG_VERSION&quot;),&quot;clang&quot;:self.tool(&amp;clang,&amp;[&quot;--version&quot;])?,</span>
+<span id="L161">             &quot;rust&quot;:self.tool(&quot;rustc&quot;,&amp;[&quot;-vV&quot;])?,</span>
+<span id="L162">             &quot;llvm-objdump&quot;:self.tool(&quot;llvm-objdump&quot;,&amp;[&quot;--version&quot;])?},</span>
+<span id="L163">            &quot;warmups&quot;:self.warm,&quot;validation_runs&quot;:1,&quot;samples&quot;:self.count,</span>
+<span id="L164">            &quot;integer_model&quot;:&quot;32-bit wrapping&quot;,&quot;percentile&quot;:&quot;nearest rank&quot;,</span>
+<span id="L165">            &quot;eidos_flags&quot;:[&quot;-O3&quot;,&quot;-ffp-contract=off&quot;],&quot;target_cpu&quot;:&quot;compiler default&quot;});</span>
+<span id="L166">        if cfg!(target_os = &quot;linux&quot;) {</span>
+<span id="L167">            metadata[&quot;kernel&quot;] = json!(self.tool(&quot;uname&quot;, &amp;[&quot;-smr&quot;])?.trim());</span>
+<span id="L168">            metadata[&quot;cpu_affinity&quot;] = json!(</span>
+<span id="L169">                fs::read_to_string(&quot;/proc/self/status&quot;)?</span>
+<span id="L170">                    .lines()</span>
+<span id="L171">                    .find_map(|line| line.strip_prefix(&quot;Cpus_allowed_list:&quot;))</span>
+<span id="L172">                    .map(str::trim)</span>
+<span id="L173">            );</span>
+<span id="L174">        }</span>
+<span id="L175">        Ok(metadata)</span>
+<span id="L176">    }</span>
+<span id="L177">    fn compile(&amp;self) -&gt; Result&lt;()&gt; {</span>
+<span id="L178">        let mut metadata = self.identity()?;</span>
+<span id="L179">        metadata[&quot;elements&quot;] = json!(self.n);</span>
+<span id="L180">        metadata[&quot;toolchains&quot;][&quot;ghc&quot;] = json!(self.tool(&quot;ghc&quot;, &amp;[&quot;--info&quot;])?);</span>
+<span id="L181">        for name in [</span>
+<span id="L182">            &quot;kernels.eidos&quot;,</span>
+<span id="L183">            &quot;kernels.c&quot;,</span>
+<span id="L184">            &quot;kernels.rs&quot;,</span>
+<span id="L185">            &quot;Kernels.hs&quot;,</span>
+<span id="L186">            &quot;harness.c&quot;,</span>
+<span id="L187">            &quot;lists.eidos&quot;,</span>
+<span id="L188">            &quot;memory.c&quot;,</span>
+<span id="L189">            &quot;timing.h&quot;,</span>
+<span id="L190">        ] {</span>
+<span id="L191">            let file = Path::new(env!(&quot;CARGO_MANIFEST_DIR&quot;))</span>
+<span id="L192">                .join(&quot;benchmarks&quot;)</span>
+<span id="L193">                .join(name);</span>
+<span id="L194">            fs::copy(&amp;file, self.dir.join(name))?;</span>
+<span id="L195">            metadata[&quot;inputs&quot;][name] = json!(blake3::hash(&amp;fs::read(file)?).to_hex().to_string());</span>
+<span id="L196">        }</span>
+<span id="L197">        let begin = Instant::now();</span>
+<span id="L198">        let project = Project::open(self.dir.join(&quot;kernels.eidos&quot;))?;</span>
+<span id="L199">        let program = project.analyze()?;</span>
+<span id="L200">        let unit = program.compile_llvm(None, None)?;</span>
+<span id="L201">        fs::write(self.dir.join(&quot;eidos.ll&quot;), &amp;unit.source)?;</span>
+<span id="L202">        Build {</span>
+<span id="L203">            emit: Emit::Object,</span>
+<span id="L204">            output: self.dir.join(&quot;eidos.o&quot;),</span>
+<span id="L205">            links: vec![],</span>
+<span id="L206">            scalar: false,</span>
+<span id="L207">            native_cpu: false,</span>
+<span id="L208">        }</span>
+<span id="L209">        .write_llvm(&amp;unit)?;</span>
+<span id="L210">        metadata[&quot;eidos_object_ms&quot;] = json!(begin.elapsed().as_secs_f64() * 1e3);</span>
+<span id="L211">        let clang = env::var(&quot;CLANG&quot;).unwrap_or_else(|_| &quot;clang&quot;.into());</span>
+<span id="L212">        let mut calls = vec![];</span>
+<span id="L213">        let mut build = |tool: &amp;str, args: &amp;[&amp;str]| -&gt; Result&lt;()&gt; {</span>
+<span id="L214">            let begin = Instant::now();</span>
+<span id="L215">            self.tool(tool, args)?;</span>
+<span id="L216">            calls.push(</span>
+<span id="L217">                json!({&quot;program&quot;:tool,&quot;args&quot;:args,&quot;elapsed_ms&quot;:begin.elapsed().as_secs_f64()*1e3}),</span>
+<span id="L218">            );</span>
+<span id="L219">            Ok(())</span>
+<span id="L220">        };</span>
+<span id="L221">        build(</span>
+<span id="L222">            &amp;clang,</span>
+<span id="L223">            &amp;[&quot;-O3&quot;, &quot;-ffp-contract=off&quot;, &quot;-c&quot;, &quot;kernels.c&quot;, &quot;-o&quot;, &quot;c.o&quot;],</span>
+<span id="L224">        )?;</span>
+<span id="L225">        build(&amp;clang, &amp;[&quot;-O3&quot;, &quot;-c&quot;, &quot;harness.c&quot;, &quot;-o&quot;, &quot;main.o&quot;])?;</span>
+<span id="L226">        for language in [&quot;eidos&quot;, &quot;c&quot;] {</span>
+<span id="L227">            build(</span>
+<span id="L228">                &amp;clang,</span>
+<span id="L229">                &amp;[</span>
+<span id="L230">                    &quot;main.o&quot;,</span>
+<span id="L231">                    &amp;format!(&quot;{language}.o&quot;),</span>
+<span id="L232">                    &quot;-o&quot;,</span>
+<span id="L233">                    &amp;executable(language),</span>
+<span id="L234">                ],</span>
+<span id="L235">            )?;</span>
+<span id="L236">        }</span>
+<span id="L237">        build(</span>
+<span id="L238">            &amp;clang,</span>
+<span id="L239">            &amp;[&quot;-O3&quot;, &quot;-DRUST_DRIVER&quot;, &quot;-c&quot;, &quot;harness.c&quot;, &quot;-o&quot;, &quot;driver.o&quot;],</span>
+<span id="L240">        )?;</span>
+<span id="L241">        build(</span>
+<span id="L242">            &quot;rustc&quot;,</span>
+<span id="L243">            &amp;[</span>
+<span id="L244">                &quot;--edition&quot;,</span>
+<span id="L245">                &quot;2024&quot;,</span>
+<span id="L246">                &quot;-Copt-level=3&quot;,</span>
+<span id="L247">                &quot;-Ccodegen-units=1&quot;,</span>
+<span id="L248">                &quot;--emit=obj,link&quot;,</span>
+<span id="L249">                &quot;--crate-name=rust&quot;,</span>
+<span id="L250">                &quot;-Clink-arg=driver.o&quot;,</span>
+<span id="L251">                &quot;kernels.rs&quot;,</span>
+<span id="L252">            ],</span>
+<span id="L253">        )?;</span>
+<span id="L254">        build(</span>
+<span id="L255">            &quot;ghc&quot;,</span>
+<span id="L256">            &amp;[</span>
+<span id="L257">                &quot;--make&quot;,</span>
+<span id="L258">                &quot;-O2&quot;,</span>
+<span id="L259">                &quot;-no-hs-main&quot;,</span>
+<span id="L260">                &quot;-optc-DHASKELL&quot;,</span>
+<span id="L261">                &quot;-optc-O3&quot;,</span>
+<span id="L262">                &quot;Kernels.hs&quot;,</span>
+<span id="L263">                &quot;harness.c&quot;,</span>
+<span id="L264">                &quot;-o&quot;,</span>
+<span id="L265">                &amp;executable(&quot;haskell&quot;),</span>
+<span id="L266">            ],</span>
+<span id="L267">        )?;</span>
+<span id="L268">        metadata[&quot;commands&quot;] = json!(calls);</span>
+<span id="L269">        let driver = self.tool(&quot;llvm-objdump&quot;, &amp;[&quot;-dr&quot;, &quot;--no-show-raw-insn&quot;, &quot;driver.o&quot;])?;</span>
+<span id="L270">        fs::write(self.dir.join(&quot;driver.asm&quot;), driver)?;</span>
+<span id="L271">        for (name, object) in LANGUAGES {</span>
+<span id="L272">            let asm = self.tool(&quot;llvm-objdump&quot;, &amp;[&quot;-dr&quot;, &quot;--no-show-raw-insn&quot;, object])?;</span>
+<span id="L273">            if CASES</span>
+<span id="L274">                .iter()</span>
+<span id="L275">                .any(|case| !asm.contains(&amp;format!(&quot;ed_{case}&quot;)))</span>
+<span id="L276">            {</span>
+<span id="L277">                return Err(format!(&quot;{name} symbols missing from object&quot;).into());</span>
+<span id="L278">            }</span>
+<span id="L279">            fs::write(self.dir.join(format!(&quot;{name}.asm&quot;)), asm)?;</span>
+<span id="L280">            metadata[&quot;object_bytes&quot;][name] = json!(self.dir.join(object).metadata()?.len());</span>
+<span id="L281">        }</span>
+<span id="L282">        fs::write(</span>
+<span id="L283">            self.dir.join(&quot;metadata.json&quot;),</span>
+<span id="L284">            serde_json::to_vec_pretty(&amp;metadata)?,</span>
+<span id="L285">        )?;</span>
+<span id="L286">        Ok(())</span>
+<span id="L287">    }</span>
+<span id="L288">    fn measure(&amp;self) -&gt; Result&lt;()&gt; {</span>
+<span id="L289">        let mut raw = fs::File::create(self.dir.join(&quot;samples.tsv&quot;))?;</span>
+<span id="L290">        writeln!(</span>
+<span id="L291">            raw,</span>
+<span id="L292">            &quot;language\tcase\tsample\tseed\tresult\tticks\tfrequency\titerations&quot;</span>
+<span id="L293">        )?;</span>
+<span id="L294">        let mut report = String::from(</span>
+<span id="L295">            &quot;language\tcase\tp50_ns\tp95_ns\tp50_ns_per_element\tp95_ns_per_element\n&quot;,</span>
+<span id="L296">        );</span>
+<span id="L297">        let mut reference = BTreeMap::new();</span>
+<span id="L298">        for (language, _) in LANGUAGES {</span>
+<span id="L299">            let path = self.dir.join(executable(language)).canonicalize()?;</span>
+<span id="L300">            let output = self.invoke(</span>
+<span id="L301">                Command::new(path)</span>
+<span id="L302">                    .env(&quot;EIDOS_BENCH_N&quot;, self.n.to_string())</span>
+<span id="L303">                    .env(&quot;EIDOS_BENCH_WARMUP&quot;, self.warm.to_string())</span>
+<span id="L304">                    .env(&quot;EIDOS_BENCH_REPEATS&quot;, self.count.to_string()),</span>
+<span id="L305">            )?;</span>
+<span id="L306">            let mut times = BTreeMap::&lt;&amp;str, Vec&lt;f64&gt;&gt;::new();</span>
+<span id="L307">            for line in output.lines() {</span>
+<span id="L308">                let parts = line.split_whitespace().collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L309">                let [case, index, seed, result, elapsed, hz, batch] = parts.as_slice() else {</span>
+<span id="L310">                    return Err(format!(&quot;invalid sample {line}&quot;).into());</span>
+<span id="L311">                };</span>
+<span id="L312">                let series = times.entry(case).or_default();</span>
+<span id="L313">                if index.parse::&lt;usize&gt;()? != series.len() {</span>
+<span id="L314">                    return Err(&quot;missing sample&quot;.into());</span>
+<span id="L315">                }</span>
+<span id="L316">                if reference</span>
+<span id="L317">                    .insert(format!(&quot;{case}/{index}&quot;), format!(&quot;{seed}/{result}&quot;))</span>
+<span id="L318">                    .is_some_and(|prev| prev != format!(&quot;{seed}/{result}&quot;))</span>
+<span id="L319">                {</span>
+<span id="L320">                    return Err(&quot;cross-language result mismatch&quot;.into());</span>
+<span id="L321">                }</span>
+<span id="L322">                let (ticks, frequency, iterations) = (</span>
+<span id="L323">                    elapsed.parse::&lt;u64&gt;()?,</span>
+<span id="L324">                    hz.parse::&lt;u64&gt;()?,</span>
+<span id="L325">                    batch.parse::&lt;u64&gt;()?,</span>
+<span id="L326">                );</span>
+<span id="L327">                if ticks == 0 || frequency == 0 || iterations == 0 {</span>
+<span id="L328">                    return Err(format!(&quot;unresolved timing in {language}: {line}&quot;).into());</span>
+<span id="L329">                }</span>
+<span id="L330">                series.push(ticks as f64 * 1e9 / frequency as f64 / iterations as f64);</span>
+<span id="L331">                writeln!(raw, &quot;{language}\t{}&quot;, parts.join(&quot;\t&quot;))?;</span>
+<span id="L332">            }</span>
+<span id="L333">            for case in CASES {</span>
+<span id="L334">                let series = times.get_mut(case).ok_or(&quot;missing benchmark&quot;)?;</span>
+<span id="L335">                if series.len() != self.count {</span>
+<span id="L336">                    return Err(&quot;incorrect sample count&quot;.into());</span>
+<span id="L337">                }</span>
+<span id="L338">                series.sort_by(f64::total_cmp);</span>
+<span id="L339">                let (median, p95) = (rank(series, 50), rank(series, 95));</span>
+<span id="L340">                report.push_str(&amp;format!(</span>
+<span id="L341">                    &quot;{language}\t{case}\t{median:.3}\t{p95:.3}\t{:.10}\t{:.10}\n&quot;,</span>
+<span id="L342">                    median / self.n as f64,</span>
+<span id="L343">                    p95 / self.n as f64</span>
+<span id="L344">                ));</span>
+<span id="L345">            }</span>
+<span id="L346">        }</span>
+<span id="L347">        fs::write(self.dir.join(&quot;summary.tsv&quot;), &amp;report)?;</span>
+<span id="L348">        print!(&quot;{report}&quot;);</span>
+<span id="L349">        Ok(())</span>
+<span id="L350">    }</span>
+<span id="L351">}</span>
+<span id="L352">fn executable(language: &amp;str) -&gt; String {</span>
+<span id="L353">    format!(&quot;{language}{}&quot;, env::consts::EXE_SUFFIX)</span>
+<span id="L354">}</span>
+<span id="L355">fn rank(sorted: &amp;[f64], percent: usize) -&gt; f64 {</span>
+<span id="L356">    sorted[(percent * sorted.len()).div_ceil(100) - 1]</span>
+<span id="L357">}</span>
+<span id="L358">fn main() -&gt; Result&lt;()&gt; {</span>
+<span id="L359">    let settings = Settings::parse()?;</span>
+<span id="L360">    println!(&quot;{}&quot;, settings.dir.display());</span>
+<span id="L361">    match settings.experiment {</span>
+<span id="L362">        Experiment::Builds =&gt; return settings.build_cost(),</span>
+<span id="L363">        Experiment::Budget =&gt; return settings.budget(),</span>
+<span id="L364">        Experiment::LinuxVectors =&gt; return settings.vectors(),</span>
+<span id="L365">        Experiment::Kernels =&gt; {}</span>
+<span id="L366">    }</span>
+<span id="L367">    settings.compile()?;</span>
+<span id="L368">    settings.memory()?;</span>
+<span id="L369">    settings.measure()?;</span>
+<span id="L370">    settings.vectors()</span>
+<span id="L371">}</span>
+<span id="L372"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

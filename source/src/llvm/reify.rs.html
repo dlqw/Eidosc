@@ -1,0 +1,436 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/reify.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/reify.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/reify.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Instantiate a pure value from the already evaluated source. A converter</span>
+<span id="L2">//! can transfer an owned inline product if each live edge maps one-to-one.</span>
+<span id="L3">//! Otherwise it borrows the source until the destination is initialized.</span>
+<span id="L4">//! Heap recursion is cut at nominal nodes by an intrusive list of unfinished</span>
+<span id="L5">//! destinations. No pending node can escape the outer call.</span>
+<span id="L6">use super::*;</span>
+<span id="L7"></span>
+<span id="L8">/// Changing the type of an inactive field does not change any live edge.</span>
+<span id="L9">/// Heap conversions and adapter projections may add or discard edges.</span>
+<span id="L10">fn transferable(w: &amp;LayoutContext&lt;'_&gt;, from: &amp;Ty, to: &amp;Ty, at: usize) -&gt; Result&lt;bool&gt; {</span>
+<span id="L11">    let mut work = vec![(from.clone(), to.clone())];</span>
+<span id="L12">    let mut seen = Set::new();</span>
+<span id="L13">    while let Some((x, y)) = work.pop() {</span>
+<span id="L14">        if x == y || x.root() == &quot;#empty&quot; || !seen.insert((x.clone(), y.clone())) {</span>
+<span id="L15">            continue;</span>
+<span id="L16">        }</span>
+<span id="L17">        if let (Ty::Tuple(a), Ty::Tuple(z)) = (&amp;x, &amp;y) {</span>
+<span id="L18">            if a.len() != z.len() {</span>
+<span id="L19">                return Ok(false);</span>
+<span id="L20">            }</span>
+<span id="L21">            work.extend(a.iter().cloned().zip(z.iter().cloned()));</span>
+<span id="L22">        } else if x.root() != y.root() || memory::managed(w, &amp;x) {</span>
+<span id="L23">            return Ok(false);</span>
+<span id="L24">        } else if matches!(x.root(), &quot;Graph&quot; | &quot;NodeId&quot;) {</span>
+<span id="L25">            work.push((layout::storage(w, &amp;x, at)?, layout::storage(w, &amp;y, at)?));</span>
+<span id="L26">        } else if w.data.contains_key(x.root()) {</span>
+<span id="L27">            let a = layout::variants(w, &amp;x, at)?;</span>
+<span id="L28">            let z = layout::variants(w, &amp;y, at)?;</span>
+<span id="L29">            for ((_, xs), (_, ys)) in a.into_iter().zip(z) {</span>
+<span id="L30">                work.extend(xs.into_iter().zip(ys));</span>
+<span id="L31">            }</span>
+<span id="L32">        } else {</span>
+<span id="L33">            return Ok(false);</span>
+<span id="L34">        }</span>
+<span id="L35">    }</span>
+<span id="L36">    Ok(true)</span>
+<span id="L37">}</span>
+<span id="L38"></span>
+<span id="L39">impl emit::Function&lt;'_&gt; {</span>
+<span id="L40">    pub(super) fn instantiate_data(</span>
+<span id="L41">        &amp;mut self,</span>
+<span id="L42">        b: &amp;mut Backend&lt;'_&gt;,</span>
+<span id="L43">        i: &amp;Instruction,</span>
+<span id="L44">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L45">        let r = i.args[0].reg();</span>
+<span id="L46">        let to = &amp;self.types[i.dst];</span>
+<span id="L47">        let take = matches!(i.args[0], Operand::Take(_))</span>
+<span id="L48">            &amp;&amp; !self.borrowed.contains(&amp;r)</span>
+<span id="L49">            &amp;&amp; transferable(b.world, &amp;self.types[r], to, i.at)?;</span>
+<span id="L50">        if take {</span>
+<span id="L51">            self.transfers.instances.insert(i.dst);</span>
+<span id="L52">            if self.types[r] == *to {</span>
+<span id="L53">                return Ok(format!(&quot;freeze {} %r{r}&quot;, self.repr[r]));</span>
+<span id="L54">            }</span>
+<span id="L55">        }</span>
+<span id="L56">        self.reify(b, i, to, take)</span>
+<span id="L57">    }</span>
+<span id="L58"></span>
+<span id="L59">    pub(super) fn quantify(&amp;mut self, b: &amp;mut Backend&lt;'_&gt;, i: &amp;Instruction) -&gt; Result&lt;String&gt; {</span>
+<span id="L60">        let d = i.dst;</span>
+<span id="L61">        let out = &amp;self.repr[d];</span>
+<span id="L62">        let mut value = &quot;zeroinitializer&quot;.to_owned();</span>
+<span id="L63">        for (k, t) in self.adapters.slots[&amp;d].iter().enumerate() {</span>
+<span id="L64">            let call = self.reify(b, i, t, false)?;</span>
+<span id="L65">            let repr = layout::ty(b.world, t, i.at)?;</span>
+<span id="L66">            writeln!(self.code,&quot;  %q{d}.item{k} = {call}\n  %q{d}.table{k} = insertvalue {out} {value}, {repr} %q{d}.item{k}, {k}&quot;).unwrap();</span>
+<span id="L67">            value = format!(&quot;%q{d}.table{k}&quot;);</span>
+<span id="L68">        }</span>
+<span id="L69">        Ok(format!(&quot;freeze {out} {value}&quot;))</span>
+<span id="L70">    }</span>
+<span id="L71">    fn reify(&amp;self, b: &amp;mut Backend&lt;'_&gt;, i: &amp;Instruction, to: &amp;Ty, take: bool) -&gt; Result&lt;String&gt; {</span>
+<span id="L72">        let r = i.args[0].reg();</span>
+<span id="L73">        let c = Conversion::new(b, &amp;self.types[r], to, i.at, take)?;</span>
+<span id="L74">        if take {</span>
+<span id="L75">            // No managed destination needs delayed initialization.</span>
+<span id="L76">            c.define(b)?;</span>
+<span id="L77">            return Ok(format!(</span>
+<span id="L78">                &quot;call {} @{}({} %r{r}, ptr null)&quot;,</span>
+<span id="L79">                c.out, c.key, c.input</span>
+<span id="L80">            ));</span>
+<span id="L81">        }</span>
+<span id="L82">        let key = format!(&quot;{}.root&quot;, c.key);</span>
+<span id="L83">        if b.symbols.insert(key.clone()) {</span>
+<span id="L84">            b.conversions</span>
+<span id="L85">                .insert((self.types[r].clone(), to.clone()), i.at);</span>
+<span id="L86">            if b.symbols.insert(&quot;instance.finish&quot;.into()) {</span>
+<span id="L87">                runtime_ir!(b, &quot;reify.ll&quot;);</span>
+<span id="L88">            }</span>
+<span id="L89">            writeln!(</span>
+<span id="L90">                b.output,</span>
+<span id="L91">                r#&quot;define internal {out} @{key}({input} %x) {{</span>
+<span id="L92">  %work = alloca ptr</span>
+<span id="L93">  store ptr null, ptr %work</span>
+<span id="L94">  %result = call {out} @{convert}({input} %x, ptr %work)</span>
+<span id="L95">  call void @instance.finish(ptr %work)</span>
+<span id="L96">  ret {out} %result</span>
+<span id="L97">}}&quot;#,</span>
+<span id="L98">                input = c.input,</span>
+<span id="L99">                out = c.out,</span>
+<span id="L100">                convert = c.key</span>
+<span id="L101">            )</span>
+<span id="L102">            .unwrap();</span>
+<span id="L103">        }</span>
+<span id="L104">        Ok(format!(&quot;call {} @{key}({} %r{r})&quot;, c.out, c.input))</span>
+<span id="L105">    }</span>
+<span id="L106">}</span>
+<span id="L107">impl Backend&lt;'_&gt; {</span>
+<span id="L108">    pub(super) fn emit_conversions(&amp;mut self) -&gt; Result&lt;()&gt; {</span>
+<span id="L109">        let conversions = std::mem::take(&amp;mut self.conversions);</span>
+<span id="L110">        self.node_tags.propagate(</span>
+<span id="L111">            self.world,</span>
+<span id="L112">            conversions</span>
+<span id="L113">                .iter()</span>
+<span id="L114">                .map(|((a, z), at)| (a.clone(), z.clone(), *at)),</span>
+<span id="L115">        )?;</span>
+<span id="L116">        for ((a, z), at) in conversions {</span>
+<span id="L117">            Conversion::new(self, &amp;a, &amp;z, at, false)?.define(self)?;</span>
+<span id="L118">        }</span>
+<span id="L119">        Ok(())</span>
+<span id="L120">    }</span>
+<span id="L121">}</span>
+<span id="L122"></span>
+<span id="L123">struct Conversion&lt;'a&gt; {</span>
+<span id="L124">    from: &amp;'a Ty,</span>
+<span id="L125">    to: &amp;'a Ty,</span>
+<span id="L126">    input: String,</span>
+<span id="L127">    out: String,</span>
+<span id="L128">    key: String,</span>
+<span id="L129">    at: usize,</span>
+<span id="L130">    take: bool,</span>
+<span id="L131">}</span>
+<span id="L132">impl&lt;'a&gt; Conversion&lt;'a&gt; {</span>
+<span id="L133">    fn new(b: &amp;mut Backend&lt;'_&gt;, from: &amp;'a Ty, to: &amp;'a Ty, at: usize, take: bool) -&gt; Result&lt;Self&gt; {</span>
+<span id="L134">        from.check_instantiation(&quot;local value&quot;, at)?;</span>
+<span id="L135">        to.check_instantiation(&quot;local value&quot;, at)?;</span>
+<span id="L136">        let mode = if take { &quot;move.&quot; } else { &quot;&quot; };</span>
+<span id="L137">        Ok(Self {</span>
+<span id="L138">            take,</span>
+<span id="L139">            from,</span>
+<span id="L140">            to,</span>
+<span id="L141">            at,</span>
+<span id="L142">            input: layout::ty(b.world, from, at)?,</span>
+<span id="L143">            out: layout::ty(b.world, to, at)?,</span>
+<span id="L144">            key: format!(&quot;instance.{mode}{}.{}&quot;, b.memory_id(from), b.memory_id(to)),</span>
+<span id="L145">        })</span>
+<span id="L146">    }</span>
+<span id="L147">    fn define(&amp;self, b: &amp;mut Backend&lt;'_&gt;) -&gt; Result&lt;()&gt; {</span>
+<span id="L148">        if !b.symbols.insert(self.key.clone()) {</span>
+<span id="L149">            return Ok(());</span>
+<span id="L150">        }</span>
+<span id="L151">        let mut code = format!(</span>
+<span id="L152">            &quot;define internal {} @{}({} %x, ptr %work) {{\nentry:\n&quot;,</span>
+<span id="L153">            self.out, self.key, self.input</span>
+<span id="L154">        );</span>
+<span id="L155">        crate::recurse(|| self.body(b, &amp;mut code))?;</span>
+<span id="L156">        writeln!(b.output, &quot;{code}}}&quot;).unwrap();</span>
+<span id="L157">        Ok(())</span>
+<span id="L158">    }</span>
+<span id="L159">    fn body(&amp;self, b: &amp;mut Backend&lt;'_&gt;, code: &amp;mut String) -&gt; Result&lt;()&gt; {</span>
+<span id="L160">        let Self {</span>
+<span id="L161">            from,</span>
+<span id="L162">            to,</span>
+<span id="L163">            ref out,</span>
+<span id="L164">            at,</span>
+<span id="L165">            ..</span>
+<span id="L166">        } = *self;</span>
+<span id="L167">        if from == to {</span>
+<span id="L168">            if !self.take {</span>
+<span id="L169">                b.reference(code, to, &quot;%x&quot;, true, at)?;</span>
+<span id="L170">            }</span>
+<span id="L171">            writeln!(code, &quot;  ret {out} %x&quot;).unwrap();</span>
+<span id="L172">        } else if from.root() == &quot;#empty&quot; {</span>
+<span id="L173">            // This field cannot be active in a parametric constructor.</span>
+<span id="L174">            code.push_str(&quot;  unreachable\n&quot;);</span>
+<span id="L175">        } else if let Some(slots) = from.adapter_fields() {</span>
+<span id="L176">            self.functions(b, code, slots)?;</span>
+<span id="L177">        } else if let (Ty::Tuple(xs), Ty::Tuple(ys)) = (from, to) {</span>
+<span id="L178">            self.product(b, code, xs, ys)?;</span>
+<span id="L179">        } else if from.root() != to.root() {</span>
+<span id="L180">            return Err(unsupported(</span>
+<span id="L181">                at,</span>
+<span id="L182">                format!(&quot;invalid local instance {from} to {to}&quot;),</span>
+<span id="L183">            ));</span>
+<span id="L184">        } else if self.take &amp;&amp; memory::managed(b.world, from) {</span>
+<span id="L185">            return Err(unsupported(</span>
+<span id="L186">                at,</span>
+<span id="L187">                &quot;cannot transfer storage to a changed heap layout&quot;,</span>
+<span id="L188">            ));</span>
+<span id="L189">        } else if from.root() == &quot;Array&quot; {</span>
+<span id="L190">            self.array(b, code)?;</span>
+<span id="L191">        } else if matches!(from.root(), &quot;Graph&quot; | &quot;NodeId&quot;) {</span>
+<span id="L192">            let a = layout::storage(b.world, from, at)?;</span>
+<span id="L193">            let z = layout::storage(b.world, to, at)?;</span>
+<span id="L194">            let c = Conversion::new(b, &amp;a, &amp;z, at, self.take)?;</span>
+<span id="L195">            c.define(b)?;</span>
+<span id="L196">            writeln!(</span>
+<span id="L197">                code,</span>
+<span id="L198">                &quot;  %v = call {out} @{}({} %x, ptr %work)\n  ret {out} %v&quot;,</span>
+<span id="L199">                c.key, self.input</span>
+<span id="L200">            )</span>
+<span id="L201">            .unwrap();</span>
+<span id="L202">        } else if b.world.data.contains_key(from.root()) {</span>
+<span id="L203">            if memory::managed(b.world, from) {</span>
+<span id="L204">                self.enqueue(b, code)?;</span>
+<span id="L205">            } else {</span>
+<span id="L206">                self.variants(b, code)?;</span>
+<span id="L207">            }</span>
+<span id="L208">        } else {</span>
+<span id="L209">            return Err(unsupported(</span>
+<span id="L210">                at,</span>
+<span id="L211">                format!(&quot;cannot instantiate {from} as {to}&quot;),</span>
+<span id="L212">            ));</span>
+<span id="L213">        }</span>
+<span id="L214">        Ok(())</span>
+<span id="L215">    }</span>
+<span id="L216">    fn functions(&amp;self, b: &amp;mut Backend&lt;'_&gt;, code: &amp;mut String, slots: &amp;[Ty]) -&gt; Result&lt;()&gt; {</span>
+<span id="L217">        let out = &amp;self.out;</span>
+<span id="L218">        let table = self.to.adapter_fields();</span>
+<span id="L219">        let targets = table.unwrap_or(std::slice::from_ref(self.to));</span>
+<span id="L220">        let mut value = &quot;zeroinitializer&quot;.to_owned();</span>
+<span id="L221">        for (k, ty) in targets.iter().enumerate() {</span>
+<span id="L222">            let index = slots</span>
+<span id="L223">                .iter()</span>
+<span id="L224">                .position(|s| s == ty)</span>
+<span id="L225">                .ok_or_else(|| unsupported(self.at, format!(&quot;missing field adapter for {ty}&quot;)))?;</span>
+<span id="L226">            writeln!(code, &quot;  %f{k} = extractvalue {} %x, {index}&quot;, self.input).unwrap();</span>
+<span id="L227">            if table.is_none() {</span>
+<span id="L228">                value = format!(&quot;%f{k}&quot;);</span>
+<span id="L229">            } else {</span>
+<span id="L230">                writeln!(</span>
+<span id="L231">                    code,</span>
+<span id="L232">                    &quot;  %v{k} = insertvalue {out} {value}, {} %f{k}, {k}&quot;,</span>
+<span id="L233">                    layout::ty(b.world, ty, self.at)?</span>
+<span id="L234">                )</span>
+<span id="L235">                .unwrap();</span>
+<span id="L236">                value = format!(&quot;%v{k}&quot;);</span>
+<span id="L237">            }</span>
+<span id="L238">        }</span>
+<span id="L239">        b.reference(code, self.to, &amp;value, true, self.at)?;</span>
+<span id="L240">        writeln!(code, &quot;  ret {out} {value}&quot;).unwrap();</span>
+<span id="L241">        Ok(())</span>
+<span id="L242">    }</span>
+<span id="L243">    fn product(&amp;self, b: &amp;mut Backend&lt;'_&gt;, code: &amp;mut String, xs: &amp;[Ty], ys: &amp;[Ty]) -&gt; Result&lt;()&gt; {</span>
+<span id="L244">        let mut value = &quot;zeroinitializer&quot;.to_owned();</span>
+<span id="L245">        let out = &amp;self.out;</span>
+<span id="L246">        for (k, (x, y)) in xs.iter().zip(ys).enumerate() {</span>
+<span id="L247">            let c = Conversion::new(b, x, y, self.at, self.take)?;</span>
+<span id="L248">            c.define(b)?;</span>
+<span id="L249">            writeln!(code,&quot;  %x{k} = extractvalue {} %x, {k}\n  %y{k} = call {} @{}({} %x{k}, ptr %work)\n  %v{k} = insertvalue {out} {value}, {} %y{k}, {k}&quot;,self.input,c.out,c.key,c.input,c.out).unwrap();</span>
+<span id="L250">            value = format!(&quot;%v{k}&quot;);</span>
+<span id="L251">        }</span>
+<span id="L252">        writeln!(code, &quot;  ret {out} {value}&quot;).unwrap();</span>
+<span id="L253">        Ok(())</span>
+<span id="L254">    }</span>
+<span id="L255">    fn variants(&amp;self, b: &amp;mut Backend&lt;'_&gt;, code: &amp;mut String) -&gt; Result&lt;()&gt; {</span>
+<span id="L256">        let xs = b.reachable_variants(self.from, self.at)?;</span>
+<span id="L257">        let mut ys = layout::variants(b.world, self.to, self.at)?;</span>
+<span id="L258">        let (input, out) = (&amp;self.input, &amp;self.out);</span>
+<span id="L259">        writeln!(</span>
+<span id="L260">            code,</span>
+<span id="L261">            &quot;  %tag = extractvalue {input} %x, 0\n  switch i32 %tag, label %invalid [&quot;</span>
+<span id="L262">        )</span>
+<span id="L263">        .unwrap();</span>
+<span id="L264">        for (k, _) in &amp;xs {</span>
+<span id="L265">            writeln!(code, &quot;    i32 {k}, label %tag{k}&quot;).unwrap();</span>
+<span id="L266">        }</span>
+<span id="L267">        code.push_str(&quot;  ]\ninvalid:\n  unreachable\n&quot;);</span>
+<span id="L268">        for (k, (_, x)) in xs {</span>
+<span id="L269">            let y = std::mem::take(&amp;mut ys[k].1);</span>
+<span id="L270">            writeln!(code, &quot;tag{k}:&quot;).unwrap();</span>
+<span id="L271">            if memory::managed(b.world, self.to) {</span>
+<span id="L272">                // Nullary nodes were returned as constants before enqueueing.</span>
+<span id="L273">                if y.is_empty() {</span>
+<span id="L274">                    code.push_str(&quot;  unreachable\n&quot;);</span>
+<span id="L275">                    continue;</span>
+<span id="L276">                }</span>
+<span id="L277">                let destroy = b.destructor(self.to, Some(k), self.at)?;</span>
+<span id="L278">                writeln!(code, &quot;  store ptr @{destroy}, ptr %drop&quot;).unwrap();</span>
+<span id="L279">            }</span>
+<span id="L280">            // A constructor slot may have different padding from a</span>
+<span id="L281">            // freestanding tuple. Convert fields at their actual indices.</span>
+<span id="L282">            let field = k + 1;</span>
+<span id="L283">            writeln!(</span>
+<span id="L284">                code,</span>
+<span id="L285">                &quot;  %t{k} = insertvalue {out} zeroinitializer, i32 {k}, 0&quot;</span>
+<span id="L286">            )</span>
+<span id="L287">            .unwrap();</span>
+<span id="L288">            let mut value = format!(&quot;%t{k}&quot;);</span>
+<span id="L289">            for (j, (a, z)) in x.iter().zip(&amp;y).enumerate() {</span>
+<span id="L290">                let c = Conversion::new(b, a, z, self.at, self.take)?;</span>
+<span id="L291">                c.define(b)?;</span>
+<span id="L292">                writeln!(code,</span>
+<span id="L293">                    &quot;  %x{k}.{j} = extractvalue {input} %x, {field}, {j}\n  %y{k}.{j} = call {} @{}({} %x{k}.{j}, ptr %work)\n  %v{k}.{j} = insertvalue {out} {value}, {} %y{k}.{j}, {field}, {j}&quot;,</span>
+<span id="L294">                    c.out, c.key, c.input, c.out</span>
+<span id="L295">                ).unwrap();</span>
+<span id="L296">                value = format!(&quot;%v{k}.{j}&quot;);</span>
+<span id="L297">            }</span>
+<span id="L298">            writeln!(code, &quot;  ret {out} {value}&quot;).unwrap();</span>
+<span id="L299">        }</span>
+<span id="L300">        Ok(())</span>
+<span id="L301">    }</span>
+<span id="L302">    fn array(&amp;self, b: &amp;mut Backend&lt;'_&gt;, code: &amp;mut String) -&gt; Result&lt;()&gt; {</span>
+<span id="L303">        let c = Conversion::new(</span>
+<span id="L304">            b,</span>
+<span id="L305">            array::element(self.from, self.at)?,</span>
+<span id="L306">            array::element(self.to, self.at)?,</span>
+<span id="L307">            self.at,</span>
+<span id="L308">            false,</span>
+<span id="L309">        )?;</span>
+<span id="L310">        c.define(b)?;</span>
+<span id="L311">        let alloc = b.array_allocator(self.to, self.at)?;</span>
+<span id="L312">        writeln!(</span>
+<span id="L313">            code,</span>
+<span id="L314">            r#&quot;  %length = getelementptr %header, ptr %x, i64 1</span>
+<span id="L315">  %n = load i64, ptr %length, align 1</span>
+<span id="L316">  %dest = call ptr @{alloc}(i64 %n)</span>
+<span id="L317">  %out.len = getelementptr %header, ptr %dest, i64 1</span>
+<span id="L318">  %src = getelementptr i64, ptr %length, i64 1</span>
+<span id="L319">  %items = getelementptr i64, ptr %out.len, i64 1</span>
+<span id="L320">  br label %test</span>
+<span id="L321">test:</span>
+<span id="L322">  %i = phi i64 [ 0, %entry ], [ %next, %item ]</span>
+<span id="L323">  %done = icmp eq i64 %i, %n</span>
+<span id="L324">  br i1 %done, label %exit, label %item</span>
+<span id="L325">item:</span>
+<span id="L326">  %p = getelementptr {a}, ptr %src, i64 %i</span>
+<span id="L327">  %v = load {a}, ptr %p, align 1</span>
+<span id="L328">  %y = call {z} @{key}({a} %v, ptr %work)</span>
+<span id="L329">  %q = getelementptr {z}, ptr %items, i64 %i</span>
+<span id="L330">  store {z} %y, ptr %q, align 1</span>
+<span id="L331">  %next = add i64 %i, 1</span>
+<span id="L332">  br label %test</span>
+<span id="L333">exit:</span>
+<span id="L334">  ret ptr %dest&quot;#,</span>
+<span id="L335">            a = c.input,</span>
+<span id="L336">            z = c.out,</span>
+<span id="L337">            key = c.key</span>
+<span id="L338">        )</span>
+<span id="L339">        .unwrap();</span>
+<span id="L340">        Ok(())</span>
+<span id="L341">    }</span>
+<span id="L342">    fn enqueue(&amp;self, b: &amp;mut Backend&lt;'_&gt;, code: &amp;mut String) -&gt; Result&lt;()&gt; {</span>
+<span id="L343">        // A constant cannot be reused across different payload layouts.</span>
+<span id="L344">        // Select the corresponding constant in the destination type.</span>
+<span id="L345">        let mut empty = Vec::new();</span>
+<span id="L346">        for (tag, (_, fields)) in layout::variants(b.world, self.to, self.at)?</span>
+<span id="L347">            .iter()</span>
+<span id="L348">            .enumerate()</span>
+<span id="L349">        {</span>
+<span id="L350">            if fields.is_empty() {</span>
+<span id="L351">                empty.push((tag, b.static_variant(self.to, tag, self.at)?));</span>
+<span id="L352">            }</span>
+<span id="L353">        }</span>
+<span id="L354">        if !empty.is_empty() {</span>
+<span id="L355">            code.push_str(&quot;  %addr = getelementptr %header, ptr %x, i64 1\n  %tag = load i32, ptr %addr, align 1\n  switch i32 %tag, label %allocate [\n&quot;);</span>
+<span id="L356">            for (tag, _) in &amp;empty {</span>
+<span id="L357">                writeln!(code, &quot;    i32 {tag}, label %empty{tag}&quot;).unwrap();</span>
+<span id="L358">            }</span>
+<span id="L359">            code.push_str(&quot;  ]\n&quot;);</span>
+<span id="L360">            for (tag, key) in empty {</span>
+<span id="L361">                writeln!(code, &quot;empty{tag}:\n  ret ptr @{key}&quot;).unwrap();</span>
+<span id="L362">            }</span>
+<span id="L363">            code.push_str(&quot;allocate:\n&quot;);</span>
+<span id="L364">        }</span>
+<span id="L365">        let payload = |t| layout::payload(b.world, t, self.at);</span>
+<span id="L366">        let convert = Conversion {</span>
+<span id="L367">            input: payload(self.from)?,</span>
+<span id="L368">            out: payload(self.to)?,</span>
+<span id="L369">            key: format!(&quot;{}.fields&quot;, self.key),</span>
+<span id="L370">            ..*self</span>
+<span id="L371">        };</span>
+<span id="L372">        let mut fields = format!(</span>
+<span id="L373">            &quot;define internal {} @{}({} %x, ptr %work, ptr %drop) {{\n&quot;,</span>
+<span id="L374">            convert.out, convert.key, convert.input</span>
+<span id="L375">        );</span>
+<span id="L376">        convert.variants(b, &amp;mut fields)?;</span>
+<span id="L377">        let key = &amp;self.key;</span>
+<span id="L378">        writeln!(</span>
+<span id="L379">            b.output,</span>
+<span id="L380">            r#&quot;{fields}}}</span>
+<span id="L381">define internal void @{key}.fill(ptr %dest, ptr %x, ptr %work) {{</span>
+<span id="L382">  store i64 1, ptr %dest</span>
+<span id="L383">  %drop = getelementptr %header, ptr %dest, i32 0, i32 2</span>
+<span id="L384">  %src = getelementptr %header, ptr %x, i64 1</span>
+<span id="L385">  %value = load {a}, ptr %src, align 1</span>
+<span id="L386">  %result = call {z} @{fields_key}({a} %value, ptr %work, ptr %drop)</span>
+<span id="L387">  %target = getelementptr %header, ptr %dest, i64 1</span>
+<span id="L388">  store {z} %result, ptr %target, align 1</span>
+<span id="L389">  ret void</span>
+<span id="L390">}}&quot;#,</span>
+<span id="L391">            a = convert.input,</span>
+<span id="L392">            z = convert.out,</span>
+<span id="L393">            fields_key = convert.key</span>
+<span id="L394">        )</span>
+<span id="L395">        .unwrap();</span>
+<span id="L396">        writeln!(</span>
+<span id="L397">            code,</span>
+<span id="L398">            r#&quot;  %size = ptrtoint ptr getelementptr ({{%header, {}}}, ptr null, i64 1) to i64</span>
+<span id="L399">  %dest = call ptr @rc.allocate(ptr null, i64 %size, ptr @{key}.fill)</span>
+<span id="L400">  store ptr %x, ptr %dest</span>
+<span id="L401">  %link = getelementptr %header, ptr %dest, i32 0, i32 1</span>
+<span id="L402">  %head = load ptr, ptr %work</span>
+<span id="L403">  store ptr %head, ptr %link</span>
+<span id="L404">  store ptr %dest, ptr %work</span>
+<span id="L405">  ret ptr %dest&quot;#,</span>
+<span id="L406">            convert.out</span>
+<span id="L407">        )</span>
+<span id="L408">        .unwrap();</span>
+<span id="L409">        Ok(())</span>
+<span id="L410">    }</span>
+<span id="L411">}</span>
+<span id="L412"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

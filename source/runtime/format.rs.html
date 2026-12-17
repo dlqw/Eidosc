@@ -1,0 +1,456 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>runtime/format.rs · Eidos</title><meta name="description" content="Eidos · runtime/format.rs">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../en/source/runtime/format.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/source/runtime/format.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>runtime/format.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Allocation-free formatting shared by stdout and the text builder.</span>
+<span id="L2">#![no_std]</span>
+<span id="L3">#![deny(unsafe_op_in_unsafe_fn)]</span>
+<span id="L4">mod clock;</span>
+<span id="L5">mod deflate;</span>
+<span id="L6">mod file;</span>
+<span id="L7">mod integer;</span>
+<span id="L8">mod locales_core;</span>
+<span id="L9">mod net;</span>
+<span id="L10"></span>
+<span id="L11">// The host can link an emitted .lib directly, without the Eidos driver.</span>
+<span id="L12">// Carry the import library in the same COFF object as the socket references.</span>
+<span id="L13">#[cfg(all(windows, target_env = &quot;msvc&quot;))]</span>
+<span id="L14">#[used]</span>
+<span id="L15">#[unsafe(link_section = &quot;.drectve&quot;)]</span>
+<span id="L16">static WINSOCK_IMPORT: [u8; b&quot; /DEFAULTLIB:ws2_32.lib &quot;.len()] = *b&quot; /DEFAULTLIB:ws2_32.lib &quot;;</span>
+<span id="L17">mod random;</span>
+<span id="L18">mod system;</span>
+<span id="L19">mod text;</span>
+<span id="L20">mod unicode_core;</span>
+<span id="L21">mod zones_core;</span>
+<span id="L22"></span>
+<span id="L23">use core::{</span>
+<span id="L24">    ffi::c_void,</span>
+<span id="L25">    fmt::{self, Write},</span>
+<span id="L26">};</span>
+<span id="L27"></span>
+<span id="L28">fn width(bits: i32) -&gt; integer::Width {</span>
+<span id="L29">    integer::Width {</span>
+<span id="L30">        bits: bits.unsigned_abs() as usize,</span>
+<span id="L31">        signed: bits &lt; 0,</span>
+<span id="L32">    }</span>
+<span id="L33">}</span>
+<span id="L34"></span>
+<span id="L35">/// # Safety</span>
+<span id="L36">/// The caller lends a unique writable copy of ceil(abs(bits)/8) bytes.</span>
+<span id="L37">/// The buffer must remain valid through the last call to put.</span>
+<span id="L38">#[unsafe(no_mangle)]</span>
+<span id="L39">pub unsafe extern &quot;C&quot; fn eidos_rt_wide(sink: *mut c_void, put: Put, data: *mut u8, bits: i32) {</span>
+<span id="L40">    let w = width(bits);</span>
+<span id="L41">    let bytes = unsafe { core::slice::from_raw_parts_mut(data, w.bits.div_ceil(8)) };</span>
+<span id="L42">    w.decimal(bytes, |b| put(sink, u32::from(b)));</span>
+<span id="L43">}</span>
+<span id="L44"></span>
+<span id="L45">/// # Safety</span>
+<span id="L46">/// All buffers are disjoint, initialized and writable, each with</span>
+<span id="L47">/// ceil(abs(bits)/8) bytes. Inputs are temporary copies. Division returns</span>
+<span id="L48">/// both quotient and remainder. Flag 0x100 requests saturation.</span>
+<span id="L49">#[unsafe(no_mangle)]</span>
+<span id="L50">pub unsafe extern &quot;C&quot; fn eidos_rt_fixed(</span>
+<span id="L51">    bits: i32,</span>
+<span id="L52">    op: u32,</span>
+<span id="L53">    a: *mut u8,</span>
+<span id="L54">    b: *mut u8,</span>
+<span id="L55">    out: *mut u8,</span>
+<span id="L56">    rem: *mut u8,</span>
+<span id="L57">) -&gt; u32 {</span>
+<span id="L58">    let w = width(bits);</span>
+<span id="L59">    let scratch = |p| unsafe { core::slice::from_raw_parts_mut(p, w.bits.div_ceil(8)) };</span>
+<span id="L60">    let (x, y, z) = (scratch(a), scratch(b), scratch(out));</span>
+<span id="L61">    if op == u32::from(b'/') {</span>
+<span id="L62">        u32::from(!w.divide(x, y, z, scratch(rem)))</span>
+<span id="L63">    } else {</span>
+<span id="L64">        u32::from(w.arithmetic(op as u8, op &amp; 256 != 0, x, y, z))</span>
+<span id="L65">    }</span>
+<span id="L66">}</span>
+<span id="L67"></span>
+<span id="L68">/// # Safety</span>
+<span id="L69">/// The caller supplies disjoint initialized buffers of ceil(abs(bits)/8)</span>
+<span id="L70">/// bytes. The input is readable and the output is writable.</span>
+<span id="L71">#[unsafe(no_mangle)]</span>
+<span id="L72">pub unsafe extern &quot;C&quot; fn eidos_rt_shift(</span>
+<span id="L73">    bits: i32,</span>
+<span id="L74">    right: u32,</span>
+<span id="L75">    count: usize,</span>
+<span id="L76">    input: *const u8,</span>
+<span id="L77">    output: *mut u8,</span>
+<span id="L78">) {</span>
+<span id="L79">    let w = width(bits);</span>
+<span id="L80">    let n = w.bits.div_ceil(8);</span>
+<span id="L81">    let src = unsafe { core::slice::from_raw_parts(input, n) };</span>
+<span id="L82">    let dst = unsafe { core::slice::from_raw_parts_mut(output, n) };</span>
+<span id="L83">    w.shift(src, count, right != 0, dst);</span>
+<span id="L84">}</span>
+<span id="L85"></span>
+<span id="L86">/// # Safety</span>
+<span id="L87">/// The input is a borrowed, valid UTF-8 Eidos Text.</span>
+<span id="L88">#[unsafe(no_mangle)]</span>
+<span id="L89">pub unsafe extern &quot;C&quot; fn eidos_rt_zone(data: *const u8, len: usize) -&gt; usize {</span>
+<span id="L90">    let name = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(data, len)) };</span>
+<span id="L91">    zones_core::resolve(name)</span>
+<span id="L92">}</span>
+<span id="L93"></span>
+<span id="L94">#[unsafe(no_mangle)]</span>
+<span id="L95">pub extern &quot;C&quot; fn eidos_rt_zone_offset(handle: usize, millis: i64) -&gt; i32 {</span>
+<span id="L96">    zones_core::offset(handle, millis)</span>
+<span id="L97">}</span>
+<span id="L98"></span>
+<span id="L99">// Parse at the requested precision. An intermediate f64 can round twice.</span>
+<span id="L100">// The caller converts the NaN sentinel to None. JSON only admits finite values.</span>
+<span id="L101">macro_rules! parse_float {</span>
+<span id="L102">    ($symbol:ident, $ty:ty) =&gt; {</span>
+<span id="L103">        /// # Safety</span>
+<span id="L104">        /// The input points to len readable bytes.</span>
+<span id="L105">        #[unsafe(no_mangle)]</span>
+<span id="L106">        pub unsafe extern &quot;C&quot; fn $symbol(data: *const u8, len: usize) -&gt; $ty {</span>
+<span id="L107">            let bytes = unsafe { core::slice::from_raw_parts(data, len) };</span>
+<span id="L108">            core::str::from_utf8(bytes)</span>
+<span id="L109">                .ok()</span>
+<span id="L110">                .and_then(|s| s.parse::&lt;$ty&gt;().ok())</span>
+<span id="L111">                .filter(|v| v.is_finite())</span>
+<span id="L112">                .unwrap_or(&lt;$ty&gt;::NAN)</span>
+<span id="L113">        }</span>
+<span id="L114">    };</span>
+<span id="L115">}</span>
+<span id="L116">parse_float!(eidos_rt_parse_f32, f32);</span>
+<span id="L117">parse_float!(eidos_rt_parse_f64, f64);</span>
+<span id="L118"></span>
+<span id="L119">/// # Safety</span>
+<span id="L120">/// Text points to len readable bytes. Output points to ceil(abs(bits)/8)</span>
+<span id="L121">/// writable, initialized bytes and index to an aligned writable usize.</span>
+<span id="L122">/// These three regions must not overlap.</span>
+<span id="L123">#[unsafe(no_mangle)]</span>
+<span id="L124">pub unsafe extern &quot;C&quot; fn eidos_rt_parse_integer(</span>
+<span id="L125">    bits: i32,</span>
+<span id="L126">    text: *const u8,</span>
+<span id="L127">    len: usize,</span>
+<span id="L128">    output: *mut u8,</span>
+<span id="L129">    index: *mut usize,</span>
+<span id="L130">) -&gt; u32 {</span>
+<span id="L131">    use integer::ParseError::*;</span>
+<span id="L132">    let w = width(bits);</span>
+<span id="L133">    let src = unsafe { core::slice::from_raw_parts(text, len) };</span>
+<span id="L134">    let dst = unsafe { core::slice::from_raw_parts_mut(output, w.bits.div_ceil(8)) };</span>
+<span id="L135">    let (code, offset) = match w.parse(src, dst) {</span>
+<span id="L136">        Ok(()) =&gt; (0, 0),</span>
+<span id="L137">        Err(EmptyInput) =&gt; (1, 0),</span>
+<span id="L138">        Err(InvalidDigit(i)) =&gt; (2, i),</span>
+<span id="L139">        Err(Overflow(i)) =&gt; (3, i),</span>
+<span id="L140">        Err(NegativeUnsigned) =&gt; (4, 0),</span>
+<span id="L141">    };</span>
+<span id="L142">    unsafe { index.write(offset) };</span>
+<span id="L143">    code</span>
+<span id="L144">}</span>
+<span id="L145"></span>
+<span id="L146">type Put = extern &quot;C&quot; fn(*mut c_void, u32);</span>
+<span id="L147">struct Writer(*mut c_void, Put);</span>
+<span id="L148">impl Write for Writer {</span>
+<span id="L149">    fn write_str(&amp;mut self, s: &amp;str) -&gt; fmt::Result {</span>
+<span id="L150">        for byte in s.bytes() {</span>
+<span id="L151">            (self.1)(self.0, u32::from(byte))</span>
+<span id="L152">        }</span>
+<span id="L153">        Ok(())</span>
+<span id="L154">    }</span>
+<span id="L155">}</span>
+<span id="L156"></span>
+<span id="L157">#[unsafe(no_mangle)]</span>
+<span id="L158">pub extern &quot;C&quot; fn eidos_rt_f32(sink: *mut c_void, put: Put, v: f32) {</span>
+<span id="L159">    let _ = write!(Writer(sink, put), &quot;{v:?}&quot;);</span>
+<span id="L160">}</span>
+<span id="L161">#[unsafe(no_mangle)]</span>
+<span id="L162">pub extern &quot;C&quot; fn eidos_rt_f64(sink: *mut c_void, put: Put, v: f64) {</span>
+<span id="L163">    let _ = write!(Writer(sink, put), &quot;{v:?}&quot;);</span>
+<span id="L164">}</span>
+<span id="L165"></span>
+<span id="L166">/// # Safety</span>
+<span id="L167">/// The caller lends a readable, immutable byte slice for this call.</span>
+<span id="L168">/// The sink cannot alias the input and must remain live through each write.</span>
+<span id="L169">#[unsafe(no_mangle)]</span>
+<span id="L170">pub unsafe extern &quot;C&quot; fn eidos_rt_text(sink: *mut c_void, put: Put, data: *const u8, len: usize) {</span>
+<span id="L171">    // SAFETY: Eidos Text owns a length-delimited allocation, including for empty text.</span>
+<span id="L172">    let bytes = unsafe { core::slice::from_raw_parts(data, len) };</span>
+<span id="L173">    let text = core::str::from_utf8(bytes).expect(&quot;invalid Eidos Text&quot;);</span>
+<span id="L174">    let _ = write!(Writer(sink, put), &quot;{text:?}&quot;);</span>
+<span id="L175">}</span>
+<span id="L176"></span>
+<span id="L177">/// # Safety</span>
+<span id="L178">/// The platform CRT supplies a valid null-terminated argument. The writer</span>
+<span id="L179">/// belongs to the caller and must not alias the argument.</span>
+<span id="L180">#[unsafe(no_mangle)]</span>
+<span id="L181">pub unsafe extern &quot;C&quot; fn eidos_rt_arg(sink: *mut c_void, put: Put, arg: *const c_void) {</span>
+<span id="L182">    #[cfg(windows)]</span>
+<span id="L183">    {</span>
+<span id="L184">        let mut ptr = arg.cast::&lt;u16&gt;();</span>
+<span id="L185">        let units = core::iter::from_fn(|| {</span>
+<span id="L186">            // SAFETY: read through the first zero code unit, never past it.</span>
+<span id="L187">            let unit = unsafe { ptr.read() };</span>
+<span id="L188">            if unit == 0 {</span>
+<span id="L189">                return None;</span>
+<span id="L190">            }</span>
+<span id="L191">            ptr = ptr.wrapping_add(1);</span>
+<span id="L192">            Some(unit)</span>
+<span id="L193">        });</span>
+<span id="L194">        let mut writer = Writer(sink, put);</span>
+<span id="L195">        for scalar in char::decode_utf16(units) {</span>
+<span id="L196">            let _ = writer.write_char(scalar.expect(&quot;invalid UTF-16 argument&quot;));</span>
+<span id="L197">        }</span>
+<span id="L198">    }</span>
+<span id="L199">    #[cfg(not(windows))]</span>
+<span id="L200">    {</span>
+<span id="L201">        // SAFETY: argv strings remain valid for the duration of main.</span>
+<span id="L202">        let s = unsafe { core::ffi::CStr::from_ptr(arg.cast()) };</span>
+<span id="L203">        let _ = Writer(sink, put).write_str(s.to_str().expect(&quot;invalid UTF-8 argument&quot;));</span>
+<span id="L204">    }</span>
+<span id="L205">}</span>
+<span id="L206"></span>
+<span id="L207">unsafe extern &quot;C&quot; {</span>
+<span id="L208">    fn abort() -&gt; !;</span>
+<span id="L209">}</span>
+<span id="L210">#[panic_handler]</span>
+<span id="L211">fn panic(_: &amp;core::panic::PanicInfo&lt;'_&gt;) -&gt; ! {</span>
+<span id="L212">    // SAFETY: abort has no preconditions and never unwinds across the ABI.</span>
+<span id="L213">    unsafe { abort() }</span>
+<span id="L214">}</span>
+<span id="L215"></span>
+<span id="L216">/// # Safety</span>
+<span id="L217">/// The output points at an exclusively writable aligned 64-bit word.</span>
+<span id="L218">#[unsafe(no_mangle)]</span>
+<span id="L219">pub unsafe extern &quot;C&quot; fn eidos_rt_clock(monotonic: u32, output: *mut u64) -&gt; u32 {</span>
+<span id="L220">    let Some(ticks) = clock::read(monotonic != 0) else {</span>
+<span id="L221">        return 0;</span>
+<span id="L222">    };</span>
+<span id="L223">    // SAFETY: the generated wrapper supplies a live stack slot.</span>
+<span id="L224">    unsafe { output.write(ticks) };</span>
+<span id="L225">    1</span>
+<span id="L226">}</span>
+<span id="L227"></span>
+<span id="L228">/// # Safety</span>
+<span id="L229">/// The output points at an exclusively writable aligned 64-bit word.</span>
+<span id="L230">#[unsafe(no_mangle)]</span>
+<span id="L231">pub unsafe extern &quot;C&quot; fn eidos_rt_seed(output: *mut u64) -&gt; u32 {</span>
+<span id="L232">    let Some(bits) = random::seed() else { return 0 };</span>
+<span id="L233">    // SAFETY: the generated wrapper supplies a live stack slot.</span>
+<span id="L234">    unsafe { output.write(bits) };</span>
+<span id="L235">    1</span>
+<span id="L236">}</span>
+<span id="L237"></span>
+<span id="L238">/// # Safety</span>
+<span id="L239">/// The byte slice is valid UTF-8. The caller owns the sink and keeps</span>
+<span id="L240">/// both the slice and the append callback alive for this synchronous call.</span>
+<span id="L241">/// The caller also supplies an exclusive, aligned i64 output slot.</span>
+<span id="L242">#[unsafe(no_mangle)]</span>
+<span id="L243">pub unsafe extern &quot;C&quot; fn eidos_rt_system(</span>
+<span id="L244">    code: u32,</span>
+<span id="L245">    data: *const u8,</span>
+<span id="L246">    len: usize,</span>
+<span id="L247">    sink: *mut c_void,</span>
+<span id="L248">    put: Put,</span>
+<span id="L249">    result: *mut i64,</span>
+<span id="L250">) -&gt; u32 {</span>
+<span id="L251">    let Some(action) = system::Action::by_code(code) else {</span>
+<span id="L252">        return system::Failure::Unavailable as u32;</span>
+<span id="L253">    };</span>
+<span id="L254">    // SAFETY: even empty inputs use a non-null pointer from the caller.</span>
+<span id="L255">    let bytes = unsafe { core::slice::from_raw_parts(data, len) };</span>
+<span id="L256">    let Ok(input) = core::str::from_utf8(bytes) else {</span>
+<span id="L257">        return system::Failure::InvalidEncoding as u32;</span>
+<span id="L258">    };</span>
+<span id="L259">    let mut writer = Writer(sink, put);</span>
+<span id="L260">    match system::request(action, input, |part| {</span>
+<span id="L261">        let _ = writer.write_str(part);</span>
+<span id="L262">    }) {</span>
+<span id="L263">        Ok(value) =&gt; {</span>
+<span id="L264">            // SAFETY: the caller provided an exclusive stack slot.</span>
+<span id="L265">            unsafe { result.write(value) };</span>
+<span id="L266">            0</span>
+<span id="L267">        }</span>
+<span id="L268">        Err(err) =&gt; err as u32,</span>
+<span id="L269">    }</span>
+<span id="L270">}</span>
+<span id="L271"></span>
+<span id="L272">/// # Safety</span>
+<span id="L273">/// data lends len bytes. count points to a disjoint writable word.</span>
+<span id="L274">#[unsafe(no_mangle)]</span>
+<span id="L275">pub unsafe extern &quot;C&quot; fn eidos_rt_codec_size(</span>
+<span id="L276">    mode: i32,</span>
+<span id="L277">    limit: usize,</span>
+<span id="L278">    data: *const u8,</span>
+<span id="L279">    len: usize,</span>
+<span id="L280">    count: *mut usize,</span>
+<span id="L281">) -&gt; i32 {</span>
+<span id="L282">    let input = unsafe { core::slice::from_raw_parts(data, len) };</span>
+<span id="L283">    let (code, n) = match deflate::plan(mode, input, limit) {</span>
+<span id="L284">        Ok(n) =&gt; (0, n),</span>
+<span id="L285">        Err(e) =&gt; e,</span>
+<span id="L286">    };</span>
+<span id="L287">    unsafe { count.write(n) };</span>
+<span id="L288">    code</span>
+<span id="L289">}</span>
+<span id="L290"></span>
+<span id="L291">/// # Safety</span>
+<span id="L292">/// mode, data and len must match the sizing call. out lends exactly the</span>
+<span id="L293">/// reported number of writable bytes. All three pointers are disjoint.</span>
+<span id="L294">#[unsafe(no_mangle)]</span>
+<span id="L295">pub unsafe extern &quot;C&quot; fn eidos_rt_codec(</span>
+<span id="L296">    mode: i32,</span>
+<span id="L297">    data: *const u8,</span>
+<span id="L298">    len: usize,</span>
+<span id="L299">    out: *mut u8,</span>
+<span id="L300">    size: usize,</span>
+<span id="L301">    offset: *mut usize,</span>
+<span id="L302">) -&gt; i32 {</span>
+<span id="L303">    let input = unsafe { core::slice::from_raw_parts(data, len) };</span>
+<span id="L304">    unsafe { out.write_bytes(0, size) };</span>
+<span id="L305">    let bytes = unsafe { core::slice::from_raw_parts_mut(out, size) };</span>
+<span id="L306">    let (code, pos) = deflate::run(mode, input, bytes).err().unwrap_or_default();</span>
+<span id="L307">    unsafe { offset.write(pos) };</span>
+<span id="L308">    code</span>
+<span id="L309">}</span>
+<span id="L310"></span>
+<span id="L311">/// # Safety</span>
+<span id="L312">/// The input points to len bytes of valid UTF-8.</span>
+<span id="L313">#[unsafe(no_mangle)]</span>
+<span id="L314">pub unsafe extern &quot;C&quot; fn eidos_rt_locale(data: *const u8, len: usize) -&gt; usize {</span>
+<span id="L315">    let tag = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(data, len)) };</span>
+<span id="L316">    locales_core::resolve(tag)</span>
+<span id="L317">}</span>
+<span id="L318"></span>
+<span id="L319">/// # Safety</span>
+<span id="L320">/// The input points to len bytes of valid UTF-8. The caller provides a</span>
+<span id="L321">/// resolved locale and the canonical representation of a Decimal.</span>
+<span id="L322">#[unsafe(no_mangle)]</span>
+<span id="L323">pub unsafe extern &quot;C&quot; fn eidos_rt_category(</span>
+<span id="L324">    mode: u32,</span>
+<span id="L325">    id: usize,</span>
+<span id="L326">    data: *const u8,</span>
+<span id="L327">    len: usize,</span>
+<span id="L328">) -&gt; u32 {</span>
+<span id="L329">    let s = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(data, len)) };</span>
+<span id="L330">    locales_core::category(mode, id, s)</span>
+<span id="L331">}</span>
+<span id="L332"></span>
+<span id="L333">/// # Safety</span>
+<span id="L334">/// The input points to len bytes of valid UTF-8 from the Locale wrappers.</span>
+<span id="L335">/// If non-null, out points to a disjoint buffer of the size returned by</span>
+<span id="L336">/// the first call with identical parameters.</span>
+<span id="L337">#[unsafe(no_mangle)]</span>
+<span id="L338">pub unsafe extern &quot;C&quot; fn eidos_rt_render(</span>
+<span id="L339">    mode: u32,</span>
+<span id="L340">    id: usize,</span>
+<span id="L341">    data: *const u8,</span>
+<span id="L342">    len: usize,</span>
+<span id="L343">    out: *mut u8,</span>
+<span id="L344">) -&gt; usize {</span>
+<span id="L345">    let s = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(data, len)) };</span>
+<span id="L346">    let mut n = 0usize;</span>
+<span id="L347">    locales_core::render(mode, id, s, |part| {</span>
+<span id="L348">        if !out.is_null() {</span>
+<span id="L349">            unsafe { core::ptr::copy_nonoverlapping(part.as_ptr(), out.add(n), part.len()) };</span>
+<span id="L350">        }</span>
+<span id="L351">        n = n.checked_add(part.len()).unwrap();</span>
+<span id="L352">    });</span>
+<span id="L353">    n</span>
+<span id="L354">}</span>
+<span id="L355"></span>
+<span id="L356">#[unsafe(no_mangle)]</span>
+<span id="L357">pub extern &quot;C&quot; fn eidos_rt_pause() {</span>
+<span id="L358">    #[cfg(windows)]</span>
+<span id="L359">    {</span>
+<span id="L360">        unsafe extern &quot;system&quot; {</span>
+<span id="L361">            fn Sleep(milliseconds: u32);</span>
+<span id="L362">        }</span>
+<span id="L363">        unsafe { Sleep(1) };</span>
+<span id="L364">    }</span>
+<span id="L365">    #[cfg(unix)]</span>
+<span id="L366">    {</span>
+<span id="L367">        #[repr(C)]</span>
+<span id="L368">        struct Timespec {</span>
+<span id="L369">            sec: core::ffi::c_long,</span>
+<span id="L370">            nsec: core::ffi::c_long,</span>
+<span id="L371">        }</span>
+<span id="L372">        unsafe extern &quot;C&quot; {</span>
+<span id="L373">            fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -&gt; i32;</span>
+<span id="L374">        }</span>
+<span id="L375">        let interval = Timespec {</span>
+<span id="L376">            sec: 0,</span>
+<span id="L377">            nsec: 1_000_000,</span>
+<span id="L378">        };</span>
+<span id="L379">        unsafe { nanosleep(&amp;interval, core::ptr::null_mut()) };</span>
+<span id="L380">    }</span>
+<span id="L381">}</span>
+<span id="L382"></span>
+<span id="L383">#[unsafe(no_mangle)]</span>
+<span id="L384">pub extern &quot;C&quot; fn eidos_rt_net_capacity(mode: i32, limit: usize) -&gt; usize {</span>
+<span id="L385">    net::capacity(mode, limit)</span>
+<span id="L386">}</span>
+<span id="L387"></span>
+<span id="L388">/// # Safety</span>
+<span id="L389">/// The borrowed host and input buffers are valid UTF-8 and binary data,</span>
+<span id="L390">/// respectively. out has capacity(mode,limit) bytes, peer has 48 bytes and</span>
+<span id="L391">/// info holds three words. The output buffers do not overlap other arguments.</span>
+<span id="L392">#[unsafe(no_mangle)]</span>
+<span id="L393">pub unsafe extern &quot;C&quot; fn eidos_rt_net(</span>
+<span id="L394">    mode: i32,</span>
+<span id="L395">    handle: usize,</span>
+<span id="L396">    host: *const u8,</span>
+<span id="L397">    host_len: usize,</span>
+<span id="L398">    port: u16,</span>
+<span id="L399">    ms: u32,</span>
+<span id="L400">    limit: usize,</span>
+<span id="L401">    input: *const u8,</span>
+<span id="L402">    len: usize,</span>
+<span id="L403">    out: *mut u8,</span>
+<span id="L404">    peer: *mut u8,</span>
+<span id="L405">    info: *mut usize,</span>
+<span id="L406">) -&gt; i32 {</span>
+<span id="L407">    let host =</span>
+<span id="L408">        unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(host, host_len)) };</span>
+<span id="L409">    let data = unsafe { core::slice::from_raw_parts(input, len) };</span>
+<span id="L410">    let capacity = net::capacity(mode, limit);</span>
+<span id="L411">    unsafe { out.write_bytes(0, capacity) };</span>
+<span id="L412">    let bytes = unsafe { core::slice::from_raw_parts_mut(out, capacity) };</span>
+<span id="L413">    let result = net::Request {</span>
+<span id="L414">        mode,</span>
+<span id="L415">        handle,</span>
+<span id="L416">        host,</span>
+<span id="L417">        port,</span>
+<span id="L418">        ms,</span>
+<span id="L419">        limit,</span>
+<span id="L420">        data,</span>
+<span id="L421">    }</span>
+<span id="L422">    .run(bytes);</span>
+<span id="L423">    let text = result.peer.text();</span>
+<span id="L424">    unsafe {</span>
+<span id="L425">        core::ptr::copy_nonoverlapping(text.as_ptr(), peer, text.len());</span>
+<span id="L426">        info.write(result.number);</span>
+<span id="L427">        info.add(1).write(result.used);</span>
+<span id="L428">        info.add(2).write(text.len());</span>
+<span id="L429">    }</span>
+<span id="L430">    result.code</span>
+<span id="L431">}</span>
+<span id="L432"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

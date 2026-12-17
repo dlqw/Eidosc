@@ -1,0 +1,91 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>benchmarks/stdlib/extended.eidos · Eidos</title><meta name="description" content="Eidos · benchmarks/stdlib/extended.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>benchmarks/stdlib/extended.eidos</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">@tailrec</span>
+<span id="L2">step :: i32 -&gt; UInt(bits) -&gt; UInt(bits) {</span>
+<span id="L3">    (0, x) =&gt; x,</span>
+<span id="L4">    (n, x) =&gt; step(n - 1, x * Int.wrapCast(31) + Int.wrapCast(1)),</span>
+<span id="L5">}</span>
+<span id="L6"></span>
+<span id="L7">start24 :: () -&gt; u24 { () =&gt; 7 }</span>
+<span id="L8">start65 :: () -&gt; u65 { () =&gt; 7 }</span>
+<span id="L9">start128 :: () -&gt; u128 { () =&gt; 7 }</span>
+<span id="L10">start257 :: () -&gt; u257 { () =&gt; 7 }</span>
+<span id="L11">start1024 :: () -&gt; u1024 { () =&gt; 7 }</span>
+<span id="L12"></span>
+<span id="L13">@tailrec</span>
+<span id="L14">insert :: i32 -&gt; HashMap.Map(i32, i32) -&gt; Result(Dict.KeyError, HashMap.Map(i32, i32)) {</span>
+<span id="L15">    (0, m) =&gt; Ok(m),</span>
+<span id="L16">    (n, m) =&gt; match {</span>
+<span id="L17">        (Ok(next)) =&gt; insert(n - 1, next),</span>
+<span id="L18">        (Err(e)) =&gt; Err(e),</span>
+<span id="L19">    }(HashMap.tryInsert(m, n, n + 1)),</span>
+<span id="L20">}</span>
+<span id="L21"></span>
+<span id="L22">@tailrec</span>
+<span id="L23">lookup :: i32 -&gt; HashMap.Map(i32, i32) -&gt; i32 -&gt; i32 {</span>
+<span id="L24">    (0, _, s) =&gt; s,</span>
+<span id="L25">    (n, m, s) =&gt; lookup(n - 1, m, s * 31 + (HashMap.get(m, n) orelse 0)),</span>
+<span id="L26">}</span>
+<span id="L27"></span>
+<span id="L28">@tailrec</span>
+<span id="L29">enqueue :: i32 -&gt; Queue.Queue(i32) -&gt; Queue.Queue(i32) {</span>
+<span id="L30">    (0, q) =&gt; q,</span>
+<span id="L31">    (n, q) =&gt; enqueue(n - 1, Queue.enqueue(q, n)),</span>
+<span id="L32">}</span>
+<span id="L33"></span>
+<span id="L34">@tailrec</span>
+<span id="L35">build :: i32 -&gt; List(i32) -&gt; List(i32) {</span>
+<span id="L36">    (0, xs) =&gt; xs,</span>
+<span id="L37">    (n, xs) =&gt; build(n - 1, Cons(n, xs)),</span>
+<span id="L38">}</span>
+<span id="L39"></span>
+<span id="L40">work :: Text -&gt; i32 -&gt; Text {</span>
+<span id="L41">    (&quot;queue-fold&quot;, n) =&gt; show(Queue.foldLeft(fn(s, x) { s * 31 + x }, 0, enqueue(n, Queue.empty()))),</span>
+<span id="L42">    (&quot;list-fold&quot;, n) =&gt; show(List.foldLeft(fn(s, x) { s * 31 + x }, 0, List.reverse(build(n, Nil)))),</span>
+<span id="L43">    (&quot;u24&quot;, n) =&gt; show(step(n, start24())),</span>
+<span id="L44">    (&quot;u65&quot;, n) =&gt; show(step(n, start65())),</span>
+<span id="L45">    (&quot;u128&quot;, n) =&gt; show(step(n, start128())),</span>
+<span id="L46">    (&quot;u257&quot;, n) =&gt; show(step(n, start257())),</span>
+<span id="L47">    (&quot;u1024&quot;, n) =&gt; show(step(n, start1024())),</span>
+<span id="L48">    (&quot;hash&quot;, n) =&gt; match {</span>
+<span id="L49">        (Ok(m)) =&gt; show(lookup(n, m, 0)),</span>
+<span id="L50">        (Err(_)) =&gt; &quot;invalid key&quot;,</span>
+<span id="L51">    }(insert(n, HashMap.empty())),</span>
+<span id="L52">    (_, _) =&gt; &quot;invalid mode&quot;,</span>
+<span id="L53">}</span>
+<span id="L54"></span>
+<span id="L55">extern &quot;C&quot; sampleticks: () -&gt;{FFI} i64;</span>
+<span id="L56"></span>
+<span id="L57">main :: () {</span>
+<span id="L58">    xs := args();</span>
+<span id="L59">    mode := get(xs, 0) orelse &quot;&quot;;</span>
+<span id="L60">    n := parseInt(get(xs, 1) orelse &quot;&quot;) orelse 0;</span>
+<span id="L61">    start := unsafe { sampleticks() };</span>
+<span id="L62">    result := work(mode,n);</span>
+<span id="L63">    stop := unsafe { sampleticks() };</span>
+<span id="L64">    _ := println(result);</span>
+<span id="L65">    println(stop - start)</span>
+<span id="L66">}</span>
+<span id="L67"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

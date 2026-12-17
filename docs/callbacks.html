@@ -1,0 +1,81 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C 回调 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · C 回调">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" aria-current="page">C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> C 回调</div><h1 id="c-代码如何保存和调用-eidos-回调">C 代码如何保存和调用 Eidos 回调</h1>
+<p>当 C 代码需要在当前函数返回后继续调用 Eidos 闭包时，程序会通过 <code>Callback.register</code> 登记闭包。C 代码只会保存一个 <code>uint64_t</code> 句柄。Eidos 程序需要导出带有具体签名的调用函数和注销函数。<a href="../source/tests/fixtures/callbacks.eidos.html">完整的 Eidos 示例</a>和<a href="../source/tests/fixtures/callbacks.c.html">对应的 C 程序</a>已经演示了这个过程。</p>
+<h2 id="如何确定登记期限">如何确定登记期限</h2>
+<p>如果使用方只需要在一个操作期间调用回调，我们可以先使用<a href="../source/stdlib/callback.eidos.html">标准库的作用域函数</a>。下面这个程序会先登记一个回调，再把句柄传给第二个函数。第二个函数执行完毕后，标准库会注销句柄。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>main :: () =&gt; Callback.withRegistered(x =&gt; x + 1, token =&gt; Callback.invoke(token, 41));
+</code></pre></div><p>程序会得到 <code>Some(Some(42))</code>。外层的 <code>Option</code> 会表示登记是否成功，内层的 <code>Option</code> 会表示调用时句柄是否仍然有效。即使第二个函数通过 <code>?</code> 提前返回，包装函数也会执行注销。回调在进程终止前没有返回时，这项保证就不适用。</p>
+<p>如果使用方需要在多个操作之间保留句柄，它就需要明确指定负责注销的代码。每次登记成功后，登记表都会持有一个独立的闭包引用。丢弃句柄本身不会注销回调。因为 C 代码可能仍然持有句柄，所以遗漏注销会导致闭包和它捕获的值继续占用内存。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>结果和效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Callback.withScoped(f, token =&gt; body)</code></td>
+<td>程序会在登记成功后执行一次回调，并且会在回调正常返回或通过 <code>?</code> 提前返回时注销句柄。登记失败时，程序会跳过回调并且返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>Callback.invokeScoped(token, arg)</code></td>
+<td>程序只能在定义句柄的回调或其嵌套作用域中直接调用这个函数。编译器会拒绝保存、返回或通过普通闭包捕获该句柄，并且会报告 <code>E402</code>。</td>
+</tr>
+<tr>
+<td><code>Callback.register(f)</code></td>
+<td>登记成功后会返回 <code>Some(token)</code>。原生登记表无法分配条目或者编号已经用尽时，操作会返回 <code>None</code>。这个操作会产生 <code>FFI</code> 效果。</td>
+</tr>
+<tr>
+<td><code>Callback.invoke(token, arg)</code></td>
+<td>如果句柄和签名有效，运行时就会调用闭包并且返回 <code>Some(value)</code>。否则，运行时会释放已经求值的参数并且返回 <code>None</code>。类型检查器会保留 <code>FFI</code> 和闭包自身的效果。</td>
+</tr>
+<tr>
+<td><code>Callback.unregister(token)</code></td>
+<td>成功注销会返回 <code>true</code>。重复注销、未知句柄或者签名不匹配都会返回 <code>false</code>。这个操作会产生 <code>FFI</code> 效果。</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="如何在-c-接口中传递句柄">如何在 C 接口中传递句柄</h2>
+<p><a href="../source/tests/fixtures/callbacks.eidos.html">示例中的导出函数</a>已经将 <code>Callback(i32 -&gt;{FFI} i32)</code> 作为参数类型。编译器会拒绝直接通过 C 接口传递普通闭包或含有未确定类型参数的回调。包装函数会把调用结果转换成有明确 C 布局的状态值。调用者需要先检查状态，再使用结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>typedef struct { bool ok; int32_t result; } Status;
+extern Status ed_dispatch(uint64_t token, int32_t value);
+extern bool ed_forget(uint64_t token);
+</code></pre></div><p>句柄只在登记它的程序实例中有效。宿主需要保证使用同一个已加载的库，并且要等到所有已经开始的调用返回后再卸载库。句柄不具备身份验证功能。宿主应当自行限制有权调用导出函数的代码。</p>
+<p><a href="../source/src/llvm/registry.ll.html">原生登记表</a>会在公开句柄之前发布闭包捕获的对象。查询会在释放锁之前保留一个独立引用。这样一来，即使另一个线程注销了句柄，已经取得引用的调用也可以执行完毕。注销操作不会等待它们返回。因为执行用户函数时登记表已经释放了锁，所以回调也可以注销自身。</p>
+<h2 id="如何复核生命周期">如何复核生命周期</h2>
+<p>我们接下来会先执行 C 接口测试，再检查作用域的提前返回和失效句柄的参数释放。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo test --locked --test direct_llvm registered_callbacks
+cargo test --locked --test direct_llvm scoped_callbacks
+cargo test --locked --test semantics callbacks_preserve_effects
+</code></pre></div><p><a href="../source/tests/fixtures/callbacks.c.html">并发测试</a>会让四个线程各执行 2048 次调用，随后同时尝试注销同一个句柄。测试要求只有一次注销成功。它也会在回调执行期间从另一个线程发起注销，并且检查重复登记后旧句柄是否失效。主机测试还会注入一次分配失败，并且核对分配和释放的次数。</p>
+<p><a href="../source/tests/fixtures/callbacks.eidos.html">作用域测试</a>还会让两个并行任务分别返回闭包。两个闭包会读取同一个嵌套数组。随后，宿主线程会通过已登记的回调间接调用其中一个闭包。原作用域在调用期间通过 <code>?</code> 提前返回时，程序会注销句柄。此时新的调用会失败，已经取得引用的宿主线程仍然可以完成读取。宿主程序会在等待线程结束后核对返回值和释放次数。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#如何确定登记期限">如何确定登记期限</a><a href="#如何在-c-接口中传递句柄">如何在 C 接口中传递句柄</a><a href="#如何复核生命周期">如何复核生命周期</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

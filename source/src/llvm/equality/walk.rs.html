@@ -1,0 +1,180 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/equality/walk.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/equality/walk.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/equality/walk.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Work entries borrow both roots. Push in reverse field order so the</span>
+<span id="L2">//! first unequal field terminates comparison before its later siblings.</span>
+<span id="L3">use super::*;</span>
+<span id="L4"></span>
+<span id="L5">impl Backend&lt;'_&gt; {</span>
+<span id="L6">    pub(super) fn iterative_equality(&amp;mut self, out: &amp;mut String, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L7">        if self.symbols.insert(&quot;eq.run&quot;.into()) {</span>
+<span id="L8">            self.ensure_work();</span>
+<span id="L9">            runtime_ir!(self, &quot;equality/work.ll&quot;);</span>
+<span id="L10">        }</span>
+<span id="L11">        let step = self.eq_step(t, at)?;</span>
+<span id="L12">        let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L13">        writeln!(</span>
+<span id="L14">            out,</span>
+<span id="L15">            r#&quot;  %left = alloca {repr}</span>
+<span id="L16">  %right = alloca {repr}</span>
+<span id="L17">  store {repr} %a, ptr %left</span>
+<span id="L18">  store {repr} %b, ptr %right</span>
+<span id="L19">  %same = call i1 @eq.run(ptr @{step}, ptr %left, ptr %right)</span>
+<span id="L20">  ret i1 %same&quot;#</span>
+<span id="L21">        )</span>
+<span id="L22">        .unwrap();</span>
+<span id="L23">        Ok(())</span>
+<span id="L24">    }</span>
+<span id="L25"></span>
+<span id="L26">    pub(super) fn eq_step(&amp;mut self, t: &amp;Ty, at: usize) -&gt; Result&lt;String&gt; {</span>
+<span id="L27">        t.check_instantiation(&quot;equality&quot;, at)?;</span>
+<span id="L28">        let key = format!(&quot;eq.step.{}&quot;, self.memory_id(t));</span>
+<span id="L29">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L30">            return Ok(key);</span>
+<span id="L31">        }</span>
+<span id="L32">        let mut out =</span>
+<span id="L33">            format!(&quot;define internal i1 @{key}(ptr %work, ptr %a, ptr %b, i64 %index) {{\n&quot;);</span>
+<span id="L34">        crate::recurse(|| {</span>
+<span id="L35">            if matches!(t.root(), &quot;Queue.Queue&quot; | &quot;Dict.Map&quot;) {</span>
+<span id="L36">                self.container_step(&amp;mut out, &amp;key, t, at)</span>
+<span id="L37">            } else if t.root() == &quot;Array&quot; {</span>
+<span id="L38">                self.eq_array_step(&amp;mut out, &amp;key, array::element(t, at)?, at)</span>
+<span id="L39">            } else if let Ty::Tuple(fields) = t {</span>
+<span id="L40">                let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L41">                self.eq_queue(&amp;mut out, &amp;repr, None, fields, at)</span>
+<span id="L42">            } else if self.world.data.contains_key(t.root())</span>
+<span id="L43">                &amp;&amp; layout::record(self.world, t).is_none()</span>
+<span id="L44">            {</span>
+<span id="L45">                self.eq_variant_step(&amp;mut out, t, at)</span>
+<span id="L46">            } else {</span>
+<span id="L47">                let leaf = self.equality(t, at)?;</span>
+<span id="L48">                let repr = layout::ty(self.world, t, at)?;</span>
+<span id="L49">                writeln!(</span>
+<span id="L50">                    out,</span>
+<span id="L51">                    r#&quot;  %x = load {repr}, ptr %a, align 1</span>
+<span id="L52">  %y = load {repr}, ptr %b, align 1</span>
+<span id="L53">  %same = call i1 @{leaf}({repr} %x, {repr} %y)</span>
+<span id="L54">  ret i1 %same&quot;#</span>
+<span id="L55">                )</span>
+<span id="L56">                .unwrap();</span>
+<span id="L57">                Ok(())</span>
+<span id="L58">            }</span>
+<span id="L59">        })?;</span>
+<span id="L60">        out.push_str(&quot;}\n&quot;);</span>
+<span id="L61">        self.output.push_str(&amp;out);</span>
+<span id="L62">        Ok(key)</span>
+<span id="L63">    }</span>
+<span id="L64"></span>
+<span id="L65">    fn eq_variant_step(&amp;mut self, out: &amp;mut String, t: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L66">        let variants = self.reachable_variants(t, at)?;</span>
+<span id="L67">        let repr = layout::payload(self.world, t, at)?;</span>
+<span id="L68">        for s in [&quot;a&quot;, &quot;b&quot;] {</span>
+<span id="L69">            if memory::managed(self.world, t) {</span>
+<span id="L70">                writeln!(out,&quot;  %{s}.cell = load ptr, ptr %{s}, align 1\n  %{s}.data = getelementptr %header, ptr %{s}.cell, i64 1&quot;).unwrap();</span>
+<span id="L71">            } else {</span>
+<span id="L72">                writeln!(out, &quot;  %{s}.data = getelementptr i8, ptr %{s}, i64 0&quot;).unwrap();</span>
+<span id="L73">            }</span>
+<span id="L74">            writeln!(out, &quot;  %{s}.tag = load i32, ptr %{s}.data, align 1&quot;).unwrap();</span>
+<span id="L75">        }</span>
+<span id="L76">        out.push_str(&quot;  %same = icmp eq i32 %a.tag, %b.tag\n  br i1 %same, label %match, label %different\nmatch:\n  switch i32 %a.tag, label %different [\n&quot;);</span>
+<span id="L77">        for (id, _) in &amp;variants {</span>
+<span id="L78">            writeln!(out, &quot;    i32 {id}, label %case{id}&quot;).unwrap();</span>
+<span id="L79">        }</span>
+<span id="L80">        out.push_str(&quot;  ]\ndifferent:\n  ret i1 false\n&quot;);</span>
+<span id="L81">        for (id, (_, fields)) in &amp;variants {</span>
+<span id="L82">            writeln!(out, &quot;case{id}:&quot;).unwrap();</span>
+<span id="L83">            self.eq_queue(out, &amp;repr, Some(id + 1), fields, at)?;</span>
+<span id="L84">        }</span>
+<span id="L85">        Ok(())</span>
+<span id="L86">    }</span>
+<span id="L87"></span>
+<span id="L88">    fn eq_queue(</span>
+<span id="L89">        &amp;mut self,</span>
+<span id="L90">        out: &amp;mut String,</span>
+<span id="L91">        repr: &amp;str,</span>
+<span id="L92">        variant: Option&lt;usize&gt;,</span>
+<span id="L93">        fields: &amp;[Ty],</span>
+<span id="L94">        at: usize,</span>
+<span id="L95">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L96">        let base = variant.map_or_else(|| &quot;, i32 0&quot;.into(), |n| format!(&quot;.data, i32 0, i32 {n}&quot;));</span>
+<span id="L97">        for (i, field) in fields.iter().enumerate().rev() {</span>
+<span id="L98">            let step = self.eq_step(field, at)?;</span>
+<span id="L99">            let id = format!(&quot;f{}.{i}&quot;, variant.unwrap_or_default());</span>
+<span id="L100">            for s in [&quot;a&quot;, &quot;b&quot;] {</span>
+<span id="L101">                writeln!(</span>
+<span id="L102">                    out,</span>
+<span id="L103">                    &quot;  %{s}.{id} = getelementptr {repr}, ptr %{s}{base}, i32 {i}&quot;</span>
+<span id="L104">                )</span>
+<span id="L105">                .unwrap();</span>
+<span id="L106">            }</span>
+<span id="L107">            writeln!(</span>
+<span id="L108">                out,</span>
+<span id="L109">                &quot;  call void @work.push(ptr %work, ptr @{step}, ptr %a.{id}, ptr %b.{id}, i64 0)&quot;</span>
+<span id="L110">            )</span>
+<span id="L111">            .unwrap();</span>
+<span id="L112">        }</span>
+<span id="L113">        out.push_str(&quot;  ret i1 true\n&quot;);</span>
+<span id="L114">        Ok(())</span>
+<span id="L115">    }</span>
+<span id="L116"></span>
+<span id="L117">    fn eq_array_step(&amp;mut self, out: &amp;mut String, key: &amp;str, item: &amp;Ty, at: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L118">        let step = self.eq_step(item, at)?;</span>
+<span id="L119">        let repr = layout::ty(self.world, item, at)?;</span>
+<span id="L120">        writeln!(</span>
+<span id="L121">            out,</span>
+<span id="L122">            r#&quot;  %x = load ptr, ptr %a, align 1</span>
+<span id="L123">  %y = load ptr, ptr %b, align 1</span>
+<span id="L124">  %left = getelementptr %header, ptr %x, i64 1</span>
+<span id="L125">  %right = getelementptr %header, ptr %y, i64 1</span>
+<span id="L126">  %n = load i64, ptr %left, align 1</span>
+<span id="L127">  %m = load i64, ptr %right, align 1</span>
+<span id="L128">  %same = icmp eq i64 %n, %m</span>
+<span id="L129">  br i1 %same, label %test, label %different</span>
+<span id="L130">different:</span>
+<span id="L131">  ret i1 false</span>
+<span id="L132">test:</span>
+<span id="L133">  %end = icmp eq i64 %index, %n</span>
+<span id="L134">  br i1 %end, label %done, label %advance</span>
+<span id="L135">advance:</span>
+<span id="L136">  %next = add i64 %index, 1</span>
+<span id="L137">  %last = icmp eq i64 %next, %n</span>
+<span id="L138">  br i1 %last, label %item, label %more</span>
+<span id="L139">more:</span>
+<span id="L140">  call void @work.push(ptr %work, ptr @{key}, ptr %a, ptr %b, i64 %next)</span>
+<span id="L141">  br label %item</span>
+<span id="L142">item:</span>
+<span id="L143">  %xs = getelementptr i64, ptr %left, i64 1</span>
+<span id="L144">  %ys = getelementptr i64, ptr %right, i64 1</span>
+<span id="L145">  %px = getelementptr {repr}, ptr %xs, i64 %index</span>
+<span id="L146">  %py = getelementptr {repr}, ptr %ys, i64 %index</span>
+<span id="L147">  call void @work.push(ptr %work, ptr @{step}, ptr %px, ptr %py, i64 0)</span>
+<span id="L148">  br label %done</span>
+<span id="L149">done:</span>
+<span id="L150">  ret i1 true&quot;#</span>
+<span id="L151">        )</span>
+<span id="L152">        .unwrap();</span>
+<span id="L153">        Ok(())</span>
+<span id="L154">    }</span>
+<span id="L155">}</span>
+<span id="L156"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,194 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/ir/ownership.rs · Eidos</title><meta name="description" content="Eidos · src/ir/ownership.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/ir/ownership.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">impl Op {</span>
+<span id="L3">    /// A checked scalar lookup returns a view into its first operand.</span>
+<span id="L4">    /// It can inherit an outer borrow, unlike a fresh array or text slice.</span>
+<span id="L5">    pub(crate) fn reads_element(&amp;self) -&gt; bool {</span>
+<span id="L6">        matches!(self, Self::Direct(c) if matches!(c.name.as_str(), &quot;get&quot; | &quot;Array.get&quot; | &quot;#graph.atIndex&quot;))</span>
+<span id="L7">    }</span>
+<span id="L8"></span>
+<span id="L9">    /// The caller owns the inputs. A result that outlives its source must</span>
+<span id="L10">    /// acquire its own references before the caller releases the input.</span>
+<span id="L11">    pub(crate) fn borrows_inputs(&amp;self) -&gt; bool {</span>
+<span id="L12">        match self {</span>
+<span id="L13">            op if op.reads_element() =&gt; true,</span>
+<span id="L14">            Self::Project(..)</span>
+<span id="L15">            | Self::Quantify</span>
+<span id="L16">            | Self::Instantiate</span>
+<span id="L17">            | Self::Binary(_)</span>
+<span id="L18">            | Self::TypeName =&gt; true,</span>
+<span id="L19">            Self::Direct(c) =&gt; matches!(</span>
+<span id="L20">                c.name.as_str(),</span>
+<span id="L21">                &quot;print&quot;</span>
+<span id="L22">                    | &quot;println&quot;</span>
+<span id="L23">                    | &quot;show&quot;</span>
+<span id="L24">                    | &quot;parseInt&quot;</span>
+<span id="L25">                    | &quot;TimeZone.resolve&quot;</span>
+<span id="L26">                    | &quot;Locale.resolve&quot;</span>
+<span id="L27">                    | &quot;Locale.render&quot;</span>
+<span id="L28">                    | &quot;Locale.category&quot;</span>
+<span id="L29">                    | &quot;Net.request&quot;</span>
+<span id="L30">                    | &quot;Compression.run&quot;</span>
+<span id="L31">                    | &quot;Unicode.transform&quot;</span>
+<span id="L32">                    | &quot;Unicode.graphemes&quot;</span>
+<span id="L33">                    | &quot;Json.parseF32&quot;</span>
+<span id="L34">                    | &quot;Json.parseF64&quot;</span>
+<span id="L35">                    | &quot;Int.parse&quot;</span>
+<span id="L36">                    | &quot;Int.fromBytesLE&quot;</span>
+<span id="L37">                    | &quot;Int.fromBytesBE&quot;</span>
+<span id="L38">                    | &quot;Text.byteLength&quot;</span>
+<span id="L39">                    | &quot;Text.scalarCount&quot;</span>
+<span id="L40">                    | &quot;Text.slice&quot;</span>
+<span id="L41">                    | &quot;Text.startsWith&quot;</span>
+<span id="L42">                    | &quot;Text.endsWith&quot;</span>
+<span id="L43">                    | &quot;Text.contains&quot;</span>
+<span id="L44">                    | &quot;Text.join&quot;</span>
+<span id="L45">                    | &quot;Text.replace&quot;</span>
+<span id="L46">                    | &quot;Text.split&quot;</span>
+<span id="L47">                    | &quot;Text.lines&quot;</span>
+<span id="L48">                    | &quot;Text.trim&quot;</span>
+<span id="L49">                    | &quot;File.tryWriteText&quot;</span>
+<span id="L50">                    | &quot;File.tryWriteBytes&quot;</span>
+<span id="L51">                    | &quot;File.tryReadText&quot;</span>
+<span id="L52">                    | &quot;File.tryReadBytes&quot;</span>
+<span id="L53">                    | &quot;File.writeText&quot;</span>
+<span id="L54">                    | &quot;File.readText&quot;</span>
+<span id="L55">                    | &quot;File.readBytes&quot;</span>
+<span id="L56">                    | &quot;File.writeBytes&quot;</span>
+<span id="L57">                    | &quot;len&quot;</span>
+<span id="L58">                    | &quot;Array.size&quot;</span>
+<span id="L59">                    | &quot;load&quot;</span>
+<span id="L60">                    | &quot;#graph.size&quot;</span>
+<span id="L61">            ),</span>
+<span id="L62">            _ =&gt; false,</span>
+<span id="L63">        }</span>
+<span id="L64">    }</span>
+<span id="L65">}</span>
+<span id="L66">use Operand::{Dup, Take};</span>
+<span id="L67"></span>
+<span id="L68">type Live = Set&lt;Reg&gt;;</span>
+<span id="L69"></span>
+<span id="L70">pub(super) fn order(f: &amp;FunctionIr) -&gt; Result&lt;Vec&lt;Label&gt;&gt; {</span>
+<span id="L71">    let mut indegree = vec![0; f.blocks.len()];</span>
+<span id="L72">    fn successors(b: &amp;Block) -&gt; impl Iterator&lt;Item = Label&gt; + '_ {</span>
+<span id="L73">        b.end.successors().map(|edge| edge.target)</span>
+<span id="L74">    }</span>
+<span id="L75">    for block in &amp;f.blocks {</span>
+<span id="L76">        for target in successors(block) {</span>
+<span id="L77">            *indegree</span>
+<span id="L78">                .get_mut(target)</span>
+<span id="L79">                .ok_or_else(|| invalid(f.at, &quot;invalid branch target&quot;))? += 1;</span>
+<span id="L80">        }</span>
+<span id="L81">    }</span>
+<span id="L82">    let mut ready: Vec&lt;_&gt; = (0..indegree.len()).filter(|&amp;i| indegree[i] == 0).collect();</span>
+<span id="L83">    let mut order = vec![];</span>
+<span id="L84">    while let Some(i) = ready.pop() {</span>
+<span id="L85">        order.push(i);</span>
+<span id="L86">        for target in successors(&amp;f.blocks[i]) {</span>
+<span id="L87">            indegree[target] -= 1;</span>
+<span id="L88">            if indegree[target] == 0 {</span>
+<span id="L89">                ready.push(target)</span>
+<span id="L90">            }</span>
+<span id="L91">        }</span>
+<span id="L92">    }</span>
+<span id="L93">    if order.len() != f.blocks.len() {</span>
+<span id="L94">        return Err(invalid(f.at, &quot;unexpected intra-function cycle&quot;));</span>
+<span id="L95">    }</span>
+<span id="L96">    Ok(order)</span>
+<span id="L97">}</span>
+<span id="L98"></span>
+<span id="L99">fn consume(live: &amp;mut Live, x: &amp;mut Operand) {</span>
+<span id="L100">    let r = x.reg();</span>
+<span id="L101">    *x = if live.insert(r) { Take(r) } else { Dup(r) };</span>
+<span id="L102">}</span>
+<span id="L103">fn incoming(edge: &amp;mut Edge, needs: &amp;[Live]) -&gt; Live {</span>
+<span id="L104">    let mut live = needs[edge.target].clone();</span>
+<span id="L105">    for arg in edge.args.iter_mut().rev() {</span>
+<span id="L106">        consume(&amp;mut live, arg)</span>
+<span id="L107">    }</span>
+<span id="L108">    live</span>
+<span id="L109">}</span>
+<span id="L110">fn outgoing(end: &amp;mut End, needs: &amp;[Live]) -&gt; Live {</span>
+<span id="L111">    match end {</span>
+<span id="L112">        End::Return(r) =&gt; Live::from([r.reg()]),</span>
+<span id="L113">        End::Jump(edge) =&gt; incoming(edge, needs),</span>
+<span id="L114">        End::Branch(_, x, a, b) =&gt; {</span>
+<span id="L115">            let mut yes = incoming(a, needs);</span>
+<span id="L116">            let no = incoming(b, needs);</span>
+<span id="L117">            a.drops = no.difference(&amp;yes).copied().collect();</span>
+<span id="L118">            b.drops = yes.difference(&amp;no).copied().collect();</span>
+<span id="L119">            yes.extend(no);</span>
+<span id="L120">            consume(&amp;mut yes, x);</span>
+<span id="L121">            yes</span>
+<span id="L122">        }</span>
+<span id="L123">        _ =&gt; Live::new(),</span>
+<span id="L124">    }</span>
+<span id="L125">}</span>
+<span id="L126"></span>
+<span id="L127">mod overwrite;</span>
+<span id="L128">mod reuse;</span>
+<span id="L129"></span>
+<span id="L130">pub(super) fn schedule(f: &amp;mut FunctionIr, w: &amp;World, allow_reuse: bool) -&gt; Result&lt;()&gt; {</span>
+<span id="L131">    let mut needs = vec![Live::new(); f.blocks.len()];</span>
+<span id="L132">    let order = order(f)?;</span>
+<span id="L133">    let matches = allow_reuse.then(|| reuse::matched(f, w, &amp;order));</span>
+<span id="L134">    for id in order.into_iter().rev() {</span>
+<span id="L135">        let b = &amp;mut f.blocks[id];</span>
+<span id="L136">        let mut live = outgoing(&amp;mut b.end, &amp;needs);</span>
+<span id="L137">        if let Some(matches) = &amp;matches {</span>
+<span id="L138">            reuse::assign(&amp;mut b.code, &amp;f.types, w, &amp;matches[id], &amp;live);</span>
+<span id="L139">        }</span>
+<span id="L140">        // A binding after the last use must not resurrect a released value</span>
+<span id="L141">        // in debug info. Reuse the same path-sensitive set as ownership.</span>
+<span id="L142">        let mut retain_live = |pos, live: &amp;Live| {</span>
+<span id="L143">            if let Some(vars) = f.bindings.get_mut(&amp;(id, pos)) {</span>
+<span id="L144">                vars.retain(|v| live.contains(&amp;v.reg));</span>
+<span id="L145">            }</span>
+<span id="L146">        };</span>
+<span id="L147">        retain_live(b.code.len(), &amp;live);</span>
+<span id="L148">        for (pos, inst) in b.code.iter_mut().enumerate().rev() {</span>
+<span id="L149">            inst.unused = !live.remove(&amp;inst.dst);</span>
+<span id="L150">            if let Op::Construct { reuse: Some(r), .. } = &amp;mut inst.op {</span>
+<span id="L151">                consume(&amp;mut live, r)</span>
+<span id="L152">            }</span>
+<span id="L153">            for arg in inst.args.iter_mut().rev() {</span>
+<span id="L154">                consume(&amp;mut live, arg)</span>
+<span id="L155">            }</span>
+<span id="L156">            retain_live(pos, &amp;live);</span>
+<span id="L157">        }</span>
+<span id="L158">        for &amp;p in &amp;b.params {</span>
+<span id="L159">            if !live.remove(&amp;p) {</span>
+<span id="L160">                b.discard.push(p)</span>
+<span id="L161">            }</span>
+<span id="L162">        }</span>
+<span id="L163">        needs[id] = live;</span>
+<span id="L164">    }</span>
+<span id="L165">    if !needs[0].is_empty() {</span>
+<span id="L166">        return Err(invalid(f.at, &quot;unbound register at entry&quot;));</span>
+<span id="L167">    }</span>
+<span id="L168">    Ok(())</span>
+<span id="L169">}</span>
+<span id="L170"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

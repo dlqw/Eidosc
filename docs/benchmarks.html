@@ -1,0 +1,1184 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>性能实验 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 性能实验">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" >数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" aria-current="page">性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 性能实验</div><h1 id="如何复现编译器的性能实验">如何复现编译器的性能实验</h1>
+<p>我们会先在同一台机器上检查结果，再按照<a href="../source/design/validation.md.html">验收规范</a>比较机器指令与测量分布。运行<a href="../source/benchmarks/compare.rs.html">基准程序</a>的机器需要安装 Rust、Clang、LLVM 的 <code>llvm-objdump</code>、GHC 和本机链接器。我们已经在 Windows x86_64 上使用了 Rust 1.95、Clang 22 和 GHC 9.12.1。</p>
+<p>我们接下来会在仓库根目录执行下面的命令。四个参数依次指定了输出目录、主要输入的元素数、预热次数和正式采样次数。程序会为每次实验建立独立的子目录，并且会在开始时打印目录名。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --release --locked --example compare -- target/benchmarks 1048576 5 31
+</code></pre></div><h2 id="我们将怎样在独立的-linux-主机上复测">我们将怎样在独立的 Linux 主机上复测</h2>
+<p>我们会在目标机器上直接构建并且运行三个实验。机器需要安装 Rust、Clang、GHC、Python 3、本机链接器和 <code>llvm-objdump</code>。如果系统只提供带版本号的 LLVM 命令，那么我们会先将 LLVM 的工具目录加入 <code>PATH</code>。我们将为每次复测建立独立的目录，避免把不同批次的样本混在一起。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>set -eu
+mkdir -p target/benchmarks
+out=$(mktemp -d target/benchmarks/native.XXXXXXXX)
+cargo build --locked --release --example compare
+bench=target/release/examples/compare
+&quot;$bench&quot; &quot;$out&quot; 1048576 5 31
+&quot;$bench&quot; budget &quot;$out&quot; 32 5 31
+&quot;$bench&quot; builds &quot;$out&quot; 32 5 31
+python3 benchmarks/verify.py &quot;$out&quot; &quot;$(uname -m)&quot;
+</code></pre></div><p><a href="../source/benchmarks/verify.py.html">校验脚本</a>会检查主机与工具链记录、计时样本的编号、内存计数和反汇编文件。脚本会从原始记录重新计算 99 组耗时的中位数和第 95 百分位数。每次标准实验会产生 3,069 条计时样本和 4 组链表计数。对于 AArch64 主机，<a href="../source/benchmarks/compare.rs.html">基准程序</a>会在系统没有提供型号名称时读取处理器的厂商编号、部件编号和修订版本。</p>
+<p>因为目标三元组和内核报告的架构都不能单独证明程序正在实机上运行，所以测试人员还需要核对主机的硬件来源，并且记录虚拟化环境和并发负载。<a href="../source/benchmarks/vectors/linux.rs.html">容器实验</a>会单独记录客户机信息，校验脚本会拒绝把这类记录计入原生实验。</p>
+<h2 id="我们怎样核对每次测量">我们怎样核对每次测量</h2>
+<p><a href="../source/benchmarks/timing.h.html">计时器</a>在 Windows 上会读取性能计数器，在其他受支持的平台上会读取单调时钟。每个计时用例都会先执行校验，然后预热，最后才会记录样本。因为整数计算有时会在一个计时器刻度内完成，所以<a href="../source/benchmarks/harness.c.html">整数测试驱动程序</a>会在校验和预热期间逐次加倍每批的调用次数，直到耗时达到 50 微秒或每批已经包含 65,536 次调用。正式测量会固定每批的调用次数。程序会把每次调用的结果存入数组，随后才会结束计时。读者可以通过 <code>driver.asm</code> 检查循环中的调用和写入指令。测试会在计时区间外检查每次调用的结果。只要任何一次校验失败，程序就会报告错误并且退出。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>实验</th>
+<th>程序执行了什么操作</th>
+<th>读者可以检查哪些文件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>整数计算</td>
+<td><a href="../source/benchmarks/harness.c.html">驱动程序</a>会给四种语言传入相同的长度和种子，并且会用独立的公式检查每个结果。</td>
+<td><code>samples.tsv</code> 记录了每次调用的种子、结果、计时器读数差与频率。<code>iterations</code> 列记录了批内调用次数。<code>summary.tsv</code> 记录了每次调用的平均耗时及其除以逻辑输入长度后的结果。</td>
+</tr>
+<tr>
+<td>节点复用</td>
+<td><a href="../source/benchmarks/lists.eidos.html">链表程序</a>会修改表头，随后转换并且反转整条链表。共享版本还会读取原始链表。</td>
+<td><code>memory.tsv</code> 记录了分配和释放次数、引用计数增减次数、复用次数、复用比例和峰值存活字节数。</td>
+</tr>
+<tr>
+<td>浮点数组</td>
+<td><a href="../source/benchmarks/vectors.c.html">浮点测试</a>会用同一组单精度数反复执行乘法和加法，并且会逐位比较每个结果。</td>
+<td><code>vectors.tsv</code> 记录了批内迭代次数与原始读数。<code>vector_summary.tsv</code> 记录了每次迭代与每个元素的耗时。</td>
+</tr>
+</tbody>
+</table></div>
+<p>报告会把每组耗时从小到大排列，再取样本数与分位数乘积向上取整后对应的样本。因为序号从一开始，所以对于 31 次采样，报告会选取第 16 个和第 30 个样本。空数组没有每个元素的耗时，所以报告会在对应列写入 <code>NA</code>。</p>
+<h2 id="如何读懂各组对照结果">如何读懂各组对照结果</h2>
+<p><a href="../source/benchmarks/kernels.eidos.html">整数用例</a>中的 <code>repeatTwice</code> 会把两次加一带入下一轮的递推式。我们会先对比 <code>eidos.asm</code> 里的 <code>ed_increment</code> 和 <code>ed_direct</code>，确认两者是否还包含分配或间接调用。随后我们会检查递推循环，因为优化器可能已经合并了多轮运算。读者还可以对照 <code>ed_directOffset</code>、<code>ed_withAlias</code> 和 <code>ed_withCapture</code>。这三个入口都会计算 <code>x + k + k</code>，并且会在运行时接收两个参数。第一个入口会直接计算结果，第二个入口会使用部分应用的局部绑定，第三个入口会把捕获了 <code>k</code> 的闭包传给 <code>twice</code>。这组入口供读者检查机器指令，计时器不会把这些入口当作额外样本。</p>
+<p>至于 <code>repeatLocal</code>，每一轮都会捕获当前计数器 <code>n</code>，再用当前的 <code>seed</code> 部分应用这个局部函数。程序会用同一个部分应用结果分别处理 <code>seed</code> 和 <code>3</code>。因为两次计算都会加上 <code>n</code>，所以<a href="../source/benchmarks/harness.c.html">独立的对照程序</a>会用 <code>seed * (seed + 3) + 2 * n</code> 验证结果。读者可以在四份反汇编文件里查找 <code>ed_repeatLocal</code>，并且检查循环内是否还存在闭包分配或间接调用。</p>
+<p><code>readings</code> 的计时范围包含了构造连续数组、调用 <code>calibrate</code> 和按顺序求和的过程。四个版本都会按 32 位回绕规则计算。程序会在计时前初始化 Haskell 运行时，每批耗时仍然包含一次跨语言调用的成本。</p>
+<p><code>readingsDirect</code> 会在一个循环内完成同样的偏移与求和。Eidos 版本会用 <code>fold</code> 遍历 <code>range(0, n)</code>，另外三个版本会直接遍历相同的整数区间。因为编译器有可能用等价公式替代这个循环，所以读者需要先检查各份反汇编中的 <code>ed_readingsDirect</code>，再判断耗时是否会随着输入长度变化。如果编译器已经消除了循环，那么每个逻辑元素的平均耗时就不能代表访问一个数组元素所需的时间。至于 <code>rangeChecksum</code>，程序会按下标顺序把累加器乘以 31，再加上当前下标。<a href="../source/benchmarks/harness.c.html">校验程序</a>会从末尾开始累加各项与对应的 31 的幂的乘积，最后再计入种子的贡献。</p>
+<p><a href="../source/benchmarks/memory.rs.html">节点计数器</a>会在生成的 LLVM IR 中记录运行时实际执行的操作。编译器关闭复用时会重新计算并且检查所有权。我们会用复用次数除以复用与实际分配的总次数。峰值只统计了存活节点请求的字节数，分配器的额外开销和进程中的其他内存都没有计入。因为计数器会改变生成的指令，所以这组实验只会比较计数。读者可以用 <code>nodes0.asm</code> 和 <code>nodes1.asm</code> 核对关闭和开启复用时的机器代码。</p>
+<p><a href="../source/benchmarks/adjust.eidos.html">数组函数</a>在标量组中会关闭循环向量化和基本块向量化，在自动组中会保留 LLVM 的默认优化。<a href="../source/benchmarks/affine.eidos.html">显式向量组</a>会把完整的四元素分组交给 <code>affine4</code>，并且在另一个数组中调用 <code>adjust</code> 处理剩余元素。计时范围包含了第二次调用的开销。三个版本都会在计时前生成独占数组，并且禁止乘加融合。测试专用的<a href="../source/benchmarks/array_access.ll.html">内存访问函数</a>只会在数组计算开始前和结束后访问缓冲区。公开的 C 接口仍然禁止直接传递托管数组。</p>
+<p>我们会先比较长度为一至三的数组，再比较同一组四的倍数及其后续三个长度。报告中的 <code>tail_elements</code> 表示长度除以四的余数。自动向量化循环实际处理的尾部还取决于目标指令和循环展开次数，所以读者需要结合 <code>vector_scalar.asm</code>、<code>vector_auto.asm</code> 和 <code>vector_explicit.asm</code> 检查每个循环。相邻长度的计时差也会受到缓存和系统调度的影响。</p>
+<p>我们还会跟踪独占数组实际执行的分支。此前，<a href="../source/src/llvm/array/transform.rs.html">数组映射器</a>会在同一个循环中处理独占和共享的输入。因为 LLVM 会对输入与输出地址做距离检查，所以两者相等时，独占数组可能会跳过向量循环。现在，元素类型不变且捕获值无需引用计数操作的整数与浮点数映射已经有了单独的原地循环。<a href="../source/tests/debug.rs.html">回归测试</a>会检查这条路径是否在同一个地址读写元素，并且会检查共享路径是否仍然分配了新数组。</p>
+<p><code>metadata.json</code> 已经记录了主机、编译器版本、输入文件摘要、主要编译参数和目标文件大小。实验目录还会保留输入副本、目标文件与反汇编结果。因为不同工具链默认选择的指令集和运行时开销可能存在差异，所以单台机器上的结果不能确定其他平台上的性能排名。</p>
+<h2 id="如何比较泛型和派生的构建成本">如何比较泛型和派生的构建成本</h2>
+<p>我们接下来会运行<a href="../source/benchmarks/build_cost.rs.html">构建实验</a>。这组实验无需调用 GHC。命令会把最大实例数设为 32，随后程序会按一个实例、最大实例数的平方根向下取整以及最大实例数选择测试规模。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --release --locked --example compare -- builds target/benchmarks 32 5 31
+</code></pre></div><p>每种规模都会生成两个项目。两个项目都会对不同的数据类型调用同一个泛型函数。第一个项目会显式定义每个类型的 <code>Functor</code> 实例，第二个项目会通过 <code>@derive(Functor)</code> 生成这些实例。每轮实验都会先使用空的编译会话和空的目标文件缓存完成全量构建，再原样重复构建，最后修改入口模块的私有函数并且执行增量构建。计时范围从项目加载开始，到编译器写出目标文件为止。程序不会清空操作系统的文件缓存。</p>
+<p>程序会把每次生成的 LLVM IR 与独立全量构建的结果比较，并且会逐字节比较原样重复构建前后的目标文件。每组的首轮验证还会链接独立的 C 程序，并且检查从负十六到正十六的全部整数输入。各个项目的目录会保留两个输入版本、参考 IR、验证程序和三个阶段的目标文件与反汇编结果。</p>
+<p><code>builds.tsv</code> 会记录每次从项目加载到分析结束的耗时、总耗时、缓存命中情况与目标文件大小。<code>build_summary.tsv</code> 会分别报告文件复用比例、完整分析的命中率、宏环境的命中率、平均复用的派生实例数量和目标文件的命中率。因为完整分析命中时会话会直接返回已检查的程序，所以这一轮不会再单独统计宏环境的命中次数。</p>
+<p>至于函数的类型检查，<code>functions_inferred</code> 会统计重新推断的函数数目，<code>functions_reused</code> 会统计从缓存恢复的函数数目。因为完整的分析结果命中时编译器会跳过整个推断阶段，所以这两个数值都会为零。</p>
+<h2 id="如何对照不同的特化预算">如何对照不同的特化预算</h2>
+<p>我们接下来会用<a href="../source/benchmarks/budget.rs.html">预算实验</a>为同一个协议定义 32 个实现。每个实现都会使用不同的整数递推公式。调用方会把相同的种子传给这些实现，并且会按同一顺序累加结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --release --locked --example compare -- budget target/benchmarks 32 5 31
+</code></pre></div><p>程序会依次使用 0、1、16 和 32 这四个预算上限。每轮测试都会执行 4096 至 4103 步递推。<a href="../source/benchmarks/budget.c.html">独立的 C 校验程序</a>会在计时区间外检查每次的结果，并且会单独验证递推步数为零的情况。每种预算下的测试都会先预热五次，再记录三十一次采样。</p>
+<p><code>budget.tsv</code> 会保存输入、输出和原始时钟读数。<code>budget_summary.tsv</code> 会报告生成的共享函数体数、调用表数、中间表示的字节数、目标文件的字节数、运行时间中位数和第 95 百分位数。目标文件还会包含符号与重定位信息。我们需要结合对应的 <code>.asm</code> 文件检查循环体中的分支和间接调用，才能解释这组实验的结果。</p>
+<h2 id="我们怎样复测标准库与-koka-的运行时间">我们怎样复测标准库与 Koka 的运行时间</h2>
+<p><a href="../source/benchmarks/stdlib/measure.py.html">测量脚本</a>会依次轮换更新前的 Eidos、当前分支的 Eidos 和 Koka 三个程序的执行顺序。<a href="../source/benchmarks/stdlib/timed.eidos.html">Eidos 程序</a>与 <a href="../source/benchmarks/stdlib/timed.kk.html">Koka 程序</a>都会在进程内调用<a href="../source/benchmarks/stdlib/ticks.c.html">同一个时钟函数</a>。计时区间会包括数组或链表的构造、映射和校验。共享链表用例还会在映射后读取原链表。文本用例会计入文件读取、替换和字符计数。程序启动、解析命令行参数和打印结果的时间都不会被计入。</p>
+<p>我们在 Windows 上先准备基线编译器，再在仓库根目录设置环境变量 <code>EIDOS_BEFORE</code>，让它指向更新前的编译器可执行文件。下列命令会把本轮的产物保存在新的本地目录中。Koka 3.2.9、Clang 和 Python 3.10 或更高版本需要能够从命令行调用。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$root = Join-Path (Get-Location) &quot;target/stdlib-$(Get-Date -Format yyyyMMddHHmmss)&quot;
+New-Item -ItemType Directory -Force $root | Out-Null
+cargo build --locked
+clang -O2 -c benchmarks/stdlib/ticks.c -o &quot;$root/ticks.obj&quot;
+&amp; $env:EIDOS_BEFORE build benchmarks/stdlib/timed.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$root/before.exe&quot;
+&amp; ./target/debug/eidosc.exe build benchmarks/stdlib/timed.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$root/current.exe&quot;
+koka -O2 --no-debug --stack=134217728 &quot;--builddir=$root/kkbuild&quot; -o &quot;$root/koka&quot; benchmarks/stdlib/timed.kk
+python benchmarks/stdlib/measure.py --before &quot;$root/before.exe&quot; --current &quot;$root/current.exe&quot; --koka &quot;$root/koka.exe&quot; --out &quot;$root/report&quot; --runs 31
+</code></pre></div><p>脚本会为每项任务分别预热三次，再记录每个程序的 31 个正式样本。它会用独立的整数运算和字节替换结果校验每一次输出。如果程序退出失败或者结果不一致，脚本就会停止。输出目录中的 <code>host.json</code> 会记录平台、处理器、可执行文件的 SHA-256 摘要和 Windows 可执行文件的预留栈大小。<code>times.csv</code> 会按执行顺序记录样本，负数轮次表示预热。脚本会对正式样本取中位数，并用升序排列后的第 30 个样本表示这 31 次测量的第 95 百分位数。</p>
+<p>在 Windows 上，安装了 <code>psutil</code> 的 Python 环境还可以单独运行<a href="../source/benchmarks/stdlib/peak_windows.py.html">工作集测量脚本</a>。脚本会核对可执行文件的摘要，再读取 Windows 记录的进程峰值工作集。因为采样在程序退出前可能错过最后一次更新，所以这些读数只能作为峰值的下界。我们还可以使用<a href="../source/benchmarks/stdlib/allocations.rs.html">分配计数程序</a>复测 Eidos 生成的目标文件。该程序会调用 <code>llvm-objcopy</code> 和 Clang。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python benchmarks/stdlib/peak_windows.py --before &quot;$root/before.exe&quot; --current &quot;$root/current.exe&quot; --koka &quot;$root/koka.exe&quot; --report &quot;$root/report&quot;
+cargo run --quiet --locked --example stdlib_allocations -- &quot;$root/counts&quot; &quot;$root/ticks.obj&quot; &quot;$root/report/input.txt&quot;
+&amp; ./target/debug/eidosc.exe build benchmarks/stdlib/timed.eidos --entry main --emit asm -o &quot;$root/timed.s&quot;
+</code></pre></div><h2 id="windows-上的标准库阶段性测量">Windows 上的标准库阶段性测量</h2>
+<p>我们在 Windows 11 x86_64 上使用了 20 个逻辑处理器的 Intel 处理器、Rust 1.95.0、Clang 22.1.5 和 Koka 3.2.9。两份 Eidos 程序的可执行文件都预留了 1 MiB 的栈。因为第一轮对照实验中 Koka 的百万节点链表程序曾在默认栈设置下溢出，所以本次测量使用了预留 128 MiB 栈的 Koka 程序。预留的栈空间不代表实际使用量。</p>
+<p>下表使用毫秒作为单位。每个单元格中的前一个数值为中位数，后一个数值为第 95 百分位数。第一轮使用了包含新整数和序列接口的 Eidos 程序。第二轮还包含了<a href="../source/runtime/text.rs.html">文本替换的直接实现</a>。两轮都复用了最初对照时保存的 Eidos 0.1.0 和 Koka 可执行文件。每轮的 408 次运行都通过了校验，其中 36 次属于预热。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>测量轮次与输入</th>
+<th>更新前的 Eidos</th>
+<th>本轮的 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第一轮的 8,388,608 个数组元素</td>
+<td>13.196 / 14.072</td>
+<td>13.082 / 14.361</td>
+<td>86.509 / 91.223</td>
+</tr>
+<tr>
+<td>第一轮的 1,048,576 个独占节点</td>
+<td>117.047 / 123.003</td>
+<td>117.491 / 121.878</td>
+<td>80.461 / 83.427</td>
+</tr>
+<tr>
+<td>第一轮的 1,048,576 个共享节点</td>
+<td>156.049 / 162.354</td>
+<td>156.942 / 164.158</td>
+<td>87.608 / 92.687</td>
+</tr>
+<tr>
+<td>第一轮的 16 MiB 文本</td>
+<td>124.860 / 133.127</td>
+<td>123.534 / 128.781</td>
+<td>119.553 / 139.159</td>
+</tr>
+<tr>
+<td>第二轮的 8,388,608 个数组元素</td>
+<td>18.261 / 23.442</td>
+<td>18.032 / 21.052</td>
+<td>121.916 / 142.001</td>
+</tr>
+<tr>
+<td>第二轮的 1,048,576 个独占节点</td>
+<td>210.959 / 306.232</td>
+<td>197.335 / 318.715</td>
+<td>131.919 / 198.160</td>
+</tr>
+<tr>
+<td>第二轮的 1,048,576 个共享节点</td>
+<td>282.734 / 487.025</td>
+<td>278.636 / 507.159</td>
+<td>167.891 / 321.765</td>
+</tr>
+<tr>
+<td>第二轮的 16 MiB 文本</td>
+<td>183.454 / 213.730</td>
+<td>56.517 / 72.690</td>
+<td>160.337 / 187.555</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为第二轮中连相同基线程序的耗时也明显上升了，所以我们只在同一轮内比较不同程序。按第二轮的中位数计算，文本用例的耗时比同轮更新前降低了约 69%。编译器生成的汇编已经直接调用了 <code>eidos_rt_replace_length</code> 和 <code>eidos_rt_replace_copy</code>。这个变化减少了文本处理期间的中间分配。该用例还会读取文件并统计字符，所以这项结果只适用于整个用例。两轮中，数组用例都保留了优势，但是链表用例仍然慢于 Koka。</p>
+<h3 id="峰值工作集与分配次数">峰值工作集与分配次数</h3>
+<p>第二轮的三个程序随后又分别运行了三次，以下数值为各用例的进程峰值工作集中位数，单位为 MiB。因为工作集包含了程序代码、运行时和栈等页面，所以这些数值不能直接表示存活数据的大小。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>更新前的 Eidos</th>
+<th>更新后的 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数组</td>
+<td>35.73</td>
+<td>35.73</td>
+<td>137.29</td>
+</tr>
+<tr>
+<td>独占链表</td>
+<td>68.24</td>
+<td>68.23</td>
+<td>145.36</td>
+</tr>
+<tr>
+<td>共享链表</td>
+<td>132.36</td>
+<td>132.36</td>
+<td>169.49</td>
+</tr>
+<tr>
+<td>文本</td>
+<td>116.52</td>
+<td>53.76</td>
+<td>42.45</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/benchmarks/stdlib/count_calls.c.html">目标文件计数器</a>会在优化结束后重定向应用程序目标文件中的分配和释放调用。它不会改写 C 库或单独链接的运行时内部的分配。下表包含了程序启动时构造参数的成本。每一组分配次数都与释放次数相等。最后一列单独记录了开启节点复用时对已有缓冲区调用 <code>realloc</code> 的次数。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>开启节点复用后的分配次数</th>
+<th>关闭节点复用后的分配次数</th>
+<th>调整容量的次数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数组</td>
+<td>4</td>
+<td>4</td>
+<td>8</td>
+</tr>
+<tr>
+<td>独占链表</td>
+<td>2,097,155</td>
+<td>3,145,731</td>
+<td>8</td>
+</tr>
+<tr>
+<td>共享链表</td>
+<td>2,097,155</td>
+<td>3,145,731</td>
+<td>8</td>
+</tr>
+<tr>
+<td>文本</td>
+<td>5</td>
+<td>5</td>
+<td>23</td>
+</tr>
+</tbody>
+</table></div>
+<p>两种链表用例都因为节点复用而减少了 1,048,576 次分配。当时的链表映射仍然会构造反向结果，再将其反转。因为共享用例还会读取原来的链表，所以两组耗时之差包含了额外的校验遍历。我们不能把差值全部归因于引用计数。</p>
+<p>同一个计数程序还会在优化前给中间表示插入计数器。开启节点复用时，这种方法对独占链表和共享链表分别记录了 3,145,731 次和 4,194,307 次分配。两组都只记录了一次非静态引用计数的增加。因为提前插入的计数器会阻止编译器消除部分应用产生的临时环境，所以统计实际分配时应当采用上表中的目标文件结果。<a href="../source/tests/direct_llvm.rs.html">内存测试</a>还单独验证了文本替换本身的分配行为。</p>
+<h2 id="链表映射和折叠优化后的同机测量">链表映射和折叠优化后的同机测量</h2>
+<p>我们已经在同一台 Windows 11 x86_64 主机上复用了前两轮的 Eidos 0.1.0 和 Koka 3.2.9 基线程序。两份 Eidos 程序都预留了 1 MiB 的栈，Koka 程序预留了 128 MiB。每种输入在每个程序上先预热了 3 次，随后各测量了 31 次。全部 408 次结果都通过了<a href="../source/benchmarks/stdlib/measure.py.html">独立校验</a>。下表使用毫秒作为单位。每个单元格的前一个数值表示中位数，后一个数值表示第 95 百分位数。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>更新前的 Eidos</th>
+<th>本轮的 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8388608 个数组元素</td>
+<td>12.999 / 13.776</td>
+<td>12.896 / 14.361</td>
+<td>83.794 / 90.333</td>
+</tr>
+<tr>
+<td>1048576 个独占节点</td>
+<td>112.374 / 119.941</td>
+<td>64.813 / 67.742</td>
+<td>76.946 / 80.753</td>
+</tr>
+<tr>
+<td>1048576 个共享节点</td>
+<td>151.140 / 161.562</td>
+<td>76.587 / 82.219</td>
+<td>85.686 / 87.137</td>
+</tr>
+<tr>
+<td>16 MiB 的文本</td>
+<td>120.380 / 122.866</td>
+<td>32.593 / 34.053</td>
+<td>116.283 / 119.721</td>
+</tr>
+</tbody>
+</table></div>
+<p>至于工作集，我们又对每个组合单独测量了三次。下表记录了峰值工作集的中位数，单位为 MiB。文本替换用例中，Eidos 的峰值工作集仍然比 Koka 多 11.30 MiB。因为采样会受到操作系统的调度影响，所以这组数据只描述本次运行。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>更新前的 Eidos</th>
+<th>本轮的 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数组</td>
+<td>35.82</td>
+<td>35.82</td>
+<td>137.39</td>
+</tr>
+<tr>
+<td>独占链表</td>
+<td>68.34</td>
+<td>68.19</td>
+<td>145.45</td>
+</tr>
+<tr>
+<td>共享链表</td>
+<td>132.46</td>
+<td>68.19</td>
+<td>169.59</td>
+</tr>
+<tr>
+<td>文本</td>
+<td>116.63</td>
+<td>53.85</td>
+<td>42.55</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/benchmarks/stdlib/timed.eidos.html">计时程序</a>会把映射结果直接交给校验函数。我们先只启用了<a href="../source/src/llvm/array/list.rs.html">前向映射</a>，这时独占和共享链表的中位数分别为 76.152 和 140.045 毫秒。我们随后启用了标量折叠的回调特化以及<a href="../source/src/ir/fusion.rs.html">映射与折叠的合并</a>，两项中位数分别变成了 76.763 和 88.302 毫秒。最后，编译器让折叠循环在遍历时释放独占节点，于是我们得到了表中的结果。因为每个阶段都进行了单独的测量，所以这些差值还会包含机器负载的波动。</p>
+<p>我们还检查了最终生成的 x86_64 汇编。共享输入的第一次遍历会读取当前值和下一个指针，通过 <code>shll</code>、<code>subl</code>、<code>leal</code> 和 <code>incl</code> 计算映射后的校验值，循环中没有分配调用或间接回调。第二次遍历会校验原链表，并且会在释放独占节点之前读取尾指针。两种链表输入在<a href="../source/benchmarks/stdlib/allocations.rs.html">目标文件计数</a>中都发生了 1048579 次分配和同样多的释放。关闭节点复用后，这个数字也没有变化，因为合并后的循环已经省去了中间链表。数组和文本分别发生了 4 次和 5 次分配。</p>
+<p>回过头来看需要保留映射结果的情况，<a href="../source/tests/fixtures/forward_list.eidos.html">单独的链表测试</a>会用独立的尾递归函数消费结果，从而保证程序实际构造映射后的链表。<a href="../source/tests/direct_llvm.rs.html">计数断言</a>已经核对了独占输入的 1048576 次分配和共享输入的 2097152 次分配。两者都没有增加非静态引用计数。独占输入的全部节点都被复用了，共享输入的原节点全部被保留了。因此，上表中的速度只适用于指定的映射和折叠用例，不能推广到所有需要保留链表的程序。</p>
+<h2 id="我们怎样测量整数队列和映射">我们怎样测量整数、队列和映射</h2>
+<p>我们将分别用原版编译器和本分支的编译器构建<a href="../source/benchmarks/stdlib/classic.eidos.html">共同支持的用例</a>，再用本分支的编译器构建<a href="../source/benchmarks/stdlib/extended.eidos.html">任意位宽和哈希映射用例</a>。随后，我们将使用 Koka 3.2.9 构建<a href="../source/benchmarks/stdlib/numeric.kk.html">对应的数值和队列程序</a>。下列命令会沿用本页前面设置的 <code>$root</code> 和 <code>EIDOS_BEFORE</code>，并且会使用相同的计时函数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>&amp; $env:EIDOS_BEFORE build benchmarks/stdlib/classic.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$root/classic-before.exe&quot;
+&amp; ./target/debug/eidosc.exe build benchmarks/stdlib/classic.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$root/classic.exe&quot;
+&amp; ./target/debug/eidosc.exe build benchmarks/stdlib/extended.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$root/extended.exe&quot;
+koka -O2 --no-debug --stack=134217728 &quot;--builddir=$root/kkbuild&quot; -o &quot;$root/kk-num&quot; benchmarks/stdlib/numeric.kk
+python -B benchmarks/stdlib/widths.py --before &quot;$root/classic-before.exe&quot; --classic &quot;$root/classic.exe&quot; --extended &quot;$root/extended.exe&quot; --koka &quot;$root/kk-num.exe&quot; --out &quot;$root/widths&quot; --runs 31 --peaks 3
+cargo run --quiet --locked --example stdlib_allocations -- &quot;$root/count-widths&quot; &quot;$root/ticks.obj&quot; --widths
+</code></pre></div><p><a href="../source/benchmarks/stdlib/widths.py.html">测量程序</a>会将迭代次数作为进程参数传入。整数用例会从 7 开始，反复执行 <code>x = 31 * x + 1</code>。独立程序会使用等比数列求和公式和任意精度模幂校验最后一个数值。因为分母 30 与二的幂不互素，所以校验程序会先在目标模数的 30 倍下求幂，再做精确除法。两边都会在计时区间内把最终结果转换成十进制文本。输出操作会在计时结束后执行。</p>
+<p>说到位宽，两个程序在 32 位和 64 位用例中都会使用对应的有符号机器整数。对于其余位宽，Koka 程序会使用运行时任意精度的 <code>int</code>，并且会在每次迭代时按相应的二次幂取模。Eidos 程序会直接使用定宽的 <code>UInt(bits)</code>。这组结果可以比较两种实现相同数值语义的成本，但是不能据此判断两种语言的任意精度整数性能。</p>
+<p>队列用例会先按降序放入全部元素，再按先进先出的顺序取出。Koka 程序会使用链表、反转和左折叠来完成同一批操作。Eidos 程序会调用队列接口。映射用例会插入不同的整数键，再依次查询全部键。每个容器用例都会按访问顺序计算 32 位的校验值。因为此次安装的 Koka 3.2.9 的 <code>std/data/map</code>、<code>std/data/imap</code> 和 <code>std/data/dict</code> 没有暴露同等的插入与查询接口，所以我们只会报告 Eidos 的映射数据。</p>
+<h3 id="windows-上的整数与容器测量结果">Windows 上的整数与容器测量结果</h3>
+<p>我们已经使用相同的四个可执行文件独立测量了两轮。每轮的 22 组程序和输入组合都分别执行了 3 次预热、31 次正式测量和 3 次工作集测量，每轮的 814 次执行都通过了结果校验。两轮的 Eidos 程序都预留了 1 MiB 的栈，Koka 程序预留了 128 MiB。各轮的计时列依次记录中位数和第 95 百分位数，单位为毫秒。最后一列依次记录两轮的峰值工作集中位数，单位为 MiB。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>迭代或元素数量</th>
+<th>程序</th>
+<th>第一轮耗时</th>
+<th>第二轮耗时</th>
+<th>两轮的峰值工作集</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>i32</td>
+<td>16,777,216</td>
+<td>更新前的 Eidos</td>
+<td>2.489 / 3.134</td>
+<td>2.062 / 2.133</td>
+<td>3.82 / 3.96</td>
+</tr>
+<tr>
+<td>i32</td>
+<td>16,777,216</td>
+<td>本分支的 Eidos</td>
+<td>2.548 / 3.132</td>
+<td>2.068 / 2.641</td>
+<td>3.96 / 3.87</td>
+</tr>
+<tr>
+<td>i32</td>
+<td>16,777,216</td>
+<td>Koka 3.2.9</td>
+<td>2.577 / 3.068</td>
+<td>2.086 / 2.172</td>
+<td>9.36 / 9.37</td>
+</tr>
+<tr>
+<td>i64</td>
+<td>16,777,216</td>
+<td>更新前的 Eidos</td>
+<td>3.176 / 3.686</td>
+<td>2.062 / 2.136</td>
+<td>4.29 / 4.29</td>
+</tr>
+<tr>
+<td>i64</td>
+<td>16,777,216</td>
+<td>本分支的 Eidos</td>
+<td>3.213 / 3.978</td>
+<td>2.090 / 2.175</td>
+<td>4.18 / 4.30</td>
+</tr>
+<tr>
+<td>i64</td>
+<td>16,777,216</td>
+<td>Koka 3.2.9</td>
+<td>3.154 / 3.555</td>
+<td>2.095 / 2.154</td>
+<td>9.38 / 9.38</td>
+</tr>
+<tr>
+<td>u24</td>
+<td>1,048,576</td>
+<td>Koka 3.2.9</td>
+<td>10.667 / 16.983</td>
+<td>7.491 / 7.806</td>
+<td>9.35 / 9.35</td>
+</tr>
+<tr>
+<td>u24</td>
+<td>1,048,576</td>
+<td>本分支的 Eidos</td>
+<td>0.190 / 0.264</td>
+<td>0.130 / 0.146</td>
+<td>3.92 / 4.30</td>
+</tr>
+<tr>
+<td>u65</td>
+<td>65,536</td>
+<td>Koka 3.2.9</td>
+<td>9.869 / 10.638</td>
+<td>8.067 / 9.010</td>
+<td>9.38 / 9.38</td>
+</tr>
+<tr>
+<td>u65</td>
+<td>65,536</td>
+<td>本分支的 Eidos</td>
+<td>2.572 / 4.617</td>
+<td>2.062 / 2.263</td>
+<td>4.31 / 3.96</td>
+</tr>
+<tr>
+<td>u128</td>
+<td>65,536</td>
+<td>Koka 3.2.9</td>
+<td>11.163 / 12.672</td>
+<td>9.210 / 9.406</td>
+<td>9.38 / 9.37</td>
+</tr>
+<tr>
+<td>u128</td>
+<td>65,536</td>
+<td>本分支的 Eidos</td>
+<td>3.539 / 4.306</td>
+<td>2.960 / 3.206</td>
+<td>4.30 / 3.96</td>
+</tr>
+<tr>
+<td>u257</td>
+<td>65,536</td>
+<td>Koka 3.2.9</td>
+<td>13.048 / 14.305</td>
+<td>11.725 / 13.118</td>
+<td>9.38 / 9.38</td>
+</tr>
+<tr>
+<td>u257</td>
+<td>65,536</td>
+<td>本分支的 Eidos</td>
+<td>7.587 / 8.402</td>
+<td>6.671 / 7.157</td>
+<td>3.96 / 3.96</td>
+</tr>
+<tr>
+<td>u1024</td>
+<td>16,384</td>
+<td>Koka 3.2.9</td>
+<td>10.849 / 12.606</td>
+<td>8.989 / 9.400</td>
+<td>9.45 / 9.45</td>
+</tr>
+<tr>
+<td>u1024</td>
+<td>16,384</td>
+<td>本分支的 Eidos</td>
+<td>7.293 / 8.929</td>
+<td>6.087 / 6.377</td>
+<td>3.95 / 4.16</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>131,072</td>
+<td>更新前的 Eidos</td>
+<td>23.541 / 32.272</td>
+<td>9.369 / 10.485</td>
+<td>11.95 / 11.95</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>131,072</td>
+<td>本分支的 Eidos</td>
+<td>23.897 / 35.038</td>
+<td>9.567 / 10.342</td>
+<td>11.95 / 11.95</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>131,072</td>
+<td>Koka 3.2.9</td>
+<td>3.453 / 16.635</td>
+<td>1.273 / 2.123</td>
+<td>12.41 / 12.40</td>
+</tr>
+<tr>
+<td>有序映射</td>
+<td>8,192</td>
+<td>本分支的 Eidos</td>
+<td>11.599 / 18.731</td>
+<td>5.918 / 6.212</td>
+<td>4.50 / 4.50</td>
+</tr>
+<tr>
+<td>有序映射</td>
+<td>8,192</td>
+<td>更新前的 Eidos</td>
+<td>10.905 / 15.608</td>
+<td>5.985 / 6.467</td>
+<td>4.49 / 4.50</td>
+</tr>
+<tr>
+<td>哈希映射</td>
+<td>8,192</td>
+<td>本分支的 Eidos</td>
+<td>15.264 / 19.935</td>
+<td>8.642 / 9.385</td>
+<td>6.26 / 6.26</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为第一轮和第二轮的基线程序也出现了明显的耗时差异，所以我们只在同一轮内比较各个程序。对于 <code>i32</code> 和 <code>i64</code>，本分支的两轮中位数比各自基线高了约 0.3% 至 2.4%。第二轮的 <code>i32</code> 第 95 百分位数从 2.133 毫秒升到了 2.641 毫秒。两轮结果还不足以确定这个尾部差异是否稳定。Eidos 在五种无符号位宽用例中的中位数都低于 Koka 的显式取模实现。</p>
+<p>说到队列，两轮的 Eidos 队列批处理都明显慢于 Koka 的链表批处理。第二轮中，Eidos 用了 9.567 毫秒，Koka 用了 1.273 毫秒。这里的 Koka 程序只需要一次反转和一次折叠，Eidos 程序则会为每次操作调用通用队列接口。有序映射和哈希映射各自插入并查找了 8192 个键。在本次降序整数键用例中，有序映射的中位耗时和峰值工作集都更小。</p>
+<p><a href="../source/benchmarks/stdlib/allocations.rs.html">分配计数程序</a>已经在独立进程中核对了分配与释放次数。各个整数用例的目标文件都只调用了 4 次分配，这个数字包含了启动和结果输出时的分配。运行时内部的额外分配没有被目标文件计数器覆盖。队列在开启节点复用后分配了 131076 次，在关闭复用后分配了 262148 次。队列反转时已经复用了全部 131072 个输入节点。有序映射和哈希映射分别分配了 114679 次和 131076 次，关闭复用后数字没有变化。所有用例的分配和释放次数都相等。</p>
+<h2 id="我们怎样复测队列链表和十进制数">我们怎样复测队列、链表和十进制数</h2>
+<p>说到队列，我们已经在<a href="../source/benchmarks/stdlib/extended.eidos.html">扩展程序</a>中加入了两种处理相同输入的方法。第一种方法会在入队后调用 <code>Queue.foldLeft</code>，第二种方法会像 <a href="../source/benchmarks/stdlib/numeric.kk.html">Koka 程序</a>一样先反转链表，再从左向右折叠。我们将使用本页前面构建的程序，并且会让<a href="../source/benchmarks/stdlib/widths.py.html">测量脚本</a>交替运行这两种方法和原来的三种方法。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python -B benchmarks/stdlib/widths.py --fifo --before &quot;$root/classic-before.exe&quot; --classic &quot;$root/classic.exe&quot; --extended &quot;$root/extended.exe&quot; --koka &quot;$root/kk-num.exe&quot; --out &quot;$root/fifo&quot; --runs 31 --peaks 3
+</code></pre></div><p>至于链表，<a href="../source/benchmarks/stdlib/materialized.eidos.html">独立的尾递归函数</a>会消费映射结果。因为这个函数无法与映射合并，所以程序需要实际构造第二次遍历所用的链表。计时区间会包括原链表的构造、映射与校验。共享用例还会校验原链表。我们将先用 8192 个节点对照解释器和两个原生后端，再用 1048576 个节点对照两个原生后端。因为解释器会在执行期间检查求值预算，所以我们只在较小的输入上测量解释器的耗时。<a href="../source/benchmarks/stdlib/materialized.py.html">测量脚本</a>会单独检查每个结果，并且会保留原始数据。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo build --locked --release
+$compiler = (Resolve-Path ./target/release/eidosc.exe).Path
+foreach ($backend in &quot;llvm&quot;,&quot;rust&quot;) {
+    &amp; $compiler build benchmarks/stdlib/materialized.eidos --backend $backend -o &quot;$root/materialized-$backend.exe&quot;
+}
+python -B benchmarks/stdlib/materialized.py --llvm &quot;$root/materialized-llvm.exe&quot; --rust &quot;$root/materialized-rust.exe&quot; --interpreter &quot;$compiler&quot; --out &quot;$root/materialized&quot; --runs 31 --peaks 3
+</code></pre></div><p>说到十进制除法，<a href="../source/benchmarks/stdlib/decimal.eidos.html">测量程序</a>会先读取数据，再启动单调时钟。计时区间包括字段分割、数值解析、除法、舍入与结果格式化。文件读取和打印结果的时间都没有被计入。<a href="../source/benchmarks/stdlib/division.py.html">对照脚本</a>会使用 Python 3.11 或更高版本的 <code>decimal</code> 模块计算参考结果。两份程序会交替运行，每个长度各预热两次，再各测量 31 次。除数的十进制位数会等于被除数的一半，商会按最接近值舍入到小数点后 36 位。遇到正好居中的值时，程序会选择末位为偶数的结果。</p>
+<p>因为更新前的 Eidos 0.1.0 没有提供这套十进制接口，所以我们将用本分支原先的二分搜索算法作为基线。<a href="../source/benchmarks/stdlib/division-baseline.patch.html">基线补丁</a>只会被应用到专门创建的副本中。我们会在仓库根目录执行以下命令。每次复测时，程序都会创建新的目录。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$copy = &quot;target/division-source-$(Get-Date -Format yyyyMMddHHmmss)&quot;
+New-Item -ItemType Directory -Path $copy -ErrorAction Stop | Out-Null
+Copy-Item Cargo.toml,Cargo.lock,build.rs,src,stdlib,runtime,docs,benchmarks -Destination $copy -Recurse
+git apply --no-index --directory=$copy benchmarks/stdlib/division-baseline.patch
+if ($LASTEXITCODE) { throw &quot;Cannot construct the division baseline&quot; }
+cargo run --locked --manifest-path &quot;$copy/Cargo.toml&quot; --bin eidosc -- build benchmarks/stdlib/decimal.eidos -o &quot;$root/division-old.exe&quot;
+&amp; $compiler build benchmarks/stdlib/decimal.eidos -o &quot;$root/division-new.exe&quot;
+&amp; $compiler build benchmarks/stdlib/decimal.eidos --backend rust -o &quot;$root/division-rust.exe&quot;
+python -B benchmarks/stdlib/division.py --before &quot;$root/division-old.exe&quot; --current &quot;$root/division-new.exe&quot; --out &quot;$root/division&quot; --runs 31
+python -B benchmarks/stdlib/division.py --current &quot;$root/division-rust.exe&quot; --interpreter &quot;$compiler&quot; --out &quot;$root/division-check&quot; --check-only
+</code></pre></div><p>我们已经核对了两种构建配置下的编译器为新算法生成的汇编文件。两个文件的 SHA256 摘要完全相同。解释器、Rust 后端与 LLVM 后端已经分别通过了 2200 项独立对照检查。用例覆盖了八种舍入规则、零除数、商的估算值需要调整的情形和正负小数。</p>
+<h2 id="文件读取优化后的-windows-同机测量">文件读取优化后的 Windows 同机测量</h2>
+<p>我们已经在同一台 Windows 11 x86_64 主机上核对了两个基线程序的 SHA256 摘要。它们与前一轮完全一致。两份 Eidos 程序都预留了 1 MiB 的栈，Koka 3.2.9 程序预留了 128 MiB 的栈。每个组合都预热了 3 次，随后又测量了 31 次。全部 408 次执行都通过了结果校验。我们还分别运行了 3 次工作集测量。每个单元格依次列出了耗时中位数、耗时的第 95 百分位数和峰值工作集的中位数。前两个数字的单位是毫秒，最后一个数字的单位是 MiB。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>更新前的 Eidos</th>
+<th>本分支的 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8388608 个数组元素</td>
+<td>15.356 / 18.792 / 35.83</td>
+<td>15.248 / 18.702 / 35.82</td>
+<td>101.284 / 130.849 / 137.39</td>
+</tr>
+<tr>
+<td>1048576 个独占节点</td>
+<td>117.698 / 158.825 / 68.34</td>
+<td>66.407 / 93.179 / 68.20</td>
+<td>79.306 / 97.251 / 145.46</td>
+</tr>
+<tr>
+<td>1048576 个共享节点</td>
+<td>153.885 / 168.588 / 132.46</td>
+<td>77.750 / 87.532 / 68.20</td>
+<td>84.349 / 92.606 / 169.58</td>
+</tr>
+<tr>
+<td>16 MiB 的文本</td>
+<td>122.065 / 134.061 / 116.64</td>
+<td>33.377 / 37.709 / 37.87</td>
+<td>116.593 / 132.840 / 42.54</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../source/src/llvm/file_read.ll.html">文件读取器</a>现在会在缓冲区填满时先读取一个字节。因为测试文件恰好填满了 16 MiB 的缓冲区，所以程序在读到文件末尾时省去了一次扩容。本轮文本程序的峰值工作集中位数已经降到了 37.87 MiB。<a href="../source/tests/files.rs.html">边界测试</a>还核对了额外字节的顺序、读取上限和错误处理。这个例子无法预测任意文件大小下的内存节省量。</p>
+<p>本轮两组链表的中位数都低于 Koka 的对应数值。我们已经再次检查了共享链表第一次遍历的汇编代码。循环会用 <code>shll</code>、<code>subl</code>、<code>leal</code> 和 <code>incl</code> 计算校验值，并且没有调用分配函数。独占与共享输入分别分配和释放了 1048579 次，数组与文本分别分配和释放了 4 次和 5 次。因为这个程序会合并映射与折叠，所以我们还单独测量了需要构造映射结果的程序。各轮的尾部耗时出现了波动，因此我们只在同一轮内部比较各组耗时。</p>
+<h3 id="队列与链表执行同一批操作时需要多长时间">队列与链表执行同一批操作时需要多长时间</h3>
+<p>每种方法都按降序插入了 131072 个整数，并且按先进先出的顺序计算了相同的校验值。全部 185 次执行都通过了独立的结果检查。工作集一列使用了 3 次独立测量的中位数。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>中位耗时，毫秒</th>
+<th>第 95 百分位数，毫秒</th>
+<th>峰值工作集，MiB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>更新前的 Eidos 逐项出队</td>
+<td>8.733</td>
+<td>9.820</td>
+<td>11.95</td>
+</tr>
+<tr>
+<td>本分支的 Eidos 逐项出队</td>
+<td>8.729</td>
+<td>9.955</td>
+<td>11.96</td>
+</tr>
+<tr>
+<td>本分支的 Eidos 队列折叠</td>
+<td>8.559</td>
+<td>9.336</td>
+<td>11.96</td>
+</tr>
+<tr>
+<td>本分支的 Eidos 链表反转和折叠</td>
+<td>8.007</td>
+<td>9.098</td>
+<td>11.96</td>
+</tr>
+<tr>
+<td>Koka 3.2.9 链表反转和折叠</td>
+<td>1.314</td>
+<td>1.864</td>
+<td>12.41</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为 Eidos 直接反转链表再折叠时仍然比 Koka 慢，所以逐项出队的接口开销只能解释部分差距。开启节点复用时，本分支的三种方法在目标文件中都分配和释放了 131076 次。关闭复用后，三种方法都分配和释放了 262148 次。我们在优化前的中间表示中插入计数器后发现，逐项出队增加了 131072 次引用计数，两种批量操作都只增加了一次。因为计数器本身会影响优化，所以这组数字不能直接代表最终机器代码的引用计数开销。</p>
+<p>我们还检查了本轮的目标文件。Koka 数值程序引用了 mimalloc 的 <code>mi_theap_wmalloc_small</code> 和 <code>mi_free</code>，而 Eidos 生成的程序会调用 <code>malloc</code> 和 <code>free</code>。因为两边的分配器和节点布局都存在差异，所以这组测量还无法单独确定分配器的影响。</p>
+<h3 id="必须构造映射结果时的链表性能">必须构造映射结果时的链表性能</h3>
+<p>我们已经使用同一个<a href="../source/benchmarks/stdlib/materialized.eidos.html">链表程序</a>检查了原链表独占和共享这两种情形。每组都在预热 3 次后正式运行了 31 次，并且两个原生后端还各自执行了 3 次工作集测量。程序文件的栈预留量都是 1 MiB。全部 364 次执行都通过了校验。表中的两个耗时数字依次表示中位数和第 95 百分位数，单位为毫秒。最后两列使用了 MiB 作为单位。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>节点数</th>
+<th>执行方式</th>
+<th>独占耗时</th>
+<th>共享耗时</th>
+<th>独占峰值工作集</th>
+<th>共享峰值工作集</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8192</td>
+<td>LLVM 后端</td>
+<td>0.5080 / 0.7099</td>
+<td>0.9051 / 1.1292</td>
+<td>4.43</td>
+<td>4.82</td>
+</tr>
+<tr>
+<td>8192</td>
+<td>Rust 后端</td>
+<td>1.0331 / 1.1570</td>
+<td>1.8767 / 2.1468</td>
+<td>4.64</td>
+<td>5.05</td>
+</tr>
+<tr>
+<td>8192</td>
+<td>解释器</td>
+<td>29.9891 / 31.6276</td>
+<td>41.5196 / 45.5953</td>
+<td>未测量</td>
+<td>未测量</td>
+</tr>
+<tr>
+<td>1048576</td>
+<td>LLVM 后端</td>
+<td>75.5481 / 83.6334</td>
+<td>140.4531 / 147.9244</td>
+<td>68.20</td>
+<td>132.45</td>
+</tr>
+<tr>
+<td>1048576</td>
+<td>Rust 后端</td>
+<td>141.7480 / 151.2827</td>
+<td>248.1652 / 254.6491</td>
+<td>52.60</td>
+<td>100.86</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为共享用例需要保留原链表，所以两个原生后端在百万节点上的峰值工作集都比独占时更大。LLVM 后端在本轮两个规模上的中位耗时都较短，而 Rust 后端在百万节点上的峰值工作集较小。解释器的进程还会加载编译器和源文件，因此我们只比较了程序内部的耗时。</p>
+<h3 id="十进制除法的长输入测量">十进制除法的长输入测量</h3>
+<p><a href="../source/stdlib/bigint.eidos.html">大整数除法</a>已经改用除数和余数的高位估算商的当前位。程序会检查乘积，并在估算值过大时向下调整。两种算法的 264 次执行都通过了独立的十进制结果校验。表中的两个数字依次表示中位数和第 95 百分位数，单位为毫秒。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>被除数的十进制位数</th>
+<th>除数的十进制位数</th>
+<th>原来的二分搜索</th>
+<th>高位估算与乘积校验</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>256</td>
+<td>128</td>
+<td>0.2386 / 0.2581</td>
+<td>0.0548 / 0.0581</td>
+</tr>
+<tr>
+<td>2048</td>
+<td>1024</td>
+<td>3.0160 / 3.1331</td>
+<td>0.5644 / 0.6105</td>
+</tr>
+<tr>
+<td>8192</td>
+<td>4096</td>
+<td>29.0812 / 29.6939</td>
+<td>4.0273 / 4.2393</td>
+</tr>
+<tr>
+<td>20000</td>
+<td>10000</td>
+<td>159.9730 / 168.4289</td>
+<td>24.4889 / 25.1561</td>
+</tr>
+</tbody>
+</table></div>
+<p>在被除数有 20000 位的用例中，新程序的中位耗时已经降到了原来的 15.3%。因为每种长度都只使用了一对固定的输入，并且计时还包括解析和格式化，所以这个比例无法代表任意输入下除法本身的加速幅度。</p>
+<h3 id="分配器对链表反转与折叠的影响">分配器对链表反转与折叠的影响</h3>
+<p>我们又将<a href="../source/benchmarks/stdlib/fifo.eidos.html">相同的链表操作</a>导出成了单独的函数，并且用<a href="../source/benchmarks/stdlib/fifo.c.html">同一份 C 程序</a>计时。因为这个函数只接收元素数量并返回校验值，所以它不会把链表的所有权传给外部代码。两个程序都链接了同一个 Koka 3.2.9 运行时目标文件。<a href="../source/benchmarks/stdlib/allocators.py.html">对照脚本</a>已经确认了两个 Eidos 目标文件的代码段逐字节相同。原文件只引用了 <code>malloc</code> 和 <code>free</code>，副本只引用了 <code>mi_malloc</code> 和 <code>mi_free</code>。本次实验没有改动编译器默认使用的分配器。</p>
+<p>复测时，我们先在前面构建数值程序的目录中选择对应的发布版 <code>kklib.obj</code>。因为其他构建配置也可能生成同名文件，所以脚本的输入需要使用与 <code>kk-num.exe</code> 对应的那一份。Windows x86_64 主机还需要提供 Clang、<code>llvm-nm</code> 和 <code>llvm-objcopy</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$libs = @(Get-ChildItem &quot;$root/kkbuild&quot; -Recurse -Filter kklib.obj | Where-Object { $_.Directory.Name -like &quot;clang-cl-release-*&quot; })
+if ($libs.Count -ne 1) { throw &quot;Select the matching release kklib.obj&quot; }
+foreach ($run in 1,2) {
+    python -B benchmarks/stdlib/allocators.py --compiler $compiler --kklib $libs[0].FullName --koka &quot;$root/kk-num.exe&quot; --out &quot;$root/allocators$run&quot; --runs 31 --peaks 3
+}
+</code></pre></div><p>本次实验已经使用了相同的 131072 个整数。两轮共 222 次执行都通过了独立的校验。耗时列依次记录了中位数和第 95 百分位数，单位为毫秒。最后一列记录了两轮峰值工作集的中位数，单位为 MiB。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>程序与分配器</th>
+<th>第一轮耗时</th>
+<th>第二轮耗时</th>
+<th>两轮峰值工作集</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Eidos 与系统分配器</td>
+<td>8.920 / 9.725</td>
+<td>8.962 / 10.291</td>
+<td>13.45 / 13.44</td>
+</tr>
+<tr>
+<td>Eidos 与 mimalloc</td>
+<td>2.204 / 2.467</td>
+<td>2.266 / 2.802</td>
+<td>11.94 / 11.94</td>
+</tr>
+<tr>
+<td>Koka 3.2.9</td>
+<td>1.225 / 1.458</td>
+<td>1.281 / 1.551</td>
+<td>12.41 / 12.42</td>
+</tr>
+</tbody>
+</table></div>
+<p>更换分配器后，Eidos 两轮的中位耗时都降低了约 75%。然而，同轮的 Koka 程序仍然分别快了 0.979 毫秒和 0.985 毫秒。因为 Koka 还会使用专门的小对象分配函数，并且两种语言的节点布局不同，所以当前结果只能说明该用例对分配器的选择非常敏感。这个实验没有验证更换整个运行时的分配器时，文件缓冲区、外部接口和跨线程释放是否仍然兼容。</p>
+<h2 id="我们怎样复核链表节点的布局和分配器">我们怎样复核链表节点的布局和分配器</h2>
+<p>我们先用<a href="../source/benchmarks/stdlib/allocations.rs.html">分配计数程序</a>复查了 131072 次入队与出队。启用复用时，目标文件仍然发生了 131076 次分配和同样多的释放。关闭复用时，两个数字都变成了 262148。中间表示中实际执行的引用计数增加次数已经从 131072 降到了 1，其中还包含了命令行参数的处理。<a href="../source/tests/direct_llvm.rs.html">不读取命令行的测试</a>已经验证了同一批操作本身不需要增加引用计数。</p>
+<p>说到内存布局，<a href="../source/benchmarks/stdlib/allocators.py.html">测量脚本</a>会根据编译器为<a href="../source/benchmarks/stdlib/fifo.eidos.html">同一程序</a>生成的 LLVM 中间表示分别构造 48 字节和 40 字节的节点。脚本会先检查反汇编，确认两处分配调用都只会申请对应大小的空间，再切换系统分配器、mimalloc 通用接口和<a href="https://github.com/microsoft/mimalloc/blob/main/include/mimalloc.h">小对象接口</a>。同一布局内的三份目标文件必须具有逐字节相同的代码段。以下命令沿用上节的发布版 <code>kklib.obj</code>，并且需要在 Windows x86_64 主机上使用 <code>llvm-objdump</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>foreach ($run in 1,2) {
+    python -B benchmarks/stdlib/allocators.py --compiler $compiler --kklib $libs[0].FullName --koka &quot;$root/kk-num.exe&quot; --layouts --out &quot;$root/layout-round$run&quot; --runs 35 --peaks 3
+}
+python -B benchmarks/stdlib/allocator_check.py --compiler $compiler --kklib $libs[0].FullName --out &quot;$root/heap-check&quot; --runs 10
+</code></pre></div><p><a href="../source/benchmarks/stdlib/allocator_check.eidos.html">资源检查程序</a>会在主线程中读取文件，在工作线程中追加一个字节并且映射链表，然后将结果传回主线程并写入新的文件。<a href="../source/benchmarks/stdlib/allocator_check.c.html">计数程序</a>只会替换 Eidos 生成的目标文件中的分配函数。宿主运行时和 C 标准库会继续使用原来的分配器。因为计数器需要为每个对象额外记录所有者，所以它的读数只用于验证资源管理，不参与耗时和工作集的测量。</p>
+<p><a href="../source/benchmarks/stdlib/allocator_check.py.html">检查脚本</a>已经为每种分配器分别运行了 60 次。文件大小分别为 4096、4097、8192、8193、65536 和 65537 字节。脚本已经逐字节检查了包含空字节的输出，并且确认了每组较大的文件恰好多触发一次扩容。每种分配器都发生了 1560 次分配、1560 次释放和 2530 次重新分配。其中有 360 次释放发生在分配线程以外的线程上。因为实验保留了宿主运行时原有的分配函数，所以这些结果只验证了本次接口与资源作用域下的内存所有权。</p>
+<h2 id="linux-主机怎样测量必须保留映射结果的链表">Linux 主机怎样测量必须保留映射结果的链表</h2>
+<p><a href="../source/benchmarks/stdlib/linux_lists.py.html">Linux 测量脚本</a>会使用 Zig 链接两份静态程序。<a href="../source/benchmarks/stdlib/materialized.eidos.html">程序源码</a>已经使用独立的尾递归函数校验映射结果，因此编译器需要保留生成的链表。我们会在<a href="cross-linux.html">已经配置好 Linux 运行时的环境</a>中把 <code>EIDOS_PRIOR</code> 指向布局修改之前的编译器。两份编译器需要使用相同的目标运行时。下面的命令会使用本页前面设置的 <code>$compiler</code> 和 <code>$root</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>foreach ($arch in &quot;x86_64&quot;,&quot;aarch64&quot;) {
+    python -B benchmarks/stdlib/linux_lists.py build --arch $arch --before $env:EIDOS_PRIOR --current $compiler --folder &quot;$root/linux-$arch&quot;
+    Copy-Item benchmarks/stdlib/linux_lists.py,benchmarks/stdlib/measure.py -Destination &quot;$root/linux-$arch&quot;
+}
+</code></pre></div><p>我们接下来会将相应的目录复制到目标主机，确认它采用对应的处理器架构并且没有使用指令模拟。因为下面的命令会先检查主机架构和 ELF 文件的目标架构，所以它会拒绝二者不一致的情况。操作系统报告的架构本身无法排除所有模拟环境。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>chmod +x before current
+python3 -B linux_lists.py run --folder . --arch &quot;$(uname -m)&quot; --stack-kib 1024 --runs 31 &gt; results.json
+</code></pre></div><p>脚本会把子进程的栈软限制设为 1 MiB，并且会在测量后恢复原来的限制。每个程序都会对独占和共享两组输入分别预热 3 次，再正式运行 31 次。脚本会在每次运行后核对校验值，并且用 <code>wait4</code> 获取对应子进程的峰值常驻内存。结果文件会保存每次运行的纳秒数和峰值常驻内存的 KiB 数。因为 Windows 和 Linux 记录内存的方式不同，所以我们只在同一平台内部对照两份程序。</p>
+<h2 id="windows-主机怎样同时复测三个-eidos-版本与-koka">Windows 主机怎样同时复测三个 Eidos 版本与 Koka</h2>
+<p>我们在本轮增设了可选的 <code>--prior</code> 参数，用来保留文件预读优化已经完成、链表节点仍然占用 48 字节的 Eidos 程序。它会和最初的 Eidos 0.1.0、本分支的新程序及 Koka 3.2.9 轮换执行。下面的命令假定我们已经用上文的相同计时源码构建了这四个程序。没有保留中间版本时，我们仍然可以直接执行前文的三方实验。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>python -B benchmarks/stdlib/measure.py --before &quot;$root/before.exe&quot; --prior &quot;$root/prior.exe&quot; --current &quot;$root/current.exe&quot; --koka &quot;$root/koka.exe&quot; --out &quot;$root/compact4&quot; --runs 32 --warmup 4
+python -B benchmarks/stdlib/peak_windows.py --before &quot;$root/before.exe&quot; --prior &quot;$root/prior.exe&quot; --current &quot;$root/current.exe&quot; --koka &quot;$root/koka.exe&quot; --report &quot;$root/compact4&quot; --runs 3
+</code></pre></div><h3 id="三个-eidos-版本与-koka-的同机结果">三个 Eidos 版本与 Koka 的同机结果</h3>
+<p>本轮 Windows 11 x86_64 主机使用了 Intel Core i7-12700H。我们已经核对了三个历史程序的 SHA256 摘要。三个 Eidos 程序都预留了 1 MiB 的栈，Koka 程序预留了 128 MiB 的栈。每个组合都完成了 4 次预热和 32 次正式测量。因为四个程序轮换执行，所以每个程序在每个位置都正式运行了 8 次。全部 576 次计时执行和 48 次独立的工作集测量都通过了校验。</p>
+<p>表中每个单元格依次列出了中位耗时、第 95 百分位数和峰值工作集的中位数。前两个数字的单位是毫秒，最后一个数字的单位是 MiB。数组包含 8388608 个元素，两种链表各包含 1048576 个节点，文本用例会读取 16 MiB 的文件。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>原版 Eidos 0.1.0</th>
+<th>上一版 Eidos</th>
+<th>本轮 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数组</td>
+<td>15.169 / 16.906 / 35.83</td>
+<td>15.124 / 16.324 / 35.82</td>
+<td>15.299 / 17.068 / 35.82</td>
+<td>96.648 / 107.205 / 137.40</td>
+</tr>
+<tr>
+<td>独占链表</td>
+<td>114.427 / 123.556 / 68.34</td>
+<td>65.500 / 70.642 / 68.20</td>
+<td>56.947 / 61.742 / 52.15</td>
+<td>78.210 / 82.538 / 145.44</td>
+</tr>
+<tr>
+<td>共享链表</td>
+<td>151.168 / 159.751 / 132.46</td>
+<td>77.209 / 81.470 / 68.20</td>
+<td>64.701 / 68.645 / 52.14</td>
+<td>85.933 / 89.472 / 169.60</td>
+</tr>
+<tr>
+<td>文件读取、文本替换与标量计数</td>
+<td>120.969 / 123.612 / 116.62</td>
+<td>32.568 / 33.823 / 37.88</td>
+<td>27.117 / 29.289 / 37.87</td>
+<td>116.647 / 118.834 / 42.56</td>
+</tr>
+</tbody>
+</table></div>
+<p>与上一版 Eidos 相比，本轮独占和共享链表的中位耗时分别降低了 13.1% 和 16.2%，峰值工作集分别减少了 16.05 MiB 和 16.06 MiB。两个程序中的链表映射与折叠都已经合并。我们核对了 x86_64 和 AArch64 生成的机器代码。两种目标都申请了 40 字节的节点，并且分别从偏移 28 和 32 处读取元素和尾指针。第一次校验共享链表的循环都没有调用分配器。分配计数程序对两个用例都记录了 1048579 次分配和同样多的释放。</p>
+<p>数组的中位耗时比上一版增加了约 1.2%，比原版增加了约 0.9%。文本用例的中位耗时也发生了变化。因为这次修改的链表布局不会直接影响文本读取，所以我们没有把文本用例的差异归因于链表布局。</p>
+<h3 id="单独改变布局与分配方式的两轮结果">单独改变布局与分配方式的两轮结果</h3>
+<p>我们已经让每个程序在每轮中预热 3 次，正式计时 35 次，另行测量工作集 3 次。两轮的 574 次执行都返回了相同的独立校验值。每轮的耗时列依次记录了中位数和第 95 百分位数，单位为毫秒。最后一列给出了两轮峰值工作集的中位数，单位为 MiB。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>节点和分配接口</th>
+<th>第一轮耗时</th>
+<th>第二轮耗时</th>
+<th>两轮峰值工作集</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>48 字节与系统分配器</td>
+<td>8.522 / 9.467</td>
+<td>9.033 / 10.541</td>
+<td>13.43 / 13.44</td>
+</tr>
+<tr>
+<td>40 字节与系统分配器</td>
+<td>7.551 / 8.102</td>
+<td>7.778 / 8.411</td>
+<td>11.43 / 11.43</td>
+</tr>
+<tr>
+<td>48 字节与 mimalloc 通用接口</td>
+<td>2.223 / 2.883</td>
+<td>2.254 / 2.889</td>
+<td>11.92 / 11.94</td>
+</tr>
+<tr>
+<td>40 字节与 mimalloc 通用接口</td>
+<td>1.930 / 2.434</td>
+<td>1.947 / 2.240</td>
+<td>10.92 / 10.93</td>
+</tr>
+<tr>
+<td>48 字节与 mimalloc 小对象接口</td>
+<td>2.228 / 3.067</td>
+<td>2.252 / 2.856</td>
+<td>11.93 / 11.76</td>
+</tr>
+<tr>
+<td>40 字节与 mimalloc 小对象接口</td>
+<td>1.942 / 2.237</td>
+<td>1.950 / 2.215</td>
+<td>10.94 / 10.93</td>
+</tr>
+<tr>
+<td>Koka 3.2.9</td>
+<td>1.244 / 1.521</td>
+<td>1.256 / 1.557</td>
+<td>12.42 / 12.41</td>
+</tr>
+</tbody>
+</table></div>
+<p>两轮实验中，Eidos 使用系统分配器和 40 字节节点时的中位耗时分别比使用 48 字节节点时低了 11.4% 和 13.9%。改用 mimalloc 小对象接口后，我们没有观察到稳定的额外收益。虽然节点缩小和分配器调整都能改善本例的运行时间，但是 Koka 的同算法用例仍然更快。当前 Eidos 默认使用系统分配器。</p>
+<h3 id="本轮的整数和容器复测">本轮的整数和容器复测</h3>
+<p>我们按照前文的相同输入和顺序重新测量了七种位宽与三个容器。全部 814 次执行都通过了独立的结果检查。以下各列依次记录了中位耗时、第 95 百分位数和峰值工作集的中位数。前两个数字的单位是毫秒，第三个数字的单位是 MiB。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>原版 Eidos</th>
+<th>本轮 Eidos</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>i32</code></td>
+<td>2.062 / 2.159 / 3.83</td>
+<td>2.066 / 2.127 / 3.82</td>
+<td>2.086 / 2.232 / 9.37</td>
+</tr>
+<tr>
+<td><code>i64</code></td>
+<td>2.060 / 2.123 / 4.30</td>
+<td>2.059 / 2.207 / 4.29</td>
+<td>2.101 / 2.214 / 9.38</td>
+</tr>
+<tr>
+<td><code>u24</code></td>
+<td>不支持</td>
+<td>0.129 / 0.134 / 3.96</td>
+<td>7.515 / 7.702 / 9.36</td>
+</tr>
+<tr>
+<td><code>u65</code></td>
+<td>不支持</td>
+<td>2.029 / 2.130 / 4.16</td>
+<td>8.006 / 8.360 / 9.38</td>
+</tr>
+<tr>
+<td><code>u128</code></td>
+<td>不支持</td>
+<td>2.907 / 3.812 / 3.85</td>
+<td>9.245 / 9.739 / 9.01</td>
+</tr>
+<tr>
+<td><code>u257</code></td>
+<td>不支持</td>
+<td>5.782 / 5.873 / 3.97</td>
+<td>11.578 / 11.872 / 9.39</td>
+</tr>
+<tr>
+<td><code>u1024</code></td>
+<td>不支持</td>
+<td>5.983 / 6.501 / 3.88</td>
+<td>9.050 / 9.382 / 9.45</td>
+</tr>
+<tr>
+<td>先进先出</td>
+<td>9.051 / 9.511 / 11.95</td>
+<td>7.750 / 8.172 / 9.92</td>
+<td>1.271 / 1.695 / 12.40</td>
+</tr>
+<tr>
+<td>有序映射</td>
+<td>5.953 / 6.150 / 4.50</td>
+<td>5.936 / 6.206 / 4.50</td>
+<td>未测量</td>
+</tr>
+<tr>
+<td>哈希映射</td>
+<td>不支持</td>
+<td>8.417 / 8.915 / 6.27</td>
+<td>未测量</td>
+</tr>
+</tbody>
+</table></div>
+<p>本轮 <code>i32</code> 和 <code>i64</code> 的中位耗时与原版的差距都没有超过 0.2%。<code>i64</code> 的第 95 百分位数增加了约 4%。Koka 的五种无符号整数用例仍然会执行显式取模，因此这些数字只能用来比较相同计算目标下的两种写法。</p>
+<p>在另外 185 次先进先出的独立复测中，Eidos 逐项出队的中位耗时从原版的 9.264 毫秒降到了 7.880 毫秒。队列折叠和链表折叠分别用了 7.688 毫秒和 7.337 毫秒，Koka 的链表折叠用了 1.266 毫秒。因为逐项出队与直接折叠在这个规模上的差距远小于两种语言的耗时差距，所以我们仍然需要将队列接口的成本和节点分配的成本分开判断。</p>
+<h3 id="两种节点布局在-linux-上的复测结果">两种节点布局在 Linux 上的复测结果</h3>
+<p>我们已经在同一台 Intel Core i7-12700H 主机的 WSL2 环境下运行了两个静态链接的 Linux x86_64 程序，内核版本为 <code>6.18.33.2-microsoft-standard-WSL2</code>。两个程序都使用了 musl，并且都已经包含了模式匹配期间的字段借用。两轮测量的二进制文件摘要相同。两轮共 272 次执行都通过了校验。表中每轮的两个耗时数字分别是中位数与第 95 百分位数，单位为毫秒。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>链表与节点大小</th>
+<th>第一轮耗时</th>
+<th>第二轮耗时</th>
+<th>两轮峰值常驻内存的中位数，MiB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>独占的 48 字节节点</td>
+<td>43.467 / 50.317</td>
+<td>41.598 / 43.799</td>
+<td>64 / 64</td>
+</tr>
+<tr>
+<td>独占的 40 字节节点</td>
+<td>43.908 / 46.284</td>
+<td>41.716 / 45.428</td>
+<td>64 / 64</td>
+</tr>
+<tr>
+<td>共享的 48 字节节点</td>
+<td>72.868 / 84.103</td>
+<td>72.951 / 79.657</td>
+<td>128 / 128</td>
+</tr>
+<tr>
+<td>共享的 40 字节节点</td>
+<td>72.454 / 79.557</td>
+<td>72.698 / 76.851</td>
+<td>128 / 128</td>
+</tr>
+</tbody>
+</table></div>
+<p>在这组 Linux 用例中，独占链表两轮的中位耗时都略有上升，共享链表都略有下降。因为四组峰值常驻内存都没有发生变化，所以我们不能从节点请求的字节数直接推断进程实际占用的内存。我们还在 AArch64 模拟环境中运行了两份程序。独占和共享用例分别得到了 839385088 与 1125122048 的校验值。我们没有将模拟耗时用于性能比较。</p>
+<h3 id="windows-上保留映射结果的程序">Windows 上保留映射结果的程序</h3>
+<p>至于必须保留映射结果的程序，Windows 上的两个原生后端和解释器又通过了全部 364 次结果校验。下表列出了最新的百万节点数据，前两个数字依次表示中位数与第 95 百分位数，单位为毫秒。最后一列记录了峰值工作集的中位数。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>后端和输入</th>
+<th>两项耗时</th>
+<th>峰值工作集，MiB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LLVM 独占链表</td>
+<td>64.869 / 67.271</td>
+<td>52.14</td>
+</tr>
+<tr>
+<td>LLVM 共享链表</td>
+<td>119.434 / 125.222</td>
+<td>100.40</td>
+</tr>
+<tr>
+<td>Rust 独占链表</td>
+<td>141.293 / 145.263</td>
+<td>52.61</td>
+</tr>
+<tr>
+<td>Rust 共享链表</td>
+<td>250.318 / 253.677</td>
+<td>100.87</td>
+</tr>
+</tbody>
+</table></div>
+<p>因为这个程序会用独立的尾递归函数处理映射结果，所以共享输入会同时保留原有节点和新建节点。在 8192 个节点的较小用例中，解释器处理独占和共享输入的中位耗时分别是 28.781 和 41.520 毫秒。</p>
+<h2 id="宽整数的分组运算怎样影响实际耗时">宽整数的分组运算怎样影响实际耗时</h2>
+<p>我们已经在 Windows x86_64 的同一台 Core i7-12700H 主机上对照了<a href="../source/runtime/integer.rs.html">整数运行时</a>修改前后的程序。因为原版 Eidos 0.1.0 还没有任意位宽整数，所以本节的宽整数基线使用了本分支先前的逐位除法、逐字节乘法和逐位十进制解析。<a href="../source/benchmarks/stdlib/wide-baseline.patch.html">基线补丁</a>会在单独的源码副本中恢复这份实现。</p>
+<p><a href="../source/benchmarks/stdlib/wide.py.html">测量脚本</a>会以位宽作为伪随机数种子，并且会让被除数占满指定位宽，让除数占用向下取整后的一半位宽。<a href="../source/benchmarks/stdlib/wide.eidos.html">被测程序</a>会先读取文件，再用单调时钟分别记录两次十进制解析、一次除法与一次取余、一次回绕乘法和五个整数的组合格式化。计时区间不会包含文件读取和终端输出。Python 会独立计算每一个数值，并且会核对解释器和所有原生程序的完整输出。</p>
+<p>每个程序已经预热了两次，随后按交替顺序测量了 21 次。下表每一格依次列出了中位耗时和第 95 百分位耗时，单位为毫秒。两种原生后端都使用了各自的默认栈设置。因为每种位宽只测量了一对固定输入，所以这些数字不能代表所有除数的分布。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>位宽与操作</th>
+<th>修改前的 LLVM</th>
+<th>当前的 LLVM</th>
+<th>当前的 Rust</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4096 位除法和取余</td>
+<td>1.6839 / 1.7772</td>
+<td>0.0118 / 0.0125</td>
+<td>0.0107 / 0.0109</td>
+</tr>
+<tr>
+<td>16385 位除法和取余</td>
+<td>27.3256 / 29.2460</td>
+<td>0.1296 / 0.1348</td>
+<td>0.1287 / 0.1388</td>
+</tr>
+<tr>
+<td>65535 位除法和取余</td>
+<td>432.3152 / 436.6108</td>
+<td>2.5415 / 2.7032</td>
+<td>2.5219 / 2.5665</td>
+</tr>
+<tr>
+<td>65535 位解析</td>
+<td>100.0614 / 101.2645</td>
+<td>1.5380 / 1.5925</td>
+<td>1.5505 / 1.6208</td>
+</tr>
+<tr>
+<td>65535 位乘法</td>
+<td>30.8049 / 31.0453</td>
+<td>1.2429 / 1.2900</td>
+<td>1.0199 / 1.2594</td>
+</tr>
+<tr>
+<td>65535 位格式化</td>
+<td>67.3764 / 70.3626</td>
+<td>16.9412 / 17.3380</td>
+<td>17.0622 / 17.3836</td>
+</tr>
+</tbody>
+</table></div>
+<p>我们还用 <code>llvm-objdump --disassemble-symbols=eidos_rt_fixed</code> 检查了两个目标的运行时对象。Windows x86_64 版本会用 <code>divq</code> 估计商，并且会用 <code>imulq</code> 计算乘积。Linux AArch64 版本会用 <code>udiv</code> 和 <code>madd</code> 完成相应的运算。前者会保存八个寄存器并预留 184 字节，后者会预留 176 字节。因为调用者还需要提供四个缓冲区，所以这些数字只说明了运行时函数入口处的栈调整量。最大位宽需要的四个缓冲区合计会占用 32768 字节。AArch64 的机器代码和模拟运行结果无法说明真机耗时。</p>
+<p>至于乘以小常数的循环，我们又运行了本页的<a href="../source/benchmarks/stdlib/widths.py.html">整数与容器实验</a>。每个程序已经预热了三次，随后测量了 31 次，并且另行采集了三次峰值工作集。下表每格依次列出了中位耗时、第 95 百分位耗时和峰值工作集的中位数。前两项的单位是毫秒，最后一项的单位是 MiB。前两行的 Eidos 基线使用了原版编译器，其余行使用了分组运算修改前的编译器。对于无符号位宽，<a href="../source/benchmarks/stdlib/numeric.kk.html">Koka 程序</a>会用任意精度整数逐次取模，所以这组实验只能比较实现相同回绕语义的成本。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>Eidos 基线</th>
+<th>当前的 Eidos LLVM</th>
+<th>Koka 3.2.9</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>i32</code></td>
+<td>2.076 / 2.234 / 4.30</td>
+<td>2.060 / 2.144 / 3.84</td>
+<td>2.086 / 2.154 / 9.37</td>
+</tr>
+<tr>
+<td><code>i64</code></td>
+<td>2.060 / 2.209 / 4.30</td>
+<td>2.066 / 2.155 / 4.29</td>
+<td>2.085 / 2.203 / 9.38</td>
+</tr>
+<tr>
+<td><code>u24</code></td>
+<td>0.129 / 0.156 / 3.87</td>
+<td>0.129 / 0.137 / 3.51</td>
+<td>7.494 / 7.831 / 9.36</td>
+</tr>
+<tr>
+<td><code>u65</code></td>
+<td>2.022 / 2.434 / 3.85</td>
+<td>1.290 / 1.415 / 3.97</td>
+<td>7.978 / 10.016 / 9.21</td>
+</tr>
+<tr>
+<td><code>u128</code></td>
+<td>2.939 / 3.147 / 4.25</td>
+<td>1.452 / 1.648 / 3.84</td>
+<td>9.244 / 9.447 / 9.38</td>
+</tr>
+<tr>
+<td><code>u257</code></td>
+<td>5.835 / 6.161 / 4.07</td>
+<td>1.868 / 2.024 / 4.31</td>
+<td>11.642 / 11.803 / 9.39</td>
+</tr>
+<tr>
+<td><code>u1024</code></td>
+<td>5.975 / 6.300 / 4.10</td>
+<td>1.225 / 1.321 / 4.31</td>
+<td>9.007 / 9.252 / 9.45</td>
+</tr>
+</tbody>
+</table></div>
+<p>我们接下来会先在仓库根目录创建独立的副本，再构建两份编译器。以下命令需要 Python 3.11 或更新版本。最后一条命令还会使用本页整数与容器实验已经生成的计时对象、原版程序和 Koka 程序。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>$copy = &quot;target/wide-source-$(Get-Date -Format yyyyMMddHHmmss)&quot;
+New-Item -ItemType Directory -Path $copy -ErrorAction Stop | Out-Null
+Copy-Item Cargo.toml,Cargo.lock,build.rs,src,stdlib,runtime,docs,benchmarks -Destination $copy -Recurse
+git apply --no-index --directory=$copy benchmarks/stdlib/wide-baseline.patch
+if ($LASTEXITCODE) { throw &quot;Cannot construct the fixed-width baseline&quot; }
+cargo build --locked --release --manifest-path &quot;$copy/Cargo.toml&quot; --target-dir &quot;$copy/previous&quot;
+if ($LASTEXITCODE) { throw &quot;Cannot build the previous runtime&quot; }
+cargo build --locked --release --target-dir &quot;$copy/current&quot;
+if ($LASTEXITCODE) { throw &quot;Cannot build the current runtime&quot; }
+$old = &quot;$copy/previous/release/eidosc.exe&quot;
+$new = &quot;$copy/current/release/eidosc.exe&quot;
+python -B benchmarks/stdlib/wide.py --out &quot;$copy/measurements&quot; --before $old --current $new --runs 21
+&amp; $old build benchmarks/stdlib/extended.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$copy/previous.exe&quot;
+&amp; $new build benchmarks/stdlib/extended.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$copy/extended.exe&quot;
+&amp; $new build benchmarks/stdlib/classic.eidos --link &quot;$root/ticks.obj&quot; -o &quot;$copy/classic.exe&quot;
+python -B benchmarks/stdlib/widths.py --before &quot;$root/classic-before.exe&quot; --previous &quot;$copy/previous.exe&quot; --classic &quot;$copy/classic.exe&quot; --extended &quot;$copy/extended.exe&quot; --koka &quot;$root/kk-num.exe&quot; --out &quot;$copy/widths&quot; --runs 31 --peaks 3
+</code></pre></div></article>
+      <aside class="outline"><strong>本页目录</strong><a href="#我们将怎样在独立的-linux-主机上复测">我们将怎样在独立的 Linux 主机上复测</a><a href="#我们怎样核对每次测量">我们怎样核对每次测量</a><a href="#如何读懂各组对照结果">如何读懂各组对照结果</a><a href="#如何比较泛型和派生的构建成本">如何比较泛型和派生的构建成本</a><a href="#如何对照不同的特化预算">如何对照不同的特化预算</a><a href="#我们怎样复测标准库与-koka-的运行时间">我们怎样复测标准库与 Koka 的运行时间</a><a href="#windows-上的标准库阶段性测量">Windows 上的标准库阶段性测量</a><a href="#链表映射和折叠优化后的同机测量">链表映射和折叠优化后的同机测量</a><a href="#我们怎样测量整数队列和映射">我们怎样测量整数、队列和映射</a><a href="#我们怎样复测队列链表和十进制数">我们怎样复测队列、链表和十进制数</a><a href="#文件读取优化后的-windows-同机测量">文件读取优化后的 Windows 同机测量</a><a href="#我们怎样复核链表节点的布局和分配器">我们怎样复核链表节点的布局和分配器</a><a href="#linux-主机怎样测量必须保留映射结果的链表">Linux 主机怎样测量必须保留映射结果的链表</a><a href="#windows-主机怎样同时复测三个-eidos-版本与-koka">Windows 主机怎样同时复测三个 Eidos 版本与 Koka</a><a href="#宽整数的分组运算怎样影响实际耗时">宽整数的分组运算怎样影响实际耗时</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

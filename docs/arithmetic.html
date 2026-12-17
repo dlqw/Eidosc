@@ -1,0 +1,329 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数值运算 · Eidos</title><meta name="description" content="Eidos 编程语言文档 · 数值运算">
+<link rel="icon" href="../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../en/docs/arithmetic.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../assets/style.css"><script defer src="../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../playground.html">Playground</a><a href="../examples.html">示例</a><a href="../docs/compiler.html">文档</a><a href="../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../en/docs/arithmetic.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap manual" id="main">
+      <aside><button id="contents" aria-expanded="false" aria-controls="sidenav"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-book" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>文档目录<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg></button>
+      <nav id="sidenav" aria-label="文档目录"><div><strong>入门</strong><a href="compiler.html" >编译器与命令行</a><a href="game-tui.html" >终端坦克大战</a><a href="projects.html" >项目与依赖</a></div><div><strong>示例</strong><a href="triangle.html" >Direct3D 11</a><a href="cornell.html" >Cornell Box</a></div><div><strong>语言</strong><a href="language.html" >函数、类型与模块</a><a href="protocols.html" >协议与约束</a><a href="macros.html" >宏与局部语法</a><a href="arithmetic.html" aria-current="page">数值运算</a><a href="parallel.html" >并行计算</a></div><div><strong>标准库</strong><a href="api.html" >接口参考</a><a href="text.html" >UTF-8 文本</a><a href="arrays.html" >数组</a><a href="lists.html" >链表</a><a href="files.html" >文件读写</a><a href="parsers.html" >解析组合子</a><a href="containers.html" >容器</a><a href="json.html" >JSON</a><a href="system.html" >系统与进程</a><a href="time.html" >日期与时间</a></div><div><strong>原生开发</strong><a href="control-flow.html" >LLVM 后端</a><a href="callbacks.html" >C 回调</a><a href="freestanding.html" >独立环境</a><a href="cross-linux.html" >交叉编译</a><a href="benchmarks.html" >性能实验</a></div></nav></aside>
+      <article><div class="crumb">Eidos 1.0.0 <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-angle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 15 12 9 18"/></svg> 数值运算</div><h1 id="程序怎样处理溢出和舍入">程序怎样处理溢出和舍入</h1>
+<p>我们接下来会运行<a href="../source/examples/arithmetic.eidos.html">数值运算示例</a>。这个示例会缩放两个八位整数，随后会把四个像素的亮度分别增加二十。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- run examples/arithmetic.eidos
+</code></pre></div><p>程序将会输出以下结果。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>((Some(84), 84), (None, 255), [20, 120, 255, 255], 7.0)
+</code></pre></div><h2 id="整数运算怎样处理超出范围的结果">整数运算怎样处理超出范围的结果</h2>
+<p>普通的整数加法、减法和乘法会按照操作数的位宽回绕。因为 <code>u8</code> 只能表示零至 255 之间的整数，所以两个 <code>u8</code> 值 200 和 2 相乘时，普通乘法会得到 144。如果程序需要检测溢出或者限制结果范围，程序员可以选用下表中的函数。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>运算</th>
+<th>程序需要检测溢出时可以调用哪个函数</th>
+<th>程序需要限制结果范围时可以调用哪个函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>加法</td>
+<td><code>checkedAdd(x, y)</code></td>
+<td><code>saturatingAdd(x, y)</code></td>
+</tr>
+<tr>
+<td>减法</td>
+<td><code>checkedSub(x, y)</code></td>
+<td><code>saturatingSub(x, y)</code></td>
+</tr>
+<tr>
+<td>乘法</td>
+<td><code>checkedMul(x, y)</code></td>
+<td><code>saturatingMul(x, y)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>第一个实参和第二个实参必须具有相同的类型。检查溢出的函数会在结果可以表示时返回 <code>Some(value)</code>，在溢出时返回 <code>None</code>。饱和运算会把过大的结果限制为该类型的最大值，把过小的结果限制为最小值。因此，示例中的 <code>scale(200, 2)</code> 会返回 <code>(None, 255)</code>。</p>
+<p>至于向量，检查溢出的函数会返回整个向量的 <code>Option</code>。只要一个通道发生溢出，整个调用就会返回 <code>None</code>。饱和运算则会分别限制各个通道的结果。示例中的最后一个像素从 250 增加到了 255，其余通道都得到了准确的和。</p>
+<h2 id="程序怎样选择整数的位宽">程序怎样选择整数的位宽</h2>
+<p>程序员可以用 <code>iN</code> 和 <code>uN</code> 指定有符号整数和无符号整数的位宽。编译器已经接受了从 1 到 65,535 的所有十进制位宽。因为每种类型都需要确定的有效位数，所以编译器会拒绝零位类型和超出上限的位宽。位宽也不能带前导零。下表展示了几种类型的取值范围。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>最小值</th>
+<th>最大值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>i1</code></td>
+<td>−1</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>u1</code></td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>i7</code></td>
+<td>−64</td>
+<td>63</td>
+</tr>
+<tr>
+<td><code>u24</code></td>
+<td>0</td>
+<td>16,777,215</td>
+</tr>
+<tr>
+<td><code>i65</code></td>
+<td>−18,446,744,073,709,551,616</td>
+<td>18,446,744,073,709,551,615</td>
+</tr>
+</tbody>
+</table></div>
+<p>有符号整数将采用二进制补码。编译器会按上下文检查源代码中的字面量，并且会拒绝越界的字面量。如果上下文没有给出类型，编译器仍然会选择 <code>i32</code>。程序执行除法时会向零截断商，余数会与被除数同号或为零。如果除数为零，或者程序用有符号类型的最小值除以负一，那么除法和取余都会失败。</p>
+<p>我们接下来会用<a href="../source/examples/integer_widths.eidos.html">位宽示例</a>观察泛型参数怎样决定结果。函数签名中的 <code>UInt(n)</code> 会让编译器从实参推断自然数 <code>n</code>。因此，<code>sample</code> 调用 <code>twice</code> 时，编译器会把 <code>UInt(24)</code> 识别为 <code>u24</code>。有符号整数也可以使用 <code>Int(n)</code>。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><b class="fn">twice</b> <b class="op">::</b> <b class="type">UInt</b>(n) <b class="op">-&gt;</b> <b class="type">UInt</b>(n) {
+    (x) <b class="op">=&gt;</b> x + x,
+}
+
+<b class="fn">sample</b> <b class="op">::</b> <b class="type">u24</b> <b class="op">-&gt;</b> (<b class="type">u24</b>, <b class="type">Option</b>(<b class="type">u24</b>), <b class="type">u24</b>) {
+    (x) <b class="op">=&gt;</b> (<b class="fn">twice</b>(x), checkedAdd(x, x), saturatingAdd(x, x)),
+}
+</code></pre></div><p>因为 8,388,608 的两倍恰好超出了 24 位无符号整数的表示范围，所以 <code>sample(8388608)</code> 会返回 <code>(0, None, 16777215)</code>。同一份程序还会用 <code>u257</code> 保存 2 的 128 次方的平方。程序员可以用以下命令核对解释器和原生程序的输出。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- interpret examples/integer_widths.eidos
+cargo run --locked -- run examples/integer_widths.eidos
+</code></pre></div><p>如果泛型函数的签名没有限定位宽，编译器就会检查字面量能否在所有允许的位宽下表示。因为 <code>u1</code> 能够表示正一，所以接受 <code>UInt(n)</code> 的函数可以计算 <code>x + 1</code>。但是，<code>i1</code> 只能表示负一和零，所以接受 <code>Int(n)</code> 的函数不能对所有位宽使用正一这个字面量。</p>
+<p>位宽将决定数值范围。数组元素的实际间距还会受到目标平台的对齐要求影响。当前的 C 接口仍然只会接受原有的兼容整数类型。SIMD 的整数通道仍然只会接受 8、16、32 和 64 位类型。</p>
+<p>当前目标平台上的 <code>isize</code> 和 <code>usize</code> 也可以参加标量运算。显式泛型签名可以使用 <code>where Integer(a)</code> 约束整数运算，或者使用 <code>where Floating(a)</code> 约束浮点运算。两种约束都支持相应的数值向量。用户声明的同名协议会按照通常的作用域规则解析，但是它们不能为新的类型增加内置算术运算。</p>
+<h2 id="程序怎样在不同位宽之间转换">程序怎样在不同位宽之间转换</h2>
+<p><a href="../source/examples/integer_bytes.eidos.html">整数转换示例</a>会把十进制文本 <code>1193046</code> 读成 <code>u24</code>。程序会将这个值写成大端字节数组 <code>[18, 52, 86]</code>，再将它读回原值。因为这个值超出了 <code>u8</code> 的范围，所以三种缩窄函数会给出不同的结果。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>函数</th>
+<th>转换规则</th>
+<th>示例中的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Int.checkedCast</code></td>
+<td>函数会检查目标类型能否精确表示原值。</td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td><code>Int.wrapCast</code></td>
+<td>函数会保留低位。扩大位宽时，函数会按源类型的符号扩展，再按目标类型解释这些位。</td>
+<td><code>86</code></td>
+</tr>
+<tr>
+<td><code>Int.saturatingCast</code></td>
+<td>函数会把超出范围的值限制在目标类型的最近边界。</td>
+<td><code>255</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>程序员可以通过返回类型指定 <code>Int.minValue()</code> 和 <code>Int.maxValue()</code> 的整数类型。<code>Int.width(x)</code> 会返回类型的有效位数，结果类型为 <code>usize</code>。至于位运算，<code>Int.bitAnd</code>、<code>Int.bitOr</code>、<code>Int.bitXor</code> 和 <code>Int.bitNot</code> 都只会处理这些有效位。</p>
+<p><code>Int.shiftLeft(x, n)</code> 和 <code>Int.shiftRight(x, n)</code> 会接收类型为 <code>usize</code> 的移位量。左移会舍弃高位并在低位补零。无符号整数右移会补零，有符号整数右移会补符号位。当移位量达到或超过位宽时，负数右移将会得到负一，其余情况将会得到零。</p>
+<h2 id="程序怎样处理外部输入">程序怎样处理外部输入</h2>
+<p><code>Int.toBytesLE</code> 和 <code>Int.toBytesBE</code> 会分别按照小端和大端顺序返回字节数组。数组的长度会等于位宽除以八后向上取整的结果。因为字节数组只会保存整数的有效位，所以最高字节中未使用的位都会被清零。例如，<code>i9</code> 的负一会被编码为大端字节数组 <code>[1, 255]</code>。<code>Int.fromBytesLE</code> 和 <code>Int.fromBytesBE</code> 会拒绝长度不符或填充位非零的输入，并返回 <code>None</code>。</p>
+<p><code>Int.parse</code> 会读取十进制的 ASCII 数字，并且允许前导零和开头的正号。有符号整数还会接受负号。解析器会从左向右检查输入，并按从零开始的 UTF-8 字节位置报告第一个错误。原有的 <code>parseInt</code> 仍然会返回 <code>Option(i32)</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>输入和目标类型</th>
+<th>返回值</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;-64&quot;</code> 与 <code>i7</code></td>
+<td><code>Ok(-64)</code></td>
+<td>这个值已经达到了类型的下界。</td>
+</tr>
+<tr>
+<td><code>&quot;&quot;</code> 与 <code>i7</code></td>
+<td><code>Err(Int.EmptyInput)</code></td>
+<td>解析器没有读到任何字节。</td>
+</tr>
+<tr>
+<td><code>&quot;+&quot;</code> 与 <code>i7</code></td>
+<td><code>Err(Int.InvalidDigit(1))</code></td>
+<td>解析器读完符号后已经到达了文本末尾。</td>
+</tr>
+<tr>
+<td><code>&quot;1 &quot;</code> 与 <code>u24</code></td>
+<td><code>Err(Int.InvalidDigit(1))</code></td>
+<td>空格已经出现在了数字的位置。</td>
+</tr>
+<tr>
+<td><code>&quot;64&quot;</code> 与 <code>i7</code></td>
+<td><code>Err(Int.Overflow(1))</code></td>
+<td>第二个数字已经使数值超过了 63。</td>
+</tr>
+<tr>
+<td><code>&quot;-0&quot;</code> 与 <code>u24</code></td>
+<td><code>Err(Int.NegativeUnsigned)</code></td>
+<td>无符号整数的解析器会拒绝负号。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Serialize</code> 的整数实现会直接输出完整的十进制数字。<a href="../source/tests/semantics.rs.html">派生序列化测试</a>已经检查了含有 <code>u257</code> 数组的记录。接收方如果把 JSON 数字转换成浮点数，仍然可能丢失精度。</p>
+<h2 id="原生后端怎样计算较大的定宽整数">原生后端怎样计算较大的定宽整数</h2>
+<p><a href="../source/runtime/integer.rs.html">运行时</a>会按小端顺序每次处理 32 位，并且会单独读取最高端不足四个字节的部分。因为非整字节类型的最后一个字节可能包含填充位，所以比较函数会先屏蔽这些位。程序通过字节序接口读取外部数据时仍会检查填充位是否合法。</p>
+<p>两个原生后端需要软件除法时，运行时会先计算绝对值，再根据两个操作数的符号恢复商和余数的符号。除数能够用一个 32 位无符号整数表示时，运行时会从高位到低位依次计算商。至于更大的除数，运行时会将其最高有效位移到最高字的第 31 位，再用被除数的高两字估计每一位商。如果估计值偏大，运行时会减少估计值并加回除数。计算结束后，运行时会把余数移回原来的位数。这个过程会复用调用者提供的缓冲区。</p>
+<p><a href="../source/tests/fixtures/wide_division.eidos.html">最大位宽的除法测试</a>已经核对了负数的余数，以及商、除数和余数之间的等式。<a href="../source/tests/fixtures/integer_layout.eidos.html">布局测试</a>还验证了不同位宽的字段在跨模块传递后能够从数组中正确读出。</p>
+<h3 id="我们怎样核对每一种位宽">我们怎样核对每一种位宽</h3>
+<p><a href="../source/tests/integers/verify.py.html">独立检查程序</a>会通过 C 接口调用<a href="../source/runtime/format.rs.html">原生运行时</a>，并且会使用 Python 的整数计算预期结果。对于每个合法位宽，程序会分别检查有符号和无符号的运算，并且会把所有填充位置为一。每个类型会执行两组除余、回绕乘法、饱和乘法、回绕加法和饱和减法。检查程序还会核对除零、最小负数除以负一和溢出标志。因为 Python 的整数除法默认会向下取整，所以程序会先对绝对值做除法，再根据操作数的符号分别处理商和余数。</p>
+<p>Windows x86_64 主机已经通过了 131070 种整数类型的 786420 次原生调用检查。开发者可以在仓库根目录执行以下命令。检查程序会使用固定的随机种子。它会覆盖全部类型，但是只会为每个类型抽取少量输入。至于小位宽的全部输入组合，<a href="../source/tests/integers.rs.html">整数测试</a>会穷举一至八位的整数。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>New-Item -ItemType Directory -Path target -Force | Out-Null
+rustc --edition=2024 --crate-name=eidos_format --crate-type=cdylib -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Clto=fat -o target/wide-verify.dll runtime/format.rs
+if ($LASTEXITCODE) { throw &quot;Cannot build the native runtime&quot; }
+python -B tests/integers/verify.py target/wide-verify.dll
+cargo test --locked --test integers
+</code></pre></div><h2 id="程序怎样处理位宽事先未知的整数">程序怎样处理位宽事先未知的整数</h2>
+<p>当程序不能预先确定所需的位宽时，程序员可以使用 <a href="../source/stdlib/bigint.eidos.html">BigInt 模块</a>中的 <code>BigInt.BigInt</code>。<a href="../source/examples/bigint.eidos.html">任意精度示例</a>会读取 21 位十进制整数，计算它的平方，再把结果除以三。因为该类型会随数值增长而分配存储，所以程序不需要给它指定位宽。实际的位数仍然会受到可用内存的限制。</p>
+<p><code>BigInt.parse</code> 会接受带有可选正负号的十进制整数，并且会沿用 <code>Int.ParseError</code> 的格式错误和字节位置规则。解析器会去掉前导零，并将负零转换为零。<code>BigInt.toText</code> 和 <code>serialize</code> 都会保留全部有效数字。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>函数的行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BigInt.fromInt(x)</code></td>
+<td>函数会保留定宽标量整数的原值，包括最小负数。</td>
+</tr>
+<tr>
+<td><code>BigInt.checkedCast(x)</code></td>
+<td>当目标类型无法表示原值时，函数会返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>BigInt.wrapCast(x)</code></td>
+<td>函数会按目标类型的位宽保留二进制补码的低位。</td>
+</tr>
+<tr>
+<td><code>BigInt.saturatingCast(x)</code></td>
+<td>函数会将超出范围的值限制在最近的目标类型边界。</td>
+</tr>
+<tr>
+<td><code>BigInt.compare(x, y)</code></td>
+<td>当第一个参数小于、等于或大于第二个参数时，函数将分别返回负一、零或一。</td>
+</tr>
+<tr>
+<td><code>BigInt.add(x, y)</code>、<code>BigInt.subtract(x, y)</code> 和 <code>BigInt.multiply(x, y)</code></td>
+<td>这些函数会精确计算结果，并保留原来的两个操作数。</td>
+</tr>
+<tr>
+<td><code>BigInt.divRem(x, y)</code></td>
+<td>函数会返回向零取整的商和余数。因为余数会沿用被除数的符号，所以负五除以二会得到商负二和余数负一。</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果程序只需要商或余数，就可以分别调用 <code>BigInt.divide</code> 或 <code>BigInt.remainder</code>。当除数为零时，三个除余函数都会返回 <code>Err(BigInt.DivisionByZero)</code>。</p>
+<p><a href="../source/stdlib/bigint.eidos.html">大整数除法</a>会用十亿作为基数。除数只有一组数字时，算法会直接用 64 位无符号整数完成每一步除法。除数有多组数字时，算法会先把被除数和除数乘以同一个正整数，使除数最高一组的值至少达到五亿。程序随后会用当前被除数最高的两组数字和除数最高的一组数字估算商位。因为这个估计可能偏大，所以程序会用完整的除数验证乘积，再按需调小商位。最后，程序会把余数除以最初使用的放大倍数。</p>
+<h2 id="十进制数怎样保留精度">十进制数怎样保留精度</h2>
+<p><a href="../source/stdlib/decimal.eidos.html">Decimal 模块</a>会用 <code>BigInt.BigInt</code> 保存带符号的整数系数，并用 <code>usize</code> 保存小数位数。例如，解析器会把 <code>&quot;1.2300&quot;</code> 保存为系数 12300 和小数位数 4。因为序列化函数会保留小数位数，所以 <code>serialize</code> 会输出 <code>1.2300</code>。数值比较函数 <code>Decimal.compare</code> 会先对齐小数位数，因此它会把 <code>1.23</code> 和 <code>1.2300</code> 判为相等。</p>
+<p><code>Decimal.parse</code> 会接受可选的正负号、至少一个十进制数字和可选的小数部分。如果输入带有小数点，解析器就会要求小数点两侧都有数字。解析器会拒绝空白和指数记法，并用从零开始的 UTF-8 字节位置报告 <code>InvalidDigit</code>。当输入只含符号或者以小数点结尾时，错误位置会指向文本末尾。</p>
+<p><a href="../source/examples/decimal.eidos.html">示例程序</a>会计算输入值的三分之一，并将结果舍入到两位小数。程序可以按以下方式运行这个示例。</p>
+<div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code>cargo run --locked -- run examples/decimal.eidos
+</code></pre></div><p><code>Decimal.divide</code> 和 <code>Decimal.rescale</code> 会接收目标小数位数。<code>Decimal.roundSignificant</code> 会按指定的有效数字位数舍入，输入已经满足精度时将保留原值。例如，采用 <code>HalfEven</code> 保留两位有效数字时，<code>-0.000125</code> 会得到 <code>-0.00012</code>，而 <code>12345</code> 会得到 <code>12000</code>。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>舍入规则</th>
+<th>当结果无法精确表示时，函数会怎样处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Decimal.TowardZero</code></td>
+<td>函数会向零舍入。</td>
+</tr>
+<tr>
+<td><code>Decimal.AwayFromZero</code></td>
+<td>函数会向远离零的方向舍入。</td>
+</tr>
+<tr>
+<td><code>Decimal.Floor</code></td>
+<td>函数会向负无穷舍入。</td>
+</tr>
+<tr>
+<td><code>Decimal.Ceiling</code></td>
+<td>函数会向正无穷舍入。</td>
+</tr>
+<tr>
+<td><code>Decimal.HalfUp</code></td>
+<td>函数会选择最近的值。如果两个值距离相同，函数就会选择远离零的值。</td>
+</tr>
+<tr>
+<td><code>Decimal.HalfDown</code></td>
+<td>函数会选择最近的值。如果两个值距离相同，函数就会选择靠近零的值。</td>
+</tr>
+<tr>
+<td><code>Decimal.HalfEven</code></td>
+<td>函数会选择最近的值。如果两个值距离相同，函数就会选择末位为偶数的值。</td>
+</tr>
+<tr>
+<td><code>Decimal.Exact</code></td>
+<td>函数会返回 <code>Err(Decimal.Inexact)</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Decimal.toBigInt</code> 和 <code>Decimal.toInt</code> 会先按指定规则舍入到整数。后者还会检查目标类型的范围，并在无法表示时返回 <code>Err(Decimal.Overflow)</code>。除数为零时，除法会返回 <code>DivisionByZero</code>。有效数字的位数为零时，<code>roundSignificant</code> 会返回 <code>ZeroPrecision</code>。小数位数超出可寻址的文本范围时，运算会返回 <code>ScaleOverflow</code>。实际可处理的位数还会受到可用内存的限制。</p>
+<h2 id="浮点乘加会在哪一步舍入">浮点乘加会在哪一步舍入</h2>
+<p>表达式 <code>x * y + z</code> 会先对乘积舍入，再对加法结果舍入。程序显式调用 <code>fma(x, y, z)</code> 时，运算只会对最后的结果舍入一次。该函数已经支持 <code>f32</code>、<code>f64</code> 和相应的向量类型。目标处理器没有对应指令时，工具链可能会调用系统数学库。</p>
+<p><a href="../source/src/llvm/arithmetic.rs.html">原生后端</a>已经使用了 <a href="https://llvm.org/docs/LangRef.html#llvm-fma-intrinsic">LLVM 的数值运算指令</a>来表达这些舍入要求。<a href="../source/tests/semantics.rs.html">语义测试</a>会把解释器、编译期求值器和原生代码的结果进行对照。<a href="../source/tests/fixtures/arithmetic.c.html">独立的 C 参考程序</a>会逐一检查全部八位整数输入对。</p>
+<h2 id="整数算法会怎样处理边界">整数算法会怎样处理边界</h2>
+<p><a href="../source/stdlib/math.eidos.html">数值模块</a>已经为所有定宽标量整数提供了下列运算。结果会保留输入整数的位宽。</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>函数</th>
+<th>程序将得到的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Int.checkedAbs</code></td>
+<td>如果绝对值超出了原类型的范围，函数会返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>Int.gcd</code> 和 <code>Int.lcm</code></td>
+<td>函数会返回非负的最大公约数和最小公倍数。两个输入都为零时，两者都会返回 <code>Some(0)</code>。结果超出范围时，函数会返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>Int.pow</code> 和 <code>Int.checkedPow</code></td>
+<td>指数会采用 <code>usize</code>。前者会按位宽回绕，后者会在结果超出范围时返回 <code>None</code>。零次幂的数学结果为 1，所以 <code>i1</code> 的零次幂在检查模式下会返回 <code>None</code>。</td>
+</tr>
+<tr>
+<td><code>Int.sqrt</code></td>
+<td>负数会得到 <code>None</code>。其余输入会得到向下取整的整数平方根。函数会先根据有效位数确定初值，再用整数除法执行牛顿迭代。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Ord.min</code> 和 <code>Ord.max</code> 会保留输入中的非数。<code>Ord.clamp(lo, hi, x)</code> 会把 <code>x</code> 限制在闭区间内。如果下界大于上界，或者任一参数为非数，函数就会返回 <code>None</code>。</p>
+</article>
+      <aside class="outline"><strong>本页目录</strong><a href="#整数运算怎样处理超出范围的结果">整数运算怎样处理超出范围的结果</a><a href="#程序怎样选择整数的位宽">程序怎样选择整数的位宽</a><a href="#程序怎样在不同位宽之间转换">程序怎样在不同位宽之间转换</a><a href="#程序怎样处理外部输入">程序怎样处理外部输入</a><a href="#原生后端怎样计算较大的定宽整数">原生后端怎样计算较大的定宽整数</a><a href="#程序怎样处理位宽事先未知的整数">程序怎样处理位宽事先未知的整数</a><a href="#十进制数怎样保留精度">十进制数怎样保留精度</a><a href="#浮点乘加会在哪一步舍入">浮点乘加会在哪一步舍入</a><a href="#整数算法会怎样处理边界">整数算法会怎样处理边界</a></aside>
+    </main>
+<footer><div class="wrap"><a class="brand" href="../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

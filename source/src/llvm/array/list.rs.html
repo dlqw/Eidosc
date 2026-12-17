@@ -1,0 +1,240 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/llvm/array/list.rs · Eidos</title><meta name="description" content="Eidos · src/llvm/array/list.rs">
+<link rel="icon" href="../../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../../assets/style.css"><script defer src="../../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../../playground.html">Playground</a><a href="../../../../examples.html">示例</a><a href="../../../../docs/compiler.html">文档</a><a href="../../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/llvm/array/list.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! Forward construction for the standard List instances. A unique cell</span>
+<span id="L2">//! transfers both fields to the loop. After the first shared cell the loop</span>
+<span id="L3">//! borrows the entire suffix, keeping just its original root alive.</span>
+<span id="L4">use super::*;</span>
+<span id="L5"></span>
+<span id="L6">impl Backend&lt;'_&gt; {</span>
+<span id="L7">    pub(in crate::llvm) fn list_map(</span>
+<span id="L8">        &amp;mut self,</span>
+<span id="L9">        sig: &amp;Ty,</span>
+<span id="L10">        at: usize,</span>
+<span id="L11">        callback: Option&lt;&amp;callback::Callback&gt;,</span>
+<span id="L12">        borrowed: &amp;Set&lt;usize&gt;,</span>
+<span id="L13">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L14">        let dynamic = callback::Callback::indirect();</span>
+<span id="L15">        let cb = callback.unwrap_or(&amp;dynamic);</span>
+<span id="L16">        let (args, out) = sig.split(2);</span>
+<span id="L17">        let source = &amp;args[1];</span>
+<span id="L18">        let input = source.parts().1[0];</span>
+<span id="L19">        let output = out.parts().1[0];</span>
+<span id="L20">        let a = layout::ty(self.world, input, at)?;</span>
+<span id="L21">        let z = layout::ty(self.world, output, at)?;</span>
+<span id="L22">        let suffix = cb.check(self, &amp;[&amp;a], &amp;z, at)?;</span>
+<span id="L23">        let borrow_list = borrowed.contains(&amp;1);</span>
+<span id="L24">        let borrow_fn = borrowed.contains(&amp;0);</span>
+<span id="L25">        let key = format!(</span>
+<span id="L26">            &quot;list.map.{}.{}{}{suffix}&quot;,</span>
+<span id="L27">            self.memory_id(sig),</span>
+<span id="L28">            u8::from(borrow_list),</span>
+<span id="L29">            u8::from(borrow_fn)</span>
+<span id="L30">        );</span>
+<span id="L31">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L32">            return Ok(key);</span>
+<span id="L33">        }</span>
+<span id="L34">        self.ensure_rc();</span>
+<span id="L35">        let list = layout::payload(self.world, source, at)?;</span>
+<span id="L36">        let result = layout::payload(self.world, &amp;out, at)?;</span>
+<span id="L37">        let cons = layout::tag_index(self.world, &amp;out, &quot;Cons&quot;, at)?;</span>
+<span id="L38">        let nil = layout::tag_index(self.world, &amp;out, &quot;Nil&quot;, at)?;</span>
+<span id="L39">        let empty = self.static_variant(&amp;out, nil, at)?;</span>
+<span id="L40">        let destroy = self.destructor(&amp;out, Some(cons), at)?;</span>
+<span id="L41">        let tag = cons + 1;</span>
+<span id="L42">        let Item { before, after } = Item::transfer(self, input, cb.borrows_item, at)?;</span>
+<span id="L43">        let callback::Callback {</span>
+<span id="L44">            repr,</span>
+<span id="L45">            setup,</span>
+<span id="L46">            retain,</span>
+<span id="L47">            prefix,</span>
+<span id="L48">            ..</span>
+<span id="L49">        } = cb;</span>
+<span id="L50">        let release = if borrow_fn { &quot;&quot; } else { &amp;cb.release };</span>
+<span id="L51">        let close = if borrow_list {</span>
+<span id="L52">            &quot;&quot;</span>
+<span id="L53">        } else {</span>
+<span id="L54">            &quot;  %dead = call ptr @rc.release(ptr %held, ptr null)\n  call void @rc.drain(ptr %dead)\n&quot;</span>
+<span id="L55">        };</span>
+<span id="L56">        let root = if borrow_list { &quot;%source&quot; } else { &quot;null&quot; };</span>
+<span id="L57">        // In the non-reuse case a unique old cell has no remaining edges:</span>
+<span id="L58">        // the callback took its item and the next iteration owns its tail.</span>
+<span id="L59">        let allocate = if source == &amp;out &amp;&amp; self.module.reuse_nodes {</span>
+<span id="L60">            format!(</span>
+<span id="L61">                r#&quot;  br i1 %unique, label %publish, label %fresh</span>
+<span id="L62">fresh:</span>
+<span id="L63">  %new = call ptr @rc.allocate(ptr null, i64 %size, ptr @{destroy})</span>
+<span id="L64">  br label %publish</span>
+<span id="L65">publish:</span>
+<span id="L66">  %dest = phi ptr [ %cell, %produce ], [ %new, %fresh ]&quot;#</span>
+<span id="L67">            )</span>
+<span id="L68">        } else {</span>
+<span id="L69">            format!(</span>
+<span id="L70">                r#&quot;  br i1 %unique, label %discard, label %publish</span>
+<span id="L71">discard:</span>
+<span id="L72">  call void @host.free(ptr %cell)</span>
+<span id="L73">  br label %publish</span>
+<span id="L74">publish:</span>
+<span id="L75">  %dest = call ptr @rc.allocate(ptr null, i64 %size, ptr @{destroy})&quot;#</span>
+<span id="L76">            )</span>
+<span id="L77">        };</span>
+<span id="L78">        writeln!(</span>
+<span id="L79">            self.output,</span>
+<span id="L80">            r#&quot;define internal ptr @{key}({repr} %f, ptr %source) {{</span>
+<span id="L81">entry:</span>
+<span id="L82">{setup}  %head = alloca ptr</span>
+<span id="L83">  %size = ptrtoint ptr getelementptr ({{%header, {result}}}, ptr null, i64 1) to i64</span>
+<span id="L84">  br label %loop</span>
+<span id="L85">loop:</span>
+<span id="L86">  %cell = phi ptr [ %source, %entry ], [ %tail, %publish ]</span>
+<span id="L87">  %slot = phi ptr [ %head, %entry ], [ %link, %publish ]</span>
+<span id="L88">  %held = phi ptr [ {root}, %entry ], [ %owner, %publish ]</span>
+<span id="L89">  %addr = getelementptr %header, ptr %cell, i64 1</span>
+<span id="L90">  %kind = load i32, ptr %addr, align 1</span>
+<span id="L91">  %empty = icmp eq i32 %kind, {nil}</span>
+<span id="L92">  br i1 %empty, label %done, label %ownership</span>
+<span id="L93">ownership:</span>
+<span id="L94">  %owned = icmp eq ptr %held, null</span>
+<span id="L95">  br i1 %owned, label %inspect, label %read</span>
+<span id="L96">inspect:</span>
+<span id="L97">  %refs = call i64 @rc.count(ptr %cell)</span>
+<span id="L98">  %single = icmp eq i64 %refs, 1</span>
+<span id="L99">  %saved = select i1 %single, ptr null, ptr %cell</span>
+<span id="L100">  br label %read</span>
+<span id="L101">read:</span>
+<span id="L102">  %owner = phi ptr [ %held, %ownership ], [ %saved, %inspect ]</span>
+<span id="L103">  %unique = icmp eq ptr %owner, null</span>
+<span id="L104">  %item = getelementptr {list}, ptr %addr, i32 0, i32 {tag}, i32 0</span>
+<span id="L105">  %value = load {a}, ptr %item, align 1</span>
+<span id="L106">  %next = getelementptr {list}, ptr %addr, i32 0, i32 {tag}, i32 1</span>
+<span id="L107">  %tail = load ptr, ptr %next, align 1</span>
+<span id="L108">{before}{retain}  %mapped = call {z} {prefix}{a} %value)</span>
+<span id="L109">{after}  br label %produce</span>
+<span id="L110">produce:</span>
+<span id="L111">{allocate}</span>
+<span id="L112">  %target = getelementptr %header, ptr %dest, i64 1</span>
+<span id="L113">  %tagged = insertvalue {result} zeroinitializer, i32 {cons}, 0</span>
+<span id="L114">  %filled = insertvalue {result} %tagged, {z} %mapped, {tag}, 0</span>
+<span id="L115">  store {result} %filled, ptr %target, align 1</span>
+<span id="L116">  store ptr %dest, ptr %slot, align 1</span>
+<span id="L117">  %link = getelementptr {result}, ptr %target, i32 0, i32 {tag}, i32 1</span>
+<span id="L118">  br label %loop</span>
+<span id="L119">done:</span>
+<span id="L120">  store ptr @{empty}, ptr %slot, align 1</span>
+<span id="L121">  %result = load ptr, ptr %head</span>
+<span id="L122">{close}{release}  ret ptr %result</span>
+<span id="L123">}}&quot;#</span>
+<span id="L124">        )</span>
+<span id="L125">        .unwrap();</span>
+<span id="L126">        Ok(key)</span>
+<span id="L127">    }</span>
+<span id="L128"></span>
+<span id="L129">    pub(in crate::llvm) fn list_fold(</span>
+<span id="L130">        &amp;mut self,</span>
+<span id="L131">        sig: &amp;Ty,</span>
+<span id="L132">        at: usize,</span>
+<span id="L133">        callback: Option&lt;&amp;callback::Callback&gt;,</span>
+<span id="L134">        borrowed: &amp;Set&lt;usize&gt;,</span>
+<span id="L135">    ) -&gt; Result&lt;String&gt; {</span>
+<span id="L136">        let dynamic = callback::Callback::indirect();</span>
+<span id="L137">        let cb = callback.unwrap_or(&amp;dynamic);</span>
+<span id="L138">        let (args, out) = sig.split(3);</span>
+<span id="L139">        let source = &amp;args[2];</span>
+<span id="L140">        let a = layout::ty(self.world, source.parts().1[0], at)?;</span>
+<span id="L141">        let z = layout::ty(self.world, &amp;out, at)?;</span>
+<span id="L142">        let suffix = cb.check(self, &amp;[&amp;z, &amp;a], &amp;z, at)?;</span>
+<span id="L143">        let borrow_list = borrowed.contains(&amp;2);</span>
+<span id="L144">        let borrow_fn = borrowed.contains(&amp;0);</span>
+<span id="L145">        let key = format!(</span>
+<span id="L146">            &quot;list.fold.{}.{}{}{suffix}&quot;,</span>
+<span id="L147">            self.memory_id(sig),</span>
+<span id="L148">            u8::from(borrow_list),</span>
+<span id="L149">            u8::from(borrow_fn)</span>
+<span id="L150">        );</span>
+<span id="L151">        if !self.symbols.insert(key.clone()) {</span>
+<span id="L152">            return Ok(key);</span>
+<span id="L153">        }</span>
+<span id="L154">        self.ensure_rc();</span>
+<span id="L155">        let list = layout::payload(self.world, source, at)?;</span>
+<span id="L156">        let tag = layout::tag_index(self.world, source, &quot;Cons&quot;, at)? + 1;</span>
+<span id="L157">        let nil = layout::tag_index(self.world, source, &quot;Nil&quot;, at)?;</span>
+<span id="L158">        let callback::Callback {</span>
+<span id="L159">            repr,</span>
+<span id="L160">            setup,</span>
+<span id="L161">            retain,</span>
+<span id="L162">            ..</span>
+<span id="L163">        } = cb;</span>
+<span id="L164">        let release = if borrow_fn { &quot;&quot; } else { &amp;cb.release };</span>
+<span id="L165">        // Scalar heads carry no edges. Free an exclusive prefix as we go</span>
+<span id="L166">        // and preserve just one owner for the first shared suffix.</span>
+<span id="L167">        let (owner, advance, close) = if borrow_list {</span>
+<span id="L168">            (&quot;&quot;, &quot;&quot;, &quot;&quot;)</span>
+<span id="L169">        } else {</span>
+<span id="L170">            (</span>
+<span id="L171">                &quot;  %held = phi ptr [ null, %entry ], [ %owner, %advance ]\n&quot;,</span>
+<span id="L172">                r#&quot;  %owned = icmp eq ptr %held, null</span>
+<span id="L173">  br i1 %owned, label %inspect, label %advance</span>
+<span id="L174">inspect:</span>
+<span id="L175">  %refs = call i64 @rc.count(ptr %cell)</span>
+<span id="L176">  %unique = icmp eq i64 %refs, 1</span>
+<span id="L177">  br i1 %unique, label %free, label %advance</span>
+<span id="L178">free:</span>
+<span id="L179">  call void @host.free(ptr %cell)</span>
+<span id="L180">  br label %advance</span>
+<span id="L181">advance:</span>
+<span id="L182">  %owner = phi ptr [ %held, %read ], [ %cell, %inspect ], [ null, %free ]</span>
+<span id="L183">&quot;#,</span>
+<span id="L184">                &quot;  %dead = call ptr @rc.release(ptr %held, ptr null)\n  call void @rc.drain(ptr %dead)\n&quot;,</span>
+<span id="L185">            )</span>
+<span id="L186">        };</span>
+<span id="L187">        let back = if borrow_list { &quot;read&quot; } else { &quot;advance&quot; };</span>
+<span id="L188">        let step = cb.fold_step(&amp;z, &amp;a);</span>
+<span id="L189">        writeln!(</span>
+<span id="L190">            self.output,</span>
+<span id="L191">            r#&quot;define internal {z} @{key}({repr} %f, {z} %init, ptr %source) {{</span>
+<span id="L192">entry:</span>
+<span id="L193">{setup}  br label %loop</span>
+<span id="L194">loop:</span>
+<span id="L195">{owner}  %cell = phi ptr [ %source, %entry ], [ %tail, %{back} ]</span>
+<span id="L196">  %acc = phi {z} [ %init, %entry ], [ %result, %{back} ]</span>
+<span id="L197">  %addr = getelementptr %header, ptr %cell, i64 1</span>
+<span id="L198">  %kind = load i32, ptr %addr, align 1</span>
+<span id="L199">  %empty = icmp eq i32 %kind, {nil}</span>
+<span id="L200">  br i1 %empty, label %done, label %read</span>
+<span id="L201">read:</span>
+<span id="L202">  %item = getelementptr {list}, ptr %addr, i32 0, i32 {tag}, i32 0</span>
+<span id="L203">  %value = load {a}, ptr %item, align 1</span>
+<span id="L204">  %next = getelementptr {list}, ptr %addr, i32 0, i32 {tag}, i32 1</span>
+<span id="L205">  %tail = load ptr, ptr %next, align 1</span>
+<span id="L206">{retain}{step}</span>
+<span id="L207">{advance}  br label %loop</span>
+<span id="L208">done:</span>
+<span id="L209">{close}{release}  ret {z} %acc</span>
+<span id="L210">}}&quot;#</span>
+<span id="L211">        )</span>
+<span id="L212">        .unwrap();</span>
+<span id="L213">        Ok(key)</span>
+<span id="L214">    }</span>
+<span id="L215">}</span>
+<span id="L216"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

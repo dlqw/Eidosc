@@ -1,0 +1,563 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/check/mod.rs · Eidos</title><meta name="description" content="Eidos · src/check/mod.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/check/mod.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">mod cache;</span>
+<span id="L2">pub(crate) use cache::Cache;</span>
+<span id="L3">mod constraints;</span>
+<span id="L4">mod contracts;</span>
+<span id="L5">mod expression;</span>
+<span id="L6">mod groups;</span>
+<span id="L7">mod local;</span>
+<span id="L8">mod obligation;</span>
+<span id="L9">pub(crate) use obligation::Obligation;</span>
+<span id="L10">mod patterns;</span>
+<span id="L11">mod regions;</span>
+<span id="L12">mod typed;</span>
+<span id="L13">use crate::expand::Expander;</span>
+<span id="L14">use crate::{ast::*, solve::*, types::Ty, world::*};</span>
+<span id="L15">use std::collections::{BTreeMap as Map, BTreeSet as Set};</span>
+<span id="L16"></span>
+<span id="L17">#[derive(Clone, Default)]</span>
+<span id="L18">struct Scope {</span>
+<span id="L19">    macro_depth: usize,</span>
+<span id="L20">    locals: Map&lt;String, Local&gt;,</span>
+<span id="L21">    output: Option&lt;Ty&gt;,</span>
+<span id="L22">    ffi: bool,</span>
+<span id="L23">    guard: bool,</span>
+<span id="L24">}</span>
+<span id="L25">#[derive(Clone)]</span>
+<span id="L26">struct Local {</span>
+<span id="L27">    ty: Ty,</span>
+<span id="L28">    parameters: Set&lt;Ty&gt;,</span>
+<span id="L29">    bounds: Vec&lt;Obligation&gt;,</span>
+<span id="L30">    rows: crate::effects::Application,</span>
+<span id="L31">}</span>
+<span id="L32">impl Local {</span>
+<span id="L33">    fn mono(ty: Ty) -&gt; Self {</span>
+<span id="L34">        Self {</span>
+<span id="L35">            ty,</span>
+<span id="L36">            parameters: Set::new(),</span>
+<span id="L37">            bounds: vec![],</span>
+<span id="L38">            rows: Default::default(),</span>
+<span id="L39">        }</span>
+<span id="L40">    }</span>
+<span id="L41">}</span>
+<span id="L42">struct Checker&lt;'a&gt; {</span>
+<span id="L43">    definition: &amp;'a str,</span>
+<span id="L44">    parameters: Subst,</span>
+<span id="L45">    groups: &amp;'a mut groups::Groups,</span>
+<span id="L46">    trace: Option&lt;&amp;'a mut cache::Trace&gt;,</span>
+<span id="L47">    macros: Option&lt;&amp;'a mut Expander&gt;,</span>
+<span id="L48">    w: &amp;'a mut World,</span>
+<span id="L49">    module: String,</span>
+<span id="L50">    obligations: Vec&lt;Obligation&gt;,</span>
+<span id="L51">    effects: Vec&lt;Ty&gt;,</span>
+<span id="L52">    numbers: Vec&lt;(Ty, String, usize)&gt;,</span>
+<span id="L53">    instances: local::Instances,</span>
+<span id="L54">    quantified: Set&lt;Ty&gt;,</span>
+<span id="L55">}</span>
+<span id="L56">impl World {</span>
+<span id="L57">    pub fn check_with(</span>
+<span id="L58">        self,</span>
+<span id="L59">        macros: Option&lt;&amp;mut Expander&gt;,</span>
+<span id="L60">        cache: Option&lt;&amp;mut Cache&gt;,</span>
+<span id="L61">    ) -&gt; Result&lt;Self&gt; {</span>
+<span id="L62">        self.infer_with(macros, cache)?.finish_check()</span>
+<span id="L63">    }</span>
+<span id="L64">    pub(crate) fn infer_with(</span>
+<span id="L65">        mut self,</span>
+<span id="L66">        mut macros: Option&lt;&amp;mut Expander&gt;,</span>
+<span id="L67">        cache: Option&lt;&amp;mut Cache&gt;,</span>
+<span id="L68">    ) -&gt; Result&lt;Self&gt; {</span>
+<span id="L69">        if let Some(cache) = cache {</span>
+<span id="L70">            cache.infer(&amp;mut self, macros)?;</span>
+<span id="L71">        } else {</span>
+<span id="L72">            for name in self.functions.keys().cloned().collect::&lt;Vec&lt;_&gt;&gt;() {</span>
+<span id="L73">                self.infer_fn(&amp;name, macros.as_deref_mut(), None)?</span>
+<span id="L74">            }</span>
+<span id="L75">        }</span>
+<span id="L76">        Ok(self)</span>
+<span id="L77">    }</span>
+<span id="L78">    pub(crate) fn finish_check(mut self) -&gt; Result&lt;Self&gt; {</span>
+<span id="L79">        crate::eval::constants(&amp;mut self)?;</span>
+<span id="L80">        crate::optimize::optimize(&amp;mut self)?;</span>
+<span id="L81">        self.contracts()?;</span>
+<span id="L82">        Ok(self)</span>
+<span id="L83">    }</span>
+<span id="L84">    fn infer_fn(</span>
+<span id="L85">        &amp;mut self,</span>
+<span id="L86">        name: &amp;str,</span>
+<span id="L87">        macros: Option&lt;&amp;mut Expander&gt;,</span>
+<span id="L88">        trace: Option&lt;&amp;mut cache::Trace&gt;,</span>
+<span id="L89">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L90">        self.infer_definition(name, macros, trace, &amp;mut groups::Groups::default())</span>
+<span id="L91">    }</span>
+<span id="L92">    fn infer_definition(</span>
+<span id="L93">        &amp;mut self,</span>
+<span id="L94">        name: &amp;str,</span>
+<span id="L95">        macros: Option&lt;&amp;mut Expander&gt;,</span>
+<span id="L96">        mut trace: Option&lt;&amp;mut cache::Trace&gt;,</span>
+<span id="L97">        groups: &amp;mut groups::Groups,</span>
+<span id="L98">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L99">        if let Some(trace) = &amp;mut trace {</span>
+<span id="L100">            trace.observe(self, name);</span>
+<span id="L101">        }</span>
+<span id="L102">        if self.names.contains_key(name) {</span>
+<span id="L103">            return Ok(());</span>
+<span id="L104">        }</span>
+<span id="L105">        groups.enter(name);</span>
+<span id="L106">        let mut f = self.functions[name].clone();</span>
+<span id="L107">        let at = f.head.at;</span>
+<span id="L108">        let mut vars = Subst::new();</span>
+<span id="L109">        let (arity, origin) = match &amp;f.body {</span>
+<span id="L110">            Body::Foreign =&gt; (</span>
+<span id="L111">                f.sig.as_ref().unwrap().split(usize::MAX).0.len(),</span>
+<span id="L112">                Origin::Foreign,</span>
+<span id="L113">            ),</span>
+<span id="L114">            Body::Arms(a) =&gt; (a[0].args.len(), Origin::Function),</span>
+<span id="L115">            Body::Macro(_) =&gt; unreachable!(),</span>
+<span id="L116">        };</span>
+<span id="L117">        let ty = match &amp;f.sig {</span>
+<span id="L118">            Some(t) =&gt; self.solver.named(t, &amp;mut vars),</span>
+<span id="L119">            None =&gt; {</span>
+<span id="L120">                let mut r = self.solver.fresh();</span>
+<span id="L121">                for i in 0..arity {</span>
+<span id="L122">                    let fx = if i == 0 {</span>
+<span id="L123">                        self.solver.fresh()</span>
+<span id="L124">                    } else {</span>
+<span id="L125">                        Ty::pure()</span>
+<span id="L126">                    };</span>
+<span id="L127">                    r = self.solver.fresh().arrow(fx, r)</span>
+<span id="L128">                }</span>
+<span id="L129">                r</span>
+<span id="L130">            }</span>
+<span id="L131">        };</span>
+<span id="L132">        let declared = f</span>
+<span id="L133">            .requires</span>
+<span id="L134">            .iter()</span>
+<span id="L135">            .map(|(n, t)| (n.clone(), self.solver.named(t, &amp;mut vars)))</span>
+<span id="L136">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L137">        self.names.insert(</span>
+<span id="L138">            name.into(),</span>
+<span id="L139">            Symbol {</span>
+<span id="L140">                ty: ty.clone(),</span>
+<span id="L141">                bounds: declared.clone(),</span>
+<span id="L142">                evidence: vec![],</span>
+<span id="L143">                rows: Default::default(),</span>
+<span id="L144">                arity,</span>
+<span id="L145">                module: f.head.module.clone(),</span>
+<span id="L146">                public: f.head.public,</span>
+<span id="L147">                origin,</span>
+<span id="L148">            },</span>
+<span id="L149">        );</span>
+<span id="L150">        let mut c = Checker {</span>
+<span id="L151">            definition: name,</span>
+<span id="L152">            parameters: vars.clone(),</span>
+<span id="L153">            groups,</span>
+<span id="L154">            trace,</span>
+<span id="L155">            macros,</span>
+<span id="L156">            w: self,</span>
+<span id="L157">            module: f.head.module.clone(),</span>
+<span id="L158">            obligations: vec![],</span>
+<span id="L159">            effects: vec![],</span>
+<span id="L160">            numbers: vec![],</span>
+<span id="L161">            instances: local::Instances::default(),</span>
+<span id="L162">            quantified: Set::new(),</span>
+<span id="L163">        };</span>
+<span id="L164">        if let Body::Arms(arms) = &amp;mut f.body {</span>
+<span id="L165">            let mut residual = crate::effects::Application::default();</span>
+<span id="L166">            c.arms(</span>
+<span id="L167">                arms,</span>
+<span id="L168">                &amp;ty,</span>
+<span id="L169">                &amp;Scope::default(),</span>
+<span id="L170">                at,</span>
+<span id="L171">                f.sig.is_some(),</span>
+<span id="L172">                Some(&amp;mut residual),</span>
+<span id="L173">            )?;</span>
+<span id="L174">            c.w.names.get_mut(name).unwrap().rows = residual;</span>
+<span id="L175">        }</span>
+<span id="L176">        c.complete(name, f, vars)</span>
+<span id="L177">    }</span>
+<span id="L178">}</span>
+<span id="L179">struct Finalize&lt;'a&gt; {</span>
+<span id="L180">    warnings: Vec&lt;Error&gt;,</span>
+<span id="L181">    world: &amp;'a World,</span>
+<span id="L182">    unique: Subst,</span>
+<span id="L183">    known: Set&lt;Ty&gt;,</span>
+<span id="L184">    quantified: Set&lt;Ty&gt;,</span>
+<span id="L185">    witnesses: Subst,</span>
+<span id="L186">}</span>
+<span id="L187">impl Finalize&lt;'_&gt; {</span>
+<span id="L188">    fn finish(&amp;mut self, e: &amp;mut Expr) -&gt; Result&lt;()&gt; {</span>
+<span id="L189">        let s = &amp;self.world.solver;</span>
+<span id="L190">        e.ty = s.resolve(&amp;e.ty);</span>
+<span id="L191">        if !self.unique.is_empty() {</span>
+<span id="L192">            // Replacing a row tail may merge labels and close the row.</span>
+<span id="L193">            // Canonicalize it before comparing the producer and its uses.</span>
+<span id="L194">            e.ty = s.resolve(&amp;e.ty.substitute(&amp;self.unique));</span>
+<span id="L195">        }</span>
+<span id="L196">        if let Node::Try(x) = &amp;e.node</span>
+<span id="L197">            &amp;&amp; !matches!(s.resolve(&amp;x.ty).root(), &quot;Option&quot; | &quot;Result&quot;)</span>
+<span id="L198">        {</span>
+<span id="L199">            return Err(Error::new(&quot;E305&quot;, e.at, &quot;? requires Option or Result&quot;));</span>
+<span id="L200">        }</span>
+<span id="L201">        if matches!(&amp;e.node, Node::Array(xs) if xs.is_empty())</span>
+<span id="L202">            &amp;&amp; !e.ty.vars().is_subset(&amp;self.known)</span>
+<span id="L203">        {</span>
+<span id="L204">            return Err(Error::new(</span>
+<span id="L205">                &quot;E303&quot;,</span>
+<span id="L206">                e.at,</span>
+<span id="L207">                &quot;empty array requires a known element type&quot;,</span>
+<span id="L208">            ));</span>
+<span id="L209">        }</span>
+<span id="L210">        if matches!(e.ty.root(), &quot;Simd&quot; | &quot;Mask&quot;)</span>
+<span id="L211">            &amp;&amp; e.ty</span>
+<span id="L212">                .parts()</span>
+<span id="L213">                .1</span>
+<span id="L214">                .last()</span>
+<span id="L215">                .is_some_and(|n| matches!(n, Ty::Var(_)))</span>
+<span id="L216">        {</span>
+<span id="L217">            return Err(Error::new(</span>
+<span id="L218">                &quot;E301&quot;,</span>
+<span id="L219">                e.at,</span>
+<span id="L220">                &quot;vector width must be known at compile time&quot;,</span>
+<span id="L221">            ));</span>
+<span id="L222">        }</span>
+<span id="L223">        // Constraints have been discharged by the whole inference group.</span>
+<span id="L224">        // Variables local to a monomorphic computation cannot acquire any</span>
+<span id="L225">        // more information from callers. Keep generalized schemes untouched.</span>
+<span id="L226">        let vars = e.ty.vars();</span>
+<span id="L227">        if !vars.is_subset(&amp;self.quantified) {</span>
+<span id="L228">            if vars</span>
+<span id="L229">                .iter()</span>
+<span id="L230">                .any(|v| !self.quantified.contains(v) &amp;&amp; !self.witnesses.contains_key(v))</span>
+<span id="L231">            {</span>
+<span id="L232">                self.world</span>
+<span id="L233">                    .witnesses(&amp;e.ty, &amp;self.quantified, &amp;mut self.witnesses, e.at)?;</span>
+<span id="L234">            }</span>
+<span id="L235">            e.ty = s.resolve(&amp;e.ty.substitute(&amp;self.witnesses));</span>
+<span id="L236">        }</span>
+<span id="L237">        // The legacy signatures have no failure channel. Warn on the</span>
+<span id="L238">        // function value itself so passing it to fold cannot hide a NaN.</span>
+<span id="L239">        if let Node::Var(name) = &amp;e.node</span>
+<span id="L240">            &amp;&amp; matches!(name.as_str(), &quot;Dict.insert&quot; | &quot;Set.insert&quot;)</span>
+<span id="L241">            &amp;&amp; let Ty::Fn(container, _, _) = &amp;e.ty</span>
+<span id="L242">            &amp;&amp; let Some(key) = container.parts().1.first()</span>
+<span id="L243">            &amp;&amp; (matches!(key.root(), &quot;f32&quot; | &quot;f64&quot;) || matches!(key, Ty::Var(_)))</span>
+<span id="L244">        {</span>
+<span id="L245">            let module = if name == &quot;Dict.insert&quot; { &quot;Dict&quot; } else { &quot;Set&quot; };</span>
+<span id="L246">            self.warnings.push(Error::new(</span>
+<span id="L247">                &quot;W104&quot;,</span>
+<span id="L248">                e.at,</span>
+<span id="L249">                format!(&quot;{name} ignores NaN keys; use {module}.tryInsert to handle invalid keys&quot;),</span>
+<span id="L250">            ));</span>
+<span id="L251">        }</span>
+<span id="L252">        e.visit_mut(&amp;mut |x| self.finish(x))?;</span>
+<span id="L253">        if let Node::Let(_, Some(ann), _, _) = &amp;mut e.node {</span>
+<span id="L254">            *ann = s.resolve(</span>
+<span id="L255">                &amp;s.resolve(ann)</span>
+<span id="L256">                    .substitute(&amp;self.unique)</span>
+<span id="L257">                    .substitute(&amp;self.witnesses),</span>
+<span id="L258">            );</span>
+<span id="L259">        }</span>
+<span id="L260">        Ok(())</span>
+<span id="L261">    }</span>
+<span id="L262">}</span>
+<span id="L263">impl Checker&lt;'_&gt; {</span>
+<span id="L264">    fn default_numbers(&amp;mut self, start: usize) -&gt; Result&lt;()&gt; {</span>
+<span id="L265">        for (ty, s, at) in self.numbers.drain(start..) {</span>
+<span id="L266">            let mut t = self.w.solver.resolve(&amp;ty);</span>
+<span id="L267">            let float = s.contains(['.', 'e', 'E']);</span>
+<span id="L268">            if matches!(t, Ty::Var(_)) {</span>
+<span id="L269">                let d = Ty::name(if float { &quot;f32&quot; } else { &quot;i32&quot; });</span>
+<span id="L270">                self.w.solver.unify(&amp;t, &amp;d, at)?;</span>
+<span id="L271">                t = d</span>
+<span id="L272">            }</span>
+<span id="L273">            let valid = crate::numeric::valid_literal(&amp;s, &amp;t);</span>
+<span id="L274">            if !valid {</span>
+<span id="L275">                return Err(Error::new(</span>
+<span id="L276">                    &quot;E202&quot;,</span>
+<span id="L277">                    at,</span>
+<span id="L278">                    format!(&quot;literal {s} cannot inhabit {t}&quot;),</span>
+<span id="L279">                ));</span>
+<span id="L280">            }</span>
+<span id="L281">        }</span>
+<span id="L282">        Ok(())</span>
+<span id="L283">    }</span>
+<span id="L284">    fn literal(&amp;mut self, s: &amp;str, at: usize) -&gt; Ty {</span>
+<span id="L285">        if s.starts_with('&quot;') {</span>
+<span id="L286">            Ty::name(&quot;Text&quot;)</span>
+<span id="L287">        } else if matches!(s, &quot;true&quot; | &quot;false&quot;) {</span>
+<span id="L288">            Ty::name(&quot;bool&quot;)</span>
+<span id="L289">        } else {</span>
+<span id="L290">            let t = self.w.solver.fresh();</span>
+<span id="L291">            self.numbers.push((t.clone(), s.to_owned(), at));</span>
+<span id="L292">            t</span>
+<span id="L293">        }</span>
+<span id="L294">    }</span>
+<span id="L295">    // After resolution, optimizers and lowering must distinguish lexical</span>
+<span id="L296">    // bindings from canonical globals, even inside a definition-site quote.</span>
+<span id="L297">    fn local_key&lt;'a&gt;(&amp;mut self, name: &amp;'a str) -&gt; std::borrow::Cow&lt;'a, str&gt; {</span>
+<span id="L298">        if let Some(trace) = &amp;mut self.trace {</span>
+<span id="L299">            trace.lookup(name);</span>
+<span id="L300">        }</span>
+<span id="L301">        if !name.starts_with('#')</span>
+<span id="L302">            &amp;&amp; (self.w.functions.contains_key(name) || self.w.names.contains_key(name))</span>
+<span id="L303">        {</span>
+<span id="L304">            format!(&quot;#local:{name}&quot;).into()</span>
+<span id="L305">        } else {</span>
+<span id="L306">            name.into()</span>
+<span id="L307">        }</span>
+<span id="L308">    }</span>
+<span id="L309">    fn lookup(</span>
+<span id="L310">        &amp;mut self,</span>
+<span id="L311">        name: &amp;mut String,</span>
+<span id="L312">        scope: &amp;Scope,</span>
+<span id="L313">        at: usize,</span>
+<span id="L314">        pending_rows: Option&lt;&amp;mut crate::effects::Application&gt;,</span>
+<span id="L315">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L316">        let local = self.local_key(name);</span>
+<span id="L317">        if let Some(l) = scope.locals.get(local.as_ref()) {</span>
+<span id="L318">            if let std::borrow::Cow::Owned(key) = local {</span>
+<span id="L319">                *name = key</span>
+<span id="L320">            }</span>
+<span id="L321">            // A pure binding may generalize free variables in addition</span>
+<span id="L322">            // to the explicit binders of its result. Freshen those first,</span>
+<span id="L323">            // preserving correlations with the recorded obligations.</span>
+<span id="L324">            let mut t = self.w.solver.resolve(&amp;l.ty);</span>
+<span id="L325">            if !l.parameters.is_empty() {</span>
+<span id="L326">                // Only the original binders vary. An environment variable can</span>
+<span id="L327">                // acquire new free variables after the scheme was created.</span>
+<span id="L328">                let mut rename = Subst::new();</span>
+<span id="L329">                for param in &amp;l.parameters {</span>
+<span id="L330">                    let fresh = self.w.solver.fresh();</span>
+<span id="L331">                    self.instances.record(param, &amp;fresh);</span>
+<span id="L332">                    rename.insert(param.clone(), fresh);</span>
+<span id="L333">                }</span>
+<span id="L334">                self.obligations.extend(</span>
+<span id="L335">                    l.bounds</span>
+<span id="L336">                        .iter()</span>
+<span id="L337">                        .map(|bound| bound.map(|ty| self.w.solver.resolve(ty).substitute(&amp;rename))),</span>
+<span id="L338">                );</span>
+<span id="L339">                t = t.substitute(&amp;rename);</span>
+<span id="L340">                if !l.rows.is_empty() {</span>
+<span id="L341">                    let fixed = self.fixed_variables(scope);</span>
+<span id="L342">                    l.rows.instantiate(&amp;self.w.solver, &amp;rename).finish(</span>
+<span id="L343">                        &amp;mut self.w.solver,</span>
+<span id="L344">                        &amp;t,</span>
+<span id="L345">                        &amp;fixed,</span>
+<span id="L346">                        pending_rows,</span>
+<span id="L347">                    )?;</span>
+<span id="L348">                }</span>
+<span id="L349">                if let Some(uses) = &amp;mut self.w.stage_uses {</span>
+<span id="L350">                    let rename = std::sync::Arc::new(rename);</span>
+<span id="L351">                    for param in rename.keys() {</span>
+<span id="L352">                        uses.entry(param.clone()).or_default().push(rename.clone());</span>
+<span id="L353">                    }</span>
+<span id="L354">                }</span>
+<span id="L355">            }</span>
+<span id="L356">            if let Ty::Forall(_, body) = t {</span>
+<span id="L357">                return Ok(self.w.solver.named(&amp;body, &amp;mut Subst::new()));</span>
+<span id="L358">            }</span>
+<span id="L359">            return Ok(t);</span>
+<span id="L360">        }</span>
+<span id="L361">        let key = self.w.lookup(&amp;self.module, name);</span>
+<span id="L362">        self.w.packages.require(&amp;self.module, &amp;key, at)?;</span>
+<span id="L363">        if self.w.functions.contains_key(&amp;key) {</span>
+<span id="L364">            if let Some(ty) = self.declared_use(&amp;key, at)? {</span>
+<span id="L365">                *name = key;</span>
+<span id="L366">                return Ok(ty);</span>
+<span id="L367">            }</span>
+<span id="L368">            crate::recurse(|| {</span>
+<span id="L369">                self.w.infer_definition(</span>
+<span id="L370">                    &amp;key,</span>
+<span id="L371">                    self.macros.as_deref_mut(),</span>
+<span id="L372">                    self.trace.as_deref_mut(),</span>
+<span id="L373">                    self.groups,</span>
+<span id="L374">                )</span>
+<span id="L375">            })?;</span>
+<span id="L376">        }</span>
+<span id="L377">        let pending = self.groups.recursive_use(&amp;key);</span>
+<span id="L378">        let s = self</span>
+<span id="L379">            .w</span>
+<span id="L380">            .names</span>
+<span id="L381">            .get(&amp;key)</span>
+<span id="L382">            .ok_or_else(|| Error::new(&quot;E200&quot;, at, format!(&quot;unknown name {key}&quot;)))?;</span>
+<span id="L383">        if matches!(s.origin, Origin::Method)</span>
+<span id="L384">            &amp;&amp; let Some(trace) = &amp;mut self.trace</span>
+<span id="L385">        {</span>
+<span id="L386">            trace.observe(self.w, &amp;key);</span>
+<span id="L387">        }</span>
+<span id="L388">        if let Origin::Constructor(owner) = &amp;s.origin {</span>
+<span id="L389">            self.w.data[owner].require_representation(&amp;self.module, at)?;</span>
+<span id="L390">        } else if !s.public &amp;&amp; !s.module.is_empty() &amp;&amp; s.module != self.module {</span>
+<span id="L391">            return Err(Error::new(&quot;E401&quot;, at, format!(&quot;private name {key}&quot;)));</span>
+<span id="L392">        }</span>
+<span id="L393">        if matches!(s.origin, Origin::Foreign) &amp;&amp; !scope.ffi {</span>
+<span id="L394">            return Err(Error::new(</span>
+<span id="L395">                &quot;E401&quot;,</span>
+<span id="L396">                at,</span>
+<span id="L397">                &quot;foreign function requires unsafe block&quot;,</span>
+<span id="L398">            ));</span>
+<span id="L399">        }</span>
+<span id="L400">        *name = key;</span>
+<span id="L401">        if pending {</span>
+<span id="L402">            return Ok(s.ty.clone());</span>
+<span id="L403">        }</span>
+<span id="L404">        if !s.evidence.is_empty() || !s.rows.is_empty() {</span>
+<span id="L405">            let fresh =</span>
+<span id="L406">                s.ty.vars()</span>
+<span id="L407">                    .into_iter()</span>
+<span id="L408">                    .map(|v| (v, self.w.solver.fresh()))</span>
+<span id="L409">                    .collect::&lt;Subst&gt;();</span>
+<span id="L410">            self.obligations</span>
+<span id="L411">                .extend(s.evidence.iter().map(|ob| ob.map(|t| t.substitute(&amp;fresh))));</span>
+<span id="L412">            let ty = s.ty.substitute(&amp;fresh);</span>
+<span id="L413">            if s.evidence.is_empty() {</span>
+<span id="L414">                self.obligations.extend(</span>
+<span id="L415">                    s.bounds</span>
+<span id="L416">                        .iter()</span>
+<span id="L417">                        .map(|(class, t)| Obligation::from((class.clone(), t.substitute(&amp;fresh)))),</span>
+<span id="L418">                );</span>
+<span id="L419">            }</span>
+<span id="L420">            if !s.rows.is_empty() {</span>
+<span id="L421">                let mut rows = s.rows.instantiate(&amp;self.w.solver, &amp;fresh);</span>
+<span id="L422">                rows.relocate(|_| at);</span>
+<span id="L423">                let fixed = self.fixed_variables(scope);</span>
+<span id="L424">                rows.finish(&amp;mut self.w.solver, &amp;ty, &amp;fixed, pending_rows)?;</span>
+<span id="L425">            }</span>
+<span id="L426">            return Ok(ty);</span>
+<span id="L427">        }</span>
+<span id="L428">        let (t, b) = self.w.solver.instantiate(&amp;s.ty, &amp;s.bounds, &amp;Set::new());</span>
+<span id="L429">        if matches!(s.origin, Origin::Method)</span>
+<span id="L430">            &amp;&amp; let Some((slot, other)) = b.split_first()</span>
+<span id="L431">        {</span>
+<span id="L432">            self.obligations.push(slot.clone().into());</span>
+<span id="L433">            self.obligations.extend(</span>
+<span id="L434">                other</span>
+<span id="L435">                    .iter()</span>
+<span id="L436">                    .cloned()</span>
+<span id="L437">                    .map(|bound| Obligation::method(slot, bound)),</span>
+<span id="L438">            );</span>
+<span id="L439">        } else {</span>
+<span id="L440">            self.obligations.extend(b.into_iter().map(Obligation::from));</span>
+<span id="L441">        }</span>
+<span id="L442">        Ok(t)</span>
+<span id="L443">    }</span>
+<span id="L444">    fn arms(</span>
+<span id="L445">        &amp;mut self,</span>
+<span id="L446">        arms: &amp;mut [Arm],</span>
+<span id="L447">        sig: &amp;Ty,</span>
+<span id="L448">        scope: &amp;Scope,</span>
+<span id="L449">        at: usize,</span>
+<span id="L450">        declared: bool,</span>
+<span id="L451">        mut pending: Option&lt;&amp;mut crate::effects::Application&gt;,</span>
+<span id="L452">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L453">        let arity = arms[0].args.len();</span>
+<span id="L454">        let (params, output) = sig.split(arity);</span>
+<span id="L455">        if params.len() != arity {</span>
+<span id="L456">            return Err(Error::new(&quot;E101&quot;, at, &quot;more patterns than arrow inputs&quot;));</span>
+<span id="L457">        }</span>
+<span id="L458">        // A contextual lambda can have an explicitly quantified result</span>
+<span id="L459">        // signature even while its own effect row is still inferred.</span>
+<span id="L460">        let check_output = declared || output.quantified();</span>
+<span id="L461">        let mut fx = Ty::pure();</span>
+<span id="L462">        let mut t = sig;</span>
+<span id="L463">        for i in 0..arity {</span>
+<span id="L464">            if let Ty::Fn(_, e, r) = t {</span>
+<span id="L465">                fx = (**e).clone();</span>
+<span id="L466">                if i + 1 &lt; arity &amp;&amp; fx != Ty::pure() {</span>
+<span id="L467">                    return Err(Error::new(</span>
+<span id="L468">                        &quot;E304&quot;,</span>
+<span id="L469">                        at,</span>
+<span id="L470">                        &quot;partial application cannot run the body&quot;,</span>
+<span id="L471">                    ));</span>
+<span id="L472">                }</span>
+<span id="L473">                t = r</span>
+<span id="L474">            }</span>
+<span id="L475">        }</span>
+<span id="L476">        let outer = std::mem::take(&amp;mut self.effects);</span>
+<span id="L477">        let mut returns = crate::effects::Application::default();</span>
+<span id="L478">        let mut join = crate::effects::Join::default();</span>
+<span id="L479">        let fixed = if check_output {</span>
+<span id="L480">            self.fixed_variables(scope)</span>
+<span id="L481">        } else {</span>
+<span id="L482">            Set::new()</span>
+<span id="L483">        };</span>
+<span id="L484">        for a in arms.iter_mut() {</span>
+<span id="L485">            let mut env = scope.clone();</span>
+<span id="L486">            env.output = Some(output.clone());</span>
+<span id="L487">            env.guard = false;</span>
+<span id="L488">            let mut seen = Set::new();</span>
+<span id="L489">            for (pat, t) in a.args.iter_mut().zip(&amp;params) {</span>
+<span id="L490">                self.pattern(pat, t, &amp;mut env, at, &amp;mut seen)?</span>
+<span id="L491">            }</span>
+<span id="L492">            if let Some(guard) = &amp;mut a.guard {</span>
+<span id="L493">                env.guard = true;</span>
+<span id="L494">                let before = self.effects.len();</span>
+<span id="L495">                let g = self.expr(guard, &amp;env)?;</span>
+<span id="L496">                self.w.solver.unify(&amp;Ty::name(&quot;bool&quot;), &amp;g, guard.at)?;</span>
+<span id="L497">                for e in self.effects.drain(before..) {</span>
+<span id="L498">                    self.w.solver.unify(&amp;e, &amp;Ty::pure(), guard.at)?</span>
+<span id="L499">                }</span>
+<span id="L500">                env.guard = false</span>
+<span id="L501">            }</span>
+<span id="L502">            let start = self.numbers.len();</span>
+<span id="L503">            let actual = if check_output {</span>
+<span id="L504">                self.expr_in(&amp;mut a.body, &amp;env, Some(&amp;output), Some(&amp;mut returns))?</span>
+<span id="L505">            } else {</span>
+<span id="L506">                let ty = self.pending_expr(&amp;mut a.body, &amp;env, None, pending.as_deref_mut())?;</span>
+<span id="L507">                if matches!(ty, Ty::Forall(..)) {</span>
+<span id="L508">                    self.open_result(&amp;mut a.body, ty)</span>
+<span id="L509">                } else {</span>
+<span id="L510">                    ty</span>
+<span id="L511">                }</span>
+<span id="L512">            };</span>
+<span id="L513">            if matches!(output, Ty::Forall(..)) {</span>
+<span id="L514">                self.universal(&amp;output, &amp;actual, &amp;env, start, a.body.at)?;</span>
+<span id="L515">            } else if check_output {</span>
+<span id="L516">                returns.accept(&amp;mut self.w.solver, &amp;output, &amp;actual, a.body.at)?;</span>
+<span id="L517">            } else {</span>
+<span id="L518">                self.alternative(&amp;mut join, actual, &amp;env, a.body.at)?;</span>
+<span id="L519">            }</span>
+<span id="L520">        }</span>
+<span id="L521">        if check_output {</span>
+<span id="L522">            returns.solve(&amp;mut self.w.solver, &amp;Ty::unit(), &amp;fixed)?;</span>
+<span id="L523">        } else {</span>
+<span id="L524">            let inferred = join.finish(&amp;mut self.w.solver);</span>
+<span id="L525">            self.w.solver.unify(&amp;output, &amp;inferred, at)?;</span>
+<span id="L526">        }</span>
+<span id="L527">        self.rows(&amp;fx, at, declared)?;</span>
+<span id="L528">        self.effects = outer;</span>
+<span id="L529">        self.coverage(arms, &amp;params, at)</span>
+<span id="L530">    }</span>
+<span id="L531">    fn rows(&amp;mut self, expected: &amp;Ty, at: usize, declared: bool) -&gt; Result&lt;()&gt; {</span>
+<span id="L532">        let mut row = crate::effects::Effects::default();</span>
+<span id="L533">        for x in &amp;self.effects {</span>
+<span id="L534">            row.add(&amp;self.w.solver.resolve(x))</span>
+<span id="L535">        }</span>
+<span id="L536">        row.infer(&amp;mut self.w.solver, expected, at, declared)</span>
+<span id="L537">    }</span>
+<span id="L538">}</span>
+<span id="L539"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

@@ -1,0 +1,85 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/fixtures/stack_usage.c · Eidos</title><meta name="description" content="Eidos · tests/fixtures/stack_usage.c">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/fixtures/stack_usage.c</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">#include &lt;stdint.h&gt;</span>
+<span id="L2">#include &lt;stdlib.h&gt;</span>
+<span id="L3"></span>
+<span id="L4">extern int32_t ed_evenStep(int32_t n, int32_t total);</span>
+<span id="L5">extern int32_t ed_traverse(int32_t n);</span>
+<span id="L6"></span>
+<span id="L7">// Sample actual machine frames rather than assuming that a tail marker</span>
+<span id="L8">// in the intermediate representation implies bounded stack usage.</span>
+<span id="L9">typedef struct {</span>
+<span id="L10">    uintptr_t low, high;</span>
+<span id="L11">    size_t calls;</span>
+<span id="L12">} Range;</span>
+<span id="L13">static Range allocation, traversal, release;</span>
+<span id="L14"></span>
+<span id="L15">static void record(Range *range, uintptr_t frame) {</span>
+<span id="L16">    if (!range-&gt;calls || frame &lt; range-&gt;low) range-&gt;low = frame;</span>
+<span id="L17">    if (!range-&gt;calls || frame &gt; range-&gt;high) range-&gt;high = frame;</span>
+<span id="L18">    ++range-&gt;calls;</span>
+<span id="L19">}</span>
+<span id="L20"></span>
+<span id="L21">void observe_step(void) {</span>
+<span id="L22">    record(&amp;traversal, (uintptr_t)__builtin_frame_address(0));</span>
+<span id="L23">}</span>
+<span id="L24"></span>
+<span id="L25">#ifdef OBSERVE_RC</span>
+<span id="L26">void *observed_alloc(size_t size) {</span>
+<span id="L27">    record(&amp;allocation, (uintptr_t)__builtin_frame_address(0));</span>
+<span id="L28">    return malloc(size);</span>
+<span id="L29">}</span>
+<span id="L30"></span>
+<span id="L31">void observed_free(void *p) {</span>
+<span id="L32">    if (p) record(&amp;release, (uintptr_t)__builtin_frame_address(0));</span>
+<span id="L33">    free(p);</span>
+<span id="L34">}</span>
+<span id="L35">#endif</span>
+<span id="L36"></span>
+<span id="L37">static int exercise(int32_t n) {</span>
+<span id="L38">    allocation = traversal = release = (Range){0};</span>
+<span id="L39">    if (ed_traverse(n) != n + 1 || traversal.calls != (size_t)n) return 0;</span>
+<span id="L40">#ifdef OBSERVE_RC</span>
+<span id="L41">    if (allocation.calls != (size_t)n || release.calls != (size_t)n) return 0;</span>
+<span id="L42">#endif</span>
+<span id="L43">    return 1;</span>
+<span id="L44">}</span>
+<span id="L45"></span>
+<span id="L46">static uintptr_t span(Range r) {</span>
+<span id="L47">    return r.high - r.low;</span>
+<span id="L48">}</span>
+<span id="L49"></span>
+<span id="L50">int32_t check_stack(void) {</span>
+<span id="L51">    if (ed_evenStep(1024, 0) != 1024 || traversal.calls != 1024) return 0;</span>
+<span id="L52">    uintptr_t baseline = span(traversal);</span>
+<span id="L53">    traversal = (Range){0};</span>
+<span id="L54">    if (ed_evenStep(1000001, 0) != 1000001 || traversal.calls != 1000001 ||</span>
+<span id="L55">        span(traversal) &gt; baseline) return 0;</span>
+<span id="L56">    if (!exercise(1024)) return 0;</span>
+<span id="L57">    Range build = allocation, walk = traversal, drop = release;</span>
+<span id="L58">    return exercise(1000000) &amp;&amp; span(allocation) &lt;= span(build) &amp;&amp;</span>
+<span id="L59">           span(traversal) &lt;= span(walk) &amp;&amp; span(release) &lt;= span(drop);</span>
+<span id="L60">}</span>
+<span id="L61"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

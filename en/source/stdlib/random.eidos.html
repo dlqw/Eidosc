@@ -1,0 +1,101 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stdlib/random.eidos · Eidos</title><meta name="description" content="Eidos · stdlib/random.eidos">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="zh-CN" href="../../../source/stdlib/random.eidos.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="Main navigation"><a href="../../../en/playground.html">Playground</a><a href="../../../en/examples.html">Examples</a><a href="../../../en/docs/compiler.html">Documentation</a><a href="../../../en/docs/api.html">Standard library</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../source/stdlib/random.eidos.html" aria-label="简体中文">中文</a>
+    <button id="theme" aria-label="Toggle color theme"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>stdlib/random.eidos</h1><div class="command"><button class="copy" aria-label="Copy code" title="Copy code"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">Random :: module {</span>
+<span id="L2">    pub seed :: u64 -&gt; State { (s) =&gt; Seed(s) }</span>
+<span id="L3"></span>
+<span id="L4">    pub fromSystem :: () -&gt;{IO} Option(State) {</span>
+<span id="L5">        () =&gt; Option.map(seed, Random.systemSeed()),</span>
+<span id="L6">    }</span>
+<span id="L7"></span>
+<span id="L8">    // SplitMix64. Every operation uses wrapping u64 arithmetic.</span>
+<span id="L9">    pub nextU64 :: State -&gt; (u64, State) {</span>
+<span id="L10">        (Seed(s)) =&gt; {</span>
+<span id="L11">            n := s + 11400714819323198485;</span>
+<span id="L12">            x := Int.bitXor(n, Int.shiftRight(n, 30)) * 13787848793156543929;</span>
+<span id="L13">            y := Int.bitXor(x, Int.shiftRight(x, 27)) * 10723151780598845931;</span>
+<span id="L14">            (Int.bitXor(y, Int.shiftRight(y, 31)), Seed(n))</span>
+<span id="L15">        },</span>
+<span id="L16">    }</span>
+<span id="L17"></span>
+<span id="L18">    @tailrec</span>
+<span id="L19">    draw :: u64 -&gt; u64 -&gt; State -&gt; (u64, State) {</span>
+<span id="L20">        (limit, cutoff, state) =&gt; {</span>
+<span id="L21">            (n, next) := nextU64(state);</span>
+<span id="L22">            match {</span>
+<span id="L23">                (true) =&gt; draw(limit, cutoff, next),</span>
+<span id="L24">                (false) =&gt; (n % limit, next),</span>
+<span id="L25">            }(n &lt; cutoff)</span>
+<span id="L26">        },</span>
+<span id="L27">    }</span>
+<span id="L28"></span>
+<span id="L29">    pub below :: u64 -&gt; State -&gt; Option((u64, State)) {</span>
+<span id="L30">        (0, _) =&gt; None,</span>
+<span id="L31">        (limit, state) =&gt; Some(draw(limit, (0 - limit) % limit, state)),</span>
+<span id="L32">    }</span>
+<span id="L33"></span>
+<span id="L34">    pub nextBool :: State -&gt; (bool, State) {</span>
+<span id="L35">        (state) =&gt; {</span>
+<span id="L36">            (n, next) := nextU64(state);</span>
+<span id="L37">            (Int.bitAnd(n, 1) == 1, next)</span>
+<span id="L38">        },</span>
+<span id="L39">    }</span>
+<span id="L40"></span>
+<span id="L41">    pub choose :: Array(a) -&gt; State -&gt; Option((a, State)) {</span>
+<span id="L42">        (xs, state) =&gt; {</span>
+<span id="L43">            (i, next) := below(Int.wrapCast(Array.size(xs)), state)?;</span>
+<span id="L44">            value := Array.get(xs, Int.wrapCast(i))?;</span>
+<span id="L45">            Some((value, next))</span>
+<span id="L46">        },</span>
+<span id="L47">    }</span>
+<span id="L48"></span>
+<span id="L49">    swap :: Array(a) -&gt; usize -&gt; usize -&gt; Option(Array(a)) {</span>
+<span id="L50">        (xs, i, j) if (i == j) =&gt; Some(xs),</span>
+<span id="L51">        (xs, i, j) =&gt; {</span>
+<span id="L52">            a := Array.get(xs, i)?;</span>
+<span id="L53">            b := Array.get(xs, j)?;</span>
+<span id="L54">            ys := Array.replace(xs, i, b)?;</span>
+<span id="L55">            Array.replace(ys, j, a)</span>
+<span id="L56">        },</span>
+<span id="L57">    }</span>
+<span id="L58"></span>
+<span id="L59">    @tailrec</span>
+<span id="L60">    permute :: Array(a) -&gt; usize -&gt; State -&gt; Option((Array(a), State)) {</span>
+<span id="L61">        (xs, n, state) if (n &lt;= 1) =&gt; Some((xs, state)),</span>
+<span id="L62">        (xs, n, state) =&gt; {</span>
+<span id="L63">            limit := Int.wrapCast(n);</span>
+<span id="L64">            (index, next) := draw(limit, (0 - limit) % limit, state);</span>
+<span id="L65">            i := Int.wrapCast(index);</span>
+<span id="L66">            match {</span>
+<span id="L67">                (Some(swapped)) =&gt; permute(swapped, n - 1, next),</span>
+<span id="L68">                (None) =&gt; None,</span>
+<span id="L69">            }(swap(xs, i, n - 1))</span>
+<span id="L70">        },</span>
+<span id="L71">    }</span>
+<span id="L72"></span>
+<span id="L73">    pub shuffle :: Array(a) -&gt; State -&gt; (Array(a), State) {</span>
+<span id="L74">        (xs, state) =&gt; permute(xs, Array.size(xs), state) orelse (xs, state),</span>
+<span id="L75">    }</span>
+<span id="L76">}</span>
+<span id="L77"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../en/index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">Report an issue<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">Back to top</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

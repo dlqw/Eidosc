@@ -1,0 +1,91 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tests/compression/verify.py · Eidos</title><meta name="description" content="Eidos · tests/compression/verify.py">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/tests/compression/verify.py.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/tests/compression/verify.py.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>tests/compression/verify.py</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">&quot;&quot;&quot;Run with a path to the compiled verify.rs helper.&quot;&quot;&quot;</span>
+<span id="L2">import gzip</span>
+<span id="L3">import random</span>
+<span id="L4">import struct</span>
+<span id="L5">import subprocess</span>
+<span id="L6">import sys</span>
+<span id="L7">import zlib</span>
+<span id="L8"></span>
+<span id="L9"></span>
+<span id="L10">def check(worker):</span>
+<span id="L11">    tests = 0</span>
+<span id="L12"></span>
+<span id="L13">    def call(mode, data, limit=1 &lt;&lt; 22, error=0):</span>
+<span id="L14">        nonlocal tests</span>
+<span id="L15">        worker.stdin.write(struct.pack(&quot;&lt;BII&quot;, mode, len(data), limit) + data)</span>
+<span id="L16">        worker.stdin.flush()</span>
+<span id="L17">        code, n = struct.unpack(&quot;&lt;BI&quot;, worker.stdout.read(5))</span>
+<span id="L18">        assert code == error, (mode, len(data), limit, code, error, n)</span>
+<span id="L19">        tests += 1</span>
+<span id="L20">        if not code:</span>
+<span id="L21">            result = worker.stdout.read(n)</span>
+<span id="L22">            assert len(result) == n</span>
+<span id="L23">            return result</span>
+<span id="L24"></span>
+<span id="L25">    rng = random.Random(1951)</span>
+<span id="L26">    inputs = [b&quot;&quot;, b&quot;a&quot;, bytes(range(256)), b&quot;abcdef&quot; * 100000,</span>
+<span id="L27">              b&quot;a&quot; * 1000000, rng.randbytes(200000), rng.randbytes(65535),</span>
+<span id="L28">              rng.randbytes(65536), rng.randbytes(32768) * 2]</span>
+<span id="L29">    for i in range(80):</span>
+<span id="L30">        seq = rng.randbytes(rng.randint(1, 199))</span>
+<span id="L31">        inputs.append((seq * 80 + rng.randbytes(i)) * rng.randint(1, 6))</span>
+<span id="L32">    types = set()</span>
+<span id="L33">    for mode, bits in enumerate((-15, 15, 31)):</span>
+<span id="L34">        for data in inputs:</span>
+<span id="L35">            encoded = call(mode, data)</span>
+<span id="L36">            assert zlib.decompress(encoded, bits) == data</span>
+<span id="L37">            for level, strategy in [(0, 0), (9, 0), (6, zlib.Z_FIXED),</span>
+<span id="L38">                                    (3, zlib.Z_HUFFMAN_ONLY), (6, zlib.Z_RLE)]:</span>
+<span id="L39">                encoder = zlib.compressobj(level, zlib.DEFLATED, bits, 8, strategy)</span>
+<span id="L40">                middle = len(data) // 2</span>
+<span id="L41">                stream = (encoder.compress(data[:middle]) + encoder.flush(zlib.Z_SYNC_FLUSH)</span>
+<span id="L42">                          + encoder.compress(data[middle:]) + encoder.flush())</span>
+<span id="L43">                if not mode:</span>
+<span id="L44">                    types.add((stream[0] &gt;&gt; 1) &amp; 3)</span>
+<span id="L45">                assert call(mode + 3, stream, len(data)) == data</span>
+<span id="L46">                if data:</span>
+<span id="L47">                    call(mode + 3, stream, len(data) - 1, 7)</span>
+<span id="L48">    assert types == {0, 1, 2}</span>
+<span id="L49">    data = b&quot;x&quot; * 10000</span>
+<span id="L50">    header = b&quot;\x1f\x8b\x08\x1e&quot; + bytes(6) + b&quot;\x02\x00ABfile.txt\0comment\0&quot;</span>
+<span id="L51">    hcrc = struct.pack(&quot;&lt;H&quot;, zlib.crc32(header) &amp; 65535)</span>
+<span id="L52">    payload = gzip.compress(data, mtime=0)[10:]</span>
+<span id="L53">    member = header + hcrc + payload</span>
+<span id="L54">    assert call(5, member * 3) == data * 3</span>
+<span id="L55">    call(5, header + bytes(b ^ 1 for b in hcrc) + payload, error=8)</span>
+<span id="L56">    call(5, member[:-1] + b&quot;\xff&quot;, error=8)</span>
+<span id="L57">    call(5, member + b&quot;\x00&quot;, error=9)</span>
+<span id="L58">    call(5, member + gzip.compress(b&quot;&quot;)[:10] + b&quot;\x03\x02\x00&quot; + bytes(8), error=6)</span>
+<span id="L59">    print(f&quot;{tests} comparisons with zlib {zlib.ZLIB_RUNTIME_VERSION} passed&quot;)</span>
+<span id="L60"></span>
+<span id="L61"></span>
+<span id="L62">if __name__ == &quot;__main__&quot;:</span>
+<span id="L63">    with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stdin=subprocess.PIPE) as child:</span>
+<span id="L64">        check(child)</span>
+<span id="L65">        child.stdin.close()</span>
+<span id="L66">        assert child.wait() == 0</span>
+<span id="L67"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

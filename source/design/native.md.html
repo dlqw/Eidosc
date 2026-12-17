@@ -1,0 +1,166 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>design/native.md · Eidos</title><meta name="description" content="Eidos · design/native.md">
+<link rel="icon" href="../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../assets/style.css"><script defer src="../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../playground.html">Playground</a><a href="../../examples.html">示例</a><a href="../../docs/compiler.html">文档</a><a href="../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>design/native.md</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1"># 原生编译、内存管理与 SIMD</span>
+<span id="L2"></span>
+<span id="L3">## 1. 从源程序到目标文件</span>
+<span id="L4"></span>
+<span id="L5">编译器将会使用 Rust 实现。我们暂定采用 LLVM 作为首个原生后端，并且将目标平台的调用约定和布局计算放在独立的目标描述中。前端将会产出可以单独检查的中间表示，因此类型系统无需依赖 LLVM 的内部类型。</span>
+<span id="L6"></span>
+<span id="L7">| 编译阶段 | 该阶段将会产生的结果 | 下一阶段可以依赖的条件 |</span>
+<span id="L8">| --- | --- | --- |</span>
+<span id="L9">| 解析与展开 | 前端将会保存带有源码位置的语法树，并且按[元编程规则](metaprogramming.md)执行扩展。 | 每个名称都将会拥有可以追溯的绑定，每条生成的声明都将会经过检查。 |</span>
+<span id="L10">| 类型检查与转换 | 检查器将会生成显式携带类型、协议证据和效果的内核程序。 | 每次函数应用都将会消耗一个确定的箭头。 |</span>
+<span id="L11">| 调用与模式编译 | 编译器将会生成按顺序绑定中间值的表达式，并且将模式矩阵转换为带分支的控制流。 | 每个实参都只会在源程序要求的位置求值一次。 |</span>
+<span id="L12">| 特化与闭包转换 | 编译器将会为具体类型生成专用实现，随后将闭包转换为代码入口及环境。 | 控制流将会明确区分直接调用、间接调用和环境捕获。 |</span>
+<span id="L13">| 布局与循环优化 | 编译器将会计算字段布局并且识别可以融合或向量化的循环。 | 每个存储位置的大小、对齐和所含托管字段都将会确定。 |</span>
+<span id="L14">| 引用计数与复用 | 编译器将会插入引用操作，分析可以重用的存储，并且检查各条执行路径上的所有权。 | 后端将会得到具有显式内存操作的中间表示。 |</span>
+<span id="L15">| 原生代码生成 | 后端将会生成 LLVM IR、目标文件以及链接器需要的符号信息。 | 验证器将会检查目标平台的调用约定、向量操作和承诺的性能约束。 |</span>
+<span id="L16"></span>
+<span id="L17">编译器将会优先特化已知的协议实例以及传入的函数。因为对不同类型反复内联可能造成代码膨胀，所以编译器会按定义和具体类型缓存实例，并且为内联和特化设置预算。超过预算时，编译器将会使用带布局信息和协议字典的共享实现。若共享实现无法满足明确的性能约束，编译器会在调用处报告原因。</span>
+<span id="L18"></span>
+<span id="L19">对于直接尾递归，编译器将会先完成必要的释放操作，再把调用转换为循环。参数布局兼容的相互尾递归函数可以合并为带分支的循环。跨模块的间接尾调用需要满足目标调用约定。对于必须保持常量栈空间的递归组，`@tailrec` 将会要求编译器验证所有递归边，否则构建会失败。</span>
+<span id="L20"></span>
+<span id="L21">## 2. 自动引用计数</span>
+<span id="L22"></span>
+<span id="L23">本设计将会采用 [Perceus 论文](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/)提出的精确引用计数、释放特化和存储复用思路。至于复用候选的存活时间，编译器将会参考[基于释放位置的复用研究](https://www.microsoft.com/en-us/research/publication/reference-counting-with-frame-limited-reuse/)，限制为了后续分配而额外保留的存储。论文给出的保证需要相应的前提，本项目仍然需要独立验证生成的代码。</span>
+<span id="L24"></span>
+<span id="L25">编译器会先区分可以直接复制的值和拥有托管引用的值。整数、向量以及没有托管字段的内联记录无需引用计数。对于含有托管指针的值，编译器会在控制流上反向分析每个引用的最后一次使用。普通程序无需书写引用计数、借用标注和生命周期参数。</span>
+<span id="L26"></span>
+<span id="L27">| 中间表示中的情况 | 编译器将会插入的操作 |</span>
+<span id="L28">| --- | --- |</span>
+<span id="L29">| 后续代码仍然需要一个被当前操作消费的引用。 | 编译器将会插入 `dup`，为当前操作提供独立的强引用。 |</span>
+<span id="L30">| 某个操作已经是最后一次消费。 | 编译器将会直接转交引用，并且不再为原变量生成释放操作。 |</span>
+<span id="L31">| 某条分支不再需要一个引用。 | 编译器将会在这条边上插入 `drop`。其他分支仍然可以继续使用该值。 |</span>
+<span id="L32">| 调用只会在所有者存活期间读取值，并且不会将值保存到其他位置。 | 如果分析已经证明上述条件，编译器可以在内部使用借用调用约定，并且省去配对的引用操作。 |</span>
+<span id="L33">| 程序已知被释放对象的构造器。 | 编译器将会特化释放逻辑。独占对象可以直接转交仍被需要的字段，共享对象则必须先保留需要的字段引用。 |</span>
+<span id="L34">| 函数值已经逃逸。 | 闭包将会拥有捕获的托管引用。最后一个闭包引用被释放时，运行时将会同时释放环境持有的字段。 |</span>
+<span id="L35"></span>
+<span id="L36">检查器将会为每个基本块记录进入时拥有的引用，并且要求所有前驱在传参后提供相同的所有权。每一个拥有的引用都必须在当前路径上被转交或释放一次。借用不能越过所有者的最后一次使用。对于提前返回、模式失败和循环回边，检查器也会应用相同的条件。</span>
+<span id="L37"></span>
+<span id="L38">### 共享如何改变一次更新的成本</span>
+<span id="L39"></span>
+<span id="L40">```text</span>
+<span id="L41">Point :: union { Point(i32, i32) }</span>
+<span id="L42"></span>
+<span id="L43">shift :: match {</span>
+<span id="L44">    (dx, Point(x, y)) =&gt; Point(x + dx, y),</span>
+<span id="L45">}</span>
+<span id="L46"></span>
+<span id="L47">keepBoth :: (p) {</span>
+<span id="L48">    (p, shift(1, p))</span>
+<span id="L49">}</span>
+<span id="L50">```</span>
+<span id="L51"></span>
+<span id="L52">如果 `Point` 采用内联布局，那么 `shift` 只需计算新值。为了观察实际的堆对象复用，我们再看下面的链表函数。这个例子会保留尾部，并且只改变头部。</span>
+<span id="L53"></span>
+<span id="L54">```text</span>
+<span id="L55">bumpHead :: List(i32) -&gt; List(i32) {</span>
+<span id="L56">    (Nil)         =&gt; Nil,</span>
+<span id="L57">    (Cons(x, xs)) =&gt; Cons(x + 1, xs),</span>
+<span id="L58">}</span>
+<span id="L59">```</span>
+<span id="L60"></span>
+<span id="L61">| 调用前的状态 | 运行时将会执行的操作 | 调用后的可观察结果 |</span>
+<span id="L62">| --- | --- | --- |</span>
+<span id="L63">| `Cons` 节点只有当前引用，并且节点允许写入。 | 程序将会保留尾部字段并且更新头部，随后返回原有的存储。 | 新链表的首项将会增加一。 |</span>
+<span id="L64">| 另一个变量仍然持有同一节点。 | 程序将会保留尾部引用，分配一个新节点，并且释放当前调用持有的旧节点引用。 | 旧链表的首项将会保持原值，两个链表可以共享尾部。 |</span>
+<span id="L65">| 输入为 `Nil`。 | 程序将会返回空构造器。 | 程序无需分配链表节点。 |</span>
+<span id="L66"></span>
+<span id="L67">复用分析将会从一次释放开始寻找布局兼容的分配。候选存储必须满足大小、对齐、指针字段和分配器的要求，并且不能存在仍然有效的借用、固定地址要求或外部可见的别名。编译器会先读取仍然需要的字段，再释放作废的字段，最后写入新值。未使用的候选必须在离开所在分支前被释放。候选不得跨越未知调用、递归边或者循环回边。这样，复用优化就不会为了等待将来的分配而无限保留对象。</span>
+<span id="L68"></span>
+<span id="L69">### 循环引用、并发与外部资源</span>
+<span id="L70"></span>
+<span id="L71">因为单靠引用计数无法回收强引用环，所以安全内核将会要求托管对象的强引用关系保持无环。不可变构造器只能引用已经存在的值。递归函数组将会共享代码标识和外部捕获字段，函数环境不会保存指回自身的强引用。</span>
+<span id="L72"></span>
+<span id="L73">| 使用场景 | 语言将会提供的处理方式 |</span>
+<span id="L74">| --- | --- |</span>
+<span id="L75">| 图中存在回边。 | 标准库将会提供 `Graph(a)`。图将会统一拥有节点，边只会保存节点的槽位和版本号。复用槽位时，图会更新版本号，使用旧标识的查询将会返回 `None`。 |</span>
+<span id="L76">| 局部算法需要反复写入数组。 | 标准库将会通过限定作用域的构建器封装写入。类型检查器将会禁止构建器及其捕获环境逃逸，并且禁止把构建器本身存回托管数据。结束构建后，调用方将会得到不可变数组。 |</span>
+<span id="L77">| 多个线程需要读取同一对象。 | 运行时将会在发布前把可达的共享对象转换为线程安全的计数模式，并且在同步完成后才允许其他线程读取。未证明独占的共享对象将会禁止原地更新。 |</span>
+<span id="L78">| 程序需要管理文件和外部句柄。 | 作用域函数将会负责在正常返回和失败返回时关闭资源。类型检查器将会阻止句柄逃逸。资源释放的时机不会取决于最后一次引用优化。 |</span>
+<span id="L79"></span>
+<span id="L80">对于可能隐藏局部状态的回调、存在类型和协议字典，检查器将会追踪其捕获的作用域，并且在封装后继续保留该信息。跨线程发布只能传递满足共享条件的不可变值。运行时将会使用工作队列释放深链表，避免逐层递归析构耗尽机器栈。</span>
+<span id="L81"></span>
+<span id="L82">&lt;a id=&quot;allocation&quot;&gt;&lt;/a&gt;</span>
+<span id="L83">## 3. 程序员如何验证分配成本</span>
+<span id="L84"></span>
+<span id="L85">`@noalloc` 将会要求编译器证明所标注函数在调用期间不会执行堆分配。检查范围将会包括闭包、字典、失败路径和被调用函数。除非调用点已经证明独占，否则可能分配的共享分支也会导致检查失败。无法确定行为的外部调用需要可信的接口约束。编译器将会报告 `E601`，并且指出第一条无法证明的调用路径。</span>
+<span id="L86"></span>
+<span id="L87">因此，上面的 `bumpHead` 可以在独占输入上复用节点，但是它的通用入口不能直接承诺 `@noalloc`。如果程序员需要明确禁止分配，编译器就必须证明所有允许的输入都满足要求。工具还会分别报告栈上的环境、堆上的环境、引用复制和可能复用的位置。</span>
+<span id="L88"></span>
+<span id="L89">## 4. 显式 SIMD 与自动向量化</span>
+<span id="L90"></span>
+<span id="L91">标准库将会公开 `Simd(t, n)` 和 `Mask(n)`。这里的 `n` 必须是编译期已经确定的正整数，`t` 必须是支持的固定宽度整数或浮点数。向量算术将会逐通道执行，比较会产生掩码，`select` 将会按掩码选择结果。两侧的元素类型与通道数量必须一致。</span>
+<span id="L92"></span>
+<span id="L93">```text</span>
+<span id="L94">@noalloc</span>
+<span id="L95">pub affine4 :: f32 -&gt; f32 -&gt; Simd(f32, 4) -&gt; Simd(f32, 4) {</span>
+<span id="L96">    (gain, bias, v) =&gt; splat(gain) * v + splat(bias),</span>
+<span id="L97">}</span>
+<span id="L98"></span>
+<span id="L99">pub adjust :: f32 -&gt; f32 -&gt; Array(f32) -&gt; Array(f32) {</span>
+<span id="L100">    (gain, bias, xs) =&gt; xs.map(x =&gt; gain * x + bias),</span>
+<span id="L101">}</span>
+<span id="L102">```</span>
+<span id="L103"></span>
+<span id="L104">对于 `affine4`，类型检查器会从 `v` 推断两次 `splat` 的宽度。后端将会直接生成向量中间表示。下面的片段展示了已经广播系数之后的两次运算。具体指令将会由目标平台决定。</span>
+<span id="L105"></span>
+<span id="L106">```llvm</span>
+<span id="L107">%scaled = fmul &lt;4 x float&gt; %gain, %v</span>
+<span id="L108">%out = fadd &lt;4 x float&gt; %scaled, %bias</span>
+<span id="L109">```</span>
+<span id="L110"></span>
+<span id="L111">对于 `adjust`，编译器需要先选择数组的 `map` 实现并且内联回调。只有在证明迭代之间没有可观察的依赖、不会改变失败或不终止的顺序、不会越界并且收益足够时，编译器才会按目标宽度处理一组元素。最后不足一组的元素将会使用标量循环或保证不会访问越界地址的掩码操作。</span>
+<span id="L112"></span>
+<span id="L113">| 边界情况 | 编译器将会采用的规则 |</span>
+<span id="L114">| --- | --- |</span>
+<span id="L115">| 输入仍然被调用方共享。 | 数组实现将会使用独立输出。如果输入独占、布局兼容并且没有跨元素依赖，数组实现可以复用原缓冲区。 |</span>
+<span id="L116">| 加载位置没有足够的剩余元素。 | 安全的 `load` 将会返回 `None`。检查时会先验证偏移量，再计算剩余长度，从而避免偏移量加宽度时发生溢出。 |</span>
+<span id="L117">| 程序使用了固定宽度整数。 | 普通加减乘将会按位宽回绕。检查溢出的版本会显式返回 `Option`，饱和算术将会使用单独的函数。 |</span>
+<span id="L118">| 程序使用了浮点数。 | 默认运算将会保留乘法与加法各自的舍入，并且保留归约顺序。只有显式使用 `fma` 或者允许重排的归约接口时，编译器才会改变相应的数值语义。 |</span>
+<span id="L119">| 目标平台缺少对应的向量宽度。 | 后端将会尝试拆分为较窄的向量，然后才会使用标量实现。可移植构建可以逐个生成目标版本，并且在首次调用时选择受支持的版本。 |</span>
+<span id="L120">| 函数标注了 `@requireSimd`。 | 编译器将会检查指定目标版本中是否存在执行所要求运算的向量机器指令。只有标量实现时，编译器将会报告 `E602`。尾部处理仍然允许使用标量指令。 |</span>
+<span id="L121"></span>
+<span id="L122">这里的后端映射将会参考 [LLVM 的中间表示规范](https://llvm.org/docs/LangRef.html)。因为浮点归约改变运算顺序后可能改变结果，所以编译器将会遵循 [LLVM 的向量化说明](https://llvm.org/docs/Vectorizers.html)中关于顺序和重排的限制。程序员可以查看某个循环未被向量化的具体原因。</span>
+<span id="L123"></span>
+<span id="L124">## 5. 系统接口如何处理布局与外部调用</span>
+<span id="L125"></span>
+<span id="L126">普通代数数据类型的布局将会由编译器决定。需要与 C 交换数据时，程序员会通过 `@repr(C)` 明确指定结构体布局，并且使用 `extern &quot;C&quot;` 声明外部函数。下例中的 `unsafe` 块将会标记需要人工保证外部约定的区域。调用产生的 `FFI` 效果仍然会被记录在公开签名中。</span>
+<span id="L127"></span>
+<span id="L128">```text</span>
+<span id="L129">@repr(C)</span>
+<span id="L130">pub Size :: union { Size(u32, u32) }</span>
+<span id="L131"></span>
+<span id="L132">extern &quot;C&quot; device_size: u32 -&gt;{FFI} Size;</span>
+<span id="L133"></span>
+<span id="L134">pub query :: u32 -&gt;{FFI} Size {</span>
+<span id="L135">    (id) =&gt; unsafe { device_size(id) },</span>
+<span id="L136">}</span>
+<span id="L137">```</span>
+<span id="L138"></span>
+<span id="L139">外部接口将会以目标平台的 C 调用约定为准。对于 `u32 -&gt; u32 -&gt;{FFI} Size`，编译器将会把标有 `FFI` 的箭头作为实际调用的边界，收齐两个参数后才会调用 C 函数。此前的部分应用会由本语言的适配函数处理。`() -&gt;{FFI} Size` 将会对应没有参数的 C 函数。编译器不会把单个元组隐式拆成多个 C 参数。编译器会拒绝直接传递托管对象、未确定布局的泛型、普通闭包和没有明确表示的枚举。安全包装函数必须保证指针的有效范围、对齐、所有权和调用期限。长期保存的回调需要显式登记和注销，跨语言边界的失败需要转换为状态值。外部代码如果自行保存未登记的托管引用，运行时就无法保证内存安全。</span>
+<span id="L140"></span>
+<span id="L141">对于不依赖操作系统的目标，运行时将会允许宿主提供分配器和终止处理函数。只调用已经证明不分配且不依赖宿主服务的代码时，链接器应当能够移除堆管理和输入输出组件。这项能力将会通过目标文件的未解析符号和链接结果验证。</span>
+<span id="L142"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

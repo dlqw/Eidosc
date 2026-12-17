@@ -1,0 +1,153 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/parse/tokens.rs · Eidos</title><meta name="description" content="Eidos · src/parse/tokens.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+<link rel="alternate" hreflang="en" href="../../../en/source/src/parse/tokens.rs.html">
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/source/src/parse/tokens.rs.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/parse/tokens.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">//! A slice retains the original byte offsets. Separators nested in another</span>
+<span id="L2">//! group belong to that group, including groups inside a nested macro call.</span>
+<span id="L3">use super::*;</span>
+<span id="L4">use std::{collections::BTreeMap, ops::Range, sync::Arc};</span>
+<span id="L5"></span>
+<span id="L6">#[derive(Clone, Debug, PartialEq)]</span>
+<span id="L7">struct Lexeme {</span>
+<span id="L8">    at: usize,</span>
+<span id="L9">    text: String,</span>
+<span id="L10">    level: usize,</span>
+<span id="L11">}</span>
+<span id="L12"></span>
+<span id="L13">#[derive(Clone, Debug, PartialEq)]</span>
+<span id="L14">pub(crate) struct Tokens {</span>
+<span id="L15">    stream: Arc&lt;[Lexeme]&gt;,</span>
+<span id="L16">    range: Range&lt;usize&gt;,</span>
+<span id="L17">    end: usize,</span>
+<span id="L18">    pub names: BTreeMap&lt;String, String&gt;,</span>
+<span id="L19">    pub splices: BTreeMap&lt;String, Expr&gt;,</span>
+<span id="L20">}</span>
+<span id="L21"></span>
+<span id="L22">impl Parser&lt;'_&gt; {</span>
+<span id="L23">    pub(super) fn group(&amp;mut self) -&gt; Result&lt;Expr&gt; {</span>
+<span id="L24">        let at = self.at();</span>
+<span id="L25">        self.expect(&quot;{&quot;)?;</span>
+<span id="L26">        let mut expected = vec![];</span>
+<span id="L27">        let mut stream = vec![];</span>
+<span id="L28">        loop {</span>
+<span id="L29">            let pos = self.at();</span>
+<span id="L30">            let text = self.take();</span>
+<span id="L31">            let level = expected.len();</span>
+<span id="L32">            match text {</span>
+<span id="L33">                &quot;}&quot; if level == 0 =&gt; break,</span>
+<span id="L34">                &quot;&quot; =&gt; return self.err(&quot;E001&quot;, &quot;unterminated macro argument&quot;),</span>
+<span id="L35">                &quot;(&quot; =&gt; expected.push(&quot;)&quot;),</span>
+<span id="L36">                &quot;{&quot; =&gt; expected.push(&quot;}&quot;),</span>
+<span id="L37">                &quot;[&quot; =&gt; expected.push(&quot;]&quot;),</span>
+<span id="L38">                &quot;)&quot; | &quot;}&quot; | &quot;]&quot; if expected.pop() != Some(text) =&gt; {</span>
+<span id="L39">                    return Err(Error::new(&quot;E001&quot;, pos, &quot;mismatched macro delimiter&quot;));</span>
+<span id="L40">                }</span>
+<span id="L41">                _ =&gt; {}</span>
+<span id="L42">            }</span>
+<span id="L43">            stream.push(Lexeme {</span>
+<span id="L44">                at: pos,</span>
+<span id="L45">                text: text.into(),</span>
+<span id="L46">                level,</span>
+<span id="L47">            });</span>
+<span id="L48">        }</span>
+<span id="L49">        Ok(Expr::new(</span>
+<span id="L50">            at,</span>
+<span id="L51">            Node::Tokens(Box::new(Tokens {</span>
+<span id="L52">                range: 0..stream.len(),</span>
+<span id="L53">                stream: stream.into(),</span>
+<span id="L54">                end: self.tokens[self.pos - 1].at,</span>
+<span id="L55">                names: BTreeMap::new(),</span>
+<span id="L56">                splices: BTreeMap::new(),</span>
+<span id="L57">            })),</span>
+<span id="L58">        ))</span>
+<span id="L59">    }</span>
+<span id="L60">}</span>
+<span id="L61"></span>
+<span id="L62">impl Tokens {</span>
+<span id="L63">    pub(super) fn relocate(&amp;mut self, map: &amp;impl Fn(usize) -&gt; usize) {</span>
+<span id="L64">        self.end = map(self.end);</span>
+<span id="L65">        for token in Arc::make_mut(&amp;mut self.stream) {</span>
+<span id="L66">            token.at = map(token.at);</span>
+<span id="L67">        }</span>
+<span id="L68">    }</span>
+<span id="L69">    pub fn at(&amp;self) -&gt; usize {</span>
+<span id="L70">        self.items().first().map_or(self.end, |t| t.at)</span>
+<span id="L71">    }</span>
+<span id="L72">    fn items(&amp;self) -&gt; &amp;[Lexeme] {</span>
+<span id="L73">        &amp;self.stream[self.range.clone()]</span>
+<span id="L74">    }</span>
+<span id="L75">    pub fn text(&amp;self) -&gt; String {</span>
+<span id="L76">        self.items()</span>
+<span id="L77">            .iter()</span>
+<span id="L78">            .map(|t| t.text.as_str())</span>
+<span id="L79">            .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L80">            .join(&quot; &quot;)</span>
+<span id="L81">    }</span>
+<span id="L82">    pub fn len(&amp;self) -&gt; usize {</span>
+<span id="L83">        self.range.len()</span>
+<span id="L84">    }</span>
+<span id="L85">    pub fn splice_names(&amp;self) -&gt; impl Iterator&lt;Item = (&amp;String, usize)&gt; {</span>
+<span id="L86">        self.items()</span>
+<span id="L87">            .windows(2)</span>
+<span id="L88">            .filter(|pair| pair[0].text == &quot;$&quot;)</span>
+<span id="L89">            .map(|pair| (&amp;pair[1].text, pair[0].at))</span>
+<span id="L90">    }</span>
+<span id="L91">    pub fn split(&amp;self, separator: &amp;str) -&gt; Option&lt;(Self, Self)&gt; {</span>
+<span id="L92">        let index = self.range.clone().find(|&amp;i| {</span>
+<span id="L93">            let t = &amp;self.stream[i];</span>
+<span id="L94">            t.level == 0 &amp;&amp; t.text == separator &amp;&amp; !matches!(separator, &quot;(&quot; | &quot;{&quot; | &quot;[&quot;)</span>
+<span id="L95">        })?;</span>
+<span id="L96">        let mut left = self.clone();</span>
+<span id="L97">        left.range.end = index;</span>
+<span id="L98">        left.end = self.stream[index].at;</span>
+<span id="L99">        let mut right = self.clone();</span>
+<span id="L100">        right.range.start = index + 1;</span>
+<span id="L101">        Some((left, right))</span>
+<span id="L102">    }</span>
+<span id="L103">    pub fn expression(&amp;self) -&gt; Result&lt;Expr&gt; {</span>
+<span id="L104">        let mut tokens = self</span>
+<span id="L105">            .items()</span>
+<span id="L106">            .iter()</span>
+<span id="L107">            .map(|t| Token {</span>
+<span id="L108">                at: t.at,</span>
+<span id="L109">                text: &amp;t.text,</span>
+<span id="L110">            })</span>
+<span id="L111">            .collect::&lt;Vec&lt;_&gt;&gt;();</span>
+<span id="L112">        tokens.push(Token {</span>
+<span id="L113">            at: self.end,</span>
+<span id="L114">            text: &quot;&quot;,</span>
+<span id="L115">        });</span>
+<span id="L116">        let mut parser = Parser {</span>
+<span id="L117">            index: None,</span>
+<span id="L118">            tokens,</span>
+<span id="L119">            pos: 0,</span>
+<span id="L120">            depth: 0,</span>
+<span id="L121">        };</span>
+<span id="L122">        let e = parser.expr()?;</span>
+<span id="L123">        if !parser.peek().is_empty() {</span>
+<span id="L124">            return parser.err(&quot;E001&quot;, &quot;unexpected token after expression&quot;);</span>
+<span id="L125">        }</span>
+<span id="L126">        Ok(e)</span>
+<span id="L127">    }</span>
+<span id="L128">}</span>
+<span id="L129"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>

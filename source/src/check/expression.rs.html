@@ -1,0 +1,681 @@
+<!doctype html>
+<html data-theme="dark" lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>src/check/expression.rs · Eidos</title><meta name="description" content="Eidos · src/check/expression.rs">
+<link rel="icon" href="../../../assets/eidos.svg" type="image/svg+xml">
+<link rel="icon" href="../../../assets/eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
+
+<script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="../../../assets/style.css"><script defer src="../../../assets/site.js"></script>
+</head><body class="docs">
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap navbar">
+  <a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a>
+  <nav id="nav" aria-label="主导航"><a href="../../../playground.html">Playground</a><a href="../../../examples.html">示例</a><a href="../../../docs/compiler.html">文档</a><a href="../../../docs/api.html">标准库</a></nav>
+  <div class="tools">
+    <a class="language" href="../../../en/index.html" aria-label="English">EN</a>
+    <button id="theme" aria-label="切换深浅主题"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-sun" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-moon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 14.3A9 9 0 0 1 9.7 3.4a9 9 0 1 0 10.9 10.9Z"/></svg></button>
+    <a class="repo" href="https://github.com/dlqw/Eidosc" aria-label="GitHub"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.96-2.7-.96-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .68-.22 2.2.82A7.75 7.75 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.07-1.88 3.75-3.67 3.95.29.25.55.74.55 1.49v2.18c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-menu" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-close" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+</div></header>
+<main class="wrap source" id="main"><h1>src/check/expression.rs</h1><div class="command"><button class="copy" aria-label="复制代码" title="复制代码"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-copy" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></button><pre><code><span id="L1">use super::*;</span>
+<span id="L2">use crate::effects::Application;</span>
+<span id="L3"></span>
+<span id="L4">struct BindingStart {</span>
+<span id="L5">    effects: usize,</span>
+<span id="L6">    numbers: usize,</span>
+<span id="L7">    obligations: usize,</span>
+<span id="L8">}</span>
+<span id="L9"></span>
+<span id="L10">// Grouping is a property of a call, not of arbitrary tuple unification.</span>
+<span id="L11">fn argument_hint(f: &amp;Expr, width: usize, tuple: bool) -&gt; String {</span>
+<span id="L12">    let name = match &amp;f.node {</span>
+<span id="L13">        Node::Var(n) if !n.contains('#') =&gt; n.as_str(),</span>
+<span id="L14">        _ =&gt; &quot;f&quot;,</span>
+<span id="L15">    };</span>
+<span id="L16">    let fields = match width {</span>
+<span id="L17">        2 =&gt; &quot;x, y&quot;.to_owned(),</span>
+<span id="L18">        3 =&gt; &quot;x, y, z&quot;.to_owned(),</span>
+<span id="L19">        _ =&gt; (1..=width)</span>
+<span id="L20">            .map(|i| format!(&quot;x{i}&quot;))</span>
+<span id="L21">            .collect::&lt;Vec&lt;_&gt;&gt;()</span>
+<span id="L22">            .join(&quot;, &quot;),</span>
+<span id="L23">    };</span>
+<span id="L24">    if tuple {</span>
+<span id="L25">        format!(&quot;use {name}(({fields})) for one tuple&quot;)</span>
+<span id="L26">    } else {</span>
+<span id="L27">        format!(&quot;use {name}({fields}) for separate arguments&quot;)</span>
+<span id="L28">    }</span>
+<span id="L29">}</span>
+<span id="L30"></span>
+<span id="L31">impl Checker&lt;'_&gt; {</span>
+<span id="L32">    pub(super) fn expr(&amp;mut self, e: &amp;mut Expr, scope: &amp;Scope) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L33">        self.expr_in(e, scope, None, None)</span>
+<span id="L34">    }</span>
+<span id="L35"></span>
+<span id="L36">    pub(super) fn expr_in(</span>
+<span id="L37">        &amp;mut self,</span>
+<span id="L38">        e: &amp;mut Expr,</span>
+<span id="L39">        scope: &amp;Scope,</span>
+<span id="L40">        hint: Option&lt;&amp;Ty&gt;,</span>
+<span id="L41">        pending: Option&lt;&amp;mut Application&gt;,</span>
+<span id="L42">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L43">        // Delay a function argument's constraints until its caller has</span>
+<span id="L44">        // accounted for the bounds on the callback's inputs and result.</span>
+<span id="L45">        let nested = pending.filter(|_| matches!(hint, Some(Ty::Fn(..))));</span>
+<span id="L46">        let ty = self.pending_expr(e, scope, hint, nested)?;</span>
+<span id="L47">        if matches!(ty, Ty::Forall(..)) &amp;&amp; !hint.is_some_and(|h| h.alpha_equivalent(&amp;ty)) {</span>
+<span id="L48">            return Ok(self.open_result(e, ty));</span>
+<span id="L49">        }</span>
+<span id="L50">        Ok(ty)</span>
+<span id="L51">    }</span>
+<span id="L52"></span>
+<span id="L53">    pub(super) fn pending_expr(</span>
+<span id="L54">        &amp;mut self,</span>
+<span id="L55">        e: &amp;mut Expr,</span>
+<span id="L56">        scope: &amp;Scope,</span>
+<span id="L57">        hint: Option&lt;&amp;Ty&gt;,</span>
+<span id="L58">        pending: Option&lt;&amp;mut Application&gt;,</span>
+<span id="L59">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L60">        crate::recurse(|| {</span>
+<span id="L61">            let start = self.binding_start();</span>
+<span id="L62">            let ty = self.infer_expr(e, scope, hint, pending)?;</span>
+<span id="L63">            if let Some(expected @ Ty::Tuple(_)) = hint</span>
+<span id="L64">                &amp;&amp; expected.quantified()</span>
+<span id="L65">                &amp;&amp; Self::needs_pack(expected, &amp;ty)</span>
+<span id="L66">            {</span>
+<span id="L67">                return self.pack_tuple(e, expected, scope, start);</span>
+<span id="L68">            }</span>
+<span id="L69">            Ok(ty)</span>
+<span id="L70">        })</span>
+<span id="L71">        .map_err(|err| err.traced(&amp;e.expansion))</span>
+<span id="L72">    }</span>
+<span id="L73">    pub(super) fn alternative(</span>
+<span id="L74">        &amp;mut self,</span>
+<span id="L75">        join: &amp;mut crate::effects::Join,</span>
+<span id="L76">        value: Ty,</span>
+<span id="L77">        scope: &amp;Scope,</span>
+<span id="L78">        at: usize,</span>
+<span id="L79">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L80">        let fixed = if matches!(self.w.solver.resolve(&amp;value), Ty::Fn(..)) {</span>
+<span id="L81">            self.fixed_variables(scope)</span>
+<span id="L82">        } else {</span>
+<span id="L83">            Set::new()</span>
+<span id="L84">        };</span>
+<span id="L85">        join.push(&amp;mut self.w.solver, value, &amp;fixed, at)</span>
+<span id="L86">    }</span>
+<span id="L87">    fn infer_expr(</span>
+<span id="L88">        &amp;mut self,</span>
+<span id="L89">        e: &amp;mut Expr,</span>
+<span id="L90">        scope: &amp;Scope,</span>
+<span id="L91">        hint: Option&lt;&amp;Ty&gt;,</span>
+<span id="L92">        pending: Option&lt;&amp;mut Application&gt;,</span>
+<span id="L93">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L94">        if matches!(&amp;e.node,Node::Macro(n,_) if n.starts_with(&quot;::&quot;)) {</span>
+<span id="L95">            return self.typed_macro(e, scope);</span>
+<span id="L96">        }</span>
+<span id="L97">        let at = e.at;</span>
+<span id="L98">        let ty = match &amp;mut e.node {</span>
+<span id="L99">            Node::Var(n) =&gt; {</span>
+<span id="L100">                let start = self.obligations.len();</span>
+<span id="L101">                let ty = self.lookup(n, scope, at, pending)?;</span>
+<span id="L102">                if e.expansion.is_some() {</span>
+<span id="L103">                    for obligation in &amp;mut self.obligations[start..] {</span>
+<span id="L104">                        obligation.source = Some((at, e.expansion.clone()));</span>
+<span id="L105">                    }</span>
+<span id="L106">                }</span>
+<span id="L107">                ty</span>
+<span id="L108">            }</span>
+<span id="L109">            Node::Lit(x) =&gt; self.literal(x, at),</span>
+<span id="L110">            Node::Vector(_) =&gt; unreachable!(&quot;vector constants are materialized after checking&quot;),</span>
+<span id="L111">            Node::Tuple(xs) =&gt; self.tuple(xs, scope, hint)?,</span>
+<span id="L112">            Node::Array(xs) =&gt; {</span>
+<span id="L113">                let mut join = crate::effects::Join::default();</span>
+<span id="L114">                for x in xs {</span>
+<span id="L115">                    let actual = self.expr(x, scope)?;</span>
+<span id="L116">                    self.alternative(&amp;mut join, actual, scope, x.at)?</span>
+<span id="L117">                }</span>
+<span id="L118">                Ty::name(&quot;Array&quot;).app(join.finish(&amp;mut self.w.solver))</span>
+<span id="L119">            }</span>
+<span id="L120">            Node::Call(f, args) =&gt; self.call(f, args, scope, pending)?,</span>
+<span id="L121">            Node::Lambda(arms) =&gt; self.lambda(arms, scope, hint, at, pending)?,</span>
+<span id="L122">            Node::Op(op, x, y) =&gt; {</span>
+<span id="L123">                let left = self.expr(x, scope)?;</span>
+<span id="L124">                let right = self.expr(y, scope)?;</span>
+<span id="L125">                self.operator(op, left, right, scope, at)?</span>
+<span id="L126">            }</span>
+<span id="L127">            Node::Let(p, ann, v, body) =&gt; {</span>
+<span id="L128">                let inner = self.binding(p, ann, v, scope, &amp;e.expansion, at)?;</span>
+<span id="L129">                self.pending_expr(body, &amp;inner, hint, pending)?</span>
+<span id="L130">            }</span>
+<span id="L131">            Node::Unsafe(x) =&gt; {</span>
+<span id="L132">                let mut env = scope.clone();</span>
+<span id="L133">                env.ffi = true;</span>
+<span id="L134">                self.pending_expr(x, &amp;env, hint, pending)?</span>
+<span id="L135">            }</span>
+<span id="L136">            Node::Try(x) =&gt; self.propagate(x, scope, at)?,</span>
+<span id="L137">            Node::Macro(name, args) if name == &quot;pack&quot; =&gt; {</span>
+<span id="L138">                self.pack(args, scope, &amp;e.expansion, at)?</span>
+<span id="L139">            }</span>
+<span id="L140">            Node::Macro(name, args) =&gt; self.intrinsic(name, args, scope, at)?,</span>
+<span id="L141">            Node::Splice(_) | Node::Quote(_) | Node::Tokens(_) =&gt; {</span>
+<span id="L142">                return Err(Error::new(&quot;E502&quot;, at, &quot;syntax object outside macro&quot;));</span>
+<span id="L143">            }</span>
+<span id="L144">        };</span>
+<span id="L145">        e.ty = ty.clone();</span>
+<span id="L146">        Ok(ty)</span>
+<span id="L147">    }</span>
+<span id="L148">    fn binding_start(&amp;self) -&gt; BindingStart {</span>
+<span id="L149">        BindingStart {</span>
+<span id="L150">            effects: self.effects.len(),</span>
+<span id="L151">            numbers: self.numbers.len(),</span>
+<span id="L152">            obligations: self.obligations.len(),</span>
+<span id="L153">        }</span>
+<span id="L154">    }</span>
+<span id="L155"></span>
+<span id="L156">    fn needs_pack(expected: &amp;Ty, actual: &amp;Ty) -&gt; bool {</span>
+<span id="L157">        match (expected, actual) {</span>
+<span id="L158">            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() =&gt; {</span>
+<span id="L159">                xs.iter().zip(ys).any(|(x, y)| Self::needs_pack(x, y))</span>
+<span id="L160">            }</span>
+<span id="L161">            (Ty::Forall(..), _) =&gt; !expected.alpha_equivalent(actual),</span>
+<span id="L162">            _ =&gt; false,</span>
+<span id="L163">        }</span>
+<span id="L164">    }</span>
+<span id="L165"></span>
+<span id="L166">    // An already inferred product does not yet have the adapter tables</span>
+<span id="L167">    // required by a quantified field. Destructure once, then use the same</span>
+<span id="L168">    // generalization and escape checks as a source-level tuple literal.</span>
+<span id="L169">    fn pack_tuple(</span>
+<span id="L170">        &amp;mut self,</span>
+<span id="L171">        e: &amp;mut Expr,</span>
+<span id="L172">        expected: &amp;Ty,</span>
+<span id="L173">        scope: &amp;Scope,</span>
+<span id="L174">        start: BindingStart,</span>
+<span id="L175">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L176">        let Ty::Tuple(fields) = expected else {</span>
+<span id="L177">            unreachable!()</span>
+<span id="L178">        };</span>
+<span id="L179">        let at = e.at;</span>
+<span id="L180">        let (patterns, mut items): (Vec&lt;_&gt;, Vec&lt;_&gt;) = (0..fields.len())</span>
+<span id="L181">            .map(|i| {</span>
+<span id="L182">                let name = format!(&quot;#product.{}.{i}&quot;, scope.locals.len());</span>
+<span id="L183">                (Pat::Bind(name.clone()), Expr::var(at, name))</span>
+<span id="L184">            })</span>
+<span id="L185">            .unzip();</span>
+<span id="L186">        let mut pattern = Pat::Tuple(patterns);</span>
+<span id="L187">        let inner = self.introduce(&amp;mut pattern, &amp;e.ty, scope, at, start)?;</span>
+<span id="L188">        let ty = self.tuple(&amp;mut items, &amp;inner, Some(expected))?;</span>
+<span id="L189">        let mut body = Expr::new(at, Node::Tuple(items));</span>
+<span id="L190">        body.ty = ty.clone();</span>
+<span id="L191">        body.expansion = e.expansion.clone();</span>
+<span id="L192">        let input = std::mem::replace(e, Expr::new(at, Node::Tuple(vec![])));</span>
+<span id="L193">        e.expansion = input.expansion.clone();</span>
+<span id="L194">        e.ty = ty.clone();</span>
+<span id="L195">        e.node = Node::Let(pattern, None, Box::new(input), Box::new(body));</span>
+<span id="L196">        Ok(ty)</span>
+<span id="L197">    }</span>
+<span id="L198"></span>
+<span id="L199">    fn tuple(&amp;mut self, xs: &amp;mut [Expr], scope: &amp;Scope, hint: Option&lt;&amp;Ty&gt;) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L200">        let hints = match hint {</span>
+<span id="L201">            Some(Ty::Tuple(fields)) if fields.len() == xs.len() =&gt; fields.as_slice(),</span>
+<span id="L202">            _ =&gt; &amp;[],</span>
+<span id="L203">        };</span>
+<span id="L204">        let mut fields = Vec::with_capacity(xs.len());</span>
+<span id="L205">        for (k, x) in xs.iter_mut().enumerate() {</span>
+<span id="L206">            let start = self.numbers.len();</span>
+<span id="L207">            let hint = hints.get(k);</span>
+<span id="L208">            let ty = self.expr_in(x, scope, hint, None)?;</span>
+<span id="L209">            if let Some(scheme @ Ty::Forall(..)) = hint {</span>
+<span id="L210">                self.universal(scheme, &amp;ty, scope, start, x.at)?;</span>
+<span id="L211">                fields.push(scheme.clone());</span>
+<span id="L212">            } else {</span>
+<span id="L213">                fields.push(ty);</span>
+<span id="L214">            }</span>
+<span id="L215">        }</span>
+<span id="L216">        Ok(Ty::Tuple(fields))</span>
+<span id="L217">    }</span>
+<span id="L218"></span>
+<span id="L219">    pub(super) fn universal(</span>
+<span id="L220">        &amp;mut self,</span>
+<span id="L221">        scheme: &amp;Ty,</span>
+<span id="L222">        actual: &amp;Ty,</span>
+<span id="L223">        scope: &amp;Scope,</span>
+<span id="L224">        start: usize,</span>
+<span id="L225">        at: usize,</span>
+<span id="L226">    ) -&gt; Result&lt;()&gt; {</span>
+<span id="L227">        self.default_numbers(start)?;</span>
+<span id="L228">        let fixed = self.fixed_variables(scope);</span>
+<span id="L229">        self.w.solver.check_argument(scheme, actual, fixed, at)?;</span>
+<span id="L230">        self.record_scheme(scheme, actual);</span>
+<span id="L231">        Ok(())</span>
+<span id="L232">    }</span>
+<span id="L233"></span>
+<span id="L234">    fn record_scheme(&amp;mut self, scheme: &amp;Ty, actual: &amp;Ty) {</span>
+<span id="L235">        let vars = self.w.solver.resolve(actual).vars();</span>
+<span id="L236">        // A declared binder supplies the missing context of an empty</span>
+<span id="L237">        // literal, but free variables of its enclosing type do not.</span>
+<span id="L238">        let free = self.w.solver.resolve(scheme).vars();</span>
+<span id="L239">        self.instances</span>
+<span id="L240">            .explicit</span>
+<span id="L241">            .extend(vars.difference(&amp;free).cloned());</span>
+<span id="L242">        self.quantified.extend(vars);</span>
+<span id="L243">    }</span>
+<span id="L244"></span>
+<span id="L245">    fn lambda(</span>
+<span id="L246">        &amp;mut self,</span>
+<span id="L247">        arms: &amp;mut [Arm],</span>
+<span id="L248">        scope: &amp;Scope,</span>
+<span id="L249">        hint: Option&lt;&amp;Ty&gt;,</span>
+<span id="L250">        at: usize,</span>
+<span id="L251">        pending: Option&lt;&amp;mut Application&gt;,</span>
+<span id="L252">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L253">        let arity = arms[0].args.len();</span>
+<span id="L254">        // Only explicit universal binders can introduce a higher-rank</span>
+<span id="L255">        // parameter. Infer monotypes and the body's effects as usual.</span>
+<span id="L256">        let instantiated;</span>
+<span id="L257">        let hint = if let Some(Ty::Forall(_, body)) = hint {</span>
+<span id="L258">            instantiated = self.w.solver.named(body, &amp;mut Subst::new());</span>
+<span id="L259">            Some(&amp;instantiated)</span>
+<span id="L260">        } else {</span>
+<span id="L261">            hint</span>
+<span id="L262">        };</span>
+<span id="L263">        let (params, result) = hint</span>
+<span id="L264">            .filter(|ty| ty.quantified())</span>
+<span id="L265">            .map(|ty| ty.split(arity))</span>
+<span id="L266">            .unzip();</span>
+<span id="L267">        let mut ty = result</span>
+<span id="L268">            .filter(Ty::quantified)</span>
+<span id="L269">            .unwrap_or_else(|| self.w.solver.fresh());</span>
+<span id="L270">        for index in (0..arity).rev() {</span>
+<span id="L271">            let fx = if index + 1 == arity {</span>
+<span id="L272">                self.w.solver.fresh()</span>
+<span id="L273">            } else {</span>
+<span id="L274">                Ty::pure()</span>
+<span id="L275">            };</span>
+<span id="L276">            let input = params</span>
+<span id="L277">                .as_ref()</span>
+<span id="L278">                .and_then(|args| args.get(index))</span>
+<span id="L279">                .filter(|arg| arg.quantified())</span>
+<span id="L280">                .cloned()</span>
+<span id="L281">                .unwrap_or_else(|| self.w.solver.fresh());</span>
+<span id="L282">            ty = input.arrow(fx, ty);</span>
+<span id="L283">        }</span>
+<span id="L284">        self.arms(arms, &amp;ty, scope, at, false, pending)?;</span>
+<span id="L285">        Ok(ty)</span>
+<span id="L286">    }</span>
+<span id="L287"></span>
+<span id="L288">    pub(super) fn open_result(&amp;mut self, e: &amp;mut Expr, scheme: Ty) -&gt; Ty {</span>
+<span id="L289">        let Ty::Forall(_, body) = &amp;scheme else {</span>
+<span id="L290">            unreachable!()</span>
+<span id="L291">        };</span>
+<span id="L292">        let ty = self.w.solver.named(body, &amp;mut Subst::new());</span>
+<span id="L293">        let mut result = Expr::var(e.at, &quot;#result&quot;);</span>
+<span id="L294">        result.ty = ty.clone();</span>
+<span id="L295">        let input = std::mem::replace(e, Expr::new(e.at, Node::Tuple(vec![])));</span>
+<span id="L296">        e.expansion = input.expansion.clone();</span>
+<span id="L297">        e.node = Node::Let(</span>
+<span id="L298">            Pat::Bind(&quot;#result&quot;.into()),</span>
+<span id="L299">            None,</span>
+<span id="L300">            Box::new(input),</span>
+<span id="L301">            Box::new(result),</span>
+<span id="L302">        );</span>
+<span id="L303">        e.ty = ty.clone();</span>
+<span id="L304">        ty</span>
+<span id="L305">    }</span>
+<span id="L306"></span>
+<span id="L307">    fn call(</span>
+<span id="L308">        &amp;mut self,</span>
+<span id="L309">        f: &amp;mut Expr,</span>
+<span id="L310">        args: &amp;mut Vec&lt;Expr&gt;,</span>
+<span id="L311">        scope: &amp;Scope,</span>
+<span id="L312">        pending: Option&lt;&amp;mut Application&gt;,</span>
+<span id="L313">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L314">        let mut rows = Application::default();</span>
+<span id="L315">        let mut before_inference = None;</span>
+<span id="L316">        let mut t = self.pending_expr(f, scope, None, Some(&amp;mut rows))?;</span>
+<span id="L317">        if matches!(t, Ty::Forall(..)) {</span>
+<span id="L318">            t = self.open_result(f, t);</span>
+<span id="L319">        }</span>
+<span id="L320">        let mut i = 0;</span>
+<span id="L321">        while i &lt; args.len() {</span>
+<span id="L322">            if matches!(t, Ty::Forall(..)) {</span>
+<span id="L323">                // The next argument applies to the returned value. Keep</span>
+<span id="L324">                // the producer and all prefix arguments before that use.</span>
+<span id="L325">                let prefix = args.drain(..i).collect();</span>
+<span id="L326">                let callee = std::mem::replace(f, Expr::new(f.at, Node::Tuple(vec![])));</span>
+<span id="L327">                *f = callee.call(prefix);</span>
+<span id="L328">                f.ty = t.clone();</span>
+<span id="L329">                t = self.open_result(f, t);</span>
+<span id="L330">                i = 0;</span>
+<span id="L331">            }</span>
+<span id="L332">            let count = args.len();</span>
+<span id="L333">            let x = &amp;mut args[i];</span>
+<span id="L334">            let start = self.numbers.len();</span>
+<span id="L335">            let hint = match &amp;t {</span>
+<span id="L336">                Ty::Fn(input, _, _) =&gt; Some(input.as_ref()),</span>
+<span id="L337">                _ =&gt; None,</span>
+<span id="L338">            };</span>
+<span id="L339">            let actual = self.expr_in(x, scope, hint, Some(&amp;mut rows))?;</span>
+<span id="L340">            let (input, eff, out) = match self.w.solver.resolve(&amp;t) {</span>
+<span id="L341">                Ty::Fn(i, e, o) =&gt; (*i, *e, *o),</span>
+<span id="L342">                Ty::Var(_) =&gt; {</span>
+<span id="L343">                    let s = &amp;mut self.w.solver;</span>
+<span id="L344">                    let (eff, out) = (s.fresh(), s.fresh());</span>
+<span id="L345">                    s.unify(&amp;t, &amp;actual.clone().arrow(eff.clone(), out.clone()), x.at)?;</span>
+<span id="L346">                    (actual.clone(), eff, out)</span>
+<span id="L347">                }</span>
+<span id="L348">                t =&gt; {</span>
+<span id="L349">                    return Err(Error::new(</span>
+<span id="L350">                        &quot;E201&quot;,</span>
+<span id="L351">                        x.at,</span>
+<span id="L352">                        format!(&quot;cannot apply another argument to {t}&quot;),</span>
+<span id="L353">                    ));</span>
+<span id="L354">                }</span>
+<span id="L355">            };</span>
+<span id="L356">            if matches!(input, Ty::Forall(..)) {</span>
+<span id="L357">                // Outer literals may still acquire a type from a later argument.</span>
+<span id="L358">                self.default_numbers(start)?;</span>
+<span id="L359">                let mut fixed = self.fixed_variables(scope);</span>
+<span id="L360">                fixed.extend(self.w.solver.resolve(&amp;out).vars());</span>
+<span id="L361">                fixed.extend(self.w.solver.resolve(&amp;eff).vars());</span>
+<span id="L362">                rows.accept_scheme(&amp;mut self.w.solver, &amp;input, &amp;actual, fixed, x.at)?;</span>
+<span id="L363">                self.record_scheme(&amp;input, &amp;actual);</span>
+<span id="L364">            } else {</span>
+<span id="L365">                // An unknown callback may acquire the callee's row</span>
+<span id="L366">                // variables in contravariant positions. They are still</span>
+<span id="L367">                // inference variables, not captured rows of the caller.</span>
+<span id="L368">                if matches!(input, Ty::Fn(..)) &amp;&amp; matches!(actual, Ty::Var(_)) {</span>
+<span id="L369">                    before_inference.get_or_insert_with(|| self.fixed_variables(scope));</span>
+<span id="L370">                }</span>
+<span id="L371">                // Numeric literals are normally defaulted after the whole group.</span>
+<span id="L372">                // A literal can never be a tuple. Report the grouping while the</span>
+<span id="L373">                // callee and argument positions are still available.</span>
+<span id="L374">                if i == 0</span>
+<span id="L375">                    &amp;&amp; let Ty::Tuple(fields) = &amp;input</span>
+<span id="L376">                    &amp;&amp; fields.len() &gt;= 2</span>
+<span id="L377">                    &amp;&amp; matches!(x.node, Node::Lit(_))</span>
+<span id="L378">                {</span>
+<span id="L379">                    let hint = argument_hint(f, fields.len(), true);</span>
+<span id="L380">                    if count &gt; 1 &amp;&amp; !matches!(out, Ty::Fn(..) | Ty::Var(_) | Ty::Forall(..)) {</span>
+<span id="L381">                        return Err(Error::new(</span>
+<span id="L382">                            &quot;E201&quot;,</span>
+<span id="L383">                            args[1].at,</span>
+<span id="L384">                            format!(&quot;cannot apply another argument to {out} ({hint})&quot;),</span>
+<span id="L385">                        ));</span>
+<span id="L386">                    }</span>
+<span id="L387">                    return Err(Error::new(</span>
+<span id="L388">                        &quot;E202&quot;,</span>
+<span id="L389">                        x.at,</span>
+<span id="L390">                        format!(&quot;expected {input}, found a literal ({hint})&quot;),</span>
+<span id="L391">                    ));</span>
+<span id="L392">                }</span>
+<span id="L393">                rows.accept(&amp;mut self.w.solver, &amp;input, &amp;actual, x.at)</span>
+<span id="L394">                    .map_err(|mut err| {</span>
+<span id="L395">                        if i == 0 &amp;&amp; err.code == &quot;E202&quot; {</span>
+<span id="L396">                            let hint = match (&amp;input, &amp;actual) {</span>
+<span id="L397">                                (Ty::Tuple(_), Ty::Tuple(_)) =&gt; None,</span>
+<span id="L398">                                (Ty::Tuple(fields), _) if fields.len() &gt;= 2 =&gt; {</span>
+<span id="L399">                                    Some(argument_hint(f, fields.len(), true))</span>
+<span id="L400">                                }</span>
+<span id="L401">                                (_, Ty::Tuple(fields))</span>
+<span id="L402">                                    if fields.len() &gt;= 2</span>
+<span id="L403">                                        &amp;&amp; count == 1</span>
+<span id="L404">                                        &amp;&amp; t.split(fields.len()).0.len() == fields.len() =&gt;</span>
+<span id="L405">                                {</span>
+<span id="L406">                                    Some(argument_hint(f, fields.len(), false))</span>
+<span id="L407">                                }</span>
+<span id="L408">                                _ =&gt; None,</span>
+<span id="L409">                            };</span>
+<span id="L410">                            if let Some(hint) = hint {</span>
+<span id="L411">                                err.message.push_str(&amp;format!(&quot; ({hint})&quot;));</span>
+<span id="L412">                            }</span>
+<span id="L413">                        }</span>
+<span id="L414">                        err</span>
+<span id="L415">                    })?;</span>
+<span id="L416">            }</span>
+<span id="L417">            self.effects.push(eff);</span>
+<span id="L418">            t = out;</span>
+<span id="L419">            i += 1;</span>
+<span id="L420">        }</span>
+<span id="L421">        if !rows.is_empty() {</span>
+<span id="L422">            let fixed = self.fixed_variables(scope);</span>
+<span id="L423">            let fixed = rows.preserve_inputs(&amp;self.w.solver, &amp;fixed, before_inference.as_ref());</span>
+<span id="L424">            rows.finish(&amp;mut self.w.solver, &amp;t, fixed, pending)?;</span>
+<span id="L425">        }</span>
+<span id="L426">        Ok(t)</span>
+<span id="L427">    }</span>
+<span id="L428"></span>
+<span id="L429">    fn operator(&amp;mut self, op: &amp;str, left: Ty, right: Ty, scope: &amp;Scope, at: usize) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L430">        Ok(if op == &quot;orelse&quot; {</span>
+<span id="L431">            let s = &amp;mut self.w.solver;</span>
+<span id="L432">            let elem = s.fresh();</span>
+<span id="L433">            s.unify(&amp;Ty::name(&quot;Option&quot;).app(elem.clone()), &amp;left, at)?;</span>
+<span id="L434">            let mut join = crate::effects::Join::default();</span>
+<span id="L435">            join.push(s, elem, &amp;Set::new(), at)?;</span>
+<span id="L436">            self.alternative(&amp;mut join, right, scope, at)?;</span>
+<span id="L437">            join.finish(&amp;mut self.w.solver)</span>
+<span id="L438">        } else {</span>
+<span id="L439">            self.w.solver.unify(&amp;left, &amp;right, at)?;</span>
+<span id="L440">            match op {</span>
+<span id="L441">                &quot;&amp;&amp;&quot; | &quot;||&quot; =&gt; {</span>
+<span id="L442">                    self.w.solver.unify(&amp;Ty::name(&quot;bool&quot;), &amp;left, at)?;</span>
+<span id="L443">                    left</span>
+<span id="L444">                }</span>
+<span id="L445">                &quot;==&quot; | &quot;!=&quot; | &quot;&lt;&quot; | &quot;&gt;&quot; | &quot;&lt;=&quot; | &quot;&gt;=&quot; =&gt; {</span>
+<span id="L446">                    let t = self.w.solver.resolve(&amp;left);</span>
+<span id="L447">                    if t.root() == &quot;Simd&quot; {</span>
+<span id="L448">                        Ty::name(&quot;Mask&quot;).app(t.parts().1[1].clone())</span>
+<span id="L449">                    } else {</span>
+<span id="L450">                        let class = if matches!(op, &quot;==&quot; | &quot;!=&quot;) {</span>
+<span id="L451">                            comparison::EQUALITY</span>
+<span id="L452">                        } else {</span>
+<span id="L453">                            comparison::ORDER</span>
+<span id="L454">                        };</span>
+<span id="L455">                        self.obligations.extend(</span>
+<span id="L456">                            self.w</span>
+<span id="L457">                                .comparison(class, &amp;t, at)?</span>
+<span id="L458">                                .into_iter()</span>
+<span id="L459">                                .map(Obligation::from),</span>
+<span id="L460">                        );</span>
+<span id="L461">                        Ty::name(&quot;bool&quot;)</span>
+<span id="L462">                    }</span>
+<span id="L463">                }</span>
+<span id="L464">                _ =&gt; {</span>
+<span id="L465">                    self.obligations.push((&quot;Num&quot;.into(), left.clone()).into());</span>
+<span id="L466">                    left</span>
+<span id="L467">                }</span>
+<span id="L468">            }</span>
+<span id="L469">        })</span>
+<span id="L470">    }</span>
+<span id="L471"></span>
+<span id="L472">    fn binding(</span>
+<span id="L473">        &amp;mut self,</span>
+<span id="L474">        p: &amp;mut Pat,</span>
+<span id="L475">        ann: &amp;mut Option&lt;Ty&gt;,</span>
+<span id="L476">        v: &amp;mut Expr,</span>
+<span id="L477">        scope: &amp;Scope,</span>
+<span id="L478">        origin: &amp;OriginTrace,</span>
+<span id="L479">        at: usize,</span>
+<span id="L480">    ) -&gt; Result&lt;Scope&gt; {</span>
+<span id="L481">        let start = self.binding_start();</span>
+<span id="L482">        if let Some(t2) = ann {</span>
+<span id="L483">            let module = origin.as_ref().map_or(&amp;self.module, |x| &amp;x.module);</span>
+<span id="L484">            *t2 = self.w.resolve_type(t2, module, false, at)?;</span>
+<span id="L485">            // Resolve outer type parameters in their declaring scope.</span>
+<span id="L486">            // Other free names share one inference variable per annotation.</span>
+<span id="L487">            // Explicit binders shadow both sets, including in field types.</span>
+<span id="L488">            *t2 = self.w.solver.named(t2, &amp;mut self.parameters.clone());</span>
+<span id="L489">            if self.parameters.is_empty() || t2.vars().is_empty() {</span>
+<span id="L490">                self.w.kind(t2, &amp;crate::kind::Kind::Type, &amp;[], at)?;</span>
+<span id="L491">            } else {</span>
+<span id="L492">                let symbol = &amp;self.w.names[self.definition];</span>
+<span id="L493">                let combined = Ty::Tuple(vec![symbol.ty.clone(), t2.clone()]);</span>
+<span id="L494">                self.w</span>
+<span id="L495">                    .kind(&amp;combined, &amp;crate::kind::Kind::Type, &amp;symbol.bounds, at)?;</span>
+<span id="L496">            }</span>
+<span id="L497">            if let Some(trace) = &amp;mut self.trace {</span>
+<span id="L498">                trace.dynamic_types(t2);</span>
+<span id="L499">            }</span>
+<span id="L500">        }</span>
+<span id="L501">        let mut pending = Application::default();</span>
+<span id="L502">        let mut t = if matches!(p, Pat::Bind(_)) {</span>
+<span id="L503">            self.pending_expr(</span>
+<span id="L504">                v,</span>
+<span id="L505">                scope,</span>
+<span id="L506">                ann.as_ref(),</span>
+<span id="L507">                matches!(ann, None | Some(Ty::Fn(..))).then_some(&amp;mut pending),</span>
+<span id="L508">            )?</span>
+<span id="L509">        } else {</span>
+<span id="L510">            self.expr_in(v, scope, ann.as_ref(), Some(&amp;mut pending))?</span>
+<span id="L511">        };</span>
+<span id="L512">        if let Some(t2) = ann {</span>
+<span id="L513">            if matches!(t2, Ty::Forall(..)) {</span>
+<span id="L514">                // Check a local universal signature at its definition, even</span>
+<span id="L515">                // when all uses happen to request the same concrete type.</span>
+<span id="L516">                self.universal(t2, &amp;t, scope, start.numbers, at)?;</span>
+<span id="L517">            } else if !pending.is_empty() {</span>
+<span id="L518">                pending.accept(&amp;mut self.w.solver, t2, &amp;t, at)?;</span>
+<span id="L519">                let fixed = self.fixed_variables(scope);</span>
+<span id="L520">                std::mem::take(&amp;mut pending).solve(&amp;mut self.w.solver, &amp;Ty::unit(), &amp;fixed)?;</span>
+<span id="L521">            } else {</span>
+<span id="L522">                self.w.solver.accept(t2, &amp;t, at)?;</span>
+<span id="L523">            }</span>
+<span id="L524">            t = t2.clone();</span>
+<span id="L525">        }</span>
+<span id="L526">        let mut inner = self.introduce(p, &amp;t, scope, at, start)?;</span>
+<span id="L527">        if !pending.is_empty() {</span>
+<span id="L528">            if let Pat::Bind(name) = p</span>
+<span id="L529">                &amp;&amp; let Some(local) = inner.locals.get_mut(name)</span>
+<span id="L530">                &amp;&amp; !local.parameters.is_empty()</span>
+<span id="L531">            {</span>
+<span id="L532">                local.rows = pending;</span>
+<span id="L533">            } else {</span>
+<span id="L534">                let fixed = self.fixed_variables(scope);</span>
+<span id="L535">                pending.solve(&amp;mut self.w.solver, &amp;t, &amp;fixed)?;</span>
+<span id="L536">            }</span>
+<span id="L537">        }</span>
+<span id="L538">        Ok(inner)</span>
+<span id="L539">    }</span>
+<span id="L540"></span>
+<span id="L541">    fn introduce(</span>
+<span id="L542">        &amp;mut self,</span>
+<span id="L543">        p: &amp;mut Pat,</span>
+<span id="L544">        t: &amp;Ty,</span>
+<span id="L545">        scope: &amp;Scope,</span>
+<span id="L546">        at: usize,</span>
+<span id="L547">        start: BindingStart,</span>
+<span id="L548">    ) -&gt; Result&lt;Scope&gt; {</span>
+<span id="L549">        let mut inner = scope.clone();</span>
+<span id="L550">        self.pattern(p, t, &amp;mut inner, at, &amp;mut Set::new())?;</span>
+<span id="L551">        if !p.irrefutable() {</span>
+<span id="L552">            return Err(Error::new(</span>
+<span id="L553">                &quot;E102&quot;,</span>
+<span id="L554">                at,</span>
+<span id="L555">                &quot;a local binding must be irrefutable&quot;,</span>
+<span id="L556">            ));</span>
+<span id="L557">        }</span>
+<span id="L558">        if self.effects[start.effects..]</span>
+<span id="L559">            .iter()</span>
+<span id="L560">            .all(|x| self.w.solver.resolve(x) == Ty::pure())</span>
+<span id="L561">        {</span>
+<span id="L562">            self.generalize(p, scope, &amp;mut inner, start.numbers, start.obligations);</span>
+<span id="L563">        }</span>
+<span id="L564">        Ok(inner)</span>
+<span id="L565">    }</span>
+<span id="L566"></span>
+<span id="L567">    fn propagate(&amp;mut self, x: &amp;mut Expr, scope: &amp;Scope, at: usize) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L568">        if scope.guard {</span>
+<span id="L569">            return Err(Error::new(&quot;E305&quot;, at, &quot;cannot return from a guard&quot;));</span>
+<span id="L570">        }</span>
+<span id="L571">        let t = self.expr(x, scope)?;</span>
+<span id="L572">        // Both sides share a unary constructor (including Result's</span>
+<span id="L573">        // error type). The callback body can determine it later.</span>
+<span id="L574">        let solver = &amp;mut self.w.solver;</span>
+<span id="L575">        let container = solver.fresh();</span>
+<span id="L576">        let value = solver.fresh();</span>
+<span id="L577">        let other = solver.fresh();</span>
+<span id="L578">        solver</span>
+<span id="L579">            .unify(&amp;container.clone().app(value.clone()), &amp;t, at)</span>
+<span id="L580">            .map_err(|_| Error::new(&quot;E305&quot;, at, &quot;? requires Option or Result&quot;))?;</span>
+<span id="L581">        solver.unify(scope.output.as_ref().unwrap(), &amp;container.app(other), at)?;</span>
+<span id="L582">        Ok(value)</span>
+<span id="L583">    }</span>
+<span id="L584"></span>
+<span id="L585">    fn pack(</span>
+<span id="L586">        &amp;mut self,</span>
+<span id="L587">        args: &amp;mut [Expr],</span>
+<span id="L588">        scope: &amp;Scope,</span>
+<span id="L589">        origin: &amp;OriginTrace,</span>
+<span id="L590">        at: usize,</span>
+<span id="L591">    ) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L592">        let [class, value] = args else {</span>
+<span id="L593">            return Err(Error::new(&quot;E301&quot;, at, &quot;use @pack(Protocol, value)&quot;));</span>
+<span id="L594">        };</span>
+<span id="L595">        let Node::Var(n) = &amp;mut class.node else {</span>
+<span id="L596">            return Err(Error::new(&quot;E301&quot;, at, &quot;expected protocol name&quot;));</span>
+<span id="L597">        };</span>
+<span id="L598">        let module = origin.as_ref().map_or(&amp;self.module, |x| &amp;x.module);</span>
+<span id="L599">        *n = self.w.protocol_name(n, module, false, at)?;</span>
+<span id="L600">        self.w</span>
+<span id="L601">            .protocol_name(&amp;format!(&quot;::{n}&quot;), &amp;self.module, false, at)?;</span>
+<span id="L602">        self.w.dynamic(n, at)?;</span>
+<span id="L603">        if let Some(trace) = &amp;mut self.trace {</span>
+<span id="L604">            trace.protocol(n);</span>
+<span id="L605">        }</span>
+<span id="L606">        let ty = self.expr(value, scope)?;</span>
+<span id="L607">        let slot = (n.clone(), ty);</span>
+<span id="L608">        let proto = &amp;self.w.protocols[n];</span>
+<span id="L609">        self.obligations.push(slot.clone().into());</span>
+<span id="L610">        for method in proto.methods.values().filter(|m| !m.requires.is_empty()) {</span>
+<span id="L611">            let specialized = method.for_receiver(&amp;proto.param, &amp;slot.1);</span>
+<span id="L612">            self.obligations.extend(</span>
+<span id="L613">                specialized</span>
+<span id="L614">                    .requires</span>
+<span id="L615">                    .into_iter()</span>
+<span id="L616">                    .map(|bound| Obligation::method(&amp;slot, bound)),</span>
+<span id="L617">            );</span>
+<span id="L618">        }</span>
+<span id="L619">        Ok(Ty::name(&quot;dyn&quot;).app(Ty::name(&amp;*n)))</span>
+<span id="L620">    }</span>
+<span id="L621"></span>
+<span id="L622">    fn intrinsic(&amp;mut self, name: &amp;str, args: &amp;mut [Expr], scope: &amp;Scope, at: usize) -&gt; Result&lt;Ty&gt; {</span>
+<span id="L623">        if args.len() != 1 {</span>
+<span id="L624">            return Err(Error::new(&quot;E502&quot;, at, &quot;expected one typed argument&quot;));</span>
+<span id="L625">        }</span>
+<span id="L626">        let before = self.effects.len();</span>
+<span id="L627">        let t = self.expr(&amp;mut args[0], scope)?;</span>
+<span id="L628">        Ok(if name == &quot;eval&quot; {</span>
+<span id="L629">            if let Some(name) = crate::ir::free_names(&amp;args[0])</span>
+<span id="L630">                .iter()</span>
+<span id="L631">                .find(|name| scope.locals.contains_key(*name))</span>
+<span id="L632">            {</span>
+<span id="L633">                return Err(Error::new(</span>
+<span id="L634">                    &quot;E504&quot;,</span>
+<span id="L635">                    at,</span>
+<span id="L636">                    format!(&quot;constant expression captures runtime binding {name}&quot;),</span>
+<span id="L637">                ));</span>
+<span id="L638">            }</span>
+<span id="L639">            for e in self.effects.drain(before..) {</span>
+<span id="L640">                self.w.solver.unify(&amp;e, &amp;Ty::pure(), at)?</span>
+<span id="L641">            }</span>
+<span id="L642">            t</span>
+<span id="L643">        } else {</span>
+<span id="L644">            Ty::name(&quot;Text&quot;)</span>
+<span id="L645">        })</span>
+<span id="L646">    }</span>
+<span id="L647">}</span>
+<span id="L648">impl Pat {</span>
+<span id="L649">    pub(crate) fn irrefutable(&amp;self) -&gt; bool {</span>
+<span id="L650">        match self {</span>
+<span id="L651">            Pat::Bind(_) =&gt; true,</span>
+<span id="L652">            Pat::Tuple(xs) =&gt; xs.iter().all(Pat::irrefutable),</span>
+<span id="L653">            _ =&gt; false,</span>
+<span id="L654">        }</span>
+<span id="L655">    }</span>
+<span id="L656">}</span>
+<span id="L657"></span></code></pre></div></main>
+<footer><div class="wrap"><a class="brand" href="../../../index.html" aria-label="Eidos"><img class="day" alt="Eidos" src="../../../assets/eidos-lockup.svg"><img class="night" alt="Eidos" src="../../../assets/eidos-lockup-dark.svg"></a><span>eidosc 1.0.0</span><a href="https://github.com/dlqw/Eidosc/issues">反馈问题<svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" class="i-out" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><a href="#main">回到顶部</a></div></footer>
+<div id="notice" role="status" aria-live="polite"></div>
+</body></html>
