@@ -16,6 +16,29 @@ const dist = 'website/dist/'
 const html = read(dist + 'index.html')
 const english = read(dist + 'en/index.html')
 
+test('Sitemap lists canonical pages with reciprocal language links', () => {
+  const base = 'https://rdququ.top/Eidosc/'
+  const urls = [...read(dist + 'sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1])
+  const expected = ['', 'en/'].flatMap(prefix => [
+    '', 'playground.html', 'examples.html',
+    ...readdirSync(join(root, dist, prefix, 'docs')).filter(f => f.endsWith('.html')).map(f => 'docs/' + f),
+  ].map(path => base + prefix + path))
+  assert.deepEqual(urls.sort(), expected.sort())
+  const load = url => read(dist + url.slice(base.length) + (url.endsWith('/') ? 'index.html' : ''))
+  for (const url of urls) {
+    const body = load(url)
+    assert.ok(body.includes(`<link rel="canonical" href="${url}">`), url)
+    const links = body.match(/<link rel="alternate" hreflang="[^"]+" href="[^"]+">/g) || []
+    if (!links.length && url.includes('/docs/')) continue
+    assert.equal(links.length, 2)
+    for (const link of links) {
+      const target = link.match(/href="([^"]+)"/)[1]
+      assert.ok(urls.includes(target))
+      for (const peer of links) assert.ok(load(target).includes(peer), target)
+    }
+  }
+})
+
 test('Local links in the READMEs and website guides resolve', () => {
   for (const file of ['README.md', 'README.zh-CN.md', 'website/README.md', 'website/README.en.md']) {
     const content = read(file)

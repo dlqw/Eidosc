@@ -8,7 +8,13 @@ import { zipSync } from 'fflate'
 const root = join(import.meta.dirname, '../..')
 const read = (path) => fs.readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n')
 const version = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
+const siteRoot = 'https://rdququ.top/Eidosc/'
+const canonical = (path) => new URL(path.replace(/(^|\/)index\.html$/, '$1'), siteRoot).href
+const sitemap = []
 function write(path, content) {
+  if (path.endsWith('.html') && !/^(en\/)?source\//.test(path)) {
+    sitemap.push('  <url><loc>' + esc(canonical(path)) + '</loc></url>')
+  }
   const file = join(root, 'website/dist', path)
   fs.mkdirSync(join(file, '..'), { recursive: true })
   fs.writeFileSync(file, content)
@@ -60,7 +66,7 @@ function copyButton(en) {
   return `<button class="copy" aria-label="${title}" title="${title}">${icon('copy')}${icon('done')}</button>`
 }
 
-function page({ en = false, base = '', title, description, body, alternate, doc = false }) {
+function page({ path, en = false, base = '', title, description, body, alternate, doc = false }) {
   const t = (zh, eng) => (en ? eng : zh)
   const local = base + (en ? 'en/' : '')
   const home = local + 'index.html'
@@ -71,6 +77,8 @@ function page({ en = false, base = '', title, description, body, alternate, doc 
     [local + 'docs/compiler.html', t('文档', 'Documentation')],
     [local + 'docs/api.html', t('标准库', 'Standard library')],
   ]
+  const url = canonical((en ? 'en/' : '') + path)
+  const otherUrl = alternate && canonical(new URL(alternate, url).href)
   const brand = `<a class="brand" href="${home}" aria-label="Eidos"><img class="day" alt="Eidos" src="${site}eidos-lockup.svg"><img class="night" alt="Eidos" src="${site}eidos-lockup-dark.svg"></a>`
   return `<!doctype html>
 <html data-theme="dark" lang="${en ? 'en' : 'zh-CN'}"><head>
@@ -78,7 +86,9 @@ function page({ en = false, base = '', title, description, body, alternate, doc 
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}">
 <link rel="icon" href="${site}eidos.svg" type="image/svg+xml">
 <link rel="icon" href="${site}eidos-dark.svg" type="image/svg+xml" media="(prefers-color-scheme:dark)">
-${alternate ? `<link rel="alternate" hreflang="${en ? 'zh-CN' : 'en'}" href="${alternate}">` : ''}
+<link rel="canonical" href="${esc(url)}">
+${alternate ? `<link rel="alternate" hreflang="zh-CN" href="${esc(en ? otherUrl : url)}">
+<link rel="alternate" hreflang="en" href="${esc(en ? url : otherUrl)}">` : ''}
 <script>try{const t=localStorage.getItem('eidos-theme');if(t==='light')document.documentElement.dataset.theme='light'}catch{}</script>
 <link rel="stylesheet" href="${site}style.css">${doc ? '' : `<script defer src="${site}runner.js"></script>`}<script defer src="${site}site.js"></script>${doc ? '' : `<script defer src="${site}flow.js"></script>`}
 </head><body${doc ? ' class="docs"' : ''}>
@@ -252,6 +262,7 @@ function examplePage(en) {
     )
     .join('')
   return page({
+    path: 'examples.html',
     en,
     doc: true,
     base: en ? '../' : '',
@@ -406,6 +417,7 @@ function homepage(en) {
   const resources = `<section class="wrap spread resources"><h2>${t('文档', 'Guides')}</h2>
   <nav aria-label="${t('文档索引', 'Guides')}">${links.map(([path, title]) => `<a href="docs/${path}.html">${title}</a>`).join('')}</nav></section>`
   return page({
+    path: 'index.html',
     en,
     base,
     title: t('Eidos 编程语言', 'The Eidos programming language'),
@@ -539,6 +551,7 @@ function article(id, manual) {
       <aside class="outline"><strong>${en ? 'On this page' : '本页目录'}</strong>${toc.join('')}</aside>
     </main>`
   return page({
+    path: 'docs/' + id + '.html',
     en,
     base: en ? '../../' : '../',
     alternate: en
@@ -560,7 +573,7 @@ function sourcePage(file, en) {
     .map((s, i) => `<span id="L${i + 1}">${s}</span>`)
     .join('\n')
   const body = `<main class="wrap source" id="main"><h1>${esc(file)}</h1><div class="command">${copyButton(en)}<pre><code>${lines}</code></pre></div></main>`
-  return page({ en, alternate, base, title: file + ' · Eidos', description: 'Eidos · ' + file, body, doc: true })
+  return page({ path: 'source/' + file + '.html', en, alternate, base, title: file + ' · Eidos', description: 'Eidos · ' + file, body, doc: true })
 }
 
 function threads() {
@@ -611,6 +624,7 @@ function playground(en) {
     <script defer src="${base}assets/interpreter.js"></script><script defer src="${base}assets/playground.js"></script>
   </main>`
   return page({
+    path: 'playground.html',
     en,
     base,
     doc: true,
@@ -683,6 +697,16 @@ function build() {
       listings++
     }
   }
+  write('sitemap.xml', [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...sitemap,
+    '</urlset>',
+    '',
+  ].join('\n'))
+  // Public IndexNow ownership proof scoped to the Eidos site.
+  const indexNowKey = 'c2363564629b4344b5fa30dfe7f6e3e1'
+  write(indexNowKey + '.txt', indexNowKey)
   write('.nojekyll', '')
   console.log(
     `Eidos ${version}: 2 homepages, 2 example pages, ${articles} guides, ${listings} source listings.`,
