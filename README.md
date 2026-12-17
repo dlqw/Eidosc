@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="website/README.en.md#playground">Playground</a> · <a href="docs/en/compiler.md">Compiler</a> · <a href="docs/en/api.md">API</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://dlqw.github.io/Eidosc/en/">Website</a> · <a href="https://dlqw.github.io/Eidosc/en/playground.html">Playground</a> · <a href="docs/en/compiler.md">Compiler</a> · <a href="docs/en/api.md">API</a>
 </p>
 
 **Eidos is a statically typed functional programming language.** You can run Eidos programs with the interpreter or compile them to native executables through LLVM.
@@ -43,7 +43,7 @@ With `@derive(Functor)`, the compiler generates `map` from the definition of `Tr
 
 ## Using Eidos
 
-Run code and inspect function types in the [Playground](website/README.en.md#playground). The [compiler guide](docs/en/compiler.md) covers local builds, and the [project guide](docs/en/projects.md) explains modules and dependencies.
+Run code and inspect function types in the [Playground](https://dlqw.github.io/Eidosc/en/playground.html). The [compiler guide](docs/en/compiler.md) covers local builds, and the [project guide](docs/en/projects.md) explains modules and dependencies.
 
 ## Example projects
 
