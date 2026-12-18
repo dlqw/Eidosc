@@ -1,0 +1,167 @@
+// Assign slots only to arguments of kind Type, including those inside
+// partially applied constructors. Iterate until every stored slot is known.
+Shape :: union { Shape(Kind.Kind, Ty.Type, Array(Ty.Type)) }
+
+Graph :: union { Graph(Dict.Map(Text, (Ty.Type, Array(usize))), bool) }
+
+pub Error :: union { UnknownHead, Unsupported(Ty.Type), Limit }
+
+shape :: Catalog.World -> Array(Ty.Type) -> Ty.Type -> Result(Error, (Ty.Type, Array(Ty.Type))) {
+    (world, items, t) => {
+        name := Ty.root(t);
+        match {
+            (None) => Err(UnknownHead),
+            (Some(k)) => {
+                result := Array.tryFold(add(world), Shape(k, Ty.Name(name), items), Ty.arguments(t))?;
+                match {
+                    (Shape(_, key, args)) => Ok((key, args)),
+                }(result)
+            },
+        }(Kinds.lookup(Catalog.kinds(world), name))
+    },
+}
+
+add :: Catalog.World -> Shape -> Ty.Type -> Result(Error, Shape) {
+    (_, Shape(Kind.Arrow(Kind.Type, r), head, args), x) => Ok(
+        Shape(r, Ty.apply(head, Ty.Var(Array.size(args))), Array.append(args, x))
+    ),
+    (world, Shape(Kind.Arrow(Kind.Arrow(_, _), r), head, args), x) => {
+        (key, items) := shape(world, args, x)?;
+        Ok(Shape(r, Ty.apply(head, key), items))
+    },
+    (_, Shape(Kind.Arrow(_, r), head, args), x) if (Array.isEmpty(Ty.variables(x))) => Ok(
+        Shape(r, Ty.apply(head, x), args)
+    ),
+    (_, _, _) => Err(UnknownHead),
+}
+
+register :: Graph -> Ty.Type -> Result(Error, (Graph, Array(usize))) {
+    (Graph(table, changed), key) => {
+        name := Ty.render(key);
+        match {
+            (Some((_, slots))) => Ok((Graph(table, changed), slots)),
+            (None) if (Dict.size(table) >= 4096 || Text.byteLength(name) > 65536) => Err(Limit),
+            (None) => Ok((Graph(Dict.insert(table, name, (key, [])), true), [])),
+        }(Dict.get(table, name))
+    },
+}
+
+useSlot :: Graph -> Ty.Type -> usize -> Graph {
+    (Graph(table, changed), owner, i) => {
+        name := Ty.render(owner);
+        (_, slots) := Dict.get(table, name) orelse (owner, []);
+        match {
+            (true) => Graph(table, changed),
+            (false) => Graph(Dict.insert(table, name, (owner, Array.append(slots, i))), true),
+        }(Array.any(x => x == i, slots))
+    },
+}
+
+select :: Array(Ty.Type) -> Array(usize) -> Array(Ty.Type) {
+    (args, indices) => Array.filterMap(Array.get(args), indices),
+}
+
+visit :: Catalog.World -> Ty.Type -> Graph -> Ty.Type -> Result(Error, Graph) {
+    (_, owner, g, Ty.Var(i)) => Ok(useSlot(g, owner, i)),
+    (world, owner, g, Ty.Tuple(xs)) => Array.tryFold(visit(world, owner), g, xs),
+    (world, owner, g, Ty.Apply(Ty.Name("Array"), x)) => visit(world, owner, g, x),
+    (_, _, g, t) if (
+        Constraints.integer(t) || Constraints.floating(t) || Array.any(
+            x => x == Ty.root(t),
+            ["bool", "Text", "Mask", "Simd", "NodeId"]
+        )
+    ) => Ok(g),
+    (world, owner, g, t) => match {
+        (Some(_)) => {
+            (key, args) := shape(world, [], t)?;
+            (next, indices) := register(g, key)?;
+            Array.tryFold(visit(world, owner), next, select(args, indices))
+        },
+        (None) => Err(Unsupported(t)),
+    }(Catalog.data(world, Ty.root(t))),
+}
+
+process :: Catalog.World -> Graph -> (Ty.Type, Array(usize)) -> Result(Error, Graph) {
+    (world, g, (owner, _)) => match {
+        (Some(d)) => {
+            variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d)));
+            items := Array.flatMap(Constraints.fields(d, owner), variants);
+            Array.tryFold(visit(world, owner), g, items)
+        },
+        (None) => Err(UnknownHead),
+    }(Catalog.data(world, Ty.root(owner))),
+}
+
+@tailrec
+saturate :: Catalog.World -> Graph -> Result(Error, Graph) {
+    (_, Graph(table, false)) => Ok(Graph(table, false)),
+    (world, Graph(table, true)) => {
+        next := Array.tryFold(process(world), Graph(table, false), Dict.values(table))?;
+        saturate(world, next)
+    },
+}
+
+pub fields :: Catalog.World -> Ty.Type -> Result(Error, Array(Ty.Type)) {
+    (world, t) => {
+        (key, args) := shape(world, [], t)?;
+        (initial, _) := register(Graph(Dict.empty(), false), key)?;
+        graph := saturate(world, initial)?;
+        (_, indices) := register(graph, key)?;
+        Ok(select(args, indices))
+    },
+}
+
+size :: usize -> usize -> Ty.Type -> usize {
+    (_, budget, _) if (budget > 4096) => budget,
+    (depth, _, _) if (depth > 128) => 4097,
+    (depth, budget, t) => fold(size(depth + 1), budget + 1, Ty.children(t)),
+}
+
+pub limited :: Ty.Type -> bool {
+    (t) => size(0, 0, t) > 4096,
+}
+
+growth :: Ty.Type -> Ty.Type -> bool {
+    (root, t) if (Ty.root(root) == Ty.root(t) && root != t) => {
+        args := Ty.arguments(root);
+        Array.any(
+            x => Array.any(a => a == x, args) == false && Array.any(a => Ty.contains(a, x), args),
+            Ty.arguments(t)
+        )
+    },
+    (_, _) => false,
+}
+
+@tailrec
+walk :: Catalog.World -> Ty.Type -> List(Ty.Type) -> Array(Ty.Type) -> Result(Error, bool) {
+    (_, _, Nil, _) => Ok(false),
+    (_, _, Cons(t, _), _) if (limited(t)) => Err(Limit),
+    (world, root, Cons(t, rest), seen) if (Array.any(x => x == t, seen)) => walk(
+        world,
+        root,
+        rest,
+        seen
+    ),
+    (_, root, Cons(t, _), _) if (growth(root, t)) => Ok(true),
+    (world, root, Cons(t, rest), seen) => {
+        children := match {
+            (Ty.Tuple(items), _) => items,
+            (Ty.Apply(Ty.Name("Array"), x), _) => [x],
+            (_, Some(d)) => {
+                variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d)));
+                Array.flatMap(Constraints.fields(d, t), variants)
+            },
+            (_, None) => [],
+        }(t, Catalog.data(world, Ty.root(t)));
+        walk(
+            world,
+            root,
+            fold(fn(stack, x) { Cons(x, stack) }, rest, children),
+            Array.append(seen, t)
+        )
+    },
+}
+
+pub growing :: Catalog.World -> Ty.Type -> bool {
+    (world, t) => Result.unwrapOr(false, walk(world, t, Cons(t, Nil), [])),
+}

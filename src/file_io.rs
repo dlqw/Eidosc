@@ -6,6 +6,25 @@ use std::{
     sync::Mutex,
 };
 
+pub fn console_read(count: i32) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(u64::try_from(count).ok()?)
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
+}
+pub fn console_write(error: bool, data: &[u8]) -> bool {
+    fn write(mut stream: impl Write, data: &[u8]) -> bool {
+        stream.write_all(data).and_then(|()| stream.flush()).is_ok()
+    }
+    if error {
+        write(std::io::stderr().lock(), data)
+    } else {
+        write(std::io::stdout().lock(), data)
+    }
+}
 pub fn read_bytes(file: &Mutex<File>, count: i32) -> Option<Vec<u8>> {
     try_read_bytes(file, usize::try_from(count).ok()?).ok()
 }
@@ -42,6 +61,7 @@ pub enum Mode {
     Read,
     Write,
     Create,
+    Lock,
 }
 pub enum Failure {
     InvalidPath,
@@ -65,6 +85,15 @@ pub fn open(path: &str, mode: Mode) -> Result<Arc<Mutex<File>>, Failure> {
         Mode::Read => File::open(path),
         Mode::Write => File::create(path),
         Mode::Create => File::create_new(path),
+        Mode::Lock => File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .and_then(|file| {
+                file.lock()?;
+                Ok(file)
+            }),
     }
     .map(|file| Arc::new(Mutex::new(file)))
     .map_err(|err| match err.kind() {

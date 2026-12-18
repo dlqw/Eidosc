@@ -1,0 +1,360 @@
+// Non-tail calls save an explicit continuation. A tail call replaces
+// the current frame and does not consume another depth slot.
+Control :: union { Run(Frame.Cursor), Act(Actions.Action) }
+
+Items :: union { Elements(Array(Value.Data)), Interval(i128, i128) }
+
+item :: Items -> usize -> Option(Value.Data) {
+    (Elements(xs), i) => Array.get(xs, i),
+    (Interval(lo, hi), i) if (lo + Int.wrapCast(i) < hi) => Some(Value.Small(lo + Int.wrapCast(i))),
+    (_, _) => None,
+}
+
+Resume :: union {
+    Store(Frame.Cursor, usize, bool),
+    Then(Eval.Site, Value.Data),
+    Build(Eval.Site),
+    Iterate(Eval.Site, Text, Value.Data, Items, usize, Value.Data)
+}
+
+Stack :: union { Stack(usize, List(Resume)) }
+
+pub Continuation :: opaque union { Pending(Stack) }
+
+pub Event :: union {
+    Answer(Eval.State, Value.Data),
+    Request(Eval.State, Eval.Site, Text, Array(Value.Data), Continuation)
+}
+
+Step :: union { Next(Eval.State, Control, Stack), Yield(Event) }
+
+push :: Stack -> Resume -> Stack {
+    (Stack(n, items), frame) => Stack(n + 1, Cons(frame, items)),
+}
+
+done :: Eval.State -> Stack -> Value.Data -> Step {
+    (state, stack, v) => Next(state, Act(Actions.Done(v)), stack),
+}
+
+jump :: Eval.Site -> Eval.State -> Stack -> Frame.Code -> Frame.Slots -> Ir.Edge -> Result(
+    Eval.Error,
+    Step
+) {
+    (site, state, stack, code, s, edge) => Ok(
+        Next(state, Run(Frame.jump(site, code, s, edge)?), stack)
+    ),
+}
+
+terminate :: Eval.Context -> Eval.State -> Stack -> Frame.Code -> Frame.Slots -> Ir.End -> Result(
+    Eval.Error,
+    Step
+) {
+    (ctx, state, stack, code, s, term) => {
+        site := Eval.Site(Frame.name(code), Ir.start(Frame.body(code)));
+        match {
+            (Ir.Return(v)) => {
+                (_, value) := Frame.read(site, s, v)?;
+                Ok(done(state, stack, value))
+            },
+            (Ir.Jump(e)) => jump(site, state, stack, code, s, e),
+            (Ir.Branch(test, x, a, b)) => {
+                (next, v) := Frame.read(site, s, x)?;
+                (charged, yes) := Frame.test(ctx, state, site, code, test, Ir.reg(x), v)?;
+                edge := match {
+                    (true) => a,
+                    (false) => b,
+                }(yes);
+                jump(site, charged, stack, code, next, edge)
+            },
+            (_) => Err(Eval.fail(site, "E610", "reached an invalid terminator")),
+        }(term)
+    },
+}
+
+execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Error, Step) {
+    (ctx, state, stack, Frame.Cursor(code, id, i, s)) => {
+        b := Ir.block(Frame.body(code), id);
+        match {
+            (None) => terminate(ctx, state, stack, code, s, Ir.end(b)),
+            (Some(Ir.Instruction(at, dst, op, args, unused))) => {
+                site := Eval.Site(Frame.name(code), at);
+                charged := Eval.spend(site, state, 1)?;
+                (after, values) := Frame.take(site, s, args)?;
+                slots := match {
+                    (Ir.Construct(_, Some(cell))) => {
+                        (saved, _) := Frame.read(site, after, cell)?;
+                        Ok(saved)
+                    },
+                    (_) => Ok(after),
+                }(op)?;
+                cursor := Frame.Cursor(code, id, i + 1, slots);
+                inst := Ir.Instruction(at, dst, op, args, unused);
+                (next, action) := Actions.execute(ctx, site, charged, code, inst, values)?;
+                match {
+                    (Actions.Done(v)) => Ok(
+                        Next(next, Run(Frame.write(cursor, dst, unused, v)), stack)
+                    ),
+                    (_) if (i + 1 == Array.size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
+                        Next(next, Act(action), stack)
+                    ),
+                    (_) => Ok(Next(next, Act(action), push(stack, Store(cursor, dst, unused)))),
+                }(action)
+            },
+        }(Array.get(Ir.code(b), i))
+    },
+}
+
+iterate :: Eval.State -> Stack -> Eval.Site -> Text -> Value.Data -> Items -> usize -> Value.Data -> Result(
+    Eval.Error,
+    Step
+) {
+    (state, stack, site, kind, f, xs, i, acc) => match {
+        (None) => Ok(done(state, stack, acc)),
+        (Some(x)) => {
+            next := push(stack, Iterate(site, kind, f, xs, i, acc));
+            (input, saved) := match {
+                ("fold") => (acc, push(next, Then(site, x))),
+                (_) => (x, next),
+            }(kind);
+            Ok(Next(Eval.spend(site, state, 1)?, Act(Actions.apply(site, f, input)?), saved))
+        },
+    }(item(xs, i)),
+}
+
+resume :: Eval.State -> Stack -> Value.Data -> Result(Eval.Error, Step) {
+    (state, Stack(_, Nil), v) => Ok(Yield(Answer(state, v))),
+    (state, Stack(n, Cons(frame, rest)), v) => {
+        stack := Stack(n - 1, rest);
+        match {
+            (Store(cursor, r, unused)) => Ok(
+                Next(state, Run(Frame.write(cursor, r, unused, v)), stack)
+            ),
+            (Then(site, x)) => Ok(Next(state, Act(Actions.apply(site, v, x)?), stack)),
+            (Build(site)) => {
+                (next, values) := Eval.finish(site, state)?;
+                Ok(done(next, stack, values))
+            },
+            (Iterate(site, kind, f, xs, i, acc)) => {
+                next := match {
+                    ("fold") => v,
+                    ("filter") if (Value.flag(v) == false) => acc,
+                    ("filter") => Value.Elements(
+                        Array.append(Value.fields(acc), item(xs, i) orelse Value.unit())
+                    ),
+                    (_) => Value.Elements(Array.append(Value.fields(acc), v)),
+                }(kind);
+                iterate(state, stack, site, kind, f, xs, i + 1, next)
+            },
+        }(frame)
+    },
+}
+
+dispatch :: Eval.Context -> Eval.State -> Stack -> Eval.Site -> Invoke.Destination -> Result(
+    Eval.Error,
+    Step
+) {
+    (_, state, stack, site, Invoke.Builtin("buildArray", _, args)) => {
+        (next, slot) := Eval.builder(state);
+        Ok(Next(next, Act(Actions.apply(site, Value.at(args, 0), slot)?), push(stack, Build(site))))
+    },
+    (_, state, stack, site, Invoke.Builtin("push", _, args)) => {
+        next := Eval.push(site, state, Value.at(args, 0), Value.at(args, 1))?;
+        Ok(done(next, stack, Value.unit()))
+    },
+    (_, state, stack, _, Invoke.Return(v)) => Ok(done(state, stack, v)),
+    (ctx, state, stack, site, Invoke.Body(key, _, _, _, args)) if (Sockets.handles(key)) => match {
+        (true) => Err(Eval.fault(site, "effects are forbidden during constant evaluation")),
+        (false) => Ok(Yield(Request(state, site, Sockets.operationName(key), args, Pending(stack)))),
+    }(Eval.constant(ctx)),
+    (_, state, stack, site, Invoke.Body(key, body, sig, captures, args)) => {
+        cursor := Frame.start(site, key, body, sig, captures, args)?;
+        Ok(Next(state, Run(cursor), stack))
+    },
+    (_, state, stack, site, Invoke.Builtin(key, _, args)) if (Fusion.original(key) != None) => {
+        (kind, _, n) := Option.toResult(Eval.fault(site, "invalid range"), Fusion.original(key))?;
+        first := match {
+            ("fold") => Value.at(args, 1),
+            (_) => Value.Elements([]),
+        }(kind);
+        match {
+            (Value.Small(lo), Value.Small(hi)) => iterate(
+                state,
+                stack,
+                site,
+                kind,
+                Value.at(args, 0),
+                Interval(lo, hi),
+                0,
+                first
+            ),
+            (_, _) => Err(Eval.fault(site, "invalid range bounds")),
+        }(Value.at(args, n - 1), Value.at(args, n))
+    },
+    (_, state, stack, site, Invoke.Builtin("fold", _, args)) => iterate(
+        state,
+        stack,
+        site,
+        "fold",
+        Value.at(args, 0),
+        Elements(Value.fields(Value.at(args, 2))),
+        0,
+        Value.at(args, 1)
+    ),
+    (_, state, stack, site, Invoke.Builtin(name, _, args)) if (
+        name == "#map_array" || name == "filter"
+    ) => iterate(
+        state,
+        stack,
+        site,
+        name,
+        Value.at(args, 0),
+        Elements(Value.fields(Value.at(args, 1))),
+        0,
+        Value.Elements([])
+    ),
+    (_, state, stack, site, Invoke.Builtin("Parallel.join", _, args)) => Ok(
+        Yield(Request(state, site, "Parallel.join", args, Pending(stack)))
+    ),
+    (ctx, state, stack, site, Invoke.Builtin(name, sig, args)) if (host(name)) => match {
+        (true) => Err(Eval.fault(site, "effects are forbidden during constant evaluation")),
+        (false) => Ok(Yield(Request(state, site, name, args, Pending(stack)))),
+    }(Eval.constant(ctx)),
+    (ctx, state, stack, site, Invoke.Builtin(name, sig, args)) => {
+        (next, v) := Primitive.call(ctx, site, state, name, sig, args)?;
+        Ok(done(next, stack, v))
+    },
+}
+
+action :: Eval.Context -> Eval.State -> Stack -> Actions.Action -> Result(Eval.Error, Step) {
+    (_, state, stack, Actions.Done(v)) => resume(state, stack, v),
+    (ctx, _, Stack(n, _), Actions.Call(site, _, _)) if (n >= 96 && Eval.constant(ctx)) => Err(
+        Eval.fail(site, "E503", "evaluation depth exceeds 96")
+    ),
+    (ctx, state, stack, Actions.Call(site, f, args)) => {
+        next := Eval.spend(site, state, 1)?;
+        destination := Invoke.resolve(ctx, site, f, args)?;
+        dispatch(ctx, next, stack, site, destination)
+    },
+}
+
+worker :: Eval.Context -> Eval.Site -> Eval.State -> Value.Data -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (ctx, site, state, f) => match {
+        (Answer(next, v)) => Ok((next, v)),
+        (_) => Err(Eval.fault(site, "parallel callback performed an effect")),
+    }(callback(ctx, state, site, f, Value.unit())?),
+}
+
+join :: Eval.Context -> Eval.Site -> Eval.State -> Array(Value.Data) -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (ctx, site, state, args) => {
+        left := Value.at(args, 0);
+        right := Value.at(args, 1);
+        match {
+            (true) => {
+                (first, a) := worker(ctx, site, state, left)?;
+                (next, b) := worker(ctx, site, first, right)?;
+                Ok((next, Value.Product([a, b])))
+            },
+            (false) => {
+                (x, y) := Parallel.join(
+                    fn() { worker(ctx, site, state, left) },
+                    fn() { worker(ctx, site, state, right) }
+                );
+                (first, a) := x?;
+                (last, b) := y?;
+                next := Eval.spend(site, last, Eval.fuel(state) - Eval.fuel(first))?;
+                Ok((next, Value.Product([a, b])))
+            },
+        }(Eval.constant(ctx))
+    },
+}
+
+run :: Eval.Context -> Step -> Result(Eval.Error, Event) {
+    (ctx, step) => advance(join(ctx), ctx, step),
+}
+
+@tailrec
+advance :: (
+    Eval.Site -> Eval.State -> Array(Value.Data) -> Result(Eval.Error, (Eval.State, Value.Data))
+) -> Eval.Context -> Step -> Result(Eval.Error, Event) {
+    (fork, ctx, Yield(Request(state, site, "Parallel.join", args, Pending(stack)))) => {
+        (next, v) := fork(site, state, args)?;
+        advance(fork, ctx, done(next, stack, v))
+    },
+    (_, _, Yield(event)) => Ok(event),
+    (fork, ctx, Next(state, Run(cursor), stack)) => advance(
+        fork,
+        ctx,
+        execute(ctx, state, stack, cursor)?
+    ),
+    (fork, ctx, Next(state, Act(call), stack)) => advance(
+        fork,
+        ctx,
+        action(ctx, state, stack, call)?
+    ),
+}
+
+pub begin :: Eval.Context -> Eval.State -> Text -> Array(Value.Data) -> Result(Eval.Error, Event) {
+    (ctx, state, name, args) => {
+        site := Eval.Site(name, 0);
+        body := Option.toResult(
+            Eval.fail(site, "E200", "unknown entry"),
+            Dict.get(Ir.bodies(Eval.program(ctx)), name)
+        )?;
+        target := Value.Lifted(name, Ir.signature(body), Ir.arity(body), [], []);
+        call := Actions.Call(Eval.Site(name, Ir.start(body)), target, args);
+        run(ctx, Next(state, Act(call), Stack(0, Nil)))
+    },
+}
+
+host :: Text -> bool {
+    (name) => name == "print" || name == "println" || name == "trace" || Array.any(
+        prefix => Text.startsWith(prefix, name),
+        [
+            "File.",
+            "Console.",
+            "Directory.",
+            "Process.",
+            "Env.",
+            "Random.",
+            "Clock.",
+            "Thread.",
+            "Cpu.",
+            "Callback.",
+            "Net.",
+            "Async.",
+            "Memory.",
+            "IoPort.",
+            "Mmio."
+        ]
+    ),
+}
+
+pub reply :: Eval.Context -> Continuation -> Eval.State -> Value.Data -> Result(Eval.Error, Event) {
+    (ctx, Pending(stack), state, v) => run(ctx, done(state, stack, v)),
+}
+
+pub callback :: Eval.Context -> Eval.State -> Eval.Site -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    Event
+) {
+    (ctx, state, site, f, v) => run(
+        ctx,
+        Next(state, Act(Actions.apply(site, f, v)?), Stack(0, Nil))
+    ),
+}
+
+pub invoke :: Eval.Context -> Eval.State -> Text -> Array(Value.Data) -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (ctx, state, name, args) => match {
+        (Answer(next, v)) => Ok((next, v)),
+        (Request(_, site, _, _, _)) => Err(Eval.fault(site, "unexpected host request")),
+    }(begin(ctx, state, name, args)?),
+}

@@ -2,6 +2,10 @@
 #include <assert.h>
 
 extern int32_t ed_total(int32_t);
+#ifdef EIDOS_MEMORY_TEST
+_Alignas(16) unsigned char eidos_test_region[16];
+extern int32_t ed_memory_test(void);
+#endif
 
 static void check_resize(void) {
     unsigned char *first = eidos_host_alloc(17);
@@ -25,6 +29,19 @@ static void check_resize(void) {
 }
 
 int main(void) {
+#ifdef EIDOS_MEMORY_TEST
+    assert(ed_memory_test() == 1);
+    assert(eidos_test_region[15] == 93);
+    assert(eidos_host_putchar(42) == 42);
+#endif
+    assert(!eidos_host_alloc(0));
+    assert(!eidos_host_alloc(SIZE_MAX));
+    eidos_host_free(NULL);
+    unsigned char *p = eidos_host_realloc(NULL, 1);
+    assert(p);
+    *p = 77;
+    assert(!eidos_host_realloc(p, 0) && *p == 77);
+    eidos_host_free(p);
     for (int i = 0; i < 4096; ++i) {
         assert(ed_total(i) == i + 2);
         check_resize();

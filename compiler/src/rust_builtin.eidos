@@ -1,0 +1,255 @@
+// Every intrinsic receives evaluated operands. Bind them together before
+// introducing any temporary that could shadow an operand in the caller.
+listMap :: RustTypes.Context -> Ty.Type -> Ty.Type -> Text {
+    (ctx, source, out) => {
+        cons := RustTypes.variant(ctx, source, "Cons");
+        nil := RustTypes.variant(ctx, source, "Nil");
+        mapped := RustTypes.variant(ctx, out, "Cons");
+        end := RustTypes.variant(ctx, out, "Nil");
+        fresh := Text.concat([mapped, "(value,Shared(None))"]);
+        node := match {
+            (true) => Text.concat(["source.reuse(", fresh, ")"]),
+            (false) => Text.concat(["Shared::new(", fresh, ")"]),
+        }(RustTypes.ty(ctx, source) == RustTypes.ty(ctx, out));
+        Text.concat(
+            [
+                "{let mut source=y;let mut result=Shared(None);let mut link=&mut result;\n",
+                "while let Some(slot)=source.0.as_mut().and_then(Arc::get_mut){let ",
+                cons,
+                "(item,next)=std::mem::replace(slot,",
+                nil,
+                "()) else {break};let value=x.call(item);*link=",
+                node,
+                ";source=next;let ",
+                mapped,
+                "(_,tail)=Arc::get_mut(link.0.as_mut().unwrap()).unwrap() else {unreachable!()};link=tail;}\n",
+                "let mut cursor=&source;while let ",
+                cons,
+                "(item,next)=&**cursor{let value=x.call(item.clone());*link=Shared::new(",
+                fresh,
+                ");let ",
+                mapped,
+                "(_,tail)=Arc::get_mut(link.0.as_mut().unwrap()).unwrap() else {unreachable!()};link=tail;cursor=next;}\n",
+                "*link=Shared::new(",
+                end,
+                "());result}"
+            ]
+        )
+    },
+}
+
+standard :: RustTypes.Context -> Text -> Array(Ty.Type) -> Ty.Type -> Option(Text) {
+    (ctx, k, inputs, t) => {
+        second := Array.get(inputs, 1) orelse Ty.Hole;
+        match {
+            ("#list.map") => Some(listMap(ctx, second, t)),
+            ("#list.fold") => {
+                cons := RustTypes.variant(ctx, Array.get(inputs, 2) orelse Ty.Hole, "Cons");
+                Some(
+                    Text.concat(
+                        [
+                            "{let mut acc=y;let mut node=&z;while let ",
+                            cons,
+                            "(v,next)=&**node{acc=x.call(acc).call(v.clone());node=next;}acc}"
+                        ]
+                    )
+                )
+            },
+            ("#map_array") if (second == t) => Some("array_update(y,move |v|x.call(v))"),
+            ("#map_array") => Some("array_map(y,move |v|x.call(v))"),
+            ("#map.range") => Some("Arc::new((y..z).map(|v|x.call(v)).collect::<Vec<_>>())"),
+            ("#fold.range") => Some("(z..w).fold(y,|a,b|x.call(a).call(b))"),
+            ("#filter.range") => Some("Arc::new((y..z).filter(|v|x.call(*v)).collect::<Vec<_>>())"),
+            ("filter") => Some(
+                "Arc::new(y.iter().filter(|v|x.call((**v).clone())).cloned().collect::<Vec<_>>())"
+            ),
+            ("fold") => Some("z.iter().fold(y,|a,b|x.call(a).call(b.clone()))"),
+            ("range") => Some("Arc::new((x..y).collect::<Vec<_>>())"),
+            ("splat") => Some("Simd::splat(x)"),
+            ("select") => Some("select(x,y,z)"),
+            ("load") => Some("Simd::load(&x,y)"),
+            ("lanes") => Some("Arc::new(x.0.to_vec())"),
+            ("buildArray") => Some(
+                "{let data=Arc::new(std::sync::Mutex::new(Vec::new()));x.call(data.clone());Arc::new(std::mem::take(&mut *data.lock().unwrap()))}"
+            ),
+            ("push") => Some("x.lock().unwrap().push(y)"),
+            ("Graph.empty") => Some("Graph::empty()"),
+            ("Graph.nodes") => Some("Arc::new(x.nodes())"),
+            ("Graph.neighbors") => Some("Arc::new(x.neighbors(y))"),
+            (name) if (Text.startsWith("Graph.", name)) => Some(
+                Text.concat(
+                    [
+                        "x.",
+                        RustTypes.last(name),
+                        "(",
+                        match {
+                            (3) => "y,z",
+                            (_) => "y",
+                        }(Array.size(inputs)),
+                        ")"
+                    ]
+                )
+            ),
+            ("trace") => Some("{println!(\"{:?}\",x);x}"),
+            ("print") => Some("print!(\"{:?}\",x)"),
+            ("println") => Some("println!(\"{:?}\",x)"),
+            ("show") => Some("format!(\"{:?}\",x)"),
+            ("args") => Some("Arc::new(std::env::args().skip(1).collect::<Vec<_>>())"),
+            ("Text.bytes") => Some("Arc::new(x.into_bytes())"),
+            ("Text.fromBytes") => Some("String::from_utf8(Arc::unwrap_or_clone(x)).ok()"),
+            ("Text.byteLength") => Some("x.len()"),
+            ("Text.scalarCount") => Some("x.chars().count()"),
+            ("Text.trim") => Some("x.trim().to_owned()"),
+            ("Text.slice") => Some("x.get(y..z).map(str::to_owned)"),
+            ("Text.join") => Some("y.join(x.as_str())"),
+            ("Text.replace") => Some("z.replace(x.as_str(),y.as_str())"),
+            ("Text.split") => Some(
+                "Arc::new(y.split(x.as_str()).map(str::to_owned).collect::<Vec<_>>())"
+            ),
+            ("Text.lines") => Some("Arc::new(x.lines().map(str::to_owned).collect::<Vec<_>>())"),
+            ("Text.startsWith") => Some("y.starts_with(x.as_str())"),
+            ("Text.endsWith") => Some("y.ends_with(x.as_str())"),
+            ("Text.contains") => Some("y.contains(x.as_str())"),
+            ("Array.replace") => Some(
+                "{let mut xs=x;if y<xs.len(){Arc::make_mut(&mut xs)[y]=z;Some(xs)}else{None}}"
+            ),
+            ("Array.append") => Some("{let mut xs=x;Arc::make_mut(&mut xs).push(y);xs}"),
+            ("Array.size") => Some("x.len()"),
+            ("len") => Some("x.len() as i32"),
+            ("get") => Some("x.get(y as usize).cloned()"),
+            ("Array.get") => Some("x.get(y).cloned()"),
+            ("Json.parseF32") => Some("x.parse::<f32>().ok().filter(|n|n.is_finite())"),
+            ("Json.parseF64") => Some("x.parse::<f64>().ok().filter(|n|n.is_finite())"),
+            ("parseInt") => Some("x.parse::<i32>().ok()"),
+            (_) => RustServices.call(ctx, k, t),
+        }(k)
+    },
+}
+
+foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(Text) -> Result(
+    Ir.Error,
+    Text
+) {
+    (ctx, node, inputs, out, values) => {
+        at := Tree.start(node);
+        _ := Shape.ensure(
+            at,
+            "native indirect bindings require LLVM",
+            Array.any(Catalog.has(node), ["vtable", "indirect", "byRef"]) == false
+        )?;
+        _ := Shape.ensure(
+            at,
+            "native storage and host services require freestanding LLVM",
+            Boundary.address(node) == false && Catalog.has(node, "host") == false && Catalog.has(
+                node,
+                "platform"
+            ) == false
+        )?;
+        params := Array.filterMap(
+            match {
+                ((v, t)) if (t != Ty.unit()) => Some(
+                    (v, Text.concat([v, ":", RustTypes.ty(ctx, t)]))
+                ),
+                (_) => None,
+            },
+            Array.zip(values, inputs)
+        );
+        args := Text.join(
+            ",",
+            map(
+                match {
+                    ((x, _)) => x,
+                },
+                params
+            )
+        );
+        decl := Text.join(
+            ",",
+            map(
+                match {
+                    ((_, x)) => x,
+                },
+                params
+            )
+        );
+        Ok(
+            Text.concat(
+                [
+                    "{unsafe extern \"C\" { #[link_name=",
+                    Text.jsonString(Tree.value(node)),
+                    "] fn imported(",
+                    decl,
+                    ")->",
+                    RustTypes.ty(ctx, out),
+                    ";} unsafe{imported(",
+                    args,
+                    ")}}"
+                ]
+            )
+        )
+    },
+}
+
+expression :: RustTypes.Context -> usize -> Ir.Callee -> Array(Ty.Type) -> Ty.Type -> Array(Text) -> Result(
+    Ir.Error,
+    Text
+) {
+    (_, _, Ir.Callee(k, _, Ir.Dynamic(_)), _, _, _) => Ok(
+        Text.concat(["x.m_", RustTypes.last(k), ".call(())"])
+    ),
+    (ctx, at, c, inputs, out, values) => {
+        k := Ir.target(c) orelse Ir.key(c);
+        first := Array.get(inputs, 0) orelse Ty.Hole;
+        match {
+            (Some(Catalog.Symbol(d, node, _))) if (
+                Tree.form(node) == Tree.Foreign && Library.origin(d) == Library.User
+            ) => foreign(ctx, node, inputs, out, values),
+            (Some(sym)) if (Tree.form(Catalog.node(sym)) == Tree.Variant) => Ok(
+                RustData.construct(ctx, out, k, values)
+            ),
+            (_) if (Text.startsWith("Int.", k)) => RustNumber.operation(ctx, at, k, first, out),
+            (_) if (k == "fma" || Text.startsWith("checked", k) || Text.startsWith("saturating", k)) => Ok(
+                RustNumber.arithmetic(ctx, k, first)
+            ),
+            (_) if (k == "Memory.rawReserve" || k == "Memory.rawRelease") => Err(
+                Ir.Invalid(at, "owned memory blocks require --standalone")
+            ),
+            (_) => Option.toResult(
+                Ir.Invalid(at, Text.concat(["unsupported Rust operation ", k])),
+                standard(ctx, k, inputs, out)
+            ),
+        }(Catalog.get(RustTypes.world(ctx), k))
+    },
+}
+
+pub call :: RustTypes.Context -> usize -> Ir.Callee -> Array(Text) -> Result(Ir.Error, Text) {
+    (ctx, at, Ir.Callee(k, sig, mode), args) => {
+        n := Array.size(args);
+        (inputs, out, _) := Ty.split(sig, n);
+        _ := Shape.ensure(at, "inconsistent Rust call arity", Array.size(inputs) == n)?;
+        names := Array.mapIndexed(
+            fn(i, _) {
+                Array.get(["x", "y", "z", "w", "a", "b", "c"], i) orelse Text.concat(
+                    ["arg", show(i)]
+                )
+            },
+            inputs
+        );
+        body := expression(ctx, at, Ir.Callee(k, sig, mode), inputs, out, names)?;
+        Ok(
+            Text.concat(
+                [
+                    "{let ",
+                    RustTypes.tuple(names),
+                    ":",
+                    RustTypes.tuple(map(RustTypes.ty(ctx), inputs)),
+                    "=",
+                    RustTypes.tuple(args),
+                    ";",
+                    body,
+                    "}"
+                ]
+            )
+        )
+    },
+}

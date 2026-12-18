@@ -1,0 +1,20 @@
+main :: () {
+    path := get(args(), 0) orelse "";
+    saved := File.withByteWriter(path, false, write => {
+        _ := write(Text.bytes("abc"))?;
+        Ok(write)
+    });
+    late := match {
+        (Ok(write)) => write(Text.bytes("after close")),
+        (Err(e)) => Err(e),
+    }(saved);
+    read := File.withByteReader(path, input => {
+        prefix := input(Some(1))?;
+        tail := input(None)?;
+        Ok((prefix, tail, input))
+    });
+    match {
+        (Ok((prefix, tail, input))) => (prefix, tail, late, input(Some(1))),
+        (Err(e)) => ([], [], late, Err(e)),
+    }(read)
+}

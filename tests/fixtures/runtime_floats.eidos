@@ -1,0 +1,20 @@
+@tailrec
+test :: Array(Text) -> usize ->{IO} u8 {
+    (xs, i) => match {
+        (None) => 0,
+        (Some(line)) => match {
+            (Err(_)) => 2,
+            (Ok(value)) => {
+                _ := println((Json.asF32(value), Json.asF64(value)));
+                test(xs, i + 1)
+            },
+        }(Json.parse(line)),
+    }(Array.get(xs, i)),
+}
+
+main :: () => Process.status(
+    match {
+        (Ok(text)) => test(Text.lines(text), 0),
+        (Err(_)) => 1,
+    }(File.readAllText("floats.txt"))
+);

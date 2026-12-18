@@ -1,0 +1,276 @@
+// Token ordinals survive changes in byte length. Recheck every binding,
+// including unedited tokens that could be captured by the proposed name.
+Target :: union { Unresolved, Builtin(Text), Declaration(usize, usize, usize) }
+
+target :: LspSymbols.Index -> LspFile.File -> usize -> Result(Text, Target) {
+    (idx, file, i) => match {
+        (None) => Ok(Unresolved),
+        (Some(LspSymbols.Symbol(name, _, _, None, _, _))) => Ok(Builtin(name)),
+        (Some(LspSymbols.Symbol(_, kind, _, Some((n, at)), _, _))) => {
+            origin := Option.toResult(
+                "cannot map declaration to a file",
+                Array.get(Navigation.files(idx), n)
+            )?;
+            words := LspFile.words(origin);
+            ordinal := LspParse.seek(words, at);
+            match {
+                (true) => Ok(Declaration(kind, n, ordinal)),
+                (false) => Err("cannot map declaration to a source token"),
+            }(Option.map(LspParse.start, Array.get(words, ordinal)) == Some(at))
+        },
+    }(LspSymbols.resolve(idx, file, i)),
+}
+
+token :: LspSymbols.Index -> LspSymbols.Index -> LspFile.File -> LspFile.File -> usize -> Tree.Word -> Result(
+    Text,
+    usize
+) {
+    (before, after, left, right, i, word) => {
+        old := target(before, left, i)?;
+        current := target(after, right, i)?;
+        match {
+            (true) => Ok(i + 1),
+            (false) => {
+                (line, col) := LspText.at(LspFile.doc(left), LspParse.start(word));
+                Err(
+                    Text.concat(
+                        [
+                            "rename would change the binding of ",
+                            LspParse.value(word),
+                            " at ",
+                            LspFile.name(left),
+                            ":",
+                            show(line + 1),
+                            ":",
+                            show(col + 1)
+                        ]
+                    )
+                )
+            },
+        }(old == current)
+    },
+}
+
+identity :: LspFile.File -> (Text, Text, usize) {
+    (file) => match {
+        (Project.Unit(prefix, _, _, _, _)) => (
+            LspFile.name(file),
+            prefix,
+            Array.size(LspFile.words(file))
+        ),
+    }(LspFile.unit(file)),
+}
+
+compare :: LspSymbols.Index -> LspSymbols.Index -> () -> (LspFile.File, LspFile.File) -> Result(
+    Text,
+    ()
+) {
+    (before, after, (), (left, right)) if (identity(left) == identity(right)) => {
+        _ := Array.tryFold(token(before, after, left, right), 0, LspFile.words(left))?;
+        Ok(())
+    },
+    (_, _, _, _) => Err("rename would change source structure"),
+}
+
+check :: LspSymbols.Index -> Editor.Snapshot -> Array(Project.Unit) ->{IO} Result(Text, ()) {
+    (before, Editor.Snapshot(Project.Loaded(_, pins, digest, paths, root), _), sources) => {
+        units := Project.rebase(sources);
+        // This private project never enters the session or the object cache.
+        project := Project.Loaded(units, pins, digest, paths, root);
+        result := Result.mapError(Driver.describe, Editor.analyze(project))?;
+        files := Array.mapIndexed(LspFile.index, units);
+        after := LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result)), files)?);
+        Array.tryFold(compare(before, after), (), Array.zip(Navigation.files(before), files))
+    },
+}
+
+valid :: Text -> bool {
+    (s) if (s == "_" || s == "true" || s == "false") => false,
+    (s) => {
+        src := Source.fromText("", s);
+        match {
+            (Ok(tokens)) => match {
+                (Ok((node, _))) => Tree.value(node) == s,
+                (_) => false,
+            }(Tree.identifier(Tree.cursor(src, tokens))),
+            (_) => false,
+        }(Lexer.scan(src))
+    },
+}
+
+external :: Catalog.World -> LspSymbols.Symbol -> bool {
+    (world, LspSymbols.Symbol(key, 12, _, _, _, _)) => match {
+        (Some(symbol)) => {
+            node := Catalog.node(symbol);
+            Tree.form(node) == Tree.Foreign || Array.any(
+                n => Tree.form(n) == Tree.Attribute && Tree.value(n) == "export",
+                Tree.parts(node)
+            )
+        },
+        (_) => false,
+    }(Catalog.get(world, key)),
+    (_, _) => false,
+}
+
+editable :: LspSymbols.Index -> LspSymbols.Symbol -> Option((usize, usize)) {
+    (idx, symbol) => {
+        view := LspSymbols.view(idx);
+        (n, at) := LspSymbols.site(symbol)?;
+        files := Navigation.files(idx);
+        file := Array.get(files, n)?;
+        shared := Array.size(filter(x => LspFile.name(x) == LspFile.name(file), files)) > 1;
+        match {
+            (true) => Some((n, at)),
+            (false) => None,
+        }(
+            LspAnalysis.checked(view) && LspFile.owner(file) == "" && shared == false && external(
+                LspAnalysis.world(view),
+                symbol
+            ) == false
+        )
+    },
+}
+
+Plan :: union { Plan(Dict.Map(Text, Text), Array(Project.Unit), Array((Text, Text))) }
+
+rewrite :: Text -> Text -> Text -> (usize, Array(Text)) -> usize -> Result(
+    Text,
+    (usize, Array(Text))
+) {
+    (s, old, name, (i, xs), at) => {
+        end := at + Text.byteLength(old);
+        match {
+            (true) => Ok(
+                (end, Array.append(Array.append(xs, Text.slice(s, i, at) orelse ""), name))
+            ),
+            (false) => Err("rename would change source structure"),
+        }(at >= i && Text.slice(s, at, end) == Some(old))
+    },
+}
+
+edit :: Text -> Text -> LspText.Doc -> usize -> Text {
+    (old, name, doc, at) => LspText.edit(doc, at, at + Text.byteLength(old), name),
+}
+
+plan :: Dict.Map(usize, Array(usize)) -> Text -> Text -> Plan -> LspFile.File -> Result(Text, Plan) {
+    (positions, old, name, Plan(buffers, units, edits), file) => {
+        path := LspFile.name(file);
+        doc := LspFile.doc(file);
+        s := LspText.text(doc);
+        sites := Dict.get(positions, LspFile.number(file)) orelse [];
+        (i, pieces) := Array.tryFold(rewrite(s, old, name), (0, []), sites)?;
+        value := Text.concat(Array.append(pieces, Text.slice(s, i, Text.byteLength(s)) orelse ""));
+        previous := Dict.get(buffers, path);
+        match {
+            (_) if (Array.isEmpty(sites) == false && LspFile.owner(file) != "") => Err(
+                "rename would change a dependency"
+            ),
+            (Some(other)) if (other != value) => Err(
+                "rename would give a shared source different meanings"
+            ),
+            (_) => {
+                next := match {
+                    (Project.Unit(prefix, owner, base, _, assets)) => Project.Unit(
+                        prefix,
+                        owner,
+                        base,
+                        Source.fromText(path, value),
+                        assets
+                    ),
+                }(LspFile.unit(file));
+                changes := match {
+                    (true) => Array.append(
+                        edits,
+                        (path, Rpc.array(map(edit(old, name, doc), sites)))
+                    ),
+                    (false) => edits,
+                }(previous == None && Array.isEmpty(sites) == false);
+                Ok(Plan(Dict.insert(buffers, path, value), Array.append(units, next), changes))
+            },
+        }(previous)
+    },
+}
+
+group :: Dict.Map(usize, Array(usize)) -> (usize, usize) -> Dict.Map(usize, Array(usize)) {
+    (out, (i, at)) => Dict.insert(out, i, Array.append(Dict.get(out, i) orelse [], at)),
+}
+
+workspace :: Editor.Documents -> Array((Text, Text)) -> Text {
+    (docs, edits) if (Editor.changes(docs)) => {
+        changes := map(
+            match {
+                ((id, items)) => Rpc.object(
+                    [("textDocument", Editor.versioned(docs, id)), ("edits", items)]
+                ),
+            },
+            edits
+        );
+        Rpc.object([("documentChanges", Rpc.array(changes))])
+    },
+    (docs, edits) => {
+        changes := map(
+            match {
+                ((id, items)) => (Editor.url(docs, id), items),
+            },
+            edits
+        );
+        Rpc.object([("changes", Rpc.object(changes))])
+    },
+}
+
+rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.Symbol -> (
+    usize,
+    usize
+) -> Text -> Text ->{IO} Result(Text, Text) {
+    (_, _, _, _, _, _, name) if (valid(name) == false) => Err(
+        "expected a non-reserved Eidos identifier"
+    ),
+    (_, _, _, _, _, old, name) if (old == name) => Ok("null"),
+    (docs, snapshot, idx, symbol, site, old, name) => {
+        refs := Navigation.occurrences(idx, symbol, true);
+        positions := fold(group, Dict.empty(), refs);
+        match {
+            (false) => Err("cannot identify the declaration in the current buffer"),
+            (true) => {
+                proposed := Array.tryFold(
+                    plan(positions, old, name),
+                    Plan(Dict.empty(), [], []),
+                    Navigation.files(idx)
+                )?;
+                match {
+                    (Plan(_, units, edits)) => {
+                        _ := check(idx, snapshot, units)?;
+                        Ok(workspace(docs, edits))
+                    },
+                }(proposed)
+            },
+        }(Array.any(x => x == site, refs))
+    },
+}
+
+pub request :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFile.File -> Text -> Json.Value -> (
+    usize,
+    LspSymbols.Symbol
+) ->{IO} Result(Text, Text) {
+    (docs, snapshot, idx, file, method, params, (at, symbol)) => {
+        words := LspFile.words(file);
+        old := LspParse.get(words, LspParse.seek(words, at));
+        match {
+            (None) => Ok("null"),
+            (Some(_)) if (method == "textDocument/prepareRename") => Ok(
+                Rpc.object(
+                    [("range", LspFile.span(file, at)), ("placeholder", Text.jsonString(old))]
+                )
+            ),
+            (Some(site)) => rename(
+                docs,
+                snapshot,
+                idx,
+                symbol,
+                site,
+                old,
+                Rpc.string(params, "newName")?
+            ),
+        }(editable(idx, symbol))
+    },
+}

@@ -40,7 +40,18 @@ Batch reorder_batch(Batch x) {
     x.last.vector.y += x.first.vector.x;
     return x;
 }
+typedef struct Object Object;
+typedef int32_t (*Method)(Object *, const Triple *, int32_t);
+struct Object { Method *methods; int32_t bias; };
+static int32_t twice(int32_t n) { return n * 2; }
+static int32_t combine(Object *self, const Triple *v, int32_t n) {
+    return self->bias + v->x + v->y + v->z + n;
+}
+extern int32_t ed_invoke(uintptr_t, uintptr_t);
 int32_t verify(Record changed) {
+    Method table[] = { NULL, combine };
+    Object object = { table, 22 };
+    if (ed_invoke((uintptr_t)twice, (uintptr_t)&object) != 42) return 0;
     Batch b = ed_reorder((Batch){{4,5,6}, original(), changed.place, changed});
     if (b.color.x != 5 || b.first.vector.x != 3.0 || b.last.vector.y != 5.0 ||
         b.point.start.x != 1.25f || b.last.rgb.z != 3) return 0;

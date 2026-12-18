@@ -1,0 +1,70 @@
+// Walk lists and trees iteratively. In a compile-time evaluation the
+// output budget is checked before expanding any subsequent shared node.
+Part :: union { Item(Value.Data), More(Array(Value.Data), usize, Text) }
+
+sequence :: List(Part) -> Text -> Array(Value.Data) -> Text -> (Text, List(Part)) {
+    (rest, open, xs, end) => match {
+        (None) => (Text.concat([open, end]), rest),
+        (Some(x)) => (open, Cons(Item(x), Cons(More(xs, 1, end), rest))),
+    }(Array.get(xs, 0)),
+}
+
+hidden :: Catalog.World -> Text -> bool {
+    (w, name) => match {
+        (Some(sym)) => Library.has(Tree.Opaque, Library.node(Catalog.decl(sym))),
+        (None) => false,
+    }(Catalog.get(w, name)),
+}
+
+piece :: Catalog.World -> Part -> List(Part) -> (Text, List(Part)) {
+    (_, More(xs, i, end), rest) => match {
+        (Some(x)) => (", ", Cons(Item(x), Cons(More(xs, i + 1, end), rest))),
+        (None) => (end, rest),
+    }(Array.get(xs, i)),
+    (_, Item(Value.Product(xs)), rest) => sequence(rest, "(", xs, ")"),
+    (_, Item(Value.Elements(xs)), rest) => sequence(rest, "[", xs, "]"),
+    (_, Item(Value.Vector(xs)), rest) => sequence(rest, "Simd([", xs, "])"),
+    (w, Item(Value.Tag(name, _)), rest) if (hidden(w, name)) => ("<opaque>", rest),
+    (_, Item(Value.Tag(name, xs)), rest) => {
+        tag := Array.get(Array.reverse(Text.split(".", name)), 0) orelse name;
+        match {
+            (true) => (tag, rest),
+            (false) => sequence(rest, Text.concat([tag, "("]), xs, ")"),
+        }(Array.isEmpty(xs))
+    },
+    (_, Item(Value.Packed(v, _)), rest) => ("", Cons(Item(v), rest)),
+    (_, Item(Value.Small(n)), rest) => (show(n), rest),
+    (_, Item(Value.Wide(n)), rest) => (BigInt.toText(n), rest),
+    (_, Item(Value.Single(x)), rest) => (show(x), rest),
+    (_, Item(Value.Real(x)), rest) => (show(x), rest),
+    (_, Item(Value.Truth(b)), rest) => (show(b), rest),
+    (_, Item(Value.String(s)), rest) => (show(s), rest),
+    (_, Item(Value.Function(_, _)), rest) => ("<function>", rest),
+    (_, Item(Value.Syntax(node)), rest) => (Tree.dump(node), rest),
+    (_, Item(Value.Network(_)), rest) => ("<graph>", rest),
+    (_, Item(Value.Id(id)), rest) => (show(id), rest),
+    (_, Item(Value.BuilderSlot(_)), rest) => ("<builder>", rest),
+    (_, Item(Value.FileSlot(_)), rest) => ("<file>", rest),
+    (_, Item(Value.Stream(_)), rest) => ("<opaque>", rest),
+    (_, Item(Value.Socket(_)), rest) => ("<opaque>", rest),
+    (_, Item(Value.Listener(_)), rest) => ("<opaque>", rest),
+    (_, Item(Value.Shared(_, _)), rest) => ("<shared>", rest),
+    (_, Item(Value.Registration(_)), rest) => ("<callback>", rest),
+}
+
+@tailrec
+render :: Catalog.World -> List(Part) -> usize -> Array(Text) -> Result(Text, Text) {
+    (_, Nil, _, parts) => Ok(Text.concat(parts)),
+    (world, Cons(current, rest), remaining, parts) => {
+        (text, next) := piece(world, current, rest);
+        size := Text.byteLength(text);
+        match {
+            (true) => Err("evaluation budget exhausted while formatting a value"),
+            (false) => render(world, next, remaining - size, Array.append(parts, text)),
+        }(size > remaining)
+    },
+}
+
+pub publicText :: Catalog.World -> Value.Data -> usize -> Result(Text, Text) {
+    (world, v, budget) => render(world, Cons(Item(v), Nil), budget, []),
+}

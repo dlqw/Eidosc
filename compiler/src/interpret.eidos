@@ -1,0 +1,63 @@
+pub report :: Dict.Map(Text, Typed.Definition) -> Eval.Error -> Driver.Failure {
+    (defs, Eval.Error(key, at, code, msg)) => TailCalls.fail(defs, key, at, code, msg),
+}
+
+eval :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Text -> Array(Text) ->{IO} Result(
+    Driver.Failure,
+    (Text, u8)
+) {
+    (m, defs, key, args) => {
+        ctx := Eval.Context(m, Eval.Runtime, args);
+        body := Option.toResult(
+            Driver.Failure(1, Text.concat(["[E200] unknown function ", key])),
+            Dict.get(Ir.bodies(m), key)
+        )?;
+        (params, out, _) := Ty.split(Ir.signature(body), Ir.arity(body));
+        match {
+            (false) => Err(
+                TailCalls.fail(defs, key, Ir.start(body), "E201", "entry must accept ()")
+            ),
+            (true) => {
+                run := Runtime.mainEntry(ctx, key);
+                (state, v) := Result.mapError(report(defs), run)?;
+                text := Eval.output(state);
+                match {
+                    (Ty.Name("Process.Status"), Value.Tag("Process.StatusCode", fields)) => Ok(
+                        (text, Int.wrapCast(Value.index(Value.at(fields, 0))))
+                    ),
+                    (_, _) if (out == Ty.unit()) => Ok((text, 0)),
+                    (_, _) => {
+                        shown := Result.mapError(
+                            Driver.Failure(1),
+                            Display.publicText(Ir.world(m), v, Int.maxValue())
+                        )?;
+                        Ok((Text.concat([text, shown, "\n"]), 0))
+                    },
+                }(out, v)
+            },
+        }(params == [Ty.unit()])
+    },
+}
+
+pub program :: Resolve.Program -> Text -> Array(Text) ->{IO} Result(Driver.Failure, (Text, u8)) {
+    (input, key, args) => {
+        checked := Groups.checkProgram(input, true)?;
+        m := Warnings.lower(checked)?;
+        match {
+            (Groups.Checked(_, defs)) => eval(m, defs, key, args),
+        }(checked)
+    },
+}
+
+pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (args) => {
+        (options, rest) := Array.span(s => s != "--", args);
+        match {
+            (Inspect.Input(project, key)) => {
+                (text, status) := program(Resolve.project(project)?, key, Array.drop(1, rest))?;
+                _ := Driver.output(text)?;
+                Ok(status)
+            },
+        }(Inspect.input(options)?)
+    },
+}

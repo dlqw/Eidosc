@@ -1,0 +1,151 @@
+// Normalized division in base 2^32. The most significant word and
+// the carry remain in a register, even for a 65535-bit dividend.
+@tailrec
+pub small :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, 0, _, rem) => rem,
+    (p, n, d, rem) => {
+        at := (n - 1) / 4 * 4;
+        v := rem * 4294967296 + Wide.word(p + at, n - at);
+        _ := Wide.store(p + at, n - at, v / d);
+        small(p, at, d, v % d)
+    },
+}
+
+@tailrec
+align :: usize -> usize -> usize {
+    (v, f) if (v >= 2147483648) => f,
+    (v, f) => align(v * 2, f * 2),
+}
+
+@tailrec
+normalize :: usize -> usize -> usize -> usize ->{IO} usize {
+    (p, n, f, carry) => {
+        v := Wide.word(p, n) * f + carry;
+        match {
+            (true) => v,
+            (false) => {
+                _ := Wide.store(p, 4, v);
+                normalize(p + 4, n - 4, f, v / 4294967296)
+            },
+        }(n <= 4)
+    },
+}
+
+@tailrec
+subtract :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
+    (_, _, 0, _, borrow) => borrow,
+    (x, y, n, d, borrow) => {
+        product := d * Wide.word(y, 4) + borrow;
+        diff := Wide.word(x, 4) + 4294967296 - product % 4294967296;
+        _ := Wide.store(x, 4, diff);
+        subtract(x + 4, y + 4, n - 4, d, product / 4294967296 + 1 - diff / 4294967296)
+    },
+}
+
+@tailrec
+restore :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, _, 0, carry) => carry,
+    (x, y, n, carry) => {
+        v := Wide.word(x, 4) + Wide.word(y, 4) + carry;
+        _ := Wide.store(x, 4, v);
+        restore(x + 4, y + 4, n - 4, v / 4294967296)
+    },
+}
+
+// The normalized leading divisor word is at least 2^31. The trial
+// digit is high by at most two. A wrapped difference signals a borrow.
+@tailrec
+correct :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} (usize, usize) {
+    (_, _, _, _, d, pair) if (pair < 4294967296) => (d, pair),
+    (x, y, n, head, d, pair) => {
+        carry := restore(x, y, n, 0);
+        correct(x, y, n, head, d - 1, pair + head + carry)
+    },
+}
+
+@tailrec
+divide :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{IO} usize {
+    (a, b, q, n, i, head, pair) => {
+        d := Wide.min(pair / head, 4294967295);
+        x := a + i;
+        borrow := subtract(x, b, n, d, 0);
+        (digit, rest) := correct(x, b, n, head, d, pair - (d * head + borrow));
+        _ := Wide.store(q + i, 4, digit);
+        match {
+            (0) => rest,
+            (_) => divide(a, b, q, n, i - 4, head, rest * 4294967296 + Wide.word(x + n - 4, 4)),
+        }(i)
+    },
+}
+
+@tailrec
+unscale :: usize -> usize -> usize -> usize -> usize ->{IO} () {
+    (_, _, 0, _, _) => (),
+    (p, out, n, f, pair) => {
+        v := pair * 4294967296 + Wide.word(p + n - 4, 4);
+        _ := Wide.store(out + n - 4, 4, v / f);
+        unscale(p, out, n - 4, f, v)
+    },
+}
+
+long :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} () {
+    (a, m, b, n, q, r) => {
+        top := (n - 1) / 4 * 4;
+        offset := (m - 1) / 4 * 4 - top;
+        f := align(Wide.word(b + top, n - top), 1);
+        head := normalize(b, n, f, 0);
+        pair := normalize(a, m, f, 0);
+        rem := divide(a, b, q, top, offset, head, pair);
+        _ := Wide.store(r + top, n - top, rem / f);
+        unscale(a, r, top, f, rem)
+    },
+}
+
+@tailrec
+less :: usize -> usize -> usize ->{IO} bool {
+    (_, _, 0) => false,
+    (a, b, n) => match {
+        ((x, y)) if (x == y) => less(a, b, n - 1),
+        ((x, y)) => x < y,
+    }((Wide.byte(a + n - 1), Wide.byte(b + n - 1))),
+}
+
+pub signed :: i32 -> usize -> usize -> usize -> usize ->{FFI, IO} bool {
+    (bits, a, b, q, r) => {
+        size := Wide.size(bits);
+        x := Wide.magnitude(bits, a);
+        y := Wide.magnitude(bits, b);
+        m := Wide.significant(a, size);
+        n := Wide.significant(b, size);
+        invalid := n == 0 || (x && y && n == 1 && Wide.byte(b) == 1 && Wide.minimum(bits, a));
+        match {
+            (true) => false,
+            (false) => {
+                _ := Bytes.memset(q, 0, size);
+                _ := Bytes.memset(r, 0, size);
+                smaller := m < n || (m == n && less(a, b, n));
+                _ := match {
+                    (true) => {
+                        _ := Bytes.memcpy(r, a, m);
+                        ()
+                    },
+                    (_) if (n <= 4) => {
+                        _ := Bytes.memcpy(q, a, m);
+                        rem := small(q, m, Wide.word(b, n), 0);
+                        Wide.store(r, n, rem)
+                    },
+                    (_) => long(a, m, b, n, q, r),
+                }(smaller);
+                _ := match {
+                    (true) => Wide.negate(bits, q),
+                    (false) => (),
+                }(x != y);
+                _ := match {
+                    (true) => Wide.negate(bits, r),
+                    (false) => (),
+                }(x);
+                true
+            },
+        }(invalid)
+    },
+}

@@ -1,0 +1,74 @@
+// A component is emitted after its dependencies. Both traversals use
+// explicit stacks so large project graphs do not consume the native stack.
+Step :: union { Enter(Text), Leave(Text) }
+
+@tailrec
+walk :: Dict.Map(Text, Array(Text)) -> List(Step) -> Dict.Map(Text, bool) -> Array(Text) -> (
+    Dict.Map(Text, bool),
+    Array(Text)
+) {
+    (_, Nil, seen, order) => (seen, order),
+    (edges, Cons(Leave(key), rest), seen, order) => walk(
+        edges,
+        rest,
+        seen,
+        Array.append(order, key)
+    ),
+    (edges, Cons(Enter(key), rest), seen, order) if (Dict.contains(seen, key)) => walk(
+        edges,
+        rest,
+        seen,
+        order
+    ),
+    (edges, Cons(Enter(key), rest), seen, order) => {
+        adjacent := Dict.get(edges, key) orelse [];
+        pending := fold(fn(stack, n) { Cons(Enter(n), stack) }, Cons(Leave(key), rest), adjacent);
+        walk(edges, pending, Dict.insert(seen, key, true), order)
+    },
+}
+
+reverseEdge :: Text -> Dict.Map(Text, Array(Text)) -> Text -> Dict.Map(Text, Array(Text)) {
+    (key, graph, child) => Dict.insert(
+        graph,
+        child,
+        Array.append(Dict.get(graph, child) orelse [], key)
+    ),
+}
+
+reverse :: Dict.Map(Text, Array(Text)) -> Text -> Array(Text) -> Dict.Map(Text, Array(Text)) {
+    (graph, key, edges) => fold(reverseEdge(key), graph, edges),
+}
+
+group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text))) -> Text -> (
+    Dict.Map(Text, bool),
+    Array(Array(Text))
+) {
+    (_, (seen, result), key) if (Dict.contains(seen, key)) => (seen, result),
+    (edges, (seen, result), key) => {
+        (next, items) := walk(edges, Cons(Enter(key), Nil), seen, []);
+        (next, Array.append(result, Array.sort(items)))
+    },
+}
+
+pub order :: Dict.Map(Text, Array(Text)) -> Array(Array(Text)) {
+    (graph) => {
+        inverse := Dict.foldLeft(reverse, Dict.empty(), graph);
+        initial := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, Dict.keys(graph));
+        (_, finish) := walk(inverse, initial, Dict.empty(), []);
+        (_, groups) := fold(group(graph), (Dict.empty(), []), Array.reverse(finish));
+        groups
+    },
+}
+
+pub index :: Dict.Map(Text, Array(Text)) -> Dict.Map(Text, usize) {
+    (graph) => {
+        numbered := Array.mapIndexed(fn(i, keys) { (i, keys) }, order(graph));
+        fold(
+            match {
+                (table, (i, keys)) => fold(fn(m, k) { Dict.insert(m, k, i) }, table, keys),
+            },
+            Dict.empty(),
+            numbered
+        )
+    },
+}

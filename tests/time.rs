@@ -3,6 +3,42 @@ mod support;
 use support::outputs;
 
 #[test]
+fn hosted_operations_preserve_effects_in_all_execution_modes() {
+    let readings = outputs(
+        r#"
+        main :: () {
+            id := Process.id();
+            _ := Cpu.spinHint();
+            _ := Cpu.memoryBarrier();
+            _ := Thread.sleepMillis(1);
+            (id, id == Process.id())
+        }
+    "#,
+    );
+    for (index, line) in readings.iter().enumerate() {
+        let id = line
+            .strip_prefix('(')
+            .unwrap()
+            .strip_suffix(", true)")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        assert_ne!(id, 0);
+        if index == 0 {
+            assert_eq!(id, std::process::id());
+        }
+    }
+    for call in [
+        "Process.id()",
+        "Thread.sleepMillis(0)",
+        "Cpu.spinHint()",
+        "Cpu.memoryBarrier()",
+    ] {
+        assert!(eidosc::check(&format!("main :: () => @eval({call});")).is_err());
+    }
+}
+
+#[test]
 fn clocks_use_host_time_and_are_unavailable_to_constants() {
     use std::time::{SystemTime, UNIX_EPOCH};
     let now = || {

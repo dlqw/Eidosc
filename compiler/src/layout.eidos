@@ -1,0 +1,138 @@
+// The layout of a recursive union is a pointer. Its heap payload still
+// includes the tag and the fields of every variant. Signedness does not
+// affect the native calling convention of an integer of the same width.
+pub Context :: union { Context(Catalog.World, Set.Set(Text)) }
+
+pub Kind :: union {
+    Pointer,
+    Integer(Text),
+    Real(Text),
+    Vector(Kind, Text),
+    Product(Array(Kind)),
+    Packed(Array(Kind)),
+    Abstract(Ty.Type)
+}
+
+pub variants :: Library.Decl -> Array(Tree.Node) {
+    (d) => filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d))),
+}
+
+names :: Ty.Type -> Array(Text) {
+    (Ty.Name(n)) => [n],
+    (t) => Array.flatMap(names, Ty.children(t)),
+}
+
+children :: Catalog.World -> Text -> Library.Decl -> Array(Text) {
+    (world, _, d) => {
+        fields := Array.flatMap(Tree.parts, variants(d));
+        refs := Array.flatMap(x => names(Ty.fromNode(Kind.child(x, 0))), fields);
+        Ty.unique(filter(x => Catalog.data(world, x) != None, refs))
+    },
+}
+
+cycles :: Dict.Map(Text, Array(Text)) -> Set.Set(Text) -> Array(Text) -> Set.Set(Text) {
+    (graph, seen, group) => {
+        key := Array.get(group, 0) orelse "";
+        match {
+            (true) => fold(Set.insert, seen, group),
+            (false) => seen,
+        }(Array.size(group) > 1 || Array.any(x => x == key, Dict.get(graph, key) orelse []))
+    },
+}
+
+pub prepare :: Catalog.World -> Context {
+    (Catalog.World(symbols, data, instances, kinds)) => {
+        world := Catalog.World(symbols, data, instances, kinds);
+        graph := Dict.mapValues(children(world), data);
+        Context(world, fold(cycles(graph), Set.empty(), Components.order(graph)))
+    },
+}
+
+pub world :: Context -> Catalog.World {
+    (Context(w, _)) => w,
+}
+
+pub recursive :: Context -> Ty.Type -> bool {
+    (Context(_, keys), t) => Set.contains(keys, Ty.root(t)),
+}
+
+pub managed :: Context -> Ty.Type -> bool {
+    (ctx, t) => recursive(ctx, t) || Array.any(
+        n => n == Ty.root(t),
+        ["Text", "Array", "Async.Shared"]
+    ),
+}
+
+pub payload :: Library.Decl -> Ty.Type -> Array(Ty.Type) {
+    (d, t) => Array.flatMap(v => [Ty.Tuple(Constraints.fields(d, t, v))], variants(d)),
+}
+
+width :: Ty.Type -> Text {
+    (Ty.Apply(_, Ty.Name(n))) => n,
+    (Ty.Name(key)) if (key == "isize" || key == "usize") => "64",
+    (Ty.Name(key)) => Text.slice(key, 1, Text.byteLength(key)) orelse "",
+    (t) => Ty.render(t),
+}
+
+pub storage :: Catalog.World -> Ty.Type -> Option(Ty.Type) {
+    (w, t) => {
+        name := match {
+            ("Graph") => "#graph.unpack",
+            (_) => "#graph.parts",
+        }(Ty.root(t));
+        match {
+            (Some(symbol)) => {
+                (s, sig, _) := Catalog.instantiate(Solve.isolated(t), Catalog.scheme(symbol));
+                (args, out, _) := Ty.split(sig, 1);
+                match {
+                    (Ok(next)) => Some(Solve.resolve(next, out)),
+                    (_) => None,
+                }(Solve.unify(s, Array.get(args, 0) orelse Ty.Hole, t))
+            },
+            (_) => None,
+        }(Catalog.get(w, name))
+    },
+}
+
+resolve :: Context -> usize -> Ty.Type -> Kind {
+    (_, n, t) if (n > 128) => Abstract(t),
+    (ctx, _, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Product([Pointer, Pointer]),
+    (ctx, _, t) if (
+        managed(ctx, t) || Array.any(
+            k => k == Ty.root(t),
+            ["Builder", "File.Reader", "File.Writer"]
+        )
+    ) => Pointer,
+    (ctx, n, Ty.Tuple(fields)) => Product(map(resolve(ctx, n + 1), fields)),
+    (_, _, Ty.Name("bool")) => Integer("1"),
+    (_, _, Ty.Apply(Ty.Name("Callback"), _)) => Integer("64"),
+    (_, _, t) if (Constraints.integer(t)) => Integer(width(t)),
+    (_, _, t) if (Constraints.floating(t)) => Real(Ty.root(t)),
+    (ctx, n, Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), Ty.Name(k))) => Vector(
+        resolve(ctx, n + 1, elem),
+        k
+    ),
+    (_, _, Ty.Apply(Ty.Name("Mask"), Ty.Name(k))) => Vector(Integer("1"), k),
+    (ctx, n, t) if (Ty.root(t) == "Graph" || Ty.root(t) == "NodeId") => Option.map(
+        resolve(ctx, n + 1),
+        storage(world(ctx), t)
+    ) orelse Abstract(t),
+    (ctx, n, t) => match {
+        (None) => Abstract(t),
+        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+            v := Array.get(variants(d), 0) orelse Library.node(d);
+            Product(map(resolve(ctx, n + 1), Constraints.fields(d, t, v)))
+        },
+        (Some(d)) => Product(
+            map(resolve(ctx, n + 1), fold(Array.append, [Ty.Name("i32")], payload(d, t)))
+        ),
+    }(Catalog.data(world(ctx), Ty.root(t))),
+}
+
+pub of :: Context -> Ty.Type -> Kind {
+    (ctx, t) => resolve(ctx, 0, t),
+}
+
+pub compatible :: Context -> Ty.Type -> Ty.Type -> bool {
+    (ctx, a, b) => a == b || of(ctx, a) == of(ctx, b),
+}

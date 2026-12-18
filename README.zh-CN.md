@@ -11,7 +11,9 @@
 
 **Eidos 是一门静态类型的函数式编程语言。** 你可以用解释器直接运行 Eidos 程序，也可以通过 LLVM 将它编译成原生可执行文件。
 
-这个仓库收录了 Eidos 的[编译器](src)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.md)。
+这个仓库已经收录了[用 Eidos 编写的编译器](compiler)、[原生运行时](runtime/native)、[种子编译器](src)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.md)。
+
+[自举指南](design/bootstrap.md)已经记录了如何从种子编译器开始构建。取得独立的 Eidos 编译器后，我们就可以使用 LLVM 和 LLD 从源码重建运行时和编译器。这个过程不需要 Cargo、rustc 或 C 运行库。
 
 ## 语言特性
 
@@ -19,6 +21,8 @@
 - **[编译期计算](docs/macros.md)**　`@eval` 会让编译器提前运行纯函数，并把结果嵌入程序。
 - **[整数类型](docs/arithmetic.md)**　Eidos 支持 1 到 65,535 位的有符号和无符号整数。如果整数的大小无法事先确定，你可以使用 `BigInt`。
 - **[内存分配与向量化](docs/compiler.md)**　编译器会检查 `@noalloc` 函数是否分配堆内存，以及 `@requireSimd` 函数是否生成了向量指令。
+- **[裸机编程](docs/freestanding.md)**　驱动可以通过 Eidos 接口访问设备寄存器并控制中断。[AArch64 示例](examples/freestanding/virt/main.eidos)已经在 QEMU 中通过串口输出了文本，整个程序没有链接 C 运行库。
+- **[独立程序](docs/compiler.md#操作系统上的程序怎样独立链接)**　编译器已经支持通过 `--standalone` 为 Windows x64、Linux x86_64 和 Linux AArch64 构建[线程同步示例](examples/standalone.eidos)。生成的程序无须链接 C 运行库。
 
 ## 类型推导
 
@@ -59,4 +63,4 @@ main :: () {
 - [Direct3D 11 示例](examples/triangle/README.md)调用了 Win32 和 DXGI，在窗口中绘制了一个彩色三角形。
 - [软光栅渲染器](examples/cornell/README.md)完全用 Eidos 编写，在 CPU 上渲染了 Cornell Box。
 
-[版本记录](changelogs/1.0.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)
+[版本记录](changelogs/1.1.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)

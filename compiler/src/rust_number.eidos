@@ -1,0 +1,271 @@
+// Keep nonstandard widths in little-endian arrays with zeroed padding.
+// The optional Rust backend shares the reference arithmetic implementation.
+width :: Ty.Type -> Text {
+    (t) => Text.concat(
+        ["integer::Width{bits:", show(Integers.width(t)), ",signed:", show(Integers.signed(t)), "}"]
+    ),
+}
+
+bytes :: Ty.Type -> Text {
+    (t) => show((Integers.width(t) + 7) / 8),
+}
+
+pub integer :: RustTypes.Context -> Ty.Type -> Text -> Text {
+    (ctx, t, value) if (RustTypes.fixed(t)) => Text.concat(
+        [
+            "{let mut raw=[0u8;",
+            bytes(t),
+            "];(",
+            width(t),
+            ").parse(b\"",
+            value,
+            "\",&mut raw).ok().expect(\"integer constant\");<",
+            RustTypes.ty(ctx, t),
+            ">::from_le_bytes(raw)}"
+        ]
+    ),
+    (ctx, t, value) => Text.concat(["(", value, RustTypes.ty(ctx, t), ")"]),
+}
+
+pub string :: Text -> Text {
+    (s) => Text.concat(["String::from_utf8(vec!", show(Text.bytes(s)), ").unwrap()"]),
+}
+
+pub literal :: RustTypes.Context -> usize -> Ty.Type -> Text -> Result(Ir.Error, Text) {
+    (_, _, Ty.Name("Text"), s) => Ok(string(Value.unquote(s))),
+    (_, _, t, _) if (t == Ty.unit()) => Ok("()"),
+    (ctx, at, t, s) if (Constraints.integer(t)) => Ok(
+        integer(ctx, t, LlvmNumber.literal(at, t, s)?)
+    ),
+    (_, at, t, s) if (Constraints.floating(t)) => {
+        bits := LlvmNumber.literal(at, t, s)?;
+        Ok(Text.concat(["(f64::from_bits(", bits, ") as ", Ty.root(t), ")"]))
+    },
+    (_, at, t, s) => LlvmNumber.literal(at, t, s),
+}
+
+scalar :: Ty.Type -> Text -> Text -> Text -> Text {
+    (t, op, x, y) => {
+        method := match {
+            ("+") => "wrapping_add",
+            ("-") => "wrapping_sub",
+            ("*") => "wrapping_mul",
+            ("/") => "checked_div",
+            ("%") => "checked_rem",
+            (_) => "",
+        }(op);
+        match {
+            (true) => Text.concat(
+                [
+                    "(",
+                    x,
+                    ").",
+                    method,
+                    "(",
+                    y,
+                    ")",
+                    match {
+                        (true) => ".expect(\"invalid integer division\")",
+                        (false) => "",
+                    }(op == "/" || op == "%")
+                ]
+            ),
+            (false) => Text.concat(["(", x, " ", op, " ", y, ")"]),
+        }(method != "" && Constraints.integer(t))
+    },
+}
+
+pub binary :: Ty.Type -> Text -> Text -> Text -> Text {
+    (t, op, x, y) if (Ty.root(t) == "Simd") => Text.concat(
+        ["(", x, ").zip(", y, ",|a,b|", scalar(LlvmNumber.element(t), op, "a", "b"), ")"]
+    ),
+    (t, op, x, y) => scalar(t, op, x, y),
+}
+
+pub negate :: RustTypes.Context -> Ty.Type -> Text -> Text {
+    (ctx, t, x) => {
+        element := LlvmNumber.element(t);
+        neg := fn(v) {
+            match {
+                (true) => Text.concat(["-(", v, ")"]),
+                (false) => scalar(element, "-", integer(ctx, element, "0"), v),
+            }(Constraints.floating(element))
+        };
+        match {
+            (true) => Text.concat(["{let a=", x, ";Simd::from_fn(|i|", neg("a.0[i]"), ")}"]),
+            (false) => neg(x),
+        }(Ty.root(t) == "Simd")
+    },
+}
+
+// All arguments have already been bound to x, y and z. An optional
+// result for checked SIMD arithmetic succeeds only when every lane fits.
+pub arithmetic :: RustTypes.Context -> Text -> Ty.Type -> Text {
+    (ctx, key, t) => {
+        checked := Text.startsWith("checked", key);
+        method := match {
+            ("fma") => "mul_add",
+            (_) => Text.concat(
+                [
+                    match {
+                        (true) => "checked_",
+                        (false) => "saturating_",
+                    }(checked),
+                    match {
+                        (_) if (Text.endsWith("Add", key)) => "add",
+                        (_) if (Text.endsWith("Sub", key)) => "sub",
+                        (_) => "mul",
+                    }(key)
+                ]
+            ),
+        }(key);
+        match {
+            ("Simd") if (checked) => Text.concat(
+                [
+                    "(||{let mut r=x; for i in 0..r.0.len(){r.0[i]=x.0[i].",
+                    method,
+                    "(y.0[i])?;} Some(r)})()"
+                ]
+            ),
+            ("Simd") if (key == "fma") => "Simd::from_fn(|i|x.0[i].mul_add(y.0[i],z.0[i]))",
+            ("Simd") => Text.concat(["x.zip(y,|a,b|a.", method, "(b))"]),
+            (_) if (key == "fma") => "x.mul_add(y,z)",
+            (_) => Text.concat(["x.", method, "(y)"]),
+        }(Ty.root(t))
+    },
+}
+
+parse :: RustTypes.Context -> Ty.Type -> Ty.Type -> Text {
+    (ctx, t, err) => {
+        tag := RustTypes.variant(ctx, err);
+        Text.concat(
+            [
+                "{let mut raw=[0u8;",
+                bytes(t),
+                "];match (",
+                width(t),
+                ").parse(x.as_bytes(),&mut raw){",
+                "Ok(())=>Ok(<",
+                RustTypes.ty(ctx, t),
+                ">::from_le_bytes(raw)),",
+                "Err(integer::ParseError::EmptyInput)=>Err(",
+                tag("EmptyInput"),
+                "()),",
+                "Err(integer::ParseError::InvalidDigit(i))=>Err(",
+                tag("InvalidDigit"),
+                "(i)),",
+                "Err(integer::ParseError::Overflow(i))=>Err(",
+                tag("Overflow"),
+                "(i)),",
+                "Err(integer::ParseError::NegativeUnsigned)=>Err(",
+                tag("NegativeUnsigned"),
+                "())}}"
+            ]
+        )
+    },
+}
+
+convert :: RustTypes.Context -> Text -> Ty.Type -> Ty.Type -> Text {
+    (ctx, key, from, to) => {
+        v := Text.concat(["<", RustTypes.ty(ctx, to), ">::from_le_bytes(raw)"]);
+        result := match {
+            ("Int.checkedCast") => Text.concat(["fits.then_some(", v, ")"]),
+            (_) => v,
+        }(key);
+        Text.concat(
+            [
+                "{let (raw,fits)=fixed_cast(",
+                width(from),
+                ",&x.to_le_bytes(),",
+                width(to),
+                ",",
+                show(key == "Int.saturatingCast"),
+                ");",
+                result,
+                "}"
+            ]
+        )
+    },
+}
+
+decode :: RustTypes.Context -> Ty.Type -> bool -> Text {
+    (ctx, t, be) => {
+        pos := match {
+            (true) => "0",
+            (false) => "data.len()-1",
+        }(be);
+        guard := match {
+            (0) => "",
+            (bits) => Text.concat([" if data[", pos, "] >> ", show(bits), " == 0"]),
+        }(Integers.width(t) % 8);
+        Text.concat(
+            [
+                "match <[u8;",
+                bytes(t),
+                "]>::try_from(x.as_slice()){Ok(mut data)",
+                guard,
+                "=>{if ",
+                show(be),
+                "{data.reverse();} Some(<",
+                RustTypes.ty(ctx, t),
+                ">::from_le_bytes(data))},_=>None}"
+            ]
+        )
+    },
+}
+
+pub operation :: RustTypes.Context -> usize -> Text -> Ty.Type -> Ty.Type -> Result(Ir.Error, Text) {
+    (ctx, at, key, from, out) => {
+        fixed := RustTypes.fixed(from);
+        bits := Integers.width(from);
+        t := match {
+            ("Option") => RustTypes.nth(out, 0),
+            ("Result") => RustTypes.nth(out, 1),
+            (_) => out,
+        }(Ty.root(out));
+        match {
+            ("Int.parse") => Ok(parse(ctx, t, RustTypes.nth(out, 0))),
+            ("Int.width") => Ok(Text.concat([show(bits), "usize"])),
+            ("Int.minValue") => {
+                (low, _) := Integers.bounds(t);
+                Ok(integer(ctx, t, BigInt.toText(low)))
+            },
+            ("Int.maxValue") => {
+                (_, high) := Integers.bounds(t);
+                Ok(integer(ctx, t, BigInt.toText(high)))
+            },
+            ("Int.bitNot") if (fixed) => Ok("x.invert()"),
+            ("Int.bitNot") => Ok("!x"),
+            (n) if (Text.startsWith("Int.bit", n)) => {
+                op := match {
+                    ("Int.bitAnd") => Ok("&"),
+                    ("Int.bitOr") => Ok("|"),
+                    ("Int.bitXor") => Ok("^"),
+                    (_) => Err(Ir.Invalid(at, "unknown bit operation")),
+                }(n)?;
+                match {
+                    (true) => Ok(Text.concat(["x.combine(y,|a,b|a ", op, " b)"])),
+                    (false) => Ok(Text.concat(["x ", op, " y"])),
+                }(fixed)
+            },
+            ("Int.shiftLeft") if (fixed) => Ok("x.shift(y,false)"),
+            ("Int.shiftRight") if (fixed) => Ok("x.shift(y,true)"),
+            ("Int.shiftLeft") => Ok(Text.concat(["if y>=", show(bits), "{0}else{x<<y}"])),
+            ("Int.shiftRight") => Ok(Text.concat(["x>>y.min(", show(bits - 1), ")"])),
+            (n) if (Text.endsWith("Cast", n)) => Ok(convert(ctx, n, from, t)),
+            (n) if (Text.startsWith("Int.toBytes", n)) => Ok(
+                Text.concat(
+                    [
+                        "{let mut data=x.to_le_bytes();if ",
+                        show(Text.endsWith("BE", n)),
+                        "{data.reverse();} Arc::new(data.to_vec())}"
+                    ]
+                )
+            ),
+            (n) if (Text.startsWith("Int.fromBytes", n)) => Ok(
+                decode(ctx, t, Text.endsWith("BE", n))
+            ),
+            (_) => Err(Ir.Invalid(at, Text.concat(["unsupported integer operation ", key]))),
+        }(key)
+    },
+}

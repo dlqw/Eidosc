@@ -1,0 +1,201 @@
+// Reconstruct types from the declaration instead of trusting the result
+// register recorded by the builder.
+pub ensure :: usize -> Text -> bool -> Result(Ir.Error, ()) {
+    (_, _, true) => Ok(()),
+    (at, msg, false) => Err(Ir.Invalid(at, msg)),
+}
+
+pub expect :: usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
+    (_, a, b) if (a == b) => Ok(()),
+    (at, a, b) => Err(
+        Ir.Invalid(at, Text.concat(["expected ", Ty.render(a), ", found ", Ty.render(b)]))
+    ),
+}
+
+pub compatible :: usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
+    (_, a, b) if (a == b) => Ok(()),
+    (at, a, b) => {
+        types := Ty.Tuple([a, b]);
+        match {
+            (Ok(s)) if (Solve.resolve(s, types) == types) => Ok(()),
+            (_) => expect(at, a, b),
+        }(Solve.accept(Solve.isolated(types), a, b))
+    },
+}
+
+accept :: (Solve.Solver, Application.Edges) -> (Ty.Type, Ty.Type) -> Result(
+    Solve.Error,
+    (Solve.Solver, Application.Edges)
+) {
+    ((s, edges), (Ty.Forall(names, body), t)) => Application.quantified(
+        s,
+        edges,
+        Ty.Forall(names, body),
+        t,
+        Ty.variables(t)
+    ),
+    ((s, edges), (a, b)) => Application.accept(s, edges, a, b),
+}
+
+pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
+    (at, xs, ys) => {
+        _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
+        types := Ty.Tuple(fold(Array.append, xs, ys));
+        start := (Solve.isolated(types), Application.empty());
+        (s, edges) := Result.mapError(
+            _ => Ir.Invalid(at, "invalid argument type"),
+            Array.tryFold(accept, start, Array.zip(xs, ys))
+        )?;
+        _ := Result.mapError(
+            _ => Ir.Invalid(at, "incompatible callback effects"),
+            Application.solve(s, edges, Ty.unit(), [])
+        )?;
+        Ok(())
+    },
+}
+
+pub arguments :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
+    (at, xs, ys) => {
+        _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
+        _ := Array.tryMap(
+            match {
+                ((Ty.Forall(names, body), t)) => {
+                    target := Ty.Forall(names, body);
+                    _ := Result.mapError(
+                        _ => Ir.Invalid(at, "invalid polymorphic argument"),
+                        Solve.argument(Solve.isolated(Ty.Tuple([target, t])), target, t, [])
+                    )?;
+                    Ok(())
+                },
+                ((a, b)) => compatible(at, a, b),
+            },
+            Array.zip(xs, ys)
+        )?;
+        Ok(())
+    },
+}
+
+pub fields :: Catalog.World -> usize -> Ty.Type -> Option(Text) -> Result(Ir.Error, Array(Ty.Type)) {
+    (_, _, Ty.Tuple(types), None) => Ok(types),
+    (world, at, t, Some(name)) => match {
+        (Some(Catalog.Symbol(d, v, _))) if (
+            Tree.form(v) == Tree.Variant && Library.key(d) == Ty.root(t) && Array.size(
+                Ty.arguments(t)
+            ) == Array.size(Kinds.params(Library.node(d)))
+        ) => Ok(Constraints.fields(d, t, v)),
+        (_) => Err(
+            Ir.Invalid(at, Text.concat(["invalid constructor ", name, " for ", Ty.render(t)]))
+        ),
+    }(Catalog.get(world, name)),
+    (_, at, _, _) => Err(Ir.Invalid(at, "expected tuple")),
+}
+
+pub literal :: usize -> Text -> Ty.Type -> Result(Ir.Error, ()) {
+    (_, s, t) if (Constraints.floating(t) && (s == "NaN" || s == "inf" || s == "-inf")) => Ok(()),
+    (at, s, t) => match {
+        (Some(fixed)) => expect(at, fixed, t),
+        (None) => ensure(at, "literal outside register type", Numbers.valid(s, t)),
+    }(Numbers.fixed(s)),
+}
+
+pub crossed :: usize -> Ty.Type -> usize -> Result(Ir.Error, Ty.Type) {
+    (_, _, 0) => Ok(Ty.pure()),
+    (at, Ty.Arrow(_, e, out), n) => Ok(Ty.join(e, crossed(at, out, n - 1)?)),
+    (at, _, _) => Err(Ir.Invalid(at, "application exceeds arrow count")),
+}
+
+pub permitted :: Ir.Body -> Result(Ir.Error, Ty.Type) {
+    (body) => {
+        sig := Ir.signature(body);
+        n := Ir.arity(body);
+        at := Ir.start(body);
+        _ := ensure(at, "missing unit argument", n > 0)?;
+        prefix := crossed(at, sig, n - 1)?;
+        _ := ensure(at, "effect before function body saturation", prefix == Ty.pure())?;
+        crossed(at, sig, n)
+    },
+}
+
+pub effect :: usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
+    (_, allowed, actual) if (Solve.subset(actual, allowed)) => Ok(()),
+    (at, allowed, actual) => Err(
+        Ir.Invalid(
+            at,
+            Text.concat(
+                ["call effects ", Ty.render(actual), " exceed body effects ", Ty.render(allowed)]
+            )
+        )
+    ),
+}
+
+pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
+    (at, op, left, right, t) => {
+        _ := expect(at, left, right)?;
+        match {
+            (_) if (Array.any(x => x == op, ["==", "!=", "<", "<=", ">", ">="])) => match {
+                (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), n)) => expect(
+                    at,
+                    Ty.applied("Mask", [n]),
+                    t
+                ),
+                (_) => expect(at, Ty.Name("bool"), t),
+            }(left),
+            (_) if (Array.any(x => x == op, ["+", "-", "*", "/", "%"])) => {
+                _ := ensure(
+                    at,
+                    "invalid arithmetic operands",
+                    Ty.variable(t) || Constraints.integer(t) || Constraints.floating(t) || Ty.root(
+                        t
+                    ) == "Simd"
+                )?;
+                expect(at, left, t)
+            },
+            (_) => Err(Ir.Invalid(at, "unknown binary operation")),
+        }(op)
+    },
+}
+
+pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty.Type) -> Ty.Type -> Result(
+    Ir.Error,
+    ()
+) {
+    (world, at, allowed, Ir.Callee(key, sig, Ir.Ordinary), false, args, t) if (
+        Fusion.original(key) != None
+    ) => {
+        err := Ir.Invalid(at, "malformed range consumer");
+        (name, dispatch, n) := Option.toResult(err, Fusion.original(key))?;
+        original := Option.toResult(err, Fusion.signature(false, sig, n))?;
+        _ := ensure(at, "invalid range consumer arity", Array.size(args) == n + 1)?;
+        _ := inputs(at, [Ty.Name("i32"), Ty.Name("i32")], Array.drop(n - 1, args))?;
+        actual := Array.append(Array.take(n - 1, args), Ty.applied("Array", [Ty.Name("i32")]));
+        callee(world, at, allowed, Ir.Callee(name, original, dispatch), false, actual, t)
+    },
+    (world, at, allowed, Ir.Callee(key, sig, mode), partial, args, t) => {
+        (selected, arity, constructor) := Dispatch.resolve(world, at, key, sig)?;
+        _ := ensure(at, "invalid protocol dispatch", selected == Ir.Callee(key, sig, mode))?;
+        n := Array.size(args);
+        _ := ensure(
+            at,
+            "invalid call arity",
+            (partial && n < arity) || (partial == false && n == arity && constructor == false)
+        )?;
+        sym := Result.mapError(
+            _ => Ir.Invalid(at, "missing symbol"),
+            Option.toResult((), Catalog.get(world, key))
+        )?;
+        (s, raw, _) := Catalog.instantiate(Solve.isolated(sig), Catalog.scheme(sym));
+        solved := Result.mapError(
+            _ => Ir.Invalid(at, Text.concat(["invalid call signature for ", key])),
+            Solve.unify(s, raw, sig)
+        )?;
+        _ := ensure(
+            at,
+            "call fixes a generic parameter of its caller",
+            Solve.resolve(solved, sig) == sig
+        )?;
+        (params, out, _) := Ty.split(sig, n);
+        _ := inputs(at, params, args)?;
+        _ := expect(at, out, t)?;
+        effect(at, allowed, crossed(at, sig, n)?)
+    },
+}

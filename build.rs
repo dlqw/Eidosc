@@ -13,6 +13,8 @@ use std::{
 mod noalloc;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(eidos_standalone)");
+    println!("cargo:rerun-if-changed=runtime/standalone");
     let host = env::var("TARGET").unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=runtime/format.rs");
@@ -38,11 +40,13 @@ fn main() {
     if host == "wasm32-unknown-unknown" {
         // The web interpreter never links native objects.
         fs::write(out.join("runtime_index.rs"), "&[]").unwrap();
+        fs::write(out.join("standalone_index.rs"), "&[]").unwrap();
         fs::write(out.join("runtime_noalloc.rs"), "&[]").unwrap();
         return;
     }
     println!("cargo:rerun-if-env-changed=EIDOS_RUNTIME_TARGETS");
     println!("cargo:rerun-if-env-changed=EIDOS_RUNTIME_SYSROOT");
+    println!("cargo:rerun-if-env-changed=LLVM_OBJCOPY");
     let extra = env::var("EIDOS_RUNTIME_TARGETS").unwrap_or_default();
     let targets = extra
         .split(',')
@@ -52,6 +56,7 @@ fn main() {
         .collect::<BTreeSet<_>>();
     let sysroot = env::var_os("EIDOS_RUNTIME_SYSROOT").map(PathBuf::from);
     let mut index = String::from("&[\n");
+    let mut standalone = String::from("&[\n");
     for target in targets {
         assert!(
             target.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -62,15 +67,32 @@ fn main() {
         );
         let runtime = out.join(target);
         fs::create_dir_all(&runtime).unwrap();
-        compile(
+        let root = if target == host {
+            None
+        } else {
+            sysroot.as_deref()
+        };
+        compile(target, &runtime, root, false);
+        if matches!(
             target,
-            &runtime,
-            if target == host {
-                None
-            } else {
-                sysroot.as_deref()
-            },
-        );
+            "x86_64-pc-windows-msvc"
+                | "x86_64-unknown-linux-gnu"
+                | "aarch64-unknown-linux-gnu"
+                | "x86_64-unknown-linux-musl"
+                | "aarch64-unknown-linux-musl"
+        ) {
+            let dir = runtime.join("standalone");
+            fs::create_dir_all(&dir).unwrap();
+            compile(target, &dir, root, true);
+            if target.contains("-linux-") {
+                strip_runtime_debug(&dir.join("eidos_format.o"));
+            }
+            writeln!(
+                standalone,
+                r#"("{target}", include_bytes!("{target}/standalone/eidos_format.o")),"#
+            )
+            .unwrap();
+        }
         writeln!(
             index,
             r#"("{target}", include_bytes!("{target}/eidos_format.o")),"#
@@ -78,6 +100,8 @@ fn main() {
         .unwrap();
     }
     index.push(']');
+    standalone.push(']');
+    fs::write(out.join("standalone_index.rs"), standalone).unwrap();
     fs::write(out.join("runtime_index.rs"), index).unwrap();
     // All bundled targets must have passed the same check.
     fs::write(
@@ -87,8 +111,48 @@ fn main() {
     .unwrap();
 }
 
-fn compile(target: &str, out: &Path, sysroot: Option<&Path>) {
+// LTO can copy precompiled core's DWARF into the runtime even at
+// debuginfo=0. After --gc-sections the discarded functions leave stale
+// ranges. Strip only this object, before adding any Eidos debug info.
+fn strip_runtime_debug(object: &Path) {
+    let tool = env::var_os("LLVM_OBJCOPY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let libdir = Command::new(env::var_os("RUSTC").unwrap())
+                .args(["--print", "target-libdir"])
+                .output()
+                .expect("cannot locate Rust's host libraries");
+            assert!(
+                libdir.status.success(),
+                "cannot locate Rust's host libraries"
+            );
+            let dir = String::from_utf8(libdir.stdout).unwrap();
+            let tool = Path::new(dir.trim())
+                .with_file_name("bin")
+                .join(format!("rust-objcopy{}", env::consts::EXE_SUFFIX));
+            if tool.is_file() {
+                tool
+            } else {
+                "llvm-objcopy".into()
+            }
+        });
+    let status = Command::new(tool)
+        .arg("--strip-debug")
+        .arg(object)
+        .status()
+        .expect("set LLVM_OBJCOPY to llvm-objcopy for the Linux standalone runtime");
+    assert!(status.success(), "cannot strip runtime debug info");
+}
+
+fn compile(target: &str, out: &Path, sysroot: Option<&Path>, standalone: bool) {
     let mut compiler = Command::new(env::var_os("RUSTC").unwrap());
+    if standalone {
+        compiler.args(["--cfg", "eidos_standalone"]);
+        if target.starts_with("aarch64-") {
+            // Emit baseline LL/SC sequences without libgcc's LSE resolver.
+            compiler.arg("-Ctarget-feature=-outline-atomics");
+        }
+    }
     if let Some(root) = sysroot {
         compiler.arg("--sysroot").arg(root);
         println!(

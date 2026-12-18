@@ -1,0 +1,7 @@
+@export
+pub probe :: () ->{IO} u32 {
+    () => {
+        _ := Thread.sleepMillis(1);
+        Process.id()
+    },
+}

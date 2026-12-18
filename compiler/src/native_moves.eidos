@@ -1,0 +1,326 @@
+// The last projection establishes both a tag proof and a dead owner.
+// Keep the owner until a compatible constructor only if no intervening
+// call can invalidate that proof. Scheduling marks the new last use.
+Candidates :: union { Candidates(Dict.Map(Text, Array(usize)), Array(Ir.Instruction)) }
+
+key :: Ir.Body -> usize -> Text {
+    (b, r) => Adapters.key(Ir.ty(b, r)),
+}
+
+add :: Ir.Body -> Dict.Map(Text, Array(usize)) -> usize -> Dict.Map(Text, Array(usize)) {
+    (b, pool, r) => {
+        id := key(b, r);
+        Dict.insert(pool, id, Array.append(Dict.get(pool, id) orelse [], r))
+    },
+}
+
+projection :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Project(_, _), _, _)) => true,
+    (_) => false,
+}
+
+chain :: Layout.Context -> Ir.Body -> Dict.Map(usize, usize) -> Dict.Map(usize, Array(usize)) -> usize -> Dict.Map(
+    usize,
+    Array(usize)
+) {
+    (layout, b, counts, roots, id) => {
+        part := Ir.block(b, id);
+        match {
+            (Ir.Branch(test, v, Ir.Edge(to, vs, _), _)) if (
+                Array.isEmpty(vs) && Dict.get(counts, to) == Some(1)
+            ) => {
+                older := match {
+                    (true) => Dict.get(roots, id) orelse [],
+                    (false) => [],
+                }(Array.all(projection, Ir.code(part)));
+                candidates := match {
+                    (Ir.Tag(_)) if (Layout.recursive(layout, Ir.ty(b, Ir.reg(v)))) => Array.append(
+                        older,
+                        Ir.reg(v)
+                    ),
+                    (_) => older,
+                }(test);
+                Dict.insert(roots, to, candidates)
+            },
+            (_) => roots,
+        }(Ir.end(part))
+    },
+}
+
+reuse :: Layout.Context -> Ir.Body -> Candidates -> Ir.Instruction -> Candidates {
+    (layout, b, Candidates(pool, xs), Ir.Instruction(at, d, op, args, unused)) => {
+        (fresh, action) := match {
+            (Ir.Project(Some(_), _), Some(Ir.Take(parent))) if (
+                Layout.recursive(layout, Ir.ty(b, parent))
+            ) => (add(b, pool, parent), op),
+            (Ir.Construct(name, None), _) if (
+                Array.isEmpty(args) == false && Layout.recursive(layout, Ir.ty(b, d))
+            ) => {
+                id := key(b, d);
+                rs := Dict.get(pool, id) orelse [];
+                (
+                    Dict.insert(pool, id, Array.drop(1, rs)),
+                    Ir.Construct(name, Option.map(Ir.Take, Array.get(rs, 0)))
+                )
+            },
+            (Ir.Direct(_), _) => (Dict.empty(), op),
+            (Ir.Invoke(_, _), _) => (Dict.empty(), op),
+            (Ir.Apply, _) => (Dict.empty(), op),
+            (_, _) => (pool, op),
+        }(op, Array.get(args, 0));
+        Candidates(fresh, Array.append(xs, Ir.Instruction(at, d, action, args, unused)))
+    },
+}
+
+use :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (seen, Ir.Instruction(_, _, _, args, _)) => fold(Set.insert, seen, map(Ir.reg, args)),
+}
+
+allocates :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Construct(_, None), args, _)) => Array.isEmpty(args) == false,
+    (_) => false,
+}
+
+block :: Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set.Set(usize)) -> usize -> Ir.Block -> Ir.Block {
+    (layout, b, roots, live, id, Ir.Block(ps, drops, ops, end)) => {
+        used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
+        ready := fold(
+            match {
+                ((seen, pool), r) if (Set.contains(seen, r) == false) => (
+                    Set.insert(seen, r),
+                    add(b, pool, r)
+                ),
+                (pair, _) => pair,
+            },
+            (used, Dict.empty()),
+            Dict.get(roots, id) orelse []
+        );
+        (_, pool) := ready;
+        match {
+            (Candidates(_, code)) => Ir.Block(ps, drops, code, end),
+        }(fold(reuse(layout, b), Candidates(pool, []), ops))
+    },
+}
+
+pub schedule :: Layout.Context -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (_, b) if (Array.any(allocates, TailCalls.code(b)) == false) => Ok(b),
+    (layout, b) => {
+        order := Flow.order(b)?;
+        links := Array.flatMap(part => Ir.successors(Ir.end(part)), Ir.blocks(b));
+        counts := fold(
+            fn(m, k) { Dict.insert(m, k, (Dict.get(m, k) orelse 0) + 1) },
+            Dict.empty(),
+            links
+        );
+        roots := fold(chain(layout, b, counts), Dict.empty(), order);
+        live := Ownership.liveOut(b, order);
+        bs := Array.mapIndexed(block(layout, b, roots, live), Ir.blocks(b));
+        match {
+            (true) => Ok(b),
+            (false) => {
+                scheduled := Ownership.schedule(Ir.replace(b, bs))?;
+                _ := Transfers.verify(scheduled)?;
+                Ok(scheduled)
+            },
+        }(bs == Ir.blocks(b))
+    },
+}
+
+// Work backwards from a consuming projection or a reuse site. Between
+// here and there only projections may observe that owner. Each field is
+// movable once. An inline product must be released with those edges zeroed.
+pub Plan :: union { Plan(Set.Set(usize), Dict.Map(usize, Array((usize, usize)))) }
+
+Group :: union { Group(Option(usize), Option(Text), Set.Set(usize)) }
+
+Scan :: union { Scan(Plan, Dict.Map(usize, Group)) }
+
+pub moves :: Plan -> usize -> bool {
+    (Plan(moved, _), r) => Set.contains(moved, r),
+}
+
+pub clear :: Plan -> usize -> Array((usize, usize)) {
+    (Plan(_, fields), r) => Dict.get(fields, r) orelse [],
+}
+
+project :: Llvm.Frame -> Scan -> usize -> usize -> Option(Text) -> usize -> bool -> Scan {
+    (f, Scan(Plan(moved, fields), pool), parent, d, tag, i, unused) => match {
+        (None) => Scan(Plan(moved, fields), pool),
+        (Some(Group(last, prev, seen))) if (Set.isEmpty(seen) == false && prev != tag) => Scan(
+            Plan(moved, fields),
+            Dict.remove(pool, parent)
+        ),
+        (Some(Group(last, _, seen))) => {
+            next := Dict.insert(pool, parent, Group(last, tag, Set.insert(seen, i)));
+            match {
+                (true) => Scan(Plan(moved, fields), next),
+                (false) => {
+                    masks := match {
+                        (Some(end)) if (Llvm.repr(f, parent) != "ptr") => Dict.insert(
+                            fields,
+                            end,
+                            Array.append(Dict.get(fields, end) orelse [], (i, d))
+                        ),
+                        (_) => fields,
+                    }(last);
+                    Scan(Plan(Set.insert(moved, d), masks), next)
+                },
+            }(unused || Set.contains(seen, i) || Text.contains("ptr", Llvm.repr(f, d)) == false)
+        },
+    }(Dict.get(pool, parent)),
+}
+
+scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
+    (f, borrowed, Scan(plan, pool), Ir.Instruction(_, d, Ir.Project(tag, i), args, u)) => {
+        v := Array.get(args, 0) orelse Ir.Take(0);
+        p := Ir.reg(v);
+        start := match {
+            (Ir.Take(_)) if (Set.contains(borrowed, p) == false) => Dict.insert(
+                pool,
+                p,
+                Group(Some(d), tag, Set.empty())
+            ),
+            (_) => pool,
+        }(v);
+        project(f, Scan(plan, start), p, d, tag, i, u)
+    },
+    (_, _, Scan(plan, pool), Ir.Instruction(_, _, op, args, _)) => {
+        fresh := match {
+            (Ir.Construct(_, Some(Ir.Take(r)))) => Dict.insert(
+                pool,
+                r,
+                Group(None, None, Set.empty())
+            ),
+            (_) => pool,
+        }(op);
+        Scan(plan, fold(Dict.remove, fresh, map(Ir.reg, args)))
+    },
+}
+
+pub analyze :: Llvm.Frame -> Set.Set(usize) -> Plan {
+    (f, borrowed) => fold(
+        fn(plan, b) {
+            match {
+                (Scan(next, _)) => next,
+            }(fold(scan(f, borrowed), Scan(plan, Dict.empty()), Array.reverse(Ir.code(b))))
+        },
+        Plan(Set.empty(), Dict.empty()),
+        Ir.blocks(Llvm.body(f))
+    ),
+}
+
+// Clear one edge only while the cell is unique. The normal destructor
+// can then drain all remaining edges on the final release or reuse.
+pub transfer :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Ty.Type -> usize -> usize -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (ctx, code, key, parent, child, slot, i) => {
+        payload := Llvm.ty(ctx, 0, Storage.payload(Llvm.storage(ctx), 0, parent)?)?;
+        repr := Llvm.ty(ctx, 0, child)?;
+        start := Llvm.emit(
+            code,
+            [
+                "define internal void @",
+                key,
+                "(ptr %p, ",
+                repr,
+                " %v) {\n",
+                "  %count = call i64 @rc.count(ptr %p)\n  %unique = icmp eq i64 %count, 1\n  br i1 %unique, label %move, label %share\n",
+                "move:\n  %base = getelementptr %header, ptr %p, i64 1\n  %field = getelementptr ",
+                payload,
+                ", ptr %base, i32 0, i32 ",
+                show(slot),
+                ", i32 ",
+                show(i),
+                "\n",
+                "  store ",
+                repr,
+                " zeroinitializer, ptr %field, align 1\n  ret void\nshare:\n"
+            ]
+        );
+        copied := NativeRefs.reference(ctx, 0, true, child, "%v", start)?;
+        Ok(Llvm.emit(copied, ["  ret void\n}\n"]))
+    },
+}
+
+mask :: Llvm.Frame -> Text -> Text -> usize -> (Llvm.Code, Text) -> (usize, usize) -> (
+    Llvm.Code,
+    Text
+) {
+    (f, repr, path, d, (code, prev), (i, field)) => {
+        next := Text.concat([Llvm.reg(d), ".rest", show(i)]);
+        (
+            Llvm.line(
+                code,
+                [
+                    next,
+                    " = insertvalue ",
+                    repr,
+                    " ",
+                    prev,
+                    ", ",
+                    Llvm.repr(f, field),
+                    " zeroinitializer, ",
+                    path,
+                    show(i)
+                ]
+            ),
+            next
+        )
+    },
+}
+
+pub after :: Llvm.Frame -> Plan -> Llvm.Code -> usize -> usize -> Ir.Operand -> Option(Text) -> usize -> bool -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, _, code, _, d, _, _, _, _) if (Llvm.borrowed(f, d)) => Ok(code),
+    (f, _, code, at, d, v, _, _, u) if (Llvm.borrowed(f, Ir.reg(v))) => match {
+        (true) => Ok(code),
+        (false) => NativeRefs.retain(f, at, code, Ir.Dup(d)),
+    }(u),
+    (f, plan, code, at, d, v, tag, i, u) => {
+        ctx := Llvm.context(f);
+        r := Ir.reg(v);
+        owner := Llvm.physical(f, r);
+        repr := Llvm.repr(f, r);
+        slot := match {
+            (Some(k)) if (LlvmFlow.record(ctx, owner) == false) => Ok(
+                Storage.tag(Llvm.storage(ctx), at, owner, k)? + 1
+            ),
+            (_) => Ok(0),
+        }(tag)?;
+        start := match {
+            (true) if (repr == "ptr") => {
+                (next, key) := Llvm.require(
+                    code,
+                    Llvm.Transfer(owner, Llvm.physical(f, d), slot, i)
+                );
+                Ok(
+                    Llvm.line(
+                        next,
+                        ["call void @", key, "(", Llvm.param(f, r), ", ", Llvm.param(f, d), ")"]
+                    )
+                )
+            },
+            (false) if (u == false) => NativeRefs.retain(f, at, code, Ir.Dup(d)),
+            (_) => Ok(code),
+        }(moves(plan, d))?;
+        match {
+            (Ir.Dup(_)) => Ok(start),
+            (Ir.Take(_)) => {
+                path := match {
+                    (0) => "",
+                    (_) => Text.concat([show(slot), ", "]),
+                }(slot);
+                (next, remaining) := fold(
+                    mask(f, repr, path, d),
+                    (start, Llvm.reg(r)),
+                    clear(plan, d)
+                );
+                NativeRefs.reference(ctx, at, false, owner, remaining, next)
+            },
+        }(v)
+    },
+}

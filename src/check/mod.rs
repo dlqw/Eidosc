@@ -360,6 +360,13 @@ impl Checker<'_> {
         }
         let key = self.w.lookup(&self.module, name);
         self.w.packages.require(&self.module, &key, at)?;
+        if key == "Memory.withView" && !scope.ffi {
+            return Err(Error::new(
+                "E401",
+                at,
+                "Memory.withView requires an unsafe block",
+            ));
+        }
         if self.w.functions.contains_key(&key) {
             if let Some(ty) = self.declared_use(&key, at)? {
                 *name = key;
@@ -389,6 +396,21 @@ impl Checker<'_> {
             self.w.data[owner].require_representation(&self.module, at)?;
         } else if !s.public && !s.module.is_empty() && s.module != self.module {
             return Err(Error::new("E401", at, format!("private name {key}")));
+        }
+        if !scope.ffi
+            && (matches!(s.origin, Origin::Builtin) && crate::hardware::privileged(&key)
+                || matches!(key.as_str(), "Memory.region" | "Memory.value")
+                || self
+                    .w
+                    .functions
+                    .get(&key)
+                    .is_some_and(|f| f.head.has("host") || f.head.address_declaration()))
+        {
+            return Err(Error::new(
+                "E401",
+                at,
+                format!("{key} requires an unsafe block"),
+            ));
         }
         if matches!(s.origin, Origin::Foreign) && !scope.ffi {
             return Err(Error::new(

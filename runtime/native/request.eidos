@@ -1,0 +1,100 @@
+// Keep ABI error numbers in this service boundary. Commands are packed
+// as UTF-8 strings separated by NUL, preserving empty arguments.
+@tailrec
+pub find :: usize -> usize -> u8 ->{IO} usize {
+    (p, stop, _) if (p >= stop) => stop,
+    (p, stop, c) => match {
+        (true) => p,
+        (false) => find(p + 1, stop, c),
+    }(Ram.byte(p) == c),
+}
+
+dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (op, _, _, _, _) if (op > 13) => Err(9),
+    (op, p, n, sink, put) => match {
+        (false) => Err(6),
+        (true) => match {
+            (11) => {
+                sep := find(p, p + n, 0);
+                match {
+                    (true) => Err(11),
+                    (false) => redirected(p, sep - p, sep + 1, p + n - sep - 1),
+                }(p == sep || sep + 1 >= p + n || Ram.byte(sep + 1) == 0)
+            },
+            (kind) if (kind == 10 || kind == 12 || kind == 13) => {
+                sep := find(p, p + n, 0);
+                invalid := sep == p || sep + 1 >= p + n || find(sep + 1, p + n, 0) < p + n;
+                match {
+                    (true) => Err(2),
+                    (false) if (kind == 12) => Os.prepareEdit(p, sep - p, sep + 1, p + n - sep - 1),
+                    (false) => Os.rename(p, sep - p, sep + 1, p + n - sep - 1, kind == 13),
+                }(invalid)
+            },
+            (6) => match {
+                (true) => Err(11),
+                (false) => Os.run(p, n, None),
+            }(n == 0 || Ram.byte(p) == 0),
+            (0) => match {
+                (true) => Err(1),
+                (false) => Os.request(op, p, n, sink, put),
+            }(n == 0 || find(p, p + n, 0) < p + n || find(p, p + n, 61) < p + n),
+            (1) => Os.request(op, p, n, sink, put),
+            (_) => match {
+                (true) => Err(2),
+                (false) => Os.request(op, p, n, sink, put),
+            }(n == 0 || find(p, p + n, 0) < p + n),
+        }(op),
+    }(Utf.eidos_rt_valid_prefix(p, n) == n),
+}
+
+@export
+pub eidos_rt_system :: u32 -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} u32 {
+    (op, p, n, sink, put, result) => match {
+        (Ok(status)) => {
+            _ := Ram.putWord(result, Int.wrapCast(status));
+            0
+        },
+        (Err(code)) => code,
+    }(dispatch(op, p, n, sink, put)),
+}
+
+@tailrec
+hex :: usize -> usize -> usize -> usize ->{FFI} () {
+    (_, _, _, 0) => (),
+    (sink, put, x, n) => {
+        v := Int.shiftRight(x, Int.wrapCast((n - 1) * 4)) % 16;
+        d := match {
+            (true) => v + 48,
+            (false) => v + 87,
+        }(v < 10);
+        _ := Utf.send(sink, put, Int.wrapCast(d));
+        hex(sink, put, x, n - 1)
+    },
+}
+
+pub token :: usize -> usize -> usize -> usize ->{FFI} Result(u32, i64) {
+    (sink, put, volume, file) => {
+        _ := hex(sink, put, volume, 16);
+        _ := hex(sink, put, file, 16);
+        Ok(0)
+    },
+}
+
+// A redirect uses a new file. Only the process service owns the handle.
+redirected :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (name, len, p, n) => match {
+        (Err(1)) => Err(2),
+        (Err(2)) => Err(3),
+        (Err(3)) => Err(4),
+        (Err(4)) => Err(5),
+        (Err(_)) => Err(10),
+        (Ok(fd)) => {
+            result := Os.run(p, n, Some(fd));
+            closed := Os.close(fd);
+            match {
+                (Ok(_), false) => Err(10),
+                (_, _) => result,
+            }(result, closed)
+        },
+    }(Os.open(name, len, 2)),
+}

@@ -1,0 +1,178 @@
+// A bundle and its index are sorted JSON objects of UTF-8 strings. A digest
+// covers the exact bytes downloaded, before parsing or normalizing JSON.
+pub maxIndex :: () -> usize { () => 1048576 }
+
+pub maxBundle :: () -> usize { () => 33554432 }
+
+pub digest :: Text -> Text {
+    (text) => Digest.hex(Digest.hash(Text.bytes(text))),
+}
+
+pub validDigest :: Text -> bool {
+    (text) => Text.byteLength(text) == 64 && Array.all(
+        c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70),
+        Text.bytes(text)
+    ),
+}
+
+// The package format uses JSON's short control escapes. Text.jsonString
+// normally emits a Unicode escape, which would change the published digest.
+escape :: Array(u8) -> u8 -> Array(u8) {
+    (out, c) if (c == 34 || c == 92) => Array.append(Array.append(out, 92), c),
+    (out, c) if (c < 32) => {
+        short := match {
+            (8) => Some(98),
+            (9) => Some(116),
+            (10) => Some(110),
+            (12) => Some(102),
+            (13) => Some(114),
+            (_) => None,
+        }(c);
+        match {
+            (Some(letter)) => Array.append(Array.append(out, 92), letter),
+            (None) => {
+                digits := Text.bytes("0123456789abcdef");
+                hi := Array.get(digits, Int.wrapCast(c / 16)) orelse 48;
+                lo := Array.get(digits, Int.wrapCast(c % 16)) orelse 48;
+                fold(Array.append, out, [92, 117, 48, 48, hi, lo])
+            },
+        }(short)
+    },
+    (out, c) => Array.append(out, c),
+}
+
+quoteString :: Text -> Text {
+    (s) => Text.fromBytes(Array.append(fold(escape, [34], Text.bytes(s)), 34)) orelse Text.jsonString(
+        s
+    ),
+}
+
+pair :: (Text, Text) -> Text {
+    ((key, value)) => Text.concat([quoteString(key), ":", quoteString(value)]),
+}
+
+pub encode :: Dict.Map(Text, Text) -> Text {
+    (files) => Text.concat(["{", Text.join(",", map(pair, Dict.entries(files))), "}"]),
+}
+
+json :: Json.Error -> Text {
+    (e) => Text.concat(
+        ["invalid registry JSON at byte ", show(Json.offset(e)), ": ", show(Json.reason(e))]
+    ),
+}
+
+field :: Dict.Map(Text, Text) -> (Text, usize, Json.Value) -> Result(Text, Dict.Map(Text, Text)) {
+    (files, (k, _, v)) => Ok(Dict.insert(files, k, Result.mapError(json, Json.asText(v))?)),
+}
+
+pub decode :: Text -> Result(Text, Dict.Map(Text, Text)) {
+    (text) => {
+        parsed := Result.mapError(json, Json.parseWithDepth(2, text))?;
+        items := Result.mapError(json, Json.entries(parsed))?;
+        Array.tryFold(field, Dict.empty(), items)
+    },
+}
+
+checkVersion :: () -> (Text, Text) -> Result(Text, ()) {
+    ((), (version, hash)) => {
+        _ := SemVer.parse(version)?;
+        match {
+            (true) => Ok(()),
+            (false) => Err(Location.error(version, "invalid registry checksum")),
+        }(validDigest(hash))
+    },
+}
+
+pub index :: Text -> Result(Text, Dict.Map(Text, Text)) {
+    (text) if (Text.byteLength(text) > maxIndex()) => Err("index exceeds 1 MiB"),
+    (text) => {
+        values := decode(text)?;
+        _ := Array.tryFold(checkVersion, (), Dict.entries(values))?;
+        Ok(values)
+    },
+}
+
+invalidPart :: Text -> bool {
+    (part) => part == "" || part == "." || part == ".." || part == ".bundle" || Text.endsWith(
+        ".",
+        part
+    ) || Text.endsWith(" ", part) || Text.contains("\\", part) || Text.contains(":", part) || Text.contains(
+        "\0",
+        part
+    ),
+}
+
+hasPath :: Manifest.Dependency -> bool {
+    (Manifest.Dependency(_, Some(_), _, _, _)) => true,
+    (_) => false,
+}
+
+file :: (Text, Text) -> Text {
+    ((_, path)) => path,
+}
+
+pub inputs :: Manifest.Data -> Result(Text, Array(Text)) {
+    (Manifest.Data(name, _, _, _, _, _, deps)) if (Array.any(hasPath, deps)) => Err(
+        Location.error(name, "remote packages cannot use path dependencies")
+    ),
+    (Manifest.Data(_, _, entry, _, modules, resources, _)) => {
+        all := fold(
+            Array.append,
+            ["Eidos.toml", entry],
+            map(file, fold(Array.append, modules, resources))
+        );
+        match {
+            (Some(path)) => Err(Text.concat(["invalid registry input ", path])),
+            (None) => Ok(Set.toArray(fold(Set.insert, Set.empty(), all))),
+        }(Array.find(path => Array.any(invalidPart, Text.split("/", path)), all))
+    },
+}
+
+pub validate :: Text -> Text -> Text -> Result(Text, Dict.Map(Text, Text)) {
+    (_, _, text) if (Text.byteLength(text) > maxBundle()) => Err("package exceeds 32 MiB"),
+    (name, version, text) => {
+        files := decode(text)?;
+        raw := Option.toResult("missing Eidos.toml", Dict.get(files, "Eidos.toml"))?;
+        data := Manifest.parse(raw)?;
+        match {
+            (Manifest.Data(n, v, _, _, _, _, _)) if (n != name || v != version) => Err(
+                Text.concat(["expected registry package ", name, " ", version])
+            ),
+            (_) => match {
+                (true) => Ok(files),
+                (false) => Err(Location.error(name, "package contents differ from declared inputs")),
+            }(inputs(data)? == Dict.keys(files)),
+        }(data)
+    },
+}
+
+pub canonical :: Text ->{IO} Result(Text, Text) {
+    (path) => Result.mapError(e => Location.error(path, show(e)), File.canonicalPath(path)),
+}
+
+pub inside :: Text -> Text -> bool {
+    (root, path) => {
+        separator := match {
+            (true) => "/",
+            (false) => "\\",
+        }(Text.startsWith("/", root));
+        prefix := match {
+            (true) => root,
+            (_) => Text.concat([root, separator]),
+        }(Text.endsWith(separator, root));
+        Text.startsWith(prefix, path)
+    },
+}
+
+pub read :: Text -> usize ->{IO} Result(Text, Text) {
+    (path, limit) => {
+        bytes := Result.mapError(
+            e => Location.error(path, show(e)),
+            File.tryWithRead(path, file => File.tryReadBytes(file, limit + 1))
+        )?;
+        match {
+            (true) => Err(Location.error(path, "registry input exceeds size limit")),
+            (false) => Option.toResult(Location.error(path, "invalid UTF-8"), Text.fromBytes(bytes)),
+        }(Array.size(bytes) > limit)
+    },
+}

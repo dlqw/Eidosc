@@ -68,7 +68,14 @@ pub fn verify(ir: &str, roots: &[&str]) -> Result<(), String> {
         } else if !name.starts_with("llvm.")
             && !matches!(
                 name,
-                "memcmp" | "bcmp" | "memcpy" | "memmove" | "memset" | "abort"
+                "memcmp"
+                    | "bcmp"
+                    | "memcpy"
+                    | "memmove"
+                    | "memset"
+                    | "abort"
+                    | "ExitProcess"
+                    | "eidos_exit_group"
             )
         {
             return Err(path);

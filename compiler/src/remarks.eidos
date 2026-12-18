@@ -1,0 +1,72 @@
+// LLVM writes a stream of optimization remark documents. Read the
+// location of the remark itself, not locations of its individual operands.
+after :: Text -> Text -> Text {
+    (sep, s) => Text.join(sep, Array.drop(1, Text.split(sep, s))),
+}
+
+before :: Text -> Text -> Text {
+    (sep, s) => Array.get(Text.split(sep, s), 0) orelse "",
+}
+
+unquote :: Text -> Text {
+    (s) if (Text.startsWith("'", s) && Text.endsWith("'", s)) => Text.replace(
+        "''",
+        "'",
+        Text.slice(s, 1, Text.byteLength(s) - 1) orelse ""
+    ),
+    (s) if (Text.startsWith("\"", s) && Text.endsWith("\"", s)) => Value.unquote(s),
+    (s) => s,
+}
+
+position :: Text -> Text {
+    (s) => {
+        file := unquote(Text.trim(before(", Line:", after("File:", s))));
+        line := Text.trim(before(",", after("Line:", s)));
+        col := Text.trim(before("}", after("Column:", s)));
+        match {
+            (true) => "<unknown>:0:0",
+            (false) => Text.join(":", [file, line, col]),
+        }(file == "" || line == "")
+    },
+}
+
+reason :: Array(Text) -> Text {
+    (xs) => {
+        parts := map(s => unquote(Text.trim(after(":", s))), filter(Text.startsWith("  - "), xs));
+        Text.trim(before("; allow reordering", Text.concat(parts)))
+    },
+}
+
+document :: Text -> Option(Text) {
+    (s) => {
+        xs := Text.lines(s);
+        kind := Array.get(xs, 0)?;
+        flag := match {
+            ("Passed") => Some("-Rpass"),
+            ("Analysis") => Some("-Rpass-analysis"),
+            ("Missed") => Some("-Rpass-missed"),
+            (_) => None,
+        }(kind)?;
+        loc := before("Args:", after("DebugLoc:", s));
+        path := position(Text.join(" ", map(Text.trim, Text.lines(loc))));
+        msg := reason(xs);
+        Some(Text.concat([path, ": remark: ", msg, " [", flag, "=loop-vectorize]\n"]))
+    },
+}
+
+pub write :: Text ->{IO} Result(Driver.Failure, ()) {
+    (file) => {
+        content := Result.mapError(Driver.Failure(1), Location.read(file))?;
+        items := Array.filterMap(document, Text.split("--- !", content));
+        (_, lines) := fold(
+            match {
+                ((seen, out), msg) if (Set.contains(seen, msg)) => (seen, out),
+                ((seen, out), msg) => (Set.insert(seen, msg), Array.append(out, msg)),
+            },
+            (Set.empty(), []),
+            items
+        );
+        _ := Console.errorText(Text.concat(lines));
+        Ok(())
+    },
+}

@@ -1,0 +1,60 @@
+// Input frames are mode, limit and byte count, followed by the payload.
+// Lengths are little-endian. The output stream contains the actual bytes
+// of each successful operation or the complete structured error.
+byte :: Array(u8) -> usize -> usize {
+    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+}
+
+word :: Array(u8) -> usize -> usize {
+    (xs, i) => byte(xs, i) + 256 * (
+        byte(xs, i + 1) + 256 * (byte(xs, i + 2) + 256 * byte(xs, i + 3))
+    ),
+}
+
+@tailrec
+copy :: Array(u8) -> usize -> usize -> Array(u8) -> Array(u8) {
+    (_, _, 0, out) => out,
+    (xs, i, n, out) => copy(xs, i + 1, n - 1, Array.append(out, Array.get(xs, i) orelse 0)),
+}
+
+@tailrec
+frames :: Array(u8) -> usize ->{IO} u8 {
+    (xs, i) if (i == Array.size(xs)) => 0,
+    (xs, i) => {
+        op := byte(xs, i);
+        limit := word(xs, i + 1);
+        size := word(xs, i + 5);
+        format := match {
+            (0) => Compression.Deflate,
+            (1) => Compression.Zlib,
+            (_) => Compression.Gzip,
+        }(op % 3);
+        input := copy(xs, i + 9, size, []);
+        result := match {
+            (true) => Compression.compress(format, input),
+            (false) => Compression.decompress(format, limit, input),
+        }(op < 3);
+        (status, payload) := match {
+            (Ok(data)) => (0, data),
+            (Err(e)) => (1, Text.bytes(show(e))),
+        }(result);
+        n := Array.size(payload);
+        header := [
+            status,
+            Int.wrapCast(n),
+            Int.wrapCast(n / 256),
+            Int.wrapCast(n / 65536),
+            Int.wrapCast(n / 16777216)
+        ];
+        _ := Console.writeBytes(header);
+        _ := Console.writeBytes(payload);
+        frames(xs, i + 9 + size)
+    },
+}
+
+main :: () => Process.status(
+    match {
+        (Ok(xs)) => frames(xs, 0),
+        (Err(_)) => 1,
+    }(File.readAllBytes("frames.dat"))
+);

@@ -1,0 +1,32 @@
+@export
+pub fused32 :: f32 -> f32 -> f32 -> f32 { (a, b, c) => fma(a, b, c) }
+
+@export
+pub fused64 :: f64 -> f64 -> f64 -> f64 { (a, b, c) => fma(a, b, c) }
+
+vector :: Simd(f32, 4) -> Simd(f32, 4) -> Simd(f32, 4) -> Array(f32) {
+    (x, y, z) => lanes(fma(x, y, z)),
+}
+
+main :: () {
+    inf := 1.0 / 0.0;
+    max := 1.7976931348623157e308;
+    tiny := 4.9406564584124654e-324;
+    (
+        fused64(1.0000000000000002, 0.9999999999999998, -1.0),
+        fused64(max, 2.0, -max),
+        fused64(max, 2.0, -inf),
+        fused64(tiny, 0.5, tiny),
+        fused64(-tiny, 0.5, 0.0),
+        fused64(tiny, tiny, -tiny),
+        fused64(-0.0, 1.0, -0.0),
+        fused64(inf, 0.0, 1.0),
+        fused64(1.0, 1.0, -1.0),
+        fused32(1.0000001192092896, 0.9999998807907104, -1.0),
+        vector(
+            load([1.40129846e-45, -0.0, 3.4028235e38, 1.0], 0) orelse splat(0.0),
+            load([0.5, 1.0, 2.0, -1.0], 0) orelse splat(0.0),
+            load([0.0, -0.0, -3.4028235e38, 1.0], 0) orelse splat(0.0)
+        )
+    )
+}

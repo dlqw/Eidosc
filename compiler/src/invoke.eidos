@@ -1,0 +1,109 @@
+// Resolve the receiver after specializing a call. A dynamic receiver
+// supplies a concrete method slot and a payload, both checked at packing.
+pub Destination :: union {
+    Body(Text, Ir.Body, Ty.Type, Array(Ty.Type), Array(Value.Data)),
+    Builtin(Text, Ty.Type, Array(Value.Data)),
+    Return(Value.Data)
+}
+
+pub signature :: Value.Target -> Ty.Type {
+    (Value.Global(Ir.Callee(_, sig, _), _)) => sig,
+    (Value.Lifted(_, sig, _, _, _)) => sig,
+}
+
+dynamic :: Eval.Site -> Text -> Array(Value.Data) -> Result(
+    Eval.Error,
+    (Text, Ty.Type, Array(Value.Data))
+) {
+    (site, name, args) => match {
+        (Value.Packed(v, Ir.Dictionary(_, _, slots))) => match {
+            (Some((_, Ir.Callee(_, sig, Ir.Static(key))))) => Ok(
+                (key, sig, fold(Array.append, [v], Array.drop(1, args)))
+            ),
+            (_) => Err(Eval.fault(site, "missing dynamic method slot")),
+        }(
+            Array.find(
+                match {
+                    ((n, _)) => n == name,
+                },
+                slots
+            )
+        ),
+        (_) => Err(Eval.fault(site, "expected a dynamic receiver")),
+    }(Value.at(args, 0)),
+}
+
+select :: Eval.Context -> Eval.Site -> Ir.Callee -> Array(Value.Data) -> Result(
+    Eval.Error,
+    (Text, Ty.Type, Array(Value.Data))
+) {
+    (_, _, Ir.Callee(name, sig, Ir.Ordinary), args) => Ok((name, sig, args)),
+    (_, _, Ir.Callee(_, sig, Ir.Static(key)), args) => Ok((key, sig, args)),
+    (_, site, Ir.Callee(name, _, Ir.Dynamic(_)), args) => dynamic(site, name, args),
+    (ctx, site, Ir.Callee(name, sig, Ir.Parameter(_)), args) => {
+        resolved := Dispatch.resolve(Eval.world(ctx), 0, name, sig);
+        match {
+            (Ok((Ir.Callee(_, _, Ir.Static(k)), _, _))) => Ok((k, sig, args)),
+            (Ok((Ir.Callee(_, _, Ir.Dynamic(_)), _, _))) => dynamic(site, name, args),
+            (_) if (name == "map") => {
+                (_, out, _) := Ty.split(sig, 2);
+                match {
+                    ("Array") => Ok(("#map_array", sig, args)),
+                    (_) => Err(Eval.fault(site, "missing Functor instance")),
+                }(Ty.root(out))
+            },
+            (_) => Err(Eval.fault(site, Text.concat(["missing method evidence for ", name]))),
+        }(resolved)
+    },
+}
+
+enter :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Value.Data) -> Array(Ty.Type) -> Array(
+    Value.Data
+) -> Result(Eval.Error, Destination) {
+    (_, key, body, sig, values, types, args) if (Array.size(args) < Ir.arity(body)) => Ok(
+        Return(Value.Function(Value.Lifted(key, sig, Ir.arity(body), values, types), args))
+    ),
+    (site, _, body, _, _, _, _) if (Ir.arity(body) == 0) => Err(
+        Eval.fault(site, "invalid nullary body")
+    ),
+    (site, _, body, _, _, _, args) if (Array.size(args) != Ir.arity(body)) => Err(
+        Eval.fault(site, "invalid call boundary")
+    ),
+    (_, key, body, sig, values, types, args) => Ok(
+        Body(key, body, sig, types, fold(Array.append, values, args))
+    ),
+}
+
+pub resolve :: Eval.Context -> Eval.Site -> Value.Target -> Array(Value.Data) -> Result(
+    Eval.Error,
+    Destination
+) {
+    (_, _, f, xs) if (Array.size(xs) < Value.arity(f)) => Ok(Return(Value.Function(f, xs))),
+    (ctx, site, Value.Lifted(key, sig, _, xs, types), args) => {
+        b := Option.toResult(
+            Eval.fault(site, "unknown function body"),
+            Dict.get(Ir.bodies(Eval.program(ctx)), key)
+        )?;
+        enter(site, key, b, sig, xs, types, args)
+    },
+    (ctx, site, Value.Global(c, _), values) => {
+        (key, sig, args) := select(ctx, site, c, values)?;
+        match {
+            (Some(body)) => enter(site, key, body, sig, [], [], args),
+            (None) if (key == "#map_array" && Array.size(args) < 2) => Ok(
+                Return(Value.Function(Value.Global(Ir.Callee(key, sig, Ir.Ordinary), 2), args))
+            ),
+            (None) => match {
+                (Some(Catalog.Symbol(_, node, _))) if (Tree.form(node) == Tree.Variant) => Ok(
+                    Return(Value.Tag(key, args))
+                ),
+                (Some(Catalog.Symbol(d, node, _))) if (
+                    Tree.form(node) == Tree.Foreign && Library.origin(d) != Library.Builtin && Library.origin(
+                        d
+                    ) != Library.Arithmetic
+                ) => Err(Eval.fault(site, "foreign calls require native compilation")),
+                (_) => Ok(Builtin(key, sig, args)),
+            }(Catalog.get(Eval.world(ctx), key)),
+        }(Dict.get(Ir.bodies(Eval.program(ctx)), key))
+    },
+}

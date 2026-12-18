@@ -1,6 +1,13 @@
 use eidosc::{Project, Session};
 use std::{fs, path::Path, process::Command};
 
+fn compiler() -> Command {
+    Command::new(
+        std::env::var_os("EIDOS_TEST_NATIVE")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
+    )
+}
+
 #[test]
 fn inventory_reconciles_unicode_rows_and_only_commits_successful_transactions() {
     let project = load(Path::new("examples/inventory"));
@@ -55,7 +62,7 @@ fn inventory_reconciles_unicode_rows_and_only_commits_successful_transactions() 
     let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(read(), expected);
     fs::remove_file(&report).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_eidosc"))
+    let result = compiler()
         .args(["run", "examples/inventory", "--locked", "--no-cache", "--"])
         .args(&args)
         .output()
@@ -182,7 +189,7 @@ fn packaged_program_builds_and_interprets_the_same_result() {
     let result = project.analyze().unwrap().interpret("main").unwrap();
     assert_eq!(result.trim(), r#"(("daily", "°C"), [0, 10, 20, 30])"#);
     for backend in ["llvm", "rust"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_eidosc"))
+        let out = compiler()
             .arg("run")
             .arg(dir.join("Eidos.toml"))
             .args(["--locked", "--backend", backend])
@@ -585,7 +592,7 @@ fn object_cache_checks_options_damage_and_link_success() {
     write(dir, "lib.eidos", "main :: () => 6 * 7;");
     let cache = dir.join("cache");
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_eidosc"))
+        compiler()
             .current_dir(dir)
             .args(["run", ".", "--cache-dir", "cache", "--cache-stats"])
             .args(args)
@@ -634,11 +641,7 @@ fn failed_macro_expansion_does_not_publish_a_lock_or_artifact() {
     } main :: () => @read(0);"#,
     );
     for action in ["lock", "build"] {
-        let result = Command::new(env!("CARGO_BIN_EXE_eidosc"))
-            .arg(action)
-            .arg(dir)
-            .output()
-            .unwrap();
+        let result = compiler().arg(action).arg(dir).output().unwrap();
         assert!(!result.status.success());
         assert!(String::from_utf8_lossy(&result.stderr).contains("E502"));
     }
@@ -1384,6 +1387,59 @@ fn transitive_registry_pins_isolate_updates_and_invalidate_cached_callers() {
     assert_eq!(cold, incompatible.render(&error));
     verify(&mut session, &updated, "100\n");
     assert!(session.stats().reused_analysis);
+}
+
+#[test]
+fn cli_resolves_pins_and_writes_a_compatible_lock_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "Eidos.toml",
+        &manifest(
+            "app",
+            "registry='vendor'\n[dependencies]\nLib={package='lib',version='^1'}",
+        ),
+    );
+    write(root, "lib.eidos", "main :: () => Lib.value();");
+    let release = |version: &str, value: i32| {
+        let path = root.join("vendor/lib").join(version);
+        write(
+            &path,
+            "Eidos.toml",
+            &manifest("lib", "").replace("1.2.3", version),
+        );
+        write(
+            &path,
+            "lib.eidos",
+            &format!("pub value :: () -> i32 {{ () => {value} }}"),
+        );
+    };
+    let checked = |args: &[&str]| {
+        let r = compiler().current_dir(root).args(args).output().unwrap();
+        assert!(
+            r.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        String::from_utf8(r.stdout).unwrap()
+    };
+    release("1.2.3", 1);
+    release("1.4.0-beta.1", 4);
+    checked(&["lock", ".", "--offline"]);
+    load(root).verify_lock().unwrap();
+    let lock = root.join("Eidos.lock");
+    let original = fs::read(&lock).unwrap();
+    release("1.10.0", 10);
+    assert!(checked(&["deps", ".", "--locked", "--offline"]).contains("lib 1.2.3 "));
+    assert_eq!(original, fs::read(&lock).unwrap());
+    checked(&["lock", ".", "--offline"]);
+    assert!(checked(&["deps", ".", "--locked"]).contains("lib 1.10.0 "));
+    let p = load(root);
+    p.verify_lock().unwrap();
+    let updated = fs::read(&lock).unwrap();
+    p.write_lock().unwrap();
+    assert_eq!(updated, fs::read(lock).unwrap());
 }
 
 #[test]

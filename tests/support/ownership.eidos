@@ -1,0 +1,173 @@
+// The verifier must examine the supplied transfers without recomputing them.
+text :: () => Ty.Name("Text");
+
+pair :: () => Ty.Tuple([text(), text()]);
+
+joinBlock :: () => Ir.Block([6], [], [], Ir.Return(Ir.Take(6)));
+
+entry :: () => Ir.Block(
+    [0, 1, 2],
+    [],
+    [],
+    Ir.Branch(Ir.True, Ir.Take(0), Ir.Edge(1, [Ir.Take(1)], [2]), Ir.Edge(2, [], [1]))
+);
+
+left :: () => Ir.Block(
+    [3],
+    [],
+    [Ir.Instruction(11, 4, Ir.Tuple, [Ir.Dup(3), Ir.Take(3)], false)],
+    Ir.Jump(Ir.edge(3, [4]))
+);
+
+right :: () => Ir.Block(
+    [],
+    [],
+    [Ir.Instruction(12, 5, Ir.Tuple, [Ir.Dup(2), Ir.Take(2)], false)],
+    Ir.Jump(Ir.edge(3, [5]))
+);
+
+body :: (blocks) => Ir.Body(
+    7,
+    Ty.function([Ty.Name("bool"), text(), text()], pair()),
+    3,
+    pair(),
+    [Ty.Name("bool"), text(), text(), text(), pair(), pair(), pair()],
+    blocks,
+    Set.empty(),
+    Set.empty(), []
+);
+
+bad :: (blocks, reason) => match {
+    (Err(Ir.Invalid(_, msg))) => Text.startsWith(reason, msg),
+    (_) => false,
+}(Transfers.verify(body(blocks)));
+
+schedule :: () {
+    first := Ir.Block(
+        [0, 1, 2],
+        [],
+        [],
+        Ir.Branch(Ir.True, Ir.Take(0), Ir.edge(1, [1]), Ir.edge(2, []))
+    );
+    second := Ir.Block(
+        [3],
+        [],
+        [Ir.Instruction(11, 4, Ir.Tuple, [Ir.Take(3), Ir.Take(3)], false)],
+        Ir.Jump(Ir.edge(3, [4]))
+    );
+    match {
+        (Err(_)) => false,
+        (Ok(done)) => Ir.blocks(done) == [entry(), left(), right(), joinBlock()] && Transfers.verify(
+            done
+        ) == Ok(()),
+    }(Ownership.schedule(body([first, second, right(), joinBlock()])))
+}
+
+verify :: Ir.Body -> Result(Ir.Error, ()) {
+    (f) => {
+        kinds := Kinds.Environment(Dict.empty(), Dict.empty());
+        world := Catalog.World(Dict.empty(), Dict.empty(), [], kinds);
+        Verify.verify(Ir.Module(world, Dict.empty()), f)
+    },
+}
+
+branch :: (test) => {
+    t := Ty.Name("bool");
+    first := Ir.Block(
+        [0],
+        [],
+        [],
+        Ir.Branch(Ir.Equal("true"), Ir.Dup(0), Ir.edge(2, []), Ir.edge(1, []))
+    );
+    next := Ir.Block(
+        [],
+        [],
+        [],
+        Ir.Branch(Ir.Equal(test), Ir.Dup(0), Ir.edge(2, []), Ir.Edge(3, [], [0]))
+    );
+    done := Ir.Block([], [], [], Ir.Return(Ir.Take(0)));
+    fail := Ir.Block([], [], [], Ir.Fail);
+    Ir.Body(17, Ty.function([t], t), 1, t, [t], [first, next, done, fail], Set.empty(), Set.empty(), [])
+};
+
+effect :: () {
+    t := Ty.unit();
+    callback := Ty.Arrow(t, Ty.row(["IO"], []), t);
+    sig := Ty.function([callback, t], t);
+    op := Ir.Instruction(31, 2, Ir.Apply, [Ir.Take(0), Ir.Take(1)], false);
+    block := Ir.Block([0, 1], [], [op], Ir.Return(Ir.Take(2)));
+    Ir.Body(29, sig, 2, t, [callback, t, t], [block], Set.empty(), Set.empty(), [])
+}
+
+main :: () {
+    undefined := Ir.Block(
+        [3],
+        [],
+        [Ir.Instruction(0, 4, Ir.Tuple, [Ir.Take(2), Ir.Take(3)], false)],
+        Ir.Jump(Ir.edge(3, [4]))
+    );
+    twice := Ir.Block([3], [3, 3], [], Ir.Fail);
+    leaked := Ir.Block([6], [], [], Ir.Return(Ir.Dup(6)));
+    omit := Ir.Block(
+        [0, 1, 2],
+        [],
+        [],
+        Ir.Branch(Ir.True, Ir.Take(0), Ir.Edge(1, [Ir.Take(1)], []), Ir.Edge(2, [], [1]))
+    );
+    noProof := Ir.Block(
+        [6],
+        [],
+        [Ir.Instruction(0, 7, Ir.Project(Some("Some"), 0), [Ir.Take(6)], true)],
+        Ir.Fail
+    );
+    noTag := Ir.Body(
+        7,
+        Ty.function([pair()], Ty.unit()),
+        1,
+        Ty.unit(),
+        [text(), text(), text(), text(), text(), text(), pair(), text()],
+        [noProof],
+        Set.empty(),
+        Set.empty(), []
+    );
+    [
+        schedule(),
+        bad([entry(), undefined, right(), joinBlock()], "use of unavailable register"),
+        bad([entry(), twice, right(), joinBlock()], "use of unavailable register"),
+        bad([entry(), left(), right(), leaked], "live values on exit"),
+        bad([omit, left(), right(), joinBlock()], "inconsistent ownership at join"),
+        bad([entry(), left(), right(), Ir.Block([4], [], [], Ir.Fail)], "invalid SSA definition"),
+        bad(
+            [entry(), left(), right(), Ir.Block([6], [], [], Ir.Jump(Ir.edge(2, [])))],
+            "unexpected intra-function cycle"
+        ),
+        bad([entry()], "invalid branch target"),
+        bad([entry(), left(), right(), Ir.Block([6], [], [], Ir.Unset)], "missing terminator"),
+        Transfers.verify(noTag) == Err(
+            Ir.Invalid(0, "projection without a matching constructor test")
+        ),
+        verify(branch("false")) == Ok(()),
+        verify(branch("true")) == Err(Ir.Invalid(17, "pattern failure is reachable")),
+        match {
+            (Err(Ir.Invalid(31, msg))) => Text.startsWith("call effects", msg),
+            (_) => false,
+        }(verify(effect())),
+        match {
+            (Err(Ir.Invalid(41, msg))) => Text.startsWith("expected ", msg),
+            (_) => false,
+        }(
+            verify(
+                Ir.Body(
+                    41,
+                    Ty.function([text()], Ty.unit()),
+                    1,
+                    Ty.unit(),
+                    [text()],
+                    [Ir.Block([0], [], [], Ir.Return(Ir.Take(0)))],
+                    Set.empty(),
+                    Set.empty(), []
+                )
+            )
+        )
+    ]
+}

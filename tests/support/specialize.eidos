@@ -1,0 +1,97 @@
+// The same protocol method has different implementation arities.
+// The i32 implementation consumes two arguments before it returns a closure.
+// The bool implementation consumes only its receiver.
+source :: () => Text.join("\n", [
+    "Box :: union(a) { Box(a -> a) }",
+    "Chain :: union(a) { Done, More(a,Chain(Array(a))) }",
+    "P :: protocol(a: Type) { stage: a -> i32 -> (i32 -> i32); }",
+    "impl P(i32) { stage :: (x,y) => z => x+y+z; }",
+    "impl P(bool) { stage :: (b) => y => z => match { (true) => y+z, (false) => y-z, }(b); }",
+    "forward :: (x,y,z) => stage(x,y,z);",
+    "deferred :: (x,y) => stage(x,trace(y));",
+    "increment :: (xs) => map(x => x+1,xs);",
+    "main :: () => (forward(1,2,3),forward(true,3,4),deferred(1,2)(3),increment([1]));"
+]);
+
+check :: Ir.Module -> Array(bool) -> Ir.Instruction -> Result(Driver.Failure,Array(bool)) {
+    (m,out,Ir.Instruction(_,_,Ir.Direct(Ir.Callee(name,sig,_)),_,_)) if (name == "forward" || name == "increment" || name == "deferred") => {
+        b := Option.toResult(Driver.Failure(1,name),Dict.get(Ir.bodies(m),name))?;
+        result := Result.mapError(e => Driver.Failure(1,show(e)),Specialize.body(m,b,sig,[]))?;
+        code := Ir.code(Ir.block(result,0));
+        calls := Array.filterMap(match {
+            (Ir.Instruction(_,_,Ir.Direct(Ir.Callee(_,_,Ir.Static(k))),args,_)) => Some((k,Array.size(args))),
+            (Ir.Instruction(_,_,Ir.Apply,_,_)) => Some(("apply",0)),
+            (Ir.Instruction(_,_,Ir.Partial(Ir.Callee(_,_,Ir.Static(k))),args,_)) => Some((Text.concat(["partial ",k]),Array.size(args))),
+            (_) => None,
+        },code);
+        (args,_,_) := Ty.split(sig,1);
+        expected := match {
+            ("increment",_) => [("#map_array",2)],
+            ("deferred",_) => [("partial #impl.P(i32).stage",1),("apply",0)],
+            (_,Some(Ty.Name("bool"))) => [("#impl.P(bool).stage",1),("apply",0),("apply",0)],
+            (_,_) => [("#impl.P(i32).stage",2),("apply",0)],
+        }(name,Array.get(args,0));
+        Ok(Array.append(out,calls == expected && Ir.signature(result) == sig))
+    },
+    (_,out,_) => Ok(out),
+}
+test :: () ->{IO} Result(Driver.Failure,Array(bool)) {
+    () => {
+        unit := Project.Unit("","",0,Source.fromText("calls.eidos",source()),[]);
+        program := Resolve.project(Project.Loaded([unit],[],[],[],None))?;
+        m := Lower.build(Groups.analyze(program)?)?;
+        entry := Option.toResult(Driver.Failure(1,"main"),Dict.get(Ir.bodies(m),"main"))?;
+        calls := Array.tryFold(check(m),[],Ir.code(Ir.block(entry,0)))?;
+        layouts := Result.mapError(e => Driver.Failure(1,show(e)),storage(Storage.Context(Layout.prepare(Ir.world(m)),Adapters.empty())))?;
+        Ok(fold(Array.append,calls,layouts))
+    },
+}
+main :: () => Driver.finish(match {
+    (Ok(checks)) => Driver.output(show(checks)),
+    (Err(e)) => Err(e),
+}(test()));
+
+boxed :: Storage.Context -> usize -> Ty.Type {
+    (ctx,i) => {
+        t := Ty.Var(i);
+        f := Ty.function([t],t);
+        num := Ty.Name("i32");
+        text := Ty.Name("Text");
+        table := Adapters.set(Adapters.empty(),f,[Ty.function([num],num),Ty.function([text],text)]);
+        Storage.physical(ctx,table,Ty.applied("Box",[t]))
+    },
+}
+storage :: Storage.Context -> Result(Ir.Error,Array(bool)) {
+    (ctx) => {
+        num := Ty.Name("i32");
+        a := boxed(ctx,7);
+        b := boxed(ctx,19);
+        chain := fn(t){Ty.applied("Chain",[t])};
+        x := chain(Ty.Var(4));
+        y := chain(Ty.Var(8));
+        z := chain(num);
+        known := Conversions.add(Conversions.empty(),x,1);
+        // The second edge is processed first and must be resumed after the first.
+        tags := Conversions.propagate(ctx,known,[Conversions.Edge(x,y,0),Conversions.Edge(y,z,0)])?;
+        nested := chain(Ty.applied("Array",[num]));
+        info := Conversions.analyze(ctx,0,None,x,z)?;
+        deferred := match { (Conversions.ShapeInfo(_,_,true,true)) => true, (_) => false, }(info);
+        fnA := Ty.Forall(["a"],Ty.function([Ty.Name("a")],Ty.Name("a")));
+        fnB := Ty.Forall(["b"],Ty.function([Ty.Name("b")],Ty.Name("b")));
+        ranks := Storage.Context(Storage.of(ctx),Adapters.add(Adapters.empty(),fnA,Ty.function([num],num)));
+        Ok([
+            NativeLayout.ty(ctx,0,Ty.applied("Option",[num]))? == "{i32, {}, {i32}}",
+            NativeLayout.ty(ctx,0,Ty.applied("List",[num]))? == "ptr",
+            NativeLayout.ty(ctx,0,Ty.applied("Graph",[num]))? == "{ptr, ptr}",
+            NativeLayout.ty(ctx,0,Ty.Name("NodeId"))? == "{i64, i64}",
+            NativeLayout.ty(ctx,0,Ty.applied("Simd",[Ty.Name("f32"),Ty.Name("8")]))? == "<8 x float>",
+            NativeLayout.ty(ctx,0,Ty.applied("Mask",[Ty.Name("17")]))? == "<17 x i1>",
+            NativeLayout.ty(ctx,0,Ty.Name("u257"))? == "i257",
+            a == b && Adapters.metadata(a) != None,
+            NativeLayout.ty(ctx,0,a)? == "{i32, {{{ptr, ptr}, {ptr, ptr}}}}",
+            NativeLayout.ty(ranks,0,fnB)? == "{{ptr, ptr}}",
+            deferred && Conversions.seen(tags,y,1) && Conversions.seen(tags,z,1) && Conversions.seen(tags,nested,1) == false,
+            match { (Err(_)) => true, (_) => false, }(NativeLayout.ty(ctx,0,Ty.Hole)),
+        ])
+    },
+}

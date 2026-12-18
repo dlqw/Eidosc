@@ -1,0 +1,328 @@
+pub Unit :: union { Unit(Text, Text, usize, Source.Buffer, Array((Text, Text))) }
+
+pub Loaded :: union {
+    Loaded(Array(Unit), Array(Manifest.Locked), Array(u8), Array(Text), Option(Location.Root))
+}
+
+Context :: union {
+    Context(
+        Location.Root,
+        Option(Registry.Source),
+        Array(Manifest.Locked),
+        Array((Text, Text)),
+        bool,
+        bool,
+        Text ->{IO} Result(Text, Text)
+    )
+}
+
+Accum :: union { Accum(Array(Unit), Array(Manifest.Locked), Array(u8), Array(Text)) }
+
+pub qualify :: Text -> Text -> Text {
+    ("", name) => name,
+    (prefix, "") => prefix,
+    (prefix, name) => Text.concat([prefix, ".", name]),
+}
+
+pub dependencies :: Loaded -> Text {
+    (Loaded(_, packages, _, _, _)) => Text.concat(map(Manifest.describe, packages)),
+}
+
+pub fingerprint :: Loaded -> Text {
+    (Loaded(_, _, digest, _, _)) => Digest.hex(digest),
+}
+
+pub files :: Loaded -> Array(Unit) {
+    (Loaded(units, _, _, _, _)) => units,
+}
+
+resource :: Location.Root -> (Array((Text, Text)), Array(u8), Array(Text)) -> (Text, Text) ->{IO} Result(
+    Text,
+    (Array((Text, Text)), Array(u8), Array(Text))
+) {
+    (here, (items, input, paths), (name, path)) => {
+        file := Location.join(here, path)?;
+        text := Location.read(file)?;
+        Ok(
+            (
+                Array.append(items, (name, text)),
+                Digest.addText(Digest.addText(input, name), text),
+                Array.append(paths, file)
+            )
+        )
+    },
+}
+
+source :: (Text ->{IO} Result(Text, Text)) -> Location.Root -> Text -> Array((Text, Text)) -> Accum -> (
+    Text,
+    Text
+) ->{IO} Result(Text, Accum) {
+    (reader, here, owner, resources, Accum(units, pins, input, paths), (name, path)) => {
+        file := Location.join(here, path)?;
+        text := reader(file)?;
+        unit := Unit(qualify(owner, name), owner, 0, Source.fromText(file, text), resources);
+        Ok(
+            Accum(
+                Array.append(units, unit),
+                pins,
+                Digest.addText(input, text),
+                Array.append(paths, file)
+            )
+        )
+    },
+}
+
+extend :: Text -> Accum -> Loaded -> Accum {
+    (alias, Accum(files, locks, input, paths), Loaded(children, records, digest, inputs, _)) => Accum(
+        fold(Array.append, files, children),
+        fold(Array.append, locks, records),
+        fold(Array.append, Digest.addText(input, alias), digest),
+        fold(Array.append, paths, inputs)
+    ),
+}
+
+aliasOf :: Manifest.Dependency -> Text {
+    (Manifest.Dependency(alias, _, _, _, _)) => alias,
+}
+
+dependency :: Context -> Text -> Accum -> Manifest.Dependency ->{IO} Result(Text, Accum) {
+    (Context(here, registry, pins, stack, update, offline, reader), owner, acc, dep) => {
+        alias := aliasOf(dep);
+        name := qualify(owner, alias);
+        (file, origin) := Registry.resolve(here, registry, pins, name, dep, offline)?;
+        child := package(
+            Context(here, registry, pins, stack, update, offline, reader),
+            name,
+            file,
+            Some((dep, origin))
+        )?;
+        Ok(extend(alias, acc, child))
+    },
+}
+
+configuration :: bool -> Location.Root -> Option(Text) ->{IO} Result(
+    Text,
+    (Option(Registry.Source), Array(Manifest.Locked))
+) {
+    (_, _, None) => Ok((None, [])),
+    (update, Location.Root(style, base), Some(path)) => {
+        here := Location.Root(style, base);
+        root := Registry.open(here, path)?;
+        pins := match {
+            (true) => Ok([]),
+            (false) => Location.lock(Location.join(here, "Eidos.lock")?, false),
+        }(update)?;
+        Ok((Some(root), pins))
+    },
+}
+
+validate :: Location.Root -> Text -> Manifest.Dependency -> Text -> Text -> Result(Text, ()) {
+    (here, owner, dep, name, version) => {
+        _ := Manifest.check(owner, dep, name, version)?;
+        match {
+            (Location.Root(_, dir), Manifest.Dependency(_, None, _, _, _)) => {
+                leaf := Location.name(here, dir)?;
+                match {
+                    (true) => Ok(()),
+                    (false) => Err(
+                        Location.error(
+                            owner,
+                            Text.concat(
+                                ["version ", version, " does not match registry directory ", dir]
+                            )
+                        )
+                    ),
+                }(version == leaf)
+            },
+            (_, _) => Ok(()),
+        }(here, dep)
+    },
+}
+
+finish :: Text -> Text -> Text -> Option(Text) -> Accum -> Loaded {
+    (owner, name, version, origin, Accum(files, records, input, paths)) => {
+        digest := Digest.hash(input);
+        match {
+            ("") => Loaded(files, records, digest, paths, None),
+            (_) => Loaded(
+                files,
+                Array.append(
+                    records,
+                    Manifest.Locked(owner, name, version, Digest.hex(digest), origin)
+                ),
+                digest,
+                paths,
+                None
+            ),
+        }(owner)
+    },
+}
+
+package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))) ->{IO} Result(
+    Text,
+    Loaded
+) {
+    (Context(base, registry, pins, stack, update, offline, reader), owner, file, expected) => {
+        // Resolving the full path may require permissions on ancestors
+        // outside the project. Compare file IDs and keep names for errors.
+        id := Result.mapError(e => Location.error(file, show(e)), File.identity(file))?;
+        same := match {
+            ((key, _)) => key == id,
+        };
+        _ := match {
+            (true) => {
+                suffix := Array.dropWhile(x => same(x) == false, stack);
+                cycle := Array.append(
+                    map(
+                        match {
+                            ((_, path)) => path,
+                        },
+                        suffix
+                    ),
+                    file
+                );
+                Err(Text.concat(["package dependency cycle: ", Text.join(" -> ", cycle)]))
+            },
+            (false) => Ok(()),
+        }(Array.any(same, stack))?;
+        here := Location.parent(base, file)?;
+        raw := Location.read(file)?;
+        data := Result.mapError(Location.error(file), Manifest.parse(raw))?;
+        match {
+            (Manifest.Data(name, version, entry, local, modules, assets, deps)) => {
+                (repo, locked) := match {
+                    (Some((dep, _))) => {
+                        _ := validate(here, owner, dep, name, version)?;
+                        Ok((registry, pins))
+                    },
+                    (None) => configuration(update, here, local),
+                }(expected)?;
+                ctx := Context(
+                    here,
+                    repo,
+                    locked,
+                    Array.append(stack, (id, file)),
+                    update,
+                    offline,
+                    reader
+                );
+                (resources, bytes, inputs) := Array.tryFold(
+                    resource(here),
+                    ([], Digest.addText([], raw), [file]),
+                    assets
+                )?;
+                start := source(
+                    reader,
+                    here,
+                    owner,
+                    resources,
+                    Accum([], [], bytes, inputs),
+                    ("", entry)
+                )?;
+                files := Array.tryFold(source(reader, here, owner, resources), start, modules)?;
+                all := Array.tryFold(dependency(ctx, owner), files, deps)?;
+                origin := match {
+                    (Some((_, url))) => url,
+                    (None) => None,
+                }(expected);
+                Ok(finish(owner, name, version, origin, all))
+            },
+        }(data)
+    },
+}
+
+// Every file starts on its own diagnostic page, including transitive
+// dependencies, in the same order in which the manifests were visited.
+position :: (usize, Array(Unit)) -> Unit -> (usize, Array(Unit)) {
+    ((base, files), Unit(name, owner, _, source, assets)) => match {
+        (Source.Buffer(_, text, _, _)) => {
+            next := base + (Text.byteLength(text) / 65536 + 1) * 65536;
+            (next, Array.append(files, Unit(name, owner, base, source, assets)))
+        },
+    }(source),
+}
+
+pub rebase :: Array(Unit) -> Array(Unit) {
+    (files) => {
+        (_, units) := fold(position, (0, []), files);
+        units
+    },
+}
+
+verify :: Location.Root -> bool -> Loaded ->{IO} Result(Text, Loaded) {
+    (root, locked, Loaded(files, records, digest, paths, _)) => {
+        units := rebase(files);
+        result := Loaded(units, records, digest, paths, Some(root));
+        match {
+            (false) => Ok(result),
+            (true) => {
+                path := Location.join(root, "Eidos.lock")?;
+                saved := Location.lock(path, true)?;
+                match {
+                    (true) => Ok(result),
+                    (false) => Err(Location.error(path, "dependencies differ from the lock file")),
+                }(
+                    Array.size(saved) == Array.size(records) && Array.all(
+                        x => x,
+                        Array.zipWith(Manifest.same, saved, records)
+                    )
+                )
+            },
+        }(locked)
+    },
+}
+
+pub load :: Text -> bool -> bool -> bool ->{IO} Result(Text, Loaded) {
+    (input, locked, update, offline) => open(input, locked, update, offline, Location.read),
+}
+
+pub open :: Text -> bool -> bool -> bool -> (Text ->{IO} Result(Text, Text)) ->{IO} Result(
+    Text,
+    Loaded
+) {
+    (input, locked, update, offline, reader) => {
+        cwd := Location.current()?;
+        file := Location.manifest(cwd, input)?;
+        here := Location.parent(cwd, file)?;
+        name := Location.name(cwd, file)?;
+        match {
+            ("Eidos.toml") => {
+                project := package(
+                    Context(here, None, [], [], update, offline, reader),
+                    "",
+                    file,
+                    None
+                )?;
+                verify(here, locked, project)
+            },
+            (_) if (locked) => Err("expected an Eidos.toml project"),
+            (_) => {
+                text := reader(file)?;
+                unit := Unit("", "", 0, Source.fromText(file, text), []);
+                Ok(Loaded([unit], [], Digest.hash(Digest.addText([], text)), [file], None))
+            },
+        }(name)
+    },
+}
+
+pub root :: Loaded -> Option(Location.Root) {
+    (Loaded(_, _, _, _, here)) => here,
+}
+
+pub protected :: Loaded -> Result(Text, Array(Text)) {
+    (Loaded(_, _, _, inputs, None)) => Ok(inputs),
+    (Loaded(_, _, _, inputs, Some(here))) => Ok(
+        Array.append(inputs, Location.join(here, "Eidos.lock")?)
+    ),
+}
+
+pub writeLock :: Loaded ->{IO} Result(Text, Text) {
+    (Loaded(_, _, _, _, None)) => Err("expected an Eidos.toml project"),
+    (Loaded(_, records, _, inputs, Some(here))) => {
+        path := Location.join(here, "Eidos.lock")?;
+        data := Text.bytes(Manifest.renderLock(records));
+        _ := AtomicFile.protect(inputs, path, "refusing to overwrite a project input")?;
+        _ := AtomicFile.write(path, data)?;
+        Ok(path)
+    },
+}

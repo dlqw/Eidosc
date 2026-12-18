@@ -1,0 +1,88 @@
+// LLVM spells a hexadecimal float literal using the bits of the exactly
+// widened double. Extract powers of two without converting through a
+// second decimal spelling. This also handles the smallest subnormal.
+@tailrec
+fraction :: a -> a -> a -> usize -> u64 -> u64 where Floating(a),
+Ordered(a) {
+    (_, _, _, 0, bits) => bits,
+    (x, one, two, left, bits) => {
+        digit := x * two;
+        match {
+            (true) => fraction(digit - one, one, two, left - 1, bits * 2 + 1),
+            (false) => fraction(digit, one, two, left - 1, bits * 2),
+        }(digit >= one)
+    },
+}
+
+@tailrec
+magnitude :: a -> a -> a -> i32 -> u64 where Floating(a),
+Ordered(a) {
+    (x, one, two, e) if (x >= two) => magnitude(x / two, one, two, e + 1),
+    (x, one, two, e) if (x < one && e > -1022) => magnitude(x * two, one, two, e - 1),
+    (x, one, two, e) if (x < one) => fraction(x, one, two, 52, 0),
+    (x, one, two, e) => fraction(x - one, one, two, 52, Int.wrapCast(e + 1023)),
+}
+
+bits :: a -> a -> a -> a -> bool -> Text where Floating(a),
+Ordered(a),
+Equatable(a) {
+    (x, zero, one, two, negative) => {
+        sign: u64 = match {
+            (true) => Int.shiftLeft(1, 63),
+            (false) => 0,
+        }(negative);
+        value := match {
+            (true) => zero - x,
+            (false) => x,
+        }(negative);
+        raw := match {
+            (_) if (x != x) => 9221120237041090560,
+            (_) if (value == zero) => sign,
+            (_) if (value == value / two) => sign + 9218868437227405312,
+            (_) => sign + magnitude(value, one, two, 0),
+        }(x);
+        Text.concat(["0x", Digest.hex(Int.toBytesBE(raw))])
+    },
+}
+
+pub literal :: usize -> Ty.Type -> Text -> Result(Ir.Error, Text) {
+    (at, t, s) => {
+        v := Result.mapError(Ir.Invalid(at), Value.literal(s, t))?;
+        match {
+            (Value.Small(n)) => Ok(show(n)),
+            (Value.Wide(n)) => Ok(BigInt.toText(n)),
+            (Value.Truth(y)) => Ok(show(y)),
+            (Value.Single(y)) => Ok(bits(y, 0.0, 1.0, 2.0, Text.startsWith("-", s))),
+            (Value.Real(y)) => Ok(bits(y, 0.0, 1.0, 2.0, Text.startsWith("-", s))),
+            (_) => Err(Ir.Invalid(at, "not a scalar LLVM constant")),
+        }(v)
+    },
+}
+
+pub element :: Ty.Type -> Ty.Type {
+    (Ty.Apply(Ty.Apply(Ty.Name("Simd"), t), _)) => t,
+    (Ty.Apply(Ty.Name("Mask"), _)) => Ty.Name("bool"),
+    (t) => t,
+}
+
+pub predicate :: Text -> Ty.Type -> Option(Text) {
+    ("==", t) if (Constraints.floating(element(t))) => Some("fcmp oeq"),
+    ("!=", t) if (Constraints.floating(element(t))) => Some("fcmp une"),
+    ("==", _) => Some("icmp eq"),
+    ("!=", _) => Some("icmp ne"),
+    (op, t) => {
+        suffix := match {
+            ("<") => Some("lt"),
+            ("<=") => Some("le"),
+            (">") => Some("gt"),
+            (">=") => Some("ge"),
+            (_) => None,
+        }(op)?;
+        prefix := match {
+            (_) if (Constraints.floating(element(t))) => "fcmp o",
+            (_) if (Integers.signed(element(t))) => "icmp s",
+            (_) => "icmp u",
+        }(t);
+        Some(Text.concat([prefix, suffix]))
+    },
+}

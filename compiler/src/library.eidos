@@ -1,0 +1,267 @@
+pub Origin :: union { User, Prelude, Standard, Builtin, Arithmetic, Meta, Prepared }
+
+pub Decl :: union { Decl(Origin, Project.Unit, Text, Tree.Node) }
+
+pub executable :: Decl -> bool -> bool {
+    (Decl(Prepared, _, _, _), _) => true,
+    (Decl(User, _, _, _), _) => true,
+    (Decl(Standard, _, _, _), true) => true,
+    (Decl(Prelude, _, _, _), true) => true,
+    (_, _) => false,
+}
+
+pub moduleName :: Decl -> Text {
+    (Decl(_, _, name, _)) => name,
+}
+
+pub owner :: Decl -> Text {
+    (Decl(_, Project.Unit(_, name, _, _, _), _, _)) => name,
+}
+
+pub origin :: Decl -> Origin {
+    (Decl(kind, _, _, _)) => kind,
+}
+
+pub node :: Decl -> Tree.Node {
+    (Decl(_, _, _, item)) => item,
+}
+
+pub key :: Decl -> Text {
+    (Decl(_, _, prefix, item)) => Project.qualify(prefix, Tree.value(item)),
+}
+
+pub has :: Tree.Form -> Tree.Node -> bool {
+    (form, item) => Array.any(n => Tree.form(n) == form, Tree.parts(item)),
+}
+
+pub fault :: Decl -> Tree.Node -> Text -> Text -> Driver.Failure {
+    (Decl(_, Project.Unit(_, _, _, src, _), _, _), item, code, msg) => Source.issue(
+        src,
+        Tree.start(item),
+        code,
+        msg
+    ),
+}
+
+syntax :: Source.Buffer -> Tree.Fault -> Driver.Failure {
+    (source, Tree.Fault(at, code, msg)) => Source.issue(source, at, code, msg),
+}
+
+collect :: Origin -> Project.Unit -> Text -> Array(Decl) -> Tree.Node -> Array(Decl) {
+    (kind, unit, prefix, items, node) => {
+        decl := Decl(kind, unit, prefix, node);
+        match {
+            (Tree.Module) => fold(
+                collect(kind, unit, key(decl)),
+                Array.append(items, decl),
+                Tree.parts(node)
+            ),
+            (Tree.Attribute) => items,
+            (Tree.Public) => items,
+            (_) => Array.append(items, decl),
+        }(Tree.form(node))
+    },
+}
+
+pub parse :: Origin -> Array(Decl) -> Project.Unit -> Result(Driver.Failure, Array(Decl)) {
+    (kind, items, Project.Unit(name, owner, base, src, assets)) => {
+        unit := Project.Unit(name, owner, base, src, assets);
+        tokens := Lexer.scan(src)?;
+        file := Result.mapError(syntax(src), DeclSyntax.file(Tree.cursor(src, tokens)))?;
+        Ok(fromTree(kind, items, unit, file))
+    },
+}
+
+pub fromTree :: Origin -> Array(Decl) -> Project.Unit -> Tree.Node -> Array(Decl) {
+    (kind, items, Project.Unit(name, owner, base, src, assets), file) => {
+        unit := Project.Unit(name, owner, base, src, assets);
+        start := match {
+            ("") => items,
+            (_) => Array.append(items, Decl(kind, unit, "", Tree.Node(Tree.Module, 0, 0, name, []))),
+        }(name);
+        fold(collect(kind, unit, name), start, Tree.parts(file))
+    },
+}
+
+paths :: () => [
+    "array",
+    "memory",
+    "containers",
+    "bigint",
+    "decimal",
+    "option_result",
+    "file",
+    "math",
+    "hash",
+    "list",
+    "parser",
+    "calendar",
+    "random",
+    "system",
+    "path",
+    "encoding",
+    "compression",
+    "locale",
+    "async",
+    "net",
+    "regex",
+    "json",
+    "unicode",
+    "text"
+];
+
+loadFile :: Location.Root -> Origin -> Array(Decl) -> Text ->{IO} Result(
+    Driver.Failure,
+    Array(Decl)
+) {
+    (root, kind, items, path) => {
+        full := Result.mapError(Driver.Failure(1), Location.join(root, path))?;
+        src := Source.read(full)?;
+        parse(kind, items, Project.Unit("", "", 0, src, []))
+    },
+}
+
+privateBuiltin :: Text -> bool {
+    (name) => Text.startsWith("Memory.raw", name) || Array.any(
+        s => s == name,
+        [
+            "File.rawReplace",
+            "File.rawPrepareEdit",
+            "File.rawPublish",
+            "File.tryWithLock",
+            "Directory.readNames",
+            "Process.invoke",
+            "Process.invokeOutput",
+            "TimeZone.resolve",
+            "TimeZone.namedOffset",
+            "Locale.resolve",
+            "Locale.render",
+            "Locale.category",
+            "Async.create",
+            "Async.change",
+            "Async.fork",
+            "Async.pause",
+            "Async.word",
+            "Async.park",
+            "Net.request",
+            "Compression.run",
+            "Unicode.transform",
+            "Json.parseF32",
+            "Json.parseF64"
+        ]
+    ),
+}
+
+arithmetic :: () => [
+    "checkedAdd: a -> a -> Option(a) where Integer(a)",
+    "checkedSub: a -> a -> Option(a) where Integer(a)",
+    "checkedMul: a -> a -> Option(a) where Integer(a)",
+    "saturatingAdd: a -> a -> a where Integer(a)",
+    "saturatingSub: a -> a -> a where Integer(a)",
+    "saturatingMul: a -> a -> a where Integer(a)",
+    "fma: a -> a -> a -> a where Floating(a)"
+];
+
+scalar :: () => [
+    "Int.parse: Text -> Result(Int.ParseError, a)",
+    "Int.bitAnd: a -> a -> a",
+    "Int.bitOr: a -> a -> a",
+    "Int.bitXor: a -> a -> a",
+    "Int.bitNot: a -> a",
+    "Int.shiftLeft: a -> usize -> a",
+    "Int.shiftRight: a -> usize -> a",
+    "Int.width: a -> usize",
+    "Int.minValue: () -> a",
+    "Int.maxValue: () -> a",
+    "Int.checkedCast: a -> Option(b) where ScalarInteger(a), ScalarInteger(b)",
+    "Int.wrapCast: a -> b where ScalarInteger(a), ScalarInteger(b)",
+    "Int.saturatingCast: a -> b where ScalarInteger(a), ScalarInteger(b)",
+    "Int.toBytesLE: a -> Array(u8)",
+    "Int.toBytesBE: a -> Array(u8)",
+    "Int.fromBytesLE: Array(u8) -> Option(a)",
+    "Int.fromBytesBE: Array(u8) -> Option(a)"
+];
+
+scalarBound :: Text -> Text {
+    (s) if (Text.contains(" where ", s)) => s,
+    (s) => Text.concat([s, " where ScalarInteger(a)"]),
+}
+
+pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(Decl)) {
+    (_, items, line) if (Text.trim(line) == "") => Ok(items),
+    (kind, items, line) => {
+        pieces := Text.split(":", line);
+        path := Array.get(pieces, 0) orelse "";
+        text := Text.trim(Text.join(":", Array.drop(1, pieces)));
+        src := Source.fromText(Text.concat(["src/builtins.txt/", path]), text);
+        tokens := Lexer.scan(src)?;
+        (ty, after) := Result.mapError(syntax(src), TypeSyntax.read(Tree.cursor(src, tokens)))?;
+        (bounds, last) := Result.mapError(syntax(src), TypeSyntax.constraints(after))?;
+        parts := Text.split(".", path);
+        n := Array.size(parts);
+        prefix := Text.join(".", Array.take(n - 1, parts));
+        name := Array.get(parts, n - 1) orelse "";
+        children := match {
+            (true) => [ty, bounds],
+            (false) => [Tree.Node(Tree.Public, 0, 0, "pub", []), ty, bounds],
+        }(privateBuiltin(path));
+        item := Tree.Node(Tree.Foreign, 0, Text.byteLength(text), name, children);
+        decl := Decl(kind, Project.Unit("", "", 0, src, []), prefix, item);
+        match {
+            (Lexer.End) => Ok(Array.append(items, decl)),
+            (_) => Err(syntax(src, Tree.failure(last, "unexpected token in builtin signature"))),
+        }(Tree.kind(last))
+    },
+}
+
+pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
+    () => {
+        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
+        configured := Result.mapError(e => Driver.Failure(1, show(e)), Env.lookup("EIDOS_SYSROOT"))?;
+        path := Result.mapError(Driver.Failure(1), Location.join(cwd, configured orelse "."))?;
+        root := match {
+            (Location.Root(style, _)) => Location.Root(style, path),
+        }(cwd);
+        prelude := loadFile(root, Prelude, [], "src/prelude.eidos")?;
+        library := Array.tryFold(
+            loadFile(root, Standard),
+            prelude,
+            map(s => Text.concat(["stdlib/", s, ".eidos"]), paths())
+        )?;
+        file := Result.mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
+        symbols := Result.mapError(Driver.Failure(1), Location.read(file))?;
+        reflection := Result.mapError(
+            Driver.Failure(1),
+            Location.join(root, "stdlib/reflection.eidos")
+        )?;
+        types := parse(
+            Meta,
+            library,
+            Project.Unit("#reflection", "", 0, Source.read(reflection)?, [])
+        )?;
+        macros := Array.tryFold(
+            loadFile(root, Meta),
+            types,
+            ["stdlib/derive.eidos", "stdlib/syntax.eidos"]
+        )?;
+        callbackPath := Result.mapError(
+            Driver.Failure(1),
+            Location.join(root, "stdlib/callback.eidos")
+        )?;
+        callbacks := parse(
+            Standard,
+            [],
+            Project.Unit("Callback", "", 0, Source.read(callbackPath)?, [])
+        )?;
+        scoped := fold(
+            Array.append,
+            macros,
+            filter(d => Tree.form(node(d)) == Tree.Function, callbacks)
+        );
+        graphPath := Result.mapError(Driver.Failure(1), Location.join(root, "stdlib/graph.eidos"))?;
+        graph := parse(Standard, scoped, Project.Unit("#graph", "", 0, Source.read(graphPath)?, []))?;
+        defaults := Array.tryFold(intrinsic(Arithmetic), graph, arithmetic())?;
+        ints := Array.tryFold(intrinsic(Builtin), defaults, map(scalarBound, scalar()))?;
+        Array.tryFold(intrinsic(Builtin), ints, Text.lines(symbols))
+    },
+}

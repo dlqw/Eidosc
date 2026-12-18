@@ -1,0 +1,142 @@
+// Accumulate nine decimal digits when there is room for every
+// possible group. Near the limit preserve the first overflow offset.
+@tailrec
+group :: usize -> usize -> usize -> usize ->{IO} Result((u32, usize), usize) {
+    (_, i, end, x) if (i == end) => Ok(x),
+    (p, i, end, x) => match {
+        (d) if (d >= 48 && d <= 57) => group(p, i + 1, end, x * 10 + d - 48),
+        (_) => Err((2, i)),
+    }(Wide.byte(p + i)),
+}
+
+@tailrec
+scale :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} Option(usize) {
+    (_, i, n, _, _, 0) if (i == n) => Some(i),
+    (_, i, _, cap, _, _) if (i == cap) => None,
+    (out, i, n, cap, f, carry) if (i >= n) => {
+        _ := Wide.put(out + i, carry);
+        scale(out, i + 1, i + 1, cap, f, carry / 256)
+    },
+    (out, i, n, cap, f, carry) if (n - i >= 4) => {
+        v := Wide.word(out + i, 4) * f + carry;
+        _ := Wide.store(out + i, 4, v);
+        scale(out, i + 4, n, cap, f, v / 4294967296)
+    },
+    (out, i, n, cap, f, carry) => {
+        v := Wide.byte(out + i) * f + carry;
+        _ := Wide.put(out + i, v);
+        scale(out, i + 1, n, cap, f, v / 256)
+    },
+}
+
+@tailrec
+digits :: i32 -> usize -> usize -> usize -> usize -> usize -> bool ->{IO} Result((u32, usize), ()) {
+    (bits, _, i, n, out, _, neg) if (i == n) => {
+        _ := match {
+            (true) => Wide.negate(bits, out),
+            (false) => (),
+        }(neg);
+        Ok(())
+    },
+    (bits, p, i, n, out, used, neg) => {
+        extra := match {
+            (true) => 31,
+            (false) => 30,
+        }(bits < 0);
+        (next, f) := match {
+            (true) => (i + 9, 1000000000),
+            (false) => (i + 1, 10),
+        }(n - i >= 9 && used * 8 + extra <= Wide.width(bits));
+        v := group(p, i, next, 0)?;
+        cap := Wide.size(bits);
+        len := Option.toResult((3, next - 1), scale(out, 0, used, cap, f, v))?;
+        overflow := len == cap && (
+            Wide.overflow(bits, out) || (
+                Wide.negative(bits, out) && (neg == false || Wide.minimum(bits, out) == false)
+            )
+        );
+        match {
+            (true) => Err((3, next - 1)),
+            (false) => digits(bits, p, next, n, out, len, neg),
+        }(overflow)
+    },
+}
+
+parse :: i32 -> usize -> usize -> usize ->{FFI, IO} Result((u32, usize), ()) {
+    (_, _, 0, _) => Err((1, 0)),
+    (bits, p, n, out) => {
+        first := Ram.byte(p);
+        match {
+            (45) if (bits > 0) => Err((4, 0)),
+            (b) if ((b == 43 || b == 45) && n == 1) => Err((2, 1)),
+            (_) => {
+                _ := Bytes.memset(out, 0, Wide.size(bits));
+                start := match {
+                    (true) => 1,
+                    (false) => 0,
+                }(first == 43 || first == 45);
+                digits(bits, p, start, n, out, 0, first == 45)
+            },
+        }(first)
+    },
+}
+
+@export
+@noalloc
+pub eidos_rt_parse_integer :: i32 -> usize -> usize -> usize -> usize ->{FFI, IO} u32 {
+    (bits, p, n, out, index) => match {
+        (Ok(())) => {
+            _ := Ram.putWord(index, 0);
+            0
+        },
+        (Err((code, i))) => {
+            _ := Ram.putWord(index, i);
+            code
+        },
+    }(parse(bits, p, n, out)),
+}
+
+@tailrec
+chunks :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, 0, _, i) => i,
+    (p, n, work, i) => {
+        rem := LongDivision.small(p, n, 1000000000, 0);
+        _ := Ram.putInt(work + i * 4, Int.wrapCast(rem));
+        chunks(p, Wide.significant(p, n), work, i + 1)
+    },
+}
+
+@tailrec
+emit :: usize -> usize -> u32 -> u32 -> bool ->{FFI} () {
+    (_, _, _, 0, _) => (),
+    (sink, f, x, unit, true) if (x < unit) => emit(sink, f, x, unit / 10, true),
+    (sink, f, x, unit, _) => {
+        _ := Utf.send(sink, f, 48 + x / unit % 10);
+        emit(sink, f, x, unit / 10, false)
+    },
+}
+
+@tailrec
+print :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} () {
+    (_, _, _, 0, _) => (),
+    (sink, f, work, n, first) => {
+        _ := emit(sink, f, Ram.int(work + (n - 1) * 4), 100000000, first);
+        print(sink, f, work, n - 1, false)
+    },
+}
+
+// ceil(65535 * log10(2) / 9) = 2193 chunks.
+@workspace(8772)
+@export
+pub eidos_rt_wide :: usize -> usize -> usize -> i32 -> usize ->{FFI, IO} () {
+    (sink, f, p, bits, work) => {
+        _ := match {
+            (true) => Utf.send(sink, f, 45),
+            (false) => (),
+        }(Wide.magnitude(bits, p));
+        match {
+            (0) => Utf.send(sink, f, 48),
+            (n) => print(sink, f, work, n, true),
+        }(chunks(p, Wide.significant(p, Wide.size(bits)), work, 0))
+    },
+}

@@ -1,0 +1,148 @@
+// Intercept only the scoped API. The interpreted program cannot manufacture
+// service values or address a host descriptor by number.
+pub operationName :: Text -> Text {
+    ("Net.withTcpService") => "Net.withTcp",
+    ("Net.withListenerService") => "Net.withListener",
+    ("Net.withAcceptedService") => "Net.withAccepted",
+    ("Net.withUdpService") => "Net.withUdp",
+    ("Net.serviceRead") => "Net.read",
+    ("Net.serviceWriteAll") => "Net.writeAll",
+    ("Net.serviceSendTo") => "Net.sendTo",
+    ("Net.serviceReceiveFrom") => "Net.receiveFrom",
+    (name) => name,
+}
+
+pub handles :: Text -> bool {
+    (name) => Text.startsWith("Net.", name) && Array.any(
+        x => x == name,
+        [
+            "Net.withTcp",
+            "Net.withListener",
+            "Net.withUdp",
+            "Net.withAccepted",
+            "Net.port",
+            "Net.udpPort",
+            "Net.read",
+            "Net.writeAll",
+            "Net.sendTo",
+            "Net.receiveFrom",
+            "Net.servicePort"
+        ]
+    ) || operationName(name) != name,
+}
+
+failure :: Net.Error -> Value.Data {
+    (Net.Failed(reason, at)) => Value.Tag(
+        "Net.Failed",
+        [Value.Tag(Text.concat(["Net.", show(reason)]), []), Value.size(at)]
+    ),
+}
+
+packet :: Net.Packet -> Value.Data {
+    (Net.Datagram(host, port, data)) => Value.Tag(
+        "Net.Datagram",
+        [Value.String(host), Value.Small(Int.wrapCast(port)), Strings.array(data)]
+    ),
+}
+
+operation :: Text -> Value.Data -> Value.Data -> Value.Data -> Array(Value.Data) ->{IO} Result(
+    Net.Error,
+    Value.Data
+) {
+    ("Net.servicePort", Value.Stream(s), _, _, _) => Result.map(
+        n => Value.Small(Int.wrapCast(n)),
+        Net.servicePort(s)
+    ),
+    ("Net.servicePort", Value.Listener(s), _, _, _) => Result.map(
+        n => Value.Small(Int.wrapCast(n)),
+        Net.servicePort(s)
+    ),
+    ("Net.servicePort", Value.Socket(s), _, _, _) => Result.map(
+        n => Value.Small(Int.wrapCast(n)),
+        Net.servicePort(s)
+    ),
+    ("Net.port", Value.Listener(s), _, _, _) => Result.map(
+        n => Value.Small(Int.wrapCast(n)),
+        Net.servicePort(s)
+    ),
+    ("Net.udpPort", Value.Socket(s), _, _, _) => Result.map(
+        n => Value.Small(Int.wrapCast(n)),
+        Net.servicePort(s)
+    ),
+    ("Net.read", Value.Stream(s), b, c, _) => Result.map(
+        Strings.array,
+        Net.serviceRead(s, Value.index(b), Int.wrapCast(Value.index(c)))
+    ),
+    ("Net.writeAll", Value.Stream(s), b, c, _) => Result.map(
+        _ => Value.unit(),
+        Net.serviceWriteAll(s, Strings.bytes(b), Int.wrapCast(Value.index(c)))
+    ),
+    ("Net.sendTo", Value.Socket(s), Value.String(host), port, args) => Result.map(
+        _ => Value.unit(),
+        Net.serviceSendTo(
+            s,
+            host,
+            Int.wrapCast(Value.index(port)),
+            Strings.bytes(Value.at(args, 3)),
+            Int.wrapCast(Value.index(Value.at(args, 4)))
+        )
+    ),
+    ("Net.receiveFrom", Value.Socket(s), ms, _, _) => Result.map(
+        packet,
+        Net.serviceReceiveFrom(s, Int.wrapCast(Value.index(ms)))
+    ),
+    (_, _, _, _, _) => Err(Net.Failed(Net.CloseFailed, 0)),
+}
+
+pub call :: (Value.Data -> Value.Data ->{IO} Result(Eval.Error, (Eval.State, Value.Data))) -> Eval.Site -> Eval.State -> Text -> Array(
+    Value.Data
+) ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
+    (invoke, site, state, name, args) if (Text.startsWith("Net.with", name)) => {
+        a := Value.at(args, 0);
+        b := Value.index(Value.at(args, 1));
+        c := Value.at(args, 2);
+        saved := Async.mutex(None);
+        enter := fn(f, handle) {
+            result := invoke(f, handle);
+            _ := Async.modify(saved, _ => (Some(result), ()));
+            Ok(())
+        };
+        closed := match {
+            ("Net.withListener", Value.String(host)) => Net.withListenerService(
+                host,
+                Int.wrapCast(b),
+                s => enter(c, Value.Listener(s))
+            ),
+            ("Net.withTcp", Value.String(host)) => Net.withTcpService(
+                host,
+                Int.wrapCast(b),
+                Int.wrapCast(Value.index(c)),
+                s => enter(Value.at(args, 3), Value.Stream(s))
+            ),
+            ("Net.withAccepted", Value.Listener(server)) => Net.withAcceptedService(
+                server,
+                Int.wrapCast(b),
+                s => enter(c, Value.Stream(s))
+            ),
+            ("Net.withUdp", Value.String(host)) => Net.withUdpService(
+                host,
+                Int.wrapCast(b),
+                s => enter(c, Value.Socket(s))
+            ),
+            (_, _) => Err(Net.Failed(Net.CloseFailed, 0)),
+        }(name, a);
+        match {
+            (None, Err(e)) => Ok((state, Value.result(Err(failure(e))))),
+            (None, _) => Err(Eval.fault(site, "socket callback did not run")),
+            (Some(Err(e)), _) => Err(e),
+            (Some(Ok((next, v))), Err(e)) if (Value.named(v, "Ok")) => Ok(
+                (next, Value.result(Err(failure(e))))
+            ),
+            (Some(answer), _) => answer,
+        }(Async.modify(saved, x => (None, x)), closed)
+    },
+    (_, _, state, name, args) => {
+        result := operation(name, Value.at(args, 0), Value.at(args, 1), Value.at(args, 2), args);
+        Ok((state, Value.result(Result.mapError(failure, result))))
+    },
+}

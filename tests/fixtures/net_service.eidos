@@ -1,0 +1,51 @@
+main :: () {
+    host := "127.0.0.1";
+    old := Net.withUdpService(host, 0, client => Ok(client))?;
+    stale := Net.serviceReceiveFrom(old, 0);
+    result := Net.withListenerService(
+        host,
+        0,
+        listener => {
+            port := Net.servicePort(listener)?;
+            Net.withTcpService(
+                host,
+                port,
+                5000,
+                client => {
+                    _ := Net.serviceWriteAll(client, [0, 255], 5000)?;
+                    Net.withAcceptedService(
+                        listener,
+                        5000,
+                        server => {
+                            a := Net.serviceRead(server, 1, 5000)?;
+                            b := Net.serviceRead(server, 1, 5000)?;
+                            Ok(a == [0] && b == [255])
+                        }
+                    )
+                }
+            )
+        }
+    )?;
+    Net.withUdpService(
+        host,
+        0,
+        receiver => {
+            port := Net.servicePort(receiver)?;
+            Net.withUdpService(
+                host,
+                0,
+                sender => {
+                    _ := Net.serviceSendTo(sender, host, port, [1, 2], 5000)?;
+                    packet := Net.serviceReceiveFrom(receiver, 5000)?;
+                    match {
+                        (Net.Datagram(_, _, bytes)) => Ok(
+                            bytes == [1, 2] && result && stale == Err(
+                                Net.Failed(Net.CloseFailed, 0)
+                            )
+                        ),
+                    }(packet)
+                }
+            )
+        }
+    )
+}

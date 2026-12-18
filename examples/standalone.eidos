@@ -1,0 +1,21 @@
+// The same program runs on Windows and Linux. No platform symbols or
+// native handles cross the boundary of a standard library module.
+main :: () {
+    counter := Async.atomic(0);
+    result := Async.mutex("");
+    ready := Async.condition();
+    previous := Async.observe(ready);
+    Async.withTask(
+        token => {
+            _ := Async.fetchAdd(counter, 1);
+            _ := Async.modify(result, _ => ("ready", ()));
+            Async.notifyAll(ready)
+        },
+        task => {
+            _ := Async.waitForChange(ready, previous, 5000)?;
+            _ := Async.await(task, Async.ForMillis(5000))?;
+            value := Async.modify(result, text => (text, text));
+            Ok((value, Async.load(counter), Process.id() != 0))
+        }
+    )
+}

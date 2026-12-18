@@ -1,0 +1,175 @@
+// This table uses the same action numbers and status codes as the
+// runtime. Constructor order is looked up in the selected standard library.
+pub action :: Text -> Option(i32) {
+    ("Env.get") => Some(0),
+    ("Directory.current") => Some(1),
+    ("Directory.readNames") => Some(2),
+    ("Directory.create") => Some(3),
+    ("Directory.removeEmpty") => Some(4),
+    ("File.remove") => Some(5),
+    ("Process.invoke") => Some(6),
+    ("Process.invokeOutput") => Some(11),
+    ("File.canonicalPath") => Some(7),
+    ("File.identity") => Some(8),
+    ("File.sync") => Some(9),
+    ("File.rawReplace") => Some(10),
+    ("File.rawPrepareEdit") => Some(12),
+    ("File.rawPublish") => Some(13),
+    (_) => None,
+}
+
+pub system :: LlvmAbi.Function -> Llvm.Code -> i32 -> Result(Ir.Error, Llvm.Code) {
+    (f, code, n) => {
+        runtime := Llvm.declare(code, "eidos_rt_system", "i32", "i32, ptr, i64, ptr, ptr, ptr");
+        init := Llvm.snippet(Llvm.snippet(runtime, "writer.ll"), "text/view.ll");
+        start := match {
+            (1) => Llvm.emit(init, ["  %data = alloca i8\n  %len = add i64 0, 0\n"]),
+            (_) => Llvm.emit(
+                init,
+                ["  %len = call i64 @text.length(ptr %x)\n  %data = call ptr @text.data(ptr %x)\n"]
+            ),
+        }(n);
+        text := n < 3 || n == 7 || n == 8;
+        sink := match {
+            (true) => Llvm.emit(
+                start,
+                ["  %sink = alloca %builder\n  call void @write.start(ptr %sink)\n"]
+            ),
+            (false) => Llvm.line(start, ["%sink = alloca i8"]),
+        }(text);
+        result := Llvm.emit(
+            sink,
+            [
+                "  %result = alloca i64, align 8\n  store i64 0, ptr %result\n  %status = call i32 @eidos_rt_system(i32 ",
+                show(n),
+                ", ptr %data, i64 %len, ptr %sink, ptr @write.byte, ptr %result)\n"
+            ]
+        );
+        close := LlvmAbi.release(f, result, 0)?;
+        ready := match {
+            (true) => Llvm.line(close, ["%value = load ptr, ptr %sink"]),
+            (false) => close,
+        }(text);
+        check := Llvm.emit(
+            ready,
+            [
+                "  %ok = icmp eq i32 %status, 0\n  br i1 %ok, label %done, label %failure\ndone:\n  %code = load i64, ptr %result, align 8\n"
+            ]
+        );
+        arg := match {
+            (6) => "i64 %code",
+            (11) => "i64 %code",
+            (_) if (text) => "ptr %value",
+            (_) => "{} zeroinitializer",
+        }(n);
+        done := Llvm.emit(LlvmAbi.ok(f, check, arg)?, ["failure:\n"]);
+        errors := match {
+            (true) => Llvm.emit(
+                done,
+                [
+                    "  %discard = call ptr @rc.release(ptr %value, ptr null)\n  call void @rc.drain(ptr %discard)\n"
+                ]
+            ),
+            (false) => done,
+        }(text);
+        LlvmAbi.mapped(
+            f,
+            errors,
+            "%status",
+            "System.Other",
+            [
+                "System.InvalidName",
+                "System.InvalidPath",
+                "System.NotFound",
+                "System.AlreadyExists",
+                "System.PermissionDenied",
+                "System.InvalidEncoding",
+                "System.NotDirectory",
+                "System.NotEmpty",
+                "System.Unavailable",
+                "System.Other",
+                "System.InvalidArgument"
+            ]
+        )
+    },
+}
+
+pub handles :: Text -> bool {
+    (key) => Array.any(
+        n => n == key,
+        [
+            "args",
+            "Process.id",
+            "Thread.sleepMillis",
+            "Clock.monotonicNanos",
+            "Clock.unixMillis",
+            "Random.systemSeed"
+        ]
+    ),
+}
+
+pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => match {
+        ("args") => {
+            (start, alloc) := Llvm.require(
+                Llvm.snippet(code, "writer.ll"),
+                Llvm.ArrayNew(Ty.Name("Text"))
+            );
+            next := Llvm.define(
+                start,
+                "process.args",
+                Text.concat(
+                    [
+                        "declare void @eidos_rt_arg(ptr, ptr, ptr)\ndefine internal ptr @process.args() {\nentry:\n  %sink = alloca %builder\n  %argc = load i32, ptr @process.count\n  %argv = load ptr, ptr @process.vector\n  %present = icmp sgt i32 %argc, 0\n  %tail = sub i32 %argc, 1\n  %count = select i1 %present, i32 %tail, i32 0\n  %n = zext i32 %count to i64\n  %xs = call ptr @",
+                        alloc,
+                        "(i64 %n)\n  %len = getelementptr %header, ptr %xs, i64 1\n  %data = getelementptr i64, ptr %len, i64 1\n  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %copy ]\n  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %copy\ncopy:\n  %next = add i64 %i, 1\n  %addr = getelementptr ptr, ptr %argv, i64 %next\n  %arg = load ptr, ptr %addr\n  call void @write.start(ptr %sink)\n  call void @eidos_rt_arg(ptr %sink, ptr @write.byte, ptr %arg)\n  %s = load ptr, ptr %sink\n  %dest = getelementptr ptr, ptr %data, i64 %i\n  store ptr %s, ptr %dest, align 1\n  br label %test\ndone:\n  ret ptr %xs\n}",
+                        "\n"
+                    ]
+                )
+            );
+            Ok(LlvmAbi.ret(f, Llvm.line(next, ["%result = call ptr @process.args()"]), "%result"))
+        },
+        (name) if (name == "Process.id" || name == "Thread.sleepMillis") => {
+            file := match {
+                (Targets.Windows) => "os_windows.ll",
+                (Targets.Arm) => "os_arm.ll",
+                (_) => "os_linux.ll",
+            }(Llvm.target(LlvmAbi.context(f)));
+            next := Llvm.snippet(code, file);
+            call := Llvm.line(
+                next,
+                [
+                    "%value = call ",
+                    LlvmAbi.out(f),
+                    " @os.",
+                    name,
+                    "(",
+                    Text.join(", ", LlvmAbi.args(f)),
+                    ")"
+                ]
+            );
+            Ok(LlvmAbi.ret(f, call, "%value"))
+        },
+        (name) => {
+            (host, params, args) := match {
+                ("Random.systemSeed") => ("eidos_rt_seed", "ptr", "ptr %slot"),
+                ("Clock.monotonicNanos") => ("eidos_rt_clock", "i32, ptr", "i32 1, ptr %slot"),
+                (_) => ("eidos_rt_clock", "i32, ptr", "i32 0, ptr %slot"),
+            }(name);
+            init := Llvm.declare(code, host, "i32", params);
+            branch := Llvm.emit(
+                init,
+                [
+                    "  %slot = alloca i64, align 8\n  %status = call i32 @",
+                    host,
+                    "(",
+                    args,
+                    ")\n",
+                    "  %ok = icmp ne i32 %status, 0\n  br i1 %ok, label %read, label %failure\nread:\n  %value = load i64, ptr %slot, align 8\n"
+                ]
+            );
+            done := LlvmAbi.some(f, branch, "i64 %value")?;
+            LlvmAbi.none(f, Llvm.emit(done, ["failure:\n"]))
+        },
+    }(LlvmAbi.name(f)),
+}

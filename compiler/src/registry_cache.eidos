@@ -1,0 +1,137 @@
+// Extract into a fresh directory and publish the directory in one rename.
+// Even when another process wins the race, verify the bytes at their final
+// names. Never use a cached manifest before checking all declared inputs.
+pub child :: Location.Root -> Text -> Result(Text, Location.Root) {
+    (Location.Root(style, dir), name) => Ok(
+        Location.Root(style, Location.join(Location.Root(style, dir), name)?)
+    ),
+}
+
+pub path :: Location.Root -> Text {
+    (Location.Root(_, dir)) => dir,
+}
+
+pub directory :: Text ->{IO} Result(Text, bool) {
+    (dir) => match {
+        (Ok(_)) => Ok(true),
+        (Err(System.NotFound)) => Ok(false),
+        (Err(e)) => Err(Location.error(dir, show(e))),
+    }(Directory.list(dir)),
+}
+
+write :: Location.Root -> () -> (Text, Text) ->{IO} Result(Text, ()) {
+    (root, (), (name, content)) => {
+        file := Location.join(root, name)?;
+        parent := Location.parent(root, file)?;
+        _ := AtomicFile.mkdir(parent)?;
+        _ := Result.mapError(
+            e => Location.error(file, show(e)),
+            File.tryWithCreate(file, handle => File.tryWriteText(handle, content))
+        )?;
+        Result.mapError(e => Location.error(file, show(e)), File.sync(file))
+    },
+}
+
+@tailrec
+removeParents :: Text -> Location.Root -> Text ->{IO} () {
+    (stop, root, file) => match {
+        (Ok(Location.Root(_, dir))) if (
+            dir != stop && dir != file && RegistryFiles.inside(stop, dir)
+        ) => {
+            _ := Directory.removeEmpty(dir);
+            removeParents(stop, root, dir)
+        },
+        (_) => (),
+    }(Location.parent(root, file)),
+}
+
+remove :: Location.Root -> () -> (Text, Text) ->{IO} () {
+    (root, (), (key, _)) => match {
+        (Ok(file)) => {
+            _ := File.remove(file);
+            removeParents(path(root), root, file)
+        },
+        (_) => (),
+    }(Location.join(root, key)),
+}
+
+install :: Location.Root -> Text -> Text -> Dict.Map(Text, Text) ->{IO} Result(Text, ()) {
+    (Location.Root(style, parent), finalDir, raw, files) => {
+        here := Location.Root(style, parent);
+        _ := AtomicFile.mkdir(here)?;
+        temp := AtomicFile.reserve(here, 8)?;
+        stage := Location.Root(style, temp);
+        inputs := Array.append(Dict.entries(files), (".bundle", raw));
+        result := match {
+            (Ok(_)) => match {
+                (Ok(_)) => Ok(true),
+                (Err(e)) => match {
+                    (Ok(true)) => Ok(false),
+                    (_) => Err(Location.error(finalDir, show(e))),
+                }(directory(finalDir)),
+            }(File.publish(temp, finalDir)),
+            (Err(e)) => Err(e),
+        }(Array.tryFold(write(stage), (), inputs));
+        match {
+            (Ok(true)) => Ok(()),
+            (_) => {
+                _ := fold(remove(stage), (), inputs);
+                _ := Directory.removeEmpty(temp);
+                Result.map(_ => (), result)
+            },
+        }(result)
+    },
+}
+
+verify :: Location.Root -> Text -> Text -> () -> (Text, Text) ->{IO} Result(Text, ()) {
+    (dir, root, label, (), (key, expected)) => {
+        file := Location.join(dir, key)?;
+        canonical := RegistryFiles.canonical(file)?;
+        invalid := Text.concat([label, ": modified registry input ", file]);
+        match {
+            (true) => match {
+                (true) => Ok(()),
+                (_) => Err(invalid),
+            }(RegistryFiles.read(canonical, RegistryFiles.maxBundle()) == Ok(expected)),
+            (false) => Err(invalid),
+        }(RegistryFiles.inside(root, canonical))
+    },
+}
+
+pub load :: Location.Root -> RegistryUrl.Endpoint -> bool -> Text -> Text -> Text ->{IO} Result(
+    Text,
+    Text
+) {
+    (folder, endpoint, offline, name, version, digest) => {
+        parent := child(folder, Unicode.toLower(digest))?;
+        dir := child(parent, version)?;
+        cached := directory(path(dir))?;
+        raw := match {
+            (true) => RegistryFiles.read(Location.join(dir, ".bundle")?, RegistryFiles.maxBundle()),
+            (false) => RegistryTransport.fetch(
+                folder,
+                endpoint,
+                offline,
+                Text.concat([name, "/", version, ".json"]),
+                RegistryFiles.maxBundle()
+            ),
+        }(cached)?;
+        label := Text.concat([name, " ", version]);
+        _ := match {
+            (true) => Ok(()),
+            (false) => Err(Location.error(label, "registry checksum mismatch")),
+        }(RegistryFiles.digest(raw) == Unicode.toLower(digest))?;
+        files := RegistryFiles.validate(name, version, raw)?;
+        _ := match {
+            (true) => Ok(()),
+            (false) => install(parent, path(dir), raw, files),
+        }(cached)?;
+        root := RegistryFiles.canonical(path(dir))?;
+        _ := Array.tryFold(
+            verify(dir, root, label),
+            (),
+            Array.append(Dict.entries(files), (".bundle", raw))
+        )?;
+        Location.join(dir, "Eidos.toml")
+    },
+}

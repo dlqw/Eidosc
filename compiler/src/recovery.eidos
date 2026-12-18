@@ -1,0 +1,258 @@
+// This pass runs only for partial trees. First count each delimiter kind
+// independently. Indentation alone must not change a valid macro body.
+frameKind :: Text -> usize {
+    (")") => 0,
+    ("]") => 1,
+    (_) => 2,
+}
+
+closing :: Text -> Text {
+    ("(") => ")",
+    ("[") => "]",
+    ("{") => "}",
+    (_) => "",
+}
+
+close :: Text -> bool {
+    (s) => s == ")" || s == "]" || s == "}",
+}
+
+pop :: List(usize) -> List(usize) {
+    (Nil) => Nil,
+    (Cons(_, rest)) => rest,
+}
+
+remove :: Array(List(usize)) -> Text -> Array(List(usize)) {
+    (starts, s) => Array.modify(pop, frameKind(s), starts) orelse starts,
+}
+
+@tailrec
+unmatched :: Tree.Cursor -> Array(List(usize)) -> Array(List(usize)) {
+    (p, starts) if (Tree.peek(p) == "") => starts,
+    (p, starts) => {
+        text := Tree.peek(p);
+        next := match {
+            ("") if (close(text)) => remove(starts, text),
+            ("") => starts,
+            (s) => Array.modify(Cons(Tree.index(p)), frameKind(s), starts) orelse starts,
+        }(closing(text));
+        unmatched(Tree.advance(p), next)
+    },
+}
+
+frame :: Text -> bool {
+    (name) => Array.any(
+        x => x == name,
+        [
+            "derive",
+            "repr",
+            "export",
+            "tailrec",
+            "noalloc",
+            "requireSimd",
+            "storage",
+            "workspace",
+            "linkAddress",
+            "utf8z",
+            "utf16z",
+            "vtable",
+            "indirect",
+            "byRef",
+            "platform",
+            "host"
+        ]
+    ),
+}
+
+pub header :: Tree.Cursor -> bool {
+    (p) => match {
+        ("pub") => true,
+        ("extern") => true,
+        ("impl") => true,
+        ("@") => frame(Tree.look(p)),
+        (_) => Tree.look(p) == "::",
+    }(Tree.peek(p)),
+}
+
+@tailrec
+gap :: Array(u8) -> usize -> usize -> bool -> usize -> (bool, usize) {
+    (_, i, last, first, col) if (i >= last) => (first, col),
+    (bytes, i, last, first, col) => match {
+        (Some(c)) if (c == 10 || c == 13) => gap(bytes, i + 1, last, true, 0),
+        (_) => gap(
+            bytes,
+            i + 1,
+            last,
+            first,
+            match {
+                (true) => col + 1,
+                (false) => col,
+            }(first)
+        ),
+    }(Array.get(bytes, i)),
+}
+
+Frame :: union { Frame(Text, usize, usize) }
+
+Stack :: union { Stack(List(Frame), Array(List(usize)), Array(Tree.Word), Array(Tree.Fault)) }
+
+missing :: Array(List(usize)) -> Text -> usize -> bool {
+    (starts, s, index) => match {
+        (Cons(j, _)) => j <= index,
+        (Nil) => false,
+    }(Array.get(starts, frameKind(s)) orelse Nil),
+}
+
+matches :: Text -> Frame -> bool {
+    (s, Frame(other, _, _)) => s == other,
+}
+
+insert :: Text -> usize -> Text -> Array(Tree.Word) -> Array(Tree.Fault) -> (
+    Array(Tree.Word),
+    Array(Tree.Fault)
+) {
+    (expected, pos, before, words, faults) => {
+        msg := Text.concat(["missing '", expected, "' before ", before]);
+        (
+            Array.append(words, Tree.Word(Lexer.Symbol, expected, pos, pos)),
+            Array.append(faults, Tree.Fault(pos, "E001", msg))
+        )
+    },
+}
+
+@tailrec
+balance :: Stack -> Tree.Cursor -> bool -> usize -> Stack {
+    (Stack(Cons(Frame(s, i, indent), tail), starts, words, faults), p, first, col) if (
+        Tree.peek(p) == "" || (first && col <= indent && header(p) && missing(starts, s, i))
+    ) => {
+        before := match {
+            ("") => "end of file",
+            (_) => "declaration",
+        }(Tree.peek(p));
+        (output, errors) := insert(s, Tree.at(p), before, words, faults);
+        balance(Stack(tail, remove(starts, s), output, errors), p, first, col)
+    },
+    (state, _, _, _) => state,
+}
+
+@tailrec
+endFrame :: List(Frame) -> Array(List(usize)) -> Array(Tree.Word) -> Array(Tree.Fault) -> Tree.Cursor -> Stack {
+    (Cons(Frame(s, _, _), tail), starts, words, faults, p) if (s != Tree.peek(p)) => {
+        (output, errors) := insert(s, Tree.at(p), Tree.peek(p), words, faults);
+        endFrame(tail, starts, output, errors, p)
+    },
+    (Cons(_, tail), starts, words, faults, p) => Stack(
+        tail,
+        starts,
+        Array.append(words, Tree.current(p)),
+        faults
+    ),
+    (Nil, starts, words, faults, _) => Stack(Nil, starts, words, faults),
+}
+
+accept :: Stack -> Tree.Cursor -> usize -> Stack {
+    (Stack(stack, starts, words, faults), p, col) => {
+        text := Tree.peek(p);
+        match {
+            (_) if (Tree.kind(p) == Lexer.Invalid) => Stack(
+                stack,
+                starts,
+                Array.append(words, Tree.current(p)),
+                Array.append(
+                    faults,
+                    Tree.Fault(Tree.at(p), "E001", "invalid character or string escape")
+                )
+            ),
+            ("") if (close(text) && List.any(matches(text), stack)) => endFrame(
+                stack,
+                starts,
+                words,
+                faults,
+                p
+            ),
+            ("") if (close(text)) => Stack(
+                stack,
+                starts,
+                words,
+                Array.append(
+                    faults,
+                    Tree.Fault(Tree.at(p), "E001", Text.concat(["unexpected '", text, "'"]))
+                )
+            ),
+            ("") => Stack(stack, starts, Array.append(words, Tree.current(p)), faults),
+            (s) => Stack(
+                Cons(Frame(s, Tree.index(p), col), stack),
+                starts,
+                Array.append(words, Tree.current(p)),
+                faults
+            ),
+        }(closing(text))
+    },
+}
+
+@tailrec
+walk :: Array(u8) -> Tree.Cursor -> usize -> usize -> Stack -> (Tree.Cursor, Array(Tree.Fault)) {
+    (bytes, p, previous, column, state) => {
+        (first, col) := gap(bytes, previous, Tree.at(p), Tree.index(p) == 0, column);
+        next := accept(balance(state, p, first, col), p, col);
+        match {
+            (Tree.Word(Lexer.End, _, _, _)) => match {
+                (Stack(_, _, words, faults)) => (Tree.Cursor(words, 0, 0, true), faults),
+            }(next),
+            (Tree.Word(_, _, _, last)) => walk(bytes, Tree.advance(p), last, col, next),
+        }(Tree.current(p))
+    },
+}
+
+pub prepare :: Source.Buffer -> Tree.Cursor -> (Tree.Cursor, Array(Tree.Fault)) {
+    (Source.Buffer(_, _, bytes, _), p) => walk(
+        bytes,
+        p,
+        0,
+        0,
+        Stack(Nil, unmatched(p, [Nil, Nil, Nil]), [], [])
+    ),
+}
+
+@tailrec
+resume :: Tree.Cursor -> usize -> usize -> bool -> Tree.Cursor {
+    (p, _, _, _) if (Tree.peek(p) == "") => p,
+    (p, at, 0, true) if (Tree.at(p) >= at && Tree.peek(p) == "}") => p,
+    (p, at, 0, _) if ((Tree.at(p) >= at || Tree.look(p) == "::") && header(p)) => p,
+    (p, at, braces, inner) => {
+        count := match {
+            ("{") => braces + 1,
+            ("}") if (braces > 0) => braces - 1,
+            (_) => braces,
+        }(Tree.peek(p));
+        resume(Tree.advance(p), at, count, inner)
+    },
+}
+
+pub resumeAfter :: Tree.Cursor -> Tree.Fault -> bool -> Tree.Cursor {
+    (start, Tree.Fault(at, _, _), inner) => {
+        braces := match {
+            ("{") => 1,
+            (_) => 0,
+        }(Tree.peek(start));
+        resume(Tree.advance(start), at, braces, inner)
+    },
+}
+
+pub issue :: Tree.Fault -> Tree.Node {
+    (Tree.Fault(at, code, message)) => Tree.Node(
+        Tree.SyntaxError,
+        at,
+        at,
+        code,
+        [Tree.Node(Tree.Raw, at, at, message, [])]
+    ),
+}
+
+pub errors :: Tree.Node -> Array(Tree.Fault) {
+    (Tree.Node(Tree.SyntaxError, at, _, code, children)) => match {
+        (Some(item)) => [Tree.Fault(at, code, Tree.value(item))],
+        (None) => [],
+    }(Array.get(children, 0)),
+    (Tree.Node(_, _, _, _, children)) => Array.flatMap(errors, children),
+}

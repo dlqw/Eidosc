@@ -1,0 +1,310 @@
+pub Program :: union { Program(Names.Index, Array(Library.Decl), Expand.Pass) }
+
+Scope :: union { Scope(Names.Index, Library.Decl, Array(Text), bool) }
+
+builtin :: Names.Space -> Text -> bool {
+    (Names.Data, n) => Array.any(
+        s => s == n,
+        [
+            "Async.Shared",
+            "Callback",
+            "Graph",
+            "Array",
+            "Builder",
+            "Mask",
+            "Simd",
+            "Int",
+            "UInt",
+            "Text",
+            "Type",
+            "NodeId",
+            "File.Reader",
+            "File.Writer"
+        ]
+    ),
+    (Names.Protocol, n) => Array.any(
+        s => s == n,
+        ["Num", "Integer", "ScalarInteger", "Floating", "Ordered", "Equatable", "StructuralEq"]
+    ),
+    (Names.Value, n) => Array.any(
+        s => s == n,
+        [
+            "Syntax.apply",
+            "Syntax.atField",
+            "Syntax.call",
+            "Syntax.cases",
+            "Syntax.error",
+            "Syntax.fail",
+            "Syntax.failDeclaration",
+            "Syntax.failField",
+            "Syntax.fieldName",
+            "Syntax.fresh",
+            "Syntax.integer",
+            "Syntax.isEmpty",
+            "Syntax.isIdentifier",
+            "Syntax.isLiteral",
+            "Syntax.lambda",
+            "Syntax.parse",
+            "Syntax.reflect",
+            "Syntax.resource",
+            "Syntax.split",
+            "Syntax.text",
+            "Syntax.tuple",
+            "Syntax.typeOf",
+            "Syntax.variants"
+        ]
+    ),
+    (_, _) => false,
+}
+
+meta :: Names.Index -> Library.Decl -> Names.Space -> Text -> Option((Text, Names.Symbol)) {
+    (index, decl, space, name) => {
+        suffix := match {
+            (true) => Text.slice(name, 11, Text.byteLength(name)) orelse "",
+            (false) => name,
+        }(Text.startsWith("Reflection.", name));
+        key := Project.qualify("#reflection", suffix);
+        ordinary := Names.lookup(index, space, Library.moduleName(decl), name);
+        match {
+            (Some(item), _) if (Library.origin(decl) == Library.Meta) => Some((key, item)),
+            (Some(item), None) => Some((key, item)),
+            (_, _) => ordinary,
+        }(Names.find(index, space, key), ordinary)
+    },
+}
+
+lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
+    (Scope(index, d, _, _), node, Names.Value) if (Text.startsWith("::", Tree.value(node))) => {
+        name := Expand.key(Tree.value(node));
+        match {
+            (Some(symbol)) => Names.access(d, node, Names.Value, false, name, symbol),
+            (None) if (builtin(Names.Value, name)) => Ok(name),
+            (None) => Err(Library.fault(d, node, "E200", Text.concat(["unknown name ", name]))),
+        }(Names.find(index, Names.Value, name))
+    },
+    (Scope(index, decl, locals, api), node, space) => {
+        name := Tree.value(node);
+        match {
+            (Names.Value) if (Array.any(x => x == name, locals)) => Ok(name),
+            (Names.Data) if (Tree.upper(name) == false) => Ok(name),
+            (Names.Data) if (
+                (
+                    Library.origin(decl) == Library.Meta || Tree.form(Library.node(decl)) == Tree.Macro
+                ) && Array.any(x => x == name, ["Syntax", "Expr", "Tokens", "Typed"])
+            ) => Ok(Project.qualify("#reflection", name)),
+            (Names.Value) if (
+                Tree.form(node) == Tree.MacroCall && (
+                    name == "pack" || name == "eval" || name == "typeName"
+                )
+            ) => Ok(name),
+            (_) => match {
+                (Some((key, symbol))) => Names.access(
+                    decl,
+                    node,
+                    space,
+                    api && space != Names.Value,
+                    key,
+                    symbol
+                ),
+                (None) if (builtin(space, name)) => Ok(name),
+                (None) => {
+                    (code, label) := match {
+                        (Names.Protocol) if (
+                            Tree.form(node) == Tree.Dynamic || Tree.form(Library.node(decl)) == Tree.Instance
+                        ) => ("E301", "unknown protocol "),
+                        (Names.Protocol) => ("E303", "unknown protocol "),
+                        (Names.Data) => ("E301", "unknown type "),
+                        (_) => ("E200", "unknown name "),
+                    }(space);
+                    Err(Library.fault(decl, node, code, Text.concat([label, name])))
+                },
+            }(meta(index, decl, space, name)),
+        }(space)
+    },
+}
+
+reference :: Scope -> Tree.Node -> Result(Driver.Failure, Text) {
+    (scope, node) => match {
+        (Tree.Variable) => lookup(scope, node, Names.Value),
+        (Tree.MethodCall) => lookup(scope, node, Names.Value),
+        (Tree.Constructor) => lookup(scope, node, Names.Value),
+        (Tree.MacroCall) => lookup(scope, node, Names.Value),
+        (Tree.Constraint) => lookup(scope, node, Names.Protocol),
+        (Tree.Dynamic) => lookup(scope, node, Names.Protocol),
+        (Tree.TypeName) => lookup(scope, node, Names.Data),
+        (_) => Ok(Tree.value(node)),
+    }(Tree.form(node)),
+}
+
+bindings :: Array(Text) -> Tree.Node -> Array(Text) {
+    (vars, Tree.Node(Tree.Bind, _, _, name, _)) if (name != "_") => Array.append(vars, name),
+    (vars, node) => fold(bindings, vars, Tree.parts(node)),
+}
+
+bind :: Scope -> Tree.Node -> Scope {
+    (Scope(index, decl, locals, _), node) => Scope(index, decl, bindings(locals, node), false),
+}
+
+first :: Tree.Node -> Tree.Node {
+    (node) => Array.get(Tree.parts(node), 0) orelse node,
+}
+
+statement :: (Scope, Array(Tree.Node)) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Scope, Array(Tree.Node))
+) {
+    ((scope, items), node) => {
+        item := visit(scope, node)?;
+        after := match {
+            (Tree.Let) => bind(scope, first(node)),
+            (_) => scope,
+        }(Tree.form(node));
+        Ok((after, Array.append(items, item)))
+    },
+}
+
+macroArgs :: Scope -> Text -> Array(Tree.Node) -> Result(Driver.Failure, Array(Tree.Node)) {
+    (scope, "pack", items) if (Array.size(items) == 2) => {
+        target := Array.get(items, 0) orelse Tree.Node(Tree.Variable, 0, 0, "", []);
+        resolved := lookup(scope, target, Names.Protocol)?;
+        arg := Tree.Node(Tree.Variable, Tree.start(target), Tree.end(target), resolved, []);
+        Ok(fold(Array.append, [arg], Array.tryMap(visit(scope), Array.drop(1, items))?))
+    },
+    (scope, name, items) if (name == "eval" || name == "typeName") => Array.tryMap(
+        visit(scope),
+        items
+    ),
+    // Syntax arguments are unevaluated. The expander resolves each splice
+    // at its use site, after the macro has established its bindings.
+    (_, _, items) => Ok(items),
+}
+
+syntaxType :: Tree.Node -> bool {
+    (Tree.Node(Tree.Applied, _, _, _, parts)) if (Array.size(parts) == 2) => match {
+        (
+            Some(Tree.Node(Tree.TypeName, _, _, "Syntax", _)),
+            Some(Tree.Node(Tree.TypeName, _, _, n, _))
+        ) => n == "Expr" || n == "Tokens",
+        (_, _) => false,
+    }(Array.get(parts, 0), Array.get(parts, 1)),
+    (_) => false,
+}
+
+syntaxName :: Tree.Node -> Tree.Node {
+    (Tree.Node(kind, start, end, name, parts)) => Tree.Node(
+        kind,
+        start,
+        end,
+        Project.qualify("#reflection", name),
+        parts
+    ),
+}
+
+visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (_, node) if (syntaxType(node)) => Ok(
+        Tree.Node(
+            Tree.Applied,
+            Tree.start(node),
+            Tree.end(node),
+            "",
+            map(syntaxName, Tree.parts(node))
+        )
+    ),
+    (_, Tree.Node(Tree.Quote, start, end, name, parts)) => Ok(
+        Tree.Node(Tree.Quote, start, end, name, parts)
+    ),
+    (scope, node) => {
+        name := reference(scope, node)?;
+        parts := Tree.parts(node);
+        children := match {
+            (Tree.MacroCall) => macroArgs(scope, name, parts),
+            (Tree.Block) => {
+                (_, items) := Array.tryFold(statement, (scope, []), parts)?;
+                Ok(items)
+            },
+            (Tree.Branch) => {
+                args := visit(scope, first(node))?;
+                body := Array.tryMap(visit(bind(scope, args)), Array.drop(1, parts))?;
+                Ok(fold(Array.append, [args], body))
+            },
+            (_) => Array.tryMap(visit(scope), parts),
+        }(Tree.form(node))?;
+        Ok(Tree.Node(Tree.form(node), Tree.start(node), Tree.end(node), name, children))
+    },
+}
+
+pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Decl) {
+    (_, Library.Decl(kind, unit, prefix, Tree.Node(Tree.Module, start, end, name, _))) => Ok(
+        Library.Decl(kind, unit, prefix, Tree.Node(Tree.Module, start, end, name, []))
+    ),
+    (index, Library.Decl(kind, unit, prefix, node)) => {
+        decl := Library.Decl(kind, unit, prefix, node);
+        scope := Scope(index, decl, [], Names.exported(decl));
+        item := visit(scope, node)?;
+        Ok(Library.Decl(kind, unit, prefix, item))
+    },
+}
+
+load :: Project.Loaded ->{IO} Result(Driver.Failure, (Names.Index, Array(Library.Decl), Program)) {
+    (project) => {
+        user := Array.tryFold(Library.parse(Library.User), [], Project.files(project))?;
+        indexed(Library.load()?, user)
+    },
+}
+
+pub indexed :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
+    Driver.Failure,
+    (Names.Index, Array(Library.Decl), Program)
+) {
+    (library, user) => {
+        // Standard macros cannot capture declarations from the importing program.
+        (isolated, _) := Names.build(library, [])?;
+        (index, decls) := Names.build(library, user)?;
+        resolved := Array.tryMap(
+            d => match {
+                (Library.Meta) => resolve(isolated, d),
+                (_) => resolve(index, d),
+            }(Library.origin(d)),
+            decls
+        )?;
+        Ok((isolated, library, Program(index, resolved, Expand.Inactive)))
+    },
+}
+
+pub project :: Project.Loaded ->{IO} Result(Driver.Failure, Program) {
+    (input) => {
+        (isolated, library, program) := load(input)?;
+        Schedule.project(isolated, library, program)
+    },
+}
+
+// The declaration listing includes macros even though they have no
+// runtime body. Keep it independent of expansion and type checking.
+pub declarations :: Project.Loaded ->{IO} Result(Driver.Failure, Text) {
+    (input) => {
+        (_, _, program) := load(input)?;
+        Ok(describe(program))
+    },
+}
+
+pub describe :: Program -> Text {
+    (Program(_, decls, _)) => {
+        items := filter(
+            d => Library.origin(d) == Library.User && Tree.form(Library.node(d)) != Tree.Instance,
+            decls
+        );
+        Text.concat(
+            map(
+                d => Text.concat([show(Tree.form(Library.node(d))), " ", Library.key(d), "\n"]),
+                items
+            )
+        )
+    },
+}
+
+pub expression :: Names.Index -> Library.Decl -> Array(Text) -> Tree.Node -> Result(
+    Driver.Failure,
+    Tree.Node
+) {
+    (index, d, locals, n) => visit(Scope(index, d, locals, false), n),
+}

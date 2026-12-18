@@ -1,5 +1,6 @@
 //! Hosted environment and directory services. The output callback receives
 //! only well-formed UTF-8. Directory names are separated by a NUL byte.
+#[cfg(not(all(eidos_standalone, target_os = "linux")))]
 use core::ffi::c_void;
 
 #[allow(dead_code)]
@@ -45,6 +46,13 @@ pub enum Action {
     RemoveEmpty,
     RemoveFile,
     Run,
+    CanonicalPath,
+    Identity,
+    SyncFile,
+    Replace,
+    RunOutput,
+    PrepareEdit,
+    Publish,
 }
 use Action::*;
 
@@ -59,12 +67,25 @@ impl Action {
             RemoveEmpty,
             RemoveFile,
             Run,
+            CanonicalPath,
+            Identity,
+            SyncFile,
+            Replace,
+            RunOutput,
+            PrepareEdit,
+            Publish,
         ]
         .get(code as usize)
         .copied()
     }
+    pub fn has_status(self) -> bool {
+        matches!(self, Run | RunOutput)
+    }
     pub fn has_text(self) -> bool {
-        matches!(self, Environment | Current | List)
+        matches!(
+            self,
+            Environment | Current | List | CanonicalPath | Identity
+        )
     }
     pub fn named(n: &str) -> Option<Self> {
         Some(match n {
@@ -75,21 +96,42 @@ impl Action {
             "Directory.removeEmpty" => RemoveEmpty,
             "File.remove" => RemoveFile,
             "Process.invoke" => Run,
+            "Process.invokeOutput" => RunOutput,
+            "File.canonicalPath" => CanonicalPath,
+            "File.identity" => Identity,
+            "File.sync" => SyncFile,
+            "File.rawReplace" => Replace,
+            "File.rawPrepareEdit" => PrepareEdit,
+            "File.rawPublish" => Publish,
             _ => return None,
         })
     }
 }
 
 pub fn request(action: Action, input: &str, emit: impl FnMut(&str)) -> Result<i64, Failure> {
-    if action == Run {
+    if action.has_status() {
+        let (output, input) = if action == RunOutput {
+            let (path, command) = input.split_once('\0').ok_or(InvalidArgument)?;
+            if path.is_empty() {
+                return Err(InvalidArgument);
+            }
+            (Some(path), command)
+        } else {
+            (None, input)
+        };
         if input.is_empty() || input.starts_with('\0') {
             return Err(InvalidArgument);
         }
-        return platform::run(input);
+        return platform::run(input, output);
     }
     if action == Environment {
         if input.is_empty() || input.contains(['\0', '=']) {
             return Err(InvalidName);
+        }
+    } else if matches!(action, Replace | Publish | PrepareEdit) {
+        let (src, dest) = input.split_once('\0').ok_or(InvalidPath)?;
+        if src.is_empty() || dest.is_empty() || dest.contains('\0') {
+            return Err(InvalidPath);
         }
     } else if action != Current && (input.is_empty() || input.contains('\0')) {
         return Err(InvalidPath);
@@ -97,10 +139,13 @@ pub fn request(action: Action, input: &str, emit: impl FnMut(&str)) -> Result<i6
     platform::call(action, input, emit).map(|()| 0)
 }
 
+#[cfg(not(eidos_standalone))]
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(memory: *mut c_void);
 }
+#[cfg(eidos_standalone)]
+use crate::standalone::{eidos_host_alloc as malloc, eidos_host_free as free};
 
 // Initialized scratch storage remains owned until the host call and all
 // conversions finish. No pointers escape through the UTF-8 sink.
@@ -137,6 +182,20 @@ impl<T> Drop for Buffer<T> {
     }
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn identity(volume: u64, file: u64, emit: &mut impl FnMut(&str)) {
+    let mut key = [0; 32];
+    for (pair, b) in key
+        .chunks_exact_mut(2)
+        .zip(volume.to_be_bytes().into_iter().chain(file.to_be_bytes()))
+    {
+        let hex = b"0123456789abcdef";
+        pair[0] = hex[(b >> 4) as usize];
+        pair[1] = hex[(b & 15) as usize];
+    }
+    emit(core::str::from_utf8(&key).unwrap());
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -155,6 +214,19 @@ mod platform {
         fn CreateDirectoryW(path: *const u16, attributes: *const c_void) -> i32;
         fn RemoveDirectoryW(path: *const u16) -> i32;
         fn DeleteFileW(path: *const u16) -> i32;
+        fn MoveFileExW(src: *const u16, dest: *const u16, flags: u32) -> i32;
+        fn CreateFileW(
+            path: *const u16,
+            access: u32,
+            share: u32,
+            security: *const u8,
+            creation: u32,
+            flags: u32,
+            template: usize,
+        ) -> usize;
+        fn GetFileInformationByHandle(h: usize, info: *mut u32) -> i32;
+        fn GetFinalPathNameByHandleW(h: usize, buf: *mut u16, n: u32, flags: u32) -> u32;
+        fn FlushFileBuffers(h: usize) -> i32;
         fn FindFirstFileW(path: *const u16, data: *mut FindData) -> *mut c_void;
         fn FindNextFileW(handle: *mut c_void, data: *mut FindData) -> i32;
         fn FindClose(handle: *mut c_void) -> i32;
@@ -204,6 +276,120 @@ mod platform {
         fn WaitForSingleObject(handle: *mut c_void, timeout: u32) -> u32;
         fn GetExitCodeProcess(handle: *mut c_void, code: *mut u32) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetStdHandle(id: u32) -> usize;
+        fn DuplicateHandle(
+            src: usize,
+            handle: usize,
+            dest: usize,
+            new: *mut usize,
+            access: u32,
+            inherit: i32,
+            options: u32,
+        ) -> i32;
+        fn SetHandleInformation(handle: usize, mask: u32, flags: u32) -> i32;
+        fn InitializeProcThreadAttributeList(
+            list: *mut c_void,
+            count: u32,
+            flags: u32,
+            bytes: *mut usize,
+        ) -> i32;
+        fn DeleteProcThreadAttributeList(list: *mut c_void);
+        fn UpdateProcThreadAttribute(
+            list: *mut c_void,
+            flags: u32,
+            attribute: usize,
+            value: *const usize,
+            len: usize,
+            previous: *mut c_void,
+            size: *mut usize,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct StartupEx {
+        base: StartupInfo,
+        list: *mut c_void,
+    }
+
+    fn redirect(
+        path: &str,
+        command: *mut u16,
+        start: &mut StartupEx,
+        info: &mut ProcessInfo,
+    ) -> Result<(), Failure> {
+        use core::ptr::{null, null_mut};
+        let mut name = Buffer::<u16>::new(path.len() + 1)?;
+        for (dst, c) in name.slice().iter_mut().zip(path.encode_utf16()) {
+            *dst = c;
+        }
+        // SAFETY: Windows reports the size for one attribute. The initialized
+        // list and the explicit handle array stay live through CreateProcessW.
+        unsafe {
+            let mut bytes = 0;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes);
+            let data = Buffer::<u8>::new(bytes)?;
+            start.list = data.0.cast();
+            if InitializeProcThreadAttributeList(start.list, 1, 0, &mut bytes) == 0 {
+                return Err(failure(GetLastError()));
+            }
+            let file = CreateFileW(name.0, 1 << 30, 7, null(), 1, 128, 0);
+            if file == usize::MAX {
+                let err = failure(GetLastError());
+                DeleteProcThreadAttributeList(start.list);
+                return Err(err);
+            }
+            let mut handles = [file, 0, 0];
+            let mut n = 1;
+            start.base.size = size_of::<StartupEx>() as u32;
+            start.base.flags = 0x100;
+            start.base.stdout = file as *mut c_void;
+            for (id, slot) in [
+                (-10i32, &mut start.base.stdin),
+                (-12, &mut start.base.stderr),
+            ] {
+                if DuplicateHandle(
+                    usize::MAX,
+                    GetStdHandle(id as u32),
+                    usize::MAX,
+                    &mut handles[n],
+                    0,
+                    1,
+                    2,
+                ) != 0
+                {
+                    *slot = handles[n] as *mut c_void;
+                    n += 1;
+                }
+            }
+            let ok = SetHandleInformation(file, 1, 1) != 0
+                && UpdateProcThreadAttribute(
+                    start.list,
+                    0,
+                    0x20002,
+                    handles.as_ptr(),
+                    n * size_of::<usize>(),
+                    null_mut(),
+                    null_mut(),
+                ) != 0
+                && CreateProcessW(
+                    null(),
+                    command,
+                    null(),
+                    null(),
+                    1,
+                    0x80000,
+                    null(),
+                    null(),
+                    &mut start.base,
+                    info,
+                ) != 0;
+            let code = GetLastError();
+            DeleteProcThreadAttributeList(start.list);
+            for &handle in &handles[..n] {
+                CloseHandle(handle as *mut c_void);
+            }
+            if ok { Ok(()) } else { Err(failure(code)) }
+        }
     }
 
     // Encode every argument separately using the Windows CRT quoting rules.
@@ -245,31 +431,35 @@ mod platform {
         Ok(data)
     }
 
-    pub(super) fn run(input: &str) -> Result<i64, Failure> {
+    pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
         use core::ptr::null;
         let command = command_line(input)?;
         // SAFETY: both Win32 records consist solely of integers and raw pointers.
-        let mut start: StartupInfo = unsafe { core::mem::zeroed() };
-        start.size = size_of::<StartupInfo>() as u32;
+        let mut start: StartupEx = unsafe { core::mem::zeroed() };
+        start.base.size = size_of::<StartupInfo>() as u32;
         let mut info: ProcessInfo = unsafe { core::mem::zeroed() };
         // SAFETY: the command is writable and terminated. No shell, custom
         // security attributes, environment or working directory are supplied.
-        let started = unsafe {
-            CreateProcessW(
-                null(),
-                command.0,
-                null(),
-                null(),
-                0,
-                0,
-                null(),
-                null(),
-                &mut start,
-                &mut info,
-            )
-        };
-        if started == 0 {
-            return Err(failure(unsafe { GetLastError() }));
+        if let Some(path) = output {
+            redirect(path, command.0, &mut start, &mut info)?;
+        } else {
+            let started = unsafe {
+                CreateProcessW(
+                    null(),
+                    command.0,
+                    null(),
+                    null(),
+                    0,
+                    0,
+                    null(),
+                    null(),
+                    &mut start.base,
+                    &mut info,
+                )
+            };
+            if started == 0 {
+                return Err(failure(unsafe { GetLastError() }));
+            }
         }
         let mut code = 0;
         // SAFETY: close both handles even if waiting or querying fails.
@@ -308,6 +498,54 @@ mod platform {
             );
         }
         Ok(())
+    }
+
+    fn inspect(h: usize, action: Action, emit: &mut impl FnMut(&str)) -> Result<(), Failure> {
+        // SAFETY: the handle is borrowed until the caller closes it. Both
+        // buffers have the layout and size passed to the corresponding API.
+        unsafe {
+            if action == SyncFile {
+                return if FlushFileBuffers(h) == 0 {
+                    Err(failure(GetLastError()))
+                } else {
+                    Ok(())
+                };
+            }
+            if action == Identity {
+                let mut info = [0u32; 13];
+                if GetFileInformationByHandle(h, info.as_mut_ptr()) == 0 {
+                    return Err(failure(GetLastError()));
+                }
+                identity(
+                    info[7].into(),
+                    (u64::from(info[11]) << 32) | u64::from(info[12]),
+                    emit,
+                );
+                return Ok(());
+            }
+            let mut cap = 256;
+            loop {
+                let mut buf = Buffer::<u16>::new(cap as usize)?;
+                let n = GetFinalPathNameByHandleW(h, buf.0, cap, 0);
+                if n == 0 {
+                    return Err(failure(GetLastError()));
+                }
+                if n >= cap {
+                    cap = n.checked_add(1).ok_or(Other)?;
+                    continue;
+                }
+                let path = &mut buf.slice()[..n as usize];
+                let start = if path.starts_with(&[92, 92, 63, 92, 85, 78, 67, 92]) {
+                    path[6] = 92;
+                    6
+                } else if matches!(path, [92, 92, 63, 92, _, 58, 92, ..]) {
+                    4
+                } else {
+                    0
+                };
+                return write(&path[start..], emit);
+            }
+        }
     }
 
     fn list(path: &mut Buffer<u16>, n: usize, emit: &mut impl FnMut(&str)) -> Result<(), Failure> {
@@ -386,6 +624,18 @@ mod platform {
         if action == List {
             return list(&mut path, n, &mut emit);
         }
+        if matches!(action, Identity | CanonicalPath | SyncFile) {
+            let access = if action == SyncFile { 1 << 30 } else { 0 };
+            // SAFETY: the wide name is terminated. OPEN_EXISTING cannot
+            // create or truncate a file. BACKUP_SEMANTICS permits directories.
+            let h = unsafe { CreateFileW(path.0, access, 7, core::ptr::null(), 3, 0x02000000, 0) };
+            if h == usize::MAX {
+                return Err(failure(unsafe { GetLastError() }));
+            }
+            let result = inspect(h, action, &mut emit);
+            let closed = unsafe { CloseHandle(h as *mut c_void) } != 0;
+            return result.and(if closed { Ok(()) } else { Err(Other) });
+        }
         if matches!(action, Environment | Current) {
             let mut capacity = 256_u32;
             loop {
@@ -419,6 +669,30 @@ mod platform {
                 Create => CreateDirectoryW(path.0, core::ptr::null()),
                 RemoveEmpty => RemoveDirectoryW(path.0),
                 RemoveFile => DeleteFileW(path.0),
+                Replace | Publish | PrepareEdit => {
+                    let offset = path.slice()[..n]
+                        .iter()
+                        .position(|&v| v == 0)
+                        .ok_or(InvalidPath)?
+                        + 1;
+                    if action == PrepareEdit {
+                        for p in [path.0, path.0.add(offset)] {
+                            let flags = GetFileAttributesW(p);
+                            if flags == u32::MAX {
+                                return Err(failure(GetLastError()));
+                            }
+                            if flags & 17 != 0 {
+                                return Err(PermissionDenied);
+                            }
+                        }
+                        return Ok(());
+                    }
+                    MoveFileExW(
+                        path.0,
+                        path.0.add(offset),
+                        if action == Publish { 8 } else { 9 },
+                    )
+                }
                 _ => return Err(Unavailable),
             }
         };
@@ -430,7 +704,52 @@ mod platform {
     }
 }
 
+#[cfg(all(eidos_standalone, target_os = "linux"))]
+#[path = "standalone/system.rs"]
+mod platform;
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
+fn edit_mode(info: &[u64; 32]) -> Result<u32, Failure> {
+    let mode = info[if cfg!(target_arch = "aarch64") { 2 } else { 3 }] as u32;
+    if mode & 0o170000 != 0o100000 || mode & 0o222 == 0 {
+        return Err(PermissionDenied);
+    }
+    Ok(mode & 0o777)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn canonical(
+    fd: usize,
+    mut read: impl FnMut(*const u8, *mut u8, usize) -> Result<usize, Failure>,
+    emit: &mut impl FnMut(&str),
+) -> Result<(), Failure> {
+    let mut name = [0u8; 35];
+    let mut start = name.len() - 1;
+    let mut value = fd;
+    loop {
+        start -= 1;
+        name[start] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let prefix = b"/proc/self/fd/";
+    name[start - prefix.len()..start].copy_from_slice(prefix);
+    let path = name[start - prefix.len()..].as_ptr();
+    let mut cap = 256;
+    loop {
+        let mut out = Buffer::<u8>::new(cap)?;
+        let n = read(path, out.0, cap)?;
+        if n < cap {
+            emit(core::str::from_utf8(&out.slice()[..n]).map_err(|_| InvalidEncoding)?);
+            return Ok(());
+        }
+        cap = cap.checked_mul(2).ok_or(Other)?;
+    }
+}
+
+#[cfg(all(not(eidos_standalone), any(target_os = "linux", target_os = "android")))]
 mod platform {
     use super::*;
     use core::ffi::{CStr, c_char};
@@ -443,6 +762,14 @@ mod platform {
         fn mkdir(path: *const c_char, mode: u32) -> i32;
         fn rmdir(path: *const c_char) -> i32;
         fn unlink(path: *const c_char) -> i32;
+        fn renameat2(a: i32, src: *const c_char, b: i32, dest: *const c_char, flags: u32) -> i32;
+        fn rename(src: *const c_char, dest: *const c_char) -> i32;
+        fn open(path: *const c_char, flags: i32, ...) -> i32;
+        fn fstat(fd: i32, buf: *mut u64) -> i32;
+        fn fchmod(fd: i32, mode: u32) -> i32;
+        fn fsync(fd: i32) -> i32;
+        fn close(fd: i32) -> i32;
+        fn readlink(path: *const c_char, buf: *mut c_char, n: usize) -> isize;
         fn opendir(path: *const c_char) -> *mut c_void;
         fn readdir(dir: *mut c_void) -> *const u8;
         fn closedir(dir: *mut c_void) -> i32;
@@ -459,9 +786,18 @@ mod platform {
         }
     }
     #[cfg(target_os = "linux")]
-    pub(super) fn run(input: &str) -> Result<i64, Failure> {
+    pub(super) fn run(input: &str, output: Option<&str>) -> Result<i64, Failure> {
         unsafe extern "C" {
             static mut environ: *mut *mut c_char;
+            fn posix_spawn_file_actions_init(actions: *mut c_void) -> i32;
+            fn posix_spawn_file_actions_addopen(
+                actions: *mut c_void,
+                fd: i32,
+                path: *const c_char,
+                flags: i32,
+                mode: u32,
+            ) -> i32;
+            fn posix_spawn_file_actions_destroy(actions: *mut c_void) -> i32;
             fn posix_spawnp(
                 pid: *mut i32,
                 program: *const c_char,
@@ -481,18 +817,43 @@ mod platform {
             offset += arg.len() + 1;
         }
         let mut pid = 0;
+        // glibc and musl both fit in this suitably aligned scratch record.
+        // Only the posix_spawn_file_actions functions access its fields.
+        let mut scratch = [0u64; 32];
+        let mut actions = core::ptr::null_mut();
+        let mut name = Buffer::<u8>::new(output.map_or(1, |p| p.len() + 1))?;
+        if let Some(path) = output {
+            name.slice()[..path.len()].copy_from_slice(path.as_bytes());
+            actions = scratch.as_mut_ptr().cast();
+            unsafe {
+                let err = posix_spawn_file_actions_init(actions);
+                if err != 0 {
+                    return Err(failure(err));
+                }
+                let err = posix_spawn_file_actions_addopen(actions, 1, name.0.cast(), 0xc1, 0o666);
+                if err != 0 {
+                    posix_spawn_file_actions_destroy(actions);
+                    return Err(failure(err));
+                }
+            }
+        }
         // SAFETY: argv is terminated and all argument storage lives through
         // spawn. The Eidos API offers no concurrent environment mutation.
         let err = unsafe {
             posix_spawnp(
                 &mut pid,
                 strings.0.cast(),
-                core::ptr::null(),
+                actions,
                 core::ptr::null(),
                 argv.0,
                 environ,
             )
         };
+        if !actions.is_null() {
+            unsafe {
+                posix_spawn_file_actions_destroy(actions);
+            }
+        }
         if err != 0 {
             return Err(failure(err));
         }
@@ -519,7 +880,7 @@ mod platform {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    pub(super) fn run(_: &str) -> Result<i64, Failure> {
+    pub(super) fn run(_: &str, _: Option<&str>) -> Result<i64, Failure> {
         Err(Unavailable)
     }
 
@@ -611,6 +972,78 @@ mod platform {
                 }
             }
             List => list(path, &mut emit),
+            PrepareEdit => {
+                let next = input.find('\0').ok_or(InvalidPath)? + 1;
+                let mut bits = None;
+                for p in [path, path.wrapping_add(next)] {
+                    // SAFETY: the request has two terminated paths, and
+                    // both descriptors are closed before returning.
+                    let fd = unsafe { open(p, 0x80800) };
+                    if fd < 0 {
+                        return Err(failure(errno()));
+                    }
+                    let mut info = [0u64; 32];
+                    let result = if unsafe { fstat(fd, info.as_mut_ptr()) } != 0 {
+                        Err(failure(errno()))
+                    } else {
+                        edit_mode(&info).and_then(|mode| {
+                            if let Some(old) = bits
+                                && unsafe { fchmod(fd, old) } != 0
+                            {
+                                return Err(failure(errno()));
+                            }
+                            Ok(mode)
+                        })
+                    };
+                    unsafe {
+                        close(fd);
+                    }
+                    bits = Some(result?);
+                }
+                Ok(())
+            }
+            CanonicalPath | Identity | SyncFile => {
+                let flags = if action == SyncFile {
+                    0x80800
+                } else {
+                    0x280000
+                };
+                // SAFETY: no creation flag, and the terminated name lives
+                // until open returns. The descriptor does not escape.
+                let fd = unsafe { open(path, flags) };
+                if fd < 0 {
+                    return Err(failure(errno()));
+                }
+                let result = match action {
+                    CanonicalPath => canonical(
+                        fd as usize,
+                        |name, out, n| {
+                            let count = unsafe { readlink(name.cast(), out.cast(), n) };
+                            if count < 0 {
+                                Err(failure(errno()))
+                            } else {
+                                Ok(count as usize)
+                            }
+                        },
+                        &mut emit,
+                    ),
+                    Identity => {
+                        // The two supported Linux LP64 layouts have these
+                        // two 64-bit fields at the start of struct stat.
+                        let mut info = [0u64; 32];
+                        if unsafe { fstat(fd, info.as_mut_ptr()) } != 0 {
+                            Err(failure(errno()))
+                        } else {
+                            identity(info[0], info[1], &mut emit);
+                            Ok(())
+                        }
+                    }
+                    _ if unsafe { fsync(fd) } != 0 => Err(failure(errno())),
+                    _ => Ok(()),
+                };
+                let closed = unsafe { close(fd) } == 0;
+                result.and(if closed { Ok(()) } else { Err(Other) })
+            }
             _ => {
                 // SAFETY: path is terminated, and mkdir respects the process umask.
                 let status = unsafe {
@@ -618,6 +1051,14 @@ mod platform {
                         Create => mkdir(path, 0o777),
                         RemoveEmpty => rmdir(path),
                         RemoveFile => unlink(path),
+                        Publish => renameat2(
+                            -100,
+                            path,
+                            -100,
+                            path.add(input.find('\0').ok_or(InvalidPath)? + 1),
+                            1,
+                        ),
+                        Replace => rename(path, path.add(input.find('\0').ok_or(InvalidPath)? + 1)),
                         _ => return Err(Unavailable),
                     }
                 };
@@ -634,7 +1075,7 @@ mod platform {
 #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 mod platform {
     use super::*;
-    pub(super) fn run(_: &str) -> Result<i64, Failure> {
+    pub(super) fn run(_: &str, _: Option<&str>) -> Result<i64, Failure> {
         Err(Unavailable)
     }
     pub(super) fn call(_: Action, _: &str, _: impl FnMut(&str)) -> Result<(), Failure> {

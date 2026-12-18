@@ -1,0 +1,116 @@
+// A shared value can expand to a much larger literal. Enforce the
+// node and UTF-8 budgets while walking, before allocating each copy.
+Budget :: union { Left(usize, usize) }
+
+pub quoted :: Text -> Text {
+    (s) => {
+        safe := Text.replace("\"", "\\\"", Text.replace("\\", "\\\\", s));
+        lines := Text.replace("\r", "\\r", Text.replace("\n", "\\n", safe));
+        Text.concat(["\"", Text.replace("\0", "\\0", Text.replace("\t", "\\t", lines)), "\""])
+    },
+}
+
+fields :: Catalog.World -> Eval.Site -> Ty.Type -> Text -> Result(Eval.Error, Array(Ty.Type)) {
+    (world, site, t, key) => Result.mapError(
+        _ => Eval.fault(site, "invalid constant constructor"),
+        Shape.fields(world, 0, t, Some(key))
+    ),
+}
+
+aggregate :: Catalog.World -> Eval.Site -> Ty.Type -> Value.Data -> Result(
+    Eval.Error,
+    (Ir.Op, Array(Ty.Type))
+) {
+    (world, site, t, Value.Tag(key, _)) => Ok(
+        (Ir.Construct(key, None), fields(world, site, t, key)?)
+    ),
+    (_, _, Ty.Tuple(types), Value.Product(_)) => Ok((Ir.Tuple, types)),
+    (_, _, Ty.Apply(Ty.Name("Array"), elem), Value.Elements(xs)) => Ok(
+        (Ir.Elements, map(_ => elem, xs))
+    ),
+    (_, _, Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), Ty.Name(n)), Value.Vector(xs)) if (
+        show(Array.size(xs)) == n
+    ) => Ok((Ir.Vector, map(_ => elem, xs))),
+    (_, _, Ty.Apply(Ty.Name("Mask"), Ty.Name(n)), Value.Vector(xs)) if (show(Array.size(xs)) == n) => Ok(
+        (Ir.Vector, map(_ => Ty.Name("bool"), xs))
+    ),
+    (_, site, t, _) => Err(
+        Eval.fault(site, Text.concat(["cannot materialize a constant of type ", Ty.render(t)]))
+    ),
+}
+
+scalar :: Value.Data -> Option(Text) {
+    (Value.Small(n)) => Some(show(n)),
+    (Value.Wide(n)) => Some(BigInt.toText(n)),
+    (Value.Single(n)) => Some(show(n)),
+    (Value.Real(n)) => Some(show(n)),
+    (Value.Truth(b)) => Some(show(b)),
+    (_) => None,
+}
+
+copy :: Catalog.World -> Eval.Site -> usize -> Budget -> Ty.Type -> Value.Data -> Result(
+    Eval.Error,
+    (Budget, Typed.Constant)
+) {
+    (_, site, depth, Left(n, _), _, _) if (n == 0 || depth >= 256) => Err(
+        Eval.fail(site, "E503", "constant expansion budget exhausted")
+    ),
+    (_, site, _, Left(n, text), t, Value.String(s)) => match {
+        (true) => Err(Eval.fail(site, "E503", "constant text expansion budget exhausted")),
+        (false) => Ok(
+            (Left(n - 1, text - Text.byteLength(s)), Typed.Data(t, Ir.Literal(quoted(s)), []))
+        ),
+    }(Text.byteLength(s) > text),
+    (world, site, depth, Left(n, text), t, v) => match {
+        (Some(s)) => Ok((Left(n - 1, text), Typed.Data(t, Ir.Literal(s), []))),
+        (None) if (Array.size(Value.fields(v)) >= n) => Err(
+            Eval.fail(site, "E503", "constant expansion budget exhausted")
+        ),
+        (None) => {
+            (op, types) := aggregate(world, site, t, v)?;
+            xs := Value.fields(v);
+            match {
+                (false) => Err(Eval.fault(site, "invalid constant field count")),
+                (true) => {
+                    (left, children) := Array.tryFold(
+                        match {
+                            ((budget, items), (ty, child)) => {
+                                (next, item) := copy(world, site, depth + 1, budget, ty, child)?;
+                                Ok((next, Array.append(items, item)))
+                            },
+                        },
+                        (Left(n - 1, text), []),
+                        Array.zip(types, xs)
+                    )?;
+                    Ok((left, Typed.Data(t, op, children)))
+                },
+            }(Array.size(types) == Array.size(xs))
+        },
+    }(scalar(v)),
+}
+
+pub value :: Catalog.World -> Eval.Site -> Ty.Type -> Value.Data -> Result(
+    Eval.Error,
+    Typed.Constant
+) {
+    (world, site, t, v) => {
+        (_, item) := copy(world, site, 0, Left(100000, 100000), t, v)?;
+        Ok(item)
+    },
+}
+
+pub emit :: Emit.State -> usize -> Typed.Constant -> (Emit.State, usize) {
+    (s, at, Typed.Data(t, op, xs)) => {
+        (next, regs) := fold(
+            match {
+                ((old, inputs), child) => {
+                    (after, r) := emit(old, at, child);
+                    (after, Array.append(inputs, r))
+                },
+            },
+            (s, []),
+            xs
+        );
+        Emit.op(next, at, t, op, regs)
+    },
+}

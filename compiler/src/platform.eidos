@@ -1,0 +1,58 @@
+// A closed list of platform primitives that never allocate through the
+// Eidos heap. A user annotation alone cannot exempt a foreign call from
+// @noalloc. Signatures include the unsafe FFI effect even inside a host.
+pub signature :: Text -> Option(Text) {
+    ("VirtualAlloc") => Some("usize -> usize -> u32 -> u32 ->{FFI} usize"),
+    ("VirtualFree") => Some("usize -> usize -> u32 ->{FFI} i32"),
+    ("ExitProcess") => Some("u32 ->{FFI} ()"),
+    ("GetStdHandle") => Some("u32 ->{FFI} usize"),
+    ("WriteFile") => Some("usize -> usize -> u32 -> usize -> usize ->{FFI} i32"),
+    ("WaitOnAddress") => Some("usize -> usize -> usize -> u32 ->{FFI} i32"),
+    ("WakeByAddressSingle") => Some("usize ->{FFI} ()"),
+    ("WakeByAddressAll") => Some("usize ->{FFI} ()"),
+    ("eidos_syscall") => Some(
+        "usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI} usize"
+    ),
+    ("eidos_volatile_read") => Some("usize ->{FFI} u8"),
+    ("eidos_bits_f32") => Some("f32 ->{FFI} u32"),
+    ("eidos_bits_f64") => Some("f64 ->{FFI} u64"),
+    ("eidos_bits_u32") => Some("u32 ->{FFI} f32"),
+    ("eidos_bits_u64") => Some("u64 ->{FFI} f64"),
+    ("eidos_volatile_write") => Some("usize -> u8 ->{FFI} ()"),
+    ("eidos_atomic_get64") => Some("usize ->{FFI} u64"),
+    ("eidos_atomic_swap64") => Some("usize -> u64 ->{FFI} u64"),
+    ("eidos_atomic_add64") => Some("usize -> u64 ->{FFI} u64"),
+    ("eidos_atomic_cas64") => Some("usize -> u64 -> u64 ->{FFI} u64"),
+    ("eidos_atomic_cas") => Some("usize -> u32 -> u32 ->{FFI} u32"),
+    ("eidos_atomic_swap") => Some("usize -> u32 ->{FFI} u32"),
+    ("eidos_atomic_load") => Some("usize ->{FFI} u32"),
+    ("eidos_atomic_store") => Some("usize -> u32 ->{FFI} ()"),
+    (_) => None,
+}
+
+pub intrinsic :: Text -> bool {
+    (s) => (
+        Text.startsWith("eidos_atomic_", s) || Text.startsWith("eidos_volatile_", s) || Text.startsWith(
+            "eidos_bits_",
+            s
+        )
+    ) && signature(s) != None,
+}
+
+pub compatible :: Text -> Targets.Target -> bool {
+    ("eidos_syscall", t) => t == Targets.Arm || t == Targets.Linux,
+    (s, t) => intrinsic(s) || (signature(s) != None && t == Targets.Windows),
+}
+
+pub validate :: Tree.Node -> Ty.Type -> Result(Text, ()) {
+    (node, t) => match {
+        (true) => Ok(()),
+        (false) => Err("platform services require a private runtime import with a known signature"),
+    }(
+        Tree.form(node) == Tree.Foreign && Library.has(Tree.Public, node) == false && Array.isEmpty(
+            Boundary.args(node, "platform")
+        ) && Array.size(filter(x => Tree.form(x) == Tree.Attribute, Tree.parts(node))) == 1 && signature(
+            Tree.value(node)
+        ) == Some(Ty.render(t))
+    ),
+}

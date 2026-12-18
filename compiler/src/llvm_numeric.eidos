@@ -1,0 +1,147 @@
+// There is one overflow decision for a checked vector. Saturation,
+// including the sign of an overflowing product, is per lane.
+pub width :: Ty.Type -> Option(Text) {
+    (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), Ty.Name(w))) => Some(w),
+    (Ty.Apply(Ty.Name("Mask"), Ty.Name(w))) => Some(w),
+    (_) => None,
+}
+
+constant :: Option(Text) -> Text -> BigInt.BigInt -> Text {
+    (None, _, n) => BigInt.toText(n),
+    (Some(_), repr, n) => Text.concat(["splat (", repr, " ", BigInt.toText(n), ")"]),
+}
+
+checked :: LlvmAbi.Function -> Llvm.Code -> Option(Text) -> Text -> Text -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, width, mask, repr) => {
+        (next, bad) := match {
+            (None) => (code, "%overflow"),
+            (Some(w)) => {
+                name := Text.concat(["llvm.vector.reduce.or.v", w, "i1"]);
+                decl := Llvm.declare(code, name, "i1", mask);
+                (Llvm.line(decl, ["%any = call i1 @", name, "(", mask, " %overflow)"]), "%any")
+            },
+        }(width);
+        valid := Llvm.line(next, ["%valid = xor i1 ", bad, ", true"]);
+        LlvmAbi.optional(f, valid, "%valid", Text.concat([repr, " %value"]))
+    },
+}
+
+saturate :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Text -> Text -> Llvm.Code {
+    (f, code, t, scalar, mask, repr) => {
+        (low, high) := Integers.bounds(t);
+        w := width(LlvmAbi.input(f, 0));
+        max := constant(w, scalar, high);
+        (next, limit) := match {
+            (true) => {
+                sign := Llvm.line(code, ["%sign = xor ", repr, " %x, %y"]);
+                neg := Llvm.line(sign, ["%negative = icmp slt ", repr, " %sign, zeroinitializer"]);
+                value := Llvm.line(
+                    neg,
+                    [
+                        "%limit = select ",
+                        mask,
+                        " %negative, ",
+                        repr,
+                        " ",
+                        constant(w, scalar, low),
+                        ", ",
+                        repr,
+                        " ",
+                        max
+                    ]
+                );
+                (value, "%limit")
+            },
+            (false) => (code, max),
+        }(Integers.signed(t));
+        clamp := Llvm.line(
+            next,
+            ["%clamp = select ", mask, " %overflow, ", repr, " ", limit, ", ", repr, " %value"]
+        );
+        LlvmAbi.ret(f, clamp, "%clamp")
+    },
+}
+
+pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        a := LlvmAbi.input(f, 0);
+        t := LlvmNumber.element(a);
+        repr := LlvmAbi.repr(f, 0);
+        scalar := Llvm.ty(LlvmAbi.context(f), 0, t)?;
+        w := width(a);
+        mask := Option.map(n => Text.concat(["<", n, " x i1>"]), w) orelse "i1";
+        suffix := Option.map(n => Text.concat(["v", n, scalar]), w) orelse scalar;
+        sign := match {
+            (true) => "s",
+            (false) => "u",
+        }(Integers.signed(t));
+        name := LlvmAbi.name(f);
+        sat := Text.startsWith("saturating", name);
+        (op, sym) := match {
+            (_) if (Text.endsWith("Add", name)) => ("add", "+"),
+            (_) if (Text.endsWith("Sub", name)) => ("sub", "-"),
+            (_) => ("mul", "*"),
+        }(name);
+        args := Text.concat([repr, ", ", repr]);
+        inputs := Text.join(", ", LlvmAbi.args(f));
+        match {
+            ("fma") => {
+                (next, key) := LlvmMath.floatFunction(LlvmAbi.context(f), 0, code, "fma", a)?;
+                Ok(
+                    LlvmAbi.ret(
+                        f,
+                        Llvm.line(next, ["%value = call ", repr, " @", key, "(", inputs, ")"]),
+                        "%value"
+                    )
+                )
+            },
+            (_) if (Integers.width(t) > 64) => {
+                next := LlvmMath.wide(code, repr, sym, t, sat);
+                match {
+                    (true) => Ok(LlvmAbi.ret(f, next, "%value")),
+                    (false) => checked(f, next, None, mask, repr),
+                }(sat)
+            },
+            (_) if (sat && op != "mul") => {
+                key := Text.concat(["llvm.", sign, op, ".sat.", suffix]);
+                next := Llvm.declare(code, key, repr, args);
+                Ok(
+                    LlvmAbi.ret(
+                        f,
+                        Llvm.line(next, ["%value = call ", repr, " @", key, "(", inputs, ")"]),
+                        "%value"
+                    )
+                )
+            },
+            (_) => {
+                key := Text.concat(["llvm.", sign, op, ".with.overflow.", suffix]);
+                pair := Text.concat(["{", repr, ", ", mask, "}"]);
+                decl := Llvm.declare(code, key, pair, args);
+                next := Llvm.emit(
+                    decl,
+                    [
+                        "  %pair = call ",
+                        pair,
+                        " @",
+                        key,
+                        "(",
+                        inputs,
+                        ")\n",
+                        "  %value = extractvalue ",
+                        pair,
+                        " %pair, 0\n  %overflow = extractvalue ",
+                        pair,
+                        " %pair, 1\n"
+                    ]
+                );
+                match {
+                    (true) => Ok(saturate(f, next, t, scalar, mask, repr)),
+                    (false) => checked(f, next, w, mask, repr),
+                }(sat)
+            },
+        }(name)
+    },
+}

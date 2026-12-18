@@ -1,0 +1,176 @@
+// Verify runtime object bytes against the seed's SHA-256 manifest.
+// Initial words and round constants are the fractional square and cube
+// roots of the first 8 and 64 primes, respectively, scaled by 2^32.
+initial :: () -> Array(u32) {
+    () => [
+        1779033703,
+        3144134277,
+        1013904242,
+        2773480762,
+        1359893119,
+        2600822924,
+        528734635,
+        1541459225
+    ],
+}
+
+constants :: () -> Array(u32) {
+    () => [
+        1116352408,
+        1899447441,
+        3049323471,
+        3921009573,
+        961987163,
+        1508970993,
+        2453635748,
+        2870763221,
+        3624381080,
+        310598401,
+        607225278,
+        1426881987,
+        1925078388,
+        2162078206,
+        2614888103,
+        3248222580,
+        3835390401,
+        4022224774,
+        264347078,
+        604807628,
+        770255983,
+        1249150122,
+        1555081692,
+        1996064986,
+        2554220882,
+        2821834349,
+        2952996808,
+        3210313671,
+        3336571891,
+        3584528711,
+        113926993,
+        338241895,
+        666307205,
+        773529912,
+        1294757372,
+        1396182291,
+        1695183700,
+        1986661051,
+        2177026350,
+        2456956037,
+        2730485921,
+        2820302411,
+        3259730800,
+        3345764771,
+        3516065817,
+        3600352804,
+        4094571909,
+        275423344,
+        430227734,
+        506948616,
+        659060556,
+        883997877,
+        958139571,
+        1322822218,
+        1537002063,
+        1747873779,
+        1955562222,
+        2024104815,
+        2227730452,
+        2361852424,
+        2428436474,
+        2756734187,
+        3204031479,
+        3329325298
+    ],
+}
+
+rotate :: u32 -> usize -> u32 {
+    (x, n) => Int.bitOr(Int.shiftRight(x, n), Int.shiftLeft(x, 32 - n)),
+}
+
+xor :: u32 -> u32 -> u32 -> u32 {
+    (a, b, c) => Int.bitXor(Int.bitXor(a, b), c),
+}
+
+word :: Array(u32) -> usize -> u32 {
+    (xs, i) => Array.get(xs, i) orelse 0,
+}
+
+byteAt :: Array(u8) -> usize -> u32 {
+    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+}
+
+read :: Array(u8) -> usize -> u32 {
+    (xs, i) => Int.shiftLeft(byteAt(xs, i), 24) + Int.shiftLeft(byteAt(xs, i + 1), 16) + Int.shiftLeft(
+        byteAt(xs, i + 2),
+        8
+    ) + byteAt(xs, i + 3),
+}
+
+extend :: Array(u32) -> usize -> u32 {
+    (xs, i) => {
+        x := word(xs, i - 15);
+        y := word(xs, i - 2);
+        a := xor(rotate(x, 7), rotate(x, 18), Int.shiftRight(x, 3));
+        b := xor(rotate(y, 17), rotate(y, 19), Int.shiftRight(y, 10));
+        word(xs, i - 16) + a + word(xs, i - 7) + b
+    },
+}
+
+@tailrec
+round :: Array(u8) -> usize -> Array(u32) -> Array(u32) -> usize -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> Array(
+    u32
+) {
+    (_, _, _, _, 64, a, b, c, d, e, f, g, h) => [a, b, c, d, e, f, g, h],
+    (bytes, pos, k, xs, i, a, b, c, d, e, f, g, h) => {
+        v := match {
+            (true) => read(bytes, pos + 4 * i),
+            (false) => extend(xs, i),
+        }(i < 16);
+        s1 := xor(rotate(e, 6), rotate(e, 11), rotate(e, 25));
+        choose := Int.bitXor(Int.bitAnd(e, f), Int.bitAnd(Int.bitNot(e), g));
+        t1 := h + s1 + choose + word(k, i) + v;
+        s0 := xor(rotate(a, 2), rotate(a, 13), rotate(a, 22));
+        majority := xor(Int.bitAnd(a, b), Int.bitAnd(a, c), Int.bitAnd(b, c));
+        t2 := s0 + majority;
+        round(bytes, pos, k, Array.append(xs, v), i + 1, t1 + t2, a, b, c, d + t1, e, f, g)
+    },
+}
+
+@tailrec
+blocks :: Array(u8) -> usize -> Array(u32) -> Array(u32) -> Text {
+    (xs, pos, _, hash) if (pos >= Array.size(xs)) => Digest.hex(Array.flatMap(Int.toBytesBE, hash)),
+    (xs, pos, k, hash) => {
+        result := round(
+            xs,
+            pos,
+            k,
+            [],
+            0,
+            word(hash, 0),
+            word(hash, 1),
+            word(hash, 2),
+            word(hash, 3),
+            word(hash, 4),
+            word(hash, 5),
+            word(hash, 6),
+            word(hash, 7)
+        );
+        next := map(
+            match {
+                ((x, y)) => x + y,
+            },
+            Array.zip(hash, result)
+        );
+        blocks(xs, pos + 64, k, next)
+    },
+}
+
+pub hex :: Array(u8) -> Text {
+    (xs) => {
+        bits: u64 = Int.wrapCast(Array.size(xs)) * 8;
+        pad := (119 - Array.size(xs) % 64) % 64;
+        zeroes := map(_ => 0, range(0, Int.wrapCast(pad)));
+        padded := fold(Array.append, Array.append(xs, 128), zeroes);
+        blocks(fold(Array.append, padded, Int.toBytesBE(bits)), 0, constants(), initial())
+    },
+}

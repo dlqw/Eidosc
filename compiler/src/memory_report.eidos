@@ -1,0 +1,226 @@
+// Use the same physical registers, read modes, and move plan as emission.
+pub enter :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Llvm.Code {
+    (_, _, code) if (Llvm.trace(code) == MemoryTrace.Off) => code,
+    (f, NativePlan.Definition(_, NativePlan.Instance(key, _, _), _), code) => {
+        source := DebugFlow.sourceOf(Llvm.world(Llvm.context(f)), key) orelse Source.fromText(
+            "<generated>",
+            ""
+        );
+        Llvm.withTrace(code, MemoryTrace.enter(Llvm.trace(code), source, key, Llvm.name(f)))
+    },
+}
+
+pub block :: Llvm.Code -> Text -> usize -> Llvm.Code {
+    (code, _, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
+    (code, id, at) => Llvm.withTrace(code, MemoryTrace.block(Llvm.trace(code), id, at)),
+}
+
+pub reference :: Llvm.Frame -> Llvm.Code -> usize -> bool -> Llvm.Code {
+    (_, code, _, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
+    (f, code, r, dup) if (Text.contains("ptr", Llvm.repr(f, r))) => {
+        action := match {
+            (true) => "retain",
+            (false) => "release",
+        }(dup);
+        Llvm.record(code, r, action, Ty.render(Llvm.physical(f, r)))
+    },
+    (_, code, _, _) => code,
+}
+
+update :: Llvm.Code -> usize -> Text -> usize -> Llvm.Code {
+    (code, d, k, r) => Llvm.record(
+        code,
+        d,
+        "array update",
+        Text.concat([k, " ", Llvm.reg(r), " (copy if shared)"])
+    ),
+}
+
+oneOf :: Text -> Array(Text) -> bool {
+    (s, keys) => Array.any(k => k == s, keys),
+}
+
+builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm.Code {
+    (f, code, d, k, xs) if (k == "map" || k == "filter") => {
+        r := Llvm.arg(xs, 1);
+        match {
+            (true) => update(code, d, k, r),
+            (false) => Llvm.record(code, d, "heap array", "map (different element type)"),
+        }(Llvm.physical(f, r) == Llvm.physical(f, d))
+    },
+    (_, code, d, k, xs) if (
+        oneOf(k, ["Array.append", "Array.replace", "#graph.append", "#graph.replace"])
+    ) => update(code, d, k, Llvm.arg(xs, 0)),
+    (_, code, d, k, _) if (oneOf(k, ["#map.range", "#filter.range", "#fold.range"])) => {
+        name := Array.get(Text.split(".", k), 0) orelse k;
+        action := Text.slice(name, 1, Text.byteLength(name)) orelse name;
+        next := Llvm.record(code, d, "fused loop", Text.concat(["range + ", action]));
+        match {
+            ("fold") => next,
+            (_) => Llvm.record(next, d, "heap array", action),
+        }(action)
+    },
+    (_, code, d, k, _) if (k == "Parallel.join" || k == "Async.fork") => Llvm.record(
+        code,
+        d,
+        "stack context",
+        Text.concat([k, " worker"])
+    ),
+    (_, code, d, "Async.create", _) => Llvm.record(code, d, "heap cell", "Async.Shared"),
+    (_, code, d, k, _) if (
+        oneOf(
+            k,
+            [
+                "Int.toBytesLE",
+                "Int.toBytesBE",
+                "args",
+                "range",
+                "lanes",
+                "#graph.emptyArray",
+                "buildArray"
+            ]
+        )
+    ) => Llvm.record(code, d, "heap array", k),
+    (_, code, d, k, _) if (k == "File.foldBytes" || k == "File.tryFoldBytes") => Llvm.record(
+        code,
+        d,
+        "file buffer",
+        Text.concat([k, " (transfer each chunk)"])
+    ),
+    (_, code, d, k, _) if (
+        oneOf(
+            k,
+            [
+                "File.withRead",
+                "File.withWrite",
+                "File.withCreate",
+                "File.tryWithRead",
+                "File.tryWithWrite",
+                "File.tryWithCreate",
+                "File.tryWithLock"
+            ]
+        )
+    ) => Llvm.record(code, d, "may allocate", Text.concat([k, " path and stream"])),
+    (_, code, d, k, _) if (
+        oneOf(
+            k,
+            [
+                "Net.request",
+                "Compression.run",
+                "Locale.render",
+                "Unicode.transform",
+                "Unicode.graphemes",
+                "Text.join",
+                "Text.slice",
+                "Text.trim",
+                "Text.replace",
+                "Text.lines",
+                "Text.split",
+                "show",
+                "push",
+                "File.tryReadText",
+                "File.tryReadBytes",
+                "File.readText",
+                "File.readBytes",
+                "Callback.register"
+            ]
+        )
+    ) => Llvm.record(code, d, "may allocate", k),
+    (_, code, _, _, _) => code,
+}
+
+read :: Llvm.Frame -> Llvm.Code -> usize -> Ir.Callee -> Array(Ir.Operand) -> bool -> Llvm.Code {
+    (f, code, d, c, xs, unused) => {
+        mode := LlvmCalls.readMode(f, d, xs, c);
+        action := match {
+            (_) if (unused) => "discard element",
+            (LlvmAbi.View) => "borrow element",
+            (LlvmAbi.Extract) => "move element or retain if shared",
+            (_) => "retain element",
+        }(mode);
+        Llvm.record(code, d, action, Text.concat(["from ", Llvm.reg(Llvm.arg(xs, 0))]))
+    },
+}
+
+closure :: Llvm.Code -> usize -> usize -> Llvm.Code {
+    (code, d, count) => {
+        action := match {
+            (0) => "empty environment",
+            (_) => "heap environment",
+        }(count);
+        Llvm.record(code, d, action, Text.concat(["captures=", show(count), " entries=1"]))
+    },
+}
+
+pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruction) -> Llvm.Code -> Ir.Instruction -> Llvm.Code {
+    (_, _, _, code, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
+    (f, moves, reducers, start, Ir.Instruction(at, d, op, xs, unused)) => {
+        code := Llvm.withTrace(start, MemoryTrace.location(Llvm.trace(start), at));
+        x := Llvm.arg(xs, 0);
+        t := Llvm.physical(f, d);
+        count := Array.size(xs);
+        match {
+            (Ir.Direct(c)) if (LlvmFlow.reads(Ir.key(c)) && Text.contains("ptr", Llvm.repr(f, d))) => read(
+                f,
+                code,
+                d,
+                c,
+                xs,
+                unused
+            ),
+            (Ir.Direct(c)) => builtin(f, code, d, Ir.key(c), xs),
+            (Ir.Apply) => Llvm.record(code, d, "indirect call", "allocation depends on target"),
+            (Ir.Invoke(local, _)) => {
+                inner := Dict.get(Ir.bodies(Llvm.moduleOf(Llvm.context(f))), local);
+                arity := Option.map(Ir.arity, inner) orelse count;
+                Llvm.record(
+                    code,
+                    d,
+                    "direct callback",
+                    Text.concat([local, " captures=", show(count - arity)])
+                )
+            },
+            (_) if (Dict.contains(reducers, d)) => Llvm.record(
+                code,
+                d,
+                "inline environment",
+                Text.concat(["array callback captures=", show(count)])
+            ),
+            (Ir.Closure(_)) => closure(code, d, count),
+            (Ir.Partial(_)) => closure(code, d, count),
+            (Ir.Elements) => Llvm.record(code, d, "heap array", Ty.render(t)),
+            (Ir.Construct(_, reuse)) if (Llvm.repr(f, d) == "ptr") => match {
+                (_) if (count == 0) => Llvm.record(code, d, "static node", Ty.render(t)),
+                (Some(Ir.Take(parent))) if (Llvm.physical(f, parent) == t) => Llvm.record(
+                    code,
+                    d,
+                    "reuse candidate",
+                    Text.concat([Llvm.reg(parent), " ", Ty.render(t), " (allocate if shared)"])
+                ),
+                (_) => Llvm.record(code, d, "heap node", Ty.render(t)),
+            }(reuse),
+            (Ir.Pack(_)) => {
+                action := match {
+                    (true) => "forward receiver",
+                    (false) => "heap receiver",
+                }(Llvm.physical(f, x) == t);
+                Llvm.record(code, d, action, Ty.render(t))
+            },
+            (Ir.Project(_, i)) if (Text.contains("ptr", Llvm.repr(f, d))) => {
+                field := Text.concat([Llvm.reg(x), ".", show(i)]);
+                match {
+                    (_) if (Llvm.borrowed(f, d)) => Llvm.record(code, d, "borrow field", field),
+                    (true) if (Llvm.repr(f, x) == "ptr") => Llvm.record(
+                        code,
+                        d,
+                        "move field or retain if shared",
+                        field
+                    ),
+                    (true) => Llvm.record(code, d, "move field", field),
+                    (false) => code,
+                }(NativeMoves.moves(moves, d))
+            },
+            (_) => code,
+        }(op)
+    },
+}

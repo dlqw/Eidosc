@@ -1,0 +1,150 @@
+usage :: () => Text.concat(
+    [
+        "eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer|ir|check PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\n",
+        "eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\n",
+        "eidosc lsp\n",
+        "eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\n",
+        Build.usage()
+    ]
+);
+
+tokens :: Text ->{IO} Result(Driver.Failure, ()) {
+    (path) => {
+        source := Source.read(path)?;
+        items := Lexer.scan(source)?;
+        Driver.output(Text.concat(map(Lexer.describe, items)))
+    },
+}
+
+render :: Source.Buffer -> Tree.Fault -> Text {
+    (source, Tree.Fault(at, code, message)) => Source.diagnostic(source, at, code, message),
+}
+
+parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
+    (path, recover) => {
+        source := Source.read(path)?;
+        items := Lexer.tokenize(source, recover)?;
+        cursor := Tree.cursor(source, items);
+        (first, faults) := match {
+            (true) => Recovery.prepare(source, cursor),
+            (false) => (cursor, []),
+        }(recover);
+        match {
+            (Ok(node)) => {
+                _ := Driver.output(Text.concat([Tree.dump(node), "\n"]))?;
+                errors := match {
+                    (true) => fold(Array.append, faults, Recovery.errors(node)),
+                    (false) => [],
+                }(recover);
+                match {
+                    (0) => Ok(()),
+                    (_) => Err(Driver.Failure(1, Text.join("\n", map(render(source), errors)))),
+                }(Array.size(errors))
+            },
+            (Err(Tree.Fault(at, code, message))) => Err(Source.issue(source, at, code, message)),
+        }(DeclSyntax.file(first))
+    },
+}
+
+project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
+    (cmd, args) => {
+        (flags, paths) := Array.partition(Text.startsWith("--"), args);
+        valid := Array.all(
+            s => s == "--locked" || s == "--offline" || (cmd == "ir" && s == "--no-node-reuse"),
+            flags
+        );
+        match {
+            (true, 1) => {
+                locked := Array.any(s => s == "--locked", flags);
+                loaded := Result.mapError(
+                    Driver.Failure(1),
+                    Project.load(
+                        Array.get(paths, 0) orelse "",
+                        locked,
+                        cmd == "lock",
+                        Array.any(s => s == "--offline", flags)
+                    )
+                )?;
+                match {
+                    ("resolve") => Driver.output(Resolve.declarations(loaded)?),
+                    ("kinds") => Driver.output(Kinds.describe(Resolve.project(loaded)?)?),
+                    ("instances") => Driver.output(Instances.describe(Resolve.project(loaded)?)?),
+                    ("infer") => Driver.output(Groups.describe(Resolve.project(loaded)?)?),
+                    ("lock") => {
+                        _ := Lower.build(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
+                        path := Result.mapError(Driver.Failure(1), Project.writeLock(loaded))?;
+                        Driver.output(Text.concat([path, "\n"]))
+                    },
+                    ("expand") => {
+                        checked := Groups.checkProgram(Resolve.project(loaded)?, true)?;
+                        _ := Warnings.lower(checked)?;
+                        Driver.output(Expanded.describe(checked))
+                    },
+                    ("check") => {
+                        _ := Warnings.lower(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
+                        Ok(())
+                    },
+                    ("ir") => Driver.output(
+                        Dump.ir(
+                            Resolve.project(loaded)?,
+                            Array.any(s => s == "--no-node-reuse", flags) == false
+                        )?
+                    ),
+                    (_) => Driver.output(Project.dependencies(loaded)),
+                }(cmd)
+            },
+            (_, _) => Err(
+                Driver.Failure(
+                    2,
+                    Text.concat(["usage: eidosc ", cmd, " PROJECT [--locked] [--offline]"])
+                )
+            ),
+        }(valid, Array.size(paths))
+    },
+}
+
+execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
+    (arguments) => match {
+        (1, "--version") => Driver.output("eidosc 1.1.0 (Eidos bootstrap)\n"),
+        (1, "--help") => Driver.output(usage()),
+        (2, "tokens") => tokens(Array.get(arguments, 1) orelse ""),
+        (2, "parse") => parse(Array.get(arguments, 1) orelse "", false),
+        (2, "recover") => parse(Array.get(arguments, 1) orelse "", true),
+        (_, "package") => Package.command(Array.drop(1, arguments)),
+        (_, "expand") => project("expand", Array.drop(1, arguments)),
+        (_, "lock") => project("lock", Array.drop(1, arguments)),
+        (_, "deps") => project("deps", Array.drop(1, arguments)),
+        (_, "resolve") => project("resolve", Array.drop(1, arguments)),
+        (_, "kinds") => project("kinds", Array.drop(1, arguments)),
+        (_, "instances") => project("instances", Array.drop(1, arguments)),
+        (_, "infer") => project("infer", Array.drop(1, arguments)),
+        (_, "check") => project("check", Array.drop(1, arguments)),
+        (_, "type") => Inspect.query(Array.drop(1, arguments)),
+        (_, "ir") => project("ir", Array.drop(1, arguments)),
+        (_, _) => Err(Driver.Failure(2, Text.concat(["usage: ", Text.trim(usage())]))),
+    }(Array.size(arguments), Array.get(arguments, 0) orelse ""),
+}
+
+main :: () {
+    arguments := args();
+    match {
+        (Some("lsp")) if (Array.size(arguments) == 1) => Lsp.serve(Lsp.Service(LspQuery.request)),
+        (Some("emit")) => match {
+            (Ok(status)) => Process.status(status),
+            (Err(error)) => Driver.finish(Err(error)),
+        }(Build.command(false, fold(Array.append, ["--emit", "llvm"], Array.drop(1, arguments)))),
+        (Some(cmd)) if (cmd == "build" || cmd == "run") => match {
+            (Ok(status)) => Process.status(status),
+            (Err(error)) => Driver.finish(Err(error)),
+        }(Build.command(cmd == "run", Array.drop(1, arguments))),
+        (Some("fmt")) => match {
+            (Ok(status)) => Process.status(status),
+            (Err(error)) => Driver.finish(Err(error)),
+        }(FormatProject.command(Array.drop(1, arguments))),
+        (Some("interpret")) => match {
+            (Ok(status)) => Process.status(status),
+            (Err(error)) => Driver.finish(Err(error)),
+        }(Interpret.command(Array.drop(1, arguments))),
+        (_) => Driver.finish(execute(arguments)),
+    }(Array.get(arguments, 0))
+}

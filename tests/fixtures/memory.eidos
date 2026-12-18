@@ -1,0 +1,49 @@
+@storage(16, 16)
+buffer :: () ->{IO} usize;
+
+@linkAddress(eidos_test_region)
+externalBuffer :: () ->{IO} usize;
+
+@host(putchar)
+@noalloc
+echo :: i32 ->{IO} i32 {
+    (byte) => byte,
+}
+
+verify :: () ->{IO} Option(bool) {
+    () => {
+        p := unsafe { buffer() };
+        local := unsafe { Memory.region(p, 16) }?;
+        external := unsafe { Memory.region(externalBuffer(), 16) }?;
+        tail := Memory.offset(external, 15)?;
+        initial := Memory.read64(local, 0)?;
+        a := Memory.write64(local, 0, 9876543210);
+        b := Memory.write32(local, 8, 123456);
+        c := Memory.write16(local, 12, 456);
+        d := Memory.write8(tail, 0, 93);
+        unaligned := Memory.write32(local, 1, 0);
+        outside := Memory.write16(tail, 0, 0);
+        last := Memory.write8(local, 16, 0);
+        overflow := Memory.write64(local, 18446744073709551608, 1);
+        x := Memory.read64(local, 0)?;
+        y := Memory.read32(local, 8)?;
+        z := Memory.read16(local, 12)?;
+        w := Memory.read8(external, 15)?;
+        stored := initial == 0 && a && b && c && d;
+        rejected := unaligned == false && outside == false && last == false && overflow == false;
+        preserved := x == 9876543210 && y == 123456 && z == 456 && w == 93;
+        checked := Memory.read32(local, 1) == None && Memory.read8(tail, 1) == None;
+        bounded := Memory.size(tail) == 1 && Memory.offset(tail, 1) == None;
+        same := unsafe { Memory.value(local) == buffer() };
+        Some(stored && rejected && preserved && checked && bounded && same)
+    },
+}
+
+@export
+@noalloc
+pub memory_test :: () ->{IO} i32 {
+    () => match {
+        (Some(true)) => 1,
+        (_) => 0,
+    }(verify()),
+}

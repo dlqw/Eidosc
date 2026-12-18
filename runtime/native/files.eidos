@@ -1,0 +1,88 @@
+// Zero indicates open failure. Adding one keeps native descriptor zero
+// available for standard input. Raw handles never enter the public API.
+@export
+pub eidos_rt_stdio :: u32 ->{FFI, IO} usize {
+    (index) => Os.stdio(index) + 1,
+}
+
+open :: usize -> usize -> u32 ->{FFI, IO} Result(u32, usize) {
+    (_, 0, _) => Err(1),
+    (p, n, mode) => match {
+        (true) => Os.open(p, n, mode),
+        (false) => Err(1),
+    }(mode <= 3 && Utf.plain(p, n)),
+}
+
+@export
+pub eidos_rt_try_open :: usize -> usize -> u32 -> usize ->{FFI, IO} usize {
+    (p, n, mode, error) => match {
+        (Ok(h)) => {
+            _ := Ram.putInt(error, 0);
+            h + 1
+        },
+        (Err(code)) => {
+            _ := Ram.putInt(error, code);
+            0
+        },
+    }(open(p, n, mode)),
+}
+
+@export
+pub eidos_rt_open :: usize -> usize -> u32 ->{FFI, IO} usize {
+    (p, n, mode) => match {
+        (Ok(h)) => h + 1,
+        (Err(_)) => 0,
+    }(open(p, n, mode)),
+}
+
+@tailrec
+read :: usize -> usize -> usize -> usize ->{FFI, IO} isize {
+    (_, _, n, used) if (n == used) => Int.wrapCast(used),
+    (h, out, n, used) => match {
+        (Some(0)) => Int.wrapCast(used),
+        (Some(k)) if (k <= n - used) => read(h, out, n, used + k),
+        (_) => -1,
+    }(Os.transfer(true, h, out + used, n - used)),
+}
+
+@export
+pub eidos_rt_read_block :: usize -> usize -> usize ->{FFI, IO} isize {
+    (0, _, _) => -1,
+    (file, out, n) => read(file - 1, out, n, 0),
+}
+
+@tailrec
+pub writeAll :: usize -> usize -> usize ->{FFI, IO} bool {
+    (_, _, 0) => true,
+    (h, p, n) => match {
+        (Some(k)) if (k > 0 && k <= n) => writeAll(h, p + k, n - k),
+        (_) => false,
+    }(Os.transfer(false, h, p, n)),
+}
+
+@export
+pub eidos_rt_write :: usize -> usize -> usize ->{FFI, IO} u32 {
+    (0, _, _) => 0,
+    (file, p, n) => match {
+        (true) => 1,
+        (false) => 0,
+    }(writeAll(file - 1, p, n)),
+}
+
+@export
+pub eidos_rt_close :: usize ->{FFI} () {
+    (0) => (),
+    (file) => {
+        _ := Os.close(file - 1);
+        ()
+    },
+}
+
+@export
+pub eidos_rt_try_close :: usize ->{FFI} u32 {
+    (0) => 0,
+    (file) => match {
+        (true) => 1,
+        (false) => 0,
+    }(Os.close(file - 1)),
+}

@@ -1,0 +1,166 @@
+// Compute every edit before touching the filesystem. File identities also
+// catch hard links between local modules and read-only dependencies.
+Edit :: union { Edit(Text, Text, Text, Text, Text) }
+
+info :: Text -> System.Error -> Text {
+    (file, System.PermissionDenied) => Location.error(file, "read-only source"),
+    (file, e) => Location.error(file, show(e)),
+}
+
+identity :: Text ->{IO} Result(Text, Text) {
+    (file) => Result.mapError(e => Location.error(file, show(e)), File.identity(file)),
+}
+
+dependency :: Set.Set(Text) -> Project.Unit ->{IO} Result(Text, Set.Set(Text)) {
+    (seen, Project.Unit(_, "", _, _, _)) => Ok(seen),
+    (seen, Project.Unit(_, _, _, Source.Buffer(file, _, _, _), _)) => Ok(
+        Set.insert(seen, identity(file)?)
+    ),
+}
+
+format :: Source.Buffer -> Result(Text, Text) {
+    (src) => match {
+        (Ok(text)) => Ok(text),
+        (Err(e)) => Err(Driver.describe(e)),
+    }(Format.source(src)),
+}
+
+plan :: (Set.Set(Text), Array(Edit)) -> Project.Unit ->{IO} Result(
+    Text,
+    (Set.Set(Text), Array(Edit))
+) {
+    (state, Project.Unit(_, owner, _, _, _)) if (owner != "") => Ok(state),
+    ((seen, edits), Project.Unit(_, _, _, Source.Buffer(file, text, bytes, starts), _)) => {
+        id := identity(file)?;
+        path := Result.mapError(e => Location.error(file, show(e)), File.canonicalPath(file))?;
+        match {
+            (true) => Err(Location.error(file, "overlapping project inputs")),
+            (false) => {
+                formatted := format(Source.Buffer(file, text, bytes, starts))?;
+                pending := match {
+                    (true) => edits,
+                    (false) => Array.append(edits, Edit(file, path, id, text, formatted)),
+                }(formatted == text);
+                Ok((Set.insert(seen, id), pending))
+            },
+        }(Set.contains(seen, id))
+    },
+}
+
+verify :: Edit ->{IO} Result(Text, ()) {
+    (Edit(file, path, id, original, _)) => {
+        name := File.canonicalPath(file);
+        key := File.identity(path);
+        live := File.readAllText(path);
+        match {
+            (true) => Ok(()),
+            (false) => Err(Location.error(file, "source changed during formatting")),
+        }(name == Ok(path) && key == Ok(id) && live == Ok(original))
+    },
+}
+
+permissions :: Text -> AtomicFile.Stage ->{IO} Result(Text, ()) {
+    (file, AtomicFile.Stage(_, temp, path)) => {
+        _ := Result.mapError(info(file), File.prepareEdit(path, temp))?;
+        Result.mapError(e => Location.error(file, show(e)), File.sync(temp))
+    },
+}
+
+prepare :: Edit ->{IO} Result(Text, AtomicFile.Stage) {
+    (Edit(file, path, _, _, output)) => {
+        stage := AtomicFile.prepare(path, Text.bytes(output))?;
+        match {
+            (Ok(_)) => Ok(stage),
+            (Err(e)) => {
+                _ := AtomicFile.discard(stage);
+                Err(e)
+            },
+        }(permissions(file, stage))
+    },
+}
+
+Ready :: union { Ready(Edit, AtomicFile.Stage) }
+
+cleanup :: () -> Ready ->{IO} () {
+    ((), Ready(_, stage)) => AtomicFile.discard(stage),
+}
+
+publish :: () -> Ready ->{IO} Result(Text, ()) {
+    ((), Ready(edit, stage)) => {
+        _ := verify(edit)?;
+        AtomicFile.commit(stage)
+    },
+}
+
+@tailrec
+write :: Array(Edit) -> usize -> Array(Ready) ->{IO} Result(Text, ()) {
+    (edits, i, stages) => match {
+        (None) => {
+            result := Array.tryFold(publish, (), stages);
+            _ := fold(cleanup, (), stages);
+            result
+        },
+        (Some(edit)) => match {
+            (Ok(stage)) => write(edits, i + 1, Array.append(stages, Ready(edit, stage))),
+            (Err(e)) => {
+                _ := fold(cleanup, (), stages);
+                Err(e)
+            },
+        }(prepare(edit)),
+    }(Array.get(edits, i)),
+}
+
+changed :: Edit -> Text {
+    (Edit(file, _, _, _, _)) => Text.concat([file, "\n"]),
+}
+
+run :: Array(Project.Unit) -> Text ->{IO} Result(Text, (Text, u8)) {
+    (units, "--stdout") => match {
+        (Some(Project.Unit(_, _, _, src, _))) => Ok((format(src)?, 0)),
+        (None) => Err("project has no entry"),
+    }(Array.get(units, 0)),
+    (units, mode) => {
+        seen := Array.tryFold(dependency, Set.empty(), units)?;
+        (_, edits) := Array.tryFold(plan, (seen, []), units)?;
+        lines := Text.concat(map(changed, edits));
+        match {
+            ("--check") if (Array.size(edits) > 0) => Ok((lines, 1)),
+            ("--check") => Ok((lines, 0)),
+            (_) => {
+                _ := write(edits, 0, [])?;
+                Ok((lines, 0))
+            },
+        }(mode)
+    },
+}
+
+pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (args) => {
+        (offline, rest) := Array.partition(s => s == "--offline", args);
+        file := Array.get(rest, 0) orelse "";
+        mode := Array.get(rest, 1) orelse "";
+        match {
+            (true) => {
+                project := Result.mapError(
+                    Driver.Failure(1),
+                    Project.load(file, false, false, Array.size(offline) > 0)
+                )?;
+                (out, code) := Result.mapError(Driver.Failure(1), run(Project.files(project), mode))?;
+                _ := Driver.output(out)?;
+                Ok(code)
+            },
+            (false) => Err(
+                Driver.Failure(
+                    2,
+                    "usage: eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]"
+                )
+            ),
+        }(
+            file != "" && (
+                Array.size(rest) == 1 || (
+                    Array.size(rest) == 2 && (mode == "--check" || mode == "--stdout")
+                )
+            )
+        )
+    },
+}

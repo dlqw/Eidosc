@@ -1,0 +1,286 @@
+// Strongly connected tail calls share a typed dispatch loop. Only the
+// public wrapper uses the exported ABI. Internal edges move the arguments
+// into the next variant and leave the previous register frame.
+signature :: RustTypes.Context -> NativePlan.Definition -> Text {
+    (ctx, NativePlan.Definition(label, NativePlan.Instance(k, _, _), b)) => {
+        params := map(
+            r => Text.concat([RustFlow.arg(r), ":", RustTypes.ty(ctx, Ir.ty(b, r))]),
+            RustFlow.params(b)
+        );
+        prefix := match {
+            (Some(sym)) if (Catalog.has(Catalog.node(sym), "export")) => Text.concat(
+                [
+                    "#[unsafe(export_name=",
+                    Text.jsonString(Text.concat(["ed_", Text.replace(".", "__", k)])),
+                    ")] pub extern \"C\" "
+                ]
+            ),
+            (_) if (Text.startsWith("ed_", label)) => "#[unsafe(no_mangle)] pub ",
+            (_) => "#[inline] ",
+        }(Catalog.get(RustTypes.world(ctx), k));
+        Text.concat(
+            [
+                prefix,
+                "fn ",
+                RustCalls.name(label),
+                "(",
+                Text.join(",", params),
+                ")->",
+                RustTypes.ty(ctx, Ir.result(b))
+            ]
+        )
+    },
+}
+
+arm :: RustTypes.Context -> RustFlow.Group -> NativePlan.Definition -> Result(
+    Ir.Error,
+    (Text, Text, Text)
+) {
+    (ctx, RustFlow.Group(name, members), NativePlan.Definition(label, instance, b)) => {
+        key := RustCalls.name(label);
+        params := RustFlow.params(b);
+        types := map(r => RustTypes.ty(ctx, Ir.ty(b, r)), params);
+        variant := Text.concat([key, "(", Text.join(",", types), ")"]);
+        pat := Text.concat([name, "::", key, "(", Text.join(",", map(RustFlow.arg, params)), ")"]);
+        wrapper := Text.concat(
+            [
+                signature(ctx, NativePlan.Definition(label, instance, b)),
+                "{step_",
+                name,
+                "(",
+                pat,
+                ")}\n"
+            ]
+        );
+        body := RustFlow.body(ctx, RustFlow.Group(name, members), b)?;
+        Ok((variant, wrapper, Text.concat([pat, "=>{", body, "}\n"])))
+    },
+}
+
+plain :: RustTypes.Context -> NativePlan.Definition -> Result(Ir.Error, Text) {
+    (ctx, NativePlan.Definition(label, item, b)) => {
+        body := RustFlow.body(ctx, RustFlow.Group("", Set.empty()), b)?;
+        Ok(Text.concat([signature(ctx, NativePlan.Definition(label, item, b)), "{\n", body, "}\n"]))
+    },
+}
+
+group :: RustTypes.Context -> Dict.Map(Text, NativePlan.Definition) -> Dict.Map(Text, Array(Text)) -> Array(
+    Text
+) -> Result(Ir.Error, Text) {
+    (ctx, table, graph, names) => {
+        items := Array.tryMap(
+            k => Option.toResult(Ir.Invalid(0, "missing tail call target"), Dict.get(table, k)),
+            names
+        )?;
+        first := Option.toResult(Ir.Invalid(0, "empty function group"), Array.get(items, 0))?;
+        result := match {
+            (NativePlan.Definition(_, _, b)) => RustTypes.ty(ctx, Ir.result(b)),
+        };
+        out := result(first);
+        key := Array.get(names, 0) orelse "";
+        self := Array.any(k => k == key, Dict.get(graph, key) orelse []);
+        match {
+            (true) => Ok(Text.concat(Array.tryMap(plain(ctx), items)?)),
+            (false) => {
+                name := Text.concat(["Tail_", RustCalls.name(key)]);
+                g := RustFlow.Group(name, fold(Set.insert, Set.empty(), names));
+                all := Array.tryMap(arm(ctx, g), items)?;
+                variants := map(
+                    match {
+                        ((v, _, _)) => v,
+                    },
+                    all
+                );
+                wrappers := map(
+                    match {
+                        ((_, w, _)) => w,
+                    },
+                    all
+                );
+                bodies := map(
+                    match {
+                        ((_, _, s)) => s,
+                    },
+                    all
+                );
+                Ok(
+                    Text.concat(
+                        [
+                            "enum ",
+                            name,
+                            "{",
+                            Text.join(",", variants),
+                            "}\n",
+                            Text.concat(wrappers),
+                            "fn step_",
+                            name,
+                            "(mut state:",
+                            name,
+                            ")->",
+                            out,
+                            "{'tail:loop{match state{\n",
+                            Text.concat(bodies),
+                            "}}}\n"
+                        ]
+                    )
+                )
+            },
+        }(
+            (Array.size(items) == 1 && self == false) || Array.any(
+                item => result(item) != out,
+                items
+            )
+        )
+    },
+}
+
+functions :: RustTypes.Context -> Result(Ir.Error, Text) {
+    (ctx) => {
+        definitions := NativePlan.definitions(RustTypes.plan(ctx));
+        labels := map(
+            match {
+                (NativePlan.Definition(name, _, _)) => name,
+            },
+            definitions
+        );
+        add := match {
+            (m, (k, v)) => Dict.insert(m, k, v),
+        };
+        table := fold(add, Dict.empty(), Array.zip(labels, definitions));
+        edges := Array.tryMap(RustFlow.successors(ctx), definitions)?;
+        graph := fold(add, Dict.empty(), Array.zip(labels, edges));
+        Ok(Text.concat(Array.tryMap(group(ctx, table, graph), Components.order(graph))?))
+    },
+}
+
+entry :: RustTypes.Context -> Option(NativePlan.Instance) -> Result(Ir.Error, Text) {
+    (_, None) => Ok(""),
+    (ctx, Some(NativePlan.Instance(k, sig, env))) => {
+        label := NativePlan.symbol(RustTypes.plan(ctx), 0, NativePlan.Instance(k, sig, env))?;
+        call := RustCalls.call(label, ["()"]);
+        (_, t, _) := Ty.split(sig, 1);
+        match {
+            ("Process.Status") => Ok(
+                Text.concat(
+                    [
+                        "fn main()->std::process::ExitCode{let ",
+                        RustTypes.variant(ctx, t, "StatusCode"),
+                        "(code)=",
+                        call,
+                        ";std::process::ExitCode::from(code)}\n"
+                    ]
+                )
+            ),
+            (_) if (t == Ty.unit()) => Ok(Text.concat(["fn main(){", call, ";}\n"])),
+            (_) => Ok(Text.concat(["fn main(){println!(\"{:?}\",", call, ");}\n"])),
+        }(Ty.root(t))
+    },
+}
+
+pub generate :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Text, Array(SimdSource.Need), bool)) {
+    (Ir.Module(w, bs), key, required) => {
+        // Rust's persistent graph uses the hosted Graph<T> representation.
+        // Suppress only the private implementation injected for LLVM.
+        m := Ir.Module(w, Dict.filter(fn(k, _) { Text.startsWith("#graph.", k) == false }, bs));
+        _ := Shape.ensure(
+            0,
+            "host services require freestanding LLVM",
+            Array.isEmpty(LlvmHost.services(m))
+        )?;
+        (p, root) := match {
+            (true) => {
+                (plan, instance) := NativePlan.mainEntry(m, key)?;
+                Ok((plan, Some(instance)))
+            },
+            (false) => Ok((NativePlan.exposed(m, NativePlan.exports(m))?, None)),
+        }(required || Dict.contains(bs, key))?;
+        ctx := RustTypes.index(p)?;
+        types := Array.tryMap(RustData.declare(ctx), RustTypes.entries(ctx))?;
+        code := Text.concat([Text.concat(types), functions(ctx)?, entry(ctx, root)?]);
+        Ok((code, SimdSource.requirements(p), root != None))
+    },
+}
+
+read :: Text -> Text ->{IO} Result(Driver.Failure, Text) {
+    (root, file) => {
+        path := Text.concat([root, "/", file]);
+        Result.mapError(
+            e => Driver.Failure(1, Location.error(path, show(e))),
+            File.readAllText(path)
+        )
+    },
+}
+
+section :: Text -> Text -> Array(Text) -> (Text, Text, Array(Text)) ->{IO} Result(
+    Driver.Failure,
+    Array(Text)
+) {
+    (root, code, parts, (trigger, name, files)) if (
+        trigger == "" || Text.contains(trigger, code) || (
+            name == "clock" && Text.contains("net::", code)
+        )
+    ) => {
+        data := Text.join("\n", Array.tryMap(read(root), files)?);
+        text := match {
+            ("") => data,
+            (_) => Text.concat(["mod ", name, " {\n", data, "\n}"]),
+        }(name);
+        Ok(Array.append(parts, text))
+    },
+    (_, _, parts, _) => Ok(parts),
+}
+
+pub compile :: Ir.Module -> Text -> bool ->{IO} Result(
+    Driver.Failure,
+    (Text, Array(SimdSource.Need), bool)
+) {
+    (m, key, required) => {
+        (code, needs, executable) := Result.mapError(
+            match {
+                (Ir.Invalid(at, message)) => Driver.Failure(
+                    1,
+                    Text.concat(["[E600] Rust code generation at ", show(at), ": ", message])
+                ),
+            },
+            generate(m, key, required)
+        )?;
+        root := Targets.setting("EIDOS_SYSROOT", ".")?;
+        header := "#![allow(dead_code,non_snake_case,non_camel_case_types,unused_variables,unused_parens,unused_mut,unreachable_code,unused_must_use,unused_imports,dropping_copy_types,unused_assignments,private_interfaces,unreachable_patterns,irrefutable_let_patterns)]\n";
+        support := Array.tryFold(
+            section(root, code),
+            [header],
+            [
+                ("parallel::", "parallel", ["src/parallel.rs"]),
+                ("file_io::", "file_io", ["src/file_io.rs"]),
+                ("random::", "random", ["runtime/random.rs"]),
+                ("system::", "system", ["runtime/system.rs"]),
+                ("clock::", "clock", ["runtime/clock.rs"]),
+                ("", "graph", ["src/graph.rs"]),
+                ("", "integer", ["runtime/integer.rs"]),
+                ("", "", ["src/native/fixed.rs", "src/native/runtime.rs"]),
+                ("Callback<", "registry", ["src/registry.rs"]),
+                ("Callback<", "", ["src/native/registration.rs"]),
+                ("net::", "net", ["runtime/net.rs"]),
+                (
+                    "locales_core::",
+                    "locales_core",
+                    ["runtime/locales_data.rs", "runtime/locales.rs"]
+                ),
+                ("zones_core::", "zones_core", ["runtime/zones_data.rs", "runtime/zones.rs"]),
+                (
+                    "unicode_core::",
+                    "unicode_core",
+                    ["runtime/unicode_data.rs", "runtime/unicode.rs"]
+                ),
+                ("deflate::", "deflate", ["runtime/deflate.rs"])
+            ]
+        )?;
+        Ok(
+            (
+                Text.concat([Text.join("\n", support), "\nuse graph::{Graph,NodeId};\n", code]),
+                needs,
+                executable
+            )
+        )
+    },
+}

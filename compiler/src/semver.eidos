@@ -1,0 +1,203 @@
+// Package versions use unsigned 64-bit components. Prerelease identifiers
+// have no numeric length limit, so compare their digit strings directly.
+pub Version :: union { Version(u64, u64, u64, Array(Text), Array(Text)) }
+
+pub Constraint :: union { Constraint(Text, usize, Version) }
+
+digit :: u8 -> bool {
+    (c) => c >= 48 && c <= 57,
+}
+
+alnum :: u8 -> bool {
+    (c) => digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122),
+}
+
+numeric :: Text -> bool {
+    (s) => s != "" && Array.all(digit, Text.bytes(s)),
+}
+
+leadingZero :: Text -> bool {
+    (s) => Text.byteLength(s) > 1 && Text.startsWith("0", s),
+}
+
+validId :: bool -> Text -> bool {
+    (pre, s) => s != "" && Array.all(c => alnum(c) || c == 45, Text.bytes(s)) && (
+        pre && numeric(s) && leadingZero(s)
+    ) == false,
+}
+
+separate :: Text -> Text -> (Text, Array(Text)) {
+    (separator, s) => {
+        parts := Text.split(separator, s);
+        match {
+            (1) => (s, []),
+            (_) => (
+                Array.get(parts, 0) orelse "",
+                Text.split(".", Text.join(separator, Array.drop(1, parts)))
+            ),
+        }(Array.size(parts))
+    },
+}
+
+component :: Text -> Result(Text, u64) {
+    (s) if (numeric(s) && leadingZero(s) == false) => Result.mapError(
+        _ => "version number overflow",
+        Int.parse(s)
+    ),
+    (_) => Err("invalid version number"),
+}
+
+wild :: Text -> bool {
+    (s) => s == "x" || s == "X" || s == "*",
+}
+
+parts :: Text -> Result(Text, (Version, usize, bool)) {
+    (s) => {
+        (prefix, build) := separate("+", s);
+        (base, pre) := separate("-", prefix);
+        pieces := Text.split(".", base);
+        (digits, suffix) := Array.span(x => wild(x) == false, pieces);
+        n := Array.size(digits);
+        match {
+            (_) if (n < 1 || Array.size(pieces) > 3 || Array.all(wild, suffix) == false) => Err(
+                "invalid version components"
+            ),
+            (_) if (n < 3 && (Array.size(pre) != 0 || Array.size(build) != 0)) => Err(
+                "incomplete version before suffix"
+            ),
+            (_) if (
+                Array.all(validId(true), pre) == false || Array.all(validId(false), build) == false
+            ) => Err("invalid version suffix"),
+            (_) => {
+                a := component(Array.get(digits, 0) orelse "0")?;
+                b := component(Array.get(digits, 1) orelse "0")?;
+                c := component(Array.get(digits, 2) orelse "0")?;
+                Ok((Version(a, b, c, pre, build), n, n < Array.size(pieces)))
+            },
+        }(())
+    },
+}
+
+pub parse :: Text -> Result(Text, Version) {
+    (s) => {
+        (version, n, _) := parts(s)?;
+        match {
+            (3) => Ok(version),
+            (_) => Err("expected major.minor.patch"),
+        }(n)
+    },
+}
+
+clause :: Text -> Result(Text, Constraint) {
+    (raw) => {
+        s := Text.trim(raw);
+        op := Array.find(x => Text.startsWith(x, s), [">=", "<=", "=", ">", "<", "^", "~"]) orelse "";
+        (v, n, wildcard) := parts(
+            Text.trim(Text.slice(s, Text.byteLength(op), Text.byteLength(s)) orelse "")
+        )?;
+        kind := match {
+            ("", true) => "=",
+            ("", false) => "^",
+            (_, _) => op,
+        }(op, wildcard);
+        Ok(Constraint(kind, n, v))
+    },
+}
+
+pub requirement :: Text -> Result(Text, Array(Constraint)) {
+    (s) if (wild(Text.trim(s))) => Ok([]),
+    (s) => Array.tryMap(clause, Text.split(",", s)),
+}
+
+order :: a -> a -> i32 where Ordered(a) {
+    (a, b) if (a < b) => -1,
+    (a, b) if (a > b) => 1,
+    (_, _) => 0,
+}
+
+identifier :: Text -> Text -> i32 {
+    (a, b) => match {
+        (true, false) => -1,
+        (false, true) => 1,
+        (true, true) if (Text.byteLength(a) != Text.byteLength(b)) => order(
+            Text.byteLength(a),
+            Text.byteLength(b)
+        ),
+        (_, _) => order(a, b),
+    }(numeric(a), numeric(b)),
+}
+
+@tailrec
+ids :: Array(Text) -> Array(Text) -> usize -> i32 {
+    (a, b, i) => match {
+        (Some(x), Some(y)) if (x == y) => ids(a, b, i + 1),
+        (Some(x), Some(y)) => identifier(x, y),
+        (_, _) => order(Array.size(a), Array.size(b)),
+    }(Array.get(a, i), Array.get(b, i)),
+}
+
+prerelease :: Array(Text) -> Array(Text) -> i32 {
+    (a, b) if (Array.isEmpty(a) || Array.isEmpty(b)) => order(Array.size(b), Array.size(a)),
+    (a, b) => ids(a, b, 0),
+}
+
+pub compare :: Version -> Version -> i32 {
+    (Version(a, b, c, p, u), Version(x, y, z, q, v)) => match {
+        (_) if (a != x) => order(a, x),
+        (_) if (b != y) => order(b, y),
+        (_) if (c != z) => order(c, z),
+        (_) if (p != q) => prerelease(p, q),
+        (_) => ids(u, v, 0),
+    }(()),
+}
+
+test :: Version -> Constraint -> (bool, bool) {
+    (Version(a, b, c, p, _), Constraint(op, n, Version(x, y, z, q, _))) => {
+        base := match {
+            (_) if (a != x) => order(a, x),
+            (_) if (n >= 2 && b != y) => order(b, y),
+            (_) if (n == 3 && c != z) => order(c, z),
+            (_) => 0,
+        }(());
+        diff := match {
+            (0, 3) => prerelease(p, q),
+            (_, _) => base,
+        }(base, n);
+        equal := base == 0 && p == q;
+        ok := match {
+            ("=") => equal,
+            ("<") => diff < 0,
+            (">") => diff > 0,
+            ("<=") => equal || diff < 0,
+            (">=") => equal || diff > 0,
+            ("~") => a == x && (n < 2 || b == y) && (
+                base > 0 || (base == 0 && prerelease(p, q) >= 0)
+            ),
+            (_) => a == x && (x > 0 || n < 2 || b == y) && (x > 0 || y > 0 || n < 3 || c == z) && diff >= 0,
+        }(op);
+        (ok, Array.isEmpty(p) || (base == 0 && n == 3 && Array.isEmpty(q) == false))
+    },
+}
+
+pub accepts :: Array(Constraint) -> Version -> bool {
+    (rules, v) => {
+        results := map(test(v), rules);
+        Array.all(
+            match {
+                ((ok, _)) => ok,
+            },
+            results
+        ) && (
+            stable(v) || Array.any(
+                match {
+                    ((_, allow)) => allow,
+                },
+                results
+            )
+        )
+    },
+}
+
+stable :: Version -> bool {
+    (Version(_, _, _, p, _)) => Array.isEmpty(p),
+}

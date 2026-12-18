@@ -1,0 +1,144 @@
+// Resolve paths with the host's syntax. Only the root manifest can
+// select a registry or pin a transitive package in its lock file.
+pub Root :: union { Root(Path.Style, Text) }
+
+pub current :: () ->{IO} Result(Text, Root) {
+    () => {
+        cwd := Result.mapError(show, Directory.current())?;
+        match {
+            (true) => Ok(Root(Path.Posix, cwd)),
+            (false) => Ok(Root(Path.Windows, cwd)),
+        }(Text.startsWith("/", cwd))
+    },
+}
+
+pub join :: Root -> Text -> Result(Text, Text) {
+    (Root(style, root), path) => Result.mapError(show, Path.join(style, root, path)),
+}
+
+pub parent :: Root -> Text -> Result(Text, Root) {
+    (Root(style, _), file) => {
+        path := Result.mapError(show, Path.parent(style, file))?;
+        Ok(Root(style, path orelse "."))
+    },
+}
+
+pub name :: Root -> Text -> Result(Text, Text) {
+    (Root(style, _), file) => {
+        result := Result.mapError(show, Path.fileName(style, file))?;
+        Ok(result orelse "")
+    },
+}
+
+pub manifest :: Root -> Text ->{IO} Result(Text, Text) {
+    (here, input) => {
+        path := join(here, input)?;
+        match {
+            (Ok(_)) => join(here, Text.concat([path, "/Eidos.toml"])),
+            (Err(_)) => Ok(path),
+        }(Directory.list(path))
+    },
+}
+
+pub error :: Text -> Text -> Text {
+    (path, msg) => Text.concat([path, ": ", msg]),
+}
+
+pub read :: Text ->{IO} Result(Text, Text) {
+    (file) => Result.mapError(e => error(file, show(e)), File.readAllText(file)),
+}
+
+pub lock :: Text -> bool ->{IO} Result(Text, Array(Manifest.Locked)) {
+    (path, required) => match {
+        (Ok(text)) => Result.mapError(error(path), Manifest.lock(text)),
+        (Err(File.NotFound)) if (required == false) => Ok([]),
+        (Err(e)) => Err(error(path, show(e))),
+    }(File.readAllText(path)),
+}
+
+pin :: Text -> Text -> Array(SemVer.Constraint) -> Array(Manifest.Locked) -> Result(
+    Text,
+    Option(Text)
+) {
+    (alias, package, rules, pins) => match {
+        (None) => Ok(None),
+        (Some(Manifest.Locked(_, _, v, _, _))) => {
+            version := Result.mapError(error(alias), SemVer.parse(v))?;
+            match {
+                (true) => Ok(Some(v)),
+                (false) => Ok(None),
+            }(SemVer.accepts(rules, version))
+        },
+    }(
+        Array.find(
+            match {
+                (Manifest.Locked(a, p, _, _, _)) => a == alias && p == package,
+            },
+            pins
+        )
+    ),
+}
+
+candidate :: Root -> Array(SemVer.Constraint) -> Option((Text, SemVer.Version)) -> Text ->{IO} Option(
+    (Text, SemVer.Version)
+) {
+    (dir, rules, best, entry) => match {
+        (Ok(v), Ok(path)) if (SemVer.accepts(rules, v)) => match {
+            (Some((_, previous))) if (SemVer.compare(previous, v) >= 0) => best,
+            (_) => match {
+                (Ok(_)) => Some((entry, v)),
+                (_) => best,
+            }(Directory.list(path)),
+        }(best),
+        (_, _) => best,
+    }(SemVer.parse(entry), join(dir, entry)),
+}
+
+choose :: Root -> Text -> Text -> Text -> Array(SemVer.Constraint) -> Array(Manifest.Locked) ->{IO} Result(
+    Text,
+    Text
+) {
+    (dir, alias, package, req, rules, pins) => {
+        pinned := pin(alias, package, rules, pins)?;
+        match {
+            (Some(v), _) => Ok(v),
+            (None, Root(_, path)) => {
+                entries := Result.mapError(e => error(path, show(e)), Directory.list(path))?;
+                match {
+                    (Some((v, _))) => Ok(v),
+                    (None) => Err(
+                        error(
+                            alias,
+                            Text.concat(
+                                ["no version of ", package, " matching ", req, " in ", path]
+                            )
+                        )
+                    ),
+                }(fold(candidate(dir, rules), None, entries))
+            },
+        }(pinned, dir)
+    },
+}
+
+pub resolve :: Root -> Option(Root) -> Array(Manifest.Locked) -> Text -> Manifest.Dependency ->{IO} Result(
+    Text,
+    Text
+) {
+    (here, _, _, _, Manifest.Dependency(_, Some(path), _, _, _)) => manifest(here, path),
+    (_, _, _, alias, Manifest.Dependency(_, _, name, _, _)) if (
+        Manifest.validName(name orelse "") == false
+    ) => Err(error(alias, "a registry dependency requires a valid package name")),
+    (_, None, _, alias, _) => Err(
+        error(alias, "specify a path or set package.registry in the root manifest")
+    ),
+    (_, Some(Root(style, path)), pins, alias, Manifest.Dependency(_, _, name, req, rules)) => {
+        package := name orelse "";
+        dir := Root(style, join(Root(style, path), package)?);
+        v := choose(dir, alias, package, req, rules, pins)?;
+        file := join(dir, Text.concat([v, "/Eidos.toml"]))?;
+        match {
+            (true) => Ok(file),
+            (false) => Err(error(alias, Text.concat(["missing ", package, " ", v, " at ", file]))),
+        }(Result.isOk(File.tryWithRead(file, _ => Ok(()))))
+    },
+}

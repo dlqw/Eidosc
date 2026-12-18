@@ -1,0 +1,94 @@
+// Output one assignment for each two-rule system. The test enumerates
+// all four assignments independently and checks both failure and success.
+row :: i32 -> Ty.Type {
+    (bits) => {
+        a := match {
+            (0) => [],
+            (_) => [Ty.Var(0)],
+        }(Int.bitAnd(bits, 1));
+        b := match {
+            (0) => a,
+            (_) => Array.append(a, Ty.Var(1)),
+        }(Int.bitAnd(bits, 2));
+        labels := match {
+            (0) => [],
+            (_) => ["IO"],
+        }(Int.bitAnd(bits, 4));
+        Ty.row(labels, b)
+    },
+}
+
+assignment :: i32 -> (usize, Ty.Type) -> i32 {
+    (n, (_, Ty.Row(labels, _))) if (Array.isEmpty(labels)) => n,
+    (n, (0, _)) => n + 1,
+    (n, _) => n + 2,
+}
+
+solve :: i32 -> i32 {
+    (code) => {
+        pairs := [(row(code), row(code / 8)), (row(code / 64), row(code / 512))];
+        match {
+            (Err(_)) => -1,
+            (Ok(solution)) => fold(assignment, 0, solution),
+        }(Rows.bounds(pairs, [0, 1]))
+    },
+}
+
+code :: Result(Solve.Error, Solve.Solver) -> Text {
+    (Ok(_)) => "ok",
+    (Err(Solve.Error(label, _))) => label,
+}
+
+check :: () -> bool {
+    () => {
+        (s, x) := Solve.fresh(Solve.empty());
+        (probe, y) := Solve.fresh(s);
+        int := Ty.Name("i32");
+        a := Ty.Name("a");
+        b := Ty.Name("b");
+        identity := Ty.Forall(["a"], Ty.function([a], a));
+        synonym := Ty.Forall(["b"], Ty.function([b], b));
+        locals := Dict.insert(Dict.empty(), "a", int);
+        io := Ty.row(["IO"], []);
+        pure := Ty.function([int], int);
+        effect := Ty.Arrow(int, io, int);
+        Ty.substitute(locals, identity) == identity && code(
+            Solve.unify(s, x, Ty.Apply(Ty.Name("Array"), x))
+        ) == "E202" && code(Solve.unify(s, x, identity)) == "E303" && code(
+            Solve.unify(s, identity, synonym)
+        ) == "ok" && code(Solve.argument(s, identity, Ty.function([x], x), [0])) == "E303" && code(
+            Solve.argument(s, identity, Ty.function([x], x), [])
+        ) == "ok" && code(Solve.accept(s, effect, pure)) == "ok" && code(
+            Solve.accept(s, pure, effect)
+        ) == "E304" && code(Solve.accept(s, Ty.function([pure], int), Ty.function([effect], int))) == "ok" && code(
+            Solve.accept(s, Ty.function([effect], int), Ty.function([pure], int))
+        ) == "E304" && code(
+            Solve.unify(
+                probe,
+                Ty.Arrow(int, Ty.row([], [x, y]), Ty.Arrow(int, y, int)),
+                Ty.Arrow(int, io, pure)
+            )
+        ) == "ok"
+    },
+}
+
+numbers :: () {
+    Numbers.valid("255", Ty.Name("u8")) && Numbers.valid("256", Ty.Name("u8")) == false && Numbers.valid(
+        "-128",
+        Ty.Name("i8")
+    ) && Numbers.valid("-129", Ty.Name("i8")) == false && Numbers.valid("-0", Ty.Name("u8")) == false && Numbers.valid(
+        "18446744073709551615",
+        Ty.Name("u64")
+    ) && Numbers.valid("18446744073709551616", Ty.Name("u64")) == false && Numbers.valid(
+        "3.4028235e38",
+        Ty.Name("f32")
+    ) && Numbers.valid("3.4028236e38", Ty.Name("f32")) == false && Numbers.valid(
+        "1.7976931348623157e308",
+        Ty.Name("f64")
+    ) && Numbers.valid("1.7976931348623159e308", Ty.Name("f64")) == false
+}
+
+main :: () => match {
+    (true) => map(solve, range(0, 4096)),
+    (false) => [],
+}(check() && numbers());

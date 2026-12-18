@@ -185,7 +185,8 @@ impl Definition {
             for a in arms {
                 for e in a.guard.iter_mut().chain([&mut a.body]) {
                     finalize.finish(e)?;
-                    regions::verify(e)?;
+                    let file_library = matches!(f.head.source, Some(("stdlib/file.eidos", _)));
+                    regions::verify(e, file_library)?;
                 }
             }
         }

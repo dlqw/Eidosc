@@ -1,0 +1,139 @@
+// A slot owns one value. Captures and already supplied arguments stay
+// separate so partial application cannot reevaluate either of them.
+pub Data :: union {
+    Product(Array(Data)),
+    Elements(Array(Data)),
+    Vector(Array(Data)),
+    Tag(Text, Array(Data)),
+    Small(i128),
+    Wide(BigInt.BigInt),
+    Single(f32),
+    Real(f64),
+    Truth(bool),
+    String(Text),
+    Function(Target, Array(Data)),
+    Packed(Data, Ir.Dictionary),
+    Syntax(Tree.Node),
+    Network(Graph(Data)),
+    Id(NodeId),
+    BuilderSlot(usize),
+    FileSlot(usize),
+    Stream(Net.Service(Net.Stream)),
+    Listener(Net.Service(Net.Listener)),
+    Socket(Net.Service(Net.Socket)),
+    Shared(Async.Mutex(Data), Async.Condition),
+    Registration(Async.Mutex(Option(Data)))
+}
+
+pub Target :: union {
+    Global(Ir.Callee, usize),
+    Lifted(Text, Ty.Type, usize, Array(Data), Array(Ty.Type))
+}
+
+pub unit :: () -> Data {
+    () => Product([]),
+}
+
+pub arity :: Target -> usize {
+    (Global(_, n)) => n,
+    (Lifted(_, _, n, _, _)) => n,
+}
+
+pub optional :: Option(Data) -> Data {
+    (Some(v)) => Tag("Some", [v]),
+    (None) => Tag("None", []),
+}
+
+pub result :: Result(Data, Data) -> Data {
+    (Ok(v)) => Tag("Ok", [v]),
+    (Err(e)) => Tag("Err", [e]),
+}
+
+pub fields :: Data -> Array(Data) {
+    (Product(xs)) => xs,
+    (Elements(xs)) => xs,
+    (Tag(_, xs)) => xs,
+    (Vector(xs)) => xs,
+    (_) => [],
+}
+
+pub at :: Array(Data) -> usize -> Data {
+    (xs, i) => Array.get(xs, i) orelse unit(),
+}
+
+pub index :: Data -> usize {
+    (Small(n)) => Int.wrapCast(n),
+    (_) => 0,
+}
+
+pub size :: usize -> Data {
+    (n) => Small(Int.wrapCast(n)),
+}
+
+pub integer :: Data -> BigInt.BigInt {
+    (Small(n)) => BigInt.fromInt(n),
+    (Wide(n)) => n,
+    (_) => BigInt.zero(),
+}
+
+pub raw :: Data -> Text {
+    (String(s)) => s,
+    (_) => "",
+}
+
+pub flag :: Data -> bool {
+    (Truth(b)) => b,
+    (_) => false,
+}
+
+pub named :: Data -> Text -> bool {
+    (Tag(n, _), name) => n == name,
+    (_, _) => false,
+}
+
+escape :: u8 -> u8 {
+    (110) => 10,
+    (114) => 13,
+    (116) => 9,
+    (48) => 0,
+    (x) => x,
+}
+
+@tailrec
+decode :: Array(u8) -> usize -> Array(u8) -> Array(u8) {
+    (xs, i, out) if (i + 1 >= Array.size(xs)) => out,
+    (xs, i, out) => match {
+        (92) => decode(xs, i + 2, Array.append(out, escape(Array.get(xs, i + 1) orelse 0))),
+        (c) => decode(xs, i + 1, Array.append(out, c)),
+    }(Array.get(xs, i) orelse 0),
+}
+
+pub unquote :: Text -> Text {
+    (s) if (Text.contains("\\", s)) => Text.fromBytes(decode(Text.bytes(s), 1, [])) orelse "",
+    (s) => Text.slice(s, 1, Text.byteLength(s) - 1) orelse "",
+}
+
+pub literal :: Text -> Ty.Type -> Result(Text, Data) {
+    ("true", _) => Ok(Truth(true)),
+    ("false", _) => Ok(Truth(false)),
+    (s, Ty.Name("Text")) => Ok(String(unquote(s))),
+    ("NaN", Ty.Name("f32")) => Ok(Single(0.0 / 0.0)),
+    ("inf", Ty.Name("f32")) => Ok(Single(1.0 / 0.0)),
+    ("-inf", Ty.Name("f32")) => Ok(Single(-1.0 / 0.0)),
+    ("NaN", Ty.Name("f64")) => Ok(Real(0.0 / 0.0)),
+    ("inf", Ty.Name("f64")) => Ok(Real(1.0 / 0.0)),
+    ("-inf", Ty.Name("f64")) => Ok(Real(-1.0 / 0.0)),
+    (s, Ty.Name("f32")) => Result.mapError(
+        _ => "invalid f32",
+        Result.map(Single, Result.andThen(Json.asF32, Json.parse(s)))
+    ),
+    (s, Ty.Name("f64")) => Result.mapError(
+        _ => "invalid f64",
+        Result.map(Real, Result.andThen(Json.asF64, Json.parse(s)))
+    ),
+    (s, t) if (Constraints.integer(t)) => match {
+        (Ok(n)) if (Integers.width(t) < 128) => Ok(Small(n)),
+        (_) => Result.mapError(_ => "invalid integer", Result.map(Wide, BigInt.parse(s))),
+    }(Int.parse(s)),
+    (_, t) => Err(Text.concat(["invalid literal type ", Ty.render(t)])),
+}

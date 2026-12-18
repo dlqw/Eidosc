@@ -1,0 +1,80 @@
+pub expr :: () -> Ty.Type {
+    () => Ty.applied("#reflection.Syntax", [Ty.Name("#reflection.Expr")]),
+}
+
+pub tokens :: () -> Ty.Type {
+    () => Ty.applied("#reflection.Syntax", [Ty.Name("#reflection.Tokens")]),
+}
+
+pub update :: Tree.Node -> Text -> Array(Tree.Node) -> Tree.Node {
+    (Tree.Node(form, a, b, _, _), name, parts) => Tree.Node(form, a, b, name, parts),
+}
+
+pub children :: Tree.Node -> Array(Tree.Node) -> Tree.Node {
+    (node, parts) => update(node, Tree.value(node), parts),
+}
+
+pub rename :: Tree.Node -> Text -> Tree.Node {
+    (node, name) => update(node, name, Tree.parts(node)),
+}
+
+pub one :: Tree.Node -> Tree.Node {
+    (Tree.Node(Tree.Block, _, _, _, xs)) if (Array.size(xs) == 1) => Array.get(xs, 0) orelse Tree.Node(
+        Tree.SyntaxError,
+        0,
+        0,
+        "",
+        []
+    ),
+    (n) => n,
+}
+
+@tailrec
+rawNames :: Array(Tree.Node) -> usize -> Array(Text) -> Array(Text) {
+    (xs, i, out) if (i + 1 >= Array.size(xs)) => out,
+    (xs, i, out) => match {
+        (Some(Tree.Node(Tree.Raw, _, _, "$", _)), Some(n)) => rawNames(
+            xs,
+            i + 2,
+            Array.append(out, Tree.value(n))
+        ),
+        (_, _) => rawNames(xs, i + 1, out),
+    }(Array.get(xs, i), Array.get(xs, i + 1)),
+}
+
+collect :: Array(Text) -> Tree.Node -> Array(Text) {
+    (xs, Tree.Node(Tree.Group, _, _, _, items)) => rawNames(items, 0, xs),
+    (xs, Tree.Node(Tree.Splice, _, _, name, _)) => Array.append(xs, name),
+    (xs, n) => fold(collect, xs, Tree.parts(n)),
+}
+
+pub names :: Tree.Node -> Array(Text) {
+    (node) => Ty.unique(collect([], node)),
+}
+
+pub fresh :: Eval.Invocation -> Eval.State -> Text {
+    (Eval.Invocation(_, _, _, id, _, _), state) => Text.concat(
+        ["#macro", show(id), "_", show(Eval.fuel(state)), "_"]
+    ),
+}
+
+// Syntax can be shared by many splices. Charge every occurrence, even
+// when the underlying node is immutable and does not require a copy.
+measure :: Eval.Site -> (usize, usize) -> Tree.Node -> Result(Eval.Error, (usize, usize)) {
+    (site, (count, bytes), node) => {
+        total := saturatingAdd(bytes, Text.byteLength(Tree.value(node)));
+        match {
+            (_) if (count >= 200000) => Err(
+                Eval.fail(site, "E503", "generated syntax exceeds 200000 nodes")
+            ),
+            (_) if (total > 25600000) => Err(
+                Eval.fail(site, "E503", "generated spelling exceeds 25600000 bytes")
+            ),
+            (_) => Array.tryFold(measure(site), (count + 1, total), Tree.parts(node)),
+        }(count)
+    },
+}
+
+pub account :: Eval.Site -> Eval.State -> Tree.Node -> Result(Eval.Error, Eval.State) {
+    (site, state, node) => Ok(Eval.withSyntax(state, measure(site, Eval.syntax(state), node)?)),
+}

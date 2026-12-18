@@ -1,0 +1,208 @@
+// Effects pass through this boundary only for a running program. Macro
+// and constant evaluation have no access to the caller's arguments.
+width :: Ty.Type -> usize {
+    (Ty.Apply(_, Ty.Name(n))) => Int.wrapCast(parseInt(n) orelse 0),
+    (Ty.Apply(_, vector)) => width(vector),
+    (_) => 0,
+}
+
+pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(Value.Data) -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (ctx, site, state, name, sig, args) => {
+        a := Value.at(args, 0);
+        b := Value.at(args, 1);
+        c := Value.at(args, 2);
+        (inputs, out, eff) := Ty.split(sig, Array.size(args));
+        match {
+            (_) if (Eval.constant(ctx) && eff != Ty.pure()) => Err(
+                Eval.fault(site, "effects are forbidden during constant evaluation")
+            ),
+            ("args") => Ok((state, Strings.strings(Eval.arguments(ctx)))),
+            ("Compression.run") => compress(ctx, site, state, Value.index(a), Value.index(b), c),
+            (_) if (
+                Text.startsWith("Unicode.", name) || Text.startsWith("Locale.", name) || Text.startsWith(
+                    "TimeZone.",
+                    name
+                )
+            ) => International.call(ctx, site, state, name, a, b, c),
+            (_) if (Text.startsWith("Syntax.", name)) => SyntaxHost.call(
+                ctx,
+                state,
+                site,
+                name,
+                a,
+                b
+            ),
+            (_) if (Text.startsWith("Graph.", name)) => Ok(
+                (state, Result.mapError(Eval.fault(site), graph(name, a, b, c))?)
+            ),
+            (_) if (Text.startsWith("Int.", name)) => Scalar.call(
+                site,
+                state,
+                name,
+                Array.get(inputs, 0) orelse Ty.unit(),
+                out,
+                a,
+                b
+            ),
+            (_) if (
+                name == "fma" || Text.startsWith("checked", name) || Text.startsWith(
+                    "saturating",
+                    name
+                )
+            ) => Ok((state, Result.mapError(Eval.fault(site), Scalar.numeric(name, out, a, b, c))?)),
+            ("show") => {
+                (after, text) := Eval.format(ctx, site, state, a)?;
+                Ok((after, Value.String(text)))
+            },
+            (_) if (name == "Array.size" || name == "len") => Ok(
+                (state, Value.size(Array.size(Value.fields(a))))
+            ),
+            (_) if (name == "Array.get" || name == "get") => Ok(
+                (state, Value.optional(Array.get(Value.fields(a), Value.index(b))))
+            ),
+            ("Array.append") => Ok((state, Value.Elements(Array.append(Value.fields(a), b)))),
+            ("lanes") => Ok((state, Value.Elements(Value.fields(a)))),
+            ("splat") => Ok((state, Value.Vector(map(_ => a, range(0, Int.wrapCast(width(out))))))),
+            ("load") => {
+                n := width(out);
+                xs := Array.take(n, Array.drop(Value.index(b), Value.fields(a)));
+                result := match {
+                    (true) => Some(Value.Vector(xs)),
+                    (false) => None,
+                }(Array.size(xs) == n);
+                Ok((state, Value.optional(result)))
+            },
+            ("select") => {
+                xs := Array.zip(Value.fields(b), Value.fields(c));
+                lanes := map(
+                    match {
+                        ((Value.Truth(true), (x, _))) => x,
+                        ((_, (_, y))) => y,
+                    },
+                    Array.zip(Value.fields(a), xs)
+                );
+                Ok((state, Value.Vector(lanes)))
+            },
+            ("Array.replace") => {
+                xs := Array.replace(Value.fields(a), Value.index(b), c);
+                Ok((state, Value.optional(Option.map(Value.Elements, xs))))
+            },
+            ("range") => match {
+                (Value.Small(lo), Value.Small(hi)) if (lo < hi) => {
+                    size := Int.wrapCast(hi - lo);
+                    after := Eval.spend(site, state, size)?;
+                    values := map(
+                        i => Value.Small(Int.wrapCast(i)),
+                        range(Int.wrapCast(lo), Int.wrapCast(hi))
+                    );
+                    Ok((after, Value.Elements(values)))
+                },
+                (_, _) => Ok((state, Value.Elements([]))),
+            }(a, b),
+            (_) if (Text.startsWith("Text.", name) || name == "parseInt") => {
+                Strings.evaluate(site, state, name, a, b, c)
+            },
+            ("Json.parseF32") => {
+                n := Result.andThen(Json.asF32, Json.parse(Value.raw(a)));
+                Ok((state, Value.optional(Option.map(Value.Single, Result.toOption(n)))))
+            },
+            ("Json.parseF64") => {
+                n := Result.andThen(Json.asF64, Json.parse(Value.raw(a)));
+                Ok((state, Value.optional(Option.map(Value.Real, Result.toOption(n)))))
+            },
+            (_) => Err(
+                Eval.fault(
+                    site,
+                    Text.concat(["missing primitive ", name, " returning ", Ty.render(out)])
+                )
+            ),
+        }(name)
+    },
+}
+
+graph :: Text -> Value.Data -> Value.Data -> Value.Data -> Result(Text, Value.Data) {
+    ("Graph.empty", _, _, _) => Ok(Value.Network(Graph.empty())),
+    ("Graph.insert", Value.Network(g), x, _) => {
+        (next, id) := Graph.insert(g, x);
+        Ok(Value.Product([Value.Network(next), Value.Id(id)]))
+    },
+    ("Graph.get", Value.Network(g), Value.Id(id), _) => Ok(Value.optional(Graph.get(g, id))),
+    ("Graph.nodes", Value.Network(g), _, _) => Ok(Value.Elements(map(Value.Id, Graph.nodes(g)))),
+    ("Graph.remove", Value.Network(g), Value.Id(id), _) => Ok(Value.Network(Graph.remove(g, id))),
+    ("Graph.update", Value.Network(g), Value.Id(id), v) => Ok(Value.Network(Graph.update(g, id, v))),
+    ("Graph.connect", Value.Network(g), Value.Id(a), Value.Id(b)) => Ok(
+        Value.Network(Graph.connect(g, a, b))
+    ),
+    ("Graph.disconnect", Value.Network(g), Value.Id(a), Value.Id(b)) => Ok(
+        Value.Network(Graph.disconnect(g, a, b))
+    ),
+    ("Graph.neighbors", Value.Network(g), Value.Id(id), _) => Ok(
+        Value.Elements(map(Value.Id, Graph.neighbors(g, id)))
+    ),
+    (_, _, _, _) => Err("invalid graph operation"),
+}
+
+status :: Compression.Reason -> i128 {
+    (Compression.Truncated) => 1,
+    (Compression.InvalidHeader) => 2,
+    (Compression.UnsupportedDictionary) => 3,
+    (Compression.InvalidBlock) => 4,
+    (Compression.InvalidTree) => 5,
+    (Compression.InvalidDistance) => 6,
+    (Compression.OutputLimit) => 7,
+    (Compression.ChecksumMismatch) => 8,
+    (Compression.TrailingInput) => 9,
+}
+
+compress :: Eval.Context -> Eval.Site -> Eval.State -> usize -> usize -> Value.Data -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (ctx, site, state, mode, limit, v) => {
+        format := match {
+            (0) => Compression.Deflate,
+            (1) => Compression.Zlib,
+            (_) => Compression.Gzip,
+        }(mode % 3);
+        cost := match {
+            (true) => Array.size(Value.fields(v)),
+            (false) => 0,
+        }(Eval.constant(ctx));
+        next := Eval.spend(site, state, cost)?;
+        cap := match {
+            (true) => Eval.fuel(next),
+            (false) => limit,
+        }(Eval.constant(ctx) && limit > Eval.fuel(next));
+        bytes := Strings.bytes(v);
+        result := match {
+            (true) => Compression.compress(format, bytes),
+            (false) => Compression.decompress(format, cap, bytes),
+        }(mode < 3);
+        match {
+            (Err(Compression.At(_, Compression.OutputLimit))) if (cap < limit) => Err(
+                Eval.fail(site, "E503", "evaluation budget exhausted")
+            ),
+            (Err(Compression.At(at, reason))) => Ok(
+                (
+                    next,
+                    Value.Product([Value.Small(status(reason)), Value.size(at), Strings.array([])])
+                )
+            ),
+            (Ok(xs)) => {
+                n := match {
+                    (true) => Array.size(xs),
+                    (false) => 0,
+                }(Eval.constant(ctx));
+                Ok(
+                    (
+                        Eval.spend(site, next, n)?,
+                        Value.Product([Value.Small(0), Value.size(0), Strings.array(xs)])
+                    )
+                )
+            },
+        }(result)
+    },
+}

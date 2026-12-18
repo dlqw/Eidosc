@@ -1,0 +1,184 @@
+// Infer the original arguments once, before invoking the macro. Only fresh
+// variables and their static types cross into the compile-time evaluator.
+Bindings :: union {
+    Bindings(
+        Typing.Scope,
+        Typing.State,
+        Array(Tree.Node),
+        Array(Value.Data),
+        Dict.Map(Text, Ty.Type)
+    )
+}
+
+bind :: usize -> Bindings -> (Tree.Node, Ty.Type) -> Result(Driver.Failure, Bindings) {
+    (id, Bindings(scope, state, lets, args, types), (arg, t)) => {
+        name := Text.concat(["#argument", show(id), ".", show(Array.size(lets))]);
+        local := Tree.Node(Tree.Variable, Tree.start(arg), Tree.end(arg), name, []);
+        pat := Tree.Node(Tree.Bind, Tree.start(arg), Tree.end(arg), name, []);
+        stmt := Tree.Node(Tree.Let, Tree.start(arg), Tree.end(arg), "", [pat, arg]);
+        match {
+            (true) => Ok(
+                Bindings(
+                    Typing.define(scope, name, Typing.Mono(t)),
+                    Typing.fact(state, pat, t),
+                    Array.append(lets, stmt),
+                    Array.append(args, Value.Syntax(local)),
+                    Dict.insert(types, name, t)
+                )
+            ),
+            (false) => Err(
+                Typing.fail(scope, arg, "E502", "macro input type depends on its own expansion")
+            ),
+        }(Array.isEmpty(Ty.variables(t)))
+    },
+}
+
+pub latest :: Expand.Budget -> Typing.State -> Expand.Budget {
+    (initial, Typing.State(_, _, _, _, facts)) => fold(
+        match {
+            (Expand.Budget(a, x, y), Typing.Expansion(_, _, Expand.Budget(b, u, v))) if (b > a) => Expand.Budget(
+                b,
+                u,
+                v
+            ),
+            (b, _) => b,
+        },
+        initial,
+        facts
+    ),
+}
+
+run :: Expand.Engine -> Tree.Node -> usize -> Ty.Type -> Expand.Budget -> Bindings -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (
+        Expand.Engine(index, m, world),
+        n,
+        depth,
+        out,
+        budget,
+        Bindings(scope, state, lets, args, types)
+    ) => {
+        d := Typing.decl(scope);
+        engine := Expand.Engine(index, m, world);
+        (after, v) := Expand.invoke(engine, d, n, budget, Tree.value(n), args, types)?;
+        match {
+            (Value.Syntax(body)) => {
+                (next, x) := Expand.generated(d, n, after, body)?;
+                (remaining, expanded) := Expand.visit(engine, d, depth + 1, next, x)?;
+                expr := Resolve.expression(index, d, Typing.locals(scope), expanded)?;
+                inner := Typing.staged(Expand.Active(engine, remaining, depth + 1), scope);
+                (checked, actual) := Infer.value(inner, state, expr)?;
+                done := Typing.constrain(
+                    scope,
+                    n,
+                    checked,
+                    Solve.accept(Typing.solver(checked), out, actual)
+                )?;
+                block := Tree.Node(
+                    Tree.Block,
+                    Tree.start(n),
+                    Tree.end(n),
+                    "",
+                    Array.append(lets, expr)
+                );
+                final := latest(remaining, done);
+                Ok(
+                    (
+                        Typing.note(
+                            Typing.fact(done, block, out),
+                            Typing.Expansion(Tree.start(n), block, final)
+                        ),
+                        out
+                    )
+                )
+            },
+            (_) => Err(
+                Typing.fail(scope, n, "E502", "typed macro did not return expression syntax")
+            ),
+        }(v)
+    },
+}
+
+pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, _, n, Expand.Inactive) => Err(
+        Typing.fail(scope, n, "E502", "missing typed macro stage")
+    ),
+    (scope, _, n, Expand.Active(_, _, depth)) if (depth >= 48) => Err(
+        Typing.fail(scope, n, "E503", "macro expansion depth exceeds 48")
+    ),
+    (scope, state, n, Expand.Active(Expand.Engine(index, m, world), initial, depth)) => {
+        signature := Expand.byValue(index, Typing.decl(scope), n, Tree.value(n))?;
+        raw := Option.toResult(
+            Typing.fail(scope, n, "E502", "missing by-value signature"),
+            signature
+        )?;
+        (solver, _, t) := Solve.named(Typing.solver(state), Dict.empty(), raw);
+        (bs, nums, _, _) := Typing.data(state);
+        args := Tree.parts(n);
+        (next, ty) := Infer.call(scope, Typing.replace(state, solver), n, t, args, Array.size(bs))?;
+        checked := Typing.numbers(scope, Array.size(nums), next)?;
+        (inputs, _, _) := Ty.split(Typing.resolve(checked, t), Array.size(args));
+        out := Typing.resolve(checked, ty);
+        match {
+            (Expand.Budget(_, _, _)) if (Array.isEmpty(Ty.variables(out)) == false) => Err(
+                Typing.fail(scope, n, "E502", "undetermined result type of typed macro")
+            ),
+            (Expand.Budget(id, count, bytes)) => {
+                cost := 3 * Array.size(args);
+                budget := Expand.Budget(id, count + cost, bytes);
+                bindings := Array.tryFold(
+                    bind(id),
+                    Bindings(scope, checked, [], [], Dict.empty()),
+                    Array.zip(args, inputs)
+                )?;
+                run(Expand.Engine(index, m, world), n, depth, out, budget, bindings)
+            },
+        }(latest(initial, checked))
+    },
+}
+
+replace :: Dict.Map(usize, Tree.Node) -> Tree.Node -> Tree.Node {
+    (items, n) if (Tree.form(n) == Tree.TypedCall) => match {
+        (Some(block)) => replace(items, block),
+        (None) => n,
+    }(Dict.get(items, Tree.start(n))),
+    (items, n) => Quotes.children(n, map(replace(items), Tree.parts(n))),
+}
+
+pub advance :: Expand.Pass -> Typing.State -> Expand.Pass {
+    (Expand.Active(engine, budget, depth), state) => Expand.Active(
+        engine,
+        latest(budget, state),
+        depth
+    ),
+    (Expand.Inactive, _) => Expand.Inactive,
+}
+
+pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    Tree.Node
+) {
+    (world, d, Typing.State(_, _, _, _, facts), n) => {
+        items := fold(
+            match {
+                (m, Typing.Expansion(at, x, _)) => Dict.insert(m, at, x),
+                (m, _) => m,
+            },
+            Dict.empty(),
+            facts
+        );
+        match {
+            (0) => Ok(n),
+            (_) => {
+                out := replace(items, n);
+                _ := Regions.validate(world, Expand.body(d, out))?;
+                Ok(out)
+            },
+        }(Dict.size(items))
+    },
+}

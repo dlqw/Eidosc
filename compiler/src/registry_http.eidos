@@ -1,0 +1,189 @@
+// Plain HTTP is confined to numeric loopback addresses. Read bytes before
+// decoding JSON because a transfer chunk can split a UTF-8 scalar.
+@tailrec
+until :: Array(u8) -> usize -> usize -> Result(Text, usize) {
+    (_, i, limit) if (i >= limit) => Err("HTTP line exceeds limit"),
+    (bytes, i, limit) => match {
+        (None) => Err("truncated HTTP response"),
+        (Some(13)) if (Array.get(bytes, i + 1) == Some(10)) => Ok(i),
+        (Some(c)) if (c == 10 || c == 13 || c == 0) => Err("invalid HTTP line"),
+        (_) => until(bytes, i + 1, limit),
+    }(Array.get(bytes, i)),
+}
+
+@tailrec
+copy :: Array(u8) -> usize -> usize -> Array(u8) -> Array(u8) {
+    (_, i, end, out) if (i >= end) => out,
+    (bytes, i, end, out) => copy(bytes, i + 1, end, Array.append(out, Array.get(bytes, i) orelse 0)),
+}
+
+line :: Array(u8) -> usize -> Result(Text, (Text, usize)) {
+    (bytes, i) => {
+        end := until(bytes, i, i + 65536)?;
+        value := Option.toResult("invalid HTTP header", Text.fromBytes(copy(bytes, i, end, [])))?;
+        Ok((value, end + 2))
+    },
+}
+
+@tailrec
+headers :: Array(u8) -> usize -> Option(usize) -> bool -> Result(Text, (usize, Option(usize), bool)) {
+    (_, i, _, _) if (i > 65536) => Err("HTTP header exceeds limit"),
+    (bytes, i, length, chunked) => {
+        (row, after) := line(bytes, i)?;
+        fields := Text.split(":", row);
+        name := Unicode.toLower(Array.get(fields, 0) orelse "");
+        value := Text.trim(Text.join(":", Array.drop(1, fields)));
+        match {
+            ("") if (row == "") => Ok((after, length, chunked)),
+            (_) if (Array.size(fields) < 2 || name == "" || Text.trim(name) != name) => Err(
+                "invalid HTTP header"
+            ),
+            ("content-length") if (
+                length == None && chunked == false && value != "" && Array.all(
+                    c => c >= 48 && c <= 57,
+                    Text.bytes(value)
+                )
+            ) => {
+                n: usize = Result.mapError(_ => "invalid content-length", Int.parse(value))?;
+                headers(bytes, after, Some(n), false)
+            },
+            ("content-length") => Err("invalid or conflicting content-length"),
+            ("transfer-encoding") if (
+                length == None && chunked == false && Unicode.toLower(value) == "chunked"
+            ) => headers(bytes, after, None, true),
+            ("transfer-encoding") => Err("invalid or conflicting transfer-encoding"),
+            (_) => headers(bytes, after, length, chunked),
+        }(name)
+    },
+}
+
+digit :: usize -> u8 -> Result(Text, usize) {
+    (n, _) if (n > 33554432) => Err("HTTP chunk exceeds limit"),
+    (n, c) if (c >= 48 && c <= 57) => Ok(n * 16 + Int.wrapCast(c - 48)),
+    (n, c) if (c >= 97 && c <= 102) => Ok(n * 16 + Int.wrapCast(c - 87)),
+    (n, c) if (c >= 65 && c <= 70) => Ok(n * 16 + Int.wrapCast(c - 55)),
+    (_, _) => Err("invalid HTTP chunk size"),
+}
+
+@tailrec
+trailer :: Array(u8) -> usize -> Result(Text, ()) {
+    (bytes, i) => {
+        (row, next) := line(bytes, i)?;
+        match {
+            ("") if (next == Array.size(bytes)) => Ok(()),
+            (_) if (Text.contains(":", row)) => trailer(bytes, next),
+            (_) => Err("invalid HTTP trailer"),
+        }(row)
+    },
+}
+
+@tailrec
+chunks :: Array(u8) -> usize -> usize -> Array(u8) -> Result(Text, Array(u8)) {
+    (bytes, i, limit, out) => {
+        (row, start) := line(bytes, i)?;
+        amount := Text.trim(Array.get(Text.split(";", row), 0) orelse "");
+        size := Array.tryFold(digit, 0, Text.bytes(amount))?;
+        end := start + size;
+        match {
+            (_) if (amount == "") => Err("missing HTTP chunk size"),
+            (0) => {
+                _ := trailer(bytes, start)?;
+                Ok(out)
+            },
+            (_) if (size > limit - Array.size(out)) => Err("HTTP response exceeds limit"),
+            (_) if (Array.get(bytes, end) != Some(13) || Array.get(bytes, end + 1) != Some(10)) => Err(
+                "truncated HTTP chunk"
+            ),
+            (_) => chunks(bytes, end + 2, limit, copy(bytes, start, end, out)),
+        }(size)
+    },
+}
+
+parse :: Array(u8) -> usize -> Result(Text, Text) {
+    (bytes, limit) => {
+        (status, start) := line(bytes, 0)?;
+        fields := Text.split(" ", status);
+        httpVersion := Array.get(fields, 0) orelse "";
+        code := Array.get(fields, 1) orelse "";
+        _ := match {
+            (true) => Ok(()),
+            (false) => Err(Text.concat(["HTTP ", code])),
+        }((httpVersion == "HTTP/1.0" || httpVersion == "HTTP/1.1") && code == "200")?;
+        (i, length, chunked) := headers(bytes, start, None, false)?;
+        actual := Array.size(bytes) - i;
+        body := match {
+            (true) => chunks(bytes, i, limit, []),
+            (false) if (actual > limit) => Err("HTTP response exceeds limit"),
+            (false) if ((length orelse actual) != actual) => Err("incorrect HTTP body length"),
+            (false) => Ok(Array.drop(i, bytes)),
+        }(chunked)?;
+        Option.toResult("invalid registry UTF-8", Text.fromBytes(body))
+    },
+}
+
+remaining :: u64 ->{IO} Result(Text, u32) {
+    (end) => {
+        now := Option.toResult("registry clock unavailable", Clock.monotonicNanos())?;
+        match {
+            (true) => Err("registry request timed out"),
+            (false) => Ok(Int.wrapCast((end - now) / 1000000 + 1)),
+        }(now >= end)
+    },
+}
+
+@tailrec
+receive :: Net.Service(Net.Stream) -> u64 -> usize -> Array(u8) ->{IO} Result(Text, Text) {
+    (socket, deadline, limit, bytes) => {
+        left := remaining(deadline)?;
+        part := match {
+            (Err(Net.Failed(Net.EndOfStream, _))) => Ok([]),
+            (Err(e)) => Err(show(e)),
+            (Ok(chunk)) => Ok(chunk),
+        }(Net.serviceRead(socket, 65536, left))?;
+        match {
+            (0) => parse(bytes, limit),
+            (n) if (Array.size(bytes) + n > limit + 1048576) => Err("HTTP response exceeds limit"),
+            (_) => receive(socket, deadline, limit, fold(Array.append, bytes, part)),
+        }(Array.size(part))
+    },
+}
+
+exchange :: Text -> u64 -> usize -> Net.Service(Net.Stream) ->{IO} Result(Text, Text) {
+    (request, end, limit, socket) => {
+        left := remaining(end)?;
+        _ := Result.mapError(show, Net.serviceWriteAll(socket, Text.bytes(request), left))?;
+        receive(socket, end, limit, [])
+    },
+}
+
+pub get :: RegistryUrl.Endpoint -> Text -> usize ->{IO} Result(Text, Text) {
+    (RegistryUrl.Endpoint(_, authority, name, port, path, false, true), key, limit) => {
+        host := match {
+            ("localhost") => "127.0.0.1",
+            ("[::1]") => "::1",
+            (_) => name,
+        }(name);
+        now := Option.toResult("registry clock unavailable", Clock.monotonicNanos())?;
+        request := Text.concat(
+            [
+                "GET ",
+                path,
+                "/",
+                key,
+                " HTTP/1.1\r\nHost: ",
+                authority,
+                "\r\nConnection: close\r\nAccept: application/json\r\n\r\n"
+            ]
+        );
+        Result.mapError(
+            show,
+            Net.withTcpService(
+                host,
+                port,
+                30000,
+                socket => Ok(exchange(request, now + 30000000000, limit, socket))
+            )
+        )?
+    },
+    (_, _, _) => Err("HTTP requires a loopback registry"),
+}

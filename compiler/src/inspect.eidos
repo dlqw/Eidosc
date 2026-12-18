@@ -1,0 +1,63 @@
+// Project queries and interpreter entry selection use the same argument
+// rules. Arguments after a literal -- belong entirely to the program.
+pub Input :: union { Input(Project.Loaded, Text) }
+
+@tailrec
+parse :: Array(Text) -> usize -> Text -> Text -> bool -> bool ->{IO} Result(Driver.Failure, Input) {
+    (xs, i, path, key, locked, offline) => match {
+        (Some("--locked")) => parse(xs, i + 1, path, key, true, offline),
+        (Some("--offline")) => parse(xs, i + 1, path, key, locked, true),
+        (Some("--entry")) => {
+            name := Option.toResult(
+                Driver.Failure(2, "--entry requires a name"),
+                Array.get(xs, i + 1)
+            )?;
+            parse(xs, i + 2, path, name, locked, offline)
+        },
+        (Some("--backend")) if (
+            Array.get(xs, i + 1) == Some("llvm") || Array.get(xs, i + 1) == Some("rust")
+        ) => parse(xs, i + 2, path, key, locked, offline),
+        (Some("--memory-report")) => Err(
+            Driver.Failure(2, "--memory-report requires LLVM compilation")
+        ),
+        (Some(s)) if (path == "" && Text.startsWith("-", s) == false) => parse(
+            xs,
+            i + 1,
+            s,
+            key,
+            locked,
+            offline
+        ),
+        (Some(s)) => Err(Driver.Failure(2, Text.concat(["unexpected argument ", s]))),
+        (None) if (path == "") => Err(Driver.Failure(2, "missing project path")),
+        (None) => {
+            loaded := Result.mapError(Driver.Failure(1), Project.load(path, locked, false, offline))?;
+            Ok(Input(loaded, key))
+        },
+    }(Array.get(xs, i)),
+}
+
+pub input :: Array(Text) ->{IO} Result(Driver.Failure, Input) {
+    (xs) => parse(xs, 0, "", "main", false, false),
+}
+
+pub signature :: Catalog.World -> Text -> Result(Driver.Failure, Text) {
+    (world, key) => match {
+        (Some(symbol)) => Ok(Signatures.render(Catalog.scheme(symbol))),
+        (None) => Err(Driver.Failure(1, Text.concat(["[E200] unknown function ", key]))),
+    }(Catalog.get(world, key)),
+}
+
+pub query :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
+    (xs) => match {
+        (Input(project, key)) => {
+            checked := Groups.checkProgram(Resolve.project(project)?, true)?;
+            _ := Warnings.lower(checked)?;
+            match {
+                (Groups.Checked(world, _)) => Driver.output(
+                    Text.concat([signature(world, key)?, "\n"])
+                ),
+            }(checked)
+        },
+    }(input(xs)?),
+}

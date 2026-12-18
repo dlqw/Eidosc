@@ -11,7 +11,9 @@
 
 **Eidos is a statically typed functional programming language.** You can run Eidos programs with the interpreter or compile them to native executables through LLVM.
 
-This repository contains the Eidos [compiler](src), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
+This repository contains the [compiler written in Eidos](compiler), [native runtime](runtime/native), [seed compiler](src), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
+
+Once you have a standalone Eidos compiler, you can [rebuild the runtime and compiler](docs/en/compiler.md#rebuild-with-eidos) with LLVM and LLD. The rebuild needs neither a Rust toolchain nor a C runtime for Eidos.
 
 ## Language features
 
@@ -19,6 +21,8 @@ This repository contains the Eidos [compiler](src), [standard library](stdlib), 
 - **[Compile-time evaluation](docs/en/macros.md#calling-ordinary-functions)** Use `@eval` to run a pure function at compile time and embed the result in your program.
 - **[Integer types](docs/en/arithmetic.md#choosing-a-width)** Signed and unsigned integers can be 1 to 65,535 bits wide. Use `BigInt` for values that grow at runtime.
 - **[Allocation and SIMD](docs/en/compiler.md#allocation-and-simd)** The compiler checks that `@noalloc` functions avoid heap allocations and that `@requireSimd` functions compile to vector instructions.
+- **[Bare-metal programming](docs/en/compiler.md#bare-metal-programming)** Drivers can access device registers and control interrupts. The [AArch64 example](examples/freestanding/virt/main.eidos) boots in QEMU and writes to the serial port without libc.
+- **[Standalone executables](docs/en/compiler.md#standalone-programs-on-windows-and-linux)** Use `--standalone` to build the [thread synchronization example](examples/standalone.eidos) for Windows x64 or Linux x86_64 and AArch64 without linking a C runtime.
 
 ## Type inference
 
@@ -59,4 +63,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.0.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.1.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

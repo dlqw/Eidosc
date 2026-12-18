@@ -1,0 +1,150 @@
+// LSP counts UTF-16 units, whereas the compiler counts UTF-8 bytes. Index
+// line starts once per snapshot, then only walk the line being addressed.
+pub Doc :: union { Doc(Text, Array(u8), Array(usize)) }
+
+@tailrec
+lines :: Array(u8) -> usize -> Array(usize) -> Array(usize) {
+    (bytes, i, starts) => match {
+        (None) => starts,
+        (Some(13)) if (Array.get(bytes, i + 1) == Some(10)) => lines(
+            bytes,
+            i + 2,
+            Array.append(starts, i + 2)
+        ),
+        (Some(c)) if (c == 10 || c == 13) => lines(bytes, i + 1, Array.append(starts, i + 1)),
+        (_) => lines(bytes, i + 1, starts),
+    }(Array.get(bytes, i)),
+}
+
+pub index :: Text -> Doc {
+    (s) => {
+        bytes := Text.bytes(s);
+        Doc(s, bytes, lines(bytes, 0, [0]))
+    },
+}
+
+pub text :: Doc -> Text {
+    (Doc(s, _, _)) => s,
+}
+
+@tailrec
+find :: Array(usize) -> usize -> usize -> usize -> usize {
+    (_, _, lo, hi) if (hi - lo <= 1) => lo,
+    (starts, i, lo, hi) => {
+        mid := lo + (hi - lo) / 2;
+        match {
+            (true) => find(starts, i, mid, hi),
+            (false) => find(starts, i, lo, mid),
+        }((Array.get(starts, mid) orelse 0) <= i)
+    },
+}
+
+width :: u8 -> (usize, usize) {
+    (b) if (b < 128) => (1, 1),
+    (b) if (b < 224) => (2, 1),
+    (b) if (b < 240) => (3, 1),
+    (_) => (4, 2),
+}
+
+@tailrec
+column :: Array(u8) -> usize -> usize -> usize -> usize {
+    (_, i, end, n) if (i >= end) => n,
+    (bytes, i, end, n) => match {
+        (Some(b)) if (b != 10 && b != 13) => {
+            (step, units) := width(b);
+            match {
+                (true) => column(bytes, i + step, end, n + units),
+                (false) => n,
+            }(i + step <= end)
+        },
+        (_) => n,
+    }(Array.get(bytes, i)),
+}
+
+pub at :: Doc -> usize -> (usize, usize) {
+    (Doc(_, bytes, starts), offset) => {
+        row := find(starts, offset, 0, Array.size(starts));
+        (row, column(bytes, Array.get(starts, row) orelse 0, offset, 0))
+    },
+}
+
+pub position :: Doc -> usize -> Text {
+    (doc, offset) => {
+        (row, col) := at(doc, offset);
+        Rpc.object([("line", show(row)), ("character", show(col))])
+    },
+}
+
+pub range :: Doc -> usize -> usize -> Text {
+    (doc, start, end) => Rpc.object([("start", position(doc, start)), ("end", position(doc, end))]),
+}
+
+@tailrec
+walk :: Array(u8) -> usize -> usize -> Result(Text, usize) {
+    (_, i, 0) => Ok(i),
+    (bytes, i, left) => match {
+        (Some(b)) if (b != 10 && b != 13) => {
+            (step, units) := width(b);
+            match {
+                (true) => walk(bytes, i + step, left - units),
+                (false) => Err("position splits a surrogate pair"),
+            }(left >= units)
+        },
+        (_) => Ok(i),
+    }(Array.get(bytes, i)),
+}
+
+pub offset :: Doc -> Json.Value -> Result(Text, usize) {
+    (Doc(_, bytes, starts), pos) => {
+        row := Rpc.number(pos, "line")?;
+        col := Rpc.number(pos, "character")?;
+        start := Option.toResult("line outside document", Array.get(starts, row))?;
+        walk(bytes, start, col)
+    },
+}
+
+pub bounds :: Doc -> Json.Value -> Result(Text, (usize, usize)) {
+    (doc, span) => {
+        a := offset(doc, Rpc.field(span, "start")?)?;
+        b := offset(doc, Rpc.field(span, "end")?)?;
+        match {
+            (true) => Ok((a, b)),
+            (false) => Err("reversed edit"),
+        }(a <= b)
+    },
+}
+
+change :: Text -> Json.Value -> Result(Text, Text) {
+    (s, edit) => {
+        value := Rpc.string(edit, "text")?;
+        match {
+            (Ok(span)) if (Json.kind(span) != Json.Null) => {
+                (a, b) := bounds(index(s), span)?;
+                Ok(
+                    Text.concat(
+                        [
+                            Text.slice(s, 0, a) orelse "",
+                            value,
+                            Text.slice(s, b, Text.byteLength(s)) orelse ""
+                        ]
+                    )
+                )
+            },
+            (_) => Ok(value),
+        }(Json.field("range", edit))
+    },
+}
+
+pub update :: Text -> Json.Value -> Result(Text, Text) {
+    (s, changes) => Array.tryFold(
+        change,
+        s,
+        Result.mapError(_ => "expected content changes", Json.asArray(changes))?
+    ),
+}
+
+pub edit :: Doc -> usize -> usize -> Text -> Text {
+    (doc, a, b, value) => Rpc.object(
+        [("range", range(doc, a, b)), ("newText", Text.jsonString(value))]
+    ),
+}

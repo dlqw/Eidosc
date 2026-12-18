@@ -1,0 +1,129 @@
+// Preserve the original evaluation order of both bounds. A range can
+// disappear only if the consumer is its sole use across the entire DAG.
+edge :: Ir.Edge -> Array(Ir.Operand) {
+    (Ir.Edge(_, args, _)) => args,
+}
+
+uses :: Ir.End -> Array(Ir.Operand) {
+    (Ir.Return(x)) => [x],
+    (Ir.Jump(e)) => edge(e),
+    (Ir.Branch(_, v, a, b)) => fold(Array.append, Array.append(edge(a), v), edge(b)),
+    (_) => [],
+}
+
+count :: Dict.Map(usize, usize) -> Ir.Operand -> Dict.Map(usize, usize) {
+    (m, v) => Dict.insert(m, Ir.reg(v), (Dict.get(m, Ir.reg(v)) orelse 0) + 1),
+}
+
+pub block :: Dict.Map(usize, usize) -> Ir.Block -> Dict.Map(usize, usize) {
+    (m, b) => fold(
+        match {
+            (out, Ir.Instruction(_, _, Ir.Construct(_, Some(cell)), args, _)) => fold(
+                count,
+                count(out, cell),
+                args
+            ),
+            (out, Ir.Instruction(_, _, _, args, _)) => fold(count, out, args),
+        },
+        fold(count, m, uses(Ir.end(b))),
+        Ir.code(b)
+    ),
+}
+
+producer :: Dict.Map(usize, usize) -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Dict.Map(
+    usize,
+    Array(Ir.Operand)
+) {
+    (counts, m, Ir.Instruction(_, r, Ir.Direct(Ir.Callee("range", _, Ir.Ordinary)), args, _)) if (
+        Dict.get(counts, r) == Some(1) && Array.size(args) == 2
+    ) => Dict.insert(m, r, args),
+    (_, m, _) => m,
+}
+
+target :: Ir.Callee -> usize -> Option(Text) {
+    (Ir.Callee("fold", _, Ir.Ordinary), 3) => Some("#fold.range"),
+    (Ir.Callee("filter", _, Ir.Ordinary), 2) => Some("#filter.range"),
+    (Ir.Callee("map", _, Ir.Static("#map_array")), 2) => Some("#map.range"),
+    (_, _) => None,
+}
+
+pub original :: Text -> Option((Text, Ir.Dispatch, usize)) {
+    ("#fold.range") => Some(("fold", Ir.Ordinary, 3)),
+    ("#map.range") => Some(("map", Ir.Static("#map_array"), 2)),
+    ("#filter.range") => Some(("filter", Ir.Ordinary, 2)),
+    (_) => None,
+}
+
+// Only the final parameter changes. Its effects must remain on the
+// final arrow, even when the result is itself an arrow.
+pub signature :: bool -> Ty.Type -> usize -> Option(Ty.Type) {
+    (true, Ty.Arrow(Ty.Apply(Ty.Name("Array"), Ty.Name("i32")), e, result), 1) => Some(
+        Ty.Arrow(Ty.Name("i32"), Ty.pure(), Ty.Arrow(Ty.Name("i32"), e, result))
+    ),
+    (false, Ty.Arrow(Ty.Name("i32"), pure, Ty.Arrow(Ty.Name("i32"), e, result)), 1) if (
+        pure == Ty.pure()
+    ) => Some(Ty.Arrow(Ty.applied("Array", [Ty.Name("i32")]), e, result)),
+    (f, Ty.Arrow(t, e, next), n) if (n > 1) => Some(Ty.Arrow(t, e, signature(f, next, n - 1)?)),
+    (_, _, _) => None,
+}
+
+consumer :: Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Option(
+    (usize, usize, Ir.Instruction)
+) {
+    (m, Ir.Instruction(at, r, Ir.Direct(Ir.Callee(name, sig, mode)), args, unused)) => {
+        n := Array.size(args);
+        key := target(Ir.Callee(name, sig, mode), n)?;
+        source := Ir.reg(Array.get(args, n - 1)?);
+        bounds := Dict.get(m, source)?;
+        call := Ir.Callee(key, signature(true, sig, n)?, Ir.Ordinary);
+        values := fold(Array.append, Array.take(n - 1, args), bounds);
+        Some((source, r, Ir.Instruction(at, r, Ir.Direct(call), values, unused)))
+    },
+    (_, _) => None,
+}
+
+rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.Block {
+    (removed, edits, Ir.Block(inputs, drops, code, end)) => {
+        next := Array.filterMap(
+            match {
+                (Ir.Instruction(_, r, _, _, _)) if (Set.contains(removed, r)) => None,
+                (Ir.Instruction(at, r, op, args, unused)) => Some(
+                    Dict.get(edits, r) orelse Ir.Instruction(at, r, op, args, unused)
+                ),
+            },
+            code
+        );
+        Ir.Block(inputs, drops, next, end)
+    },
+}
+
+pub ranges :: Ir.Body -> Ir.Body {
+    (body) => {
+        code := TailCalls.code(body);
+        ranges := Array.filterMap(
+            match {
+                (Ir.Instruction(at, r, Ir.Direct(Ir.Callee("range", sig, Ir.Ordinary)), xs, u)) => Some(
+                    Ir.Instruction(at, r, Ir.Direct(Ir.Callee("range", sig, Ir.Ordinary)), xs, u)
+                ),
+                (_) => None,
+            },
+            code
+        );
+        match {
+            (0) => body,
+            (_) => {
+                counts := fold(block, Dict.empty(), Ir.blocks(body));
+                bounds := fold(producer(counts), Dict.empty(), ranges);
+                edits := Array.filterMap(consumer(bounds), code);
+                (removed, replacements) := fold(
+                    match {
+                        ((s, m), (old, r, inst)) => (Set.insert(s, old), Dict.insert(m, r, inst)),
+                    },
+                    (Set.empty(), Dict.empty()),
+                    edits
+                );
+                Ir.replace(body, map(rewrite(removed, replacements), Ir.blocks(body)))
+            },
+        }(Array.size(ranges))
+    },
+}

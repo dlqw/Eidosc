@@ -1,0 +1,234 @@
+// Hardware and foreign declarations are checked at the module boundary.
+attrs :: Tree.Node -> Array(Tree.Node) {
+    (node) => filter(x => Tree.form(x) == Tree.Attribute, Tree.parts(node)),
+}
+
+pub args :: Tree.Node -> Text -> Array(Text) {
+    (node, key) => match {
+        (Some(attr)) => map(Tree.value, Tree.parts(attr)),
+        (None) => [],
+    }(Array.find(x => Tree.value(x) == key, attrs(node))),
+}
+
+record :: Catalog.World -> Array(Text) -> Ty.Type -> bool {
+    (world, seen, Ty.Name(name)) if (Array.any(x => x == name, seen) == false) => match {
+        (None) => Array.any(
+            n => n == name,
+            [
+                "bool",
+                "i8",
+                "u8",
+                "i16",
+                "u16",
+                "i32",
+                "u32",
+                "i64",
+                "u64",
+                "isize",
+                "usize",
+                "f32",
+                "f64"
+            ]
+        ),
+        (Some(d)) => {
+            node := Library.node(d);
+            variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node));
+            fields := Array.flatMap(Tree.parts, variants);
+            args(node, "repr") == ["C"] && Array.isEmpty(Kinds.params(node)) && Array.size(variants) == 1 && Array.isEmpty(
+                fields
+            ) == false && Array.all(
+                field => record(world, Array.append(seen, name), Ty.fromNode(Kind.child(field, 0))),
+                fields
+            )
+        },
+    }(Catalog.data(world, name)),
+    (_, _, _) => false,
+}
+
+safe :: Catalog.World -> Ty.Type -> bool {
+    (_, Ty.Apply(Ty.Name("Callback"), callback)) => Ty.isArrow(callback) && Ty.quantified(callback) == false && Array.isEmpty(
+        Ty.parameters(callback)
+    ) && Array.isEmpty(Ty.variables(callback)),
+    (w, t) => t == Ty.unit() || record(w, [], t),
+}
+
+compatible :: Catalog.World -> Array(Ty.Type) -> Ty.Type -> bool {
+    (w, xs, out) => safe(w, out) && (
+        xs == [Ty.unit()] || (
+            Array.isEmpty(xs) == false && Array.all(t => t != Ty.unit() && safe(w, t), xs)
+        )
+    ),
+}
+
+ffi :: Ty.Type -> bool {
+    (Ty.Arrow(_, e, t)) if (Ty.isArrow(t)) => e == Ty.pure() && ffi(t),
+    (Ty.Arrow(_, e, _)) => e == Ty.row(["FFI"], []),
+    (_) => false,
+}
+
+size :: Text -> Result(Int.ParseError, i64) {
+    (s) => Int.parse(s),
+}
+
+alignment :: Text -> Result(Int.ParseError, u32) {
+    (s) => Int.parse(s),
+}
+
+validStorage :: Array(Text) -> bool {
+    (xs) => match {
+        (2, Ok(n), Ok(a)) => n > 0 && a > 0 && Int.bitAnd(a, a - 1) == 0,
+        (_, _, _) => false,
+    }(Array.size(xs), size(Array.get(xs, 0) orelse ""), alignment(Array.get(xs, 1) orelse "")),
+}
+
+host :: Array(Text) -> Result(Text, Text) {
+    (xs) => match {
+        (1, Some("alloc")) => Ok("usize ->{IO} usize"),
+        (1, Some("realloc")) => Ok("usize -> usize ->{IO} usize"),
+        (1, Some("free")) => Ok("usize ->{IO} ()"),
+        (1, Some("abort")) => Ok("() ->{IO} ()"),
+        (1, Some("putchar")) => Ok("i32 ->{IO} i32"),
+        (_, _) => Err("unknown host service"),
+    }(Array.size(xs), Array.get(xs, 0)),
+}
+
+pub address :: Tree.Node -> bool {
+    (node) => Array.any(Catalog.has(node), ["linkAddress", "storage", "utf8z", "utf16z"]),
+}
+
+@tailrec
+validString :: Array(u8) -> usize -> bool {
+    (xs, i) if (i >= Array.size(xs)) => true,
+    (xs, i) => match {
+        (Some(0)) => false,
+        (Some(92)) if (Array.get(xs, i + 1) == Some(48)) => false,
+        (Some(92)) => validString(xs, i + 2),
+        (_) => validString(xs, i + 1),
+    }(Array.get(xs, i)),
+}
+
+native :: Tree.Node -> Ty.Type -> Result(Text, ()) {
+    (node, _) if (
+        Library.has(Tree.Public, node) || Catalog.has(node, "export") || Array.isEmpty(
+            Ty.requires(node)
+        ) == false
+    ) => Err("native storage and host services must be private and monomorphic"),
+    (node, t) => {
+        expected := match {
+            (true) if (Tree.form(node) != Tree.Foreign || Array.size(attrs(node)) != 1) => Err(
+                "expected exactly one native address attribute"
+            ),
+            (true) if (Catalog.has(node, "storage") && validStorage(args(node, "storage")) == false) => Err(
+                "storage requires positive bytes and a power-of-two alignment"
+            ),
+            (true) if (
+                Catalog.has(node, "linkAddress") && Array.size(args(node, "linkAddress")) != 1
+            ) => Err("expected @linkAddress(symbol)"),
+            (true) if (Catalog.has(node, "utf8z") || Catalog.has(node, "utf16z")) => {
+                literals := fold(Array.append, args(node, "utf8z"), args(node, "utf16z"));
+                match {
+                    (1, Some(s)) if (validString(Text.bytes(s), 0)) => Ok("() ->{IO} usize"),
+                    (_, _) => Err("native strings require one literal without interior NUL"),
+                }(Array.size(literals), Array.get(literals, 0))
+            },
+            (true) => Ok("() ->{IO} usize"),
+            (false) if (Catalog.has(node, "noalloc") == false || Catalog.has(node, "requireSimd")) => Err(
+                "host services require @noalloc and a scalar signature"
+            ),
+            (false) => host(args(node, "host")),
+        }(address(node))?;
+        match {
+            (true) => Ok(()),
+            (false) => Err(Text.concat(["expected a fully saturated ", expected, " declaration"])),
+        }(
+            (
+                Ty.render(t) == expected || (
+                    Catalog.has(node, "host") && Ty.render(t) == Text.replace(
+                        "{IO}",
+                        "{FFI, IO}",
+                        expected
+                    )
+                )
+            ) && Catalog.arity(node) == Ty.arity(t)
+        )
+    },
+}
+
+slot :: Array(Text) -> bool {
+    (xs) => match {
+        (1, Some(n)) => n >= 0 && n <= 65535,
+        (_, _) => false,
+    }(Array.size(xs), parseInt(Array.get(xs, 0) orelse "")),
+}
+
+foreign :: Catalog.World -> Tree.Node -> Ty.Type -> Result(Text, ()) {
+    (world, node, t) => {
+        (params, out, _) := Ty.split(t, Ty.arity(t));
+        first := Ty.root(Array.get(params, 0) orelse Ty.Hole);
+        pointer := first == "usize" || first == "u64";
+        match {
+            (_) if (ffi(t) == false) => Err("extern calls require a final FFI effect"),
+            (_) if (compatible(world, params, out) == false) => Err(
+                Text.concat([Ty.render(t), " cannot cross C ABI"])
+            ),
+            (_) if (
+                Catalog.has(node, "indirect") && (
+                    Array.size(args(node, "indirect")) != 0 || Catalog.has(node, "vtable") || pointer == false
+                )
+            ) => Err("indirect requires an address as the first argument and excludes vtable"),
+            (_) if (
+                Catalog.has(node, "vtable") && (
+                    slot(args(node, "vtable")) == false || pointer == false
+                )
+            ) => Err("vtable requires one u16 slot and an address as the first argument"),
+            (_) => Ok(()),
+        }(())
+    },
+}
+
+pub workspace :: Tree.Node -> Option(usize) {
+    (node) => {
+        s := Array.get(args(node, "workspace"), 0)?;
+        match {
+            (Ok(n)) if (n > 0 && n <= 65536 && Array.size(args(node, "workspace")) == 1) => Some(
+                Int.wrapCast(n)
+            ),
+            (_) => None,
+        }(size(s))
+    },
+}
+
+pub validate :: Catalog.World -> Library.Decl -> Result(Driver.Failure, ()) {
+    (_, d) if (Library.origin(d) != Library.User) => Ok(()),
+    (world, d) => {
+        node := Library.node(d);
+        t := Ty.signature(node) orelse Ty.Hole;
+        (params, out, _) := Ty.split(t, Ty.arity(t));
+        result := match {
+            (_) if (
+                Catalog.has(node, "workspace") && (
+                    Catalog.has(node, "export") == false || workspace(node) == None || Array.size(
+                        params
+                    ) < 2 || Array.get(Array.reverse(params), 0) != Some(Ty.Name("usize"))
+                )
+            ) => Err("workspace requires a runtime export, a final usize and 1 to 65536 bytes"),
+            (_) if (Catalog.has(node, "platform")) => Platform.validate(node, t),
+            (_) if (address(node) || Catalog.has(node, "host")) => native(node, t),
+            (_) if (
+                Catalog.has(node, "export") && (
+                    Library.has(Tree.Public, node) == false || Catalog.arity(node) != Array.size(
+                        params
+                    ) || compatible(world, params, out) == false
+                )
+            ) => Err("export requires a public, fully saturated C-compatible signature"),
+            (Tree.Union) if (
+                Catalog.has(node, "repr") && record(world, [], Ty.Name(Library.key(d))) == false
+            ) => Err(
+                "C representation requires a nonempty, non-generic record with ABI-safe fields"
+            ),
+            (Tree.Foreign) => foreign(world, node, t),
+            (_) => Ok(()),
+        }(Tree.form(node));
+        Result.mapError(Library.fault(d, node, "E401"), result)
+    },
+}

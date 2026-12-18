@@ -1,0 +1,220 @@
+// Intrinsic adapters follow the same ownership convention as ordinary
+// functions. A borrowed host argument must be released after the call.
+pub Mode :: union { Owned, ReadOnly, View, Extract }
+
+pub Function :: union {
+    Function(Llvm.Context, Text, Text, Array(Ty.Type), Ty.Type, Array(Text), Text, Mode)
+}
+
+pub context :: Function -> Llvm.Context {
+    (Function(c, _, _, _, _, _, _, _)) => c,
+}
+
+pub symbol :: Function -> Text {
+    (Function(_, s, _, _, _, _, _, _)) => s,
+}
+
+pub name :: Function -> Text {
+    (Function(_, _, n, _, _, _, _, _)) => n,
+}
+
+pub keys :: Function -> Array(Ty.Type) {
+    (Function(_, _, _, xs, _, _, _, _)) => xs,
+}
+
+pub input :: Function -> usize -> Ty.Type {
+    (f, i) => Array.get(keys(f), i) orelse Ty.Hole,
+}
+
+pub result :: Function -> Ty.Type {
+    (Function(_, _, _, _, t, _, _, _)) => t,
+}
+
+pub repr :: Function -> usize -> Text {
+    (Function(_, _, _, _, _, xs, _, _), i) => Array.get(xs, i) orelse "",
+}
+
+pub out :: Function -> Text {
+    (Function(_, _, _, _, _, _, r, _)) => r,
+}
+
+pub variable :: usize -> Text {
+    (0) => "%x",
+    (1) => "%y",
+    (2) => "%z",
+    (3) => "%w",
+    (n) => Text.concat(["%arg", show(n)]),
+}
+
+pub args :: Function -> Array(Text) {
+    (Function(_, _, _, _, _, xs, _, _)) => Array.mapIndexed(
+        fn(i, t) { Text.concat([t, " ", variable(i)]) },
+        xs
+    ),
+}
+
+pub create :: Llvm.Context -> Text -> Text -> Array(Ty.Type) -> Ty.Type -> Result(
+    Ir.Error,
+    Function
+) {
+    (ctx, s, key, types, t) => Ok(
+        Function(
+            ctx,
+            s,
+            key,
+            types,
+            t,
+            Array.tryMap(Llvm.ty(ctx, 0), types)?,
+            Llvm.ty(ctx, 0, t)?,
+            Owned
+        )
+    ),
+}
+
+pub mode :: Function -> Mode {
+    (Function(_, _, _, _, _, _, _, m)) => m,
+}
+
+pub withMode :: Mode -> Function -> Function {
+    (m, Function(ctx, s, key, ts, t, reps, out, _)) => Function(ctx, s, key, ts, t, reps, out, m),
+}
+
+pub open :: Function -> Llvm.Code -> Llvm.Code {
+    (f, code) => Llvm.emit(
+        code,
+        [
+            "define internal fastcc ",
+            out(f),
+            " @",
+            symbol(f),
+            "(",
+            Text.join(", ", args(f)),
+            ") {\nentry:\n"
+        ]
+    ),
+}
+
+pub ret :: Function -> Llvm.Code -> Text -> Llvm.Code {
+    (f, code, value) => Llvm.line(code, ["ret ", out(f), " ", value]),
+}
+
+pub release :: Function -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
+    (f, code, _) if (mode(f) != Owned) => Ok(code),
+    (f, code, i) => NativeRefs.reference(context(f), 0, false, input(f, i), variable(i), code),
+}
+
+pub close :: Function -> Llvm.Code -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code) {
+    (f, code, value, borrowed) => Ok(ret(f, Array.tryFold(release(f), code, borrowed)?, value)),
+}
+
+pub tag :: Function -> Ty.Type -> Text -> Result(Ir.Error, usize) {
+    (f, t, key) => Storage.tag(Llvm.storage(context(f)), 0, t, key),
+}
+
+pub variant :: Function -> Llvm.Code -> Text -> Ty.Type -> Text -> Array(Text) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, dst, t, key, fields) => {
+        ctx := context(f);
+        index := tag(f, t, key)?;
+        repr := Llvm.ty(ctx, 0, t)?;
+        match {
+            ("ptr") => {
+                payload := Storage.payload(Llvm.storage(ctx), 0, t)?;
+                layout := Llvm.ty(ctx, 0, payload)?;
+                (next, value) := LlvmData.product(
+                    Llvm.define(code, LlvmData.witness(t, index), ""),
+                    dst,
+                    layout,
+                    Some(index),
+                    false,
+                    fields
+                );
+                NativeRefs.allocate(ctx, 0, next, dst, payload, value, "null")
+            },
+            (_) if (LlvmFlow.record(ctx, t)) => Ok(
+                LlvmData.inline(code, dst, repr, None, false, fields)
+            ),
+            (_) => Ok(LlvmData.inline(code, dst, repr, Some(index), false, fields)),
+        }(repr)
+    },
+}
+
+pub some :: Function -> Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, arg) => Ok(ret(f, variant(f, code, "%some", result(f), "Some", [arg])?, "%some")),
+}
+
+pub none :: Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => Ok(ret(f, variant(f, code, "%none", result(f), "None", [])?, "%none")),
+}
+
+pub optional :: Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, condition, arg) => {
+        start := Llvm.emit(
+            code,
+            ["  br i1 ", condition, ", label %present, label %absent\npresent:\n"]
+        );
+        yes := some(f, start, arg)?;
+        none(f, Llvm.emit(yes, ["absent:\n"]))
+    },
+}
+
+pub ok :: Function -> Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, arg) => Ok(ret(f, variant(f, code, "%success", result(f), "Ok", [arg])?, "%success")),
+}
+
+pub error :: Function -> Ty.Type {
+    (f) => Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole,
+}
+
+pub fail :: Function -> Llvm.Code -> Text -> Text -> Array(Text) -> Result(Ir.Error, Llvm.Code) {
+    (f, code, id, key, args) => {
+        t := error(f);
+        repr := Llvm.ty(context(f), 0, t)?;
+        name := Text.concat([id, ".error"]);
+        reason := variant(f, code, name, t, key, args)?;
+        failed := variant(f, reason, id, result(f), "Err", [Text.concat([repr, " ", name])])?;
+        Ok(ret(f, failed, id))
+    },
+}
+
+status :: Function -> Text -> (Llvm.Code, Text) -> (usize, Text) -> Result(
+    Ir.Error,
+    (Llvm.Code, Text)
+) {
+    (f, value, (code, previous), (i, key)) => {
+        n := show(i + 1);
+        check := Llvm.line(code, ["%is", n, " = icmp eq i32 ", value, ", ", n]);
+        selected := Text.concat(["%tag", n]);
+        mapped := show(tag(f, error(f), key)?);
+        Ok(
+            (
+                Llvm.line(
+                    check,
+                    [selected, " = select i1 %is", n, ", i32 ", mapped, ", i32 ", previous]
+                ),
+                selected
+            )
+        )
+    },
+}
+
+pub mapped :: Function -> Llvm.Code -> Text -> Text -> Array(Text) -> Result(Ir.Error, Llvm.Code) {
+    (f, code, value, defaultKey, labels) => {
+        t := error(f);
+        repr := Llvm.ty(context(f), 0, t)?;
+        fallback := show(tag(f, t, defaultKey)?);
+        (next, kind) := Array.tryFold(
+            status(f, value),
+            (code, fallback),
+            Array.mapIndexed(fn(i, k) { (i, k) }, labels)
+        )?;
+        reason := Llvm.line(
+            next,
+            ["%error = insertvalue ", repr, " zeroinitializer, i32 ", kind, ", 0"]
+        );
+        failed := variant(f, reason, "%failed", result(f), "Err", [Text.concat([repr, " %error"])])?;
+        Ok(ret(f, failed, "%failed"))
+    },
+}

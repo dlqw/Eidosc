@@ -1,0 +1,235 @@
+// Rewrite generalized values to explicit products of concrete entries.
+// Argument expressions remain SSA values. Schedule ownership again after
+// projection so a shared capture gets exactly one reference per entry.
+Context :: union { Context(Ir.Module, Ir.Body, RankNeeds.Needs) }
+
+State :: union { State(Array(Ty.Type), Array(Ir.Instruction)) }
+
+append :: State -> Ir.Instruction -> State {
+    (State(types, ops), inst) => State(types, Array.append(ops, inst)),
+}
+
+fresh :: State -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> (State, Ir.Operand) {
+    (State(types, ops), at, t, op, args) => {
+        id := Array.size(types);
+        inst := Ir.Instruction(at, id, op, args, false);
+        (State(Array.append(types, t), Array.append(ops, inst)), Ir.Take(id))
+    },
+}
+
+select :: Context -> usize -> State -> Ir.Operand -> Ty.Type -> Result(
+    Ir.Error,
+    (State, Ir.Operand)
+) {
+    (Context(_, b, needs), at, state, v, wanted) => {
+        t := Ir.ty(b, Ir.reg(v));
+        match {
+            (None) => Ok((state, v)),
+            (Some(slots)) => {
+                key := Adapters.slotKey(t, wanted);
+                found := Array.find(
+                    match {
+                        ((_, x)) => Adapters.slotKey(t, x) == key,
+                    },
+                    Array.mapIndexed(fn(i, x) { (i, x) }, slots)
+                );
+                (i, _) := Option.toResult(
+                    Ir.Invalid(
+                        at,
+                        Text.concat(
+                            ["missing specialization ", Ty.render(wanted), " of ", Ty.render(t)]
+                        )
+                    ),
+                    found
+                )?;
+                Ok(fresh(state, at, wanted, Ir.Project(None, i), [v]))
+            },
+        }(RankNeeds.get(needs, t))
+    },
+}
+
+adaptField :: Context -> usize -> Ty.Type -> Ty.Type -> (State, Array(Ir.Operand)) -> Ir.Operand -> Result(
+    Ir.Error,
+    (State, Array(Ir.Operand))
+) {
+    (Context(m, b, needs), at, source, t, (state, items), v) => {
+        wanted := RankNeeds.parent(at, Ir.ty(b, Ir.reg(v)), source, t)?;
+        (next, arg) := select(Context(m, b, needs), at, state, v, wanted)?;
+        Ok((next, Array.append(items, arg)))
+    },
+}
+
+specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State -> Ty.Type -> Result(
+    Ir.Error,
+    (State, Ir.Operand)
+) {
+    (ctx, at, _, Ir.Instantiate, args, state, t) => select(
+        ctx,
+        at,
+        state,
+        Array.get(args, 0) orelse Ir.Take(0),
+        t
+    ),
+    (ctx, at, _, Ir.Quantify, args, state, t) => select(
+        ctx,
+        at,
+        state,
+        Array.get(args, 0) orelse Ir.Take(0),
+        t
+    ),
+    (Context(m, _, _), at, _, Ir.Partial(Ir.Callee(name, sig, Ir.Ordinary)), args, state, t) if (
+        RankPrefix.compact(t)
+    ) => {
+        (held, _, _) := Ty.split(sig, Array.size(args));
+        combined := Ty.function(held, t);
+        _ := RankPrefix.check(Ir.world(m), at, name, combined)?;
+        Ok(fresh(state, at, t, Ir.Partial(Ir.Callee(name, combined, Ir.Ordinary)), args))
+    },
+    (_, at, _, _, _, _, t) if (RankPrefix.compact(t)) => Err(
+        Ir.Invalid(at, RankPrefix.unsupported())
+    ),
+    (ctx, at, source, Ir.Project(tag, index), args, state, t) => match {
+        (Context(_, b, _)) => {
+            v := Array.get(args, 0) orelse Ir.Take(0);
+            owner := RankNeeds.parent(at, Ir.ty(b, Ir.reg(v)), source, t)?;
+            (next, selected) := select(ctx, at, state, v, owner)?;
+            Ok(fresh(next, at, t, Ir.Project(tag, index), [selected]))
+        },
+    }(ctx),
+    (ctx, at, source, Ir.Direct(Ir.Callee(name, sig, mode)), args, state, t) => {
+        // The operands have already been evaluated. Generalization only
+        // applies to pure calls, which can be specialized per result type.
+        resolved := RankNeeds.parent(at, sig, source, t)?;
+        (_, _, effects) := Ty.split(resolved, Array.size(args));
+        _ := Shape.ensure(at, "cannot duplicate an effectful call", effects == Ty.pure())?;
+        (next, values) := Array.tryFold(adaptField(ctx, at, source, t), (state, []), args)?;
+        Ok(fresh(next, at, t, Ir.Direct(Ir.Callee(name, resolved, mode)), values))
+    },
+    (Context(m, _, _), at, source, Ir.Partial(Ir.Callee(name, sig, _)), args, state, t) => {
+        resolved := RankNeeds.parent(at, sig, source, t)?;
+        (c, _, _) := Dispatch.resolve(Ir.world(m), at, name, resolved)?;
+        Ok(fresh(state, at, t, Ir.Partial(c), args))
+    },
+    (ctx, at, source, Ir.Apply, args, state, t) => match {
+        (Context(_, b, _)) => {
+            v := Array.get(args, 0) orelse Ir.Take(0);
+            callee := RankNeeds.parent(at, Ir.ty(b, Ir.reg(v)), source, t)?;
+            (next, c) := select(ctx, at, state, v, callee)?;
+            Ok(fresh(next, at, t, Ir.Apply, [c, Array.get(args, 1) orelse Ir.Take(0)]))
+        },
+    }(ctx),
+    (_, at, _, Ir.Closure(key), args, state, t) => Ok(fresh(state, at, t, Ir.Closure(key), args)),
+    (ctx, at, source, op, args, state, t) if (RankNeeds.aggregate(op)) => {
+        (next, values) := Array.tryFold(adaptField(ctx, at, source, t), (state, []), args)?;
+        action := match {
+            (Ir.Construct(k, _)) => Ir.Construct(k, None),
+            (_) => op,
+        }(op);
+        Ok(fresh(next, at, t, action, values))
+    },
+    (_, at, _, op, _, _, _) => Err(
+        Ir.Invalid(at, Text.concat(["unsupported generalized producer ", show(op)]))
+    ),
+}
+
+collect :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> (State, Array(Ir.Operand)) -> Ty.Type -> Result(
+    Ir.Error,
+    (State, Array(Ir.Operand))
+) {
+    (ctx, at, source, op, args, (state, items), t) => {
+        (next, v) := specialize(ctx, at, source, op, args, state, t)?;
+        Ok((next, Array.append(items, v)))
+    },
+}
+
+table :: Context -> State -> Ir.Instruction -> Result(Ir.Error, State) {
+    (Context(m, b, needs), state, Ir.Instruction(at, d, op, args, unused)) => {
+        ctx := Context(m, b, needs);
+        t := Ir.ty(b, d);
+        prefix := match {
+            (Ir.Apply, Some(slots)) => {
+                src := Ir.ty(b, Llvm.arg(args, 0));
+                match {
+                    (Some(candidate)) if (
+                        Array.any(x => candidate == x, RankNeeds.entries(needs, src))
+                    ) => Some(candidate),
+                    (_) => None,
+                }(RankPrefix.entry(src, slots))
+            },
+            (_, _) => None,
+        }(op, RankNeeds.get(needs, t));
+        match {
+            (_) if (prefix != None) => {
+                (next, callee) := select(
+                    ctx,
+                    at,
+                    state,
+                    Array.get(args, 0) orelse Ir.Take(0),
+                    prefix orelse Ty.Hole
+                )?;
+                Ok(
+                    append(
+                        next,
+                        Ir.Instruction(
+                            at,
+                            d,
+                            Ir.Apply,
+                            [callee, Array.get(args, 1) orelse Ir.Take(0)],
+                            unused
+                        )
+                    )
+                )
+            },
+            (Some(slots)) if (
+                RankNeeds.quantified(t) == false || op == Ir.Quantify || op == Ir.Instantiate
+            ) => {
+                (next, items) := Array.tryFold(collect(ctx, at, t, op, args), (state, []), slots)?;
+                Ok(append(next, Ir.Instruction(at, d, Ir.Tuple, items, unused)))
+            },
+            (_) if (op == Ir.Instantiate || op == Ir.Quantify) => {
+                (next, v) := specialize(ctx, at, t, op, args, state, t)?;
+                Ok(append(next, Ir.Instruction(at, d, Ir.Widen, [v], unused)))
+            },
+            (_) => Ok(append(state, Ir.Instruction(at, d, op, args, unused))),
+        }(RankNeeds.get(needs, t))
+    },
+}
+
+block :: Context -> (Array(Ty.Type), Array(Ir.Block)) -> Ir.Block -> Result(
+    Ir.Error,
+    (Array(Ty.Type), Array(Ir.Block))
+) {
+    (ctx, (types, blocks), Ir.Block(params, drops, ops, end)) => match {
+        (State(ts, code)) => Ok((ts, Array.append(blocks, Ir.Block(params, drops, code, end)))),
+    }(Array.tryFold(table(ctx), State(types, []), ops)?),
+}
+
+physical :: RankNeeds.Needs -> Ty.Type -> Ty.Type {
+    (needs, t) if (RankNeeds.quantified(t) == false) => Option.map(
+        Adapters.product,
+        RankNeeds.get(needs, t)
+    ) orelse t,
+    (_, t) => t,
+}
+
+needed :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Quantify, _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Instantiate, _, _)) => true,
+    (_) => false,
+}
+
+pub lower :: bool -> Ir.Module -> Adapters.Table -> Ir.Body -> Result(
+    Ir.Error,
+    (Adapters.Table, Ir.Body)
+) {
+    (_, _, table, b) if (Array.any(needed, TailCalls.code(b)) == false) => Ok((table, b)),
+    (compact, m, shared, Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names)) => {
+        b := Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names);
+        needs := RankNeeds.analyze(compact, b, shared)?;
+        ctx := Context(m, b, needs);
+        start := map(physical(needs), ts);
+        (types, blocks) := Array.tryFold(block(ctx), (start, []), bs)?;
+        rewritten := Ir.Body(at, sig, n, out, types, blocks, schemes, tails, names);
+        Ok((RankNeeds.shared(needs), Ownership.schedule(rewritten)?))
+    },
+}

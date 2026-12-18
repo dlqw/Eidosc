@@ -1,0 +1,306 @@
+// Object disassembly uses hexadecimal addresses. Assembly uses local labels.
+// Parse a single function at a time and never cross an unrelated symbol.
+Code :: union { Code(Dict.Map(Text, usize), Array(Text)) }
+
+hex :: Text -> bool {
+    (s) => s != "" && Array.all(
+        c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70),
+        Text.bytes(s)
+    ),
+}
+
+address :: Text -> Text {
+    (text) => {
+        digits := Array.dropWhile(c => c == 48, Text.bytes(Unicode.toLower(text)));
+        match {
+            (0) => "0x0",
+            (_) => Text.concat(["0x", Text.fromBytes(digits) orelse ""]),
+        }(Array.size(digits))
+    },
+}
+
+symbol :: Text -> Option(Text) {
+    (line) => {
+        parts := Text.split(" <", line);
+        first := Array.get(parts, 0) orelse "";
+        word := Array.get(SimdOp.words(line), 0) orelse "";
+        match {
+            (Some(s)) if (hex(first) && Text.endsWith(">:", s)) => Text.slice(
+                s,
+                0,
+                Text.byteLength(s) - 2
+            ),
+            (_) if (Text.endsWith(":", word) && Text.byteLength(word) > 1) => {
+                label := Text.slice(word, 0, Text.byteLength(word) - 1)?;
+                match {
+                    (true) => None,
+                    (false) => Some(label),
+                }(
+                    hex(label) || Text.startsWith(".", label) || Text.startsWith("LBB", label) || Text.startsWith(
+                        "Ltmp",
+                        label
+                    )
+                )
+            },
+            (_) => None,
+        }(Array.get(parts, 1))
+    },
+}
+
+outside :: Text -> Text -> bool {
+    (name, line) => match {
+        (Some(s)) => s != name && s != Text.concat(["_", name]),
+        (None) => true,
+    }(symbol(line)),
+}
+
+inside :: Text -> bool {
+    (line) => Option.isNone(symbol(line)) && Array.any(
+        prefix => Text.startsWith(prefix, line),
+        [".seh_endproc", ".cfi_endproc", ".globl", ".section"]
+    ) == false,
+}
+
+parse :: Code -> Text -> Code {
+    (Code(labels, code), line) => {
+        plain := Text.trim(SimdOp.first("//", line));
+        field := SimdOp.first(":", plain);
+        (next, op) := match {
+            (true) if (field != "" && Array.size(SimdOp.words(field)) == 1) => {
+                key := match {
+                    (true) => address(field),
+                    (false) => field,
+                }(hex(field));
+                (
+                    Dict.insert(labels, key, Array.size(code)),
+                    Text.trim(SimdOp.drop(Text.byteLength(field) + 1, plain))
+                )
+            },
+            (_) => (labels, plain),
+        }(Text.contains(":", plain));
+        match {
+            (true) => Code(next, code),
+            (false) => Code(next, Array.append(code, op)),
+        }(op == "" || Array.any(p => Text.startsWith(p, op), [".", "#", ";"]))
+    },
+}
+
+target :: Dict.Map(Text, usize) -> Text -> Array(Text) -> Result(Text, usize) {
+    (labels, text, xs) => {
+        parts := Text.split(",", text);
+        last := Array.get(parts, Array.size(parts) - 1) orelse "";
+        label := match {
+            (1) => Array.get(xs, 1),
+            (_) => Array.get(SimdOp.words(last), 0),
+        }(Array.size(parts));
+        dest := Option.toResult("missing branch destination", label)?;
+        key := match {
+            (true) => address(SimdOp.drop(2, dest)),
+            (false) => dest,
+        }(Text.startsWith("0x", dest) && hex(SimdOp.drop(2, dest)));
+        Option.toResult(
+            Text.concat(["unresolved branch destination ", dest]),
+            Dict.get(labels, key)
+        )
+    },
+}
+
+maximum :: Dict.Map(Text, usize) -> (Text, usize) -> Dict.Map(Text, usize) {
+    (m, (k, n)) if ((Dict.get(m, k) orelse 0) < n) => Dict.insert(m, k, n),
+    (m, _) => m,
+}
+
+limits :: Dict.Map(Text, usize) -> SimdSource.Counts -> Dict.Map(Text, usize) {
+    (m, SimdSource.Counts(xs)) => fold(maximum, m, Dict.entries(xs)),
+}
+
+increment :: Dict.Map(Text, usize) -> SimdSource.Counts -> Option(Text) -> SimdSource.Counts {
+    (caps, SimdSource.Counts(counts), Some(k)) => {
+        n := Dict.get(counts, k) orelse 0;
+        match {
+            (true) => SimdSource.Counts(Dict.insert(counts, k, n + 1)),
+            (false) => SimdSource.Counts(counts),
+        }(n < (Dict.get(caps, k) orelse 0))
+    },
+    (_, counts, None) => counts,
+}
+
+missing :: SimdSource.Counts -> SimdSource.Counts -> Text {
+    (SimdSource.Counts(counts), SimdSource.Counts(required)) => Text.join(
+        ", ",
+        Array.filterMap(
+            match {
+                ((k, n)) => {
+                    found := Dict.get(counts, k) orelse 0;
+                    match {
+                        (true) => None,
+                        (false) => Some(Text.concat([k, " ", show(found), "/", show(n)])),
+                    }(found >= n)
+                },
+            },
+            Dict.entries(required)
+        )
+    ),
+}
+
+checkReturn :: usize -> SimdSource.Counts -> Array(SimdSource.Counts) -> Set.Set(usize) -> Result(
+    Text,
+    Set.Set(usize)
+) {
+    (pc, counts, required, proven) => {
+        errors := map(missing(counts), required);
+        passing := Array.filterMap(
+            match {
+                ((i, "")) => Some(i),
+                (_) => None,
+            },
+            Array.mapIndexed(fn(i, error) { (i, error) }, errors)
+        );
+        match {
+            (0) => Err(
+                Text.concat(
+                    ["return at instruction ", show(pc), " missing ", Text.join(" or ", errors)]
+                )
+            ),
+            (_) => Ok(fold(Set.insert, proven, passing)),
+        }(Array.size(passing))
+    },
+}
+
+finish :: Array(SimdSource.Counts) -> Set.Set(usize) -> Result(Text, ()) {
+    (required, proven) => {
+        left := Array.find(
+            match {
+                ((i, _)) => Set.contains(proven, i) == false,
+            },
+            Array.mapIndexed(fn(i, x) { (i, x) }, required)
+        );
+        match {
+            (None) => Ok(()),
+            (Some((_, path))) => Err(
+                Text.concat(
+                    ["no returning path contains ", missing(SimdSource.Counts(Dict.empty()), path)]
+                )
+            ),
+        }(left)
+    },
+}
+
+Frame :: union { Frame(usize, SimdSource.Counts) }
+
+step :: Code -> Dict.Map(Text, usize) -> Array(SimdSource.Counts) -> Frame -> List(Frame) -> Set.Set(
+    usize
+) -> Result(Text, (List(Frame), Set.Set(usize))) {
+    (Code(labels, lines), caps, required, Frame(pc, counts), rest, proven) => {
+        text := Option.toResult("control flow leaves symbol without a return", Array.get(lines, pc))?;
+        xs := SimdOp.words(text);
+        op := Array.get(xs, 0) orelse "";
+        next := increment(caps, counts, SimdOp.instruction(op, xs));
+        jump := Array.any(x => op == x, ["jmp", "jmpq", "b", "br", "braa", "brab"]);
+        conditional := Text.startsWith("j", op) || Text.startsWith("b.", op) || Text.startsWith(
+            "loop",
+            op
+        ) || Array.any(x => op == x, ["cbz", "cbnz", "tbz", "tbnz"]);
+        match {
+            (_) if (Array.any(x => op == x, ["ret", "retq", "retl", "retaa", "retab"])) => Ok(
+                (rest, checkReturn(pc, next, required, proven)?)
+            ),
+            (_) if (Array.any(x => op == x, ["ud2", "brk", "hlt", "udf"])) => Ok((rest, proven)),
+            (_) if (jump || conditional) => {
+                branch := Cons(Frame(target(labels, text, xs)?, next), rest);
+                match {
+                    (true) => Ok((branch, proven)),
+                    (false) => Ok((Cons(Frame(pc + 1, next), branch), proven)),
+                }(jump)
+            },
+            (_) => Ok((Cons(Frame(pc + 1, next), rest), proven)),
+        }(op)
+    },
+}
+
+// Saturation at the greatest demand makes loop back edges converge.
+@tailrec
+walk :: Code -> Dict.Map(Text, usize) -> Array(SimdSource.Counts) -> List(Frame) -> Set.Set(Text) -> Set.Set(
+    usize
+) -> Result(Text, ()) {
+    (_, _, required, Nil, _, proven) => finish(required, proven),
+    (code, caps, required, Cons(Frame(pc, SimdSource.Counts(counts)), rest), seen, proven) => {
+        key := show((pc, Dict.entries(counts)));
+        match {
+            (true) => walk(code, caps, required, rest, seen, proven),
+            (_) if (Set.size(seen) >= 131072) => Err("SIMD machine path limit exceeded"),
+            (false) => {
+                (todo, results) := step(
+                    code,
+                    caps,
+                    required,
+                    Frame(pc, SimdSource.Counts(counts)),
+                    rest,
+                    proven
+                )?;
+                walk(code, caps, required, todo, Set.insert(seen, key), results)
+            },
+        }(Set.contains(seen, key))
+    },
+}
+
+verify :: Array(Text) -> Text -> Result(Text, Array(SimdSource.Counts)) -> Result(Text, ()) {
+    (listing, name, profiles) => {
+        body := Array.dropWhile(outside(name), listing);
+        match {
+            (0) => Err("symbol absent from listing"),
+            (_) => {
+                required := profiles?;
+                lines := Array.takeWhile(inside, Array.drop(1, body));
+                code := fold(parse, Code(Dict.empty(), []), lines);
+                first := Frame(0, SimdSource.Counts(Dict.empty()));
+                walk(
+                    code,
+                    fold(limits, Dict.empty(), required),
+                    required,
+                    Cons(first, Nil),
+                    Set.empty(),
+                    Set.empty()
+                )
+            },
+        }(Array.size(body))
+    },
+}
+
+inspect :: Array(Text) -> bool -> () -> SimdSource.Need -> Result(Driver.Failure, ()) {
+    (listing, scalar, (), SimdSource.Need(key, required)) => {
+        result := match {
+            (true) => Err("scalar mode requested"),
+            (false) => verify(listing, key, required),
+        }(scalar);
+        Result.mapError(
+            msg => Driver.Failure(
+                1,
+                Text.concat(["E602: SIMD verification failed in ", key, ": ", msg])
+            ),
+            result
+        )
+    },
+}
+
+pub check :: Text -> Text -> bool -> bool -> Array(SimdSource.Need) ->{IO} Result(
+    Driver.Failure,
+    ()
+) {
+    (_, _, _, _, needs) if (Array.isEmpty(needs)) => Ok(()),
+    (file, dir, asm, scalar, needs) => {
+        text := match {
+            (true, _) => Ok(""),
+            (_, true) => Result.mapError(Driver.Failure(1), Location.read(file)),
+            (_, false) => {
+                tool := Targets.setting("LLVM_OBJDUMP", "llvm-objdump")?;
+                Artifact.capture(
+                    tool,
+                    ["-d", "--no-show-raw-insn", file],
+                    Text.concat([dir, "/disassembly"])
+                )
+            },
+        }(scalar, asm)?;
+        Array.tryFold(inspect(map(Text.trim, Text.lines(text)), scalar), (), needs)
+    },
+}

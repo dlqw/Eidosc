@@ -19,6 +19,7 @@ eidosc lsp
   --backend llvm|rust  direct LLVM (default) or Rust source backend
   --target TRIPLE      cross-compile with the direct LLVM backend
   --freestanding       use host allocation, termination and byte output hooks
+  --standalone         link a Windows or Linux executable without a C runtime
   -o PATH             output path
   --native            tune code for the host
   --memory-report     report static ownership and environment decisions on stderr
@@ -143,6 +144,7 @@ fn execute() -> Result<ExitCode, String> {
     let mut backend = None;
     let mut target = None;
     let mut freestanding = false;
+    let mut standalone = false;
     let mut scalar = false;
     let mut vector_report = false;
     let mut memory_report = false;
@@ -168,6 +170,7 @@ fn execute() -> Result<ExitCode, String> {
             }
             "--target" => target = Some(args.next().ok_or(HELP)?),
             "--freestanding" => freestanding = true,
+            "--standalone" => standalone = true,
             "--scalar" => scalar = true,
             "--vector-report" => vector_report = true,
             "--memory-report" => memory_report = true,
@@ -222,6 +225,17 @@ fn execute() -> Result<ExitCode, String> {
             "{option} requires build, run or emit with the LLVM backend"
         ));
     }
+    if standalone
+        && (!matches!(action.as_str(), "build" | "run")
+            || emit != Emit::Exe
+            || backend == Some(false)
+            || freestanding
+            || sanitize.is_some())
+    {
+        return Err(
+            "--standalone requires an LLVM executable without --freestanding or sanitizers".into(),
+        );
+    }
     let default_entry = entry.is_none();
     let entry = entry.as_deref().unwrap_or("main");
     if locked {
@@ -252,13 +266,11 @@ fn execute() -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     if action == "interpret" {
-        print!(
-            "{}",
-            program
-                .interpret_with_args(entry, &args.collect::<Vec<_>>())
-                .map_err(render)?
-        );
-        return Ok(ExitCode::SUCCESS);
+        let (output, status) = program
+            .interpret_with_status(entry, &args.collect::<Vec<_>>())
+            .map_err(render)?;
+        print!("{output}");
+        return Ok(ExitCode::from(status));
     }
     if action == "check" {
         return Ok(ExitCode::SUCCESS);
@@ -319,6 +331,7 @@ fn execute() -> Result<ExitCode, String> {
         let mut options = LlvmOptions {
             target: target.as_deref(),
             freestanding,
+            standalone,
             debug_sources: debug.then_some(&project),
             remark_sources: vector_report.then_some(&project),
             memory_sources: memory_report.then_some(&project),

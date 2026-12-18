@@ -1,0 +1,145 @@
+Memory :: module {
+    scoped :: usize -> u32 -> (Block ->{e} a) ->{IO, ..e} Option(a) {
+        (size, pages, body) => match {
+            (0) => None,
+            (base) => {
+                result := body(Owned(Range(base, size)));
+                _ := unsafe { rawRelease(base, size, pages) };
+                Some(result)
+            },
+        }(unsafe { rawReserve(size, pages) }),
+    }
+    pub withBuffer :: usize -> (Block ->{e} a) ->{IO, ..e} Option(a) {
+        (size, body) => scoped(size, 0, body),
+    }
+    pub withPages :: usize -> (Block ->{e} a) ->{IO, ..e} Option(a) {
+        (size, body) => scoped(size, 1, body),
+    }
+    pub blockRead8 :: Block -> usize ->{IO} Option(u8) {
+        (Owned(address), delta) => read8(address, delta),
+    }
+    pub blockWrite8 :: Block -> usize -> u8 ->{IO} bool {
+        (Owned(address), delta, value) => write8(address, delta, value),
+    }
+    pub blockRead16 :: Block -> usize ->{IO} Option(u16) {
+        (Owned(address), delta) => read16(address, delta),
+    }
+    pub blockWrite16 :: Block -> usize -> u16 ->{IO} bool {
+        (Owned(address), delta, value) => write16(address, delta, value),
+    }
+    pub blockRead32 :: Block -> usize ->{IO} Option(u32) {
+        (Owned(address), delta) => read32(address, delta),
+    }
+    pub blockWrite32 :: Block -> usize -> u32 ->{IO} bool {
+        (Owned(address), delta, value) => write32(address, delta, value),
+    }
+    pub blockRead64 :: Block -> usize ->{IO} Option(u64) {
+        (Owned(address), delta) => read64(address, delta),
+    }
+    pub blockWrite64 :: Block -> usize -> u64 ->{IO} bool {
+        (Owned(address), delta, value) => write64(address, delta, value),
+    }
+    pub withView :: usize -> usize -> (View ->{e} a) ->{e} Option(a) {
+        (base, bytes, body) => {
+            address := unsafe { region(base, bytes) }?;
+            Some(body(Borrowed(address)))
+        },
+    }
+    pub viewRead8 :: View -> usize ->{IO} Option(u8) {
+        (Borrowed(address), delta) => read8(address, delta),
+    }
+    pub viewRead16 :: View -> usize ->{IO} Option(u16) {
+        (Borrowed(address), delta) => read16(address, delta),
+    }
+    pub viewRead32 :: View -> usize ->{IO} Option(u32) {
+        (Borrowed(address), delta) => read32(address, delta),
+    }
+    pub viewRead64 :: View -> usize ->{IO} Option(u64) {
+        (Borrowed(address), delta) => read64(address, delta),
+    }
+    // The unsafe caller guarantees a live, exclusively managed RAM range.
+    pub region :: usize -> usize -> Option(Address) {
+        (0, _) => None,
+        (_, 0) => None,
+        (base, bytes) => match {
+            (Some(_)) => Some(Range(base, bytes)),
+            (None) => None,
+        }(checkedAdd(base, bytes - 1)),
+    }
+    pub size :: Address -> usize {
+        (Range(_, bytes)) => bytes,
+    }
+    pub value :: Address -> usize {
+        (Range(base, _)) => base,
+    }
+    pub offset :: Address -> usize -> Option(Address) {
+        (Range(base, bytes), delta) if (delta < bytes) => Some(Range(base + delta, bytes - delta)),
+        (_, _) => None,
+    }
+    access :: Address -> usize -> usize -> Option(usize) {
+        (Range(base, bytes), delta, width) if (
+            width <= bytes && delta <= bytes - width && Int.bitAnd(base + delta, width - 1) == 0
+        ) => Some(base + delta),
+        (_, _, _) => None,
+    }
+    pub read8 :: Address -> usize ->{IO} Option(u8) {
+        (region, delta) => match {
+            (Some(p)) => Some(unsafe { rawRead8(p) }),
+            (None) => None,
+        }(access(region, delta, 1)),
+    }
+    pub write8 :: Address -> usize -> u8 ->{IO} bool {
+        (region, delta, word) => match {
+            (Some(p)) => {
+                _ := unsafe { rawWrite8(p, word) };
+                true
+            },
+            (None) => false,
+        }(access(region, delta, 1)),
+    }
+    pub read16 :: Address -> usize ->{IO} Option(u16) {
+        (region, delta) => match {
+            (Some(p)) => Some(unsafe { rawRead16(p) }),
+            (None) => None,
+        }(access(region, delta, 2)),
+    }
+    pub write16 :: Address -> usize -> u16 ->{IO} bool {
+        (region, delta, word) => match {
+            (Some(p)) => {
+                _ := unsafe { rawWrite16(p, word) };
+                true
+            },
+            (None) => false,
+        }(access(region, delta, 2)),
+    }
+    pub read32 :: Address -> usize ->{IO} Option(u32) {
+        (region, delta) => match {
+            (Some(p)) => Some(unsafe { rawRead32(p) }),
+            (None) => None,
+        }(access(region, delta, 4)),
+    }
+    pub write32 :: Address -> usize -> u32 ->{IO} bool {
+        (region, delta, word) => match {
+            (Some(p)) => {
+                _ := unsafe { rawWrite32(p, word) };
+                true
+            },
+            (None) => false,
+        }(access(region, delta, 4)),
+    }
+    pub read64 :: Address -> usize ->{IO} Option(u64) {
+        (region, delta) => match {
+            (Some(p)) => Some(unsafe { rawRead64(p) }),
+            (None) => None,
+        }(access(region, delta, 8)),
+    }
+    pub write64 :: Address -> usize -> u64 ->{IO} bool {
+        (region, delta, word) => match {
+            (Some(p)) => {
+                _ := unsafe { rawWrite64(p, word) };
+                true
+            },
+            (None) => false,
+        }(access(region, delta, 8)),
+    }
+}

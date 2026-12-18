@@ -3,7 +3,108 @@
 use super::*;
 
 impl Backend<'_> {
+    /// These freestanding entry points have no dependency on a hosted runtime.
+    /// Keep kernel ABI numbers and register constraints out of Eidos code.
+    pub(super) fn os_operation(&mut self, op: &str, at: usize) -> Result<String> {
+        let key = format!("os.{op}");
+        if !self.symbols.insert(key.clone()) {
+            return Ok(key);
+        }
+        if self.target.contains("windows") || self.target.contains("mingw") {
+            let symbol = if op == "Process.id" {
+                "GetCurrentProcessId"
+            } else {
+                "Sleep"
+            };
+            if !self.symbols.insert(symbol.into()) {
+                return Err(unsupported(at, format!("duplicate system import {symbol}")));
+            }
+            if op == "Process.id" {
+                writeln!(
+                    self.output,
+                    r#"declare i32 @GetCurrentProcessId()
+define internal i32 @{key}({{}} %unit) {{
+  %pid = call i32 @GetCurrentProcessId()
+  ret i32 %pid
+}}"#
+                )
+                .unwrap();
+            } else {
+                writeln!(
+                    self.output,
+                    r#"declare void @Sleep(i32)
+define internal {{}} @{key}(i32 %ms) {{
+entry:
+  %infinite = icmp eq i32 %ms, -1
+  br i1 %infinite, label %split, label %sleep
+split:
+  call void @Sleep(i32 -2)
+  br label %sleep
+sleep:
+  %delay = phi i32 [ 1, %split ], [ %ms, %entry ]
+  call void @Sleep(i32 %delay)
+  ret {{}} zeroinitializer
+}}"#
+                )
+                .unwrap();
+            }
+        } else if self.target.contains("linux") && !self.target.contains("android") {
+            let x86 = self.target.starts_with("x86_64-");
+            if op == "Process.id" {
+                let call = if x86 {
+                    r#"asm sideeffect "syscall", "={rax},0,~{rcx},~{r11},~{memory},~{cc}"(i64 39)"#
+                } else {
+                    r#"asm sideeffect "svc #0", "={x0},{x8},~{memory},~{cc}"(i64 172)"#
+                };
+                writeln!(self.output, "define internal i32 @{key}({{}} %unit) {{\n  %raw = call i64 {call}\n  %pid = trunc i64 %raw to i32\n  ret i32 %pid\n}}").unwrap();
+            } else {
+                let call = if x86 {
+                    r#"asm sideeffect "syscall", "={rax},0,{rdi},{rsi},~{rcx},~{r11},~{memory},~{cc}"(i64 35, ptr %time, ptr %time)"#
+                } else {
+                    r#"asm sideeffect "svc #0", "={x0},{x8},0,{x1},~{memory},~{cc}"(i64 101, ptr %time, ptr %time)"#
+                };
+                // Linux allows the request and remaining timespec to alias.
+                writeln!(
+                    self.output,
+                    r#"define internal {{}} @{key}(i32 %ms) {{
+  %time = alloca [2 x i64], align 8
+  %ns = getelementptr i64, ptr %time, i64 1
+  %wide = zext i32 %ms to i64
+  %seconds = udiv i64 %wide, 1000
+  %rem = urem i64 %wide, 1000
+  %nanos = mul i64 %rem, 1000000
+  store i64 %seconds, ptr %time
+  store i64 %nanos, ptr %ns
+  br label %sleep
+sleep:
+  %status = call i64 {call}
+  %interrupted = icmp eq i64 %status, -4
+  br i1 %interrupted, label %sleep, label %done
+done:
+  ret {{}} zeroinitializer
+}}"#
+                )
+                .unwrap();
+            }
+        } else {
+            return Err(unsupported(
+                at,
+                format!("{op} requires a supported OS target"),
+            ));
+        }
+        Ok(key)
+    }
+
     pub(super) fn entry_point(&mut self, target: &str, body: &str) {
+        if self.standalone {
+            self.output
+                .push_str("define i32 @eidos_main(i32 %argc, ptr %argv) {\n");
+            if self.symbols.contains("process.args") {
+                self.output.push_str("  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n");
+            }
+            self.output.push_str(body);
+            return;
+        }
         if self.symbols.contains("process.args") {
             let wide = target.contains("windows") || target.contains("mingw");
             let entry = if wide { "wmain" } else { "main" };
@@ -83,7 +184,7 @@ failure:
         let failure = out.wrap(false, "%error", "failed");
         let success = out.wrap(
             true,
-            if action == Action::Run {
+            if action.has_status() {
                 "%code"
             } else if action.has_text() {
                 "%value"

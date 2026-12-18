@@ -199,8 +199,10 @@ fn allocation(
             }
             match sym.origin {
                 Origin::Function => return Ok(Some(Instance::function(key, signature))),
+                Origin::Foreign if w.functions[&key].head.address_declaration() => {}
                 Origin::Builtin
-                    if crate::numeric::Numeric::lookup(&key).is_some()
+                    if crate::hardware::is_operation(&key)
+                        || crate::numeric::Numeric::lookup(&key).is_some()
                         || crate::numeric::Scalar::lookup(&key)
                             .is_some_and(|op| !op.allocates()) => {}
                 Origin::Builtin

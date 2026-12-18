@@ -111,10 +111,42 @@ fn indirect_callbacks_drop_shared_captures_on_failed_guards_and_early_returns() 
     }
 }
 
+fn native_instance(source: &str, budget: usize, expected: &str) -> Option<String> {
+    let driver = std::env::var_os("EIDOS_TEST_NATIVE")?;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.eidos");
+    let ir = dir.path().join("module.ll");
+    std::fs::write(&file, source).unwrap();
+    for action in ["run", "build"] {
+        let mut cmd = Command::new(&driver);
+        cmd.arg(action)
+            .arg(&file)
+            .arg("--specialization-budget")
+            .arg(budget.to_string());
+        if action == "build" {
+            cmd.args(["--emit", "llvm", "-o"]).arg(&ir);
+        }
+        let result = cmd.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{cmd:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if action == "run" {
+            assert_eq!(
+                String::from_utf8_lossy(&result.stdout)
+                    .replace("\r\n", "\n")
+                    .trim(),
+                expected.trim()
+            );
+        }
+    }
+    Some(std::fs::read_to_string(ir).unwrap())
+}
+
 #[test]
 fn equal_layouts_share_code_but_select_their_own_protocol_entries() {
-    let program = CheckedProgram::analyze(
-        r#"
+    let source = r#"
         Scale :: protocol(a: Type) { scale: a -> i32; }
         One :: union { One(i32) }
         Two :: union { Two(i32) }
@@ -124,9 +156,8 @@ fn equal_layouts_share_code_but_select_their_own_protocol_entries() {
         impl Scale(Three) { scale :: match { (Three(n)) => n + 3 } }
         sum :: a -> i32 where Scale(a) { (x) => scale(x) + scale(x) }
         main :: () => (sum(One(5)),sum(Two(5)),sum(Three(5)));
-    "#,
-    )
-    .unwrap();
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
     let expected = program.interpret("main").unwrap();
     assert_eq!(expected.trim(), "(12, 14, 16)");
     for budget in [0, 1, 3] {
@@ -140,23 +171,31 @@ fn equal_layouts_share_code_but_select_their_own_protocol_entries() {
             ir.matches(" = private constant [3 x ptr]").count(),
             3 - budget
         );
+        if let Some(ir) = native_instance(source, budget, &expected) {
+            assert_eq!(
+                ir.matches("define internal void @worker.").count(),
+                usize::from(budget < 3)
+            );
+            assert_eq!(
+                ir.matches(" = private constant [3 x ptr]").count(),
+                3 - budget
+            );
+        }
         run(unit, &expected);
     }
 }
 
 #[test]
 fn descriptors_preserve_constant_stack_and_reference_ownership_for_wide_returns() {
-    let program = CheckedProgram::analyze(
-        r#"
+    let source = r#"
         @tailrec
         loop :: i32 -> a -> (a,a,a,a) {
             (0,x) => (x,x,x,x),
             (n,x) => loop(n-1,x),
         }
         main :: () => (loop(1000000,[1,2]),loop(1000000,"abc"));
-    "#,
-    )
-    .unwrap();
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
     for budget in [0, 1, 4096] {
         let unit = unit(&program, budget);
         assert_eq!(
@@ -164,17 +203,18 @@ fn descriptors_preserve_constant_stack_and_reference_ownership_for_wide_returns(
             1
         );
         assert!(unit.source.contains("br label %again"));
-        run(
-            unit,
-            r#"(([1, 2], [1, 2], [1, 2], [1, 2]), ("abc", "abc", "abc", "abc"))"#,
-        );
+        let expected = r#"(([1, 2], [1, 2], [1, 2], [1, 2]), ("abc", "abc", "abc", "abc"))"#;
+        if let Some(ir) = native_instance(source, budget, expected) {
+            assert_eq!(ir.matches("define internal void @worker.").count(), 1);
+            assert!(ir.contains("br label %again"));
+        }
+        run(unit, expected);
     }
 }
 
 #[test]
 fn mutual_tail_calls_forward_result_storage_and_the_next_dictionary() {
-    let program = CheckedProgram::analyze(
-        r#"
+    let source = r#"
         @tailrec
         first :: i32 -> a -> (bool,a,a,a) {
             (0,x) => (true,x,x,x),
@@ -185,13 +225,16 @@ fn mutual_tail_calls_forward_result_storage_and_the_next_dictionary() {
             (n,x) => first(n-1,x),
         }
         main :: () => (first(1000001,[2]), second(1000001,"x"));
-    "#,
-    )
-    .unwrap();
+    "#;
+    let program = CheckedProgram::analyze(source).unwrap();
     for budget in [0, 4096] {
         let unit = unit(&program, budget);
         assert_eq!(unit.source.matches("musttail call void").count(), 2);
-        run(unit, r#"((false, [2], [2], [2]), (true, "x", "x", "x"))"#);
+        let expected = r#"((false, [2], [2], [2]), (true, "x", "x", "x"))"#;
+        if let Some(ir) = native_instance(source, budget, expected) {
+            assert_eq!(ir.matches("musttail call void").count(), 2);
+        }
+        run(unit, expected);
     }
 }
 
@@ -205,7 +248,9 @@ fn zero_budget_preserves_effects_higher_rank_arguments_and_debug_builds() {
         "twice :: (f,x) => f(f(x)); main :: () => twice(x => trace(x+1),40);",
     ] {
         let program = CheckedProgram::analyze(source).unwrap();
-        run(unit(&program, 0), &program.interpret("main").unwrap());
+        let expected = program.interpret("main").unwrap();
+        native_instance(source, 0, &expected);
+        run(unit(&program, 0), &expected);
     }
     let project = Project::open("examples/graph.eidos").unwrap();
     let program = project.analyze().unwrap();

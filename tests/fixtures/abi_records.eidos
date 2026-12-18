@@ -29,6 +29,12 @@ extern "C" reorder_batch: Batch ->{FFI} Batch;
     (Batch(rgb,a,p,b)) => unsafe { reorder_batch(Batch(cycle(rgb),b,pair(p),a)) },
 }
 
+@indirect extern "C" transform: usize -> i32 ->{FFI} i32;
+@vtable(1) @byRef extern "C" combine: usize -> Triple -> i32 ->{FFI} i32;
+@export pub invoke :: usize -> usize ->{FFI} i32 {
+    (address, receiver) => unsafe { combine(receiver, Triple(1, 2, 3), transform(address, 7)) },
+}
+
 extern "C" original: () ->{FFI} Record;
 extern "C" verify: Record ->{FFI} i32;
 main :: () => unsafe { verify(adjust(original())) };

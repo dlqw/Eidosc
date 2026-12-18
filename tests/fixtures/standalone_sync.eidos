@@ -1,0 +1,32 @@
+@tailrec
+increment :: Async.Atomic -> Async.Mutex(u64) -> i32 ->{IO} () {
+    (_, _, 0) => (),
+    (counter, protected, n) => {
+        _ := Async.fetchAdd(counter, 1);
+        _ := Async.modify(protected, value => (value + 1, ()));
+        increment(counter, protected, n - 1)
+    },
+}
+
+main :: () {
+    counter := Async.atomic(18446744073709551615);
+    protected := Async.mutex(0);
+    event := Async.condition();
+    before := Async.observe(event);
+    timeout := Async.waitForChange(event, before, 2);
+    _ := Async.notifyAll(event);
+    early := Async.waitForChange(event, before, 0);
+    _ := Async.fetchAdd(counter, 1);
+    both := Async.withTask(
+        token => increment(counter, protected, 10000),
+        task => {
+            _ := increment(counter, protected, 10000);
+            Async.await(task, Async.ForMillis(10000))
+        }
+    );
+    count := Async.modify(protected, n => (n, n));
+    old := Async.compareExchange(counter, 19999, 2);
+    prior := Async.compareExchange(counter, 20000, 7);
+    exchanged := Async.exchange(counter, 13);
+    (timeout, early, both, count, old, prior, exchanged, Async.load(counter))
+}

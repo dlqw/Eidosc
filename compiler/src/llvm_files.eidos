@@ -1,0 +1,351 @@
+// Raw file handles never leave these scoped adapters. Failure to open
+// releases the unused callback. A successful call consumes it exactly once.
+reader :: Llvm.Code -> Llvm.Code {
+    (code) => {
+        start := Llvm.declare(LlvmText.storage(code), "llvm.umin.i64", "i64", "i64, i64");
+        Llvm.snippet(start, "file_read.ll")
+    },
+}
+
+write :: LlvmAbi.Function -> Llvm.Code -> Text -> usize -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, file, i, checked) => {
+        value := LlvmAbi.variable(i);
+        start := Llvm.declare(code, "eidos_rt_write", "i32", "ptr, ptr, i64");
+        data := LlvmArrays.data(LlvmArrays.length(start, "%n", value), "%data", value);
+        result := Llvm.emit(
+            data,
+            [
+                "  %status = call i32 @eidos_rt_write(ptr ",
+                file,
+                ", ptr %data, i64 %n)\n  %ok = icmp ne i32 %status, 0\n"
+            ]
+        );
+        next := LlvmAbi.release(f, result, i)?;
+        match {
+            (true) => {
+                branch := Llvm.emit(
+                    next,
+                    ["  br i1 %ok, label %written, label %failure\nwritten:\n"]
+                );
+                done := LlvmAbi.ok(f, branch, "{} zeroinitializer")?;
+                LlvmAbi.fail(f, Llvm.emit(done, ["failure:\n"]), "%failed", "File.WriteFailed", [])
+            },
+            (false) => Ok(LlvmAbi.ret(f, next, "%ok")),
+        }(checked)
+    },
+}
+
+readError :: LlvmAbi.Function -> Llvm.Code -> Text -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, limit, true) => {
+        branch := Llvm.emit(
+            code,
+            [
+                "  %negative = icmp slt i64 ",
+                limit,
+                ", 0\n  br i1 %negative, label %invalid, label %failed\ninvalid:\n"
+            ]
+        );
+        bad := LlvmAbi.fail(f, branch, "%badCount", "File.InvalidCount", [])?;
+        LlvmAbi.fail(f, Llvm.emit(bad, ["failed:\n"]), "%badRead", "File.ReadFailed", [])
+    },
+    (f, code, _, false) => LlvmAbi.none(f, code),
+}
+
+validate :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, checked) => {
+        start := Llvm.declare(code, "eidos_rt_valid_prefix", "i64", "ptr, i64");
+        test := Llvm.emit(
+            start,
+            [
+                "  %n = call i64 @text.length(ptr %value)\n  %data = call ptr @text.data(ptr %value)\n",
+                "  %pos = call i64 @eidos_rt_valid_prefix(ptr %data, i64 %n)\n  %valid = icmp eq i64 %pos, %n\n  br i1 %valid, label %decoded, label %malformed\nmalformed:\n",
+                "  %work = call ptr @rc.release(ptr %value, ptr null)\n  call void @rc.drain(ptr %work)\n"
+            ]
+        );
+        fail := match {
+            (true) => LlvmAbi.fail(f, test, "%badText", "File.InvalidUtf8", ["i64 %pos"]),
+            (false) => Ok(Llvm.line(test, ["br label %failure"])),
+        }(checked)?;
+        Ok(Llvm.emit(fail, ["decoded:\n"]))
+    },
+}
+
+read :: LlvmAbi.Function -> Llvm.Code -> Text -> usize -> bool -> bool -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, file, i, checked, text) => {
+        (init, limit) := match {
+            (true) => (reader(code), "9223372036854775807"),
+            (false) if (LlvmAbi.repr(f, i) == "i64") => (reader(code), LlvmAbi.variable(i)),
+            (false) => (
+                Llvm.line(reader(code), ["%limit = sext i32 ", LlvmAbi.variable(i), " to i64"]),
+                "%limit"
+            ),
+        }(text);
+        result := Llvm.emit(
+            init,
+            [
+                "  %value = call ptr @file.read(ptr ",
+                file,
+                ", i64 ",
+                limit,
+                ", ptr null)\n  %ok = icmp ne ptr %value, null\n",
+                "  br i1 %ok, label %inspect, label %failure\nfailure:\n"
+            ]
+        );
+        failed := readError(f, result, limit, checked)?;
+        inspect := Llvm.emit(failed, ["inspect:\n"]);
+        next := match {
+            (true) => validate(f, inspect, checked),
+            (false) => Ok(inspect),
+        }(text)?;
+        match {
+            (true) => LlvmAbi.ok(f, next, "ptr %value"),
+            (false) => LlvmAbi.some(f, next, "ptr %value"),
+        }(checked)
+    },
+}
+
+tryClose :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        repr := LlvmAbi.out(f);
+        index := LlvmAbi.tag(f, LlvmAbi.result(f), "Ok")?;
+        next := Llvm.declare(code, "eidos_rt_try_close", "i32", "ptr");
+        call := LlvmCalls.apply(next, "%returned", repr, "%y", "ptr %file");
+        branch := Llvm.emit(
+            call,
+            [
+                "  %closed = call i32 @eidos_rt_try_close(ptr %file)\n  %close.failed = icmp eq i32 %closed, 0\n",
+                "  %returned.tag = extractvalue ",
+                repr,
+                " %returned, 0\n  %ok = icmp eq i32 %returned.tag, ",
+                show(index),
+                "\n",
+                "  %override = and i1 %close.failed, %ok\n  br i1 %override, label %discard, label %done\ndone:\n  ret ",
+                repr,
+                " %returned\ndiscard:\n"
+            ]
+        );
+        dropped := NativeRefs.reference(
+            LlvmAbi.context(f),
+            0,
+            false,
+            LlvmAbi.result(f),
+            "%returned",
+            branch
+        )?;
+        LlvmAbi.fail(f, dropped, "%closeError", "File.CloseFailed", [])
+    },
+}
+
+scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, checked) => {
+        name := LlvmAbi.name(f);
+        mode := match {
+            (_) if (Text.endsWith("Read", name)) => "0",
+            (_) if (Text.endsWith("Write", name)) => "1",
+            ("File.tryWithLock") => "3",
+            (_) => "2",
+        }(name);
+        init := LlvmArrays.data(LlvmArrays.length(code, "%n", "%x"), "%data", "%x");
+        open := match {
+            (true) => {
+                decl := Llvm.declare(init, "eidos_rt_try_open", "ptr", "ptr, i64, i32, ptr");
+                Llvm.emit(
+                    decl,
+                    [
+                        "  %slot = alloca i32\n  %file = call ptr @eidos_rt_try_open(ptr %data, i64 %n, i32 ",
+                        mode,
+                        ", ptr %slot)\n"
+                    ]
+                )
+            },
+            (false) => Llvm.line(
+                Llvm.declare(init, "eidos_rt_open", "ptr", "ptr, i64, i32"),
+                ["%file = call ptr @eidos_rt_open(ptr %data, i64 %n, i32 ", mode, ")"]
+            ),
+        }(checked);
+        released := LlvmAbi.release(f, open, 0)?;
+        test := Llvm.emit(
+            released,
+            [
+                "  %opened = icmp ne ptr %file, null\n  br i1 %opened, label %use, label %unopened\nunopened:\n"
+            ]
+        );
+        unused := LlvmAbi.release(f, test, 1)?;
+        failed := match {
+            (true) => LlvmAbi.mapped(
+                f,
+                Llvm.line(unused, ["%status = load i32, ptr %slot"]),
+                "%status",
+                "File.OpenFailed",
+                ["File.InvalidPath", "File.NotFound", "File.AlreadyExists", "File.PermissionDenied"]
+            ),
+            (false) => LlvmAbi.none(f, unused),
+        }(checked)?;
+        use := Llvm.emit(failed, ["use:\n"]);
+        match {
+            (true) => tryClose(f, use),
+            (false) => {
+                result := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
+                repr := Llvm.ty(LlvmAbi.context(f), 0, result)?;
+                call := LlvmCalls.apply(use, "%value", repr, "%y", "ptr %file");
+                end := Llvm.line(
+                    Llvm.declare(call, "eidos_rt_close", "void", "ptr"),
+                    ["call void @eidos_rt_close(ptr %file)"]
+                );
+                LlvmAbi.some(f, end, Text.concat([repr, " %value"]))
+            },
+        }(checked)
+    },
+}
+
+pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        name := LlvmAbi.name(f);
+        checked := Text.startsWith("File.try", name);
+        match {
+            (_) if (Text.startsWith("Console.", name)) => {
+                index := match {
+                    ("Console.readBytes") => "0",
+                    ("Console.writeBytes") => "1",
+                    (_) => "2",
+                }(name);
+                decl := Llvm.declare(code, "eidos_rt_stdio", "ptr", "i32");
+                init := Llvm.line(decl, ["%file = call ptr @eidos_rt_stdio(i32 ", index, ")"]);
+                match {
+                    ("0") => read(f, init, "%file", 0, false, false),
+                    (_) => write(f, init, "%file", 0, false),
+                }(index)
+            },
+            ("File.foldBytes") => foldBytes(f, code, false),
+            ("File.tryFoldBytes") => foldBytes(f, code, true),
+            (_) if (Text.contains("With", name) || Text.contains("with", name)) => scope(
+                f,
+                code,
+                checked
+            ),
+            (_) if (Text.contains("Write", name) || Text.contains("write", name)) => write(
+                f,
+                code,
+                "%x",
+                1,
+                checked
+            ),
+            (_) if (Text.contains("Read", name) || Text.contains("read", name)) => read(
+                f,
+                code,
+                "%x",
+                1,
+                checked,
+                Text.endsWith("Text", name)
+            ),
+            (_) => Err(Llvm.failure(0, name)),
+        }(name)
+    },
+}
+
+// Keep only the current accumulator and callback alive between reads.
+// The callback can store a chunk in the next accumulator, so ownership
+// of each non-empty buffer passes to the callback on the indirect path.
+foldBytes :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, checked) => {
+        ctx := LlvmAbi.context(f);
+        t := LlvmAbi.input(f, 3);
+        repr := LlvmAbi.repr(f, 3);
+        out := match {
+            (true) => LlvmAbi.out(f),
+            (false) => repr,
+        }(checked);
+        start := match {
+            (true) => Llvm.line(reader(code), ["%count = freeze i64 %y"]),
+            (false) => Llvm.line(reader(code), ["%count = sext i32 %y to i64"]),
+        }(checked);
+        test := Llvm.emit(
+            start,
+            [
+                "  %positive = icmp sgt i64 %count, 0\n  br label %test\ntest:\n",
+                "  %acc = phi ",
+                repr,
+                " [ %w, %entry ], [ %next, %continue ]\n  br i1 %positive, label %read, label %failure\nread:\n",
+                "  %value = call ptr @file.read(ptr %x, i64 %count, ptr null)\n  %missing = icmp eq ptr %value, null\n  br i1 %missing, label %failure, label %inspect\ninspect:\n",
+                "  %n = call i64 @text.length(ptr %value)\n  %empty = icmp eq i64 %n, 0\n  br i1 %empty, label %eof, label %step\nstep:\n"
+            ]
+        );
+        dup := NativeRefs.reference(ctx, 0, true, LlvmAbi.input(f, 2), "%z", test)?;
+        partial := LlvmCalls.apply(
+            dup,
+            "%partial",
+            "{ptr, ptr}",
+            "%z",
+            Text.concat([repr, " %acc"])
+        );
+        step := LlvmCalls.apply(partial, "%result", out, "%partial", "ptr %value");
+        progress := match {
+            (true) => {
+                ok := LlvmAbi.tag(f, LlvmAbi.result(f), "Ok")?;
+                check := Llvm.emit(
+                    step,
+                    [
+                        "  %tag = extractvalue ",
+                        out,
+                        " %result, 0\n  %ok = icmp eq i32 %tag, ",
+                        show(ok),
+                        "\n  br i1 %ok, label %continue, label %abort\nabort:\n"
+                    ]
+                );
+                stop := LlvmAbi.close(f, check, "%result", [2])?;
+                Ok(
+                    Llvm.emit(
+                        stop,
+                        [
+                            "continue:\n  %next = extractvalue ",
+                            out,
+                            " %result, ",
+                            show(ok + 1),
+                            ", 0\n"
+                        ]
+                    )
+                )
+            },
+            (false) => Ok(
+                Llvm.emit(
+                    step,
+                    ["  br label %continue\ncontinue:\n  %next = freeze ", repr, " %result\n"]
+                )
+            ),
+        }(checked)?;
+        end := Llvm.emit(
+            progress,
+            [
+                "  br label %test\neof:\n  %last = call ptr @rc.release(ptr %value, ptr null)\n  call void @rc.drain(ptr %last)\n"
+            ]
+        );
+        clean := LlvmAbi.release(f, end, 2)?;
+        arg := Text.concat([repr, " %acc"]);
+        done := match {
+            (true) => LlvmAbi.ok(f, clean, arg),
+            (false) => LlvmAbi.some(f, clean, arg),
+        }(checked)?;
+        release := NativeRefs.reference(ctx, 0, false, t, "%acc", Llvm.emit(done, ["failure:\n"]))?;
+        failed := LlvmAbi.release(f, release, 2)?;
+        match {
+            (true) => {
+                branch := Llvm.emit(
+                    failed,
+                    ["  br i1 %positive, label %failed, label %invalid\nfailed:\n"]
+                );
+                bad := LlvmAbi.fail(f, branch, "%readError", "File.ReadFailed", [])?;
+                LlvmAbi.fail(
+                    f,
+                    Llvm.emit(bad, ["invalid:\n"]),
+                    "%countError",
+                    "File.InvalidCount",
+                    []
+                )
+            },
+            (false) => LlvmAbi.none(f, failed),
+        }(checked)
+    },
+}

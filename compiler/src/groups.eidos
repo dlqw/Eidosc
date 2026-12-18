@@ -1,0 +1,248 @@
+// Predeclare a whole recursive component with one set of monotypes,
+// and generalize only when all its equations and literals have settled.
+Definition :: union { Definition(Library.Decl, Ty.Type, Array(Ty.Bound), Dict.Map(Text, Ty.Type)) }
+
+Group :: union { Group(Catalog.World, Solve.Solver, Array(Definition)) }
+
+pub Checked :: union { Checked(Catalog.World, Dict.Map(Text, Typed.Definition)) }
+
+pub bound :: Array(Text) -> Tree.Node -> Array(Text) {
+    (items, Tree.Node(Tree.Bind, _, _, name, _)) => Array.append(items, name),
+    (items, node) => fold(bound, items, Tree.parts(node)),
+}
+
+statement :: (Array(Text), Array(Text)) -> Tree.Node -> (Array(Text), Array(Text)) {
+    ((locals, edges), node) => {
+        found := references(locals, edges, node);
+        match {
+            (Tree.Let) => (bound(locals, Kind.child(node, 0)), found),
+            (_) => (locals, found),
+        }(Tree.form(node))
+    },
+}
+
+pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
+    (locals, edges, node) => {
+        name := Tree.value(node);
+        match {
+            (Tree.Quote) => edges,
+            (Tree.Block) => {
+                (_, found) := fold(statement, (locals, edges), Tree.parts(node));
+                found
+            },
+            (Tree.Branch) => fold(
+                references(bound(locals, Kind.child(node, 0))),
+                edges,
+                Array.drop(1, Tree.parts(node))
+            ),
+            (kind) if (
+                (kind == Tree.Variable || kind == Tree.MethodCall) && Array.any(
+                    x => x == name,
+                    locals
+                ) == false
+            ) => fold(references(locals), Array.append(edges, name), Tree.parts(node)),
+            (_) => fold(references(locals), edges, Tree.parts(node)),
+        }(Tree.form(node))
+    },
+}
+
+pub order :: Array(Library.Decl) -> Array(Array(Text)) {
+    (decls) => {
+        table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), decls);
+        edges := Dict.mapValues(
+            fn(_, d) {
+                Ty.unique(filter(Dict.contains(table), references([], [], Library.node(d))))
+            },
+            table
+        );
+        Components.order(edges)
+    },
+}
+
+prepare :: Group -> Library.Decl -> Group {
+    (Group(world, s, defs), d) => {
+        node := Library.node(d);
+        (next, env, ty, bs) := match {
+            (Some(t)) => Solve.instantiateNames(s, Ty.strip(t), Ty.requires(node)),
+            (None) => {
+                (state, ty) := Infer.prototype(Typing.empty(s), Catalog.arity(node), Ty.Hole);
+                (Typing.solver(state), Dict.empty(), ty, [])
+            },
+        }(Ty.signature(node));
+        pending := Catalog.define(world, d, Catalog.Scheme(ty, bs));
+        Group(pending, next, Array.append(defs, Definition(d, ty, bs, env)))
+    },
+}
+
+check :: Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.State))) -> Definition -> Result(
+    Driver.Failure,
+    (Expand.Pass, Solve.Solver, Array((Definition, Typing.State)))
+) {
+    (world, (pass, s, items), Definition(d, t, bs, vars)) => {
+        scope := Typing.staged(pass, Typing.start(world, d, vars));
+        node := Library.node(d);
+        _ := Regions.validate(world, d)?;
+        state := Infer.arms(scope, Typing.empty(s), node, t, Ty.signature(node) != None)?;
+        def := ByValue.rewrite(world, d, state, node)?;
+        Ok(
+            (
+                ByValue.advance(pass, state),
+                Typing.solver(state),
+                Array.append(items, (Definition(Expand.body(d, def), t, bs, vars), state))
+            )
+        )
+    },
+}
+
+numbers :: Solve.Solver -> (Definition, Typing.State) -> Result(Driver.Failure, Solve.Solver) {
+    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, _))) => Array.tryFold(
+        Numbers.finish(d),
+        s,
+        nums
+    ),
+}
+
+requirements :: (Definition, Typing.State) -> Array(Ty.Bound) {
+    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _))) => fold(
+        Array.append,
+        bs,
+        required
+    ),
+}
+
+publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.State) -> Result(
+    Driver.Failure,
+    Checked
+) {
+    (
+        s,
+        requirements,
+        Checked(world, types),
+        (Definition(d, t, bs, vars), Typing.State(_, _, _, _, facts))
+    ) => {
+        node := Library.node(d);
+        scope := Typing.start(world, d, vars);
+        _ := Result.mapError(Typing.report(scope, node), Solve.ensureGeneric(s, vars))?;
+        ty := Solve.resolve(s, t);
+        (rows, needs) := Array.partition(Ty.inclusion, requirements);
+        bounds := Result.mapError(
+            Typing.report(scope, node),
+            Constraints.infer(
+                world,
+                s,
+                ty,
+                bs,
+                Array.sortBy(Ty.describe, needs),
+                Ty.signature(node) != None
+            )
+        )?;
+        next := Catalog.define(
+            world,
+            d,
+            Signatures.generalize(ty, fold(Array.append, bounds, map(Constraints.resolve(s), rows)))
+        );
+        resolved := Finalize.check(scope, s, node, ty, Ty.signature(node) != None, facts)?;
+        Ok(
+            Checked(
+                next,
+                Dict.insert(types, Library.key(d), Typed.make(d, node, ty, bounds, resolved))
+            )
+        )
+    },
+}
+
+component :: (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Expand.Pass, Checked)) {
+    ((pass, Checked(world, types)), keys) => {
+        decls := Array.filterMap(key => Option.map(Catalog.decl, Catalog.get(world, key)), keys);
+        group := fold(prepare, Group(world, Solve.empty(), []), decls);
+        match {
+            (Group(env, s, defs)) => {
+                (after, next, items) := Array.tryFold(check(env), (pass, s, []), defs)?;
+                solved := Array.tryFold(numbers, next, items)?;
+                required := Array.flatMap(requirements, items);
+                Ok((after, Array.tryFold(publish(solved, required), Checked(world, types), items)?))
+            },
+        }(group)
+    },
+}
+
+pub analyze :: Resolve.Program -> Result(Driver.Failure, Checked) {
+    (program) => checkProgram(program, false),
+}
+
+pub checkProgram :: Resolve.Program -> bool -> Result(Driver.Failure, Checked) {
+    (program, withLibrary) => {
+        (_, checked) := staged(program, withLibrary)?;
+        Ok(checked)
+    },
+}
+
+pub staged :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, Checked)) {
+    (Resolve.Program(index, decls, pass), withLibrary) => {
+        needs := Array.any(
+            d => Library.executable(d, withLibrary) && Constants.required(Library.node(d)),
+            decls
+        );
+        (after, result) := solveProgram(Resolve.Program(index, decls, pass), withLibrary || needs)?;
+        match {
+            (true) => Ok((after, Constants.materialize(result, withLibrary)?)),
+            (false) => Ok((after, result)),
+        }(needs)
+    },
+}
+
+solveProgram :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, Checked)) {
+    (Resolve.Program(index, decls, pass), withLibrary) => {
+        world := Instances.validate(Catalog.build(Resolve.Program(index, decls, pass))?)?;
+        _ := Array.tryMap(Boundary.validate(world), decls)?;
+        functions := filter(
+            d => Library.executable(d, withLibrary) && Tree.form(Library.node(d)) == Tree.Function,
+            decls
+        );
+        (after, checked) := Array.tryFold(
+            component,
+            (pass, Checked(world, Dict.empty())),
+            order(functions)
+        )?;
+        match {
+            (Checked(resolved, items)) => {
+                (done, methods) := Methods.validate(after, resolved, withLibrary)?;
+                Ok(
+                    (
+                        done,
+                        Checked(
+                            resolved,
+                            fold(
+                                match {
+                                    (m, (key, d)) => Dict.insert(m, key, d),
+                                },
+                                items,
+                                methods
+                            )
+                        )
+                    )
+                )
+            },
+        }(checked)
+    },
+}
+
+pub describe :: Resolve.Program -> Result(Driver.Failure, Text) {
+    (program) => {
+        checked := analyze(program)?;
+        match {
+            (Checked(world, types)) => {
+                lines := Array.filterMap(
+                    key => Option.map(
+                        sym => Text.concat(
+                            [key, " :: ", Signatures.render(Catalog.scheme(sym)), "\n"]
+                        ),
+                        Catalog.get(world, key)
+                    ),
+                    Dict.keys(types)
+                );
+                Ok(Text.concat(lines))
+            },
+        }(checked)
+    },
+}

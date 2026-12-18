@@ -1,0 +1,207 @@
+// All native callers share an immutable snapshot of the quantified
+// field requirements. A new demand causes the compiler to replan them.
+pub Context :: union { Context(Layout.Context, Adapters.Table) }
+
+pub of :: Context -> Layout.Context {
+    (Context(layout, _)) => layout,
+}
+
+pub world :: Context -> Catalog.World {
+    (ctx) => Layout.world(of(ctx)),
+}
+
+pub open :: Context -> bool {
+    (Context(_, table)) => Array.isEmpty(Adapters.entries(table)) == false,
+}
+
+pub slots :: Context -> Ty.Type -> Array(Ty.Type) {
+    (Context(_, table), scheme) => Adapters.get(table, scheme) orelse [],
+}
+
+@tailrec
+budget :: List((Ty.Type, usize)) -> usize -> bool {
+    (Nil, _) => true,
+    (_, 0) => false,
+    (Cons((_, n), _), _) if (n > 128) => false,
+    (Cons((t, n), rest), left) => budget(
+        fold(fn(xs, x) { Cons((x, n + 1), xs) }, rest, Ty.children(t)),
+        left - 1
+    ),
+}
+
+pub check :: usize -> Ty.Type -> Result(Ir.Error, ()) {
+    (at, t) => Shape.ensure(
+        at,
+        "type expansion limit exceeded during specialization",
+        budget(Cons((t, 0), Nil), 4096)
+    ),
+}
+
+pub graph :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
+    (ctx, at, t) => Option.toResult(
+        Ir.Invalid(at, "missing graph storage signature"),
+        Layout.storage(world(ctx), t)
+    ),
+}
+
+pub tag :: Context -> usize -> Ty.Type -> Text -> Result(Ir.Error, usize) {
+    (ctx, at, t, key) => {
+        d := Option.toResult(Ir.Invalid(at, "unknown union"), Catalog.data(world(ctx), Ty.root(t)))?;
+        names := map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), Layout.variants(d));
+        Option.toResult(
+            Ir.Invalid(at, Text.concat(["unknown variant ", key])),
+            Option.map(
+                match {
+                    ((i, _)) => i,
+                },
+                Array.find(
+                    match {
+                        ((_, n)) => n == key,
+                    },
+                    Array.mapIndexed(fn(i, n) { (i, n) }, names)
+                )
+            )
+        )
+    },
+}
+
+// Arrows mentioned only inside the declaration still need a table if
+// they share parameters with the owner. A phantom parameter does not.
+stored :: Context -> Adapters.Table -> Ty.Type -> Array((Ty.Type, Array(Ty.Type))) {
+    (ctx, table, t) => {
+        vars := Ty.variables(t);
+        body := Ty.transform(
+            match {
+                (Ty.Arrow(_, _, _)) => Some(Ty.unit()),
+                (_) => None,
+            },
+            t
+        );
+        params := Ty.variables(body);
+        candidates := filter(
+            match {
+                ((arrow, _)) => {
+                    ids := Ty.variables(arrow);
+                    Array.isEmpty(Solve.diff(ids, vars)) && Array.any(
+                        x => Array.any(y => x == y, params),
+                        ids
+                    )
+                },
+            },
+            Adapters.entries(table)
+        );
+        match {
+            (true) => [],
+            (false) => match {
+                (Ok(Conversions.ShapeInfo(arrows, _, _, false))) => filter(
+                    match {
+                        ((a, _)) => Array.any(
+                            match {
+                                ((x, _)) => a == x,
+                            },
+                            arrows
+                        ),
+                    },
+                    candidates
+                ),
+                (_) => candidates,
+            }(Conversions.analyze(ctx, 0, None, t, t)),
+        }(Array.isEmpty(candidates))
+    },
+}
+
+quantified :: Context -> Ty.Type -> bool {
+    (ctx, t) => match {
+        (Ok(Conversions.ShapeInfo(_, items, _, deferred))) => deferred || Array.isEmpty(items) == false,
+        (_) => false,
+    }(Conversions.analyze(ctx, 0, None, t, t)),
+}
+
+pub physical :: Context -> Adapters.Table -> Ty.Type -> Ty.Type {
+    (_, _, Ty.Var(_)) => Ty.Name("#empty"),
+    (_, table, Ty.Arrow(a, e, b)) => {
+        t := Ty.Arrow(a, e, b);
+        Option.map(Adapters.product, Adapters.get(table, t)) orelse t
+    },
+    (ctx, table, Ty.Tuple(xs)) => Ty.Tuple(map(field(ctx, table), xs)),
+    (ctx, table, Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(xs))) => Adapters.product(
+        map(field(ctx, table), xs)
+    ),
+    (ctx, table, t) if (Ty.root(t) == "#fields" || Adapters.metadata(t) != None) => t,
+    (ctx, table, Ty.Apply(head, arg)) => {
+        t := Ty.Apply(head, arg);
+        match {
+            (Some(_)) if (open(ctx) || Array.isEmpty(Adapters.entries(table)) == false) => match {
+                (true) => t,
+                (false) => {
+                    fields := stored(ctx, table, t);
+                    repr := Ty.applied(Ty.root(t), map(physical(ctx, table), Ty.arguments(t)));
+                    match {
+                        (true) => Ty.Apply(repr, Adapters.seal(t, fields)),
+                        (false) => repr,
+                    }(Array.isEmpty(fields) == false || (open(ctx) && quantified(ctx, t)))
+                },
+            }(Array.isEmpty(Ty.variables(t))),
+            (_) => Ty.apply(physical(ctx, table, head), physical(ctx, table, arg)),
+        }(Catalog.data(world(ctx), Ty.root(t)))
+    },
+    (_, _, t) => t,
+}
+
+field :: Context -> Adapters.Table -> Ty.Type -> Ty.Type {
+    (ctx, _, Ty.Forall(names, t)) => Adapters.product(slots(ctx, Ty.Forall(names, t))),
+    (ctx, table, t) => physical(ctx, table, t),
+}
+
+pub fields :: Context -> Library.Decl -> Ty.Type -> Tree.Node -> Array(Ty.Type) {
+    (ctx, d, t, v) => match {
+        (Some((original, table))) => map(field(ctx, table), Constraints.fields(d, original, v)),
+        (None) => map(
+            match {
+                (Ty.Forall(names, ty)) => Adapters.product(slots(ctx, Ty.Forall(names, ty))),
+                (ty) if (Ty.quantified(ty)) => physical(ctx, Adapters.empty(), ty),
+                (ty) => ty,
+            },
+            Constraints.fields(d, t, v)
+        ),
+    }(Adapters.metadata(t)),
+}
+
+// A four-byte head follows the tag at byte 28. Only the Cons slot
+// is packed, so the tail pointer starts at aligned byte 32.
+pub compact :: Ty.Type -> bool {
+    (Ty.Apply(Ty.Name("List"), item)) => Ty.root(item) == "f32" || (
+        Constraints.integer(item) && Integers.width(item) >= 17 && Integers.width(item) <= 32
+    ),
+    (_) => false,
+}
+
+pub payload :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
+    (ctx, at, t) => {
+        missing := Ir.Invalid(at, Text.concat(["no layout for ", Ty.render(t)]));
+        d := Option.toResult(missing, Catalog.data(world(ctx), Ty.root(t)))?;
+        cases := map(
+            fn(v) {
+                slot := Ty.Tuple(fields(ctx, d, t, v));
+                match {
+                    (true) => Ty.Apply(Ty.Name("#packed"), slot),
+                    (false) => slot,
+                }(compact(t) && Tree.value(v) == "Cons")
+            },
+            Layout.variants(d)
+        );
+        Ok(Ty.Tuple(fold(Array.append, [Ty.Name("i32")], cases)))
+    },
+}
+
+pub entry :: Context -> Adapters.Table -> Ty.Type -> Ty.Type {
+    (ctx, table, Ty.Arrow(x, e, result)) => {
+        out := match {
+            (Some(xs)) => Adapters.product(xs),
+            (None) if (Ty.isArrow(result)) => entry(ctx, table, result),
+            (None) => result,
+        }(Adapters.get(table, result));
+        Ty.Arrow(x, e, out)
+    },
+    (ctx, table, t) => physical(ctx, table, t),
+}

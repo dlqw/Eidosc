@@ -1,0 +1,122 @@
+pub Action :: union { Done(Value.Data), Call(Eval.Site, Value.Target, Array(Value.Data)) }
+
+pub apply :: Eval.Site -> Value.Data -> Value.Data -> Result(Eval.Error, Action) {
+    (site, Value.Function(target, held), arg) => Ok(Call(site, target, Array.append(held, arg))),
+    (site, _, _) => Err(Eval.fault(site, "expected a function")),
+}
+
+pub specialize :: Frame.Code -> Ir.Callee -> Ir.Callee {
+    (code, Ir.Callee(key, sig, mode)) => Ir.Callee(key, Ty.rename(Frame.bindings(code), sig), mode),
+}
+
+pub lifted :: Eval.Context -> Eval.Site -> Frame.Code -> Text -> Array(Value.Data) -> Array(Ty.Type) -> Result(
+    Eval.Error,
+    Value.Target
+) {
+    (ctx, site, code, key, captures, types) => {
+        body := Option.toResult(
+            Eval.fault(site, "missing lifted body"),
+            Dict.get(Ir.bodies(Eval.program(ctx)), key)
+        )?;
+        sig := Ty.rename(Frame.bindings(code), Ir.signature(body));
+        Ok(Value.Lifted(key, sig, Ir.arity(body), captures, types))
+    },
+}
+
+pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instruction -> Array(
+    Value.Data
+) -> Result(Eval.Error, (Eval.State, Action)) {
+    (ctx, site, state, code, Ir.Instruction(pos, dst, op, operands, _), args) => {
+        first := Value.at(args, 0);
+        second := Value.at(args, 1);
+        t := Frame.ty(code, dst);
+        source := Frame.ty(code, Ir.reg(Array.get(operands, 0) orelse Ir.Take(0)));
+        match {
+            (Ir.Literal(text)) => {
+                amount := match {
+                    (true) => Text.byteLength(text) - 2,
+                    (false) => 0,
+                }(Eval.constant(ctx) && Ty.root(t) == "Text");
+                next := Eval.spend(site, state, amount)?;
+                v := Result.mapError(Eval.fault(site), Value.literal(text, t))?;
+                Ok((next, Done(v)))
+            },
+            (Ir.Tuple) => Ok((state, Done(Value.Product(args)))),
+            (Ir.Elements) => Ok((state, Done(Value.Elements(args)))),
+            (Ir.Vector) => Ok((state, Done(Value.Vector(args)))),
+            (Ir.Construct(tag, _)) => Ok((state, Done(Value.Tag(tag, args)))),
+            (Ir.Project(_, i)) => {
+                value := Option.toResult(
+                    Eval.fault(site, "invalid field projection"),
+                    Array.get(Value.fields(first), i)
+                )?;
+                Ok((state, Done(value)))
+            },
+            (Ir.Binary(name)) => {
+                (next, v) := Eval.binary(ctx, site, state, name, source, first, second)?;
+                Ok((next, Done(v)))
+            },
+            (Ir.Negate) => Ok(
+                (state, Done(Result.mapError(Eval.fault(site), Arithmetic.negate(t, first))?))
+            ),
+            (Ir.Apply) => Ok((state, apply(site, first, second)?)),
+            (Ir.Direct(c)) => Ok(
+                (state, Call(site, Value.Global(specialize(code, c), Array.size(args)), args))
+            ),
+            (Ir.Partial(c)) => {
+                callee := specialize(code, c);
+                (key, sig) := match {
+                    (Ir.Callee(n, s, _)) => (n, s),
+                }(callee);
+                (_, n, _) := Result.mapError(
+                    _ => Eval.fault(site, "invalid partial application"),
+                    Dispatch.resolve(Eval.world(ctx), pos, key, sig)
+                )?;
+                Ok((state, Done(Value.Function(Value.Global(callee, n), args))))
+            },
+            (Ir.Closure(key)) => {
+                types := map(v => Frame.ty(code, Ir.reg(v)), operands);
+                target := lifted(ctx, site, code, key, args, types)?;
+                Ok((state, Done(Value.Function(target, []))))
+            },
+            (Ir.Invoke(key, _)) => {
+                child := Option.toResult(
+                    Eval.fault(site, "missing invoked body"),
+                    Dict.get(Ir.bodies(Eval.program(ctx)), key)
+                )?;
+                n := Array.size(args) - Ir.arity(child);
+                types := map(v => Frame.ty(code, Ir.reg(v)), Array.take(n, operands));
+                target := lifted(ctx, site, code, key, Array.take(n, args), types)?;
+                Ok((state, Call(site, target, Array.drop(n, args))))
+            },
+            (Ir.Pack(Ir.Dictionary(name, _, _))) if (source == t) => Ok((state, Done(first))),
+            (Ir.Pack(Ir.Dictionary(name, _, _))) => {
+                dict := Result.mapError(
+                    _ => Eval.fault(site, "invalid dictionary"),
+                    Dispatch.dictionary(Eval.world(ctx), pos, name, source)
+                )?;
+                Ok((state, Done(Value.Packed(first, dict))))
+            },
+            (Ir.TypeName) => Ok((state, Done(Value.String(Ty.render(source))))),
+            (Ir.Quoted(prefix, template, names)) => {
+                call := Eval.invocation(ctx, site)?;
+                (next, node) := Hygiene.instantiate(
+                    call,
+                    state,
+                    site,
+                    prefix,
+                    template,
+                    names,
+                    args
+                )?;
+                Ok((next, Done(Value.Syntax(node))))
+            },
+            (Ir.Instantiate) => {
+                v := Result.mapError(Eval.fault(site), Instantiate.value(Eval.world(ctx), first, t))?;
+                Ok((state, Done(v)))
+            },
+            (Ir.Widen) => Ok((state, Done(first))),
+            (Ir.Quantify) => Ok((state, Done(first))),
+        }(op)
+    },
+}

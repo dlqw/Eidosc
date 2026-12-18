@@ -7,6 +7,11 @@
 #include <windows.h>
 #include <process.h>
 #define YIELD() SwitchToThread()
+#elif defined(EIDOS_STANDALONE_TEST)
+// The Linux cross regression links only this test object and the Eidos
+// runtime. Use its thread ABI and keep the same concurrent assertions.
+#define YIELD() __atomic_signal_fence(__ATOMIC_SEQ_CST)
+#define abort() __builtin_trap()
 #else
 #include <pthread.h>
 #include <sched.h>
@@ -29,6 +34,7 @@ static Status answer;
 
 static _Atomic bool fail_next;
 void arm_failure(void) { atomic_store(&fail_next, true); }
+#ifndef EIDOS_STANDALONE_TEST
 void *observed_alloc(size_t size) {
     if (atomic_exchange(&fail_next, false)) return NULL;
     void *p = malloc(size);
@@ -39,6 +45,7 @@ void observed_free(void *p) {
     if (p) ++releases;
     free(p);
 }
+#endif
 
 bool save_token(uint64_t token) {
     saved = token;
@@ -67,6 +74,19 @@ static Thread start(unsigned (__stdcall *fn)(void *)) {
 static void join(Thread thread) {
     if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) abort();
     CloseHandle(thread);
+}
+#elif defined(EIDOS_STANDALONE_TEST)
+typedef uintptr_t Thread;
+extern Thread eidos_launch(void *(*)(void *), void *);
+extern void eidos_join(Thread);
+#define THREAD_FN(name) static void *name(void *arg)
+static Thread start(void *(*fn)(void *)) {
+    Thread thread = eidos_launch(fn, NULL);
+    if (!thread) abort();
+    return thread;
+}
+static void join(Thread thread) {
+    eidos_join(thread);
 }
 #else
 typedef pthread_t Thread;
@@ -143,7 +163,11 @@ static bool run_contended(void) {
     return removed == 1 && !ed_dispatch(saved, 5).ok;
 }
 
+#ifdef EIDOS_STANDALONE_TEST
+#define CHECK(x) do { if (!(x)) return 0; } while (0)
+#else
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "callback check failed on line %d\n", __LINE__); return 0; } } while (0)
+#endif
 
 int32_t verify_callbacks(void) {
 #ifdef OBSERVE_RC

@@ -1,0 +1,101 @@
+// Notifications replace the workspace atomically. A query observes the
+// same version of every open document used to publish its diagnostics.
+State :: union { New, Running(Editor.Documents, Editor.Sessions, LspReports.Published), Stopped }
+
+pub Service :: union {
+    Service(
+        Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Value ->{IO} Result(Text, Text)
+    )
+}
+
+log :: Text -> Text {
+    (s) => Rpc.notify(
+        "window/logMessage",
+        Rpc.object([("type", "1"), ("message", Text.jsonString(s))])
+    ),
+}
+
+notify :: State -> Text -> Json.Value ->{IO} (State, Array(Text), Option(bool)) {
+    (Stopped, "exit", _) => (Stopped, [], Some(true)),
+    (state, "exit", _) => (state, [], Some(false)),
+    (Running(docs, sessions, old), method, params) => match {
+        (Err(e)) => (Running(docs, sessions, old), [log(e)], None),
+        (Ok(None)) => (Running(docs, sessions, old), [], None),
+        (Ok(Some(next))) => {
+            projects := Editor.projects(next, sessions);
+            (after, notes) := LspReports.refresh(next, projects, old);
+            (Running(next, projects, after), notes, None)
+        },
+    }(Editor.apply(docs, method, params)),
+    (state, _, _) => (state, [], None),
+}
+
+query :: Service -> Editor.Documents -> Editor.Sessions -> Text -> Json.Value ->{IO} Result(
+    Text,
+    Text
+) {
+    (Service(ask), docs, sessions, method, params) => {
+        id := Editor.id(params)?;
+        ask(docs, sessions, id, method, params)
+    },
+}
+
+dispatch :: Service -> State -> Rpc.Message ->{IO} (State, Array(Text), Option(bool)) {
+    (_, state, Rpc.Malformed) => (state, [Rpc.error("null", -32700, "Parse error")], None),
+    (_, state, Rpc.Invalid(id)) => (state, [Rpc.error(id, -32600, "Invalid Request")], None),
+    (_, state, Rpc.Note(method, params)) => notify(state, method, params),
+    (_, New, Rpc.Request(id, "initialize", params)) => (
+        Running(Editor.init(params), Editor.Sessions(Dict.empty()), LspReports.empty()),
+        [Rpc.reply(id, Rpc.capabilities())],
+        None
+    ),
+    (_, New, Rpc.Request(id, _, _)) => (
+        New,
+        [Rpc.error(id, -32002, "Server not initialized")],
+        None
+    ),
+    (_, Stopped, Rpc.Request(id, _, _)) => (
+        Stopped,
+        [Rpc.error(id, -32600, "Invalid Request")],
+        None
+    ),
+    (_, state, Rpc.Request(id, "initialize", _)) => (
+        state,
+        [Rpc.error(id, -32600, "Invalid Request")],
+        None
+    ),
+    (_, _, Rpc.Request(id, "shutdown", _)) => (Stopped, [Rpc.reply(id, "null")], None),
+    (service, Running(docs, sessions, old), Rpc.Request(id, method, params)) => {
+        reply := match {
+            (false) => Rpc.error(id, -32601, "Method not found"),
+            (true) => match {
+                (Err(e)) => Rpc.error(id, -32602, e),
+                (Ok(value)) => Rpc.reply(id, value),
+            }(query(service, docs, sessions, method, params)),
+        }(Rpc.supports(method));
+        (Running(docs, sessions, old), [reply], None)
+    },
+}
+
+pub format :: Editor.Documents -> Text -> Result(Text, Text) {
+    (docs, id) => match {
+        (None) => Err("file not open"),
+        (Some(Editor.Buffer(_, _, doc))) => {
+            s := LspText.text(doc);
+            match {
+                (Ok(formatted)) if (formatted != s) => Ok(
+                    Rpc.array([LspText.edit(doc, 0, Text.byteLength(s), formatted)])
+                ),
+                (_) => Ok("[]"),
+            }(Format.source(Source.fromText(id, s)))
+        },
+    }(Editor.buffer(docs, id)),
+}
+
+pub serve :: Service ->{IO} Process.Status {
+    (service) => match {
+        (Ok(true)) => Process.status(0),
+        (Ok(false)) => Process.status(1),
+        (Err(e)) => Driver.finish(Err(Driver.Failure(1, e))),
+    }(RpcWire.serve(dispatch(service), New)),
+}

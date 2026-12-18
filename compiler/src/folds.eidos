@@ -1,0 +1,117 @@
+// A local callback can bypass heap storage only when every use is the
+// callback operand of a saturated loop. A returned callback still escapes.
+contains :: usize -> Array(Ir.Operand) -> bool {
+    (r, vs) => Array.any(v => Ir.reg(v) == r, vs),
+}
+
+sent :: usize -> Ir.Edge -> bool {
+    (r, Ir.Edge(_, args, _)) => contains(r, args),
+}
+
+escapes :: usize -> Ir.End -> bool {
+    (r, Ir.Return(v)) => Ir.reg(v) == r,
+    (r, Ir.Jump(edge)) => sent(r, edge),
+    (r, Ir.Branch(_, v, a, b)) => Ir.reg(v) == r || sent(r, a) || sent(r, b),
+    (_, _) => false,
+}
+
+pub loop :: Ir.Callee -> Option((Text, usize)) {
+    (Ir.Callee("map", _, Ir.Static("#impl.Functor(List).map"))) => Some(("#list.map", 1)),
+    (Ir.Callee("mapEffect", _, Ir.Static("#impl.Traverse(List).mapEffect"))) => Some(
+        ("#list.map", 1)
+    ),
+    (Ir.Callee("#list.map", _, Ir.Ordinary)) => Some(("#list.map", 1)),
+    (Ir.Callee("List.foldLeft", _, Ir.Ordinary)) => Some(("#list.fold", 2)),
+    (Ir.Callee("#list.fold", _, Ir.Ordinary)) => Some(("#list.fold", 2)),
+    (Ir.Callee("map", _, Ir.Static("#map_array"))) => Some(("#map_array", 1)),
+    (Ir.Callee(k, _, Ir.Ordinary)) if (k == "fold" || k == "#fold.range") => Some((k, 2)),
+    (Ir.Callee(k, _, Ir.Ordinary)) if (k == "filter" || k == "#map.range" || k == "#filter.range") => Some(
+        (k, 1)
+    ),
+    (_) => None,
+}
+
+operand :: Ir.Instruction -> Option((usize, usize)) {
+    (Ir.Instruction(_, _, Ir.Direct(c), args, _)) => {
+        (_, n) := loop(c)?;
+        Some((Ir.reg(Array.get(args, 0)?), n))
+    },
+    (_) => None,
+}
+
+other :: usize -> Ir.Instruction -> bool {
+    (r, Ir.Instruction(_, _, Ir.Direct(c), args, _)) if (loop(c) != None) => contains(
+        r,
+        Array.drop(1, args)
+    ),
+    (r, Ir.Instruction(_, _, _, args, _)) => contains(r, args),
+}
+
+plain :: Ty.Type -> bool {
+    (Ty.Forall(_, _)) => false,
+    (t) => Ty.isArrow(t) == false,
+}
+
+eligible :: usize -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Ir.Instruction -> bool {
+    (n, m, body, env, Ir.Instruction(_, _, Ir.Closure(name), args, _)) => match {
+        (Some(child)) => Ir.arity(child) == n && Array.all(
+            v => plain(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
+            args
+        ),
+        (None) => false,
+    }(Dict.get(Ir.bodies(m), name)),
+    (n, m, body, env, Ir.Instruction(at, _, Ir.Partial(Ir.Callee(name, sig, _)), args, _)) => match {
+        (Ok((_, arity, _))) => arity == n + Array.size(args) && Array.all(
+            v => plain(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
+            args
+        ),
+        (_) => false,
+    }(Dispatch.resolve(Ir.world(m), at, name, Ty.rename(env, sig))),
+    (_, _, _, _, _) => false,
+}
+
+selectLoops :: bool -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.Map(
+    usize,
+    Ir.Instruction
+) {
+    (all, m, body, env) => {
+        code := TailCalls.code(body);
+        used := fold(
+            match {
+                (m, (r, n)) if (all || n == 2) => Dict.insert(m, r, n),
+                (m, _) => m,
+            },
+            Dict.empty(),
+            Array.filterMap(operand, code)
+        );
+        fold(
+            fn(out, inst) {
+                match {
+                    (Ir.Instruction(_, r, _, _, _)) if (
+                        Dict.contains(used, r) && eligible(
+                            Dict.get(used, r) orelse 0,
+                            m,
+                            body,
+                            env,
+                            inst
+                        ) && Array.any(other(r), code) == false && Array.any(
+                            b => escapes(r, Ir.end(b)),
+                            Ir.blocks(body)
+                        ) == false
+                    ) => Dict.insert(out, r, inst),
+                    (_) => out,
+                }(inst)
+            },
+            Dict.empty(),
+            code
+        )
+    },
+}
+
+pub direct :: Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.Map(usize, Ir.Instruction) {
+    (m, b, env) => selectLoops(false, m, b, env),
+}
+
+pub loops :: Ir.Module -> Ir.Body -> Dict.Map(usize, Ir.Instruction) {
+    (m, b) => selectLoops(true, m, b, Dict.empty()),
+}

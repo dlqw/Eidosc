@@ -1,0 +1,362 @@
+// Recover a target only when every incoming edge agrees on both the
+// callee and the registers holding its evaluated captures. Keep intermediate
+// applications until their last use has gone away.
+Known :: union { Known(Ir.Op, Ty.Type, usize, Array(usize), bool) }
+
+Request :: union { Expand(usize, usize, Ir.Instruction, Ir.Body) }
+
+Pass :: union {
+    Pass(Dict.Map(usize, Option(Known)), Set.Set(usize), Option(Request), Dict.Map(usize, Ir.Block))
+}
+
+Context :: union { Context(Ir.Module, Text, Ir.Body, bool) }
+
+lookup :: Dict.Map(usize, Option(Known)) -> usize -> Option(Known) {
+    (values, r) => Dict.get(values, r) orelse None,
+}
+
+merge :: Dict.Map(usize, Option(Known)) -> (usize, Ir.Operand) -> Dict.Map(usize, Option(Known)) {
+    (values, (p, v)) => {
+        next := lookup(values, Ir.reg(v));
+        match {
+            (None) => Dict.insert(values, p, next),
+            (Some(prev)) if (prev == next) => values,
+            (_) => Dict.insert(values, p, None),
+        }(Dict.get(values, p))
+    },
+}
+
+forward :: Ir.Body -> Dict.Map(usize, Option(Known)) -> Ir.Edge -> Dict.Map(usize, Option(Known)) {
+    (body, values, Ir.Edge(id, xs, _)) => fold(
+        merge,
+        values,
+        Array.zip(Ir.params(Ir.block(body, id)), xs)
+    ),
+}
+
+edges :: Ir.Body -> Dict.Map(usize, Option(Known)) -> Ir.End -> Dict.Map(usize, Option(Known)) {
+    (body, vs, Ir.Jump(e)) => forward(body, vs, e),
+    (body, vs, Ir.Branch(_, _, a, b)) => forward(body, forward(body, vs, a), b),
+    (_, vs, _) => vs,
+}
+
+resolved :: Ir.Module -> usize -> Text -> Ty.Type -> Array(usize) -> Option(Known) {
+    (m, at, name, sig, rs) => match {
+        (Ok((c, n, variant))) if (n > Array.size(rs)) => Some(
+            Known(Ir.Partial(c), sig, n - Array.size(rs), rs, variant)
+        ),
+        (_) => None,
+    }(Dispatch.resolve(Ir.world(m), at, name, sig)),
+}
+
+specialized :: Context -> usize -> Ty.Type -> Ty.Type -> Known -> Option(Known) {
+    (Context(m, _, body, _), at, from, to, Known(op, sig, n, rs, variant)) => match {
+        (Ok(t)) => match {
+            (Ir.Partial(Ir.Callee(k, _, _))) => {
+                (args, _, _) := Ty.split(t, Array.size(rs));
+                match {
+                    (true) => resolved(m, at, k, t, rs),
+                    (false) => None,
+                }(args == map(Ir.ty(body), rs))
+            },
+            (Ir.Closure(_)) => Some(Known(op, t, n, rs, variant)),
+            (_) => None,
+        }(op),
+        (_) => None,
+    }(RankNeeds.parent(at, sig, from, to)),
+}
+
+track :: Context -> Dict.Map(usize, Option(Known)) -> Ir.Instruction -> Option(Known) {
+    (Context(m, _, _, _), _, Ir.Instruction(at, _, Ir.Partial(Ir.Callee(k, sig, _)), vs, _)) => resolved(
+        m,
+        at,
+        k,
+        sig,
+        map(Ir.reg, vs)
+    ),
+    (Context(m, _, body, _), _, Ir.Instruction(_, d, Ir.Closure(k), vs, _)) => {
+        child := Dict.get(Ir.bodies(m), k)?;
+        Some(Known(Ir.Closure(k), Ir.ty(body, d), Ir.arity(child), map(Ir.reg, vs), false))
+    },
+    (Context(m, key, body, allow), values, Ir.Instruction(at, d, Ir.Instantiate, vs, _)) => {
+        r := Ir.reg(Array.get(vs, 0)?);
+        specialized(
+            Context(m, key, body, allow),
+            at,
+            Ir.ty(body, r),
+            Ir.ty(body, d),
+            lookup(values, r)?
+        )
+    },
+    (_, values, Ir.Instruction(_, _, Ir.Apply, vs, _)) => match {
+        (Some(Known(op, sig, n, rs, variant))) if (n > 1) => Some(
+            Known(op, sig, n - 1, Array.append(rs, Ir.reg(Array.get(vs, 1)?)), variant)
+        ),
+        (_) => None,
+    }(lookup(values, Ir.reg(Array.get(vs, 0)?))),
+    (_, _, _) => None,
+}
+
+eligible :: Text -> Ir.Instruction -> bool {
+    (_, Ir.Instruction(_, _, Ir.Closure(_), _, _)) => false,
+    (_, Ir.Instruction(_, _, Ir.Invoke(_, _), _, _)) => false,
+    (key, instruction) => TailCalls.target(instruction) != Some(key),
+}
+
+inlineBody :: Context -> Text -> Ty.Type -> Array(usize) -> usize -> Option(Ir.Body) {
+    // The interpreter handles these calls with scoped service values.
+    // Inlining would expose the private transport operation instead.
+    (_, key, _, _, _) if (Sockets.handles(key)) => None,
+    (Context(m, owner, b, true), key, sig, rs, n) if (owner != key && Ty.quantified(sig) == false) => {
+        target := Dict.get(Ir.bodies(m), key)?;
+        ops := TailCalls.code(target);
+        args := map(Ir.ty(b), rs);
+        match {
+            (Some(sym)) if (
+                Catalog.has(Catalog.node(sym), "tailrec") || Catalog.has(
+                    Catalog.node(sym),
+                    "requireSimd"
+                )
+            ) => None,
+            (_) if (
+                Array.size(ops) > 64 || Array.all(eligible(key), ops) == false || Array.size(rs) != Array.size(
+                    Ir.params(Ir.block(target, 0))
+                )
+            ) => None,
+            (_) => match {
+                (Ok(child)) if (map(Ir.ty(child), Ir.params(Ir.block(child, 0))) == args) => Some(
+                    child
+                ),
+                (_) => None,
+            }(Specialize.body(m, target, sig, Array.take(n, args))),
+        }(Catalog.get(Ir.world(m), key))
+    },
+    (_, _, _, _, _) => None,
+}
+
+// A local call with live callback arguments can expose another reducer
+// or another saturated use. For a polymorphic local, inline only after
+// checking that the concrete signature agrees with every supplied register.
+expand :: Context -> Dict.Map(usize, Option(Known)) -> Ir.Instruction -> Option(Known) -> (
+    Ir.Instruction,
+    Option(Ir.Body)
+) {
+    (
+        Context(m, owner, b, allow),
+        values,
+        Ir.Instruction(at, d, Ir.Apply, vs, unused),
+        Some(Known(Ir.Closure(k), sig, 1, rs, _))
+    ) => {
+        child := Dict.get(Ir.bodies(m), k);
+        args := Array.append(rs, Ir.reg(Array.get(vs, 1) orelse Ir.Take(0)));
+        call := Ir.Instruction(at, d, Ir.Invoke(k, sig), map(Ir.Take, args), unused);
+        original := Ir.Instruction(at, d, Ir.Apply, vs, unused);
+        match {
+            (Some(inner)) => {
+                n := Array.size(args) - Ir.arity(inner);
+                needs := sig != Ir.signature(inner);
+                callback := Array.any(x => lookup(values, x) != None, args);
+                body := match {
+                    (true) => inlineBody(Context(m, owner, b, allow), k, sig, args, n),
+                    (false) => None,
+                }(needs || callback || Ty.isArrow(Ir.ty(b, d)));
+                match {
+                    (true, None) => (original, None),
+                    (_, _) => (call, body),
+                }(needs, body)
+            },
+            (_) => (original, None),
+        }(child)
+    },
+    (
+        _,
+        _,
+        Ir.Instruction(at, d, Ir.Apply, vs, unused),
+        Some(Known(Ir.Partial(c), _, 1, rs, variant))
+    ) => {
+        args := Array.append(rs, Ir.reg(Array.get(vs, 1) orelse Ir.Take(0)));
+        op := match {
+            (true) => Ir.Construct(Ir.key(c), None),
+            (false) => Ir.Direct(c),
+        }(variant);
+        (Ir.Instruction(at, d, op, map(Ir.Take, args), unused), None)
+    },
+    (ctx, values, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(k, sig, mode)), vs, unused), _) => {
+        c := Ir.Callee(k, sig, mode);
+        rs := map(Ir.reg, vs);
+        child := match {
+            (Some(key)) if (Folds.loop(c) == None && Array.any(x => lookup(values, x) != None, rs)) => inlineBody(
+                ctx,
+                key,
+                sig,
+                rs,
+                0
+            ),
+            (_) => None,
+        }(Ir.target(c));
+        (Ir.Instruction(at, d, Ir.Direct(c), vs, unused), child)
+    },
+    (_, _, inst, _) => (inst, None),
+}
+
+record :: Context -> usize -> (Pass, Array(Ir.Instruction)) -> Ir.Instruction -> (
+    Pass,
+    Array(Ir.Instruction)
+) {
+    (
+        Context(m, key, b, allow),
+        i,
+        (Pass(vs, erasable, plan, bs), out),
+        Ir.Instruction(at, d, op, args, u)
+    ) => {
+        raw := Ir.Instruction(at, d, op, args, u);
+        ctx := Context(m, key, b, allow && plan == None);
+        head := lookup(vs, Ir.reg(Array.get(args, 0) orelse Ir.Take(0)));
+        (next, child) := expand(ctx, vs, raw, head);
+        request := match {
+            (Some(body)) => Some(Expand(i, Array.size(out), next, body)),
+            (None) => plan,
+        }(child);
+        known := track(ctx, vs, next);
+        (values, dead) := match {
+            (None) => (vs, erasable),
+            (Some(_)) => (Dict.insert(vs, d, known), Set.insert(erasable, d)),
+        }(known);
+        (Pass(values, dead, request, bs), Array.append(out, next))
+    },
+}
+
+block :: Context -> Pass -> usize -> Pass {
+    (Context(m, k, b, allow), pass, i) => {
+        part := Ir.block(b, i);
+        (next, code) := fold(record(Context(m, k, b, allow), i), (pass, []), Ir.code(part));
+        match {
+            (Pass(vs, erased, plan, bs)) => {
+                term := Ir.end(part);
+                updated := Ir.Block(Ir.params(part), [], code, term);
+                Pass(edges(b, vs, term), erased, plan, Dict.insert(bs, i, updated))
+            },
+        }(next)
+    },
+}
+
+keep :: Set.Set(usize) -> Ir.Instruction -> bool {
+    (erasable, Ir.Instruction(_, d, _, _, true)) => Set.contains(erasable, d) == false,
+    (_, _) => true,
+}
+
+// Dropped continuation parameters can otherwise keep a saturated
+// partial application alive just to transfer it into a dead phi.
+dead :: Ir.Block -> Array(usize) {
+    (Ir.Block(_, drops, _, _)) => drops,
+}
+
+trim :: Ir.Body -> Set.Set(usize) -> Ir.Edge -> Ir.Edge {
+    (body, drops, Ir.Edge(id, vs, _)) => {
+        pairs := Array.zip(Ir.params(Ir.block(body, id)), vs);
+        live := Array.filterMap(
+            match {
+                ((r, v)) if (Set.contains(drops, r) == false) => Some(v),
+                (_) => None,
+            },
+            pairs
+        );
+        Ir.Edge(id, live, [])
+    },
+}
+
+outgoing :: Ir.Body -> Set.Set(usize) -> Ir.End -> Ir.End {
+    (b, ds, Ir.Jump(e)) => Ir.Jump(trim(b, ds, e)),
+    (b, ds, Ir.Branch(test, v, x, y)) => Ir.Branch(test, v, trim(b, ds, x), trim(b, ds, y)),
+    (_, _, term) => term,
+}
+
+@tailrec
+remove :: Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (erasable, body) => {
+        scheduled := Ownership.schedule(body)?;
+        dropped := fold(
+            Set.insert,
+            Set.empty(),
+            Array.flatMap(dead, Array.drop(1, Ir.blocks(scheduled)))
+        );
+        match {
+            (true) => Ok(scheduled),
+            (false) => {
+                parts := map(
+                    fn(b) {
+                        ps := filter(p => Set.contains(dropped, p) == false, Ir.params(b));
+                        Ir.Block(
+                            ps,
+                            [],
+                            filter(keep(erasable), Ir.code(b)),
+                            outgoing(scheduled, dropped, Ir.end(b))
+                        )
+                    },
+                    Ir.blocks(scheduled)
+                );
+                remove(erasable, Ir.replace(scheduled, parts))
+            },
+        }(Set.isEmpty(dropped) && Array.all(keep(erasable), TailCalls.code(scheduled)))
+    },
+}
+
+@tailrec
+rewrite :: Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir.Body) {
+    (m, key, b, budget) => {
+        fresh := Pass(Dict.empty(), Set.empty(), None, Dict.empty());
+        order := Flow.order(b)?;
+        match {
+            (Pass(_, erasable, plan, bs)) => {
+                body := Ir.replace(b, Dict.values(bs));
+                match {
+                    (Some(Expand(i, j, inst, child))) => {
+                        next := Inline.splice(body, i, j, inst, child)?;
+                        rewrite(m, key, next, budget - 1)
+                    },
+                    (None) => {
+                        next := remove(erasable, body)?;
+                        final := Ownership.schedule(Fusion.ranges(next))?;
+                        _ := Verify.verify(m, final)?;
+                        Ok(final)
+                    },
+                }(plan)
+            },
+        }(fold(block(Context(m, key, b, budget > 0)), fresh, order))
+    },
+}
+
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Closure(_), _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Partial(_), _, _)) => true,
+    (_) => false,
+}
+
+one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
+    Driver.Failure,
+    Dict.Map(Text, Ir.Body)
+) {
+    (m, defs, bs, (k, b)) if (Array.any(candidate, TailCalls.code(b))) => {
+        next := Result.mapError(
+            match {
+                (Ir.Invalid(at, msg)) => TailCalls.fail(
+                    defs,
+                    k,
+                    at,
+                    "E610",
+                    Text.concat([k, ": ", msg])
+                ),
+            },
+            rewrite(m, k, b, 64)
+        )?;
+        Ok(Dict.insert(bs, k, next))
+    },
+    (_, _, bs, _) => Ok(bs),
+}
+
+pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs) => {
+        bs := Ir.bodies(m);
+        Ok(Ir.Module(Ir.world(m), Array.tryFold(one(m, defs), bs, Dict.entries(bs))?))
+    },
+}

@@ -1,0 +1,195 @@
+// The builder has exactly one insertion point. Reserve labels before
+// lowering branches, then start each block once with its incoming values.
+pub Context :: union { Context(Catalog.World, Typed.Definition, Text, Ty.Type) }
+
+pub State :: union {
+    State(
+        Dict.Map(Text, Ir.Body),
+        Array(Ty.Type),
+        Dict.Map(usize, Ir.Block),
+        usize,
+        usize,
+        Set.Set(usize),
+        Set.Set(usize),
+        Array(Ir.Binding)
+    )
+}
+
+pub empty :: () -> State {
+    () => State(
+        Dict.empty(),
+        [],
+        Dict.insert(Dict.empty(), 0, Ir.Block([], [], [], Ir.Unset)),
+        0,
+        1,
+        Set.empty(),
+        Set.empty(),
+        []
+    ),
+}
+
+pub world :: Context -> Catalog.World {
+    (Context(w, _, _, _)) => w,
+}
+
+pub name :: Context -> Text {
+    (Context(_, _, name, _)) => name,
+}
+
+pub definition :: Context -> Typed.Definition {
+    (Context(_, d, _, _)) => d,
+}
+
+pub output :: Context -> Ty.Type {
+    (Context(_, _, _, out)) => out,
+}
+
+pub ty :: Context -> Tree.Node -> Ty.Type {
+    (ctx, node) => Typed.typeOf(definition(ctx), node),
+}
+
+pub typeOf :: State -> usize -> Ty.Type {
+    (State(_, ts, _, _, _, _, _, _), i) => Array.get(ts, i) orelse Ty.Hole,
+}
+
+pub bodies :: State -> Dict.Map(Text, Ir.Body) {
+    (State(bs, _, _, _, _, _, _, _)) => bs,
+}
+
+pub current :: State -> usize {
+    (State(_, _, _, i, _, _, _, _)) => i,
+}
+
+pub merge :: State -> Dict.Map(Text, Ir.Body) -> State {
+    (State(bs, ts, m, i, n, ss, rs, names), items) => State(
+        Dict.unite(bs, items),
+        ts,
+        m,
+        i,
+        n,
+        ss,
+        rs,
+        names
+    ),
+}
+
+pub body :: State -> usize -> Ty.Type -> usize -> Ty.Type -> Ir.Body {
+    (State(_, ts, m, _, _, ss, rs, names), at, sig, arity, out) => Ir.Body(
+        at,
+        sig,
+        arity,
+        out,
+        ts,
+        Dict.values(m),
+        ss,
+        rs,
+        names
+    ),
+}
+
+pub reserve :: State -> (State, usize) {
+    (State(bs, ts, m, i, n, ss, rs, names)) => (
+        State(bs, ts, Dict.insert(m, n, Ir.Block([], [], [], Ir.Unset)), i, n + 1, ss, rs, names),
+        n
+    ),
+}
+
+pub enter :: State -> usize -> State {
+    (State(bs, ts, m, _, n, ss, rs, names), id) => State(bs, ts, m, id, n, ss, rs, names),
+}
+
+pub end :: State -> Ir.End -> State {
+    (State(bs, ts, m, i, n, ss, rs, names), term) => {
+        b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
+        block := Ir.Block(Ir.params(b), [], Ir.code(b), term);
+        State(bs, ts, Dict.insert(m, i, block), i, n, ss, rs, names)
+    },
+}
+
+pub scheme :: State -> usize -> State {
+    (State(bs, ts, m, i, n, ss, rs, names), r) => State(
+        bs,
+        ts,
+        m,
+        i,
+        n,
+        Set.insert(ss, r),
+        rs,
+        names
+    ),
+}
+
+pub tail :: State -> usize -> State {
+    (State(bs, ts, m, i, n, ss, rs, names), r) => State(
+        bs,
+        ts,
+        m,
+        i,
+        n,
+        ss,
+        Set.insert(rs, r),
+        names
+    ),
+}
+
+pub parameter :: State -> Ty.Type -> (State, usize) {
+    (State(bs, ts, m, i, n, ss, rs, names), t) => {
+        r := Array.size(ts);
+        b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
+        next := Ir.Block(Array.append(Ir.params(b), r), [], Ir.code(b), Ir.end(b));
+        (State(bs, Array.append(ts, t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
+    },
+}
+
+pub parameters :: State -> Array(Ty.Type) -> (State, Array(usize)) {
+    (s, types) => fold(
+        match {
+            ((state, regs), ty) => {
+                (next, r) := parameter(state, ty);
+                (next, Array.append(regs, r))
+            },
+        },
+        (s, []),
+        types
+    ),
+}
+
+pub op :: State -> usize -> Ty.Type -> Ir.Op -> Array(usize) -> (State, usize) {
+    (State(bs, ts, m, i, n, ss, rs, names), at, t, action, args) => {
+        r := Array.size(ts);
+        b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
+        inst := Ir.Instruction(at, r, action, map(Ir.Take, args), false);
+        next := Ir.Block(Ir.params(b), [], Array.append(Ir.code(b), inst), Ir.end(b));
+        (State(bs, Array.append(ts, t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
+    },
+}
+
+pub jump :: State -> usize -> Array(usize) -> State {
+    (s, id, values) => end(s, Ir.Jump(Ir.edge(id, values))),
+}
+
+pub test :: State -> Ir.Test -> usize -> usize -> State {
+    (s, kind, r, no) => {
+        (next, yes) := reserve(s);
+        term := Ir.Branch(kind, Ir.Take(r), Ir.edge(yes, []), Ir.edge(no, []));
+        enter(end(next, term), yes)
+    },
+}
+
+pub failure :: Tree.Node -> Text -> Ir.Error {
+    (node, msg) => Ir.Invalid(Tree.start(node), msg),
+}
+
+pub bind :: State -> Text -> usize -> usize -> State {
+    (State(bs, ts, m, i, n, ss, rs, names), name, r, at) => {
+        b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
+        prev := Option.map(
+            match {
+                (Ir.Instruction(_, d, _, _, _)) => d,
+            },
+            Array.get(Ir.code(b), Array.size(Ir.code(b)) - 1)
+        );
+        info := Ir.Binding(i, prev, r, name, at);
+        State(bs, ts, m, i, n, ss, rs, Array.append(names, info))
+    },
+}

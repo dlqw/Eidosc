@@ -1,0 +1,50 @@
+// Match only the unapplied suffix. Arguments already evaluated belong
+// to the original function and must never be replayed.
+solve :: Ty.Type -> usize -> Ty.Type -> Result(Text, Solve.Solver) {
+    (sig, n, t) => {
+        (_, rest, _) := Ty.split(sig, n);
+        Result.mapError(
+            _ => "invalid value instantiation",
+            Solve.accept(Solve.isolated(Ty.Tuple([sig, t])), t, rest)
+        )
+    },
+}
+
+target :: Value.Target -> usize -> Ty.Type -> Result(Text, Value.Target) {
+    (Value.Global(Ir.Callee(key, sig, mode), arity), n, t) => {
+        s := solve(sig, n, t)?;
+        Ok(Value.Global(Ir.Callee(key, Solve.resolve(s, sig), mode), arity))
+    },
+    (Value.Lifted(key, sig, arity, xs, types), n, t) => {
+        s := solve(sig, n, t)?;
+        Ok(Value.Lifted(key, Solve.resolve(s, sig), arity, xs, map(Solve.resolve(s), types)))
+    },
+}
+
+items :: Catalog.World -> Array(Value.Data) -> Array(Ty.Type) -> Result(Text, Array(Value.Data)) {
+    (w, xs, ts) => Array.tryMap(
+        match {
+            ((v, t)) => value(w, v, t),
+        },
+        Array.zip(xs, ts)
+    ),
+}
+
+pub value :: Catalog.World -> Value.Data -> Ty.Type -> Result(Text, Value.Data) {
+    // An outer instantiation can still leave a field quantified. Its own
+    // Instantiate instruction supplies the concrete type after projection.
+    (_, v, Ty.Forall(_, _)) => Ok(v),
+    (_, Value.Function(f, held), t) => Ok(Value.Function(target(f, Array.size(held), t)?, held)),
+    (w, Value.Tag(name, xs), t) => {
+        fields := Result.mapError(
+            _ => "invalid constructor instance",
+            Shape.fields(w, 0, t, Some(name))
+        )?;
+        Ok(Value.Tag(name, items(w, xs, fields)?))
+    },
+    (w, Value.Product(xs), Ty.Tuple(ts)) => Ok(Value.Product(items(w, xs, ts)?)),
+    (w, Value.Elements(xs), Ty.Apply(_, elem)) => Ok(
+        Value.Elements(Array.tryMap(v => value(w, v, elem), xs)?)
+    ),
+    (_, v, _) => Ok(v),
+}

@@ -1,0 +1,74 @@
+// Events are deliberately kept out of the LLVM text and helper tables.
+// Reporting must not change symbol numbering or object cache keys.
+pub State :: union {
+    Off,
+    Ready(Array(Text)),
+    Active(Array(Text), Source.Buffer, Text, usize, bool)
+}
+
+pub start :: bool -> State {
+    (false) => Off,
+    (true) => Ready(["memory report (static SSA sites before LLVM optimization)\n"]),
+}
+
+pub finish :: State -> Text {
+    (Ready(lines)) => Text.concat(lines),
+    (_) => "",
+}
+
+pub enter :: State -> Source.Buffer -> Text -> Text -> State {
+    (Ready(lines), file, key, name) => Active(
+        Array.append(lines, Text.concat(["  ", key, " @", name, "\n"])),
+        file,
+        "0",
+        0,
+        false
+    ),
+    (state, _, _, _) => state,
+}
+
+pub leave :: State -> State {
+    (Active(lines, _, _, _, true)) => Ready(lines),
+    (Active(lines, _, _, _, false)) => Ready(Array.append(lines, "    no recorded sites\n")),
+    (state) => state,
+}
+
+pub block :: State -> Text -> usize -> State {
+    (Active(lines, file, _, _, used), bb, at) => Active(lines, file, bb, at, used),
+    (state, _, _) => state,
+}
+
+pub location :: State -> usize -> State {
+    (Active(lines, file, bb, _, used), at) => Active(lines, file, bb, at, used),
+    (state, _) => state,
+}
+
+pub record :: State -> usize -> Text -> Text -> State {
+    (Active(lines, file, bb, at, _), r, action, detail) => {
+        (line, col) := Source.position(file, at);
+        path := match {
+            (Source.Buffer(s, _, _, _)) => s,
+        }(file);
+        item := Text.concat(
+            [
+                "    ",
+                path,
+                ":",
+                show(line),
+                ":",
+                show(col),
+                " bb",
+                bb,
+                " %r",
+                show(r),
+                " ",
+                action,
+                " ",
+                detail,
+                "\n"
+            ]
+        );
+        Active(Array.append(lines, item), file, bb, at, true)
+    },
+    (state, _, _, _) => state,
+}

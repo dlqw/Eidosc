@@ -1,0 +1,107 @@
+@tailrec
+pub reserve :: Location.Root -> usize ->{IO} Result(Text, Text) {
+    (_, 0) => Err("cannot reserve a temporary build directory"),
+    (parent, tries) => {
+        seed := Option.toResult(
+            "cannot obtain a temporary directory identifier",
+            Random.systemSeed()
+        )?;
+        name := Text.concat([".eidos-", show(Process.id()), "-", show(seed)]);
+        path := Location.join(parent, name)?;
+        match {
+            (Ok(_)) => Ok(path),
+            (Err(System.AlreadyExists)) => reserve(parent, tries - 1),
+            (Err(e)) => Err(Location.error(path, show(e))),
+        }(Directory.create(path))
+    },
+}
+
+pub mkdir :: Location.Root ->{IO} Result(Text, ()) {
+    (Location.Root(style, path)) => match {
+        (Ok(_)) => Ok(()),
+        (Err(System.AlreadyExists)) => match {
+            (Ok(_)) => Ok(()),
+            (Err(e)) => Err(Location.error(path, show(e))),
+        }(Directory.list(path)),
+        (Err(System.NotFound)) => {
+            parent := Result.mapError(show, Path.parent(style, path))?;
+            match {
+                (Some(p)) if (p != path) => {
+                    _ := mkdir(Location.Root(style, p))?;
+                    match {
+                        (Ok(_)) => Ok(()),
+                        (Err(System.AlreadyExists)) => Ok(()),
+                        (Err(e)) => Err(Location.error(path, show(e))),
+                    }(Directory.create(path))
+                },
+                (_) => Err(Location.error(path, "missing parent directory")),
+            }(parent)
+        },
+        (Err(e)) => Err(Location.error(path, show(e))),
+    }(Directory.create(path)),
+}
+
+pub Stage :: union { Stage(Text, Text, Text) }
+
+pub discard :: Stage ->{IO} () {
+    (Stage(dir, tmp, _)) => {
+        _ := File.remove(tmp);
+        _ := Directory.removeEmpty(dir);
+        ()
+    },
+}
+
+save :: Text -> Array(u8) ->{IO} Result(Text, ()) {
+    (path, bytes) => {
+        _ := Result.mapError(show, File.tryWithCreate(path, w => File.tryWriteBytes(w, bytes)))?;
+        Result.mapError(show, File.sync(path))
+    },
+}
+
+pub prepare :: Text -> Array(u8) ->{IO} Result(Text, Stage) {
+    (path, bytes) => {
+        cwd := Location.current()?;
+        to := Location.join(cwd, path)?;
+        dir := reserve(Location.parent(cwd, to)?, 8)?;
+        tmp := Text.concat([dir, "/pending"]);
+        stage := Stage(dir, tmp, to);
+        match {
+            (Ok(_)) => Ok(stage),
+            (Err(e)) => {
+                _ := discard(stage);
+                Err(Location.error(to, e))
+            },
+        }(save(tmp, bytes))
+    },
+}
+
+pub commit :: Stage ->{IO} Result(Text, ()) {
+    (Stage(dir, tmp, to)) => {
+        result := File.replace(tmp, to);
+        _ := discard(Stage(dir, tmp, to));
+        Result.mapError(e => Location.error(to, show(e)), result)
+    },
+}
+
+pub write :: Text -> Array(u8) ->{IO} Result(Text, ()) {
+    (path, bytes) => commit(prepare(path, bytes)?),
+}
+
+same :: Text -> Text ->{IO} bool {
+    (id, input) => match {
+        (Ok(other)) => id == other,
+        (Err(System.NotFound)) => false,
+        (Err(_)) => true,
+    }(File.identity(input)),
+}
+
+pub protect :: Array(Text) -> Text -> Text ->{IO} Result(Text, ()) {
+    (inputs, path, message) => match {
+        (Err(System.NotFound)) => Ok(()),
+        (Err(e)) => Err(Location.error(path, show(e))),
+        (Ok(id)) => match {
+            (true) => Err(Location.error(path, message)),
+            (false) => Ok(()),
+        }(Array.any(same(id), inputs)),
+    }(File.identity(path)),
+}

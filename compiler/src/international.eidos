@@ -1,0 +1,118 @@
+// Locale aliases are resolved by the standard library. The generated
+// name order is the data format shared with native constant emission.
+@tailrec
+find :: Array(Text) -> usize -> Text -> usize {
+    (names, i, key) => match {
+        (None) => 0,
+        (Some(name)) if (name == key) => i + 1,
+        (_) => find(names, i + 1, key),
+    }(Array.get(names, i)),
+}
+
+zone :: Text -> usize {
+    (name) => {
+        names := ZoneNames.all();
+        i := Array.partitionPoint(x => x < name, names);
+        match {
+            (true) => i + 1,
+            (false) => 0,
+        }(Array.get(names, i) == Some(name))
+    },
+}
+
+locale :: Text -> usize {
+    (s) => match {
+        (Some(value)) => find(LocaleNames.all(), 0, Locale.name(value)),
+        (None) => 0,
+    }(Locale.named(s)),
+}
+
+category :: Locale.Category -> Value.Data {
+    (Locale.Zero) => Value.Small(1),
+    (Locale.One) => Value.Small(2),
+    (Locale.Two) => Value.Small(3),
+    (Locale.Few) => Value.Small(4),
+    (Locale.Many) => Value.Small(5),
+    (Locale.Other) => Value.Small(0),
+}
+
+profile :: Eval.Site -> Text -> usize -> usize -> Text -> Result(Eval.Error, Value.Data) {
+    (site, name, mode, id, s) => {
+        tag := Array.get(LocaleNames.all(), id - 1) orelse "";
+        p := Option.toResult(Eval.fault(site, "unknown locale"), Locale.named(tag))?;
+        match {
+            ("Locale.render", 2) => Ok(Value.String(Locale.name(p))),
+            ("Locale.render", 1) => {
+                n := Option.toResult(Eval.fault(site, "invalid date"), parseInt(s))?;
+                d := Result.mapError(
+                    _ => Eval.fault(site, "invalid date"),
+                    Calendar.date(n / 10000, n / 100 % 100, n % 100)
+                )?;
+                Ok(Value.String(Locale.shortDate(p, d)))
+            },
+            (_, _) => {
+                x := Result.mapError(_ => Eval.fault(site, "invalid decimal"), Decimal.parse(s))?;
+                match {
+                    ("Locale.render", _) => Ok(Value.String(Locale.decimal(p, x))),
+                    (_, 0) => Ok(category(Locale.cardinal(p, x))),
+                    (_, _) => Ok(category(Locale.ordinal(p, x))),
+                }(name, mode)
+            },
+        }(name, mode)
+    },
+}
+
+unicode :: usize -> Text -> Text {
+    (0, s) => Unicode.normalize(Unicode.NFD, s),
+    (1, s) => Unicode.normalize(Unicode.NFC, s),
+    (2, s) => Unicode.normalize(Unicode.NFKD, s),
+    (3, s) => Unicode.normalize(Unicode.NFKC, s),
+    (4, s) => Unicode.caseFold(s),
+    (5, s) => Unicode.toLower(s),
+    (_, s) => Unicode.toUpper(s),
+}
+
+workspace :: usize -> Text -> Text -> usize {
+    (1, s, _) => saturatingMul(2, Text.scalarCount(unicode(0, s))),
+    (3, s, _) => saturatingMul(2, Text.scalarCount(unicode(2, s))),
+    (_, _, result) => saturatingMul(2, Text.scalarCount(result)),
+}
+
+pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Value.Data -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (_, _, state, "Locale.resolve", Value.String(s), _, _) => Ok((state, Value.size(locale(s)))),
+    (_, _, state, "TimeZone.resolve", Value.String(s), _, _) => Ok((state, Value.size(zone(s)))),
+    (_, site, state, "TimeZone.namedOffset", a, Value.Small(stamp), _) => {
+        name := Array.get(ZoneNames.all(), Value.index(a) - 1) orelse "";
+        z := Option.toResult(Eval.fault(site, "unknown time zone"), TimeZone.named(name))?;
+        Ok((state, Value.Small(Int.wrapCast(TimeZone.offsetAt(z, Int.wrapCast(stamp))))))
+    },
+    (ctx, site, state, "Unicode.transform", a, Value.String(s), _) => {
+        mode := Value.index(a);
+        text := unicode(mode, s);
+        count := match {
+            (true) => workspace(mode, s, text),
+            (false) => 0,
+        }(Eval.constant(ctx));
+        Ok((Eval.spend(site, state, count)?, Value.String(text)))
+    },
+    (ctx, site, state, "Unicode.graphemes", Value.String(s), _, _) => {
+        count := match {
+            (true) => Text.byteLength(s),
+            (false) => 0,
+        }(Eval.constant(ctx));
+        Ok((Eval.spend(site, state, count)?, Strings.strings(Unicode.graphemes(s))))
+    },
+    (ctx, site, state, name, a, b, Value.String(s)) => {
+        cost := match {
+            (true) => Text.byteLength(s),
+            (false) => 0,
+        }(Eval.constant(ctx));
+        next := Eval.spend(site, state, cost)?;
+        v := profile(site, name, Value.index(a), Value.index(b), s)?;
+        Ok((next, v))
+    },
+    (_, site, _, _, _, _, _) => Err(Eval.fault(site, "invalid locale or time zone operation")),
+}

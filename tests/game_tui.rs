@@ -74,13 +74,16 @@ fn tank_replays_exercise_the_native_game_and_terminal_adapter() {
             .unwrap()
             .success()
     );
-    let build = Command::new(env!("CARGO_BIN_EXE_eidosc"))
-        .args(["build", "examples/tanks", "--locked", "--link"])
-        .arg(&obj)
-        .arg("-o")
-        .arg(&exe)
-        .output()
-        .unwrap();
+    let build = Command::new(
+        std::env::var_os("EIDOS_TEST_NATIVE")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
+    )
+    .args(["build", "examples/tanks", "--locked", "--link"])
+    .arg(&obj)
+    .arg("-o")
+    .arg(&exe)
+    .output()
+    .unwrap();
     assert!(
         build.status.success(),
         "{}",

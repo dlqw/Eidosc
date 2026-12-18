@@ -1,0 +1,392 @@
+has :: Array(Tree.Node) -> Text -> bool {
+    (attrs, name) => Array.any(a => Tree.value(a) == name, attrs),
+}
+
+decimal :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.kind(p) == Lexer.Number) => Ok((Tree.leaf(Tree.Literal, p), Tree.advance(p))),
+    (p) => Err(Tree.failure(p, "expected a decimal attribute argument")),
+}
+
+attributeArgs :: Text -> Tree.Cursor -> Result(Tree.Fault, (Array(Tree.Node), Tree.Cursor)) {
+    (_, p) if (Tree.peek(p) != "(") => Ok(([], p)),
+    (name, p) if (name == "utf8z" || name == "utf16z") => {
+        literal := Tree.advance(p);
+        match {
+            (Lexer.Quoted) => {
+                rest := Tree.expect(Tree.advance(literal), ")")?;
+                Ok(([Tree.leaf(Tree.Literal, literal)], rest))
+            },
+            (_) => Err(Tree.failure(literal, "expected a string literal")),
+        }(Tree.kind(literal))
+    },
+    (name, p) if (name == "storage" || name == "vtable" || name == "workspace") => Tree.list(
+        decimal,
+        ")",
+        Tree.advance(p)
+    ),
+    (_, p) => Tree.list(Tree.path, ")", Tree.advance(p)),
+}
+
+@tailrec
+attributes :: Tree.Cursor -> Array(Tree.Node) -> Result(Tree.Fault, (Array(Tree.Node), Tree.Cursor)) {
+    (p, items) if (Tree.peek(p) == "@") => {
+        (name, after) := Tree.identifier(Tree.advance(p))?;
+        label := Tree.value(name);
+        (args, rest) := attributeArgs(label, after)?;
+        match {
+            (true) => Err(Tree.failure(rest, "duplicate attribute")),
+            (false) => attributes(
+                rest,
+                Array.append(items, Tree.make(Tree.Attribute, p, rest, label, args))
+            ),
+        }(has(items, label))
+    },
+    (p, items) => Ok((items, p)),
+}
+
+field :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.look(p) == ":") => {
+        (name, after) := Tree.identifier(p)?;
+        label := Tree.value(name);
+        match {
+            (true) => Err(Tree.failure(p, "invalid or duplicate field name")),
+            (false) => {
+                (ty, rest) := TypeSyntax.read(Tree.advance(after))?;
+                Ok((Tree.make(Tree.Field, p, rest, label, [ty]), rest))
+            },
+        }(Tree.upper(label) || label == "_" || label == "true" || label == "false")
+    },
+    (p) => {
+        (ty, rest) := TypeSyntax.read(p)?;
+        Ok((Tree.make(Tree.Field, p, rest, "", [ty]), rest))
+    },
+}
+
+@tailrec
+fieldNames :: Array(Tree.Node) -> usize -> Array(Text) -> Result(Tree.Fault, ()) {
+    (fields, i, names) => match {
+        (None) => Ok(()),
+        (Some(item)) => {
+            name := match {
+                ("") => Text.concat(["field", show(i)]),
+                (s) => s,
+            }(Tree.value(item));
+            match {
+                (true) => Err(Tree.Fault(Tree.start(item), "E001", "duplicate field name")),
+                (false) => fieldNames(fields, i + 1, Array.append(names, name)),
+            }(Array.any(n => n == name, names))
+        },
+    }(Array.get(fields, i)),
+}
+
+variant :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (name, after) := Tree.identifier(p)?;
+        label := Tree.value(name);
+        match {
+            (false) => Err(Tree.failure(after, "constructors start with uppercase letters")),
+            (true) => {
+                (fields, rest) := match {
+                    ("(") => Tree.list(field, ")", Tree.advance(after)),
+                    (_) => Ok(([], after)),
+                }(Tree.peek(after))?;
+                _ := fieldNames(fields, 0, [])?;
+                Ok((Tree.make(Tree.Variant, p, rest, label, fields), rest))
+            },
+        }(Tree.upper(label))
+    },
+}
+
+unionBody :: Tree.Cursor -> Text -> Array(Tree.Node) -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, label, attrs, p) => {
+        (params, open) := match {
+            ("(") => Tree.list(Tree.identifier, ")", Tree.advance(p)),
+            (_) => Ok(([], p)),
+        }(Tree.peek(p))?;
+        start := Tree.expect(open, "{")?;
+        (variants, rest) := Tree.list(variant, "}", start)?;
+        match {
+            (0) => Err(Tree.failure(rest, "empty union")),
+            (_) => {
+                variables := Tree.make(Tree.Parameter, p, open, "", params);
+                children := fold(Array.append, Array.append(attrs, variables), variants);
+                Ok((Tree.make(Tree.Union, first, rest, label, children), rest))
+            },
+        }(Array.size(variants))
+    },
+}
+
+@tailrec
+methods :: Tree.Cursor -> Array(Tree.Node) -> Result(Tree.Fault, (Array(Tree.Node), Tree.Cursor)) {
+    (p, items) if (Tree.peek(p) == "}") => Ok((items, Tree.advance(p))),
+    (p, items) => {
+        (id, colon) := Tree.identifier(p)?;
+        start := Tree.expect(colon, ":")?;
+        (signature, after) := TypeSyntax.signature(start)?;
+        (requires, semi) := TypeSyntax.constraints(after)?;
+        label := Tree.value(id);
+        match {
+            (true) => Err(Tree.Fault(Tree.at(semi), "E302", "duplicate method")),
+            (false) => {
+                rest := Tree.expect(semi, ";")?;
+                item := Tree.make(Tree.Method, p, rest, label, [signature, requires]);
+                methods(rest, Array.append(items, item))
+            },
+        }(has(items, label))
+    },
+}
+
+protocolBody :: Tree.Cursor -> Text -> Array(Tree.Node) -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, label, attrs, p) => {
+        begin := Tree.expect(p, "(")?;
+        (param, colon) := Tree.identifier(begin)?;
+        k := Tree.expect(colon, ":")?;
+        (kind, close) := TypeSyntax.kind(k)?;
+        open := Tree.expect(close, ")")?;
+        after := Tree.expect(open, "{")?;
+        (items, rest) := methods(after, [])?;
+        variable := Tree.make(Tree.Parameter, begin, close, Tree.value(param), [kind]);
+        children := fold(Array.append, Array.append(attrs, variable), items);
+        Ok((Tree.make(Tree.Protocol, first, rest, label, children), rest))
+    },
+}
+
+@tailrec
+untyped :: Tree.Cursor -> bool {
+    (p) if (Tree.kind(p) == Lexer.Id || Tree.peek(p) == ",") => untyped(Tree.advance(p)),
+    (p) => Tree.peek(p) == ")" && (Tree.look(p) == "{" || Tree.look(p) == "=>"),
+}
+
+function :: Tree.Cursor -> Text -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, label, attrs, exported, p) => {
+        (form, body) := match {
+            ("macro") => (Tree.Macro, Tree.advance(p)),
+            (_) => (Tree.Function, p),
+        }(Tree.peek(p));
+        (typed, items, rest) := match {
+            ("(") if (untyped(Tree.advance(body))) => {
+                (branch, last) := ExprSyntax.ordinary(body)?;
+                Ok((false, [branch], last))
+            },
+            ("match") => {
+                (branches, last) := ExprSyntax.arms(Tree.advance(body))?;
+                Ok((false, branches, last))
+            },
+            (_) => {
+                (ty, after) := TypeSyntax.signature(body)?;
+                (requires, open) := TypeSyntax.constraints(after)?;
+                (branches, last) := ExprSyntax.arms(open)?;
+                Ok((true, fold(Array.append, [ty, requires], branches), last))
+            },
+        }(Tree.peek(body))?;
+        match {
+            (true) => Err(
+                Tree.Fault(Tree.at(rest), "E003", "public functions require arrow signatures")
+            ),
+            (false) => Ok(
+                (Tree.make(form, first, rest, label, fold(Array.append, attrs, items)), rest)
+            ),
+        }(exported && typed == false)
+    },
+}
+
+@tailrec
+implementations :: Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Array(Tree.Node), Tree.Cursor)
+) {
+    (p, items) if (Tree.peek(p) == "}") => Ok((items, Tree.advance(p))),
+    (p, items) => {
+        (name, colon) := Tree.identifier(p)?;
+        body := Tree.expect(colon, "::")?;
+        match {
+            ("macro") => Err(Tree.failure(body, "an instance method must be a function")),
+            (_) => {
+                (item, rest) := function(p, Tree.value(name), [], false, body)?;
+                implementations(rest, Array.append(items, item))
+            },
+        }(Tree.peek(body))
+    },
+}
+
+instance :: Tree.Cursor -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (first, p) => {
+        (bound, after) := TypeSyntax.bound(Tree.advance(p))?;
+        (requires, open) := TypeSyntax.constraints(after)?;
+        start := Tree.expect(open, "{")?;
+        (items, rest) := implementations(start, [bound, requires])?;
+        Ok((Tree.make(Tree.Instance, first, rest, Tree.value(bound), items), rest))
+    },
+}
+
+external :: Tree.Cursor -> Array(Tree.Node) -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, attrs, p) => {
+        (begin, sep) := match {
+            ("extern") => {
+                next := Tree.expect(Tree.advance(p), "\"C\"")?;
+                Ok((next, ":"))
+            },
+            (_) => Ok((p, "::")),
+        }(Tree.peek(p))?;
+        (name, colon) := Tree.identifier(begin)?;
+        start := Tree.expect(colon, sep)?;
+        (ty, semi) := TypeSyntax.signature(start)?;
+        rest := Tree.expect(semi, ";")?;
+        Ok((Tree.make(Tree.Foreign, first, rest, Tree.value(name), Array.append(attrs, ty)), rest))
+    },
+}
+
+named :: Tree.Cursor -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, attrs, exported, p) => {
+        (id, colon) := Tree.identifier(p)?;
+        body := Tree.expect(colon, "::")?;
+        label := Tree.value(id);
+        (items, start) := match {
+            ("opaque") => (Array.append(attrs, Tree.leaf(Tree.Opaque, body)), Tree.advance(body)),
+            (_) => (attrs, body),
+        }(Tree.peek(body));
+        data := Tree.peek(start) == "union" || Tree.peek(start) == "module" || Tree.peek(start) == "protocol";
+        match {
+            (_) if (
+                has(attrs, "host") && (
+                    data || Tree.peek(body) == "opaque" || Tree.peek(body) == "macro"
+                )
+            ) => Err(Tree.Fault(Tree.at(body), "E401", "host requires a function")),
+            (_) if (Tree.peek(body) == "opaque" && Tree.peek(start) != "union") => Err(
+                Tree.failure(start, "opaque requires a union declaration")
+            ),
+            (s) if (data && Tree.upper(label) == false) => Err(
+                Tree.failure(p, Text.concat([s, " names must start with an uppercase letter"]))
+            ),
+            ("union") => unionBody(first, label, items, Tree.advance(start)),
+            ("protocol") => protocolBody(first, label, items, Tree.advance(start)),
+            ("module") => {
+                open := Tree.expect(Tree.advance(start), "{")?;
+                (node, rest) := Tree.nested(moduleBody, open)?;
+                Ok(
+                    (
+                        Tree.make(
+                            Tree.Module,
+                            first,
+                            rest,
+                            label,
+                            fold(Array.append, items, Tree.parts(node))
+                        ),
+                        rest
+                    )
+                )
+            },
+            (_) => function(first, label, items, exported, start),
+        }(Tree.peek(start))
+    },
+}
+
+pub declaration :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (first) => {
+        (attrs, visibility) := attributes(first, [])?;
+        exported := Tree.peek(visibility) == "pub";
+        (items, p) := match {
+            (true) => (
+                Array.append(attrs, Tree.leaf(Tree.Public, visibility)),
+                Tree.advance(visibility)
+            ),
+            (false) => (attrs, visibility),
+        }(exported);
+        address := has(attrs, "storage") || has(attrs, "linkAddress") || has(attrs, "utf8z") || has(
+            attrs,
+            "utf16z"
+        );
+        indirect := has(attrs, "vtable") || has(attrs, "byRef") || has(attrs, "indirect");
+        match {
+            (s) if (indirect && (exported || s != "extern")) => Err(
+                Tree.Fault(
+                    Tree.at(p),
+                    "E401",
+                    "vtable, indirect and byRef require a private extern declaration"
+                )
+            ),
+            (s) if ((address || has(attrs, "host")) && (s == "impl" || s == "extern")) => Err(
+                Tree.Fault(
+                    Tree.at(p),
+                    "E401",
+                    "a native storage or host declaration cannot be extern or impl"
+                )
+            ),
+            ("impl") => instance(first, p),
+            (s) if (s == "extern" || address) => external(first, items, p),
+            (_) => named(first, items, exported, p),
+        }(Tree.peek(p))
+    },
+}
+
+moduleBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => declarations(p, p, true, []),
+}
+
+duplicate :: Array(Tree.Node) -> Tree.Node -> bool {
+    (items, node) => Tree.form(node) == Tree.Module && Array.any(
+        x => Tree.form(x) == Tree.Module && Tree.value(x) == Tree.value(node),
+        items
+    ),
+}
+
+declarations :: Tree.Cursor -> Tree.Cursor -> bool -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, true, items) if (Tree.peek(p) == "}" || Tree.peek(p) == "") => {
+        rest := Tree.expect(p, "}")?;
+        Ok((Tree.make(Tree.Module, first, rest, "", items), rest))
+    },
+    (first, p, false, items) if (Tree.peek(p) == "") => Ok(
+        (Tree.make(Tree.FileUnit, first, p, "", items), p)
+    ),
+    (first, p, inner, items) => match {
+        (Err(fault)) if (Tree.recovering(p)) => declarations(
+            first,
+            Recovery.resumeAfter(p, fault, inner),
+            inner,
+            Array.append(items, Recovery.issue(fault))
+        ),
+        (Err(fault)) => Err(fault),
+        (Ok((item, rest))) if (duplicate(items, item)) => {
+            fault := Tree.Fault(
+                Tree.at(p),
+                "E302",
+                Text.concat(["duplicate module ", Tree.value(item)])
+            );
+            match {
+                (true) => declarations(
+                    first,
+                    rest,
+                    inner,
+                    Array.append(items, Recovery.issue(fault))
+                ),
+                (false) => Err(fault),
+            }(Tree.recovering(p))
+        },
+        (Ok((item, rest))) => declarations(first, rest, inner, Array.append(items, item)),
+    }(declaration(p)),
+}
+
+pub file :: Tree.Cursor -> Result(Tree.Fault, Tree.Node) {
+    (p) => {
+        (node, _) := declarations(p, p, false, [])?;
+        Ok(node)
+    },
+}

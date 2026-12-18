@@ -4,6 +4,41 @@ use super::c_void;
 #[cfg(not(windows))]
 use core::ffi::c_char;
 use core::ffi::c_int;
+#[unsafe(no_mangle)]
+pub extern "C" fn eidos_rt_stdio(id: u32) -> *mut c_void {
+    #[cfg(windows)]
+    unsafe {
+        unsafe extern "C" {
+            fn __acrt_iob_func(index: u32) -> *mut c_void;
+        }
+        __acrt_iob_func(id)
+    }
+    #[cfg(not(windows))]
+    unsafe {
+        unsafe extern "C" {
+            #[cfg_attr(
+                any(target_vendor = "apple", target_os = "freebsd"),
+                link_name = "__stdinp"
+            )]
+            static stdin: *mut c_void;
+            #[cfg_attr(
+                any(target_vendor = "apple", target_os = "freebsd"),
+                link_name = "__stdoutp"
+            )]
+            static stdout: *mut c_void;
+            #[cfg_attr(
+                any(target_vendor = "apple", target_os = "freebsd"),
+                link_name = "__stderrp"
+            )]
+            static stderr: *mut c_void;
+        }
+        match id {
+            0 => stdin,
+            1 => stdout,
+            _ => stderr,
+        }
+    }
+}
 unsafe extern "C" {
     fn malloc(bytes: usize) -> *mut c_void;
     fn free(p: *mut c_void);
@@ -91,7 +126,7 @@ unsafe fn open_impl(data: *const u8, len: usize, mode: u32, error: &mut u32) -> 
     let null = core::ptr::null_mut();
     // SAFETY: the compiler lends the path until this function returns.
     let bytes = unsafe { core::slice::from_raw_parts(data, len) };
-    if mode > 2 || bytes.is_empty() || bytes.contains(&0) {
+    if mode > 3 || bytes.is_empty() || bytes.contains(&0) {
         return null;
     }
     let Ok(text) = core::str::from_utf8(bytes) else {
@@ -122,9 +157,9 @@ unsafe fn open_impl(data: *const u8, len: usize, mode: u32, error: &mut u32) -> 
             }
             dest.write(0);
             let mode = [
-                if mode == 0 { b'r' as u16 } else { b'w' as u16 },
+                match mode {0=>b'r' as u16,3=>b'a' as u16,_=>b'w' as u16},
                 b'b' as u16,
-                if mode == 2 { b'x' as u16 } else { 0 },
+                match mode {2=>b'x' as u16,3=>b'N' as u16,_=>0},
                 0,
             ];
             _wfopen(path, mode.as_ptr())
@@ -138,18 +173,25 @@ unsafe fn open_impl(data: *const u8, len: usize, mode: u32, error: &mut u32) -> 
             let flags = match mode {
                 0 => c"rbe",
                 1 => c"wbe",
+                3 => c"abe",
                 _ => c"wbxe",
             };
             #[cfg(not(target_os = "linux"))]
             let flags = match mode {
                 0 => c"rb",
                 1 => c"wb",
+                3 => c"ab",
                 _ => c"wbx",
             };
             fopen(path, flags.as_ptr())
         };
         *error = if result.is_null() { open_failure() } else { 0 };
         free(path.cast());
+        if mode == 3 && !result.is_null() && !lock_file(result) {
+            *error=5;
+            fclose(result);
+            return null;
+        }
         result
     }
 }
@@ -211,4 +253,31 @@ pub unsafe extern "C" fn eidos_rt_valid_prefix(data: *const u8, len: usize) -> u
         Ok(_) => len,
         Err(err) => err.valid_up_to(),
     }
+}
+
+// SAFETY: only a live stream owned by the caller reaches this function.
+// Its scoped close releases the lock even when the callback returns Err.
+unsafe fn lock_file(file: *mut c_void) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        unsafe extern "C" {
+            fn _fileno(file:*mut c_void)->i32;
+            fn _get_osfhandle(fd:i32)->isize;
+        }
+        unsafe extern "system" {
+            fn LockFileEx(file:isize,flags:u32,reserved:u32,lo:u32,hi:u32,overlap:*mut usize)->i32;
+        }
+        let handle=_get_osfhandle(_fileno(file));
+        handle!=-1 && LockFileEx(handle,2,0,u32::MAX,u32::MAX,[0usize;4].as_mut_ptr())!=0
+    }
+    #[cfg(unix)]
+    unsafe {
+        unsafe extern "C" {
+            fn fileno(file:*mut c_void)->i32;
+            fn flock(fd:i32,operation:i32)->i32;
+        }
+        flock(fileno(file),2)==0
+    }
+    #[cfg(not(any(windows,unix)))]
+    { let _=file; false }
 }

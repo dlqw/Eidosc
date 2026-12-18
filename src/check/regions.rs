@@ -4,6 +4,8 @@
 use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Capability {
+    Memory,
+    Block,
     Builder,
     Reader,
     Writer,
@@ -16,20 +18,29 @@ enum Capability {
 impl Capability {
     fn open(name: &str) -> Option<Self> {
         match name {
+            "Memory.withView" => Some(Self::Memory),
+            "Memory.withBuffer" | "Memory.withPages" => Some(Self::Block),
             "Net.withTcp" | "Net.withAccepted" => Some(Self::Stream),
             "Net.withListener" => Some(Self::Listener),
             "Net.withUdp" => Some(Self::Socket),
             "Callback.withScoped" => Some(Self::Callback),
             "buildArray" => Some(Self::Builder),
             "File.withRead" | "File.tryWithRead" => Some(Self::Reader),
-            "File.withWrite" | "File.tryWithWrite" | "File.withCreate" | "File.tryWithCreate" => {
-                Some(Self::Writer)
-            }
+            "File.withWrite" | "File.tryWithWrite" | "File.withCreate" | "File.tryWithCreate"
+            | "File.tryWithLock" => Some(Self::Writer),
             _ => None,
         }
     }
     fn action(name: &str) -> Option<(Self, usize)> {
         match name {
+            "Memory.viewRead8" | "Memory.viewRead16" | "Memory.viewRead32"
+            | "Memory.viewRead64" => Some((Self::Memory, 1)),
+            "Memory.blockRead8" | "Memory.blockRead16" | "Memory.blockRead32"
+            | "Memory.blockRead64" => Some((Self::Block, 1)),
+            "Memory.blockWrite8"
+            | "Memory.blockWrite16"
+            | "Memory.blockWrite32"
+            | "Memory.blockWrite64" => Some((Self::Block, 2)),
             "Net.port" => Some((Self::Listener, 0)),
             "Net.udpPort" => Some((Self::Socket, 0)),
             "Net.sendTo" => Some((Self::Socket, 4)),
@@ -55,7 +66,7 @@ fn invalid(at: usize) -> Error {
     )
 }
 #[derive(Default)]
-struct Regions<'a>(Vec<(&'a str, Capability)>);
+struct Regions<'a>(Vec<(&'a str, Capability)>, bool);
 impl<'a> Regions<'a> {
     fn visit(&mut self, e: &'a Expr) -> Result<()> {
         crate::recurse(|| self.check(e))
@@ -64,12 +75,30 @@ impl<'a> Regions<'a> {
         if let Node::Call(f, args) = &e.node
             && let Node::Var(n) = &f.node
         {
+            // The bundled file adapter revokes the operation and waits for
+            // any active call before returning to the lexical file scope.
+            // No other module or ordinary callback can capture a handle.
+            if self.1
+                && n == "File.protect"
+                && let [operation, use_it] = args.as_slice()
+                && let Node::Lambda(arms) = &operation.node
+                && arms.iter().all(|a| a.args.len() == 1)
+                && self
+                    .0
+                    .iter()
+                    .all(|(_, cap)| matches!(cap, Capability::Reader | Capability::Writer))
+            {
+                self.visit(use_it)?;
+                return operation.children().iter().try_for_each(|v| self.visit(v));
+            }
             if let Some(cap) = Capability::open(n) {
                 let (callback, init) = args.split_last().ok_or_else(|| invalid(e.at))?;
                 let expected = match n.as_str() {
                     "buildArray" => 0,
                     "Net.withTcp" => 3,
-                    "Net.withAccepted" | "Net.withListener" | "Net.withUdp" => 2,
+                    "Net.withAccepted" | "Net.withListener" | "Net.withUdp" | "Memory.withView" => {
+                        2
+                    }
                     _ => 1,
                 };
                 if init.len() != expected {
@@ -150,7 +179,9 @@ impl<'a> Regions<'a> {
                     || Capability::open(n).is_some()
                     || matches!(
                         e.ty.root(),
-                        "Net.Stream"
+                        "Memory.View"
+                            | "Memory.Block"
+                            | "Net.Stream"
                             | "Net.Listener"
                             | "Net.Socket"
                             | "Callback.Scoped"
@@ -161,11 +192,11 @@ impl<'a> Regions<'a> {
             {
                 Err(invalid(e.at))
             }
-            Node::Lambda(_) => e.children().iter().try_for_each(|v| verify(v)),
+            Node::Lambda(_) => e.children().iter().try_for_each(|v| verify(v, self.1)),
             _ => e.children().iter().try_for_each(|v| self.visit(v)),
         }
     }
 }
-pub(super) fn verify(e: &Expr) -> Result<()> {
-    Regions::default().visit(e)
+pub(super) fn verify(e: &Expr, file_library: bool) -> Result<()> {
+    Regions(Vec::new(), file_library).visit(e)
 }

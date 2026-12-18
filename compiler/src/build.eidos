@@ -1,0 +1,344 @@
+Options :: union { Options(Text, Dict.Map(Text, Text), Array(Text), Array(Text)) }
+
+pub usage :: () -> Text {
+    () => "eidosc build|run|emit PROJECT [--backend llvm|rust] [--standalone|--freestanding] [--target TRIPLE] [--emit rust|llvm|asm|obj|lib|runtime|exe] [-o OUTPUT] [--runtime-object FILE] [--link FILE] [--sanitize address|thread] [--locked] [--offline] [--no-cache] [-- ARGS...]\n",
+}
+
+bad :: Text -> Driver.Failure {
+    (s) => Driver.Failure(2, Text.concat([s, "\nusage: ", Text.trim(usage())])),
+}
+
+@tailrec
+options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -> Result(
+    Driver.Failure,
+    Options
+) {
+    (xs, i, path, flags, links) => match {
+        (None) if (path != "") => Ok(Options(path, flags, links, [])),
+        (Some("--")) if (path != "") => Ok(Options(path, flags, links, Array.drop(i + 1, xs))),
+        (Some(s)) if (
+            Array.any(
+                k => k == s,
+                [
+                    "--locked",
+                    "--offline",
+                    "--standalone",
+                    "--freestanding",
+                    "--no-cache",
+                    "--no-node-reuse",
+                    "--vector-report",
+                    "--scalar",
+                    "--cache-stats",
+                    "--memory-report",
+                    "--native",
+                    "-g",
+                    "--debug"
+                ]
+            )
+        ) => options(xs, i + 1, path, Dict.insert(flags, s, "true"), links),
+        (Some(s)) if (
+            Array.any(
+                k => k == s,
+                [
+                    "--target",
+                    "--runtime-object",
+                    "--emit",
+                    "--link",
+                    "--backend",
+                    "--sanitize",
+                    "--entry",
+                    "--specialization-budget",
+                    "--cache-dir",
+                    "-o"
+                ]
+            )
+        ) => {
+            value := Option.toResult(
+                bad(Text.concat(["missing argument for ", s])),
+                Array.get(xs, i + 1)
+            )?;
+            match {
+                ("--sanitize") if (value != "thread" && value != "address") => Err(
+                    bad("--sanitize expects address or thread")
+                ),
+                ("--sanitize") if ((Dict.get(flags, s) orelse value) != value) => Err(
+                    bad("address and thread sanitizers cannot be combined")
+                ),
+                ("--cache-dir") => options(
+                    xs,
+                    i + 2,
+                    path,
+                    Dict.insert(Dict.remove(flags, "--no-cache"), s, value),
+                    links
+                ),
+                ("--link") => options(xs, i + 2, path, flags, Array.append(links, value)),
+                (_) => options(xs, i + 2, path, Dict.insert(flags, s, value), links),
+            }(s)
+        },
+        (Some(s)) if (path == "" && Text.startsWith("-", s) == false) => options(
+            xs,
+            i + 1,
+            s,
+            flags,
+            links
+        ),
+        (Some(s)) => Err(bad(Text.concat(["unknown argument ", s]))),
+        (None) => Err(bad("missing project path")),
+    }(Array.get(xs, i)),
+}
+
+kind :: Text -> Result(Driver.Failure, Toolchain.Emit) {
+    ("llvm") => Ok(Toolchain.Llvm),
+    ("asm") => Ok(Toolchain.Assembly),
+    ("obj") => Ok(Toolchain.Object),
+    ("runtime") => Ok(Toolchain.RuntimeObject),
+    ("lib") => Ok(Toolchain.Library),
+    ("exe") => Ok(Toolchain.Executable),
+    (s) => Err(bad(Text.concat(["unknown output format ", s]))),
+}
+
+defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
+    (path, target, format) => {
+        ext := match {
+            (Toolchain.Llvm) => ".ll",
+            (Toolchain.Assembly) => ".s",
+            (Toolchain.RuntimeObject) => ".runtime.o",
+            (Toolchain.Object) => ".o",
+            (Toolchain.Library) if (target == Targets.Windows) => ".lib",
+            (Toolchain.Library) => ".a",
+            (Toolchain.Executable) if (target == Targets.Windows) => ".exe",
+            (_) => "",
+        }(format);
+        base := match {
+            (true) => Text.slice(path, 0, Text.byteLength(path) - 6) orelse path,
+            (false) => Text.concat([path, "/main"]),
+        }(Text.endsWith(".eidos", path));
+        Text.concat([base, ext])
+    },
+}
+
+pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
+    (project, output, debug) => {
+        inputs := Project.protected(project)?;
+        _ := AtomicFile.protect(inputs, output, "refusing to overwrite source")?;
+        match {
+            (false) => Ok(()),
+            (true) => match {
+                (Location.Root(style, _)) => {
+                    ext := Result.mapError(show, Path.extension(style, output))?;
+                    base := match {
+                        (None) => Ok(output),
+                        (Some(s)) if (Unicode.toLower(s) == "pdb") => Err(
+                            "executable and PDB cannot use the same path"
+                        ),
+                        (Some(s)) => Ok(
+                            Text.slice(output, 0, Text.byteLength(output) - Text.byteLength(s) - 1) orelse output
+                        ),
+                    }(ext)?;
+                    AtomicFile.protect(
+                        Array.append(inputs, output),
+                        Text.concat([base, ".pdb"]),
+                        "refusing to overwrite a project input with debug symbols"
+                    )
+                },
+            }(Location.current()?)
+        }(debug)
+    },
+}
+
+pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (run, xs) => match {
+        (Options(path, flags, links, args)) if (
+            Dict.get(flags, "--backend") == Some("rust") || Dict.get(flags, "--emit") == Some(
+                "rust"
+            )
+        ) => RustDriver.command(run, path, flags, links, args),
+        (Options(path, flags, links, args)) => {
+            free := Dict.contains(flags, "--freestanding");
+            format := kind(Dict.get(flags, "--emit") orelse "exe")?;
+            backend := Dict.get(flags, "--backend") orelse "llvm";
+            debug := Dict.contains(flags, "--debug") || Dict.contains(flags, "-g");
+            vector := Dict.contains(flags, "--vector-report");
+            sanitized := Dict.contains(flags, "--sanitize");
+            rt := Dict.get(flags, "--runtime-object");
+            bare := match {
+                (None) => Ok(false),
+                (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
+            }(Dict.get(flags, "--target"))?;
+            _ := match {
+                (_) if (Dict.contains(flags, "--native") && Dict.contains(flags, "--target")) => Err(
+                    bad("--native and --target cannot be combined")
+                ),
+                (_) if (sanitized && backend != "llvm") => Err(
+                    bad("--sanitize requires --backend llvm")
+                ),
+                (_) if (sanitized && Dict.contains(flags, "--standalone")) => Err(
+                    bad("--standalone cannot link sanitizer runtimes")
+                ),
+                (_) if (sanitized && format == Toolchain.RuntimeObject) => Err(
+                    bad("runtime objects cannot depend on sanitizer runtimes")
+                ),
+                (_) if (vector && (debug || Dict.contains(flags, "--scalar") || backend != "llvm")) => Err(
+                    bad("--vector-report requires optimized LLVM without --debug or --scalar")
+                ),
+                (_) if (
+                    rt != None && (
+                        format != Toolchain.Executable || Dict.contains(flags, "--target") == false
+                    )
+                ) => Err(bad("--runtime-object requires --target and executable output")),
+                (_) if (
+                    format == Toolchain.RuntimeObject && (
+                        free == false || Dict.contains(flags, "--target") == false
+                    )
+                ) => Err(bad("--emit runtime requires --freestanding and --target")),
+                (_) if (
+                    free && (format == Toolchain.Executable || Dict.contains(flags, "--standalone"))
+                ) => Err(
+                    bad("--freestanding requires a non-executable output without --standalone")
+                ),
+                (_) if (Dict.contains(flags, "--standalone") && format != Toolchain.Executable) => Err(
+                    bad("--standalone requires --emit exe")
+                ),
+                (_) if (Dict.contains(flags, "--standalone") && bare) => Err(
+                    bad("--standalone requires a supported operating system target")
+                ),
+                (_) if (backend != "llvm") => Err(bad("--backend expects llvm or rust")),
+                (_) if (format != Toolchain.Executable && (run || Array.isEmpty(links) == false)) => Err(
+                    bad("run and --link require --emit exe")
+                ),
+                (_) if (run == false && Array.isEmpty(args) == false) => Err(
+                    bad("program arguments require run")
+                ),
+                (_) => Ok(()),
+            }(run)?;
+            project := Result.mapError(
+                Driver.Failure(1),
+                Project.load(
+                    path,
+                    Dict.contains(flags, "--locked"),
+                    false,
+                    Dict.contains(flags, "--offline")
+                )
+            )?;
+            m := Warnings.lower(Groups.checkProgram(Resolve.project(project)?, true)?)?;
+            explicit := Dict.contains(flags, "--entry");
+            packed := format == Toolchain.Library && explicit && free == false;
+            (target, bundle) := match {
+                (Some(s)) if (format != Toolchain.Executable && packed == false) => Ok(
+                    (Targets.parse(s)?, None)
+                ),
+                (Some(s)) if (rt != None) => {
+                    named := Targets.parse(s)?;
+                    data := Targets.compiled(named, rt orelse "")?;
+                    Ok((named, Some(data)))
+                },
+                (requested) => {
+                    root := Targets.setting("EIDOS_RUNTIME_ROOT", ".")?;
+                    data := Targets.load(root)?;
+                    host := Targets.host(data)?;
+                    named := Targets.parse(requested orelse Targets.triple(host))?;
+                    match {
+                        (true) if (host != named) => Err(
+                            bad("cannot run a cross-compiled executable")
+                        ),
+                        (_) => Ok((named, Some(data))),
+                    }(run)
+                },
+            }(Dict.get(flags, "--target"))?;
+            _ := match {
+                (true) if (free == false) => Err(bad("bare-metal targets require --freestanding")),
+                (_) => Ok(()),
+            }(Targets.isBare(target))?;
+            mode := match {
+                (Toolchain.RuntimeObject) => Native.RuntimeImage,
+                (Toolchain.Executable) => Native.Program,
+                (_) if (free) => Native.Free,
+                (_) => Native.Module,
+            }(format);
+            entry := match {
+                (_) if (free == false && explicit) => Dict.get(flags, "--entry") orelse "main",
+                (Toolchain.Object) => "",
+                (Toolchain.Library) => "",
+                (_) => "main",
+            }(format);
+            _ := match {
+                (true) if (Dict.contains(Ir.bodies(m), entry) == false) => Err(
+                    Driver.Failure(1, Text.concat(["[E200] unknown function ", entry]))
+                ),
+                (_) => Ok(()),
+            }(explicit && free == false)?;
+            source := match {
+                (Some(Project.Unit(_, _, _, Source.Buffer(file, _, _, _), _))) => file,
+                (_) => path,
+            }(Array.get(Project.files(project), 0));
+            info := match {
+                (true) => DebugMeta.start(source, target == Targets.Windows, vector),
+                (false) => DebugMeta.empty(),
+            }(debug || vector);
+            inputs := Result.mapError(Driver.Failure(1), Project.protected(project))?;
+            settings := match {
+                (Some(root)) if (
+                    Dict.contains(flags, "--cache-dir") == false && Dict.contains(
+                        flags,
+                        "--no-cache"
+                    ) == false
+                ) => {
+                    cache := Result.mapError(
+                        Driver.Failure(1),
+                        Location.join(root, "target/eidos-cache")
+                    )?;
+                    Ok(Dict.insert(flags, "--cache-dir", cache))
+                },
+                (_) => Ok(flags),
+            }(Project.root(project))?;
+            budget: usize = Result.mapError(
+                _ => bad("--specialization-budget expects a nonnegative integer"),
+                Int.parse(Dict.get(flags, "--specialization-budget") orelse "4096")
+            )?;
+            (raw, needs) := Native.compile(
+                m,
+                target,
+                mode,
+                entry,
+                info,
+                Dict.contains(flags, "--memory-report"),
+                Dict.contains(flags, "--no-node-reuse") == false,
+                budget
+            )?;
+            sourceText := match {
+                (true) => Hosted.imports(target, raw),
+                (false) => raw,
+            }(packed);
+            unit := (Sanitizer.annotate(settings, sourceText)?, needs);
+            match {
+                (true) => Toolchain.run(
+                    target,
+                    unit,
+                    Option.toResult(bad("missing runtime"), bundle)?,
+                    links,
+                    args,
+                    settings,
+                    inputs
+                ),
+                (false) => {
+                    output := Dict.get(flags, "-o") orelse defaultOutput(source, target, format);
+                    _ := Result.mapError(
+                        Driver.Failure(1),
+                        protect(
+                            project,
+                            output,
+                            debug && target == Targets.Windows && format == Toolchain.Executable
+                        )
+                    )?;
+                    _ := Toolchain.writeUnit(
+                        Toolchain.Options(target, format, output, links, settings, inputs),
+                        unit,
+                        bundle
+                    )?;
+                    _ := Driver.output(Text.concat([output, "\n"]))?;
+                    Ok(0)
+                },
+            }(run)
+        },
+    }(options(xs, 0, "", Dict.empty(), [])?),
+}

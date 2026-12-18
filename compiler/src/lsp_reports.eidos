@@ -1,0 +1,186 @@
+// Recompute diagnostics for all roots that share open documents. Publish
+// at most once per URI and withdraw old errors when the last root closes.
+pub Published :: union { Published(Dict.Map(Text, Text)) }
+
+Reports :: union { Reports(Dict.Map(Text, Array(Text))) }
+
+pub empty :: () -> Published { () => Published(Dict.empty()) }
+
+add :: Reports -> Text -> Text -> Reports {
+    (Reports(items), id, item) => {
+        old := Dict.get(items, id) orelse [];
+        match {
+            (true) => Reports(items),
+            (false) => Reports(Dict.insert(items, id, Array.append(old, item))),
+        }(Array.any(x => x == item, old))
+    },
+}
+
+@tailrec
+boundary :: Array(u8) -> usize -> usize {
+    (bytes, i) if (i > Array.size(bytes)) => Array.size(bytes),
+    (bytes, i) => match {
+        (Some(b)) if (b >= 128 && b < 192 && i != 0) => boundary(bytes, i - 1),
+        (_) => i,
+    }(Array.get(bytes, i)),
+}
+
+end :: Array(u8) -> usize -> usize {
+    (bytes, start) => {
+        last := LspParse.pathEnd(bytes, start);
+        match {
+            (_) if (last > start) => last,
+            (None) => start,
+            (Some(c)) if (c < 128) => start + 1,
+            (Some(c)) if (c < 224) => start + 2,
+            (Some(c)) if (c < 240) => start + 3,
+            (_) => start + 4,
+        }(Array.get(bytes, start))
+    },
+}
+
+diagnostic :: LspText.Doc -> usize -> Text -> Text -> Text {
+    (LspText.Doc(s, bytes, lines), at, code, message) => {
+        start := boundary(bytes, at);
+        span := LspText.range(LspText.Doc(s, bytes, lines), start, end(bytes, start));
+        severity := match {
+            (true) => "2",
+            (false) => "1",
+        }(Text.startsWith("W", code));
+        Rpc.object(
+            [
+                ("range", span),
+                ("severity", severity),
+                ("source", "\"eidosc\""),
+                ("code", Text.jsonString(code)),
+                ("message", Text.jsonString(message))
+            ]
+        )
+    },
+}
+
+insert :: Dict.Map(usize, Tree.Fault) -> Tree.Fault -> Dict.Map(usize, Tree.Fault) {
+    (seen, Tree.Fault(i, code, message)) => match {
+        (true) => seen,
+        (false) => Dict.insert(seen, i, Tree.Fault(i, code, message)),
+    }(Dict.contains(seen, i)),
+}
+
+faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
+    (error, reports, unit) => {
+        path := Editor.file(unit);
+        doc := Editor.doc(unit);
+        initial := match {
+            (Driver.Issue(file, at, code, msg, _)) if (path == file) => insert(
+                Dict.empty(),
+                Tree.Fault(at, code, msg)
+            ),
+            (_) => Dict.empty(),
+        }(error);
+        recovered := LspParse.errors(LspParse.recover(Editor.source(unit)));
+        fold(
+            match {
+                (acc, Tree.Fault(i, code, msg)) => add(acc, path, diagnostic(doc, i, code, msg)),
+            },
+            reports,
+            Dict.values(fold(insert, initial, recovered))
+        )
+    },
+}
+
+problem :: Reports -> Text -> Text -> Reports {
+    (reports, path, msg) => add(
+        reports,
+        path,
+        Rpc.object(
+            [
+                ("range", LspText.range(LspText.index(""), 0, 0)),
+                ("severity", "1"),
+                ("source", "\"eidosc\""),
+                ("message", Text.jsonString(msg))
+            ]
+        )
+    ),
+}
+
+issue :: Text -> Array(Project.Unit) -> Reports -> Driver.Failure -> Reports {
+    (_, files, items, Driver.Issue(path, at, code, msg, _)) => match {
+        (Some(unit)) => add(items, path, diagnostic(Editor.doc(unit), at, code, msg)),
+        (None) => problem(items, path, msg),
+    }(Array.find(u => Editor.file(u) == path, files)),
+    (root, _, items, error) => problem(items, root, Driver.describe(error)),
+}
+
+loadError :: Text -> Text -> Reports -> Text ->{IO} Reports {
+    (root, message, reports, file) => {
+        actual := LspPath.root(file);
+        match {
+            (true) => problem(reports, file, message),
+            (false) => reports,
+        }(actual == root)
+    },
+}
+
+report :: Array(Text) -> Reports -> (Text, Result(Text, Editor.Snapshot)) ->{IO} Reports {
+    (open, items, (root, Err(e))) => Array.foldLeft(loadError(root, e), items, open),
+    (_, items, (root, Ok(Editor.Snapshot(project, result)))) => {
+        files := Project.files(project);
+        match {
+            (Ok(checked)) => fold(issue(root, files), items, Warnings.collect(checked)),
+            (Err(Driver.Issue(path, i, code, msg, rendered))) if (
+                code == "E001" || code == "E002" || code == "E003" || code == "E004"
+            ) => fold(faults(Driver.Issue(path, i, code, msg, rendered)), items, files),
+            (Err(error)) => issue(root, files, items, error),
+        }(result)
+    },
+}
+
+publish :: Text -> Text {
+    (params) => Rpc.notify("textDocument/publishDiagnostics", params),
+}
+
+params :: Text -> Text -> Array(Text) -> Text {
+    (uri, version, issues) => {
+        fields := [("uri", Text.jsonString(uri)), ("diagnostics", Rpc.array(issues))];
+        match {
+            ("null") => Rpc.object(fields),
+            (_) => Rpc.object(Array.append(fields, ("version", version))),
+        }(version)
+    },
+}
+
+note :: Editor.Documents -> Dict.Map(Text, Text) -> (Published, Array(Text)) -> (Text, Array(Text)) -> (
+    Published,
+    Array(Text)
+) {
+    (docs, old, (Published(records), notes), (file, issues)) => {
+        uri := Editor.url(docs, file);
+        body := params(uri, Editor.version(docs, file), issues);
+        current := Published(Dict.insert(records, uri, body));
+        match {
+            (true) => (current, notes),
+            (false) => (current, Array.append(notes, publish(body))),
+        }(Dict.get(old, uri) == Some(body))
+    },
+}
+
+clear :: Published -> Array(Text) -> Text -> Array(Text) {
+    (Published(records), notes, uri) => match {
+        (true) => notes,
+        (false) => Array.append(notes, publish(params(uri, "null", []))),
+    }(Dict.contains(records, uri)),
+}
+
+pub refresh :: Editor.Documents -> Editor.Sessions -> Published ->{IO} (Published, Array(Text)) {
+    (Editor.Documents(edits, labels, items), Editor.Sessions(projects), Published(old)) => {
+        docs := Editor.Documents(edits, labels, items);
+        files := Dict.keys(items);
+        initial := Reports(fold(fn(m, k) { Dict.insert(m, k, []) }, Dict.empty(), files));
+        match {
+            (Reports(reports)) => {
+                (next, notes) := fold(note(docs, old), (empty(), []), Dict.entries(reports));
+                (next, fold(clear(next), notes, Dict.keys(old)))
+            },
+        }(Array.foldLeft(report(files), initial, Dict.entries(projects)))
+    },
+}

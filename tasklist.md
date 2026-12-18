@@ -36,6 +36,25 @@
 | TODO 23　标准库的运行性能 | [解释器](src/eval/execute.rs)、[Rust 后端](src/native/calls.rs)与 [LLVM 后端](src/llvm/array/list.rs)已经支持单次遍历、独占节点复用与共享尾部借用。[中间表示](src/ir/fusion.rs)已经能在不改变程序行为时合并标量映射与左折叠。[文本替换](src/llvm/text/replace.ll)已经直接生成了结果。 | [同机实验](docs/benchmarks.md)已经核对了 31 次正式测量中的链表、数组和文本校验值，并且已经记录了峰值工作集和分配次数。[扩展实验](benchmarks/stdlib/widths.py)已经测量了七种整数位宽、队列、有序映射和哈希映射。[宽整数对照程序](benchmarks/stdlib/wide.py)已经验证了 4096、16385 和 65535 位的解析、除法、取余、乘法和格式化。[分配计数程序](benchmarks/stdlib/allocations.rs)已经核对了逐项出队、队列折叠与链表折叠的分配和引用计数。[字段借用](src/llvm/transfer.rs)已经消除了逐项出队时反复增加的引用计数。[共享队列测试](tests/queue.rs)已经验证了提前返回之后的共享尾部。 | 这项工作依赖任务 02、08 和 09。因为当前主机只能模拟 AArch64，所以我们还需要在真机上复测不同后端的速度和栈行为。[独立测量程序](benchmarks/stdlib/materialized.py)已经比较了未能合并折叠时解释器和两个原生后端的耗时，并且检查了原生后端的百万节点输入。[分配器对照](benchmarks/stdlib/allocators.py)已经验证了相同机器指令下的两组结果。使用 mimalloc 后，链表反转与折叠的耗时中位数降低了约 75%。[链表布局](src/llvm/layout.rs)已经让四字节整数与单精度浮点数的节点从 48 字节缩小到了 40 字节。[资源检查](benchmarks/stdlib/allocator_check.py)已经验证了两种分配器下的跨线程释放与文件缓冲区。因为这些用例还没有覆盖全部外部宿主，所以默认分配器会保持不变。 |
 | TODO 24　综合验收 | [跨目标测试](tests/debug.rs)已经验证了 x86_64 和 AArch64 的 Linux 目标文件与调试信息。[Linux 测试](tests/cross_linux.py)已经在 x86_64 和 AArch64 容器环境中分别通过了 78 个功能用例。x86_64 还通过了 24 项地址与泄漏检查和 10 项线程检查。因为 AArch64 仍然通过模拟运行，所以该平台的原生性能仍需使用真机测量。 | 我们已经更新了[语言设计](design/language.md)、[接口参考](docs/api.md)、[教程](examples/inventory/tutorial.md)、[整数日志](changelogs/0.1.0-integers.md)和[标准库日志](changelogs/0.1.0-stdlib.md)。[Linux 测量脚本](benchmarks/stdlib/linux_lists.py)已经支持了独立校验、栈限制和峰值常驻内存记录。因为当前主机只有 x86_64 处理器，所以我们将在 AArch64 真机上使用相同的脚本复测两份静态程序。 | 这项工作将依赖任务 12 和 13 至 23。我们将按[验收条件](design/validation.md)执行回归、差分、资源、跨平台和签名检查，并提交可审核的结果。任何未验证的项目都将保留具体原因、方案和依赖。 |
 
+### 系统编程已经完成了哪些任务
+
+| 任务 | 实现已经覆盖了哪些范围 | 我们怎样实现了这些功能 | 我们怎样验证了结果 |
+| --- | --- | --- | --- |
+| 任务 25　裸机内存管理已经完成 | [内存模块](stdlib/memory.eidos)已经支持带有长度的地址、对齐和边界检查。[分配器](examples/freestanding/arena.eidos)目前只支持单线程。 | [编译器](src/llvm/host.rs)已经支持静态存储、链接地址和 Eidos 编写的宿主服务。 | [自动化测试](tests/freestanding.rs)已经检查了两个架构的未解析符号、内存耗尽、扩容失败和释放后复用。我们还在 x86_64 和 AArch64 的指令模拟器中分别运行了 100 次使用动态数组的函数。 |
+| 任务 26　内核启动与中断处理已经完成 | [x86_64](examples/freestanding/timer/x86_64.S) 和 [AArch64](examples/freestanding/timer/aarch64.S) 示例已经支持单核启动和定时器中断。 | 启动代码已经封装了寄存器的保存和恢复。[Eidos 调度函数](examples/freestanding/timer/schedule.eidos)会交换两个栈的上下文地址。编译器已经为 x86_64 裸机函数禁用了红区。 | [启动测试](tests/freestanding.rs)已经在两台 QEMU 虚拟机中分别触发了三次定时器中断，并且核对了寄存器、条件标志、栈指针和栈底的检查值。 |
+| 任务 27　原生示例已经移除了 C 绑定 | [图形示例](examples/triangle/main.eidos)已经通过 Eidos 封装了 Win32 和 Direct3D 11。独立模式下的进程编号和线程休眠操作已经可以在 Windows 和 Linux 上脱离 C 运行库执行。 | [编译器](src/llvm/abi/mod.rs)已经支持按地址传递结构体、函数指针和虚函数表调用。[类型检查器](src/check/regions.rs)会限制借用视图的使用范围。[平台实现](src/llvm/process.rs)会选择对应的系统接口。 | [图形测试](website/test.mjs)已经检查了截图、文件保护、设备的引用计数和动态依赖。我们还在 Windows 主机以及两个架构的 Linux 虚拟机中核对了进程编号。[其他宿主服务](docs/freestanding.md)仍可能依赖运行库。 |
+
+### 独立程序已经支持了哪些系统服务
+
+| 任务 | 编译器和标准库已经实现了哪些功能 | 我们怎样验证了结果 |
+| --- | --- | --- |
+| 任务 28　程序入口和独立链接已经完成 | [编译器](src/llvm/build.rs)会通过 `--standalone` 提供入口、参数处理和独立链接。[运行时](runtime/standalone/mod.rs)已经使用 Rust 的 `no_std` 模式和少量汇编实现了系统服务。 | [链接测试](tests/standalone.rs)已经检查了 Windows x64 的导入表和两个 Linux 架构的 ELF 文件。我们还在 QEMU 中运行了 x86_64 和 AArch64 的 Linux 程序。 |
+| 任务 29　文件与标准输入输出已经完成 | [文件模块](runtime/standalone/file.rs)会管理文件句柄和目录操作。[标准库](stdlib/system.eidos)会处理路径、标准输入、标准输出和标准错误。 | [文件测试](tests/standalone.rs)已经核对了中文路径、独占创建、目录枚举和重定向后读写的原始字节。 |
+| 任务 30　虚拟内存和分配器已经完成 | [内存模块](stdlib/memory.eidos)已经封装了虚拟内存和[通用分配器](runtime/standalone/heap.rs)。编译器会拒绝让内存块离开回调的代码。 | [内存测试](tests/fixtures/standalone_memory.eidos)已经检查了边界、对齐、清零和复用。我们还在 Windows 上核对了扩容失败后原有数据的完整性。 |
+| 任务 31　线程与同步已经完成 | [并发模块](stdlib/async.eidos)已经支持线程、原子操作、互斥锁和条件变量。 | [并发测试](tests/fixtures/standalone_sync.eidos)已经核对了两个线程合计执行的 20000 次更新，并且验证了通知与超时。 |
+| 任务 32　时间、环境和进程已经完成 | [平台模块](runtime/standalone/system.rs)已经提供了时钟、系统随机数、环境变量和子进程操作。 | [进程测试](tests/standalone.rs)已经核对了进程编号、空参数、中文参数、退出状态和程序不存在时的错误。 |
+| 任务 33　网络与异步操作已经完成 | [网络模块](runtime/net.rs)已经通过非阻塞套接字和系统等待接口支持了 TCP 和 UDP。[异步示例](examples/async_datagram.eidos)会在工作线程中收发数据。 | [网络测试](tests/standalone.rs)已经在 Windows 上核对了 IPv4 和 IPv6 的回环通信与接收超时。两个 Linux 架构也已经通过了 IPv4 回环通信测试。 |
+
 ### 本阶段已经验证了哪些结果
 
 Windows x86_64 主机已经通过了 `cargo test --locked --all-targets --no-fail-fast` 的 594 项测试，以及[调用语义参考模型](design/application.rs)的 10 项独立测试。本轮全量测试已经覆盖了[整数字面量的符号检查](src/numeric.rs)和[宽整数运算](runtime/integer.rs)。我们还单独运行了新增字段偏移断言后的 12 项[调试测试](tests/debug.rs)，这些测试与全量测试有重叠。[数值测试](tests/integers.rs)已经检查了定宽整数的边界。[独立整数检查](tests/integers/verify.py)已经用 Python 核对了 131070 种整数类型的 786420 次原生调用。每种类型都执行了六次检查，另有一至八位整数的穷举测试。[语义测试](tests/semantics.rs)已经对照了解释器、编译期求值和两个原生后端。[资源测试](tests/specialization.rs)还检查了任意精度运算和序列分组在共享输入与提前返回时的分配和释放次数。
@@ -51,3 +70,67 @@ Windows x86_64 主机已经通过了 `cargo test --locked --all-targets --no-fai
 我们已经分别构造了 8,388,608 个 32 位整数的数组和 1,048,576 个节点的链表。数组和链表都会执行加一映射与顺序校验。共享链表用例还会读取原链表。文本用例将读取 16 MiB 的文件，替换分隔符并统计 Unicode 标量值。此外，我们已经增加了容器操作和多种整数位宽的实验。
 
 我们将按[性能实验说明](docs/benchmarks.md)记录输入、工具链、平台、运行参数、栈大小与机器代码。两种语言将交替执行，并使用独立的参考程序校验结果。我们会分别报告中位数、第 95 百分位数、分配次数、峰值内存、复用率和栈行为。因为 Koka 3.2.9 在首次 Windows 对照实验中使用默认栈运行百万节点的链表时发生了栈溢出，所以我们会分别记录默认栈与 128 MiB 栈的结果。
+
+## Eidos 编译器怎样实现了自举
+
+[Eidos 编译器](compiler/src/main.eidos)已经能够从源码构建[运行时](runtime/native)和下一代编译器。我们在首次构建时曾经用过 [Rust 版编译器](src/lib.rs)和[预编译运行时](build.rs)。取得了独立编译器以后，我们就可以按照[重建说明](docs/compiler.md)直接从 Eidos 源码开始构建。
+
+| 阶段 | 我们已经执行的构建 | 我们已经核对的结果 |
+| --- | --- | --- |
+| 种子编译器 Stage 0 | 我们已经记录了 Rust 版编译器使用的源码、标准库、目标文件和工具版本。 | 两个独立目录中的测试已经复现了基准程序的输出和诊断。 |
+| 首个 Eidos 版本 Stage 1 | Stage 0 已经把用 Eidos 编写的编译器源码编译成了独立程序。这次构建使用了种子清单中的运行时对象。 | Stage 1 已经独立完成了从读取源码到调用 LLVM 和 LLD 生成程序的全部步骤。 |
+| 编译器自举 Stage 2 和 Stage 3 | Stage 1 和 Stage 2 已经依次编译了同一份源码。两次构建都没有使用 Stage 0、Cargo 或 rustc。 | Stage 2 和 Stage 3 的可执行文件已经逐字节相同，两代编译器也已经通过了行为测试。 |
+| 运行时自举 | 我们已经用 Eidos 编译了三个目标的运行时，并且已经把新的运行时对象链接到了各自的种子编译器中。 | [验收记录](design/bootstrap.md)已经列出了各平台使用的 LLVM 工具、系统导入库和启动汇编。任务 49 记录了各平台的重建和回归结果。 |
+
+### 第一阶段已经用 Eidos 实现了编译器的前端
+
+| 任务 | 我们已经完成的工作 | 任务的依赖和验收结果 |
+| --- | --- | --- |
+| 任务 34　种子编译器和对照测试已经完成 | [快照脚本](scripts/bootstrap/seed.py)已经保存了编译器、源码、标准库、运行时、工具版本和各文件的摘要。[复测说明](design/bootstrap.md)已经给出了捕获、验证和比较命令。 | 我们已经在任务 28 至 33 的基础上用 Windows x64 种子编译器在两个独立目录中验证了五组样例。四项[反向测试](scripts/bootstrap/test_seed.py)已经验证了错误输出、诊断位置和文件变化能够被发现。 |
+| 任务 35　编译器的命令行入口已经完成 | [Eidos 编译器项目](compiler/Eidos.toml)已经使用 [`Process.status`](stdlib/system.eidos) 区分退出码和普通返回值。[命令行模块](compiler/src/driver.eidos)会在回调结束后返回，并且会把诊断写入标准错误。 | 我们已经使用任务 34 的脚本保留了更新前后的两份种子编译器。新版本已经通过了旧快照的五组对照测试。[入口测试](tests/bootstrap.rs)已经覆盖了解释器、两个原生后端和独立程序的文件清理、退出码、参数及子进程错误。 |
+| 任务 36　源码读取和词法分析已经完成 | [源码模块](compiler/src/source.eidos)已经保留了原始 UTF-8 字节和行首位置。[词法分析器](compiler/src/lexer.eidos)会为每个词法单元记录起止字节位置。 | 任务 35 的入口已经支持 `tokens` 命令。[差异测试](tests/bootstrap.rs)已经对照了[种子编译器的词法规则](src/parse/lex.rs)，并且检查了编译器自身、标准库、示例、错误位置、转义、换行符和无效编码。 |
+| 任务 37　语法树和错误恢复已经完成 | [新前端](compiler/src/main.eidos)已经使用 Eidos 实现了[声明](compiler/src/declarations.eidos)、[表达式与模式](compiler/src/expressions.eidos)和[类型](compiler/src/types.eidos)的语法分析。[恢复模块](compiler/src/recovery.eidos)会保留错误声明之后的有效节点。 | 任务 36 的词法单元已经提供了节点的字节范围。[自动化测试](tests/bootstrap.rs)已经核对了 113 个文件在严格解析和错误恢复模式下的结果、节点范围和运算符优先级，并且已经对照了[语法测试](tests/grammar.rs)使用的设计示例和[诊断测试](tests/diagnostics.rs)中的错误。 |
+| 任务 38　项目加载和名称解析已经完成 | [项目加载器](compiler/src/project.eidos)已经读取了清单、锁文件、本地依赖和资源。[标准库加载器](compiler/src/library.eidos)会按固定顺序读取源码，[名称解析器](compiler/src/resolve.eidos)会按作用域检查名称和可见性。 | 任务 37 的语法树已经通过了 61 个示例入口的名称解析。[对照测试](tests/bootstrap.rs)已经离线验证了[多包示例](examples/weather/Eidos.toml)、版本约束、循环依赖、私有名称、重复声明和资源变化引起的锁文件失配。四组回归测试已经通过了全部 55 项检查。 |
+| 任务 39　类型和效果检查已经完成 | [种类检查器](compiler/src/kinds.eidos)已经使用了任务 38 的名称解析结果。[类型推断器](compiler/src/infer.eidos)已经支持了递归组、协议实例、量化类型和[效果约束](compiler/src/application.eidos)。[借用检查器](compiler/src/regions.eidos)已经拒绝了返回借用内存块和越权调用的代码。 | [五组回归测试](design/bootstrap.md)已经通过了全部 62 项检查。两个编译器已经对照了[类型测试](tests/check.rs)中无需宏或分配检查的 243 份输入。[自举测试](tests/bootstrap.rs)还核对了推断签名和 4096 组效果约束。其余四份输入分别依赖任务 40 和 41。 |
+
+我们已经在 Windows x64 上使用当前发布版的 `--standalone` 模式复核了前三个样例。任务 34 已经把下表的结果纳入了自动化测试。
+
+| 我们使用的输入 | 我们已经观察到的行为 |
+| --- | --- |
+| [单文件程序](examples/readings.eidos) | 程序已经输出了 `(42, [3, 7], [42, 43, 44])`，并且返回了退出码 `0`。 |
+| [离线锁定依赖的项目](examples/weather/Eidos.toml) | 程序已经输出了 `(("daily", "°C"), [0, 10, 20, 30])`，并且返回了退出码 `0`。 |
+| [线程同步示例](examples/standalone.eidos) | 程序已经输出了 `Ok(Ok(("ready", 1, true)))`，并且返回了退出码 `0`。 |
+| `main :: () => 1 + true;` | 当前编译器的 `check` 命令已经在第 1 行第 15 列报告了 `E202`，并且返回了退出码 `1`。 |
+| `main :: () => 17;` | 当前独立程序已经打印了 `17`，但是进程返回了退出码 `0`。任务 35 已经保留了这一默认行为。 |
+
+### 第二阶段已经验证了编译器能够连续编译自身
+
+| 任务 | 我们已经完成的工作 | 任务的依赖和验收结果 |
+| --- | --- | --- |
+| 任务 40　中间表示和所有权已经完成 | [生成器](compiler/src/lower.eidos)已经使用了任务 39 的类型信息，并且会为闭包、模式匹配、协议调用和递归函数生成[带类型的基本块](compiler/src/ir.eidos)。[所有权分析器](compiler/src/ownership.eidos)会反向计算每条路径上的转移、复制和释放。[独立验证器](compiler/src/verify.eidos)会检查所有权、指令类型、效果和模式覆盖范围。 | [三组回归测试](design/bootstrap.md)已经通过了全部 52 项检查。两个编译器已经对照了 245 份输入，其中包括两份预期报告 `E601` 的反例。[验证器测试](tests/support/ownership.eidos)已经通过了全部 14 项检查，其中包括未定义的值、重复释放和遗漏释放。编译器自身已通过了中间表示验证。 |
+| 任务 41　解释执行和宏展开已经完成 | [解释器](compiler/src/machine.eidos)已经能够执行任务 40 的基本块。[编译期求值器](compiler/src/constants.eidos)已经能够把结果转换成常量。[宏调度器](compiler/src/schedule.eidos)会按依赖顺序展开声明，[类型检查器](compiler/src/by_value.eidos)还会检查带类型的宏。 | [宏库的自举测试](tests/support/macros.eidos)已经核对了两次展开的语法树、签名和基本块。[五组回归测试](design/bootstrap.md)已经通过了全部 72 项检查，其中包括名称绑定、求值限制和诊断位置。两个编译器已经对照了[类型测试](tests/check.rs)中的 247 份输入。新编译器已经检查了 61 个示例、编译器自身和标准库的源码。 |
+| 任务 42　原生代码生成和链接已经完成 | [Eidos 后端](compiler/src/native.eidos)已经实现了多态值的布局、动态分派、外部调用约定和所有权优化。[工具链模块](compiler/src/toolchain.eidos)已经能够调用 LLVM 和 LLD 生成独立程序。 | [直接编译测试](tests/direct_llvm.rs)已经通过了全部 111 项检查，其中计数测试也已经核对了新编译器的输出、分配次数和引用次数。[原生测试](scripts/bootstrap/test_native.py)已经通过了 8 项检查，并且 51 个示例的原生结果已经与解释结果一致。 |
+| 任务 43　首个 Eidos 编译器已经通过了隔离测试 | [重建脚本](scripts/bootstrap/rebuild.py)已经用任务 34 的方法记录的种子编译器生成了 Stage 1。随后，[Windows 隔离程序](scripts/bootstrap/windows.py)已经限制了文件读取、网络访问和外部进程。 | Stage 1 已经在隔离目录中检查、解释并且编译了四个对照程序。类型错误的位置和诊断已经与种子记录一致。我们把源文件中的 `17` 改成了 `19`，新程序的摘要已经改变了，并且解释执行和原生程序都已经输出了 `19`。 |
+| 任务 44　连续两次重建已经通过了 Windows x64 验收 | [重建脚本](scripts/bootstrap/rebuild.py)已经固定了源码、目标、工具和参数。Stage 1 和 Stage 2 已经分别在没有网络能力和共享缓存的空目录中构建了下一代编译器。[进程记录](design/bootstrap.md)已经核对了每次构建实际运行的程序。 | 两代编译器的 SHA-256 已经完全相同。两代的类型、效果、诊断、退出状态、中间表示和对照程序都已经通过了比较。两代编译器也已经在损坏的源码处报告了错误，并且没有生成产物。任务 49 已经在两个 Linux 架构上重复了完整重建。 |
+
+因为连续两次构建可能重复同一个错误，所以我们还会用任务 34 的独立对照结果检查语言行为。
+
+| 检查对象 | 我们将怎样判定自举是否成功 |
+| --- | --- |
+| 编译器自身 | 我们会先比较 Stage 2 和 Stage 3 的文件摘要。如果摘要不同，我们会逐项定位差异。只有预先列明且能够复现的路径、时间戳等元数据差异才允许单独处理。代码、常量、重定位或导入存在未解释的差异时，验收将会失败。 |
+| 语言行为 | 两代编译器将会分别运行正确和错误的程序。测试将核对类型、效果、诊断位置、退出状态和运行结果，并且会对比消除临时编号差异后的中间表示。 |
+| 编译过程 | 我们将会故意破坏一份编译器源码，并且验证下一代构建会在相应位置失败。如果驱动调用了旧编译器、复用了旧产物或者忽略了错误，验收就会失败。 |
+
+### 第三阶段已经从源码重建了运行时并且验证了独立工具包
+
+| 任务 | 我们已经完成的工作 | 任务的依赖和验收结果 |
+| --- | --- | --- |
+| 任务 45　运行时的构建顺序已经通过了验收 | [宿主接口](compiler/src/llvm_host.eidos)已经支持了私有服务声明和独立的运行时对象。[构建说明](design/bootstrap.md)已经分别列出了三个目标的入口符号和职责。 | [构建顺序测试](scripts/bootstrap/test_runtime.py)已经用裸机分配器验证了未解析符号、重复定义、递归调用和旧对象隔离。三个目标都已经链接成功了，Windows 程序已经返回了 `42`。16 项[裸机测试](tests/freestanding.rs)和 8 项[原生测试](scripts/bootstrap/test_native.py)也已经通过了。 |
+| 任务 46　操作系统和内存服务已经通过了验收 | [Eidos 运行时](runtime/native)已经封装了系统调用、内存、文件、进程、线程、时钟、随机数和网络服务。标准库仍然会通过原有的公开接口访问这些服务。 | 指定新编译器和新对象后，10 组[独立程序测试](tests/standalone.rs)已经全部通过了。Windows x64 和两个 Linux 虚拟机已经验证了内存边界、分配失败、并发唤醒、资源释放、进程状态以及 IPv4 和 IPv6 通信。 |
+| 任务 47　运行时和数据文件已经通过了验收 | [Eidos 运行时](runtime/native)已经提供了全部 43 个运行时接口。[构建说明](design/bootstrap.md)已经记录了数据来源、许可、生成方式和六组对照测试。 | [构建测试](scripts/bootstrap/test_runtime.py)已经在独立目录中验证了三个目标的导出符号和依赖。[综合程序](tests/fixtures/runtime_services.eidos)已经在三个目标上运行成功了。Windows 上的压缩、浮点、整数、Unicode、时区和区域测试均已通过。 |
+| 任务 48　工具和兼容性已经通过了验证 | [新编译器](compiler/src/main.eidos)已经提供了格式化、编辑器服务、包管理、调试信息、缓存、报告、检测器和兼容后端。低层服务已经由标准库封装。因为构建独立编译器时不需要 Rust 支持代码、宿主启动代码或 HTTPS 下载，所以我们已经把[这些工具的依赖条件](design/bootstrap.md)分别记录了下来。 | Windows x64 上的[语言服务器](tests/lsp.rs)、[项目](tests/project.rs)、[远程依赖](tests/remote.rs)、[格式化](tests/format.rs)、[原生程序](scripts/bootstrap/test_native.py)和[Rust 兼容后端](scripts/bootstrap/test_rust.py)分别通过了 29、37、5、8、14 和 6 项测试。调试和向量化测试也已经检查了两个 Linux 架构的产物。任务 49 记录了每个平台的独立重建和回归结果。 |
+| 任务 49　跨平台自举与发布验收已经完成 | 我们在任务 44、47 和 48 的基础上，已经用 Eidos 在 Windows x64 实机、Linux x86_64 虚拟机和 Linux AArch64 虚拟机中连续重建了运行时和编译器。每个平台上的两代编译器和两代运行时对象都分别逐字节相同。[验收记录](design/bootstrap.md)已经列出了文件摘要和外部依赖。 | Windows 的两轮完整回归已经分别通过了相同的 647 项测试。两个 Linux 架构的每代编译器都已经通过了 23 项行为检查，两个架构的第二代编译器还分别通过了全部 78 项回归测试。[联合验收脚本](scripts/bootstrap/accept.py)已经核对了各平台的行为、导入和回归记录。三个[独立工具包](docs/compiler.md#我们怎样使用独立工具包)也已经分别检查了编译器源码并成功运行了示例。 |
+
+我们已经分两步完成了运行时的切换。首先，任务 44 验证过的 Stage 2 编译器已经从源码构建了任务 45 至 47 的运行时模块。随后，同一个编译器已经把编译器源码和新模块链接成了各平台的种子编译器。我们已经核对了链接记录，确认链接器没有引入旧运行时。
+
+因为我们需要独立验证运行时能否重新生成，所以每一轮构建的初始目录只包含新的种子编译器、源码、数据和所需的外部工具。每代编译器都已经先从源码构建了运行时，再用这些模块链接了下一代编译器。我们已经分别比较了两轮生成的运行时和编译器，并且已经重复了任务 44 的行为测试。

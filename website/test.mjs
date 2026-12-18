@@ -422,17 +422,25 @@ test(
   () => {
     const dir = mkdtempSync(join(tmpdir(), 'eidos-d3d-'))
     try {
-      const obj = join(dir, 'bindings.obj')
       const exe = join(dir, 'triangle.exe')
       execFileSync(
-        process.env.CLANG || 'clang',
-        ['-std=c11', '-Wall', '-Wextra', '-Werror', '-c', 'examples/triangle/d3d11.c', '-o', obj],
-        { cwd: root },
+        'powershell.exe',
+        ['-NoProfile', '-File', join(root, 'examples/triangle/run.ps1'), '-Compiler', compiler,
+          '-Capture', '-OutputDirectory', dir],
+        { cwd: dir, timeout: 30000 },
       )
-      run('build', 'examples/triangle/main.eidos', '--link', obj, '-o', exe)
-      execFileSync(exe, ['--capture'], { cwd: dir, timeout: 15000 })
+      const imports = execFileSync(process.env.LLVM_READOBJ || 'llvm-readobj',
+        ['--coff-imports', exe], { encoding: 'utf8' })
+      assert.deepEqual([...imports.matchAll(/Name: (\S+\.dll)/gi)].map(m => m[1].toLowerCase()).sort(),
+        ['d3d11.dll', 'd3dcompiler_47.dll', 'kernel32.dll', 'shell32.dll', 'user32.dll'])
       const frame = readFileSync(join(dir, 'triangle.ppm'))
       const header = 'P6\n800 520\n255\n'
+      assert.equal(frame.length, header.length + 800 * 520 * 3)
+      // CREATE_NEW must report ERROR_FILE_EXISTS after unmapping and releasing
+      // the device. A cleanup error, crash or timeout must fail this check.
+      assert.throws(() => execFileSync(exe, ['--capture'], { cwd: dir, timeout: 15000 }),
+        { status: 80 })
+      assert.deepEqual(readFileSync(join(dir, 'triangle.ppm')), frame)
       assert.equal(frame.subarray(0, header.length).toString(), header)
       const pixel = (x, y) => header.length + (y * 800 + x) * 3
       assert.ok(frame[pixel(400, 90)] > 200)

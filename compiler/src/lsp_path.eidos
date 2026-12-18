@@ -1,0 +1,124 @@
+// Workspace keys are canonical local paths. Keep the exact URI sent by
+// the client separately, including its spelling of percent escapes.
+pub identity :: Text ->{IO} Text {
+    (path) => Result.unwrapOr(path, File.canonicalPath(path)),
+}
+
+digit :: Option(u8) -> Result(Text, u8) {
+    (Some(b)) if (b >= 48 && b <= 57) => Ok(b - 48),
+    (Some(b)) if (b >= 65 && b <= 70) => Ok(b - 55),
+    (Some(b)) if (b >= 97 && b <= 102) => Ok(b - 87),
+    (_) => Err("invalid file URI escape"),
+}
+
+@tailrec
+decode :: Array(u8) -> usize -> Array(u8) -> Result(Text, Text) {
+    (bytes, i, out) => match {
+        (None) => Option.toResult("invalid file URI", Text.fromBytes(out)),
+        (Some(37)) => {
+            hi := digit(Array.get(bytes, i + 1))?;
+            lo := digit(Array.get(bytes, i + 2))?;
+            decode(bytes, i + 3, Array.append(out, hi * 16 + lo))
+        },
+        (Some(b)) => decode(bytes, i + 1, Array.append(out, b)),
+    }(Array.get(bytes, i)),
+}
+
+local :: Path.Style -> Text -> Result(Text, Text) {
+    (style, s) => {
+        remote := Text.startsWith("//", s);
+        rest := Text.slice(s, 2, Text.byteLength(s)) orelse "";
+        parts := Text.split("/", rest);
+        authority := Array.get(parts, 0) orelse "";
+        path := match {
+            (false, _) => s,
+            (_, host) if (host == "" || host == "localhost") => Text.concat(
+                ["/", Text.join("/", Array.drop(1, parts))]
+            ),
+            (_, _) => s,
+        }(remote, Unicode.toLower(authority));
+        decoded := decode(Text.bytes(path), 0, [])?;
+        name := match {
+            (Path.Windows) if (
+                Text.startsWith("/", decoded) && Text.slice(decoded, 2, 3) == Some(":")
+            ) => Text.slice(decoded, 1, Text.byteLength(decoded)) orelse "",
+            (Path.Posix) if (remote && authority != "" && Unicode.toLower(authority) != "localhost") => "",
+            (_) => decoded,
+        }(style);
+        match {
+            (Ok(true)) => Result.mapError(_ => "invalid file URI", Path.normalize(style, name)),
+            (_) => Err("invalid file URI"),
+        }(Path.isAbsolute(style, name))
+    },
+}
+
+pub path :: Text ->{IO} Result(Text, Text) {
+    (url) => {
+        prefix := Unicode.toLower(Text.slice(url, 0, 5) orelse "");
+        path := Text.slice(url, 5, Text.byteLength(url)) orelse "";
+        match {
+            (Location.Root(style, _)) if (
+                prefix == "file:" && Text.contains("?", path) == false && Text.contains("#", path) == false
+            ) => Ok(identity(local(style, path)?)),
+            (_) => Err("expected a file URI"),
+        }(Location.current()?)
+    },
+}
+
+hex :: u8 -> u8 {
+    (b) if (b < 10) => 48 + b,
+    (b) => 55 + b,
+}
+
+encode :: Array(u8) -> u8 -> Array(u8) {
+    (bs, b) if (
+        (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 47 || b == 58 || b == 46 || b == 95 || b == 45 || b == 126 || b == 33 || b == 36 || (
+            b >= 38 && b <= 44
+        ) || b == 59 || b == 61 || b == 64
+    ) => Array.append(bs, b),
+    (bs, b) => Array.append(Array.append(Array.append(bs, 37), hex(b / 16)), hex(b % 16)),
+}
+
+pub uri :: Text -> Text {
+    (path) => {
+        posix := Text.startsWith("/", path);
+        unc := Text.startsWith("\\\\", path);
+        prefix := match {
+            (_, true) => "file:",
+            (true, _) => "file://",
+            (_, _) => "file:///",
+        }(posix, unc);
+        bytes := match {
+            (true) => Text.bytes(path),
+            (false) => Text.bytes(Text.join("/", Text.split("\\", path))),
+        }(posix);
+        Text.concat([prefix, Text.fromBytes(fold(encode, [], bytes)) orelse ""])
+    },
+}
+
+@tailrec
+ancestor :: Location.Root -> Text -> Text ->{IO} Text {
+    (here, leaf, file) => match {
+        (Ok(Location.Root(style, dir))) if (dir != file) => {
+            folder := Location.Root(style, dir);
+            match {
+                (Ok(candidate)) => {
+                    hit := File.identity(candidate);
+                    match {
+                        (Ok(_)) => candidate,
+                        (_) => ancestor(folder, leaf, dir),
+                    }(hit)
+                },
+                (_) => leaf,
+            }(Location.join(folder, "Eidos.toml"))
+        },
+        (_) => leaf,
+    }(Location.parent(here, file)),
+}
+
+pub root :: Text ->{IO} Text {
+    (file) => match {
+        (Ok(here)) => ancestor(here, file, file),
+        (_) => file,
+    }(Location.current()),
+}

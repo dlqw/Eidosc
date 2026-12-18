@@ -1,0 +1,340 @@
+// The address and host annotations have already passed Boundary.native.
+// Native pointers cross the word-sized Eidos interface only here.
+addressLiteral :: Tree.Node -> Text {
+    (node) => {
+        wide := Catalog.has(node, "utf16z");
+        key := match {
+            (true) => "utf16z",
+            (false) => "utf8z",
+        }(wide);
+        s := Value.unquote(Array.get(Boundary.args(node, key), 0) orelse "");
+        (units, repr, alignment) := match {
+            (true) => (map(x => show(x), Unicode.toUtf16(s)), "i16", "2"),
+            (false) => (map(x => show(x), Text.bytes(s)), "i8", "1"),
+        }(wide);
+        data := map(x => Text.concat([repr, " ", x]), Array.append(units, "0"));
+        Text.concat(
+            [
+                "private unnamed_addr constant [",
+                show(Array.size(data)),
+                " x ",
+                repr,
+                "] [",
+                Text.join(", ", data),
+                "], align ",
+                alignment
+            ]
+        )
+    },
+}
+
+pub address :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llvm.Code) {
+    (f, code, node) => {
+        _ := Shape.ensure(
+            Tree.start(node),
+            "native storage requires freestanding LLVM",
+            Llvm.freestanding(LlvmAbi.context(f))
+        )?;
+        (label, source) := match {
+            (Some(name)) => (name, "external global i8"),
+            (None) => {
+                key := Text.concat(["storage.", Sha256.hex(Text.bytes(LlvmAbi.name(f)))]);
+                spec := match {
+                    (Some(n), Some(a)) => Text.concat(
+                        ["internal global [", n, " x i8] zeroinitializer, align ", a]
+                    ),
+                    (_, _) => addressLiteral(node),
+                }(
+                    Array.get(Boundary.args(node, "storage"), 0),
+                    Array.get(Boundary.args(node, "storage"), 1)
+                );
+                (key, spec)
+            },
+        }(Array.get(Boundary.args(node, "linkAddress"), 0));
+        contents := match {
+            (true) => table(f, label),
+            (false) => Ok(source),
+        }(Llvm.runtimeImage(LlvmAbi.context(f)) && Text.startsWith("eidos_data_", label))?;
+        marker := Text.concat(["address:", label]);
+        _ := Shape.ensure(
+            Tree.start(node),
+            Text.concat(["duplicate symbol ", label]),
+            Llvm.known(code, label) == false || Llvm.known(code, marker)
+        )?;
+        next := Llvm.define(
+            Llvm.define(code, marker, ""),
+            label,
+            Text.concat(["@", label, " = ", contents, "\n"])
+        );
+        Ok(LlvmAbi.ret(f, next, Text.concat(["ptrtoint (ptr @", label, " to i64)"])))
+    },
+}
+
+pub services :: Ir.Module -> Array(NativePlan.Instance) {
+    (m) => Array.filterMap(
+        match {
+            ((key, b)) => match {
+                (Some(sym)) if (Catalog.has(Catalog.node(sym), "host")) => Some(
+                    NativePlan.Instance(key, Ir.signature(b), [])
+                ),
+                (_) => None,
+            }(Catalog.get(Ir.world(m), key)),
+        },
+        Dict.entries(Ir.bodies(m))
+    ),
+}
+
+pub provide :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, NativePlan.Instance(key, sig, env)) => {
+        sym := Option.toResult(Ir.Invalid(0, "missing service"), Catalog.get(Llvm.world(ctx), key))?;
+        node := Catalog.node(sym);
+        at := Tree.start(node);
+        _ := Shape.ensure(at, "host services require freestanding LLVM", Llvm.freestanding(ctx))?;
+        service := Array.get(Boundary.args(node, "host"), 0) orelse "";
+        label := Text.concat(["eidos_host_", service]);
+        _ := Shape.ensure(
+            at,
+            Text.concat(["duplicate host service ", label]),
+            Llvm.known(code, label) == false
+        )?;
+        callee := NativePlan.symbol(Llvm.plan(ctx), at, NativePlan.Instance(key, sig, env))?;
+        (result, params, args) := match {
+            ("alloc") => Ok(("ptr", "i64 %n", "i64 %n")),
+            ("realloc") => Ok(("ptr", "ptr %old, i64 %n", "i64 %p, i64 %n")),
+            ("free") => Ok(("void", "ptr %old", "i64 %p")),
+            ("abort") => Ok(("void", "", "{} zeroinitializer")),
+            ("putchar") => Ok(("i32", "i32 %byte", "i32 %byte")),
+            (_) => Err(Ir.Invalid(at, "invalid host service")),
+        }(service)?;
+        (initial, attrs) := match {
+            ("abort") => (Llvm.declare(code, "llvm.trap", "void", ""), " noreturn"),
+            (_) => (code, ""),
+        }(service);
+        before := match {
+            (true) => "  %p = ptrtoint ptr %old to i64\n",
+            (false) => "",
+        }(service == "realloc" || service == "free");
+        (call, after) := match {
+            ("ptr", _) => (
+                "%v = call fastcc i64",
+                "  %address = inttoptr i64 %v to ptr\n  ret ptr %address\n"
+            ),
+            ("i32", _) => ("%v = call fastcc i32", "  ret i32 %v\n"),
+            (_, "abort") => ("call fastcc {}", "  call void @llvm.trap()\n  unreachable\n"),
+            (_, _) => ("call fastcc {}", "  ret void\n"),
+        }(result, service);
+        source := Text.concat(
+            [
+                "define ",
+                result,
+                " @",
+                label,
+                "(",
+                params,
+                ")",
+                attrs,
+                " {\n",
+                before,
+                "  ",
+                call,
+                " @",
+                callee,
+                "(",
+                args,
+                ")\n",
+                after,
+                "}\n"
+            ]
+        );
+        Ok(Llvm.define(initial, label, source))
+    },
+}
+
+servicesNames :: () => [
+    "eidos_host_abort",
+    "eidos_host_alloc",
+    "eidos_host_realloc",
+    "eidos_host_free",
+    "eidos_host_putchar"
+];
+
+pub reserved :: Text -> bool {
+    (key) => Array.any(s => key == s, servicesNames()),
+}
+
+pub wrappers :: Dict.Map(Text, Text) -> Text -> Text {
+    (defs, source) => {
+        lines := Text.split("\n", source);
+        keep := line => Text.startsWith("declare ", line) == false || Array.all(
+            key => Dict.contains(defs, key) == false || Text.contains(
+                Text.concat(["@", key, "("]),
+                line
+            ) == false,
+            servicesNames()
+        );
+        Text.join("\n", filter(keep, lines))
+    },
+}
+
+pub startup :: Targets.Target -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (target, code) => {
+        _ := Array.tryMap(
+            name => Shape.ensure(
+                0,
+                Text.concat(["missing runtime service ", name]),
+                Llvm.known(code, name)
+            ),
+            Array.append(servicesNames(), "eidos_start")
+        )?;
+        file := match {
+            (Targets.Windows) => Ok("entry_windows.ll"),
+            (Targets.Linux) => Ok("entry_linux.ll"),
+            (Targets.Arm) => Ok("entry_arm.ll"),
+            (_) => Err(Ir.Invalid(0, "runtime objects require an operating system target")),
+        }(target)?;
+        Ok(Llvm.snippet(code, file))
+    },
+}
+
+// The Eidos synchronization protocol uses aligned words. LLVM atomics
+// supply the ordering. Wait and wake are kept in each operating system.
+pub memory :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llvm.Code) {
+    (f, code, node) => {
+        addr := Llvm.line(code, ["%word = inttoptr i64 %x to ptr"]);
+        match {
+            ("eidos_bits_f32") => Ok(
+                LlvmAbi.ret(f, Llvm.line(code, ["%v = bitcast float %x to i32"]), "%v")
+            ),
+            ("eidos_bits_f64") => Ok(
+                LlvmAbi.ret(f, Llvm.line(code, ["%v = bitcast double %x to i64"]), "%v")
+            ),
+            ("eidos_bits_u32") => Ok(
+                LlvmAbi.ret(f, Llvm.line(code, ["%v = bitcast i32 %x to float"]), "%v")
+            ),
+            ("eidos_bits_u64") => Ok(
+                LlvmAbi.ret(f, Llvm.line(code, ["%v = bitcast i64 %x to double"]), "%v")
+            ),
+            ("eidos_volatile_read") => Ok(
+                LlvmAbi.ret(f, Llvm.line(addr, ["%v = load volatile i8, ptr %word, align 1"]), "%v")
+            ),
+            ("eidos_volatile_write") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["store volatile i8 %y, ptr %word, align 1"]),
+                    "zeroinitializer"
+                )
+            ),
+            ("eidos_atomic_get64") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["%v = load atomic i64, ptr %word seq_cst, align 8"]),
+                    "%v"
+                )
+            ),
+            ("eidos_atomic_swap64") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["%v = atomicrmw xchg ptr %word, i64 %y seq_cst, align 8"]),
+                    "%v"
+                )
+            ),
+            ("eidos_atomic_add64") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["%v = atomicrmw add ptr %word, i64 %y seq_cst, align 8"]),
+                    "%v"
+                )
+            ),
+            ("eidos_atomic_cas64") => {
+                cmp := Llvm.line(
+                    addr,
+                    ["%pair = cmpxchg ptr %word, i64 %y, i64 %z seq_cst seq_cst, align 8"]
+                );
+                Ok(LlvmAbi.ret(f, Llvm.line(cmp, ["%v = extractvalue {i64,i1} %pair, 0"]), "%v"))
+            },
+            ("eidos_atomic_load") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["%v = load atomic i32, ptr %word acquire, align 4"]),
+                    "%v"
+                )
+            ),
+            ("eidos_atomic_store") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["store atomic i32 %y, ptr %word release, align 4"]),
+                    "zeroinitializer"
+                )
+            ),
+            ("eidos_atomic_swap") => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["%v = atomicrmw xchg ptr %word, i32 %y acq_rel, align 4"]),
+                    "%v"
+                )
+            ),
+            ("eidos_atomic_cas") => {
+                cmp := Llvm.line(
+                    addr,
+                    ["%pair = cmpxchg ptr %word, i32 %y, i32 %z acq_rel acquire, align 4"]
+                );
+                Ok(LlvmAbi.ret(f, Llvm.line(cmp, ["%v = extractvalue {i32,i1} %pair, 0"]), "%v"))
+            },
+            (_) => Err(Ir.Invalid(Tree.start(node), "invalid runtime memory operation")),
+        }(Tree.value(node))
+    },
+}
+
+// A runtime table is named by the digest of its exact hexadecimal
+// payload. Verify it before exposing a private, aligned, read-only span.
+table :: LlvmAbi.Function -> Text -> Result(Ir.Error, Text) {
+    (f, label) => {
+        symbol := Option.toResult(
+            Ir.Invalid(0, "missing table declaration"),
+            Catalog.get(Llvm.world(LlvmAbi.context(f)), LlvmAbi.name(f))
+        )?;
+        resources := match {
+            (Catalog.Symbol(Library.Decl(_, Project.Unit(_, _, _, _, items), _, _), _, _)) => items,
+        }(symbol);
+        (_, raw) := Option.toResult(
+            Ir.Invalid(0, "missing runtime table"),
+            Array.find(
+                match {
+                    ((k, _)) => k == label,
+                },
+                resources
+            )
+        )?;
+        data := Text.bytes(Text.trim(raw));
+        n := Array.size(data);
+        _ := Shape.ensure(
+            0,
+            "invalid runtime table",
+            n > 0 && n % 2 == 0 && Array.all(
+                b => (b >= 48 && b <= 57) || (b >= 97 && b <= 102),
+                data
+            ) && label == Text.concat(["eidos_data_", Sha256.hex(data)])
+        )?;
+        escaped := fold(
+            fn(xs, item) {
+                match {
+                    ((i, b)) if (i % 2 == 0) => Array.append(Array.append(xs, 92), b),
+                    ((_, b)) => Array.append(xs, b),
+                }(item)
+            },
+            [],
+            Array.mapIndexed(fn(i, b) { (i, b) }, data)
+        );
+        Ok(
+            Text.concat(
+                [
+                    "private constant [",
+                    show(n / 2),
+                    " x i8] c\"",
+                    Text.fromBytes(escaped) orelse "",
+                    "\", align 16"
+                ]
+            )
+        )
+    },
+}

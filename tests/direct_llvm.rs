@@ -3,6 +3,13 @@ mod allocator;
 use eidosc::{Build, CheckedProgram, Emit};
 use std::{fs, path::PathBuf, process::Command};
 
+fn compiler() -> Command {
+    Command::new(
+        std::env::var_os("EIDOS_TEST_NATIVE")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
+    )
+}
+
 fn build(output: PathBuf, emit: Emit) -> Build {
     Build {
         emit,
@@ -16,13 +23,50 @@ fn run(source: &str, allocations: Option<usize>) -> String {
     measured(source, allocations, None)
 }
 fn measured(source: &str, allocations: Option<usize>, retains: Option<usize>) -> String {
+    let reference = measured_unit(source, allocations, retains, None);
+    if let Some(driver) = std::env::var_os("EIDOS_TEST_NATIVE") {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("native.eidos");
+        fs::write(&path, source).unwrap();
+        let result = Command::new(&driver)
+            .arg("run")
+            .arg(&path)
+            .args(["--offline", "--no-cache", "--standalone"])
+            .env("RUSTC", temp.path().join("missing-rustc"))
+            .env("CARGO", temp.path().join("missing-cargo"))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{source}\n{}\n{}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let actual = String::from_utf8(result.stdout)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert_eq!(actual, reference, "{source}");
+        if allocations.is_some() {
+            let counted = measured_unit(source, allocations, retains, Some(&driver));
+            assert_eq!(counted, reference, "{source}");
+        }
+    }
+    reference
+}
+
+fn measured_unit(
+    source: &str,
+    allocations: Option<usize>,
+    retains: Option<usize>,
+    driver: Option<&std::ffi::OsStr>,
+) -> String {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("input.eidos");
     fs::write(&file, source).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidosc"));
     cmd.env("RUSTC", dir.path().join("missing-rustc"))
         .arg("run")
-        .arg(file);
+        .arg(&file);
     if cfg!(feature = "asan-tests") {
         cmd.args(["--sanitize", "address"]);
     }
@@ -31,6 +75,28 @@ fn measured(source: &str, allocations: Option<usize>, retains: Option<usize>) ->
         // of a non-static reference. Keep the generated RC operations intact.
         let program = CheckedProgram::analyze(source).unwrap();
         let mut unit = program.compile_llvm(Some("main"), None).unwrap();
+        if let Some(driver) = driver {
+            // Use the same hosted counter fixture for both modules. Replace
+            // only the five standalone host bindings and the process entry.
+            let ll = dir.path().join("self.ll");
+            let result = Command::new(driver)
+                .arg("build")
+                .arg(&file)
+                .args(["--offline", "--no-cache", "--emit", "llvm", "-o"])
+                .arg(&ll)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{source}\n{result:?}");
+            unit.source = fs::read_to_string(ll)
+                .unwrap()
+                .replace("@eidos_host_alloc(", "@malloc(")
+                .replace("@eidos_host_free(", "@free(")
+                .replace("@eidos_host_realloc(", "@realloc(")
+                .replace("@eidos_host_abort(", "@abort(")
+                .replace("@eidos_host_putchar(", "@putchar(")
+                .replace("@eidos_main(", "@main(");
+            unit.format_runtime = unit.source.contains("@eidos_rt_");
+        }
         if cfg!(feature = "asan-tests") {
             unit.enable_address_sanitizer().unwrap();
         }
@@ -50,7 +116,8 @@ fn measured(source: &str, allocations: Option<usize>, retains: Option<usize>) ->
             format!(
                 "{expected} {expected}{}",
                 retains.map(|n| format!(" {n}")).unwrap_or_default()
-            )
+            ),
+            "{source}\ncompiler = {driver:?}"
         );
         return String::from_utf8(output.stdout)
             .unwrap()
@@ -197,7 +264,7 @@ fn explicit_library_entry_packs_the_matching_runtime_without_invoking_rustc() {
         .path()
         .join("check")
         .with_extension(Emit::Exe.extension());
-    let status = Command::new(env!("CARGO_BIN_EXE_eidosc"))
+    let status = compiler()
         .env("RUSTC", dir.path().join("missing-rustc"))
         .env_remove("EIDOS_FORMAT_OBJECT")
         .args([
@@ -232,7 +299,7 @@ fn explicit_library_entry_packs_the_matching_runtime_without_invoking_rustc() {
 fn thread_sanitizer_instruments_the_generated_parallel_object() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("race.o");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidosc"));
+    let mut cmd = compiler();
     cmd.args([
         "emit",
         "examples/parallel.eidos",
@@ -302,7 +369,7 @@ fn unicode_command_line_is_shared_by_the_interpreter_and_native_entry() {
             vec![],
             vec!["", "--native", "two words", "图形🥑", "a\\\"b"],
         ] {
-            let out = Command::new(env!("CARGO_BIN_EXE_eidosc"))
+            let out = compiler()
                 .env("RUSTC", dir.path().join("missing-rustc"))
                 .arg(mode)
                 .arg(&file)

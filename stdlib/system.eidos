@@ -1,3 +1,12 @@
+Console :: module {
+    pub writeText :: Text ->{IO} bool {
+        (text) => writeBytes(Text.bytes(text)),
+    }
+    pub errorText :: Text ->{IO} bool {
+        (text) => errorBytes(Text.bytes(text)),
+    }
+}
+
 Directory :: module {
     pub list :: Text ->{IO} Result(System.Error, Array(Text)) {
         (path) => {
@@ -21,15 +30,30 @@ Env :: module {
 }
 
 Process :: module {
+    // Only the entry adapter interprets a returned Status as an exit code.
+    pub status :: u8 -> Status {
+        (code) => StatusCode(code),
+    }
+    exit :: i64 -> Exit {
+        (code) if (code < 0) => Signaled(Int.wrapCast(0 - code)),
+        (code) => Exited(Int.wrapCast(code)),
+    }
     pub run :: Text -> Array(Text) ->{IO} Result(System.Error, Exit) {
         (program, arguments) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
             Err(System.InvalidArgument),
         (program, arguments) => {
             code := invoke(Text.join("\0", fold(Array.append, [program], arguments)))?;
-            match {
-                (true) => Ok(Signaled(Int.wrapCast(0 - code))),
-                (false) => Ok(Exited(Int.wrapCast(code))),
-            }(code < 0)
+            Ok(exit(code))
+        },
+    }
+    // stdout goes to a new file. The child inherits stdin and stderr.
+    pub runToFile :: Text -> Array(Text) -> Text ->{IO} Result(System.Error, Exit) {
+        (_, _, path) if (path == "" || Text.contains("\0", path)) => Err(System.InvalidPath),
+        (program, arguments, _) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
+            Err(System.InvalidArgument),
+        (program, arguments, path) => {
+            code := invokeOutput(Text.join("\0", fold(Array.append, [path, program], arguments)))?;
+            Ok(exit(code))
         },
     }
 }

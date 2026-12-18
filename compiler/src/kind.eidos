@@ -1,0 +1,154 @@
+// Kind variables are shared while checking mutually recursive types.
+// Unknowns default to Type only after every field has been checked.
+pub Kind :: union { Type, Row, Nat, Arrow(Kind, Kind), Var(usize) }
+
+pub Solver :: opaque union { Solver(usize, Dict.Map(usize, Kind)) }
+
+pub empty :: () -> Solver {
+    () => Solver(0, Dict.empty()),
+}
+
+pub fresh :: Solver -> (Solver, Kind) {
+    (Solver(n, links)) => (Solver(n + 1, links), Var(n)),
+}
+
+pub render :: Kind -> Text {
+    (Type) => "Type",
+    (Row) => "Row",
+    (Nat) => "Nat",
+    (Arrow(x, y)) => Text.concat(["(", render(x), " -> ", render(y), ")"]),
+    (Var(i)) => Text.concat(["?k", show(i)]),
+}
+
+pub resolve :: Solver -> Kind -> Kind {
+    (Solver(n, links), Var(i)) => match {
+        (None) => Var(i),
+        (Some(t)) => resolve(Solver(n, links), t),
+    }(Dict.get(links, i)),
+    (s, Arrow(x, y)) => Arrow(resolve(s, x), resolve(s, y)),
+    (_, k) => k,
+}
+
+defaulted :: Kind -> Kind {
+    (Var(_)) => Type,
+    (Arrow(x, y)) => Arrow(defaulted(x), defaulted(y)),
+    (k) => k,
+}
+
+pub finalKind :: Solver -> Kind -> Kind {
+    (s, k) => defaulted(resolve(s, k)),
+}
+
+occurs :: usize -> Kind -> bool {
+    (i, Var(j)) => i == j,
+    (i, Arrow(x, y)) => occurs(i, x) || occurs(i, y),
+    (_, _) => false,
+}
+
+bind :: Solver -> usize -> Kind -> Result(Text, Solver) {
+    (_, i, k) if (occurs(i, k)) => Err(
+        Text.concat(["infinite kind: ?k", show(i), " occurs in ", render(k)])
+    ),
+    (Solver(n, links), i, k) => Ok(Solver(n, Dict.insert(links, i, k))),
+}
+
+pub unify :: Solver -> Kind -> Kind -> Result(Text, Solver) {
+    (s, left, right) => match {
+        (a, b) if (a == b) => Ok(s),
+        (Var(i), k) => bind(s, i, k),
+        (k, Var(i)) => bind(s, i, k),
+        (Arrow(x, y), Arrow(a, b)) => unify(unify(s, x, a)?, y, b),
+        (a, b) => Err(Text.concat(["kind mismatch: expected ", render(a), ", found ", render(b)])),
+    }(resolve(s, left), resolve(s, right)),
+}
+
+pub builtin :: Text -> Option(Kind) {
+    (n) if (
+        Array.any(
+            x => x == n,
+            [
+                "Async.Shared",
+                "Callback",
+                "Graph",
+                "Array",
+                "Builder",
+                "#reflection.Syntax",
+                "#reflection.Typed"
+            ]
+        )
+    ) => Some(Arrow(Type, Type)),
+    ("Simd") => Some(Arrow(Type, Arrow(Nat, Type))),
+    (n) if (n == "Mask" || n == "Int" || n == "UInt") => Some(Arrow(Nat, Type)),
+    (n) if (
+        Array.any(
+            x => x == n,
+            [
+                "bool",
+                "f32",
+                "f64",
+                "isize",
+                "usize",
+                "Text",
+                "Type",
+                "NodeId",
+                "File.Reader",
+                "File.Writer",
+                "#reflection.Expr",
+                "#reflection.Tokens"
+            ]
+        )
+    ) => Some(Type),
+    (n) if ((Text.startsWith("i", n) || Text.startsWith("u", n)) && TypeSyntax.generic(n) == false) => {
+        width := Text.slice(n, 1, Text.byteLength(n)) orelse "";
+        match {
+            (Some(bits)) if (bits >= 1 && bits <= 65535 && Text.startsWith("0", width) == false) => Some(
+                Type
+            ),
+            (_) => None,
+        }(parseInt(width))
+    },
+    (_) => None,
+}
+
+pub child :: Tree.Node -> usize -> Tree.Node {
+    (node, i) => Array.get(Tree.parts(node), i) orelse Tree.Node(
+        Tree.TupleType,
+        Tree.start(node),
+        Tree.end(node),
+        "",
+        []
+    ),
+}
+
+pub declared :: Tree.Node -> Kind {
+    (node) if (Tree.form(node) == Tree.KindArrow) => Arrow(
+        declared(child(node, 0)),
+        declared(child(node, 1))
+    ),
+    (node) => match {
+        ("Nat") => Nat,
+        ("Row") => Row,
+        (_) => Type,
+    }(Tree.value(node)),
+}
+
+pub vector :: Tree.Node -> Result(Text, ()) {
+    (node) => {
+        head := Tree.value(child(node, 0));
+        args := Array.drop(1, Tree.parts(node));
+        first := Tree.value(child(node, 1));
+        valid := Array.any(
+            x => first == x,
+            ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"]
+        );
+        match {
+            ("Simd") if (valid == false) => Err("invalid SIMD element type"),
+            ("Simd") if (Array.size(args) == 1) => Ok(()),
+            (s) if (s == "Simd" || s == "Mask") => match {
+                (Some(n)) if (n >= 1 && n <= 1024) => Ok(()),
+                (_) => Err("vector width must be a constant in 1..1024"),
+            }(parseInt(Tree.value(child(node, Array.size(args))))),
+            (_) => Ok(()),
+        }(head)
+    },
+}

@@ -1,0 +1,180 @@
+// Interpreted code holds a slot number. Only this module can invoke
+// the revocable operation associated with an open file.
+pub Service :: union {
+    Lock,
+    Reader(Option(usize) ->{IO} Result(File.Error, Array(u8))),
+    Writer(Array(u8) ->{IO} Result(File.Error, ()))
+}
+
+error :: File.Error -> Value.Data {
+    (File.InvalidUtf8(i)) => Value.Tag("File.InvalidUtf8", [Value.size(i)]),
+    (e) => Value.Tag(Text.concat(["File.", show(e)]), []),
+}
+
+wrap :: bool -> Result(File.Error, Value.Data) -> Value.Data {
+    (true, r) => Value.result(Result.mapError(error, r)),
+    (false, r) => Value.optional(Result.toOption(r)),
+}
+
+read :: Service -> Option(usize) ->{IO} Result(File.Error, Array(u8)) {
+    (Reader(f), n) => f(n),
+    (_, _) => Err(File.ReadFailed),
+}
+
+write :: Service -> Array(u8) ->{IO} Result(File.Error, ()) {
+    (Writer(f), xs) => f(xs),
+    (_, _) => Err(File.WriteFailed),
+}
+
+decode :: Array(u8) -> Value.Data {
+    (bytes) => Value.String(Text.fromBytes(bytes) orelse ""),
+}
+
+access :: Service -> Text -> Value.Data ->{IO} Result(File.Error, Value.Data) {
+    (stream, name, _) if (Text.endsWith("ReadText", name) || name == "File.readText") => Result.map(
+        decode,
+        read(stream, None)
+    ),
+    (stream, name, arg) if (Text.endsWith("ReadBytes", name) || name == "File.readBytes") => Result.map(
+        Strings.array,
+        read(stream, Some(Value.index(arg)))
+    ),
+    (stream, name, Value.String(text)) if (
+        Text.endsWith("WriteText", name) || name == "File.writeText"
+    ) => Result.map(_ => Value.unit(), write(stream, Text.bytes(text))),
+    (stream, name, v) if (Text.endsWith("WriteBytes", name) || name == "File.writeBytes") => Result.map(
+        _ => Value.unit(),
+        write(stream, Strings.bytes(v))
+    ),
+    (_, _, _) => Err(File.OpenFailed),
+}
+
+@tailrec
+chunks :: (
+    Array(Service) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+        Eval.Error,
+        (Eval.State, Value.Data)
+    )
+) -> Array(Service) -> Eval.Site -> Eval.State -> Service -> bool -> usize -> Value.Data -> Value.Data ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (_, _, _, state, _, checked, 0, _, _) => Ok((state, wrap(checked, Err(File.InvalidCount)))),
+    (invoke, streams, site, state, stream, checked, n, f, acc) => match {
+        (Err(e)) => Ok((state, wrap(checked, Err(e)))),
+        (Ok(xs)) if (Array.size(xs) == 0) => Ok((state, wrap(checked, Ok(acc)))),
+        (Ok(xs)) => {
+            (first, step) := invoke(streams, site, state, f, acc)?;
+            (next, value) := invoke(streams, site, first, step, Strings.array(xs))?;
+            match {
+                (true, Value.Tag("Ok", fields)) => chunks(
+                    invoke,
+                    streams,
+                    site,
+                    next,
+                    stream,
+                    checked,
+                    n,
+                    f,
+                    Value.at(fields, 0)
+                ),
+                (true, _) => Ok((next, value)),
+                (false, _) => chunks(invoke, streams, site, next, stream, checked, n, f, value),
+            }(checked, value)
+        },
+    }(read(stream, Some(n))),
+}
+
+scope :: (
+    Array(Service) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+        Eval.Error,
+        (Eval.State, Value.Data)
+    )
+) -> Array(Service) -> Eval.Site -> Eval.State -> Text -> Text -> Value.Data ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (invoke, streams, site, state, name, path, body) => {
+        checked := Text.startsWith("File.try", name);
+        // Preserve the result of a failed callback even when close fails.
+        saved := Async.mutex(None);
+        enter: Service ->{IO} Result(File.Error, ()) = fn(service) {
+            slot := Value.FileSlot(Array.size(streams));
+            answer := invoke(Array.append(streams, service), site, state, body, slot);
+            _ := Async.modify(saved, _ => (Some(answer), ()));
+            Ok(())
+        };
+        finished := match {
+            (_) if (name == "File.tryWithLock") => File.withExclusive(
+                path,
+                fn() {
+                    _ := enter(Lock);
+                    ()
+                }
+            ),
+            (true) => File.withByteReader(path, reader => enter(Reader(reader))),
+            (false) => File.withByteWriter(
+                path,
+                Text.endsWith("Create", name),
+                writer => enter(Writer(writer))
+            ),
+        }(Text.endsWith("Read", name));
+        match {
+            (None, Err(e)) => Ok((state, wrap(checked, Err(e)))),
+            (None, Ok(_)) => Err(Eval.fault(site, "file callback did not run")),
+            (Some(Err(e)), _) => Err(e),
+            (Some(Ok((next, v))), Err(e)) if (checked && Value.named(v, "Ok")) => Ok(
+                (next, wrap(true, Err(e)))
+            ),
+            (Some(Ok((next, v))), _) if (checked) => Ok((next, v)),
+            (Some(Ok((next, v))), _) => Ok((next, Value.optional(Some(v)))),
+        }(Async.modify(saved, x => (None, x)), finished)
+    },
+}
+
+pub call :: (
+    Array(Service) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+        Eval.Error,
+        (Eval.State, Value.Data)
+    )
+) -> Array(Service) -> Eval.Site -> Eval.State -> Text -> Array(Value.Data) ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (invoke, streams, site, state, name, args) => {
+        b := Value.at(args, 1);
+        checked := Text.startsWith("File.try", name);
+        match {
+            (Value.String(path)) => scope(invoke, streams, site, state, name, path, b),
+            (Value.FileSlot(i)) => {
+                stream := Option.toResult(
+                    Eval.fault(site, "file used outside its scope"),
+                    Array.get(streams, i)
+                )?;
+                match {
+                    (_) if (name == "File.foldBytes" || name == "File.tryFoldBytes") => chunks(
+                        invoke,
+                        streams,
+                        site,
+                        state,
+                        stream,
+                        checked,
+                        Value.index(b),
+                        Value.at(args, 2),
+                        Value.at(args, 3)
+                    ),
+                    (_) => {
+                        result := access(stream, name, b);
+                        value := match {
+                            ("File.writeBytes") => Value.Truth(Result.isOk(result)),
+                            ("File.writeText") => Value.Truth(Result.isOk(result)),
+                            (_) => wrap(checked, result),
+                        }(name);
+                        Ok((state, value))
+                    },
+                }(name)
+            },
+            (_) => Err(Eval.fault(site, "invalid file operation")),
+        }(Value.at(args, 0))
+    },
+}

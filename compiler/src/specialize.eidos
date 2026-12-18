@@ -1,0 +1,132 @@
+// Keep the callee's type variables private. Every nested closure in the
+// same definition shares the substitution of its enclosing function.
+Context :: union { Context(Catalog.World, Dict.Map(usize, Ty.Type), Set.Set(usize)) }
+
+substitute :: Dict.Map(usize, Ty.Type) -> Ir.Body -> Ir.Body {
+    (env, Ir.Body(at, sig, n, out, types, blocks, schemes, tails, names)) => Ir.Body(
+        at,
+        Ty.rename(env, sig),
+        n,
+        Ty.rename(env, out),
+        map(Ty.rename(env), types),
+        blocks,
+        schemes,
+        tails,
+        names
+    ),
+}
+
+// Only a linear chain of immediate, single-use applications can be
+// collapsed. A shared intermediate result requires a real partial closure.
+@tailrec
+consume :: Set.Set(usize) -> Array(Ir.Instruction) -> usize -> usize -> Ir.Instruction -> Option(
+    (usize, Ir.Instruction)
+) {
+    (_, _, i, 0, call) => Some((i, call)),
+    (schemes, code, i, left, Ir.Instruction(at, prev, op, args, false)) if (
+        Set.contains(schemes, prev) == false
+    ) => match {
+        (Some(Ir.Instruction(_, dst, Ir.Apply, xs, unused))) if (Array.size(xs) == 2) => match {
+            (Some(Ir.Take(r)), Some(arg)) if (r == prev && Ir.reg(arg) != prev) => consume(
+                schemes,
+                code,
+                i + 1,
+                left - 1,
+                Ir.Instruction(at, dst, op, Array.append(args, arg), unused)
+            ),
+            (_, _) => None,
+        }(Array.get(xs, 0), Array.get(xs, 1)),
+        (_) => None,
+    }(Array.get(code, i)),
+    (_, _, _, _, _) => None,
+}
+
+instruction :: Context -> Array(Ir.Instruction) -> usize -> Ir.Instruction -> Result(
+    Ir.Error,
+    (usize, Ir.Instruction)
+) {
+    (
+        Context(w, env, schemes),
+        code,
+        i,
+        Ir.Instruction(at, dst, Ir.Direct(Ir.Callee(key, sig, Ir.Parameter(_))), args, unused)
+    ) => {
+        (target, n, _) := Dispatch.resolve(w, at, key, Ty.rename(env, sig))?;
+        count := Array.size(args);
+        _ := Shape.ensure(at, "too many arguments for a method implementation", count <= n)?;
+        direct := Ir.Instruction(at, dst, Ir.Direct(target), args, unused);
+        partial := Ir.Instruction(at, dst, Ir.Partial(target), args, unused);
+        Ok(consume(schemes, code, i + 1, n - count, direct) orelse (i + 1, partial))
+    },
+    (Context(w, env, _), _, i, Ir.Instruction(at, dst, op, args, unused)) => {
+        changed := match {
+            (Ir.Invoke(k, sig)) => Ok(Ir.Invoke(k, Ty.rename(env, sig))),
+            (Ir.Direct(Ir.Callee(name, sig, mode))) => Ok(
+                Ir.Direct(Ir.Callee(name, Ty.rename(env, sig), mode))
+            ),
+            (Ir.Partial(Ir.Callee(name, sig, _))) => {
+                (selected, _, _) := Dispatch.resolve(w, at, name, Ty.rename(env, sig))?;
+                Ok(Ir.Partial(selected))
+            },
+            (Ir.Pack(Ir.Dictionary(p, t, _))) => Ok(
+                Ir.Pack(Dispatch.dictionary(w, at, p, Ty.rename(env, t))?)
+            ),
+            (_) => Ok(op),
+        }(op)?;
+        Ok((i + 1, Ir.Instruction(at, dst, changed, args, unused)))
+    },
+}
+
+@tailrec
+scan :: Context -> Array(Ir.Instruction) -> usize -> Array(Ir.Instruction) -> Result(
+    Ir.Error,
+    Array(Ir.Instruction)
+) {
+    (ctx, code, i, out) => match {
+        (None) => Ok(out),
+        (Some(x)) => {
+            (next, inst) := instruction(ctx, code, i, x)?;
+            scan(ctx, code, next, Array.append(out, inst))
+        },
+    }(Array.get(code, i)),
+}
+
+block :: Context -> Ir.Block -> Result(Ir.Error, Ir.Block) {
+    (ctx, Ir.Block(params, drop, code, term)) => Ok(
+        Ir.Block(params, drop, scan(ctx, code, 0, [])?, term)
+    ),
+}
+
+children :: Array(Text) -> Ir.Instruction -> Array(Text) {
+    (xs, Ir.Instruction(_, _, Ir.Closure(key), _, _)) => Array.append(xs, key),
+    (xs, Ir.Instruction(_, _, Ir.Invoke(key, _), _, _)) => Array.append(xs, key),
+    (xs, _) => xs,
+}
+
+pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error, Ir.Body) {
+    (m, b, sig, captures) => {
+        env := Result.mapError(
+            match {
+                (Solve.Error(_, msg)) => Ir.bad(b, msg),
+            },
+            Bindings.matchBody(b, sig, captures)
+        )?;
+        ctx := Context(Ir.world(m), env, Ir.schemes(b));
+        blocks := Array.tryMap(block(ctx), Ir.blocks(b))?;
+        result := Ir.replace(substitute(env, b), blocks);
+        names := Ty.unique(fold(fn(xs, part) { fold(children, xs, Ir.code(part)) }, [], blocks));
+        lifted := Array.tryFold(
+            fn(table, key) {
+                child := Option.toResult(
+                    Ir.bad(b, "unknown nested function"),
+                    Dict.get(Ir.bodies(m), key)
+                )?;
+                Ok(Dict.insert(table, key, substitute(env, child)))
+            },
+            Dict.empty(),
+            names
+        )?;
+        _ := Verify.verify(Ir.Module(Ir.world(m), lifted), result)?;
+        Ok(result)
+    },
+}

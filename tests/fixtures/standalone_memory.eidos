@@ -1,0 +1,35 @@
+small :: () => Memory.withBuffer(
+    16,
+    fn(block) {
+        initial := Memory.blockRead64(block, 8);
+        ok := Memory.blockWrite64(block, 8, 42);
+        bad := Memory.blockWrite16(block, 1, 1);
+        beyond := Memory.blockRead8(block, 16);
+        initial == Some(0) && ok && bad == false && beyond == None && Memory.blockRead64(block, 8) == Some(
+            42
+        )
+    }
+);
+
+large :: () => Memory.withPages(
+    131072,
+    fn(block) {
+        ok := Memory.blockWrite32(block, 131068, 77);
+        ok && Memory.blockRead32(block, 131068) == Some(77) && Memory.blockRead32(block, 131072) == None
+    }
+);
+
+@tailrec
+churn :: i32 ->{IO} bool {
+    (0) => true,
+    (n) => match {
+        (Some(true)) => churn(n - 1),
+        (_) => false,
+    }(small()),
+}
+
+main :: () {
+    a := Memory.withPages(0, fn(block) { false });
+    b := Memory.withBuffer(18446744073709551615, fn(block) { false });
+    (a == None, b == None, large() == Some(true), churn(2000))
+}

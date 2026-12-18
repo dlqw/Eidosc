@@ -1,0 +1,96 @@
+// Render with the same input parentheses and effect rows as type queries.
+// Clients that request offsets count UTF-16 units in the complete label.
+units :: Text -> usize {
+    (s) => Array.size(Unicode.toUtf16(s)),
+}
+
+@tailrec
+arguments :: bool -> usize -> Array(Text) -> Ty.Type -> Array(Text) {
+    (offsets, start, items, Ty.Forall(names, t)) => arguments(
+        offsets,
+        start + units(Text.concat(["forall ", Text.join(", ", names), ". "])),
+        items,
+        t
+    ),
+    (offsets, start, items, Ty.Arrow(arg, e, t)) => {
+        value := Ty.input(arg);
+        end := start + units(value);
+        label := match {
+            (true) => Rpc.array([show(start), show(end)]),
+            (false) => Text.jsonString(value),
+        }(offsets);
+        sep := match {
+            (true) => " -> ",
+            (false) => Text.concat([" ->{", Ty.render(e), "} "]),
+        }(e == Ty.pure());
+        next := Array.append(items, Rpc.object([("label", label)]));
+        arguments(offsets, end + units(sep), next, t)
+    },
+    (_, _, items, _) => items,
+}
+
+help :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> LspCalls.Call -> Option(Text) {
+    (docs, idx, file, LspCalls.Call(i, n, _)) => {
+        symbol := LspSymbols.resolve(idx, file, i)?;
+        ty := LspSymbols.ty(symbol)?;
+        t := match {
+            (13) => Catalog.ty(Signatures.generalize(ty, [])),
+            (_) => ty,
+        }(LspSymbols.kind(symbol));
+        prefix := Text.concat([LspSymbols.key(symbol), " :: "]);
+        label := Text.concat([prefix, LspSymbols.detail(symbol)?]);
+        parameters := arguments(Editor.offsets(docs), units(prefix), [], t);
+        signature := Rpc.object(
+            [("label", Text.jsonString(label)), ("parameters", Rpc.array(parameters))]
+        );
+        match {
+            (true) => Some(
+                Rpc.object(
+                    [
+                        ("signatures", Rpc.array([signature])),
+                        ("activeSignature", "0"),
+                        ("activeParameter", show(n))
+                    ]
+                )
+            ),
+            (false) => None,
+        }(n < Array.size(parameters))
+    },
+}
+
+partial :: LspFile.File -> Text -> LspFile.File {
+    (file, text) => match {
+        (Project.Unit(name, owner, base, src, assets)) => {
+            input := Source.fromText(LspFile.name(file), text);
+            next := Project.Unit(name, owner, base, input, assets);
+            LspFile.index(LspFile.number(file), next)
+        },
+    }(LspFile.unit(file)),
+}
+
+pub request :: Editor.Documents -> Editor.Snapshot -> Array(LspFile.File) -> LspFile.File -> Json.Value ->{IO} Result(
+    Text,
+    Text
+) {
+    (docs, snapshot, files, file, params) => {
+        at := LspText.offset(LspFile.doc(file), Rpc.field(params, "position")?)?;
+        match {
+            (None) => Ok("null"),
+            (Some((call, direct))) => {
+                prefix := match {
+                    (true) => LspCalls.prefix(file, at),
+                    (false) => None,
+                }(direct && Option.isSome(Editor.checked(snapshot)) == false);
+                (inputs, focus) := match {
+                    (Some(s)) => {
+                        focused := partial(file, s);
+                        (Array.replace(files, LspFile.number(file), focused) orelse files, focused)
+                    },
+                    (None) => (files, file),
+                }(prefix);
+                symbols := LspSymbols.build(LspAnalysis.load(snapshot, inputs)?);
+                Ok(help(docs, symbols, focus, call) orelse "null")
+            },
+        }(LspCalls.at(file, at))
+    },
+}

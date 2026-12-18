@@ -1,0 +1,74 @@
+Labels :: union { Labels(usize, Dict.Map(usize, Ty.Type), Array(Text)) }
+
+@tailrec
+name :: usize -> Array(Text) -> (usize, Text) {
+    (i, used) => {
+        label := match {
+            (true) => Text.slice("abcdefghijklmnopqrstuvwxyz", i, i + 1) orelse "a",
+            (false) => Text.concat(["t", show(i)]),
+        }(i < 26);
+        match {
+            (true) => name(i + 1, used),
+            (false) => (i + 1, label),
+        }(Array.any(x => x == label, used))
+    },
+}
+
+reserve :: Labels -> Ty.Bound -> Labels {
+    (Labels(i, vars, used), Ty.Bound("Functor", Ty.Var(id))) if (
+        Array.any(n => n == "f", used) == false
+    ) => Labels(i, Dict.insert(vars, id, Ty.Name("f")), Array.append(used, "f")),
+    (state, _) => state,
+}
+
+@tailrec
+effectLabel :: usize -> Array(Text) -> Text {
+    (i, used) => {
+        label := Text.concat(["e", show(i)]);
+        match {
+            (true) => effectLabel(i + 1, used),
+            (false) => label,
+        }(Array.any(x => x == label, used))
+    },
+}
+
+// An outer variable can occur before the forall that encloses its second
+// use. Collect the entire signature's binders before choosing any names.
+reserved :: Ty.Type -> Array(Text) {
+    (Ty.Forall(names, body)) => fold(Array.append, names, reserved(body)),
+    (Ty.Name(n)) if (TypeSyntax.generic(n)) => [n],
+    (t) => Array.flatMap(reserved, Ty.children(t)),
+}
+
+assign :: Labels -> Ty.Type -> Labels {
+    (Labels(i, vars, used), Ty.Var(id)) if (Dict.contains(vars, id) == false) => {
+        (next, key) := name(i, used);
+        Labels(next, Dict.insert(vars, id, Ty.Name(key)), Array.append(used, key))
+    },
+    (Labels(i, vars, used), Ty.Arrow(x, Ty.Var(id), out)) if (Dict.contains(vars, id) == false) => {
+        key := effectLabel(Dict.size(vars), used);
+        state := Labels(i, Dict.insert(vars, id, Ty.Name(key)), Array.append(used, key));
+        assign(assign(state, x), out)
+    },
+    (labels, t) => fold(assign, labels, Ty.children(t)),
+}
+
+pub generalize :: Ty.Type -> Array(Ty.Bound) -> Catalog.Scheme {
+    (ty, bounds) => {
+        used := reserved(Ty.Tuple(Array.append(map(Ty.subject, bounds), ty)));
+        first := fold(reserve, Labels(0, Dict.empty(), used), bounds);
+        match {
+            (Labels(_, vars, _)) => {
+                needs := map(Ty.mapBound(Ty.rename(vars)), bounds);
+                Catalog.Scheme(Ty.rename(vars, ty), needs)
+            },
+        }(fold(assign, assign(first, ty), map(Ty.subject, bounds)))
+    },
+}
+
+pub render :: Catalog.Scheme -> Text {
+    (Catalog.Scheme(t, bs)) if (Array.isEmpty(bs)) => Ty.render(t),
+    (Catalog.Scheme(t, bs)) => Text.concat(
+        [Ty.render(t), " where ", Text.join(", ", map(Ty.describe, bs))]
+    ),
+}

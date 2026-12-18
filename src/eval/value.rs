@@ -14,7 +14,7 @@ pub(crate) enum Value {
     Syntax(Arc<Expr>),
     Graph(crate::graph::Graph<Value>),
     Id(crate::graph::NodeId),
-    Shared(Arc<std::sync::Mutex<Value>>),
+    Shared(Arc<(std::sync::Mutex<Value>, std::sync::Condvar)>),
     Builder(Arc<std::sync::Mutex<Vec<Value>>>),
     File(Arc<std::sync::Mutex<std::fs::File>>),
     Callback(u64),

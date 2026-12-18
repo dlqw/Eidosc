@@ -1,0 +1,229 @@
+// The same spelling can denote a type, constructor, protocol and module.
+// Keep one index with a distinct prefix for each namespace.
+pub Space :: union { Module, Data, Protocol, Value }
+
+pub Symbol :: union { Symbol(Library.Decl, Tree.Node, bool) }
+
+pub Index :: union { Index(Dict.Map(Text, Symbol)) }
+
+tag :: Space -> Text {
+    (Module) => "module ",
+    (Data) => "type ",
+    (Protocol) => "protocol ",
+    (Value) => "name ",
+}
+
+pub find :: Index -> Space -> Text -> Option(Symbol) {
+    (Index(table), space, name) => Dict.get(table, Text.concat([tag(space), name])),
+}
+
+pub parent :: Text -> Text {
+    (name) => {
+        parts := Text.split(".", name);
+        Text.join(".", Array.take(Array.size(parts) - 1, parts))
+    },
+}
+
+@tailrec
+pub lookup :: Index -> Space -> Text -> Text -> Option((Text, Symbol)) {
+    (index, space, prefix, name) => {
+        full := Project.qualify(prefix, name);
+        match {
+            (Some(symbol)) => Some((full, symbol)),
+            (None) if (prefix == "") => None,
+            (_) => lookup(index, space, parent(prefix), name),
+        }(find(index, space, full))
+    },
+}
+
+pub exported :: Library.Decl -> bool {
+    (decl) => Library.has(Tree.Public, Library.node(decl)) && Library.has(
+        Tree.Opaque,
+        Library.node(decl)
+    ) == false,
+}
+
+insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, Index) {
+    (decl, space, Index(table), node) => {
+        name := Project.qualify(Library.moduleName(decl), Tree.value(node));
+        key := Text.concat([tag(space), name]);
+        visible := Library.has(Tree.Public, Library.node(decl)) && (
+            (Tree.form(node) != Tree.Variant && Tree.form(node) != Tree.Field) || exported(decl)
+        );
+        symbol := Symbol(decl, node, visible);
+        kind := Library.origin(decl);
+        match {
+            (_, Data) if (name == "Callback") => Err(
+                Library.fault(decl, node, "E302", "duplicate type Callback")
+            ),
+            (None, _) => Ok(Index(Dict.insert(table, key, symbol))),
+            (Some(Symbol(prev, _, _)), Module) if (
+                Library.origin(prev) != Library.User && kind != Library.User
+            ) => Ok(Index(table)),
+            (Some(Symbol(prev, _, _)), Module) if (Library.origin(prev) != Library.User) => Err(
+                Library.fault(
+                    decl,
+                    node,
+                    "E401",
+                    Text.concat(["module ", name, " belongs to the standard library"])
+                )
+            ),
+            (_, Module) => Err(
+                Library.fault(
+                    decl,
+                    node,
+                    "E401",
+                    Text.concat(["module ", name, " already belongs to another source"])
+                )
+            ),
+            (Some(Symbol(prev, _, _)), Value) if (
+                Library.origin(prev) == Library.Arithmetic && Library.moduleName(decl) == ""
+            ) => Ok(Index(Dict.insert(table, key, symbol))),
+            (_, _) => Err(
+                Library.fault(decl, node, "E302", Text.concat(["duplicate declaration ", name]))
+            ),
+        }(Dict.get(table, key), space)
+    },
+}
+
+// Reserve projected field names before resolving callers. The expansion
+// phase supplies their signatures and bodies after running the derive.
+projection :: Text -> usize -> Tree.Node -> Tree.Node {
+    (name, i, field) => {
+        member := match {
+            ("") => Text.concat(["field", show(i)]),
+            (s) => s,
+        }(Tree.value(field));
+        Tree.Node(
+            Tree.Field,
+            Tree.start(field),
+            Tree.end(field),
+            Project.qualify(name, member),
+            Tree.parts(field)
+        )
+    },
+}
+
+pub accessors :: Tree.Node -> Array(Tree.Node) -> Array(Tree.Node) {
+    (node, variants) => {
+        derives := Array.any(
+            x => Tree.form(x) == Tree.Attribute && Tree.value(x) == "derive" && Array.any(
+                y => Tree.value(y) == "Accessors",
+                Tree.parts(x)
+            ),
+            Tree.parts(node)
+        );
+        match {
+            (true, 1, Some(variant)) => {
+                Array.mapIndexed(projection(Tree.value(node)), Tree.parts(variant))
+            },
+            (_, _, _) => [],
+        }(derives, Array.size(variants), Array.get(variants, 0))
+    },
+}
+
+projections :: Library.Decl -> Index -> Array(Tree.Node) -> Result(Driver.Failure, Index) {
+    (decl, index, variants) => Array.tryFold(
+        insert(decl, Value),
+        index,
+        accessors(Library.node(decl), variants)
+    ),
+}
+
+register :: Index -> Library.Decl -> Result(Driver.Failure, Index) {
+    (index, decl) => {
+        node := Library.node(decl);
+        members := filter(
+            n => Tree.form(n) == Tree.Variant || Tree.form(n) == Tree.Method,
+            Tree.parts(node)
+        );
+        match {
+            (Tree.Module) => insert(decl, Module, index, node),
+            (Tree.Union) => {
+                tags := Array.tryFold(
+                    insert(decl, Value),
+                    insert(decl, Data, index, node)?,
+                    members
+                )?;
+                projections(decl, tags, members)
+            },
+            (Tree.Protocol) => Array.tryFold(
+                insert(decl, Value),
+                insert(decl, Protocol, index, node)?,
+                members
+            ),
+            (Tree.Instance) => Ok(index),
+            (_) => insert(decl, Value, index, node),
+        }(Tree.form(node))
+    },
+}
+
+shadowed :: Array(Library.Decl) -> Library.Decl -> bool {
+    (user, decl) if (Library.origin(decl) == Library.Prelude && Library.moduleName(decl) == "") => {
+        kind := Tree.form(Library.node(decl));
+        (kind == Tree.Union || kind == Tree.Protocol) && Array.any(
+            d => Tree.form(Library.node(d)) == kind && Library.key(d) == Library.key(decl),
+            user
+        )
+    },
+    (_, _) => false,
+}
+
+pub build :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
+    Driver.Failure,
+    (Index, Array(Library.Decl))
+) {
+    (library, user) => {
+        defaults := filter(d => shadowed(user, d) == false, library);
+        declarations := fold(Array.append, defaults, user);
+        index := Array.tryFold(register, Index(Dict.empty()), declarations)?;
+        Ok((index, declarations))
+    },
+}
+
+allowed :: Space -> Text -> bool {
+    (Data, n) => n == "Option" || n == "List" || n == "Result",
+    (Protocol, n) => n == "Bind" || n == "Functor",
+    (_, _) => false,
+}
+
+pub access :: Library.Decl -> Tree.Node -> Space -> bool -> Text -> Symbol -> Result(
+    Driver.Failure,
+    Text
+) {
+    (caller, site, space, api, key, Symbol(decl, item, visible)) => {
+        owner := Library.owner(caller);
+        home := Library.moduleName(decl);
+        local := home == Library.moduleName(caller);
+        private := visible == false && (api || (home != "" && local == false));
+        match {
+            (_) if (
+                Library.origin(decl) == Library.User && owner != "" && Text.startsWith(
+                    Text.concat([owner, "."]),
+                    key
+                ) == false
+            ) => Err(
+                Library.fault(
+                    caller,
+                    site,
+                    "E401",
+                    Text.concat([key, " is outside package ", owner])
+                )
+            ),
+            (Tree.Variant) if (
+                local == false && (private || Library.has(Tree.Opaque, Library.node(decl)))
+            ) => Err(
+                Library.fault(
+                    caller,
+                    site,
+                    "E401",
+                    Text.concat(["private representation of ", Library.key(decl)])
+                )
+            ),
+            (_) if (private && allowed(space, key) == false) => Err(
+                Library.fault(caller, site, "E401", Text.concat(["private ", tag(space), key]))
+            ),
+            (_) => Ok(key),
+        }(Tree.form(item))
+    },
+}

@@ -1,0 +1,303 @@
+"""Run native code tests against an explicitly selected Eidos compiler."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+STATUS = r"""make :: u8 -> Text -> (u8 -> u8) {
+    (x, name) => fn(y) { match { ("abc") => x + y, (_) => 0, }(name) },
+}
+visit :: List(Text) -> u8 -> u8 {
+    (Nil, total) => total,
+    (Cons(x, rest), total) => visit(rest, make(total,x)(14)),
+}
+main :: () {
+    f := make(3, "abc");
+    Process.status(visit(Cons("abc", Cons("abc", Nil)), f(7) + f(1)))
+}"""
+DISPLAY = r"""main :: () {
+    xs := [Some("a\0"), None, Some("你好")];
+    (xs, 1.25, -75, 23 % 6, 0.5 % 0.3, (true, false), Cons("abc",Nil))
+}"""
+DEEP = r"""@tailrec
+chain :: i32 -> List(Text) -> List(Text) {
+    (0, xs) => xs,
+    (n, xs) => chain(n-1,Cons("abc",xs)),
+}
+main :: () { chain(100000,Nil) }"""
+
+ARRAY = r"""main :: () {
+    a := show(22);
+    xs := [a,show(33),show(44)];
+    ys := xs.map(v => (a,v));
+    zs := filter(x => x != "33",xs);
+    sum := fold(fn(s,x){s+Text.byteLength(x)},0,xs);
+    more := Array.append(xs,a);
+    replaced := Array.replace(xs,1,"v");
+    (xs,ys,zs,sum,more,replaced,xs==zs,Cons(xs,Nil)==Cons(xs,Nil))
+}"""
+
+
+class NativeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="eidos native ")
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.source = self.dir / "输入.eidos"
+        self.output = self.dir / ("output.exe" if os.name == "nt" else "output")
+        self.env = dict(os.environ, EIDOS_RUNTIME_ROOT=str(self.runtime), EIDOS_SYSROOT=str(ROOT))
+
+    def invoke(self, *args, expected=0):
+        p = subprocess.run(args, env=self.env, cwd=self.dir, capture_output=True, timeout=180)
+        self.assertEqual(p.returncode, expected, (args, p.stderr.decode("utf-8", "replace")))
+        self.assertEqual(list(self.dir.glob(".eidos-*")), [])
+        return p.stdout, p.stderr
+
+    def compare(self, src, stdout, status=0):
+        self.source.write_text(src, encoding="utf-8")
+        for compiler in [self.oracle, self.compiler]:
+            if compiler is not None:
+                self.assertEqual(self.invoke(compiler, "interpret", self.source, expected=status),
+                                 (stdout, b""))
+        self.assertEqual(self.invoke(self.compiler, "run", self.source, "--offline",
+                                     "--standalone", "--no-cache", expected=status), (stdout, b""))
+        self.invoke(self.compiler, "build", self.source, "--standalone", "-o", self.output)
+        self.assertEqual(self.invoke(self.output, expected=status), (stdout, b""))
+
+    def test_closure_and_recursive_ownership(self):
+        self.compare(STATUS, b"", 42)
+
+    def test_quantified_results_and_effect_widening(self):
+        for name, expected in [
+            ("open_fields", b"((42, true), (false, [40, 2]), (42, true))\n"),
+            ("ranked_effects", b"true\n42\n(11, 42, 42, 11, 42, ([42], Some(true)))\n"),
+            ("quantified_results", b"((42, [40, 2]), (true, [40, 2]), (42, false), "
+                                   b"42, true, 2, false, (true, 42))\n"),
+        ]:
+            with self.subTest(name=name):
+                source = ROOT / "tests/fixtures" / (name + ".eidos")
+                self.compare(source.read_text(encoding="utf-8"), expected)
+
+    def test_max_integer_stack_probe(self):
+        source = ROOT / "tests/fixtures/max_integer.eidos"
+        result = b"(65535, 8192, Some(-1), Some(-1))"
+        self.compare(source.read_text(encoding="utf-8"), b"(" + result + b", " + result + b")\n")
+
+    def test_inspection_and_entry_selection(self):
+        self.source.write_text('main :: () => 0;\nother :: () => args();\n', encoding="utf-8")
+        args = ["interpret", self.source, "--entry", "other", "--", "--offline", "", "图 🎵"]
+        expected = '["--offline", "", "图 🎵"]\n'.encode()
+        self.assertEqual(self.invoke(self.compiler, *args), (expected, b""))
+        for example, line in [
+            ("constants", b"(()) => 144,"),
+            ("staged", b"(()) => ((41 + trace(1)), scale(3)),"),
+            ("graph", b"#graph.allocate ::"),
+        ]:
+            path = ROOT / "examples" / (example + ".eidos")
+            expansion = self.invoke(self.compiler, "expand", path)
+            self.assertIn(line, expansion[0])
+            if self.oracle:
+                self.assertEqual(expansion, self.invoke(self.oracle, "expand", path))
+        for entry in ["main", "other", "map"]:
+            query = ["type", self.source, "--entry", entry]
+            signature = self.invoke(self.compiler, *query)
+            self.assertTrue(signature[0].endswith(b"\n"))
+            if self.oracle:
+                self.assertEqual(signature, self.invoke(self.oracle, *query))
+
+    def test_unreachable_branches_and_ordered_key_warnings(self):
+        src = """choose :: bool ->{IO} i32 { (_) => 1, (true) => trace(2) }
+main :: () => choose(true);"""
+        # The dead arm remains subject to type checking, so keep its
+        # declared effects compatible even though execution must skip it.
+        self.source.write_text(src, encoding="utf-8")
+        for args in [["check"], ["interpret"], ["run"]]:
+            extra = ["--standalone", "--no-cache"] if args == ["run"] else []
+            out, err = self.invoke(self.compiler, *args, self.source, *extra)
+            self.assertEqual(out, b"" if args == ["check"] else b"1\n")
+            self.assertEqual(err.count(b"[W103]"), 1, err)
+        self.source.write_text("""main :: () {
+    m := Dict.insert(Dict.empty(),0.0,"ok");
+    s := fold(Set.insert,Set.empty(),[1.0,2.0]);
+    t := Dict.insert(Dict.empty(),3,true);
+    (Dict.size(m),Set.size(s),Dict.size(t))
+}
+""", encoding="utf-8")
+        actual = self.invoke(self.compiler, "check", self.source)
+        self.assertEqual(actual[1].count(b"[W104]"), 2)
+        if self.oracle:
+            self.assertEqual(actual, self.invoke(self.oracle, "check", self.source))
+
+    def test_sanitizer_instrumentation(self):
+        for mode, hook in [("thread", b"__tsan_atomic64_fetch_add"), ("address", b"__asan_init")]:
+            args = ["emit", ROOT / "examples/parallel.eidos", "--entry", "main",
+                    "--target", "x86_64-unknown-linux-gnu", "--sanitize", mode, "-g", "-o", self.output]
+            self.invoke(self.compiler, *args)
+            self.assertIn(f"sanitize_{mode} !dbg".encode(), self.output.read_bytes())
+            self.invoke(self.compiler, *args, "--emit", "obj")
+            previous = self.output.read_bytes()
+            self.assertIn(hook, previous)
+            other = "thread" if mode == "address" else "address"
+            _, error = self.invoke(self.compiler, *args, "--sanitize", other, expected=2)
+            self.assertIn(b"cannot be combined", error)
+            self.assertEqual(self.output.read_bytes(), previous)
+
+    def test_simd_paths_and_cache(self):
+        source = """@requireSimd pub choose :: bool -> Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) {
+            (true,x,y) => x*y, (false,x,y) => x+y }
+        @requireSimd pub twice :: Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) {
+            (x,y) => (x*y)+(x*y) }
+        @requireSimd @noalloc pub clamp :: Simd(i16,8) -> Simd(i16,8) -> Simd(i16,8) {
+            (x,y) => saturatingAdd(x,y) }
+        @requireSimd @noalloc pub floorSub :: Simd(u8,16) -> Simd(u8,16) -> Simd(u8,16) {
+            (x,y) => saturatingSub(x,y) }"""
+        fused = """@requireSimd pub fused :: Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) -> Simd(f32,4) {
+            (x,y,z) => fma(x,y,z) }"""
+        for arch in ["x86_64", "aarch64"]:
+            for fmt in ["asm", "obj"]:
+                with self.subTest(architecture=arch, emit=fmt):
+                    self.source.write_text(source + (fused if arch == "aarch64" else ""), encoding="utf-8")
+                    args = [self.compiler, "emit", self.source, "--target", arch + "-unknown-linux-gnu",
+                            "--cache-dir", self.dir / "cache", "--cache-stats", "--emit", fmt, "-o", self.output]
+                    self.assertIn(b"cache miss", self.invoke(*args)[1])
+                    self.assertIn(b"cache hit", self.invoke(*args)[1])
+                    previous = self.output.read_bytes()
+                    self.assertIn(b"E602", self.invoke(*args, "--scalar", expected=1)[1])
+                    self.source.write_text(source.replace("x+y", "x"), encoding="utf-8")
+                    self.assertIn(b"source return path", self.invoke(*args, expected=1)[1])
+                    self.source.write_text("@requireSimd pub gone :: Simd(i32,4) -> Simd(i32,4) { (x)=>x-x }",
+                                           encoding="utf-8")
+                    self.assertIn(b"Sub(I32) 0/1", self.invoke(*args, expected=1)[1])
+                    self.assertEqual(self.output.read_bytes(), previous)
+        self.source.write_text("@requireSimd pub id :: a -> a { (x) => x }", encoding="utf-8")
+        self.assertIn(b"E602", self.invoke(self.compiler, "check", self.source, expected=1)[1])
+
+    def test_shared_arrays(self):
+        self.compare(ARRAY, b'(["22", "33", "44"], [("22", "22"), ("22", "33"), ("22", "44")], '
+                     b'["22", "44"], 6, ["22", "33", "44", "22"], Some(["22", "v", "44"]), false, true)\n')
+
+    def test_file_chunks_and_arguments(self):
+        src = self.dir / "源 行.txt"
+        dst = self.dir / "新 行.txt"
+        data = bytes(range(256)) * 1025
+        src.write_bytes(data)
+        self.invoke(self.compiler, "build", ROOT / "examples/file_results.eidos", "-o", self.output)
+        self.assertEqual(self.invoke(self.output, src, dst), (f"Ok({len(data)})\n".encode(), b""))
+        self.assertEqual(dst.read_bytes(), data)
+        self.assertEqual(self.invoke(self.output, dst, src), (b"Err(AlreadyExists)\n", b""))
+        self.assertEqual(src.read_bytes(), data)
+        self.assertEqual(self.invoke(self.output, self.dir / "missing", src), (b"Err(NotFound)\n", b""))
+
+    def test_display(self):
+        self.compare(DISPLAY, r'([Some("a\0"), None, Some("你好")], 1.25, -75, 5, '
+                     '0.19999999, (true, false), Cons("abc", Nil))'.encode() + b"\n")
+
+    def test_deep_display_and_release(self):
+        self.source.write_text(DEEP, encoding="utf-8")
+        data = b'Cons("abc", ' * 100000 + b"Nil" + b")" * 100000 + b"\n"
+        self.assertEqual(self.invoke(self.compiler, "run", self.source), (data, b""))
+
+    def test_link_error_and_cleanup(self):
+        self.source.write_text(STATUS, encoding="utf-8")
+        _, error = self.invoke(self.compiler, "build", self.source, "--link", "missing-file.o",
+                               "-o", self.output, expected=1)
+        self.assertIn(b"missing-file.o", error)
+        self.assertFalse(self.output.exists())
+
+    def test_external_calling_convention(self):
+        # The C translation unit is an independent ABI oracle. Only this
+        # test uses clang to build it. The compiler consumes an object file.
+        fixture = ROOT / "tests/fixtures/abi_records"
+        obj = self.dir / "external.o"
+        self.invoke(os.environ.get("CLANG", "clang"), "-std=c11", "-ffreestanding",
+                    "-fno-stack-protector", "-c", fixture.with_suffix(".c"), "-o", obj)
+        self.assertEqual(self.invoke(self.compiler, "run", fixture.with_suffix(".eidos"),
+                                     "--link", obj), (b"1\n", b""))
+
+        # Only the hosted link permits platform startup. The same ABI must
+        # work with neither a C driver nor a previous runtime adapter.
+        self.env.update(CLANG=str(self.dir / "absent-clang"),
+                        LLVM_OBJCOPY=str(self.dir / "absent-objcopy"))
+        self.assertEqual(self.invoke(self.compiler, "run", fixture.with_suffix(".eidos"),
+                                     "--standalone", "--link", obj), (b"1\n", b""))
+
+    def test_manifest_identity_keeps_cycle_paths(self):
+        manifest = self.dir / "Eidos.toml"
+        manifest.write_text('[package]\nname="loop"\nversion="1.0.0"\nentry="main.eidos"\n'
+                            '[dependencies]\nAgain={path="alias",package="loop",version="^1.0"}\n',
+                            encoding="utf-8")
+        (self.dir / "main.eidos").write_text("main :: () => 17;", encoding="utf-8")
+        alias = self.dir / "alias"
+        alias.mkdir()
+        os.link(manifest, alias / "Eidos.toml")
+        _, error = self.invoke(self.compiler, "check", self.dir, "--offline", expected=1)
+        self.assertIn(b"dependency cycle", error)
+        self.assertEqual(error.count(b"Eidos.toml"), 2)
+        self.assertIn(b"alias", error)
+
+    def test_ir_node_reuse(self):
+        path = ROOT / "examples/lists.eidos"
+        scheduled, _ = self.invoke(self.compiler, "ir", path)
+        ordinary, _ = self.invoke(self.compiler, "ir", path, "--no-node-reuse")
+        self.assertIn(b"construct Cons reuse ", scheduled)
+        self.assertNotIn(b"construct Cons reuse ", ordinary)
+        self.assertIn(b"construct Cons(", ordinary)
+
+    def dependencies(self, triple):
+        args = ["--needed-libs"]
+        if "linux" in triple:
+            args.append("--program-headers")
+        content, _ = self.invoke(os.environ.get("LLVM_READOBJ", "llvm-readobj"),
+                                 *args, self.output)
+        libs = content.decode("utf-8", "replace").split("NeededLibraries [", 1)[1]
+        names = set(libs.split("]", 1)[0].lower().split())
+        if "linux" in triple:
+            self.assertEqual(names, set())
+            self.assertNotIn(b"PT_INTERP", content)
+            self.assertNotIn(b"PT_DYNAMIC", content)
+        else:
+            self.assertIn("kernel32.dll", names)
+            self.assertLessEqual(names, {"kernel32.dll", "shell32.dll", "ws2_32.dll",
+                                         "bcrypt.dll", "api-ms-win-core-synch-l1-2-0.dll"})
+
+    def test_targets(self):
+        self.source.write_text(STATUS, encoding="utf-8")
+        manifest = json.loads((self.runtime / "manifest.json").read_text(encoding="utf-8"))
+        for triple, magic in [("x86_64-pc-windows-msvc", b"\x64\x86"),
+                              ("x86_64-unknown-linux-gnu", b"\x7fELF"),
+                              ("aarch64-unknown-linux-gnu", b"\x7fELF")]:
+            with self.subTest(target=triple):
+                self.invoke(self.compiler, "build", self.source, "--emit", "obj", "--target",
+                            triple, "-o", self.output)
+                obj = self.output.read_bytes()
+                self.assertTrue(obj.startswith(magic))
+                if magic == b"\x7fELF":
+                    self.assertEqual(obj[18], 183 if triple.startswith("aarch64") else 62)
+                if f"objects/{triple}/standalone/eidos_format.o" in manifest["files"]:
+                    self.invoke(self.compiler, "build", self.source, "--target", triple,
+                                "--standalone", "-o", self.output)
+                    image = self.output.read_bytes()
+                    self.assertTrue(image.startswith(b"MZ" if "windows" in triple else magic))
+                    self.dependencies(triple)
+                    if magic == b"\x7fELF":
+                        self.assertNotIn(b"libc.so", image)
+                    else:
+                        for dll in (b"msvcrt", b"ucrtbase", b"vcruntime"):
+                            self.assertNotIn(dll, image.lower())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("--oracle", type=Path)
+    cli, remaining = parser.parse_known_args()
+    NativeTest.compiler = cli.compiler.resolve(strict=True)
+    NativeTest.runtime = cli.runtime.resolve(strict=True)
+    NativeTest.oracle = cli.oracle.resolve(strict=True) if cli.oracle else None
+    unittest.main(argv=[__file__, *remaining])

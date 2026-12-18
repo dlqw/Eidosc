@@ -1,0 +1,175 @@
+// A flat array of nodes and parent indices avoids the client JSON depth
+// limit for long blocks. Token anchors use absolute UTF-16 offsets.
+Anchors :: union { Anchors(Array(Tree.Word), Dict.Map(usize, (usize, usize, usize))) }
+
+Cursor :: union { Cursor(usize, usize, usize, Dict.Map(usize, (usize, usize, usize))) }
+
+count :: Text -> usize {
+    (s) => Array.size(Unicode.toUtf16(s)),
+}
+
+anchor :: Text -> Cursor -> Tree.Word -> Cursor {
+    (s, Cursor(prev, units, line, items), Tree.Word(_, token, i, _)) => {
+        gap := Text.slice(s, prev, i) orelse "";
+        start := units + count(gap);
+        row := line + Array.size(Text.split("\n", gap)) - 1;
+        Cursor(i, start, row, Dict.insert(items, i, (start, start + count(token), row)))
+    },
+}
+
+anchors :: Text -> Array(Tree.Word) -> Anchors {
+    (s, words) => {
+        last := Text.byteLength(s);
+        match {
+            (Cursor(_, _, _, items)) => Anchors(words, items),
+        }(
+            fold(
+                anchor(s),
+                Cursor(0, 0, 1, Dict.empty()),
+                Array.append(words, Tree.Word(Lexer.End, "", last, last))
+            )
+        )
+    },
+}
+
+add :: Anchors -> usize -> Array(Text) -> usize -> Text -> Text -> Option(usize) -> Array(Text) {
+    (Anchors(_, items), parent, rows, at, kind, label, arity) => {
+        (start, end, line) := Dict.get(items, at) orelse (0, 0, 0);
+        fields := [
+            ("parent", show(parent)),
+            ("kind", Text.jsonString(kind)),
+            ("label", Text.jsonString(label)),
+            ("start", show(start)),
+            ("end", show(end)),
+            ("line", show(line))
+        ];
+        more := match {
+            (Some(n)) => Array.append(fields, ("arity", show(n))),
+            (None) => fields,
+        }(arity);
+        Array.append(rows, Rpc.object(more))
+    },
+}
+
+pattern :: Tree.Node -> Text {
+    (node) => match {
+        (true) => Text.concat(
+            [Tree.value(node), "(", Text.join(", ", map(pattern, Tree.parts(node))), ")"]
+        ),
+        (false) => Tree.value(node),
+    }(Tree.form(node) == Tree.TuplePattern || Array.isEmpty(Tree.parts(node)) == false),
+}
+
+call :: Tree.Node -> Text {
+    (Tree.Node(Tree.Variable, _, _, name, _)) => name,
+    (_) => "",
+}
+
+describe :: Tree.Node -> (Text, Text, Option(usize)) {
+    (node) => {
+        key := Tree.value(node);
+        n := Array.size(Tree.parts(node));
+        first := Kind.child(node, 0);
+        match {
+            (Tree.Variant) => ("Constructor", key, Some(n)),
+            (Tree.Field) => {
+                ty := Ty.render(Ty.fromNode(first));
+                label := match {
+                    ("") => ty,
+                    (_) => Text.concat([key, ": ", ty]),
+                }(key);
+                ("Field", label, None)
+            },
+            (Tree.Method) => ("Method", key, Some(Ty.arity(Ty.fromNode(first)))),
+            (Tree.Foreign) => ("Extern", key, None),
+            (Tree.Instance) => ("Impl", Ty.describe(Ty.bound(node)), None),
+            (Tree.Name) => ("TypeParameter", key, None),
+            (Tree.Constraint) => ("Constraint", Ty.describe(Ty.bound(node)), None),
+            (Tree.Branch) => ("Arm", pattern(first), None),
+            (Tree.Infix) => ("Operator", key, None),
+            (Tree.Negate) => ("Operator", "-", None),
+            (Tree.MacroCall) => ("Expand", key, None),
+            (Tree.TypedCall) => ("Expand", key, None),
+            (Tree.Guard) => ("Guard", "if", None),
+            (Tree.Try) => ("Try", "?", None),
+            (Tree.Call) => ("Call", call(first), None),
+            (Tree.MethodCall) => ("Call", key, None),
+            (Tree.Tuple) => ("Tuple", show(n), None),
+            (Tree.ArrayLiteral) => ("Array", show(n), None),
+            (Tree.Let) => {
+                label := match {
+                    (Some(ty)) => Text.concat(
+                        [pattern(first), ": ", Ty.render(Ty.fromNode(Kind.child(ty, 0)))]
+                    ),
+                    (_) => pattern(first),
+                }(Kinds.head(node, Tree.BindingType));
+                ("Let", label, None)
+            },
+            (Tree.Attribute) => (
+                "Attribute",
+                Text.concat([key, "(", Text.join(", ", map(Tree.value, Tree.parts(node))), ")"]),
+                None
+            ),
+            (form) => (show(form), key, None),
+        }(Tree.form(node))
+    },
+}
+
+visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
+    (Anchors(words, items), parent, rows, node) => {
+        env := Anchors(words, items);
+        parts := Tree.parts(node);
+        match {
+            (f) if (
+                f == Tree.ArgumentList || f == Tree.Public || f == Tree.Opaque || f == Tree.SyntaxError || f == Tree.BindingType || f == Tree.Bind || f == Tree.TuplePattern || f == Tree.Constructor || f == Tree.PatternLiteral
+            ) => rows,
+            (f) if (f == Tree.Block || f == Tree.Requires || f == Tree.Parameter) => fold(
+                visit(env, parent),
+                rows,
+                parts
+            ),
+            (f) if (f == Tree.Arrow || f == Tree.Forall) => add(
+                env,
+                parent,
+                rows,
+                Tree.start(node),
+                "Signature",
+                Ty.render(Ty.fromNode(node)),
+                None
+            ),
+            (form) => {
+                (kind, label, arity) := describe(node);
+                at := match {
+                    (Tree.Branch) => Tree.start(Kind.child(node, Array.size(parts) - 1)),
+                    (_) => LspParse.anchor(words, node),
+                }(form);
+                next := add(env, parent, rows, at, kind, label, arity);
+                match {
+                    (f) if (f == Tree.Field || f == Tree.Attribute || f == Tree.Constraint) => next,
+                    (_) => fold(visit(env, Array.size(rows)), next, parts),
+                }(form)
+            },
+        }(Tree.form(node))
+    },
+}
+
+fault :: Anchors -> Array(Text) -> Tree.Fault -> Array(Text) {
+    (env, items, Tree.Fault(i, _, message)) => add(env, 0, items, i, "Error", message, None),
+}
+
+pub inspect :: Text -> i64 -> Text {
+    (s, version) => {
+        syntax := LspParse.recover(Source.fromText("", s));
+        env := anchors(s, LspParse.words(syntax));
+        first := add(env, 0, [], 0, "Program", "", None);
+        rows := fold(visit(env, 0), first, Tree.parts(LspParse.root(syntax)));
+        errors := LspParse.errors(syntax);
+        Rpc.object(
+            [
+                ("nodes", Rpc.array(fold(fault(env), rows, errors))),
+                ("version", show(version)),
+                ("errors", show(Array.size(errors)))
+            ]
+        )
+    },
+}

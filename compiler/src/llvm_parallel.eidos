@@ -1,0 +1,238 @@
+// Publish reachable edges before starting a worker and before a state
+// transition releases its lock. A failed fork must release both callbacks.
+runtime :: Llvm.Code -> Llvm.Code {
+    (code) => Llvm.snippet(Llvm.snippet(code, "parallel_budget.ll"), "parallel_standalone.ll"),
+}
+
+join :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, status, success) => {
+        name := LlvmAbi.symbol(f);
+        fields := match {
+            (Ty.Tuple(ts)) => ts,
+            (_) => [],
+        }(LlvmAbi.result(f));
+        left := Llvm.ty(LlvmAbi.context(f), 0, Array.get(fields, 0) orelse Ty.Hole)?;
+        right := Llvm.ty(LlvmAbi.context(f), 0, Array.get(fields, 1) orelse Ty.Hole)?;
+        out := LlvmAbi.out(f);
+        ctx := Text.concat(["{{ptr, ptr}, ", left, "}"]);
+        worker := Text.concat(
+            [
+                "define internal ",
+                status,
+                " @",
+                name,
+                ".worker(ptr %ctx) {\n  %closure = load {ptr, ptr}, ptr %ctx\n  %entry = extractvalue {ptr, ptr} %closure, 0\n  %env = extractvalue {ptr, ptr} %closure, 1\n  %answer = call ",
+                left,
+                " %entry(ptr %env, {} zeroinitializer)\n  %dest = getelementptr ",
+                ctx,
+                ", ptr %ctx, i32 0, i32 1\n  store ",
+                left,
+                " %answer, ptr %dest\n  ret ",
+                status,
+                " ",
+                success,
+                "\n}",
+                "\n"
+            ]
+        );
+        start := Llvm.define(runtime(code), Text.concat([name, ".worker"]), worker);
+        Ok(
+            Llvm.emit(
+                start,
+                [
+                    "  %ctx = alloca ",
+                    ctx,
+                    "\n  store {ptr, ptr} %x, ptr %ctx\n  %root = extractvalue {ptr, ptr} %x, 1\n  %thread = call ptr @parallel.start(ptr @",
+                    name,
+                    ".worker, ptr %ctx, ptr %root)\n  %started = icmp ne ptr %thread, null\n  br i1 %started, label %caller, label %local\nlocal:\n  call ",
+                    status,
+                    " @",
+                    name,
+                    ".worker(ptr %ctx)\n  br label %caller\ncaller:\n  %fn = extractvalue {ptr, ptr} %y, 0\n  %env = extractvalue {ptr, ptr} %y, 1\n  %b = call ",
+                    right,
+                    " %fn(ptr %env, {} zeroinitializer)\n  br i1 %started, label %wait, label %finish\nwait:\n  call void @parallel.wait(ptr %thread)\n  call void @parallel.release()\n  br label %finish\nfinish:\n  %dest = getelementptr ",
+                    ctx,
+                    ", ptr %ctx, i32 0, i32 1\n  %a = load ",
+                    left,
+                    ", ptr %dest\n  %partial = insertvalue ",
+                    out,
+                    " zeroinitializer, ",
+                    left,
+                    " %a, 0\n  %pair = insertvalue ",
+                    out,
+                    " %partial, ",
+                    right,
+                    " %b, 1\n  ret ",
+                    out,
+                    " %pair\n"
+                ]
+            )
+        )
+    },
+}
+
+fork :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, status, zero) => {
+        name := LlvmAbi.symbol(f);
+        t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
+        answer := Llvm.ty(LlvmAbi.context(f), 0, t)?;
+        worker := Text.concat(
+            [
+                "define internal ",
+                status,
+                " @",
+                name,
+                ".worker(ptr %ctx) {\n  %worker = load {ptr,ptr}, ptr %ctx\n  %code = extractvalue {ptr,ptr} %worker, 0\n  %env = extractvalue {ptr,ptr} %worker, 1\n  call {} %code(ptr %env, {} zeroinitializer)\n  ret ",
+                status,
+                " ",
+                zero,
+                "\n}",
+                "\n"
+            ]
+        );
+        start := Llvm.define(runtime(code), Text.concat([name, ".worker"]), worker);
+        run := Llvm.emit(
+            start,
+            [
+                "  %ctx = alloca {ptr,ptr}\n  store {ptr,ptr} %x, ptr %ctx\n  %root = extractvalue {ptr,ptr} %x, 1\n  %env = extractvalue {ptr,ptr} %y, 1\n  call void @rc.publish(ptr %root)\n  %thread = call ptr @parallel.launch(ptr @",
+                name,
+                ".worker, ptr %ctx)\n  %started = icmp ne ptr %thread, null\n  br i1 %started, label %run, label %failed\nrun:\n  %code = extractvalue {ptr,ptr} %y, 0\n  %value = call ",
+                answer,
+                " %code(ptr %env, {} zeroinitializer)\n  call void @parallel.wait(ptr %thread)",
+                "\n"
+            ]
+        );
+        success := LlvmAbi.some(f, run, Text.concat([answer, " %value"]))?;
+        LlvmAbi.none(
+            f,
+            Llvm.emit(
+                success,
+                [
+                    "\nfailed:\n  %a = call ptr @rc.release(ptr %root, ptr null)\n  %b = call ptr @rc.release(ptr %env, ptr %a)\n  call void @rc.drain(ptr %b)",
+                    "\n"
+                ]
+            )
+        )
+    },
+}
+
+shared :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
+    (f, code, create) => {
+        item := match {
+            (true) => LlvmAbi.input(f, 0),
+            (false) => Array.get(Ty.arguments(LlvmAbi.input(f, 0)), 0) orelse Ty.Hole,
+        }(create);
+        storage := Ty.Tuple([Ty.Name("usize"), item]);
+        repr := Llvm.ty(LlvmAbi.context(f), 0, storage)?;
+        state := Llvm.ty(LlvmAbi.context(f), 0, item)?;
+        (next, visit) := Llvm.require(code, Llvm.Destroy(storage));
+        match {
+            (true) => Ok(
+                Llvm.emit(
+                    next,
+                    [
+                        "  %size = ptrtoint ptr getelementptr ({%header, ",
+                        repr,
+                        "}, ptr null, i64 1) to i64\n  %cell = call ptr @rc.allocate(ptr null, i64 %size, ptr @",
+                        visit,
+                        ")\n  %base = getelementptr %header, ptr %cell, i64 1\n  %data = insertvalue ",
+                        repr,
+                        " zeroinitializer, ",
+                        state,
+                        " %x, 1\n  store ",
+                        repr,
+                        " %data, ptr %base, align 1\n  call void @rc.publish(ptr %cell)\n  ret ptr %cell\n"
+                    ]
+                )
+            ),
+            (false) => {
+                answer := LlvmAbi.out(f);
+                pair := Text.concat(["{", state, ",", answer, "}"]);
+                publish := Llvm.define(
+                    next,
+                    "async.publish",
+                    "define internal ptr @async.publish(ptr %edge, ptr %rest) {\n  call void @rc.publish(ptr %edge)\n  ret ptr %rest\n}\n"
+                );
+                decl := Llvm.declare(
+                    Llvm.declare(publish, "eidos_lock", "void", "ptr"),
+                    "eidos_unlock",
+                    "void",
+                    "ptr"
+                );
+                Ok(
+                    Llvm.emit(
+                        decl,
+                        [
+                            "  %base = getelementptr %header, ptr %x, i64 1\n  %slot = getelementptr ",
+                            repr,
+                            ", ptr %base, i32 0, i32 1\n  %code = extractvalue {ptr,ptr} %y, 0\n  %env = extractvalue {ptr,ptr} %y, 1\n  call void @eidos_lock(ptr %base)\n  %old = load ",
+                            state,
+                            ", ptr %slot, align 1\n  %both = call ",
+                            pair,
+                            " %code(ptr %env, ",
+                            state,
+                            " %old)\n  %next = extractvalue ",
+                            pair,
+                            " %both, 0\n  %result = extractvalue ",
+                            pair,
+                            " %both, 1\n  store ",
+                            state,
+                            " %next, ptr %slot, align 1\n  call ptr @",
+                            visit,
+                            "(ptr %x, ptr null, ptr @async.publish)\n  call void @eidos_unlock(ptr %base)\n  %dead = call ptr @rc.release(ptr %x,ptr null)\n  call void @rc.drain(ptr %dead)\n  ret ",
+                            answer,
+                            " %result\n"
+                        ]
+                    )
+                )
+            },
+        }(create)
+    },
+}
+
+pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        (status, zero) := match {
+            (Targets.Windows) => ("i32", "0"),
+            (_) => ("ptr", "null"),
+        }(Llvm.target(LlvmAbi.context(f)));
+        init := Llvm.define(code, "async.used", "");
+        match {
+            ("Parallel.join") => join(f, init, status, zero),
+            ("Async.fork") => fork(f, init, status, zero),
+            ("Async.create") => shared(f, init, true),
+            ("Async.change") => shared(f, init, false),
+            ("Async.pause") => {
+                decl := Llvm.declare(init, "eidos_rt_pause", "void", "");
+                Ok(
+                    LlvmAbi.ret(
+                        f,
+                        Llvm.line(decl, ["call void @eidos_rt_pause()"]),
+                        "zeroinitializer"
+                    )
+                )
+            },
+            ("Async.word") => {
+                decl := Llvm.declare(init, "eidos_rt_atomic", "i64", "ptr, i32, i64, i64");
+                next := Llvm.emit(
+                    decl,
+                    [
+                        "  %p = getelementptr {%header, i64, i64}, ptr %x, i32 0, i32 2\n  %old = call i64 @eidos_rt_atomic(ptr %p, i32 %y, i64 %z, i64 %w)\n"
+                    ]
+                );
+                LlvmAbi.close(f, next, "%old", [0])
+            },
+            ("Async.park") => {
+                decl := Llvm.declare(init, "eidos_rt_wait_word", "void", "ptr, i64, i32");
+                next := Llvm.emit(
+                    decl,
+                    [
+                        "  %p = getelementptr {%header, i64, i64}, ptr %x, i32 0, i32 2\n  call void @eidos_rt_wait_word(ptr %p, i64 %y, i32 %z)\n"
+                    ]
+                );
+                LlvmAbi.close(f, next, "zeroinitializer", [0])
+            },
+            (s) => Err(Llvm.failure(0, s)),
+        }(LlvmAbi.name(f))
+    },
+}

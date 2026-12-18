@@ -1,0 +1,64 @@
+// HTTPS is an online compatibility feature. Keep certificate verification
+// with the platform TLS client, independent from the compiler and runtime.
+secure :: Text -> Text -> bool -> usize ->{IO} Result(Text, Text) {
+    (dir, url, local, limit) => {
+        tool := Result.mapError(Driver.describe, Targets.setting("EIDOS_CURL", "curl"))?;
+        path := Text.concat([dir, "/response"]);
+        status := Text.concat([dir, "/status"]);
+        common := [
+            "-q",
+            "--silent",
+            "--show-error",
+            "--globoff",
+            "--proto",
+            "=https",
+            "--no-location",
+            "--max-time",
+            "30",
+            "--max-filesize",
+            show(limit),
+            "--output",
+            path,
+            "--write-out",
+            "%{response_code}"
+        ];
+        proxy := match {
+            (true) => fold(Array.append, common, ["--noproxy", "*"]),
+            (false) => common,
+        }(local);
+        trust := Result.mapError(show, Env.lookup("EIDOS_REGISTRY_CA_FILE"))?;
+        args := match {
+            (Some(file)) => fold(Array.append, proxy, ["--cacert", file]),
+            (None) => proxy,
+        }(trust);
+        response := Artifact.capture(tool, fold(Array.append, args, ["--url", url]), status);
+        match {
+            (Ok("200")) => RegistryFiles.read(path, limit),
+            (Ok(code)) => Err(Text.concat(["HTTP ", code])),
+            (Err(e)) => Err(Driver.describe(e)),
+        }(response)
+    },
+}
+
+pub fetch :: Location.Root -> RegistryUrl.Endpoint -> bool -> Text -> usize ->{IO} Result(
+    Text,
+    Text
+) {
+    (_, _, true, key, _) => Err(Text.concat(["offline: missing cached ", key])),
+    (folder, endpoint, false, key, limit) => {
+        url := Text.concat([RegistryUrl.base(endpoint), "/", key]);
+        result := match {
+            (RegistryUrl.Endpoint(_, _, _, _, _, true, local)) => {
+                _ := AtomicFile.mkdir(folder)?;
+                dir := AtomicFile.reserve(folder, 8)?;
+                value := secure(dir, url, local, limit);
+                _ := File.remove(Text.concat([dir, "/response"]));
+                _ := File.remove(Text.concat([dir, "/status"]));
+                _ := Directory.removeEmpty(dir);
+                value
+            },
+            (_) => RegistryHttp.get(endpoint, key, limit),
+        }(endpoint);
+        Result.mapError(Location.error(url), result)
+    },
+}

@@ -1,0 +1,110 @@
+// Keep compile-time type names in their own namespace. Only the staged
+// copy of a macro has the ordinary callable ABI of a function.
+operations :: () => [
+    "Syntax.apply: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)",
+    "Syntax.atField: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)",
+    "Syntax.call: Syntax(Expr) -> List(Syntax(Expr)) -> Syntax(Expr)",
+    "Syntax.cases: List((List(Syntax(Expr)), Syntax(Expr))) -> Syntax(Expr)",
+    "Syntax.error: Syntax(Tokens) -> Text -> Syntax(Expr)",
+    "Syntax.fail: Text -> Syntax(Expr)",
+    "Syntax.failDeclaration: Text -> Implementation(Syntax(Expr))",
+    "Syntax.failField: (Syntax(Expr), i32) -> Text -> Syntax(Expr)",
+    "Syntax.fieldName: (Syntax(Expr), i32) -> Text",
+    "Syntax.fresh: () -> Syntax(Expr)",
+    "Syntax.integer: i32 -> Syntax(Expr)",
+    "Syntax.isEmpty: Syntax(Tokens) -> bool",
+    "Syntax.isIdentifier: Syntax(Expr) -> bool",
+    "Syntax.isLiteral: Syntax(Expr) -> bool",
+    "Syntax.lambda: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)",
+    "Syntax.parse: Syntax(Tokens) -> Syntax(Expr)",
+    "Syntax.reflect: Syntax(Expr) -> Declaration(Syntax(Expr))",
+    "Syntax.resource: Text -> Text",
+    "Syntax.split: Syntax(Tokens) -> Text -> Option((Syntax(Tokens), Syntax(Tokens)))",
+    "Syntax.text: Text -> Syntax(Expr)",
+    "Syntax.tuple: List(Syntax(Expr)) -> Syntax(Expr)",
+    "Syntax.typeOf: Syntax(Expr) -> FieldType",
+    "Syntax.variants: (Syntax(Expr), i32) -> FieldType -> List(Variant(Syntax(Expr)))"
+];
+
+operation :: Library.Decl -> Library.Decl {
+    (Library.Decl(kind, unit, prefix, node)) => Library.Decl(kind, unit, prefix, qualify(node)),
+}
+
+qualify :: Tree.Node -> Tree.Node {
+    (Tree.Node(Tree.TypeName, i, j, name, _)) if (
+        Array.any(
+            x => x == name,
+            [
+                "Syntax",
+                "Expr",
+                "Tokens",
+                "FieldType",
+                "Declaration",
+                "Implementation",
+                "Variant",
+                "Projections",
+                "ParameterKind"
+            ]
+        )
+    ) => Tree.Node(Tree.TypeName, i, j, Project.qualify("#reflection", name), []),
+    (n) => Quotes.children(n, map(qualify, Tree.parts(n))),
+}
+
+typed :: Tree.Node -> Tree.Node {
+    (n) if (Tree.form(n) == Tree.Applied && Tree.value(Kind.child(n, 0)) == "#reflection.Typed") => {
+        ty := fn(name) { Tree.Node(Tree.TypeName, Tree.start(n), Tree.end(n), name, []) };
+        Quotes.children(n, [ty("#reflection.Syntax"), ty("#reflection.Expr")])
+    },
+    (n) if (Tree.form(n) == Tree.Branch) => n,
+    (n) => Quotes.children(n, map(typed, Tree.parts(n))),
+}
+
+pub prepare :: Library.Decl -> Library.Decl {
+    (Library.Decl(_, unit, prefix, Tree.Node(_, i, j, name, xs))) => Library.Decl(
+        Library.Prepared,
+        unit,
+        prefix,
+        Tree.Node(Tree.Function, i, j, name, map(typed, xs))
+    ),
+}
+
+pub callable :: Library.Decl -> bool {
+    (d) => Tree.form(Library.node(d)) == Tree.Macro || Tree.form(Library.node(d)) == Tree.Function,
+}
+
+pub library :: Resolve.Program -> Result(Driver.Failure, Resolve.Program) {
+    (Resolve.Program(_, decls, _)) => {
+        isolated := filter(d => Library.origin(d) != Library.User, decls);
+        (index, _) := Names.build(isolated, [])?;
+        Ok(Resolve.Program(index, isolated, Expand.Inactive))
+    },
+}
+
+pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, Ir.Module) {
+    (program, functions) => {
+        (m, _, _) := check(program, functions)?;
+        Ok(m)
+    },
+}
+
+pub check :: Resolve.Program -> Array(Library.Decl) -> Result(
+    Driver.Failure,
+    (Ir.Module, Expand.Pass, Dict.Map(Text, Typed.Definition))
+) {
+    (Resolve.Program(index, decls, pass), functions) => {
+        primitives := Array.tryFold(Library.intrinsic(Library.Builtin), [], operations())?;
+        rest := filter(
+            d => callable(d) == false || (
+                Library.origin(d) != Library.Meta && Library.origin(d) != Library.User
+            ),
+            decls
+        );
+        base := fold(Array.append, rest, map(operation, primitives));
+        program := Resolve.Program(index, fold(Array.append, base, map(prepare, functions)), pass);
+        (after, checked) := Groups.staged(program, true)?;
+        m := Lower.raw(checked)?;
+        match {
+            (Groups.Checked(_, defs)) => Ok((m, after, defs)),
+        }(checked)
+    },
+}

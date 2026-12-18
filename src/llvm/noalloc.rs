@@ -70,6 +70,15 @@ fn verify<'a>(
             let Some(call) = instruction.strip_prefix("call ") else {
                 continue;
             };
+            // Only these internal wrappers contain compiler-selected single
+            // instructions. An indirect call elsewhere must still fail closed.
+            if call.contains(" asm sideeffect ")
+                && symbol
+                    .strip_prefix("hardware.")
+                    .is_some_and(crate::hardware::is_operation)
+            {
+                continue;
+            }
             let target = call
                 .split_once('(')
                 .and_then(|(head, _)| head.split_whitespace().last())

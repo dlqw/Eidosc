@@ -466,6 +466,10 @@ impl Function<'_> {
                 }
             }
             "/" if float => "fdiv",
+            "%" if float && b.freestanding => {
+                let helper = b.float_remainder(ty, repr, i.at)?;
+                return Ok(format!("call {repr} @{helper}({a}, {repr} %r{r})"));
+            }
             "%" if float => "frem",
             "/" | "%" => {
                 let helper = b.checked_division(op, ty, repr, i.at)?;

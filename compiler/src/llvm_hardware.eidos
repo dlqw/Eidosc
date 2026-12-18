@@ -1,0 +1,160 @@
+// Hardware instructions and operand constraints come only from this
+// module. Hosted executable targets never accept privileged operations.
+pub handles :: Text -> bool {
+    (s) => Array.any(
+        prefix => Text.startsWith(prefix, s),
+        ["Cpu.", "Memory.raw", "Mmio.", "IoPort."]
+    ),
+}
+
+memory :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        name := LlvmAbi.name(f);
+        read := Text.startsWith("Memory.rawRead", name) || Text.startsWith("Mmio.read", name);
+        mode := match {
+            (true) => "volatile ",
+            (false) => "",
+        }(Text.startsWith("Mmio.", name));
+        t := match {
+            (true) => LlvmAbi.result(f),
+            (false) => LlvmAbi.input(f, 1),
+        }(read);
+        size := Integers.width(t);
+        _ := Shape.ensure(0, "unsupported memory width", Array.any(x => x == size, [8, 16, 32, 64]))?;
+        repr := Text.concat(["i", show(size)]);
+        align := show(size / 8);
+        addr := Llvm.line(code, ["%p = inttoptr i64 %x to ptr"]);
+        match {
+            (true) => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["%value = load ", mode, repr, ", ptr %p, align ", align]),
+                    "%value"
+                )
+            ),
+            (false) => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(addr, ["store ", mode, repr, " %y, ptr %p, align ", align]),
+                    "zeroinitializer"
+                )
+            ),
+        }(read)
+    },
+}
+
+port :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        _ := Shape.ensure(
+            0,
+            "I/O ports require x86_64",
+            Llvm.target(LlvmAbi.context(f)) != Targets.Arm
+        )?;
+        read := Text.startsWith("IoPort.read", LlvmAbi.name(f));
+        repr := match {
+            (true) => LlvmAbi.out(f),
+            (false) => LlvmAbi.repr(f, 1),
+        }(read);
+        (suffix, reg) := match {
+            ("i8") => Ok(("b", "al")),
+            ("i16") => Ok(("w", "ax")),
+            ("i32") => Ok(("l", "eax")),
+            (_) => Err(Ir.Invalid(0, "invalid port width")),
+        }(repr)?;
+        match {
+            (true) => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(
+                        code,
+                        [
+                            "%value = call ",
+                            repr,
+                            " asm sideeffect \"in",
+                            suffix,
+                            " %dx, %",
+                            reg,
+                            "\", \"={",
+                            reg,
+                            "},{dx},~{memory}\"(i16 %x)"
+                        ]
+                    ),
+                    "%value"
+                )
+            ),
+            (false) => Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(
+                        code,
+                        [
+                            "call void asm sideeffect \"out",
+                            suffix,
+                            " %",
+                            reg,
+                            ", %dx\", \"{dx},{",
+                            reg,
+                            "},~{memory}\"(i16 %x, ",
+                            repr,
+                            " %y)"
+                        ]
+                    ),
+                    "zeroinitializer"
+                )
+            ),
+        }(read)
+    },
+}
+
+pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => match {
+        ("Memory.rawReserve") => {
+            decl := Llvm.declare(code, "eidos_reserve", "i64", "i64, i32");
+            Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(decl, ["%value = call i64 @eidos_reserve(i64 %x, i32 %y)"]),
+                    "%value"
+                )
+            )
+        },
+        ("Memory.rawRelease") => {
+            decl := Llvm.declare(code, "eidos_release", "void", "i64, i64, i32");
+            Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(decl, ["call void @eidos_release(i64 %x, i64 %y, i32 %z)"]),
+                    "zeroinitializer"
+                )
+            )
+        },
+        (s) if (Text.startsWith("Memory.raw", s)) => memory(f, code),
+        (s) if (
+            s != "Cpu.spinHint" && s != "Cpu.memoryBarrier" && Llvm.bare(LlvmAbi.context(f)) == false
+        ) => Err(Llvm.failure(0, Text.concat([s, " requires a bare-metal target"]))),
+        (s) if (Text.startsWith("Mmio.", s)) => memory(f, code),
+        (s) if (Text.startsWith("IoPort.", s)) => port(f, code),
+        (s) => {
+            (intel, arm) := match {
+                ("Cpu.spinHint") => ("pause", "yield"),
+                ("Cpu.memoryBarrier") => ("mfence", "dmb sy"),
+                ("Cpu.enableInterrupts") => ("sti", "msr daifclr, #2"),
+                ("Cpu.disableInterrupts") => ("cli", "msr daifset, #2"),
+                ("Cpu.waitForInterrupt") => ("hlt", "wfi"),
+                (_) => ("", ""),
+            }(s);
+            _ := Shape.ensure(0, "unknown hardware operation", intel != "")?;
+            op := match {
+                (Targets.Arm) => arm,
+                (_) => intel,
+            }(Llvm.target(LlvmAbi.context(f)));
+            Ok(
+                LlvmAbi.ret(
+                    f,
+                    Llvm.line(code, ["call void asm sideeffect \"", op, "\", \"~{memory}\"()"]),
+                    "zeroinitializer"
+                )
+            )
+        },
+    }(LlvmAbi.name(f)),
+}

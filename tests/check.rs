@@ -1,9 +1,13 @@
 use eidosc::{check, signature};
+#[path = "support/inference.rs"]
+mod inference;
 fn ok(s: &str) {
     check(s).unwrap_or_else(|e| panic!("{}", e.render("test", s)));
+    inference::compare(s, None);
 }
 fn bad(s: &str, code: &str) {
-    assert_eq!(check(s).unwrap_err().code, code, "{s}")
+    assert_eq!(check(s).unwrap_err().code, code, "{s}");
+    inference::compare(s, Some(code));
 }
 #[test]
 fn core() {
@@ -60,36 +64,18 @@ fn quantified_types_do_not_escape_into_the_surrounding_scope() {
         "{prelude} forward :: (forall x. x -> x) -> (i32,bool) {{ (f) => both(f) }}"
     ));
 }
+#[path = "support/kinds.rs"]
+mod kinds;
+
 #[test]
 fn higher_kind_equations_preserve_domains_and_reject_cycles() {
-    let defs = "
-        Wrap :: union(f,a) { Wrap(f(a)) }
-        Higher :: union(h) { Higher(h(Option,i32)) }
-        Accept :: protocol(h: (Type -> Type) -> Type -> Type) {
-            test: h(Option,i32) -> bool;
-        }
-        impl Accept(Wrap) { test :: (_) => true; }
-        unwrap :: Wrap(Option,i32) -> Option(i32) { (Wrap(v)) => v }
-        main :: () => (test(Wrap(Some(4))),unwrap(Wrap(Some(7))),Higher(Wrap(Some(1))));
-    ";
+    let defs = kinds::PROGRAM;
     ok(defs);
     assert_eq!(
         eidosc::interpret(defs, "main").unwrap().trim(),
         "(true, Some(7), Higher(Wrap(Some(1))))"
     );
-    for src in [
-        "Bad :: union(f) { Bad(f(f)) }",
-        "Bad :: union(f) { Bad(f, f(i32)) }",
-        "Bad :: union(a) { Bad(a, i32 ->{a} i32) }",
-        "Bad :: union(a) { Bad(a,b) }",
-        "Bad :: union { Bad(Array(4)) }",
-        "Bad :: union { Bad(Mask(i32)) }",
-        "f :: a -> a(i32) { (x) => x }",
-        "f :: (a ->{a} a) -> bool { (_) => true }",
-        "P :: protocol(f: Type -> Type) { test: f -> bool; }",
-        "P :: protocol(f: (Type -> Type) -> Type) { test: f(Option) -> bool; } impl P(List) { test :: (_) => true; }",
-        "Wrap :: union(f,a){ Wrap(f(a)) } bad :: Wrap(i32,bool) -> bool { (_) => true }",
-    ] {
+    for src in kinds::REJECTED {
         bad(src, "E301");
     }
 }

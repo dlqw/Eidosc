@@ -1,0 +1,68 @@
+// Function alternatives have contravariant inputs. Captured effect
+// parameters remain fixed even when a branch supplies a fresh callback.
+flexible :: Array(usize) -> Array(Ty.Type) -> bool {
+    (fixed, items) => match {
+        (1, Some(Ty.Var(i))) => Array.any(n => n == i, fixed) == false,
+        (_, _) => false,
+    }(Array.size(items), Array.get(items, 0)),
+}
+
+intersect :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
+    (xs, ys) => filter(x => Array.any(y => x == y, ys), xs),
+}
+
+meet :: Solve.Solver -> Array(usize) -> Ty.Type -> Ty.Type -> Result(
+    Solve.Error,
+    (Solve.Solver, Ty.Type)
+) {
+    (s, fixed, a, b) => {
+        (xs, us) := Ty.effects(a);
+        (ys, vs) := Ty.effects(b);
+        common := intersect(us, vs);
+        match {
+            (true, true) => {
+                next := Solve.rows(s, a, b)?;
+                Ok((next, Solve.resolve(next, a)))
+            },
+            (true, false) if (Array.isEmpty(common)) => Ok(
+                (Solve.unify(s, Array.get(us, 0) orelse a, Ty.row(Solve.diff(ys, xs), vs))?, b)
+            ),
+            (false, true) if (Array.isEmpty(common)) => Ok(
+                (Solve.unify(s, Array.get(vs, 0) orelse b, Ty.row(Solve.diff(xs, ys), us))?, a)
+            ),
+            (_, _) => Ok((s, Ty.row(intersect(xs, ys), common))),
+        }(flexible(fixed, us), flexible(fixed, vs))
+    },
+}
+
+pub combine :: Solve.Solver -> Array(usize) -> bool -> Ty.Type -> Ty.Type -> Result(
+    Solve.Error,
+    (Solve.Solver, Ty.Type)
+) {
+    (s, fixed, upper, left, right) => match {
+        (a, b) if (a == b) => Ok((s, a)),
+        (Ty.Arrow(x, e, r), Ty.Arrow(y, d, t)) => {
+            (after, input) := combine(s, fixed, upper == false, x, y)?;
+            (next, output) := combine(after, fixed, upper, r, t)?;
+            u := Solve.resolve(next, e);
+            v := Solve.resolve(next, d);
+            (done, fx) := match {
+                (true) => Ok((next, Ty.join(u, v))),
+                (false) => meet(next, fixed, u, v),
+            }(upper)?;
+            Ok((done, Ty.Arrow(input, fx, output)))
+        },
+        (Ty.Forall(_, _), Ty.Forall(_, _)) => match {
+            (Ok(_), true) => Ok((s, left)),
+            (Ok(_), false) => Ok((s, right)),
+            (Err(_), _) => {
+                _ := Solve.argument(s, right, left, fixed)?;
+                match {
+                    (true) => Ok((s, right)),
+                    (false) => Ok((s, left)),
+                }(upper)
+            },
+        }(Solve.argument(s, left, right, fixed), upper),
+        (a, b) => Ok((Solve.unify(s, a, b)?, a)),
+    }(Solve.resolve(s, left), Solve.resolve(s, right))
+}
