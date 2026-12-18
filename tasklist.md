@@ -73,6 +73,8 @@ Windows x86_64 主机已经通过了 `cargo test --locked --all-targets --no-fai
 
 ## Eidos 编译器怎样实现了自举
 
+我们已经把任务 34 至 49 中发现的语言、标准库、编译器和运行时问题整理到了[自举经验记录](design/bootstrap-experience.md)。维护者可以按照[各自的验证建议](design/experience/maintenance.md)复查现有行为和历史回归。
+
 [Eidos 编译器](compiler/src/main.eidos)已经能够从源码构建[运行时](runtime/native)和下一代编译器。我们在首次构建时曾经用过 [Rust 版编译器](src/lib.rs)和[预编译运行时](build.rs)。取得了独立编译器以后，我们就可以按照[重建说明](docs/compiler.md)直接从 Eidos 源码开始构建。
 
 | 阶段 | 我们已经执行的构建 | 我们已经核对的结果 |
