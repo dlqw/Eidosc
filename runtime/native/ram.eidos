@@ -1,0 +1,69 @@
+// Only runtime-owned pointers or addresses supplied by the OS reach this
+// module. Each access still passes the ordinary wrap and alignment checks.
+pub byte :: usize ->{IO} u8 {
+    (p) => match {
+        (Some(r)) => Memory.read8(r, 0) orelse 0,
+        (None) => 0,
+    }(unsafe { Memory.region(p, 1) }),
+}
+
+pub putByte :: usize -> u8 ->{IO} () {
+    (p, v) => match {
+        (Some(r)) => {
+            _ := Memory.write8(r, 0, v);
+            ()
+        },
+        (None) => (),
+    }(unsafe { Memory.region(p, 1) }),
+}
+
+pub half :: usize ->{IO} u16 {
+    (p) => match {
+        (Some(r)) => Memory.read16(r, 0) orelse 0,
+        (None) => 0,
+    }(unsafe { Memory.region(p, 2) }),
+}
+
+pub putHalf :: usize -> u16 ->{IO} () {
+    (p, v) => match {
+        (Some(r)) => {
+            _ := Memory.write16(r, 0, v);
+            ()
+        },
+        (None) => (),
+    }(unsafe { Memory.region(p, 2) }),
+}
+
+pub int :: usize ->{IO} u32 {
+    (p) => match {
+        (Some(r)) => Memory.read32(r, 0) orelse 0,
+        (None) => 0,
+    }(unsafe { Memory.region(p, 4) }),
+}
+
+pub putInt :: usize -> u32 ->{IO} () {
+    (p, v) => match {
+        (Some(r)) => {
+            _ := Memory.write32(r, 0, v);
+            ()
+        },
+        (None) => (),
+    }(unsafe { Memory.region(p, 4) }),
+}
+
+pub word :: usize ->{IO} usize {
+    (p) => match {
+        (Some(r)) => Int.wrapCast(Memory.read64(r, 0) orelse 0),
+        (None) => 0,
+    }(unsafe { Memory.region(p, 8) }),
+}
+
+pub putWord :: usize -> usize ->{IO} () {
+    (p, v) => match {
+        (Some(r)) => {
+            _ := Memory.write64(r, 0, Int.wrapCast(v));
+            ()
+        },
+        (None) => (),
+    }(unsafe { Memory.region(p, 8) }),
+}

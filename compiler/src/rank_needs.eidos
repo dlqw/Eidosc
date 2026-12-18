@@ -1,0 +1,132 @@
+// A local type variable is scoped to its specialized body. Explicit
+// quantifiers also cross indirect calls, so their slot order must agree
+// across frames even when the binders have different source names.
+pub Needs :: union { Needs(Adapters.Table, Adapters.Table) }
+
+pub shared :: Needs -> Adapters.Table {
+    (Needs(table, _)) => table,
+}
+
+pub quantified :: Ty.Type -> bool {
+    (Ty.Forall(_, _)) => true,
+    (_) => false,
+}
+
+pub get :: Needs -> Ty.Type -> Option(Array(Ty.Type)) {
+    (Needs(table, _), t) if (quantified(t)) => Some(Adapters.get(table, t) orelse []),
+    (Needs(_, local), t) => Adapters.get(local, t),
+}
+
+pub entries :: Needs -> Ty.Type -> Array(Ty.Type) {
+    (needs, t) => get(needs, t) orelse [t],
+}
+
+pub open :: Ty.Type -> bool {
+    (t) => Array.isEmpty(Ty.variables(t)) == false,
+}
+
+pub solve :: usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, Solve.Solver) {
+    (at, pattern, t) => Result.mapError(
+        match {
+            (Solve.Error(_, msg)) => Ir.Invalid(
+                at,
+                Text.concat(
+                    ["cannot specialize ", Ty.render(pattern), " as ", Ty.render(t), ": ", msg]
+                )
+            ),
+        },
+        Solve.unify(Solve.isolated(Ty.Tuple([pattern, t])), pattern, t)
+    ),
+}
+
+extend :: Adapters.Table -> Ty.Type -> Array(Ty.Type) -> Adapters.Table {
+    (table, t, xs) => {
+        start := match {
+            (None) => Adapters.set(table, t, []),
+            (Some(_)) => table,
+        }(Adapters.get(table, t));
+        fold(fn(m, x) { Adapters.add(m, t, x) }, start, xs)
+    },
+}
+
+request :: Needs -> Ty.Type -> Array(Ty.Type) -> Needs {
+    (Needs(table, local), t, slots) if (quantified(t)) => Needs(extend(table, t, slots), local),
+    (Needs(table, local), t, slots) if (open(t)) => Needs(table, extend(local, t, slots)),
+    (needs, _, _) => needs,
+}
+
+pub parent :: usize -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error, Ty.Type) {
+    (at, sig, output, slot) => Ok(Solve.resolve(solve(at, output, slot)?, sig)),
+}
+
+// Each constructor or tuple entry has its own instantiated fields.
+// Propagate a slot to the field producer before rebuilding the aggregate.
+field :: Ir.Body -> usize -> Ty.Type -> Array(Ty.Type) -> Needs -> Ir.Operand -> Result(
+    Ir.Error,
+    Needs
+) {
+    (b, at, source, slots, needs, v) => {
+        t := Ir.ty(b, Ir.reg(v));
+        match {
+            (false) => Ok(needs),
+            (true) => Ok(request(needs, t, Array.tryMap(parent(at, t, source), slots)?)),
+        }(open(t))
+    },
+}
+
+pub aggregate :: Ir.Op -> bool {
+    (Ir.Tuple) => true,
+    (Ir.Construct(_, _)) => true,
+    (Ir.Elements) => true,
+    (_) => false,
+}
+
+demand :: bool -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.Error, Needs) {
+    (compact, b, needs, Ir.Instruction(at, d, op, args, _)) => {
+        t := Ir.ty(b, d);
+        src := Ir.ty(b, Llvm.arg(args, 0));
+        slots := filter(x => open(x) == false, entries(needs, t));
+        match {
+            (Ir.Instantiate) => Ok(request(needs, src, entries(needs, t))),
+            (_) if (aggregate(op) && get(needs, t) != None) => Array.tryFold(
+                field(b, at, t, entries(needs, t)),
+                needs,
+                args
+            ),
+            (Ir.Quantify) => Ok(request(needs, src, slots)),
+            (Ir.Project(_, _)) if (open(src) && get(needs, t) != None) => Ok(
+                request(needs, src, Array.tryMap(parent(at, src, t), slots)?)
+            ),
+            (Ir.Direct(_)) if (open(t) && get(needs, t) != None) => Array.tryFold(
+                field(b, at, t, slots),
+                needs,
+                args
+            ),
+            (Ir.Widen) if (open(src)) => Ok(request(needs, src, slots)),
+            (Ir.Apply) if (open(src) && open(t)) => {
+                parents := match {
+                    (Some(entry)) if (compact && get(needs, t) != None) => Ok([entry]),
+                    (_) => Array.tryMap(parent(at, src, t), slots),
+                }(RankPrefix.entry(src, slots))?;
+                Ok(request(needs, src, parents))
+            },
+            (_) => Ok(needs),
+        }(op)
+    },
+}
+
+scan :: bool -> Ir.Body -> Needs -> usize -> Result(Ir.Error, Needs) {
+    (compact, b, needs, i) => Array.tryFold(
+        demand(compact, b),
+        needs,
+        Array.reverse(Ir.code(Ir.block(b, i)))
+    ),
+}
+
+pub analyze :: bool -> Ir.Body -> Adapters.Table -> Result(Ir.Error, Needs) {
+    (compact, b, table) => Array.tryFold(
+        scan(compact, b),
+        Needs(table, Adapters.empty()),
+        Array.reverse(Flow.order(b)?)
+    ),
+}

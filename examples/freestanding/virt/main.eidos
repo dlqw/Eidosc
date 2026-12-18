@@ -1,0 +1,58 @@
+// AArch64 QEMU virt. Only the board driver knows the PL011 register map.
+Serial :: module {
+    @tailrec
+    waitReady :: () ->{IO} () {
+        () => {
+            // UARTFR at 0x09000018, bit 5 indicates a full transmit FIFO.
+            flags := unsafe { Mmio.read32(150994968) };
+            match {
+                (0) => (),
+                (_) => {
+                    _ := Cpu.spinHint();
+                    waitReady()
+                },
+            }(Int.bitAnd(flags, 32))
+        },
+    }
+    pub putByte :: u8 ->{IO} () {
+        (byte) => {
+            _ := waitReady();
+            // UARTDR at 0x09000000.
+            unsafe { Mmio.write32(150994944, Int.wrapCast(byte)) }
+        },
+    }
+}
+
+Board :: module {
+    pub initialize :: () ->{IO} () {
+        () => unsafe { Cpu.disableInterrupts() },
+    }
+    @tailrec
+    wait :: () ->{IO} () {
+        () => {
+            _ := unsafe { Cpu.waitForInterrupt() };
+            wait()
+        },
+    }
+    pub idle :: () ->{IO} () {
+        () => {
+            _ := Cpu.memoryBarrier();
+            wait()
+        },
+    }
+}
+
+@export
+@noalloc
+pub boot :: () ->{IO} () {
+    () => {
+        _ := Board.initialize();
+        _ := Serial.putByte(69);
+        _ := Serial.putByte(105);
+        _ := Serial.putByte(100);
+        _ := Serial.putByte(111);
+        _ := Serial.putByte(115);
+        _ := Serial.putByte(10);
+        Board.idle()
+    },
+}

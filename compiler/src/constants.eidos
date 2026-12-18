@@ -1,0 +1,70 @@
+// Evaluate closed sites in postorder against the same immutable module.
+// Publishing a replacement never changes another site's evaluation.
+pub required :: Tree.Node -> bool {
+    (Tree.Node(Tree.Quote, _, _, _, _)) => false,
+    (Tree.Node(Tree.MacroCall, _, _, "eval", _)) => true,
+    (n) => Array.any(required, Tree.parts(n)),
+}
+
+collect :: Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
+    (xs, Tree.Node(Tree.Quote, _, _, _, _)) => xs,
+    (xs, n) => {
+        next := fold(collect, xs, Tree.parts(n));
+        match {
+            (true) => Array.append(next, n),
+            (false) => next,
+        }(Tree.form(n) == Tree.MacroCall && Tree.value(n) == "eval")
+    },
+}
+
+report :: Dict.Map(Text, Typed.Definition) -> Typed.Definition -> Eval.Error -> Driver.Failure {
+    (defs, d, Eval.Error(key, at, code, message)) => {
+        owner := TailCalls.owner(defs, key) orelse d;
+        Library.fault(
+            Typed.decl(owner),
+            Tree.Node(Tree.MacroCall, at, at, "eval", []),
+            code,
+            message
+        )
+    },
+}
+
+evaluate :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Typed.Definition -> Tree.Node -> Result(
+    Driver.Failure,
+    Typed.Definition
+) {
+    (defs, m, d, site) => {
+        moduleIR := Result.mapError(Lower.report(d), Lower.constant(m, d, site))?;
+        ctx := Eval.Context(moduleIR, Eval.Constant, []);
+        run := Machine.invoke(ctx, Eval.start(Eval.Constant), "#constant", [Value.unit()]);
+        (_, v) := Result.mapError(report(defs, d), run)?;
+        pos := Eval.Site(Library.key(Typed.decl(d)), Tree.start(site));
+        item := Reify.value(Ir.world(m), pos, Typed.typeOf(d, site), v);
+        Ok(Typed.store(d, site, Result.mapError(report(defs, d), item)?))
+    },
+}
+
+definition :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> (
+    Text,
+    Typed.Definition
+) -> Result(Driver.Failure, Dict.Map(Text, Typed.Definition)) {
+    (defs, m, items, (key, d)) => {
+        sites := collect([], Typed.node(d));
+        next := Array.tryFold(evaluate(defs, m), d, sites)?;
+        Ok(Dict.insert(items, key, next))
+    },
+}
+
+pub materialize :: Groups.Checked -> bool -> Result(Driver.Failure, Groups.Checked) {
+    (Groups.Checked(world, defs), withLibrary) => {
+        visible := filter(
+            match {
+                ((_, d)) => Library.executable(Typed.decl(d), withLibrary),
+            },
+            Dict.entries(defs)
+        );
+        m := Lower.raw(Groups.Checked(world, defs))?;
+        folded := Array.tryFold(definition(defs, m), Dict.empty(), visible)?;
+        Ok(Groups.Checked(world, folded))
+    },
+}

@@ -1,0 +1,138 @@
+// A call has its own return boundary, including the early returns of '?'.
+// Map its formals to already evaluated caller registers. Every return jumps
+// to one fresh continuation whose parameter is the original destination.
+Site :: union { Site(usize, usize, usize, Dict.Map(usize, usize)) }
+
+reg :: Site -> usize -> usize {
+    (Site(base, _, _, formals), i) => Dict.get(formals, i) orelse base + i,
+}
+
+arg :: Site -> Ir.Operand -> Ir.Operand {
+    (s, v) => Ir.Take(reg(s, Ir.reg(v))),
+}
+
+edge :: Site -> Ir.Edge -> Ir.Edge {
+    (Site(base, start, k, env), Ir.Edge(to, vs, _)) => Ir.Edge(
+        start + to,
+        map(arg(Site(base, start, k, env)), vs),
+        []
+    ),
+}
+
+term :: Site -> Ir.End -> Ir.End {
+    (Site(base, start, k, env), Ir.Return(v)) => Ir.Jump(
+        Ir.edge(k, [reg(Site(base, start, k, env), Ir.reg(v))])
+    ),
+    (s, Ir.Jump(e)) => Ir.Jump(edge(s, e)),
+    (s, Ir.Branch(test, v, a, b)) => Ir.Branch(test, arg(s, v), edge(s, a), edge(s, b)),
+    (_, other) => other,
+}
+
+storage :: Site -> Ir.Op -> Ir.Op {
+    (s, Ir.Construct(k, Some(v))) => Ir.Construct(k, Some(arg(s, v))),
+    (_, op) => op,
+}
+
+op :: Site -> Ir.Instruction -> Ir.Instruction {
+    (s, Ir.Instruction(at, r, action, vs, _)) => Ir.Instruction(
+        at,
+        reg(s, r),
+        storage(s, action),
+        map(arg(s), vs),
+        false
+    ),
+}
+
+block :: Site -> usize -> Ir.Block -> Ir.Block {
+    (s, 0, Ir.Block(_, _, code, end)) => Ir.Block([], [], map(op(s), code), term(s, end)),
+    (s, _, Ir.Block(ps, _, code, end)) => Ir.Block(
+        map(reg(s), ps),
+        [],
+        map(op(s), code),
+        term(s, end)
+    ),
+}
+
+pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (
+        Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names),
+        i,
+        j,
+        Ir.Instruction(pos, r, _, args, _),
+        child
+    ) => {
+        before := Ir.Invalid(pos, "missing inline block");
+        old := Option.toResult(before, Array.get(bs, i))?;
+        start := Array.size(bs);
+        k := start + Array.size(Ir.blocks(child));
+        inputs := Ir.params(Ir.block(child, 0));
+        _ := Shape.ensure(pos, "wrong inline arity", Array.size(inputs) == Array.size(args))?;
+        env := fold(
+            match {
+                (xs, (x, y)) => Dict.insert(xs, x, Ir.reg(y)),
+            },
+            Dict.empty(),
+            Array.zip(inputs, args)
+        );
+        s := Site(Array.size(ts), start, k, env);
+        prefix := Ir.Block(
+            Ir.params(old),
+            [],
+            Array.take(j, Ir.code(old)),
+            Ir.Jump(Ir.edge(start, []))
+        );
+        rest := Ir.Block([r], [], Array.drop(j + 1, Ir.code(old)), Ir.end(old));
+        first := Option.toResult(before, Array.replace(bs, i, prefix))?;
+        expanded := Array.append(
+            fold(Array.append, first, Array.mapIndexed(block(s), Ir.blocks(child))),
+            rest
+        );
+        ss := fold(Set.insert, schemes, map(reg(s), Set.toArray(Ir.schemes(child))));
+        moved := map(
+            match {
+                (Ir.Binding(blockId, prev, value, label, at)) if (blockId == i && prev == Some(r)) => Ir.Binding(
+                    k,
+                    None,
+                    value,
+                    label,
+                    at
+                ),
+                (Ir.Binding(blockId, Some(d), value, label, at)) if (
+                    blockId == i && Array.any(
+                        match {
+                            (Ir.Instruction(_, dst, _, _, _)) => dst == d,
+                        },
+                        Ir.code(rest)
+                    )
+                ) => Ir.Binding(k, Some(d), value, label, at),
+                (item) => item,
+            },
+            names
+        );
+        nested := map(
+            match {
+                (Ir.Binding(blockId, prev, value, label, at)) => Ir.Binding(
+                    start + blockId,
+                    Option.map(reg(s), prev),
+                    reg(s, value),
+                    label,
+                    at
+                ),
+            },
+            Ir.bindings(child)
+        );
+        Ok(
+            Ir.Body(
+                at,
+                sig,
+                n,
+                out,
+                fold(Array.append, ts, Ir.types(child)),
+                expanded,
+                ss,
+                tails,
+                fold(Array.append, moved, nested)
+            )
+        )
+    },
+}

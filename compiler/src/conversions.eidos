@@ -1,0 +1,256 @@
+// Follow only values that can be stored. A recursive type can change
+// its arguments on descent, so its name alone is not a valid visited key.
+pub Tags :: union { Tags(Set.Set(Text)) }
+
+pub ShapeInfo :: union {
+    ShapeInfo(Array((Ty.Type, Ty.Type)), Array((Ty.Type, Ty.Type)), bool, bool)
+}
+
+Work :: union { Pair(Ty.Type, Ty.Type, Set.Set(Text)) }
+
+pub empty :: () -> Tags {
+    () => Tags(Set.empty()),
+}
+
+key :: Ty.Type -> usize -> Text {
+    (t, tag) => Text.concat([Adapters.key(t), ":", show(tag)]),
+}
+
+pub seen :: Tags -> Ty.Type -> usize -> bool {
+    (Tags(xs), t, i) => Set.contains(xs, key(t, i)),
+}
+
+pub add :: Tags -> Ty.Type -> usize -> Tags {
+    (Tags(xs), t, i) => Tags(Set.insert(xs, key(t, i))),
+}
+
+push :: Set.Set(Text) -> List(Work) -> (Ty.Type, Ty.Type) -> List(Work) {
+    (path, items, (x, y)) => Cons(Pair(x, y, path), items),
+}
+
+select :: Option(Tags) -> bool -> Ty.Type -> usize -> bool {
+    (_, false, _, _) => true,
+    (None, _, _, _) => false,
+    (Some(tags), _, ty, i) => seen(tags, ty, i),
+}
+
+variants :: Layout.Context -> Option(Tags) -> Work -> Library.Decl -> List(Work) -> (
+    List(Work),
+    bool
+) {
+    (ctx, tags, Pair(a, b, path), d, rest) => {
+        recursive := Layout.recursive(ctx, a);
+        nested := recursive && Set.contains(path, Ty.root(a));
+        next := match {
+            (true) => Set.insert(path, Ty.root(a)),
+            (false) => path,
+        }(recursive);
+        pairs := Array.mapIndexed(
+            fn(i, v) {
+                match {
+                    (true) => Array.zip(Constraints.fields(d, a, v), Constraints.fields(d, b, v)),
+                    (false) => [],
+                }(select(tags, nested, a, i))
+            },
+            Layout.variants(d)
+        );
+        (fold(push(next), rest, Array.flatMap(x => x, pairs)), nested && tags == None)
+    },
+}
+
+descend :: Storage.Context -> usize -> Option(Tags) -> ShapeInfo -> Work -> List(Work) -> Result(
+    Ir.Error,
+    (ShapeInfo, List(Work))
+) {
+    (ctx, at, tags, ShapeInfo(arrows, schemes, allocates, deferred), Pair(a, b, path), rest) => {
+        layout := Storage.of(ctx);
+        allocated := allocates || (a != b && Layout.managed(layout, a));
+        info := ShapeInfo(arrows, schemes, allocated, deferred);
+        match {
+            (Some(d), _, _) => {
+                (items, later) := variants(layout, tags, Pair(a, b, path), d, rest);
+                Ok((ShapeInfo(arrows, schemes, allocated, deferred || later), items))
+            },
+            (_, _, _) if (Ty.root(a) == "Graph" || Ty.root(a) == "NodeId") => Ok(
+                (
+                    info,
+                    Cons(Pair(Storage.graph(ctx, at, a)?, Storage.graph(ctx, at, b)?, path), rest)
+                )
+            ),
+            (_, Ty.Arrow(_, _, _), _) => {
+                xs := Adapters.fields(b) orelse [b];
+                entries := fold(fn(all, x) { Array.append(all, (a, x)) }, arrows, xs);
+                Ok((ShapeInfo(entries, schemes, allocated, deferred), rest))
+            },
+            (_, Ty.Forall(_, _), Ty.Forall(_, _)) => Ok(
+                (ShapeInfo(arrows, Array.append(schemes, (a, b)), allocated, deferred), rest)
+            ),
+            (_, Ty.Tuple(xs), Ty.Tuple(ys)) => Ok((info, fold(push(path), rest, Array.zip(xs, ys)))),
+            (_, Ty.Apply(_, x), Ty.Apply(_, y)) => Ok((info, Cons(Pair(x, y, path), rest))),
+            (_, _, _) => Ok((info, rest)),
+        }(Catalog.data(Storage.world(ctx), Ty.root(a)), a, b)
+    },
+}
+
+@tailrec
+walk :: Storage.Context -> usize -> Option(Tags) -> Set.Set(Text) -> ShapeInfo -> List(Work) -> Result(
+    Ir.Error,
+    ShapeInfo
+) {
+    (_, _, _, _, info, Nil) => Ok(info),
+    (ctx, at, tags, visited, info, Cons(Pair(a, b, path), rest)) => {
+        _ := Storage.check(at, a)?;
+        _ := Storage.check(at, b)?;
+        id := show((a, b));
+        match {
+            (true) => walk(ctx, at, tags, visited, info, rest),
+            (false) => {
+                (next, items) := descend(ctx, at, tags, info, Pair(a, b, path), rest)?;
+                walk(ctx, at, tags, Set.insert(visited, id), next, items)
+            },
+        }(Array.isEmpty(Ty.variables(a)) || Set.contains(visited, id))
+    },
+}
+
+pub analyze :: Storage.Context -> usize -> Option(Tags) -> Ty.Type -> Ty.Type -> Result(
+    Ir.Error,
+    ShapeInfo
+) {
+    (ctx, at, tags, a, b) => walk(
+        ctx,
+        at,
+        tags,
+        Set.empty(),
+        ShapeInfo([], [], false, false),
+        Cons(Pair(a, b, Set.empty()), Nil)
+    ),
+}
+
+// A conversion copies a constructor tag. A later conversion might already
+// be waiting for this very tag at its source. Keep those edges suspended
+// until an actual producer makes their payload reachable.
+pub Edge :: union { Edge(Ty.Type, Ty.Type, usize) }
+
+Action :: union { Convert(Edge), Activate(Edge, usize) }
+
+GraphState :: union { GraphState(Tags, Set.Set(Text), Dict.Map(Text, Array(Action)), List(Action)) }
+
+enqueue :: usize -> List(Action) -> (Ty.Type, Ty.Type) -> List(Action) {
+    (at, xs, (a, b)) => Cons(Convert(Edge(a, b, at)), xs),
+}
+
+wait :: Layout.Context -> Edge -> (Dict.Map(Text, Array(Action)), List(Action)) -> (
+    usize,
+    Tree.Node
+) -> (Dict.Map(Text, Array(Action)), List(Action)) {
+    (_, _, pair, (_, v)) if (Array.isEmpty(Tree.parts(v))) => pair,
+    (layout, Edge(a, b, at), (pending, actions), (tag, _)) => {
+        id := key(a, tag);
+        item := Activate(Edge(a, b, at), tag);
+        match {
+            (true) => (
+                Dict.insert(pending, id, Array.append(Dict.get(pending, id) orelse [], item)),
+                actions
+            ),
+            (false) => (pending, Cons(item, actions)),
+        }(Layout.recursive(layout, a))
+    },
+}
+
+activate :: Storage.Context -> GraphState -> Edge -> usize -> Result(Ir.Error, GraphState) {
+    (ctx, GraphState(tags, visited, pending, actions), Edge(a, b, at), tag) => {
+        d := Option.toResult(
+            Ir.Invalid(at, "missing conversion declaration"),
+            Catalog.data(Storage.world(ctx), Ty.root(a))
+        )?;
+        v := Option.toResult(
+            Ir.Invalid(at, "missing conversion variant"),
+            Array.get(Layout.variants(d), tag)
+        )?;
+        id := key(b, tag);
+        (known, ready, delayed) := match {
+            (false) => (tags, actions, pending),
+            (true) => {
+                edges := Dict.get(pending, id) orelse [];
+                (
+                    add(tags, b, tag),
+                    fold(fn(xs, x) { Cons(x, xs) }, actions, edges),
+                    Dict.remove(pending, id)
+                )
+            },
+        }(Layout.recursive(Storage.of(ctx), b) && seen(tags, b, tag) == false);
+        pairs := Array.zip(Storage.fields(ctx, d, a, v), Storage.fields(ctx, d, b, v));
+        Ok(GraphState(known, visited, delayed, fold(enqueue(at), ready, pairs)))
+    },
+}
+
+route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
+    (ctx, GraphState(tags, visited, pending, actions), Edge(a, b, at)) => {
+        _ := Storage.check(at, a)?;
+        _ := Storage.check(at, b)?;
+        id := show((a, b));
+        next := Set.insert(visited, id);
+        match {
+            (_, _, _) if (a == b || Ty.root(a) != Ty.root(b) || Set.contains(visited, id)) => Ok(
+                GraphState(tags, visited, pending, actions)
+            ),
+            (Ty.Tuple(xs), Ty.Tuple(ys), _) => Ok(
+                GraphState(tags, next, pending, fold(enqueue(at), actions, Array.zip(xs, ys)))
+            ),
+            (Ty.Apply(Ty.Name("Array"), x), Ty.Apply(_, y), _) => Ok(
+                GraphState(tags, next, pending, enqueue(at, actions, (x, y)))
+            ),
+            (_, _, _) if (Ty.root(a) == "Graph" || Ty.root(a) == "NodeId") => {
+                x := Storage.graph(ctx, at, a)?;
+                y := Storage.graph(ctx, at, b)?;
+                Ok(GraphState(tags, next, pending, enqueue(at, actions, (x, y))))
+            },
+            (_, _, Some(d)) => {
+                items := Array.mapIndexed(fn(i, v) { (i, v) }, Layout.variants(d));
+                (waiters, ready) := fold(
+                    fn(pair, item) {
+                        (i, v) := item;
+                        match {
+                            (true) => match {
+                                ((delayed, todo)) => (
+                                    delayed,
+                                    Cons(Activate(Edge(a, b, at), i), todo)
+                                ),
+                            }(pair),
+                            (false) => wait(Storage.of(ctx), Edge(a, b, at), pair, item),
+                        }(seen(tags, a, i) && Array.isEmpty(Tree.parts(v)) == false)
+                    },
+                    (pending, actions),
+                    items
+                );
+                Ok(GraphState(tags, next, waiters, ready))
+            },
+            (_, _, _) => Ok(GraphState(tags, next, pending, actions)),
+        }(a, b, Catalog.data(Storage.world(ctx), Ty.root(a)))
+    },
+}
+
+@tailrec
+solve :: Storage.Context -> GraphState -> Result(Ir.Error, Tags) {
+    (_, GraphState(tags, _, _, Nil)) => Ok(tags),
+    (ctx, GraphState(tags, visited, pending, Cons(action, rest))) => {
+        state := GraphState(tags, visited, pending, rest);
+        next := match {
+            (Convert(e)) => route(ctx, state, e),
+            (Activate(e, i)) => activate(ctx, state, e, i),
+        }(action)?;
+        solve(ctx, next)
+    },
+}
+
+pub propagate :: Storage.Context -> Tags -> Array(Edge) -> Result(Ir.Error, Tags) {
+    (ctx, tags, roots) => solve(
+        ctx,
+        GraphState(
+            tags,
+            Set.empty(),
+            Dict.empty(),
+            fold(fn(xs, e) { Cons(Convert(e), xs) }, Nil, roots)
+        )
+    ),
+}

@@ -1,0 +1,96 @@
+// Handles are one-based. Both name searches compare the complete
+// UTF-8 byte string, including embedded zero bytes.
+pub compare :: usize -> usize -> (usize, usize) ->{FFI, IO} i32 {
+    (p, n, (q, m)) => match {
+        (0) if (n < m) => -1,
+        (0) if (n > m) => 1,
+        (order) => order,
+    }(Bytes.memcmp(p, q, Wide.min(n, m))),
+}
+
+@tailrec
+lookup :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (_, _, lo, hi) if (lo == hi) => 0,
+    (p, n, lo, hi) => {
+        mid := (lo + hi) / 2;
+        match {
+            (0) => mid + 1,
+            (v) if (v < 0) => lookup(p, n, lo, mid),
+            (_) => lookup(p, n, mid + 1, hi),
+        }(compare(p, n, ZoneTables.string(ZoneTables.names(mid))))
+    },
+}
+
+@export
+pub eidos_rt_zone :: usize -> usize ->{FFI, IO} usize {
+    (p, n) => lookup(p, n, 0, ZoneTables.namesCount()),
+}
+
+@tailrec
+partition :: bool -> i64 -> usize -> usize ->{IO} usize {
+    (_, _, lo, hi) if (lo == hi) => lo,
+    (years, t, lo, hi) => {
+        mid := (lo + hi) / 2;
+        mark := match {
+            (true) => ZoneTables.years(mid),
+            (false) => ZoneTables.stamps(mid),
+        }(years);
+        match {
+            (true) => partition(years, t, mid + 1, hi),
+            (false) => partition(years, t, lo, mid),
+        }(mark <= t)
+    },
+}
+
+// Gregorian calendar rules repeat after 146097 days. Index the
+// recurring offset table by weekday of January 1 and leap status.
+recurring :: usize -> i64 ->{IO} i32 {
+    (slot, secs) => {
+        standard := ZoneTables.tails(slot);
+        summer := ZoneTables.tails(slot + 1);
+        match {
+            (true) => standard,
+            (false) => {
+                cycle := ((secs - 946684800) % 12622780800 + 12622780800) % 12622780800;
+                year := partition(true, cycle, 0, 400) - 1;
+                i := slot + 2 + 2 * Int.wrapCast(ZoneTables.shapes(year));
+                a := ZoneTables.tails(i);
+                b := ZoneTables.tails(i + 1);
+                t := second(cycle - ZoneTables.years(year));
+                dst := match {
+                    (true) => a <= t && t < b,
+                    (false) => t >= a || t < b,
+                }(a < b);
+                match {
+                    (true) => summer,
+                    (false) => standard,
+                }(dst)
+            },
+        }(standard == summer)
+    },
+}
+
+second :: i64 -> i32 { (t) => Int.wrapCast(t) }
+
+entry :: usize ->{IO} usize { (i) => Int.wrapCast(ZoneTables.zones(i)) }
+
+@export
+pub eidos_rt_zone_offset :: usize -> i64 ->{IO} i32 {
+    (handle, ms) => {
+        index := (handle - 1) * 4;
+        start := entry(index + 1);
+        end := start + entry(index + 2);
+        secs := match {
+            (true) => ms / 1000 - 1,
+            (false) => ms / 1000,
+        }(ms % 1000 < 0);
+        historical := start < end && secs <= ZoneTables.stamps(end - 1);
+        match {
+            (true) => match {
+                (i) if (i == start) => ZoneTables.zones(index),
+                (i) => ZoneTables.offsets(i - 1),
+            }(partition(false, secs, start, end)),
+            (false) => recurring(entry(index + 3) * 30, secs),
+        }(historical)
+    },
+}

@@ -1,0 +1,21 @@
+main :: () {
+    match {
+        ("child") => {
+            _ := Console.writeText(Text.join("|", args()));
+            _ := Console.errorText("child diagnostic\n");
+            Process.status(42)
+        },
+        (program) => {
+            path := "out Ω.txt";
+            result := Process.runToFile(program, ["child", "雪", "", "a b"], path);
+            retry := Process.runToFile(program, ["child"], path);
+            invalid := Process.runToFile(program, ["child"], "a\0b");
+            content := File.readAllText(path);
+            _ := println((result, retry, invalid, content));
+            match {
+                (Ok(Process.Exited(42)), Err(System.AlreadyExists), Err(System.InvalidPath), Ok("child|雪||a b")) => Process.status(0),
+                (_, _, _, _) => Process.status(1),
+            }(result, retry, invalid, content)
+        },
+    }(get(args(), 0) orelse "")
+}

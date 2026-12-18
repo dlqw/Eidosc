@@ -1,0 +1,62 @@
+// A concrete leading argument is evaluated once. Defer the split into
+// different monomorphic closures until a later argument needs it. Only
+// known unsaturated callees can implement this calling convention.
+pub unsupported :: () -> Text {
+    () => "polymorphic prefix requires separate call entries",
+}
+
+pub compact :: Ty.Type -> bool {
+    (Ty.Arrow(_, _, t)) => Adapters.fields(t) != None || compact(t),
+    (_) => false,
+}
+
+pub entry :: Ty.Type -> Array(Ty.Type) -> Option(Ty.Type) {
+    (Ty.Arrow(x, e, _), slots) if (
+        RankNeeds.open(x) == false && e == Ty.pure() && Array.isEmpty(slots) == false && Array.all(
+            Ty.isArrow,
+            slots
+        )
+    ) => Some(Ty.Arrow(x, e, Adapters.product(slots))),
+    (_, _) => None,
+}
+
+pub leaves :: Ty.Type -> Array(Ty.Type) {
+    (Ty.Arrow(x, e, out)) => map(t => Ty.Arrow(x, e, t), leaves(out)),
+    (t) => match {
+        (Some(xs)) => Array.flatMap(leaves, xs),
+        (None) => [t],
+    }(Adapters.fields(t)),
+}
+
+pub depth :: Ty.Type -> usize {
+    (Ty.Arrow(_, _, out)) => match {
+        (Some(xs)) => 1 + fold(
+            fn(n, x) {
+                match {
+                    (true) => depth(x),
+                    (false) => n,
+                }(depth(x) > n)
+            },
+            0,
+            xs
+        ),
+        (None) if (compact(out)) => 1 + depth(out),
+        (_) => 0,
+    }(Adapters.fields(out)),
+    (_) => 0,
+}
+
+pub target :: Catalog.World -> usize -> Text -> Ty.Type -> Result(Ir.Error, Ir.Callee) {
+    (w, at, key, sig) => {
+        (c, _, _) := Dispatch.resolve(w, at, key, sig)?;
+        Ok(c)
+    },
+}
+
+pub check :: Catalog.World -> usize -> Text -> Ty.Type -> Result(Ir.Error, ()) {
+    (world, at, name, sig) => {
+        t := Option.toResult(Ir.Invalid(at, unsupported()), Array.get(leaves(sig), 0))?;
+        (c, n, _) := Dispatch.resolve(world, at, name, t)?;
+        Shape.ensure(at, unsupported(), depth(sig) < n && Ir.target(c) != None)
+    },
+}

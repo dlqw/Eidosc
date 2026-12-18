@@ -93,10 +93,12 @@ success:"#,
                 }
                 writeln!(self.output, "{success}\n  ret {repr} %read\n}}").unwrap();
             }
-            "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate" => {
+            "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate"
+            | "File.tryWithLock" => {
                 let mode = match name {
                     "File.tryWithRead" => 0,
                     "File.tryWithWrite" => 1,
+                    "File.tryWithLock" => 3,
                     _ => 2,
                 };
                 let close = tag("File.CloseFailed")?;

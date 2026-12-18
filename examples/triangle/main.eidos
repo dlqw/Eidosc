@@ -1,172 +1,505 @@
-// Windows x64. Handles and pointer-sized arguments cross the ABI as u64.
-extern "C" GetModuleHandleW: u64 ->{FFI} u64;
-
-extern "C" GetLastError: () ->{FFI} u32;
-
-extern "C" tri_class: () ->{FFI} u64;
-
-extern "C" CreateWindowExW: u32 -> u64 -> u64 -> u32 -> i32 -> i32 -> i32 -> i32 -> u64 -> u64 -> u64 -> u64 ->{FFI} u64;
-
-extern "C" ShowWindow: u64 -> i32 ->{FFI} i32;
-
-extern "C" IsWindow: u64 ->{FFI} i32;
-
-extern "C" DestroyWindow: u64 ->{FFI} i32;
-
-extern "C" PeekMessageW: u64 -> u64 -> u32 -> u32 -> u32 ->{FFI} i32;
-
-extern "C" TranslateMessage: u64 ->{FFI} i32;
-
-extern "C" DispatchMessageW: u64 ->{FFI} i64;
-
-extern "C" Sleep: u32 ->{FFI} ();
-
-extern "C" D3D11CreateDeviceAndSwapChain: u64 -> u32 -> u64 -> u32 -> u64 -> u32 -> u32 -> u64 -> u64 -> u64 -> u64 -> u64 ->{FFI} i32;
-
-extern "C" tri_title: () ->{FFI} u64;
-
-extern "C" tri_msg: () ->{FFI} u64;
-
-extern "C" tri_desc: u64 -> u32 -> u32 ->{FFI} u64;
-
-extern "C" tri_swap: () ->{FFI} u64;
-
-extern "C" tri_device: () ->{FFI} u64;
-
-extern "C" tri_context: () ->{FFI} u64;
-
-extern "C" tri_vertex: u32 -> f32 -> f32 -> f32 -> f32 -> f32 ->{FFI} ();
-
-extern "C" tri_pipeline: () ->{FFI} i32;
-
-extern "C" tri_clear: f32 -> f32 -> f32 ->{FFI} ();
-
-extern "C" tri_draw: u32 ->{FFI} ();
-
-extern "C" tri_present: u32 ->{FFI} i32;
-
-extern "C" tri_capture: () ->{FFI} i32;
-
-extern "C" tri_release: () ->{FFI} ();
-
-window :: () ->{FFI} u64 {
-    () => unsafe {
-        instance := GetModuleHandleW(0);
-        CreateWindowExW(0, tri_class(), tri_title(), 13238272, 120, 90, 816, 559, 0, 0, instance, 0)
-    },
-}
-
-device :: u64 -> u32 ->{FFI} i32 {
-    (hwnd, driver) => unsafe {
-        desc := tri_desc(hwnd, 800, 520);
-        D3D11CreateDeviceAndSwapChain(
-            0,
-            driver,
-            0,
-            0,
-            0,
-            0,
-            7,
-            desc,
-            tri_swap(),
-            tri_device(),
-            0,
-            tri_context()
-        )
-    },
-}
-
-vertices :: () ->{FFI} () {
-    () => unsafe {
-        _ := tri_vertex(0, 0.00, 0.76, 1.00, 0.30, 0.34);
-        _ := tri_vertex(1, 0.57, -0.76, 0.16, 1.00, 0.71);
-        tri_vertex(2, -0.57, -0.76, 0.21, 0.39, 1.00)
-    },
-}
-
-draw :: () ->{FFI} () {
-    () => unsafe {
-        _ := tri_clear(0.035, 0.055, 0.095);
-        tri_draw(3)
-    },
-}
-
-@tailrec
-loop :: u64 -> u64 ->{FFI} i32 {
-    (hwnd, msg) => {
-        alive := unsafe { IsWindow(hwnd) };
-        pending := unsafe { PeekMessageW(msg, 0, 0, 0, 1) };
-        match {
-            (0, _) => 0,
-            (_, 0) => {
-                _ := draw();
-                hr := unsafe { tri_present(1) };
-                match {
-                    (true) => hr,
-                    (false) => {
-                        _ := unsafe { Sleep(1) };
-                        loop(hwnd, msg)
-                    },
-                }(hr < 0)
+// Windows x64. All native storage and COM dispatch stay inside Triangle.
+Triangle :: module {
+    @repr(C)
+    SwapDesc :: union {
+        SwapDesc(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, i32, u32, u32)
+    }
+    @repr(C)
+    Element :: union { Element(usize, u32, u32, u32, u32, u32, u32) }
+    @repr(C)
+    Elements :: union { Elements(Element, Element) }
+    @repr(C)
+    BufferDesc :: union { BufferDesc(u32, u32, u32, u32, u32, u32) }
+    @repr(C)
+    Subresource :: union { Subresource(usize, u32, u32) }
+    @repr(C)
+    Word :: union { Word(u32) }
+    @repr(C)
+    Viewport :: union { Viewport(f32, f32, f32, f32, f32, f32) }
+    @repr(C)
+    Color :: union { Color(f32, f32, f32, f32) }
+    @repr(C)
+    Vertices :: union {
+        Vertices(f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32)
+    }
+    extern "C" GetModuleHandleW: usize ->{FFI} usize;
+    extern "C" GetLastError: () ->{FFI} u32;
+    extern "C" CreateWindowExW: u32 -> usize -> usize -> u32 -> i32 -> i32 -> i32 -> i32 -> usize -> usize -> usize -> usize ->{FFI} usize;
+    extern "C" ShowWindow: usize -> i32 ->{FFI} i32;
+    extern "C" IsWindow: usize ->{FFI} i32;
+    extern "C" DestroyWindow: usize ->{FFI} i32;
+    extern "C" PeekMessageW: usize -> usize -> u32 -> u32 -> u32 ->{FFI} i32;
+    extern "C" TranslateMessage: usize ->{FFI} i32;
+    extern "C" DispatchMessageW: usize ->{FFI} i64;
+    extern "C" GetCommandLineW: () ->{FFI} usize;
+    extern "C" CommandLineToArgvW: usize -> usize ->{FFI} usize;
+    extern "C" LocalFree: usize ->{FFI} usize;
+    extern "C" lstrcmpW: usize -> usize ->{FFI} i32;
+    extern "C" lstrlenA: usize ->{FFI} i32;
+    extern "C" ExitProcess: u32 ->{FFI} ();
+    extern "C" CreateFileW: usize -> u32 -> u32 -> usize -> u32 -> u32 -> usize ->{FFI} usize;
+    extern "C" WriteFile: usize -> usize -> u32 -> usize -> usize ->{FFI} i32;
+    extern "C" CloseHandle: usize ->{FFI} i32;
+    @byRef
+    extern "C" RtlMoveMemory: usize -> Vertices -> usize ->{FFI} ();
+    @byRef
+    extern "C" D3D11CreateDeviceAndSwapChain: usize -> u32 -> usize -> u32 -> usize -> u32 -> u32 -> SwapDesc -> usize -> usize -> usize -> usize ->{FFI} i32;
+    extern "C" D3DCompile: usize -> usize -> usize -> usize -> usize -> usize -> usize -> u32 -> u32 -> usize -> usize ->{FFI} i32;
+    @vtable(2) extern "C" release: usize ->{FFI} u32;
+    @vtable(8) extern "C" present: usize -> u32 -> u32 ->{FFI} i32;
+    @vtable(9) extern "C" getBuffer: usize -> u32 -> usize -> usize ->{FFI} i32;
+    @vtable(3) extern "C" blobAddress: usize ->{FFI} usize;
+    @vtable(4) extern "C" blobSize: usize ->{FFI} usize;
+    @vtable(9) extern "C" createView: usize -> usize -> usize -> usize ->{FFI} i32;
+    @vtable(12) extern "C" createVS: usize -> usize -> usize -> usize -> usize ->{FFI} i32;
+    @vtable(15) extern "C" createPS: usize -> usize -> usize -> usize -> usize ->{FFI} i32;
+    @vtable(11)
+    @byRef
+    extern "C" createLayout: usize -> Elements -> u32 -> usize -> usize -> usize ->{FFI} i32;
+    @vtable(3)
+    @byRef
+    extern "C" createBuffer: usize -> BufferDesc -> Subresource -> usize ->{FFI} i32;
+    @vtable(17) extern "C" setLayout: usize -> usize ->{FFI} ();
+    @vtable(18)
+    @byRef
+    extern "C" setBuffers: usize -> u32 -> u32 -> usize -> Word -> Word ->{FFI} ();
+    @vtable(24) extern "C" setTopology: usize -> u32 ->{FFI} ();
+    @vtable(11) extern "C" setVS: usize -> usize -> usize -> u32 ->{FFI} ();
+    @vtable(9) extern "C" setPS: usize -> usize -> usize -> u32 ->{FFI} ();
+    @vtable(44)
+    @byRef
+    extern "C" setViewport: usize -> u32 -> Viewport ->{FFI} ();
+    @vtable(33) extern "C" bindTargets: usize -> u32 -> usize -> usize ->{FFI} ();
+    @vtable(50)
+    @byRef
+    extern "C" clear: usize -> usize -> Color ->{FFI} ();
+    @vtable(13) extern "C" drawVertices: usize -> u32 -> u32 ->{FFI} ();
+    @vtable(10) extern "C" getDesc: usize -> usize ->{FFI} ();
+    @vtable(5) extern "C" createTexture: usize -> usize -> usize -> usize ->{FFI} i32;
+    @vtable(47) extern "C" copyResource: usize -> usize -> usize ->{FFI} ();
+    @vtable(14) extern "C" mapTexture: usize -> usize -> u32 -> u32 -> u32 -> usize ->{FFI} i32;
+    @vtable(15) extern "C" unmap: usize -> usize -> u32 ->{FFI} ();
+    @vtable(110) extern "C" clearState: usize ->{FFI} ();
+    @vtable(111) extern "C" flush: usize ->{FFI} ();
+    @utf16z("STATIC")
+    windowClass :: () ->{IO} usize;
+    @utf16z("Eidos   /   Direct3D 11")
+    title :: () ->{IO} usize;
+    @utf16z("triangle.ppm")
+    fileName :: () ->{IO} usize;
+    @utf16z("--capture")
+    switchName :: () ->{IO} usize;
+    @utf8z("P6\n800 520\n255\n")
+    header :: () ->{IO} usize;
+    @utf8z("POSITION")
+    position :: () ->{IO} usize;
+    @utf8z("COLOR")
+    color :: () ->{IO} usize;
+    @utf8z("vertex")
+    vertex :: () ->{IO} usize;
+    @utf8z("pixel")
+    pixel :: () ->{IO} usize;
+    @utf8z("vs_4_0")
+    vsProfile :: () ->{IO} usize;
+    @utf8z("ps_4_0")
+    psProfile :: () ->{IO} usize;
+    @utf8z(
+        "struct Vertex { float4 p : SV_POSITION; float3 rgb : COLOR; };Vertex vertex(float2 p : POSITION, float3 rgb : COLOR) {  Vertex v; v.p = float4(p,0,1); v.rgb = rgb; return v; }float4 pixel(Vertex v) : SV_TARGET { return float4(v.rgb,1); }"
+    )
+    shader :: () ->{IO} usize;
+    @linkAddress(IID_ID3D11Texture2D)
+    textureId :: () ->{IO} usize;
+    // Twelve owned interfaces, then mapped surface, texture description,
+    // MSG, argc, and the WriteFile byte count. All slots begin at zero.
+    @storage(256, 16)
+    storage :: () ->{IO} usize;
+    @storage(60, 4)
+    points :: () ->{IO} usize;
+    @storage(2400, 16)
+    line :: () ->{IO} usize;
+    address :: usize ->{IO} usize {
+        (offset) => unsafe { storage() } + offset,
+    }
+    getPtr :: usize ->{IO} usize {
+        (offset) => match {
+            (Some(block)) => Int.wrapCast(Memory.read64(block, offset) orelse 0),
+            (None) => 0,
+        }(unsafe { Memory.region(storage(), 256) }),
+    }
+    swap :: () ->{IO} usize {
+        () => getPtr(0),
+    }
+    device :: () ->{IO} usize {
+        () => getPtr(8),
+    }
+    context :: () ->{IO} usize {
+        () => getPtr(16),
+    }
+    target :: () ->{IO} usize {
+        () => getPtr(24),
+    }
+    view :: () ->{IO} usize {
+        () => getPtr(32),
+    }
+    vs :: () ->{IO} usize {
+        () => getPtr(40),
+    }
+    ps :: () ->{IO} usize {
+        () => getPtr(48),
+    }
+    layout :: () ->{IO} usize {
+        () => getPtr(64),
+    }
+    vBlob :: () ->{IO} usize {
+        () => getPtr(72),
+    }
+    pBlob :: () ->{IO} usize {
+        () => getPtr(80),
+    }
+    staging :: () ->{IO} usize {
+        () => getPtr(88),
+    }
+    drop :: usize ->{FFI, IO} u32 {
+        (offset) => match {
+            (0) => 0,
+            (ptr) => {
+                _ := match {
+                    (Some(block)) => Memory.write64(block, offset, 0),
+                    (None) => false,
+                }(unsafe { Memory.region(storage(), 256) });
+                unsafe { release(ptr) }
             },
-            (_, _) => {
-                _ := unsafe { TranslateMessage(msg) };
-                _ := unsafe { DispatchMessageW(msg) };
-                loop(hwnd, msg)
-            },
-        }(alive, pending)
-    },
-}
-
-render :: u64 -> bool ->{FFI} i32 {
-    (hwnd, capture) => {
-        hardware := match {
-            (true) => -1,
-            (false) => device(hwnd, 1),
-        }(capture);
-        hr := match {
-            (true) => device(hwnd, 5),
-            (false) => hardware,
-        }(hardware < 0);
-        match {
-            (true) => hr,
-            (false) => {
-                _ := vertices();
-                setup := unsafe { tri_pipeline() };
-                match {
-                    (true, _) => setup,
-                    (_, true) => {
-                        _ := draw();
-                        copy := unsafe { tri_capture() };
-                        match {
-                            (0) => unsafe { tri_present(0) },
-                            (_) => copy,
-                        }(copy)
-                    },
-                    (_, false) => {
-                        _ := unsafe { ShowWindow(hwnd, 5) };
-                        loop(hwnd, unsafe { tri_msg() })
-                    },
-                }(setup < 0, capture)
-            },
-        }(hr < 0)
-    },
-}
-
-main :: () {
-    hwnd := window();
-    match {
-        (0) => println(
-            Text.concat(["CreateWindowExW failed, Win32 ", show(unsafe { GetLastError() })])
-        ),
-        (_) => {
-            hr := render(hwnd, get(args(), 0) == Some("--capture"));
-            _ := unsafe { tri_release() };
-            _ := unsafe { DestroyWindow(hwnd) };
-            match {
-                (true) => println(Text.concat(["Direct3D failed, HRESULT ", show(hr)])),
-                (_) => (),
-            }(hr < 0)
+        }(getPtr(offset)),
+    }
+    cleanup :: () ->{FFI, IO} u32 {
+        () => {
+            _ := match {
+                (0) => (),
+                (ctx) => unsafe {
+                    _ := clearState(ctx);
+                    flush(ctx)
+                },
+            }(context());
+            _ := drop(88);
+            _ := drop(80);
+            _ := drop(72);
+            _ := drop(64);
+            _ := drop(56);
+            _ := drop(48);
+            _ := drop(40);
+            _ := drop(32);
+            _ := drop(24);
+            _ := drop(0);
+            _ := drop(16);
+            drop(8)
         },
-    }(hwnd)
+    }
+    window :: () ->{FFI, IO} usize {
+        () => unsafe {
+            instance := GetModuleHandleW(0);
+            CreateWindowExW(
+                0,
+                windowClass(),
+                title(),
+                13238272,
+                120,
+                90,
+                816,
+                559,
+                0,
+                0,
+                instance,
+                0
+            )
+        },
+    }
+    create :: usize -> u32 ->{FFI, IO} i32 {
+        (hwnd, driver) => unsafe {
+            desc := SwapDesc(800, 520, 0, 0, 28, 0, 0, 1, 0, 32, 2, hwnd, 1, 4, 0);
+            D3D11CreateDeviceAndSwapChain(
+                0,
+                driver,
+                0,
+                0,
+                0,
+                0,
+                7,
+                desc,
+                address(0),
+                address(8),
+                0,
+                address(16)
+            )
+        },
+    }
+    check :: i32 -> Result(i32, ()) {
+        (hr) if (hr < 0) => Err(hr),
+        (_) => Ok(()),
+    }
+    compileShader :: usize -> usize -> usize ->{FFI, IO} i32 {
+        (entry, profile, result) => unsafe {
+            code := shader();
+            D3DCompile(
+                code,
+                Int.wrapCast(lstrlenA(code)),
+                0,
+                0,
+                0,
+                entry,
+                profile,
+                0,
+                0,
+                address(result),
+                0
+            )
+        },
+    }
+    pipeline :: () ->{FFI, IO} Result(i32, ()) {
+        () => unsafe {
+            dev := device();
+            ctx := context();
+            _ := check(getBuffer(swap(), 0, textureId(), address(24)))?;
+            _ := check(createView(dev, target(), 0, address(32)))?;
+            _ := check(compileShader(vertex(), vsProfile(), 72))?;
+            _ := check(compileShader(pixel(), psProfile(), 80))?;
+            v := vBlob();
+            p := pBlob();
+            _ := check(createVS(dev, blobAddress(v), blobSize(v), 0, address(40)))?;
+            _ := check(createPS(dev, blobAddress(p), blobSize(p), 0, address(48)))?;
+            elements := Elements(
+                Element(position(), 0, 16, 0, 0, 0, 0),
+                Element(color(), 0, 6, 0, 8, 0, 0)
+            );
+            _ := check(createLayout(dev, elements, 2, blobAddress(v), blobSize(v), address(64)))?;
+            _ := drop(72);
+            _ := drop(80);
+            vertices := Vertices(
+                0.00,
+                0.76,
+                1.00,
+                0.30,
+                0.34,
+                0.57,
+                -0.76,
+                0.16,
+                1.00,
+                0.71,
+                -0.57,
+                -0.76,
+                0.21,
+                0.39,
+                1.00
+            );
+            _ := RtlMoveMemory(points(), vertices, 60);
+            _ := check(
+                createBuffer(
+                    dev,
+                    BufferDesc(60, 1, 1, 0, 0, 0),
+                    Subresource(points(), 0, 0),
+                    address(56)
+                )
+            )?;
+            _ := setLayout(ctx, layout());
+            _ := setBuffers(ctx, 0, 1, address(56), Word(20), Word(0));
+            _ := setTopology(ctx, 4);
+            _ := setVS(ctx, vs(), 0, 0);
+            _ := setPS(ctx, ps(), 0, 0);
+            _ := setViewport(ctx, 1, Viewport(0, 0, 800, 520, 0, 1));
+            Ok(())
+        },
+    }
+    draw :: () ->{FFI, IO} () {
+        () => unsafe {
+            ctx := context();
+            _ := bindTargets(ctx, 1, address(32), 0);
+            _ := clear(ctx, view(), Color(0.035, 0.055, 0.095, 1.0));
+            drawVertices(ctx, 3, 0)
+        },
+    }
+    // Read back the mapped RGBA texture one row at a time. Only the
+    // copied pixel can leave the view callback.
+    @tailrec
+    pixels :: usize -> Memory.Address -> usize ->{IO} bool {
+        (_, _, 800) => true,
+        (src, dst, x) => {
+            pixel := unsafe { Memory.withView(src + x * 4, 4, fn(v) { Memory.viewRead32(v, 0) }) };
+            match {
+                (Some(Some(rgba))) => {
+                    _ := Memory.write8(dst, 3 * x, Int.wrapCast(rgba));
+                    _ := Memory.write8(dst, 3 * x + 1, Int.wrapCast(Int.shiftRight(rgba, 8)));
+                    _ := Memory.write8(dst, 3 * x + 2, Int.wrapCast(Int.shiftRight(rgba, 16)));
+                    pixels(src, dst, x + 1)
+                },
+                (_) => false,
+            }(pixel)
+        },
+    }
+    write :: usize -> usize -> u32 ->{FFI, IO} bool {
+        (file, ptr, bytes) => unsafe {
+            ok := WriteFile(file, ptr, bytes, address(216), 0);
+            match {
+                (Some(s)) => ok != 0 && Memory.read32(s, 216) == Some(bytes),
+                (_) => false,
+            }(Memory.region(storage(), 256))
+        },
+    }
+    @tailrec
+    rows :: usize -> usize -> usize -> Memory.Address -> usize ->{FFI, IO} bool {
+        (_, _, _, _, 520) => true,
+        (file, src, pitch, dst, y) => {
+            filled := pixels(src + y * pitch, dst, 0);
+            match {
+                (true) => rows(file, src, pitch, dst, y + 1),
+                (false) => false,
+            }(filled && write(file, unsafe { line() }, 2400))
+        },
+    }
+    save :: Memory.Address ->{FFI, IO} Result(i32, ()) {
+        (s) => unsafe {
+            src := getPtr(96);
+            pitch := Memory.read32(s, 104) orelse 0;
+            match {
+                (true, Some(dst)) => {
+                    file := CreateFileW(fileName(), 1073741824, 0, 0, 1, 128, 0);
+                    match {
+                        (18446744073709551615) => Err(Int.wrapCast(GetLastError())),
+                        (_) => {
+                            head := write(file, header(), 15);
+                            body := head && rows(file, src, Int.wrapCast(pitch), dst, 0);
+                            closed := CloseHandle(file);
+                            match {
+                                (true) => Ok(()),
+                                (false) => Err(-2147467259),
+                            }(body && closed != 0)
+                        },
+                    }(file)
+                },
+                (_, _) => Err(-2147467259),
+            }(src != 0 && pitch >= 3200, Memory.region(line(), 2400))
+        },
+    }
+    capture :: Memory.Address ->{FFI, IO} Result(i32, ()) {
+        (s) => unsafe {
+            ctx := context();
+            _ := getDesc(target(), address(112));
+            _ := Memory.write32(s, 140, 3);
+            _ := Memory.write32(s, 144, 0);
+            _ := Memory.write32(s, 148, 131072);
+            _ := Memory.write32(s, 152, 0);
+            _ := check(createTexture(device(), address(112), 0, address(88)))?;
+            copy := staging();
+            _ := copyResource(ctx, copy, target());
+            _ := check(mapTexture(ctx, copy, 0, 1, 0, address(96)))?;
+            saved := save(s);
+            _ := unmap(ctx, copy, 0);
+            _ := Memory.write64(s, 96, 0);
+            _ := drop(88);
+            _ := saved?;
+            check(present(swap(), 0, 0))
+        },
+    }
+    @tailrec
+    loop :: usize -> usize ->{FFI, IO} i32 {
+        (hwnd, msg) => unsafe {
+            alive := IsWindow(hwnd);
+            pending := PeekMessageW(msg, 0, 0, 0, 1);
+            match {
+                (0, _) => 0,
+                (_, 0) => {
+                    _ := draw();
+                    hr := present(swap(), 1, 0);
+                    match {
+                        (true) => hr,
+                        (false) => {
+                            _ := Thread.sleepMillis(1);
+                            loop(hwnd, msg)
+                        },
+                    }(hr < 0)
+                },
+                (_, _) => {
+                    _ := TranslateMessage(msg);
+                    _ := DispatchMessageW(msg);
+                    loop(hwnd, msg)
+                },
+            }(alive, pending)
+        },
+    }
+    render :: usize -> bool ->{FFI, IO} Result(i32, ()) {
+        (hwnd, snapshot) => {
+            hw := match {
+                (true) => -1,
+                (false) => create(hwnd, 1),
+            }(snapshot);
+            _ := match {
+                (true) => match {
+                    (0) => check(create(hwnd, 5)),
+                    (_) => Err(-2),
+                }(cleanup()),
+                (false) => Ok(()),
+            }(hw < 0)?;
+            _ := pipeline()?;
+            match {
+                (true) => {
+                    _ := draw();
+                    match {
+                        (Some(s)) => capture(s),
+                        (None) => Err(-1),
+                    }(unsafe { Memory.region(storage(), 256) })
+                },
+                (false) => {
+                    _ := unsafe { ShowWindow(hwnd, 5) };
+                    check(loop(hwnd, address(160)))
+                },
+            }(snapshot)
+        },
+    }
+    pub run :: bool ->{FFI, IO} Result(i32, ()) {
+        (snapshot) => match {
+            (0) => Err(Int.wrapCast(unsafe { GetLastError() })),
+            (hwnd) => {
+                status := render(hwnd, snapshot);
+                remaining := cleanup();
+                _ := unsafe { DestroyWindow(hwnd) };
+                match {
+                    (0) => status,
+                    (_) => Err(-2),
+                }(remaining)
+            },
+        }(window()),
+    }
+    captureRequested :: () ->{FFI, IO} bool {
+        () => unsafe {
+            argv := CommandLineToArgvW(GetCommandLineW(), address(208));
+            argc := getPtr(208);
+            match {
+                (0) => false,
+                (_) => {
+                    found := match {
+                        (true) => match {
+                            (Some(Some(arg))) => lstrcmpW(Int.wrapCast(arg), switchName()) == 0,
+                            (_) => false,
+                        }(Memory.withView(argv, 16, fn(v) { Memory.viewRead64(v, 8) })),
+                        (false) => false,
+                    }(argc >= 2);
+                    _ := LocalFree(argv);
+                    found
+                },
+            }(argv)
+        },
+    }
+    pub start :: () ->{FFI, IO} () {
+        () => {
+            code := match {
+                (Ok(_)) => 0,
+                (Err(0)) => 1,
+                (Err(reason)) => Int.wrapCast(reason),
+            }(run(captureRequested()));
+            unsafe { ExitProcess(code) }
+        },
+    }
+}
+
+@export
+pub start :: () ->{FFI, IO} () {
+    () => Triangle.start(),
 }

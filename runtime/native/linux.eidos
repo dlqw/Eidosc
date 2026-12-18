@@ -1,0 +1,894 @@
+// The kernel returns negative errno values directly in the result word.
+// Only this module chooses syscall numbers and marshals kernel arguments.
+@platform
+extern "C" eidos_syscall: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI} usize;
+
+sys :: usize -> usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI} usize {
+    (x, arm, a, b, c, d, e, f) => unsafe { eidos_syscall(Abi.number(x, arm), a, b, c, d, e, f) },
+}
+
+@storage(16, 8)
+state :: () ->{IO} usize;
+
+pub environment :: () ->{IO} usize {
+    () => Ram.word(unsafe { state() }),
+}
+
+pub pageSize :: () ->{IO} usize {
+    () => Ram.word(unsafe { state() } + 8),
+}
+
+@tailrec
+page :: usize ->{IO} usize {
+    (p) => match {
+        (0) => 4096,
+        (6) => Ram.word(p + 8),
+        (_) => page(p + 16),
+    }(Ram.word(p)),
+}
+
+@tailrec
+aux :: usize ->{IO} usize {
+    (p) => match {
+        (0) => p + 8,
+        (_) => aux(p + 8),
+    }(Ram.word(p)),
+}
+
+pub initialize :: usize ->{IO} () {
+    (env) => {
+        p := unsafe { state() };
+        _ := Ram.putWord(p, env);
+        Ram.putWord(p + 8, page(aux(env)))
+    },
+}
+
+pub stop :: u32 ->{FFI} () {
+    (code) => {
+        _ := sys(231, 94, Int.wrapCast(code), 0, 0, 0, 0, 0);
+        ()
+    },
+}
+
+pub mapPages :: usize ->{FFI} usize {
+    (n) => match {
+        (v) if (v > 9223372036854775807) => 0,
+        (v) => v,
+    }(sys(9, 222, 0, n, 3, 34, 18446744073709551615, 0)),
+}
+
+pub unmap :: usize -> usize ->{FFI} () {
+    (p, n) => match {
+        (0) => (),
+        (_) => stop(134),
+    }(sys(11, 215, p, n, 0, 0, 0, 0)),
+}
+
+pub waitMutex :: usize ->{FFI} () {
+    (p) => {
+        _ := sys(202, 98, p, 128, 2, 0, 0, 0);
+        ()
+    },
+}
+
+pub wake :: usize -> bool ->{FFI} () {
+    (p, all) => {
+        n := match {
+            (true) => 2147483647,
+            (false) => 1,
+        }(all);
+        _ := sys(202, 98, p, 129, n, 0, 0, 0);
+        ()
+    },
+}
+
+pub stdio :: u32 -> usize {
+    (i) => Int.wrapCast(i),
+}
+
+@tailrec
+pub output :: usize -> usize ->{FFI} bool {
+    (p, scratch) => match {
+        (1) => true,
+        (18446744073709551612) => output(p, scratch),
+        (_) => false,
+    }(sys(1, 64, 1, p, 1, 0, 0, 0)),
+}
+
+interval :: usize -> u32 ->{IO} () {
+    (p, ms) => {
+        _ := Ram.putWord(p, Int.wrapCast(ms / 1000));
+        Ram.putWord(p + 8, Int.wrapCast(ms % 1000) * 1000000)
+    },
+}
+
+pub waitWord :: usize -> u32 -> u32 ->{FFI, IO} () {
+    (addr, old, ms) => match {
+        (0) => (),
+        (p) => {
+            _ := interval(p, ms);
+            _ := sys(202, 98, addr, 128, Int.wrapCast(old), p, 0, 0);
+            Heap.release(p)
+        },
+    }(Heap.allocate(16)),
+}
+
+// Sockets are nonblocking and close-on-exec from the first descriptor.
+// The raw syscall ABI returns errors in the same word as the result.
+pub v6 :: () -> u16 {
+    () => 10,
+}
+
+pub socketBegin :: usize -> bool {
+    (_) => true,
+}
+
+pub socketEnd :: () -> () {
+    () => (),
+}
+
+status :: usize -> Result(i32, usize) {
+    (value) if (value <= 9223372036854775807) => Ok(value),
+    (value) => match {
+        (4) => Err(2),
+        (v) if (v == 11 || v == 114 || v == 115) => Err(1),
+        (_) => Err(3),
+    }(0 - value),
+}
+
+pub socketOpen :: u16 -> i32 ->{FFI} Option(usize) {
+    (family, kind) => match {
+        (Ok(v)) => Some(v),
+        (Err(_)) => None,
+    }(status(sys(41, 198, Int.wrapCast(family), Int.wrapCast(kind) + 526336, 0, 0, 0, 0))),
+}
+
+pub socketPrepare :: usize -> usize -> bool {
+    (_, _) => true,
+}
+
+pub socketClose :: usize ->{FFI} bool {
+    (s) => close(s),
+}
+
+pub socketPoll :: usize -> bool -> i32 -> usize ->{FFI, IO} Result(i32, usize) {
+    (fd, writing, ms, p) => {
+        _ := Ram.putInt(p, Int.wrapCast(fd));
+        bits := match {
+            (true) => 4,
+            (false) => 1,
+        }(writing);
+        _ := Ram.putHalf(p + 4, bits);
+        _ := Ram.putHalf(p + 6, 0);
+        _ := interval(p + 8, Int.wrapCast(ms));
+        status(sys(271, 73, p, 1, p + 8, 0, 8, 0))
+    },
+}
+
+pub socketAccept :: usize ->{FFI} Result(i32, usize) {
+    (s) => status(sys(288, 242, s, 0, 0, 526336, 0, 0)),
+}
+
+pub socketConnect :: usize -> usize -> u32 ->{FFI} Result(i32, usize) {
+    (s, p, n) => status(sys(42, 203, s, p, Int.wrapCast(n), 0, 0, 0)),
+}
+
+pub socketConnected :: usize -> usize ->{FFI, IO} bool {
+    (s, p) => {
+        _ := Ram.putInt(p, 4);
+        sys(55, 209, s, 1, 4, p + 4, p, 0) == 0 && Ram.int(p + 4) == 0
+    },
+}
+
+pub socketBind :: usize -> usize -> u32 ->{FFI} bool {
+    (s, p, n) => sys(49, 200, s, p, Int.wrapCast(n), 0, 0, 0) == 0,
+}
+
+pub socketListen :: usize ->{FFI} bool {
+    (s) => sys(50, 201, s, 128, 0, 0, 0, 0) == 0,
+}
+
+pub socketLocal :: usize -> usize -> usize ->{FFI} bool {
+    (s, p, len) => sys(51, 204, s, p, len, 0, 0, 0) == 0,
+}
+
+pub socketSend :: usize -> usize -> usize -> usize -> u32 ->{FFI} Result(i32, usize) {
+    (s, p, n, dst, len) => status(sys(44, 206, s, p, n, 16384, dst, Int.wrapCast(len))),
+}
+
+pub socketReceive :: usize -> usize -> usize -> usize -> usize ->{FFI} Result(i32, usize) {
+    (s, p, n, src, len) => status(sys(45, 207, s, p, n, 0, src, len)),
+}
+
+// The error pipe is closed by execve. An empty read means the child
+// actually ran, including when it intentionally returned status 127.
+spawn :: Command -> usize -> usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
+    (cmd, path, end, pipe, output) => match {
+        (0) => {
+            reader := Int.wrapCast(Ram.int(pipe));
+            writer := Int.wrapCast(Ram.int(pipe + 4));
+            msg := pipe + 8;
+            _ := Ram.putWord(msg, 0);
+            match {
+                (0) => {
+                    _ := close(reader);
+                    dup := match {
+                        (None) => 0,
+                        (Some(1)) => sys(72, 25, 1, 2, 0, 0, 0, 0),
+                        (Some(fd)) => sys(292, 24, fd, 1, 0, 0, 0, 0),
+                    }(output);
+                    code := match {
+                        (true) => exec(cmd, path, end, 18446744073709551614),
+                        (false) => dup,
+                    }(dup <= 1);
+                    _ := Ram.putWord(msg, code);
+                    _ := transfer(false, writer, msg, 8);
+                    _ := stop(127);
+                    Err(10)
+                },
+                (pid) => {
+                    _ := close(writer);
+                    match {
+                        (true) => {
+                            _ := close(reader);
+                            Err(failure(pid))
+                        },
+                        (false) => {
+                            received := transfer(true, reader, msg, 8) orelse 1;
+                            _ := close(reader);
+                            reap(pid, pipe, received, Ram.word(msg))
+                        },
+                    }(pid > 9223372036854775807)
+                },
+            }(sys(56, 220, 17, 0, 0, 0, 0, 0))
+        },
+        (rc) => Err(failure(rc)),
+    }(sys(293, 59, pipe, 524288, 0, 0, 0, 0)),
+}
+
+prepare :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
+    (strings, n, output) => {
+        count := argCount(strings, strings + n, 1);
+        len := Bytes.strlen(strings);
+        path := searchPath(strings, len);
+        rangeBytes := Bytes.strlen(path);
+        match {
+            (0) => Err(10),
+            (base) => {
+                vector := base + 16;
+                buf := vector + (count + 1) * 8;
+                _ := argv(vector, strings, strings + n);
+                cmd := Command(strings, len, vector, environment(), buf);
+                result := spawn(cmd, path, path + rangeBytes, base, output);
+                _ := Heap.release(base);
+                result
+            },
+        }(Heap.allocate(16 + (count + 1) * 8 + len + rangeBytes + 2))
+    },
+}
+
+pub run :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
+    (_, n, _) if (n > 2147483647) => Err(11),
+    (p, n, output) => match {
+        (0) => Err(10),
+        (strings) => {
+            result := prepare(strings, n, output);
+            _ := Heap.release(strings);
+            result
+        },
+    }(Utf.terminated(p, n)),
+}
+
+@utf8z("PATH")
+pathName :: () ->{IO} usize;
+
+@utf8z("/bin:/usr/bin")
+fallback :: () ->{IO} usize;
+
+@tailrec
+argCount :: usize -> usize -> usize ->{IO} usize {
+    (p, end, n) => match {
+        (mark) if (mark == end) => n,
+        (mark) => argCount(mark + 1, end, n + 1),
+    }(Request.find(p, end, 0)),
+}
+
+@tailrec
+argv :: usize -> usize -> usize ->{IO} () {
+    (dest, p, end) => {
+        _ := Ram.putWord(dest, p);
+        match {
+            (mark) if (mark == end) => Ram.putWord(dest + 8, 0),
+            (mark) => argv(dest + 8, mark + 1, end),
+        }(Request.find(p, end, 0))
+    },
+}
+
+searchPath :: usize -> usize ->{FFI, IO} usize {
+    (name, len) => match {
+        (true) => name + len,
+        (false) => match {
+            (0) => unsafe { fallback() },
+            (p) => p,
+        }(lookup(environment(), unsafe { pathName() }, 4)),
+    }(Request.find(name, name + len, 47) < name + len),
+}
+
+// All addresses used by the child must be prepared before clone.
+// Its inherited copy of the allocator lock could be held by a sibling.
+Command :: union { Command(usize, usize, usize, usize, usize) }
+
+@tailrec
+exec :: Command -> usize -> usize -> usize ->{FFI, IO} usize {
+    (Command(name, len, vector, env, buf), p, end, previous) => {
+        sep := Request.find(p, end, 58);
+        dst := match {
+            (true) => buf,
+            (false) => {
+                _ := Bytes.memcpy(buf, p, sep - p);
+                _ := Ram.putByte(buf + (sep - p), 47);
+                buf + (sep - p) + 1
+            },
+        }(p == sep);
+        _ := Bytes.memcpy(dst, name, len + 1);
+        error := sys(59, 221, buf, vector, env, 0, 0, 0);
+        denied := 18446744073709551603;
+        last := match {
+            (2) if (previous == denied) => previous,
+            (20) if (previous == denied) => previous,
+            (_) => error,
+        }(0 - error);
+        match {
+            (e) if (sep < end && (e == 2 || e == 20 || e == 13)) => exec(
+                Command(name, len, vector, env, buf),
+                sep + 1,
+                end,
+                last
+            ),
+            (_) => last,
+        }(0 - error)
+    },
+}
+
+@tailrec
+reap :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (pid, status, received, error) => match {
+        (18446744073709551612) => reap(pid, status, received, error),
+        (rc) if (rc != pid) => Err(failure(rc)),
+        (_) if (received != 0) => Err(failure(error)),
+        (_) => {
+            bits := Ram.int(status);
+            match {
+                (127) => reap(pid, status, received, error),
+                (0) => Ok(Int.wrapCast(bits / 256 % 256)),
+                (sig) => Ok(0 - Int.wrapCast(sig)),
+            }(bits % 128)
+        },
+    }(sys(61, 260, pid, status, 0, 0, 0, 0)),
+}
+
+@tailrec
+list :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64) {
+    (fd, buf, sink, put, first) => match {
+        (0) => Ok(0),
+        (18446744073709551612) => list(fd, buf, sink, put, first),
+        (n) if (n <= 32768) => {
+            next := entries(buf, n, sink, put, first)?;
+            list(fd, buf, sink, put, next)
+        },
+        (n) => Err(failure(n)),
+    }(sys(217, 61, fd, buf, 32768, 0, 0, 0)),
+}
+
+pub request :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (0, p, n, sink, put) => match {
+        (0) => Err(3),
+        (v) => emit(sink, put, v, Bytes.strlen(v)),
+    }(lookup(environment(), p, n)),
+    (1, _, _, sink, put) => current(sink, put, 256),
+    (op, p, n, sink, put) if (op >= 7) => inspect(op, p, n, sink, put),
+    (op, p, n, sink, put) => match {
+        (0) => Err(10),
+        (path) => {
+            dir := 18446744073709551516;
+            status := match {
+                (2) => sys(257, 56, dir, path, 524288 + Abi.number(65536, 16384), 0, 0, 0),
+                (3) => sys(258, 34, dir, path, 511, 0, 0, 0),
+                (4) => sys(263, 35, dir, path, 512, 0, 0, 0),
+                (_) => sys(263, 35, dir, path, 0, 0, 0, 0),
+            }(op);
+            _ := Heap.release(path);
+            match {
+                (_) if (status > 9223372036854775807) => Err(failure(status)),
+                (2) => {
+                    result := match {
+                        (0) => Err(10),
+                        (buf) => {
+                            outcome := list(status, buf, sink, put, true);
+                            _ := Heap.release(buf);
+                            outcome
+                        },
+                    }(Heap.allocate(32768));
+                    closed := close(status);
+                    match {
+                        (Ok(_), false) => Err(10),
+                        (_, _) => result,
+                    }(result, closed)
+                },
+                (_) => Ok(0),
+            }(op)
+        },
+    }(Utf.terminated(p, n)),
+}
+
+failure :: usize -> u32 {
+    (e) => match {
+        (1) => 5,
+        (13) => 5,
+        (2) => 3,
+        (17) => 4,
+        (20) => 7,
+        (22) => 2,
+        (36) => 2,
+        (39) => 8,
+        (_) => 10,
+    }(0 - e),
+}
+
+@tailrec
+lookup :: usize -> usize -> usize ->{FFI, IO} usize {
+    (items, key, n) => match {
+        (0) => 0,
+        (p) => match {
+            (true) => p + n + 1,
+            (false) => lookup(items + 8, key, n),
+        }(Bytes.strlen(p) > n && Ram.byte(p + n) == 61 && Bytes.memcmp(p, key, n) == 0),
+    }(Ram.word(items)),
+}
+
+emit :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (sink, put, p, n) => match {
+        (false) => Err(6),
+        (true) => {
+            _ := Utf.emit(sink, put, p, n);
+            Ok(0)
+        },
+    }(Utf.plain(p, n)),
+}
+
+@tailrec
+current :: usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (sink, put, capacity) => match {
+        (0) => Err(10),
+        (buf) => match {
+            (18446744073709551582) => {
+                _ := Heap.release(buf);
+                current(sink, put, capacity * 2)
+            },
+            (n) => {
+                result := match {
+                    (true) => emit(sink, put, buf, n - 1),
+                    (false) => Err(failure(n)),
+                }(n > 0 && n <= capacity);
+                _ := Heap.release(buf);
+                result
+            },
+        }(sys(79, 17, buf, capacity, 0, 0, 0, 0)),
+    }(Heap.allocate(capacity)),
+}
+
+// A linux_dirent64 record includes the trailing NUL and variable padding.
+@tailrec
+entries :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, bool) {
+    (_, 0, _, _, first) => Ok(first),
+    (_, n, _, _, _) if (n < 20) => Err(10),
+    (p, n, sink, put, first) => match {
+        (size) if (size >= 20 && size <= n) => {
+            name := p + 19;
+            end := Request.find(name, p + size, 0);
+            hasDot := Ram.byte(name) == 46;
+            skip := hasDot && (end == name + 1 || (end == name + 2 && Ram.byte(name + 1) == 46));
+            match {
+                (_) if (end == p + size) => Err(10),
+                (true) => entries(p + size, n - size, sink, put, first),
+                (false) => {
+                    _ := match {
+                        (true) => (),
+                        (false) => Utf.send(sink, put, 0),
+                    }(first);
+                    _ := emit(sink, put, name, end - name)?;
+                    entries(p + size, n - size, sink, put, false)
+                },
+            }(skip)
+        },
+        (_) => Err(10),
+    }(Int.wrapCast(Ram.half(p + 16))),
+}
+
+@export
+pub eidos_rt_arg :: usize -> usize -> usize ->{FFI, IO} () {
+    (sink, put, p) => {
+        len := Bytes.strlen(p);
+        match {
+            (true) => Utf.emit(sink, put, p, len),
+            (false) => stop(134),
+        }(Utf.plain(p, len))
+    },
+}
+
+@tailrec
+openAt :: usize -> usize ->{FFI} Result(u32, usize) {
+    (path, flags) => match {
+        (18446744073709551612) => openAt(path, flags),
+        (n) if (n <= 9223372036854775807) => Ok(n),
+        (n) => match {
+            (2) => Err(2),
+            (17) => Err(3),
+            (1) => Err(4),
+            (13) => Err(4),
+            (22) => Err(1),
+            (36) => Err(1),
+            (_) => Err(5),
+        }(0 - n),
+    }(sys(257, 56, 18446744073709551516, path, flags, 438, 0, 0)),
+}
+
+@tailrec
+lockFile :: usize ->{FFI} Result(u32, usize) {
+    (fd) => match {
+        (0) => Ok(fd),
+        (18446744073709551612) => lockFile(fd),
+        (_) => {
+            _ := close(fd);
+            Err(5)
+        },
+    }(sys(73, 32, fd, 2, 0, 0, 0, 0)),
+}
+
+pub open :: usize -> usize -> u32 ->{FFI, IO} Result(u32, usize) {
+    (p, n, mode) => match {
+        (0) => Err(5),
+        (path) => {
+            flags := match {
+                (0) => 0,
+                (1) => 577,
+                (3) => 65,
+                (_) => 193,
+            }(mode);
+            result := openAt(path, 524288 + flags);
+            _ := Heap.release(path);
+            match {
+                (Ok(h)) if (mode == 3) => lockFile(h),
+                (_) => result,
+            }(result)
+        },
+    }(Utf.terminated(p, n)),
+}
+
+pub close :: usize ->{FFI} bool {
+    (fd) => sys(3, 57, fd, 0, 0, 0, 0, 0) == 0,
+}
+
+@tailrec
+pub transfer :: bool -> usize -> usize -> usize ->{FFI} Option(usize) {
+    (read, fd, data, n) => {
+        status := match {
+            (true) => sys(0, 63, fd, data, n, 0, 0, 0),
+            (false) => sys(1, 64, fd, data, n, 0, 0, 0),
+        }(read);
+        match {
+            (18446744073709551612) => transfer(read, fd, data, n),
+            (v) if (v <= n) => Some(v),
+            (_) => None,
+        }(status)
+    },
+}
+
+// The initial page contains the TID. The guard page separates that
+// word from an 8 MiB stack. Kernel publication and clearing use the
+// same address. CLONE_CHILD_CLEARTID wakes a shared futex on exit.
+extern "C" eidos_clone: usize -> usize -> usize ->{FFI} usize;
+
+@export
+pub eidos_launch :: usize -> usize ->{FFI, IO} usize {
+    (worker, ctx) => {
+        page := pageSize();
+        bytes := 8388608 + 2 * page;
+        match {
+            (0) => 0,
+            (base) => {
+                sp := base + bytes - 16;
+                _ := Ram.putWord(sp, worker);
+                _ := Ram.putWord(sp + 8, ctx);
+                protected := sys(10, 226, base + page, page, 0, 0, 0, 0) == 0;
+                match {
+                    (true) => base,
+                    (false) => {
+                        _ := unmap(base, bytes);
+                        0
+                    },
+                }(protected && unsafe { eidos_clone(3477248, sp, base) } <= 9223372036854775807)
+            },
+        }(mapPages(bytes))
+    },
+}
+
+@tailrec
+waitExit :: usize ->{FFI} () {
+    (p) => match {
+        (0) => (),
+        (tid) => match {
+            (v) if (v == 0 || v == 18446744073709551612 || v == 18446744073709551605) => waitExit(p),
+            (_) => stop(134),
+        }(sys(202, 98, p, 0, Int.wrapCast(tid), 0, 0, 0)),
+    }(Lock.load(p)),
+}
+
+@export
+pub eidos_join :: usize ->{FFI, IO} () {
+    (p) => {
+        _ := waitExit(p);
+        unmap(p, 8388608 + 2 * pageSize())
+    },
+}
+
+@tailrec
+countBits :: u8 -> u32 -> u32 {
+    (0, n) => n,
+    (v, n) => countBits(Int.bitAnd(v, v - 1), n + 1),
+}
+
+@tailrec
+affinity :: usize -> usize -> u32 ->{IO} u32 {
+    (_, 0, n) => n,
+    (p, remaining, n) => affinity(p + 1, remaining - 1, countBits(Ram.byte(p), n)),
+}
+
+@export
+pub eidos_cpu_count :: () ->{FFI, IO} u32 {
+    () => match {
+        (0) => 1,
+        (mask) => {
+            result := match {
+                (n) if (n > 0 && n <= 1024) => affinity(mask, n, 0),
+                (_) => 1,
+            }(sys(204, 123, 0, 1024, mask, 0, 0, 0));
+            _ := Heap.release(mask);
+            result
+        },
+    }(Heap.allocate(1024)),
+}
+
+@tailrec
+sleepRemaining :: usize ->{FFI} () {
+    (p) => match {
+        (18446744073709551612) => sleepRemaining(p),
+        (_) => (),
+    }(sys(35, 101, p, p, 0, 0, 0, 0)),
+}
+
+pub sleep :: u32 ->{FFI, IO} () {
+    (ms) => match {
+        (0) => stop(134),
+        (p) => {
+            _ := interval(p, ms);
+            _ := sleepRemaining(p);
+            Heap.release(p)
+        },
+    }(Heap.allocate(16)),
+}
+
+@tailrec
+random :: usize -> usize ->{FFI} bool {
+    (_, 0) => true,
+    (p, left) => match {
+        (18446744073709551612) => random(p, left),
+        (n) if (n > 0 && n <= left) => random(p + n, left - n),
+        (_) => false,
+    }(sys(318, 278, p, left, 0, 0, 0, 0)),
+}
+
+pub seed :: usize ->{FFI} bool {
+    (p) => random(p, 8),
+}
+
+ticks :: bool -> usize -> usize -> Option(usize) {
+    (_, _, ns) if (ns >= 1000000000) => None,
+    (true, s, ns) => checkedAdd(checkedMul(s, 1000000000)?, ns),
+    (false, s, ns) => {
+        seconds := checkedMul(Int.wrapCast(s), 1000)?;
+        millis := signedMillis(seconds, Int.wrapCast(ns / 1000000))?;
+        Some(Int.wrapCast(millis))
+    },
+}
+
+signedMillis :: i64 -> i64 -> Option(i64) {
+    (a, b) => checkedAdd(a, b),
+}
+
+pub clock :: bool -> usize ->{FFI, IO} Option(usize) {
+    (monotonic, _) => match {
+        (0) => None,
+        (p) => {
+            id := match {
+                (true) => 1,
+                (false) => 0,
+            }(monotonic);
+            result := match {
+                (0) => ticks(monotonic, Ram.word(p), Ram.word(p + 8)),
+                (_) => None,
+            }(sys(228, 113, id, p, 0, 0, 0, 0));
+            _ := Heap.release(p);
+            result
+        },
+    }(Heap.allocate(16)),
+}
+
+@utf8z("/proc/self/fd/")
+descriptorPrefix :: () ->{IO} usize;
+
+@tailrec
+decimal :: usize -> usize -> usize ->{IO} usize {
+    (p, 0, _) => p,
+    (p, n, v) => {
+        _ := Ram.putByte(p - 1, Int.wrapCast(48 + v % 10));
+        decimal(p - 1, n - 1, v / 10)
+    },
+}
+
+@tailrec
+linkTarget :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (_, _, _, cap) if (cap > 9223372036854775807) => Err(10),
+    (name, sink, put, cap) => match {
+        (0) => Err(10),
+        (buf) => match {
+            (len) if (len == cap) => {
+                _ := Heap.release(buf);
+                linkTarget(name, sink, put, cap * 2)
+            },
+            (len) => {
+                result := match {
+                    (true) => emit(sink, put, buf, len),
+                    (false) => Err(failure(len)),
+                }(len < cap);
+                _ := Heap.release(buf);
+                result
+            },
+        }(sys(267, 78, 18446744073709551516, name, buf, cap, 0, 0)),
+    }(Heap.allocate(cap)),
+}
+
+inspectOpen :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (7, fd, work, sink, put) => {
+        _ := Ram.putByte(work + 40, 0);
+        _ := decimal(work + 40, 20, fd);
+        first := skipZeros(work + 20, work + 39);
+        _ := Bytes.memcpy(first - 14, unsafe { descriptorPrefix() }, 14);
+        linkTarget(first - 14, sink, put, 256)
+    },
+    // Both supported Linux LP64 ABIs begin struct stat with st_dev
+    // and st_ino. Use the already opened descriptor for both words.
+    (8, fd, work, sink, put) => match {
+        (0) => Request.token(sink, put, Ram.word(work), Ram.word(work + 8)),
+        (e) => Err(failure(e)),
+    }(sys(5, 80, fd, work, 0, 0, 0, 0)),
+    (_, fd, _, _, _) => match {
+        (0) => Ok(0),
+        (e) => Err(failure(e)),
+    }(sys(74, 82, fd, 0, 0, 0, 0, 0)),
+}
+
+@tailrec
+skipZeros :: usize -> usize ->{IO} usize {
+    (p, end) if (p == end) => p,
+    (p, end) => match {
+        (48) => skipZeros(p + 1, end),
+        (_) => p,
+    }(Ram.byte(p)),
+}
+
+inspect :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (op, p, n, sink, put) => match {
+        (0) => Err(10),
+        (name) => {
+            flags := match {
+                (9) => 526336,
+                (_) => 524288 + 2097152,
+            }(op);
+            fd := sys(257, 56, 18446744073709551516, name, flags, 0, 0, 0);
+            _ := Heap.release(name);
+            match {
+                (true) => Err(failure(fd)),
+                (false) => {
+                    result := match {
+                        (0) => Err(10),
+                        (work) => {
+                            outcome := inspectOpen(op, fd, work, sink, put);
+                            _ := Heap.release(work);
+                            outcome
+                        },
+                    }(Heap.allocate(256));
+                    closed := close(fd);
+                    match {
+                        (Ok(_), false) => Err(10),
+                        (_, _) => result,
+                    }(result, closed)
+                },
+            }(fd > 9223372036854775807)
+        },
+    }(Utf.terminated(p, n)),
+}
+
+pub rename :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64) {
+    (a, n, b, m, exclusive) => match {
+        (0) => Err(10),
+        (old) => {
+            result := match {
+                (0) => Err(10),
+                (dest) => {
+                    cwd := 18446744073709551516;
+                    status := match {
+                        (true) => sys(316, 276, cwd, old, cwd, dest, 1, 0),
+                        (false) => sys(264, 38, cwd, old, cwd, dest, 0, 0),
+                    }(exclusive);
+                    _ := Heap.release(dest);
+                    match {
+                        (0) => Ok(0),
+                        (e) => Err(failure(e)),
+                    }(status)
+                },
+            }(Utf.terminated(b, m));
+            _ := Heap.release(old);
+            result
+        },
+    }(Utf.terminated(a, n)),
+}
+
+editMode :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, usize) {
+    (fd, buf, how) => match {
+        (0) => {
+            mode := Int.wrapCast(Ram.int(buf + Abi.number(24, 16)));
+            match {
+                (_) if (Int.bitAnd(mode, 61440) != 32768 || Int.bitAnd(mode, 146) == 0) => Err(5),
+                (None) => Ok(Int.bitAnd(mode, 511)),
+                (Some(bits)) => match {
+                    (0) => Ok(bits),
+                    (e) => Err(failure(e)),
+                }(sys(91, 52, fd, bits, 0, 0, 0, 0)),
+            }(how)
+        },
+        (e) => Err(failure(e)),
+    }(sys(5, 80, fd, buf, 0, 0, 0, 0)),
+}
+
+editFile :: usize -> usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, usize) {
+    (buf, p, n, how) => match {
+        (0) => Err(10),
+        (path) => {
+            fd := sys(257, 56, 18446744073709551516, path, 526336, 0, 0, 0);
+            _ := Heap.release(path);
+            match {
+                (true) => Err(failure(fd)),
+                (false) => {
+                    result := editMode(fd, buf, how);
+                    _ := close(fd);
+                    result
+                },
+            }(fd > 9223372036854775807)
+        },
+    }(Utf.terminated(p, n)),
+}
+
+pub prepareEdit :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (a, n, b, m) => match {
+        (0) => Err(10),
+        (buf) => {
+            status := match {
+                (Err(e)) => Err(e),
+                (Ok(mode)) => Result.map(_ => 0, editFile(buf, b, m, Some(mode))),
+            }(editFile(buf, a, n, None));
+            _ := Heap.release(buf);
+            status
+        },
+    }(Heap.allocate(256)),
+}

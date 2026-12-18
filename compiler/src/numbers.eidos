@@ -1,0 +1,147 @@
+// Delay defaulting until all uses of a literal have constrained its type.
+pub Literal :: union { Literal(Tree.Node, Ty.Type) }
+
+pub floating :: Text -> bool {
+    (s) => Text.contains(".", s) || Text.contains("e", s) || Text.contains("E", s),
+}
+
+pub fixed :: Text -> Option(Ty.Type) {
+    (s) if (Text.startsWith("\"", s)) => Some(Ty.Name("Text")),
+    ("true") => Some(Ty.Name("bool")),
+    ("false") => Some(Ty.Name("bool")),
+    (_) => None,
+}
+
+pub power :: i32 -> BigInt.BigInt {
+    (0) => BigInt.fromInt(1),
+    (n) => {
+        half := power(n / 2);
+        square := BigInt.multiply(half, half);
+        match {
+            (0) => square,
+            (_) => BigInt.add(square, square),
+        }(n % 2)
+    },
+}
+
+integer :: Text -> Text -> bool {
+    (s, name) => {
+        signed := Text.startsWith("i", name) || name == "Int";
+        bits := match {
+            ("Int") => 1,
+            ("UInt") => 1,
+            ("usize") => 64,
+            ("isize") => 64,
+            (_) => parseInt(Text.slice(name, 1, Text.byteLength(name)) orelse "") orelse 0,
+        }(name);
+        match {
+            (_) if (bits < 1 || bits > 65535 || (signed == false && Text.startsWith("-", s))) => false,
+            (Err(_)) => false,
+            (Ok(n)) => {
+                width := match {
+                    (true) => bits - 1,
+                    (false) => bits,
+                }(signed);
+                // A short decimal may fit a wide integer without building
+                // a large power of two.
+                match {
+                    (true) => true,
+                    (false) => {
+                        cmp := BigInt.compare(BigInt.abs(n), power(width));
+                        cmp < 0 || (cmp == 0 && signed && BigInt.isNegative(n))
+                    },
+                }(Int.wrapCast(Text.byteLength(s)) < width / 4)
+            },
+        }(BigInt.parse(s))
+    },
+}
+
+magnitude :: Text -> Text {
+    (s) if (Text.startsWith("-", s) || Text.startsWith("+", s)) => Text.slice(
+        s,
+        1,
+        Text.byteLength(s)
+    ) orelse "",
+    (s) => s,
+}
+
+exponent :: Text -> i64 {
+    (s) => {
+        sign: i64 = match {
+            (true) => -1,
+            (false) => 1,
+        }(Text.startsWith("-", s));
+        amount: i64 = Result.unwrapOr(9223372036854775807, Int.parse(magnitude(s)));
+        sign * amount
+    },
+}
+
+// Compare normalized decimal digits with the exact midpoint between
+// the largest finite value and the next power of two.
+finite :: Text -> Text -> bool {
+    (s, name) => {
+        parts := Text.split("e", Text.replace("E", "e", magnitude(s)));
+        scale := exponent(Array.get(parts, 1) orelse "0");
+        mantissa := Array.get(parts, 0) orelse "";
+        left := Array.get(Text.split(".", mantissa), 0) orelse "";
+        digits := Text.bytes(Text.replace(".", "", mantissa));
+        significant := Array.dropWhile(c => c == 48, digits);
+        zeros := Array.size(digits) - Array.size(significant);
+        offset: i64 = Int.wrapCast(Text.byteLength(left)) - Int.wrapCast(zeros);
+        (width, top, step) := match {
+            ("f32") => (39, 128, 103),
+            (_) => (309, 1024, 970),
+        }(name);
+        match {
+            (_) if (Array.isEmpty(significant) || scale < width - offset) => true,
+            (_) if (scale > width - offset) => false,
+            (_) => {
+                midpoint := BigInt.toText(BigInt.subtract(power(top), power(step)));
+                n := Text.byteLength(midpoint);
+                prefix := Text.fromBytes(Array.take(n, significant)) orelse "";
+                padding := map(
+                    _ => "0",
+                    range(Int.wrapCast(Text.byteLength(prefix)), Int.wrapCast(n))
+                );
+                Text.concat(Array.append([prefix], Text.concat(padding))) < midpoint
+            },
+        }(())
+    },
+}
+
+pub valid :: Text -> Ty.Type -> bool {
+    (s, t) if (Constraints.integer(t)) => integer(s, Ty.root(t)),
+    (s, t) if (Constraints.floating(t)) => finite(s, Ty.root(t)),
+    (_, _) => false,
+}
+
+pub finish :: Library.Decl -> Solve.Solver -> Literal -> Result(Driver.Failure, Solve.Solver) {
+    (d, s, Literal(node, ty)) => {
+        text := Tree.value(node);
+        defaultType := match {
+            (true) => Ty.Name("f32"),
+            (false) => Ty.Name("i32"),
+        }(floating(text));
+        actual := Solve.resolve(s, ty);
+        target := match {
+            (true) => defaultType,
+            (false) => actual,
+        }(Ty.variable(actual));
+        match {
+            (false) => Err(
+                Library.fault(
+                    d,
+                    node,
+                    "E202",
+                    Text.concat(["literal ", text, " cannot inhabit ", Ty.render(target)])
+                )
+            ),
+            (true) => Result.mapError(
+                match {
+                    (Solve.Error(code, msg)) => Library.fault(d, node, code, msg),
+                },
+                Solve.unify(s, actual, target)
+            ),
+        }(valid(text, target))
+    },
+}

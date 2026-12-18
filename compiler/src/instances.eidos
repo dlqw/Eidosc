@@ -1,0 +1,221 @@
+pub head :: Catalog.Instance -> Ty.Bound {
+    (Catalog.Instance(_, h, _)) => h,
+}
+
+pub decl :: Catalog.Instance -> Library.Decl {
+    (Catalog.Instance(d, _, _)) => d,
+}
+
+pub overlap :: Ty.Type -> Ty.Type -> bool {
+    (a, b) => {
+        (first, _, x) := Solve.named(Solve.empty(), Dict.empty(), a);
+        (next, _, y) := Solve.named(first, Dict.empty(), b);
+        Result.isOk(Solve.unify(next, x, y))
+    },
+}
+
+same :: Ty.Bound -> Catalog.Instance -> bool {
+    (a, Catalog.Instance(_, b, _)) => Ty.className(a) == Ty.className(b) && overlap(
+        Ty.target(a),
+        Ty.target(b)
+    ),
+}
+
+owned :: Text -> Library.Decl -> bool {
+    (owner, d) => Library.origin(d) == Library.User && Library.owner(d) == owner,
+}
+
+pub protocolDecl :: Catalog.World -> Text -> Option(Library.Decl) {
+    (world, name) => match {
+        (Kinds.Environment(_, protos)) => Dict.get(protos, name),
+    }(Catalog.kinds(world)),
+}
+
+insert :: Catalog.World -> Array(Catalog.Instance) -> Catalog.Instance -> Result(
+    Driver.Failure,
+    Array(Catalog.Instance)
+) {
+    (world, items, item) => {
+        h := head(item);
+        name := Ty.className(h);
+        outer := Ty.root(Ty.target(h));
+        d := decl(item);
+        node := Library.node(d);
+        owner := Library.owner(d);
+        prelude := Library.origin(d) == Library.Prelude;
+        duplicate := Array.any(same(h), items);
+        match {
+            (_) if (prelude && duplicate) => Ok(items),
+            (None) => Err(Library.fault(d, node, "E301", "unknown protocol")),
+            (_) if (
+                TypeSyntax.generic(outer) || duplicate || (name == "Functor" && outer == "Array")
+            ) => Err(
+                Library.fault(
+                    d,
+                    node,
+                    "E302",
+                    Text.concat(["overlapping instance ", Ty.describe(h)])
+                )
+            ),
+            (Some(p)) if (
+                prelude == false && owned(owner, p) == false && (
+                    Option.map(owned(owner), Catalog.data(world, outer)) orelse false
+                ) == false
+            ) => Err(
+                Library.fault(
+                    d,
+                    node,
+                    "E401",
+                    Text.concat(
+                        [
+                            "impl ",
+                            Ty.describe(h),
+                            " must be declared in the package that owns the protocol or the outer type"
+                        ]
+                    )
+                )
+            ),
+            (Some(p)) => {
+                expected := map(Tree.value, Catalog.methods(p));
+                actual := map(
+                    Tree.value,
+                    filter(x => Tree.form(x) == Tree.Function, Tree.parts(node))
+                );
+                match {
+                    (true) => Ok(Array.append(items, item)),
+                    (false) => Err(Library.fault(d, node, "E302", "missing or extra method")),
+                }(Array.sort(expected) == Array.sort(actual))
+            },
+        }(protocolDecl(world, name))
+    },
+}
+
+nodes :: Ty.Type -> usize {
+    (t) => fold(fn(n, x) { n + nodes(x) }, 1, Ty.children(t)),
+}
+
+count :: Text -> Ty.Type -> usize {
+    (name, Ty.Name(n)) if (name == n) => 1,
+    (name, Ty.Forall(names, _)) if (Array.any(x => name == x, names)) => 0,
+    (name, t) => fold(fn(n, x) { n + count(name, x) }, 0, Ty.children(t)),
+}
+
+smaller :: Ty.Type -> Ty.Type -> bool {
+    (required, outer) => nodes(required) < nodes(outer) && Array.all(
+        n => count(n, required) <= count(n, outer),
+        Ty.parameters(required)
+    ),
+}
+
+key :: Catalog.Instance -> Text {
+    (item) => Ty.describe(head(item)),
+}
+
+targets :: Array(Catalog.Instance) -> Ty.Bound -> Array(Text) {
+    (items, bound) => map(key, filter(same(bound), items)),
+}
+
+edges :: Array(Catalog.Instance) -> Dict.Map(Text, Array(Text)) -> Catalog.Instance -> Dict.Map(
+    Text,
+    Array(Text)
+) {
+    (items, graph, Catalog.Instance(_, h, requires)) => Dict.insert(
+        graph,
+        Ty.describe(h),
+        Array.flatMap(targets(items), requires)
+    ),
+}
+
+require :: Array(Catalog.Instance) -> Dict.Map(Text, usize) -> Catalog.Instance -> Ty.Bound -> Result(
+    Driver.Failure,
+    ()
+) {
+    (items, groups, item, bound) => {
+        t := Ty.target(bound);
+        outer := Ty.target(head(item));
+        d := decl(item);
+        recursive := Array.any(
+            k => Dict.get(groups, k) == Dict.get(groups, key(item)),
+            targets(items, bound)
+        );
+        match {
+            (Some(n)) => Err(
+                Library.fault(
+                    d,
+                    Library.node(d),
+                    "E303",
+                    Text.concat(
+                        ["instance prerequisite ", Ty.describe(bound), " has unbound parameter ", n]
+                    )
+                )
+            ),
+            (None) if (recursive && smaller(t, outer) == false) => Err(
+                Library.fault(
+                    d,
+                    Library.node(d),
+                    "E303",
+                    Text.concat(
+                        [
+                            "recursive prerequisite ",
+                            Ty.describe(bound),
+                            " must be structurally smaller than ",
+                            key(item)
+                        ]
+                    )
+                )
+            ),
+            (_) => Ok(()),
+        }(Array.find(n => count(n, outer) == 0, Ty.parameters(t)))
+    },
+}
+
+dependencies :: Array(Catalog.Instance) -> Dict.Map(Text, usize) -> Catalog.Instance -> Result(
+    Driver.Failure,
+    ()
+) {
+    (items, groups, item) => match {
+        (Catalog.Instance(_, _, bs)) => {
+            _ := Array.tryMap(require(items, groups, item), bs)?;
+            Ok(())
+        },
+    }(item),
+}
+
+pub validate :: Catalog.World -> Result(Driver.Failure, Catalog.World) {
+    (world) => {
+        (user, base) := Array.partition(
+            i => Library.origin(decl(i)) == Library.User,
+            Catalog.instances(world)
+        );
+        items := Array.tryFold(insert(world), [], fold(Array.append, user, base))?;
+        groups := Components.index(fold(edges(items), Dict.empty(), items));
+        _ := Array.tryMap(dependencies(items, groups), items)?;
+        match {
+            (Catalog.World(names, types, _, env)) => Ok(Catalog.World(names, types, items, env)),
+        }(world)
+    },
+}
+
+// Matching a concrete head cannot specialize any caller-owned variable.
+pub matchHead :: Solve.Solver -> Ty.Bound -> Catalog.Instance -> Option(Array(Ty.Bound)) {
+    (_, a, Catalog.Instance(_, b, _)) if (Ty.className(a) != Ty.className(b)) => None,
+    (s, a, Catalog.Instance(_, b, requires)) => {
+        target := Ty.target(a);
+        pattern := Ty.target(b);
+        (next, _, candidate, needs) := Solve.instantiateNames(s, pattern, requires);
+        match {
+            (Ok(result)) if (Solve.resolve(result, target) == target) => Some(
+                map(Ty.mapBound(Solve.resolve(result)), needs)
+            ),
+            (_) => None,
+        }(Solve.unify(next, candidate, target))
+    },
+}
+
+pub describe :: Resolve.Program -> Result(Driver.Failure, Text) {
+    (program) => {
+        world := validate(Catalog.build(program)?)?;
+        selected := filter(i => Library.origin(decl(i)) == Library.User, Catalog.instances(world));
+        Ok(Text.concat(map(i => Text.concat([key(i), "\n"]), selected)))
+    },
+}

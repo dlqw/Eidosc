@@ -10,6 +10,7 @@ mod eval;
 mod expand;
 mod file_io;
 mod graph;
+mod hardware;
 mod inspect;
 mod ir;
 mod kind;
@@ -105,6 +106,12 @@ impl CheckedProgram {
         self.interpret_with_args(entry, &[])
     }
     pub fn interpret_with_args(&self, entry: &str, arguments: &[String]) -> Result<String> {
+        self.interpret_with_status(entry, arguments)
+            .map(|(text, _)| text)
+    }
+    /// Interpret an entry without terminating the embedding process.
+    /// Only a top-level Process.Status selects a nonzero process status.
+    pub fn interpret_with_status(&self, entry: &str, arguments: &[String]) -> Result<(String, u8)> {
         eval::interpret(&self.0, &self.1, entry, arguments)
     }
     pub fn compile(&self, entry: Option<&str>) -> Result<Unit> {

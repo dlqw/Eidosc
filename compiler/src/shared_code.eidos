@@ -1,0 +1,293 @@
+// A generic definition owns a budget of individually lowered instances.
+// Remaining instances may only share a worker when every emitted instruction,
+// physical parameter and return type agree. Each entry retains its own callees.
+pub Dispatch :: union { Direct, Slots(Text, Dict.Map(usize, (usize, bool)), Array(Text)) }
+
+generic :: Ir.Module -> Text -> bool {
+    (m, key) => match {
+        (None) => false,
+        (Some(b)) => {
+            t := Ir.signature(b);
+            Array.isEmpty(Ty.variables(t)) == false || Array.isEmpty(Ty.parameters(t)) == false
+        },
+    }(Dict.get(Ir.bodies(m), key)),
+}
+
+reserve :: Ir.Module -> Storage.Context -> usize -> (Dict.Map(Text, usize), Set.Set(Text)) -> NativePlan.Definition -> (
+    Dict.Map(Text, usize),
+    Set.Set(Text)
+) {
+    (
+        m,
+        storage,
+        budget,
+        (counts, names),
+        NativePlan.Definition(symbol, NativePlan.Instance(key, _, _), b)
+    ) => {
+        n := Dict.get(counts, key) orelse 0;
+        shared := n >= budget && generic(m, key);
+        // A musttail edge with a large product or vector result needs the
+        // same explicit return slot on both ends, even within the budget.
+        wide := match {
+            (true) => false,
+            (false) => match {
+                (Ok(s)) => Text.startsWith("{", s) || Text.startsWith("<", s),
+                (Err(_)) => true,
+            }(NativeLayout.ty(storage, Ir.start(b), Ir.result(b))),
+        }(Set.isEmpty(Ir.tails(b)));
+        chosen := match {
+            (true) => Set.insert(names, symbol),
+            (false) => names,
+        }(shared || wide);
+        (Dict.insert(counts, key, n + 1), chosen)
+    },
+}
+
+@tailrec
+propagate :: Dict.Map(Text, NativeLoans.Info) -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
+    (_, chosen, Nil) => chosen,
+    (entries, chosen, Cons(symbol, rest)) => match {
+        (None) => propagate(entries, chosen, rest),
+        (Some(NativeLoans.Info(NativePlan.Definition(_, _, b), sites, _))) => {
+            targets := Array.filterMap(r => Dict.get(sites, r), Set.toArray(Ir.tails(b)));
+            (all, work) := fold(
+                match {
+                    ((seen, queue), k) if (Set.contains(seen, k)) => (seen, queue),
+                    ((seen, queue), k) => (Set.insert(seen, k), Cons(k, queue)),
+                },
+                (chosen, rest),
+                targets
+            );
+            propagate(entries, all, work)
+        },
+    }(Dict.get(entries, symbol)),
+}
+
+pub select :: NativePlan.Plan -> NativeLoans.Table -> Storage.Context -> usize -> Set.Set(Text) {
+    (plan, NativeLoans.Table(entries, _), storage, budget) => {
+        (_, chosen) := fold(
+            reserve(NativePlan.program(plan), storage, budget),
+            (Dict.empty(), Set.empty()),
+            NativePlan.definitions(plan)
+        );
+        propagate(entries, chosen, fold(fn(xs, k) { Cons(k, xs) }, Nil, Set.toArray(chosen)))
+    },
+}
+
+slot :: Llvm.Frame -> (Llvm.Code, Dict.Map(usize, (usize, bool)), Array(Text)) -> (usize, Text) -> (
+    Llvm.Code,
+    Dict.Map(usize, (usize, bool)),
+    Array(Text)
+) {
+    (f, (code, slots, values), (r, symbol)) => {
+        (next, target) := LlvmCalls.borrowed(code, symbol, NativeLoans.call(Llvm.info(f), r));
+        tail := Set.contains(Ir.tails(Llvm.body(f)), r);
+        prefix := match {
+            (true) => "ptr @dict.",
+            (false) => "ptr @",
+        }(tail);
+        entry := Text.concat([prefix, target]);
+        match {
+            (true) => (next, Dict.insert(slots, r, (0, true)), values),
+            (false) => (
+                next,
+                Dict.insert(slots, r, (Array.size(values) + 1, tail)),
+                Array.append(values, entry)
+            ),
+        }(tail && target == Llvm.name(f))
+    },
+}
+
+pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> (Llvm.Frame, Llvm.Code) {
+    (f, NativePlan.Definition(symbol, NativePlan.Instance(key, _, _), _), code) if (
+        Set.contains(Llvm.shared(Llvm.context(f)), symbol)
+    ) => {
+        sites := match {
+            (NativeLoans.Table(entries, _)) => match {
+                (Some(NativeLoans.Info(_, calls, _))) => calls,
+                (None) => Dict.empty(),
+            }(Dict.get(entries, symbol)),
+        }(Llvm.loans(Llvm.context(f)));
+        (next, slots, values) := fold(slot(f), (code, Dict.empty(), []), Dict.entries(sites));
+        (Llvm.withDispatch(f, Slots(key, slots, values)), next)
+    },
+    (f, _, code) => (f, code),
+}
+
+pub target :: Llvm.Frame -> usize -> Option((usize, bool)) {
+    (f, d) => match {
+        (Direct) => None,
+        (Slots(_, slots, _)) => Dict.get(slots, d),
+    }(Llvm.dispatch(f)),
+}
+
+pub call :: Llvm.Frame -> Llvm.Code -> usize -> Array(Text) -> (usize, bool) -> Llvm.Code {
+    (_, code, _, _, (0, true)) => code,
+    (f, code, d, args, (index, forward)) => {
+        p := Llvm.temp(d, "slot");
+        fnPtr := Llvm.temp(d, "callee");
+        values := Text.join(", ", args);
+        start := Llvm.line(code, [p, " = getelementptr ptr, ptr %dictionary, i64 ", show(index)]);
+        loaded := Llvm.line(start, [fnPtr, " = load ptr, ptr ", p]);
+        match {
+            (true) => {
+                worker := Llvm.temp(d, "worker");
+                next := Llvm.line(loaded, [worker, " = load ptr, ptr ", fnPtr]);
+                Llvm.line(
+                    next,
+                    ["musttail call void ", worker, "(ptr ", fnPtr, ", ptr %output, ", values, ")"]
+                )
+            },
+            (false) => Llvm.assign(
+                loaded,
+                d,
+                ["call fastcc ", Llvm.repr(f, d), " ", fnPtr, "(", values, ")"]
+            ),
+        }(forward)
+    },
+}
+
+pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
+    (f, code, v) => match {
+        (Direct) => Llvm.line(code, ["ret ", Llvm.operand(f, v)]),
+        (_) if (target(f, Ir.reg(v)) == Some((0, true))) => {
+            label := Text.concat(["back.", show(Ir.reg(v))]);
+            Llvm.emit(code, ["  br label %", label, "\n", label, ":\n  br label %again\n"])
+        },
+        (_) if (Set.contains(Ir.tails(Llvm.body(f)), Ir.reg(v))) => Llvm.line(code, ["ret void"]),
+        (_) => Llvm.line(code, ["store ", Llvm.operand(f, v), ", ptr %output\n  ret void"]),
+    }(Llvm.dispatch(f)),
+}
+
+intern :: Text -> Text -> Text -> Llvm.Unit -> (Llvm.Unit, Text, Text) {
+    (shape, wanted, definition, Llvm.Unit(defs, names, todo, debug, trace)) => match {
+        (Some(name)) => (Llvm.Unit(defs, names, todo, debug, trace), name, ""),
+        (None) => (
+            Llvm.Unit(defs, Dict.insert(names, shape, wanted), todo, debug, trace),
+            wanted,
+            definition
+        ),
+    }(Dict.get(names, shape)),
+}
+
+pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (f, Llvm.Code(_, saved), body, linkage, params, suffix) => match {
+        (Direct) => body,
+        (Slots(key, _, targets)) => {
+            (unit, source) := Llvm.finish(body);
+            name := Llvm.name(f);
+            result := Llvm.result(f);
+            wanted := Text.concat(["worker.", name]);
+            (inputs, prefix) := loopHeader(f, params);
+            shape := Text.join("\0", ["worker", key, inputs, result, suffix, prefix, source]);
+            definition := Text.concat(
+                [
+                    "define internal void @",
+                    wanted,
+                    "(ptr %dictionary, ptr %output, ",
+                    inputs,
+                    ") noinline",
+                    suffix,
+                    " {\n",
+                    prefix,
+                    source,
+                    "}\n"
+                ]
+            );
+            (next, worker, implText) := intern(shape, wanted, definition, unit);
+            values := fold(Array.append, [Text.concat(["ptr @", worker])], targets);
+            Llvm.emit(
+                Llvm.Code(next, saved),
+                [
+                    implText,
+                    "@dict.",
+                    name,
+                    " = private constant [",
+                    show(Array.size(values)),
+                    " x ptr] [",
+                    Text.join(", ", values),
+                    "]\n",
+                    linkage,
+                    result,
+                    " @",
+                    name,
+                    "(",
+                    params,
+                    ") {\n",
+                    "  %output = alloca ",
+                    result,
+                    "\n  call void @",
+                    worker,
+                    "(ptr @dict.",
+                    name,
+                    ", ptr %output, ",
+                    params,
+                    ")\n",
+                    "  %value = load ",
+                    result,
+                    ", ptr %output\n  ret ",
+                    result,
+                    " %value\n}\n"
+                ]
+            )
+        },
+    }(Llvm.dispatch(f)),
+}
+
+loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
+    (f, params) => {
+        b := Llvm.body(f);
+        edges := Array.filterMap(
+            match {
+                (Ir.Instruction(_, d, _, xs, _)) if (target(f, d) == Some((0, true))) => Some(
+                    (d, xs)
+                ),
+                (_) => None,
+            },
+            TailCalls.code(b)
+        );
+        match {
+            (true) => (params, ""),
+            (false) => {
+                regs := Ir.params(Ir.block(b, 0));
+                initial := map(r => Text.concat([Llvm.repr(f, r), " %initial", show(r)]), regs);
+                nodes := Array.mapIndexed(
+                    fn(i, r) {
+                        incoming := map(
+                            match {
+                                ((d, xs)) => Text.concat(
+                                    [", [ ", Llvm.reg(Llvm.arg(xs, i)), ", %back.", show(d), " ]"]
+                                ),
+                            },
+                            edges
+                        );
+                        Text.concat(
+                            [
+                                "  ",
+                                Llvm.reg(r),
+                                " = phi ",
+                                Llvm.repr(f, r),
+                                " [ %initial",
+                                show(r),
+                                ", %entry ]",
+                                Text.concat(incoming),
+                                "\n"
+                            ]
+                        )
+                    },
+                    regs
+                );
+                (
+                    Text.join(", ", initial),
+                    Text.concat(
+                        [
+                            "entry:\n  br label %again\nagain:\n",
+                            Text.concat(nodes),
+                            "  br label %bb0\n"
+                        ]
+                    )
+                )
+            },
+        }(Array.isEmpty(edges))
+    },
+}

@@ -1,0 +1,298 @@
+// Reserve one 512-byte work area per request. WSAStartup may write all
+// of it. Afterwards [0,128) holds a sockaddr, [128,132) its length, and
+// [144,176) the OS poll record and timeout. No operation shares scratch.
+Budget :: union { Budget(usize, usize, usize) }
+
+start :: u32 -> usize ->{FFI, IO} Result(i32, Budget) {
+    (ms, buf) => {
+        t := Option.toResult(8, Os.clock(true, buf + 176))?;
+        Ok(Budget(t, Int.wrapCast(ms), buf + 144))
+    },
+}
+
+@export
+pub eidos_rt_net :: i32 -> usize -> usize -> usize -> u16 -> u32 -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} i32 {
+    (op, fd, host, len, port, ms, limit, input, n, out, peer, info) => {
+        capacity := eidos_rt_net_capacity(op, limit);
+        _ := Bytes.memset(out, 0, capacity);
+        _ := Bytes.memset(info, 0, 24);
+        match {
+            (9) => {
+                ok := Os.socketClose(fd);
+                _ := Os.socketEnd();
+                match {
+                    (true) => 0,
+                    (false) => 14,
+                }(ok)
+            },
+            (_) => match {
+                (0) => 2,
+                (buf) => {
+                    result := execute(
+                        op,
+                        fd,
+                        host,
+                        len,
+                        port,
+                        ms,
+                        capacity,
+                        input,
+                        n,
+                        out,
+                        peer,
+                        info,
+                        buf
+                    );
+                    _ := Heap.release(buf);
+                    match {
+                        (Ok(())) => 0,
+                        (Err(code)) => code,
+                    }(result)
+                },
+            }(Heap.allocate(512)),
+        }(op)
+    },
+}
+
+@tailrec
+send :: Budget -> usize -> usize -> usize -> usize -> u32 -> usize -> usize ->{FFI, IO} Result(
+    i32,
+    ()
+) {
+    (_, _, _, 0, 0, _, _, _) => Ok(()),
+    (budget, fd, p, n, dest, len, used, info) => {
+        _ := match {
+            (0) => Ok(()),
+            (_) => retry(budget),
+        }(used)?;
+        _ := wait(budget, fd, true)?;
+        amount := match {
+            (true) => 2147483647,
+            (false) => n,
+        }(n > 2147483647);
+        match {
+            (Err(3)) => Err(10),
+            (Err(_)) => {
+                _ := retry(budget)?;
+                send(budget, fd, p, n, dest, len, used, info)
+            },
+            (Ok(count)) => {
+                _ := Ram.putWord(info, used + count);
+                match {
+                    (true) => Ok(()),
+                    (false) if (dest != 0 || count == 0 || count > n) => Err(10),
+                    (false) => send(budget, fd, p + count, n - count, 0, 0, used + count, info),
+                }(count == n)
+            },
+        }(Os.socketSend(fd, p, amount, dest, len))
+    },
+}
+
+@tailrec
+receive :: Budget -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} Result(i32, ()) {
+    (_, _, _, 0, _, _, _) => Err(12),
+    (budget, fd, out, n, src, peer, info) => {
+        _ := wait(budget, fd, false)?;
+        len := match {
+            (0) => 0,
+            (_) => {
+                _ := Ram.putInt(src + 128, 128);
+                src + 128
+            },
+        }(src);
+        match {
+            (Err(3)) => Err(9),
+            (Err(_)) => {
+                _ := retry(budget)?;
+                receive(budget, fd, out, n, src, peer, info)
+            },
+            (Ok(0)) if (src == 0) => Err(11),
+            (Ok(count)) => {
+                _ := match {
+                    (0) => Ok(()),
+                    (_) => {
+                        bytes := Ip.peer(src, peer, Os.v6())?;
+                        _ := Ram.putWord(info, Ip.port(src));
+                        _ := Ram.putWord(info + 16, bytes);
+                        Ok(())
+                    },
+                }(src)?;
+                _ := Ram.putWord(info + 8, count);
+                Ok(())
+            },
+        }(Os.socketReceive(fd, out, n, src, len))
+    },
+}
+
+@export
+pub eidos_rt_net_capacity :: i32 -> usize -> usize {
+    (6, n) if (n < 65536) => n,
+    (6, _) => 65536,
+    (8, _) => 65536,
+    (_, _) => 0,
+}
+
+execute :: i32 -> usize -> usize -> usize -> u16 -> u32 -> usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} Result(
+    i32,
+    ()
+) {
+    (op, fd, host, n, port, ms, _, _, _, _, _, info, buf) if (op >= 0 && op <= 3) => match {
+        (false) => Err(2),
+        (true) => match {
+            (Ok(s)) => {
+                _ := Ram.putWord(info, s);
+                Ok(())
+            },
+            (Err(e)) => {
+                _ := Os.socketEnd();
+                Err(e)
+            },
+        }(open(op, fd, host, n, port, ms, buf)),
+    }(Os.socketBegin(buf)),
+    (4, fd, _, _, _, _, _, _, _, _, _, info, buf) => {
+        _ := Ram.putInt(buf + 128, 128);
+        match {
+            (true) => {
+                _ := Ram.putWord(info, Ip.port(buf));
+                Ok(())
+            },
+            (false) => Err(13),
+        }(Os.socketLocal(fd, buf, buf + 128))
+    },
+    (5, fd, _, _, _, ms, _, p, n, _, _, info, buf) => send(start(ms, buf)?, fd, p, n, 0, 0, 0, info),
+    (7, fd, host, len, port, ms, _, p, n, _, _, info, buf) => {
+        size := Ip.address(host, len, port, buf, Os.v6())?;
+        maximum := match {
+            (16) => 65507,
+            (_) => 65527,
+        }(size);
+        match {
+            (true) => Err(12),
+            (false) => send(start(ms, buf)?, fd, p, n, buf, size, 0, info),
+        }(n > maximum)
+    },
+    (6, _, _, _, _, _, 0, _, _, _, _, _, _) => Err(12),
+    (6, fd, _, _, _, ms, n, _, _, out, peer, info, buf) => receive(
+        start(ms, buf)?,
+        fd,
+        out,
+        n,
+        0,
+        peer,
+        info
+    ),
+    (8, fd, _, _, _, ms, n, _, _, out, peer, info, buf) => receive(
+        start(ms, buf)?,
+        fd,
+        out,
+        n,
+        buf,
+        peer,
+        info
+    ),
+    (_, _, _, _, _, _, _, _, _, _, _, _, _) => Err(2),
+}
+
+configure :: i32 -> usize -> usize -> u32 -> u32 ->{FFI, IO} Result(i32, ()) {
+    (mode, fd, buf, size, ms) => {
+        ready := Os.socketPrepare(fd, buf + 144);
+        match {
+            (false, _) => Err(2),
+            (true, 3) => Ok(()),
+            (true, 0) => {
+                budget := start(ms, buf)?;
+                match {
+                    (Ok(_)) => Ok(()),
+                    (Err(1)) => {
+                        _ := wait(budget, fd, true)?;
+                        match {
+                            (true) => Ok(()),
+                            (false) => Err(5),
+                        }(Os.socketConnected(fd, buf + 144))
+                    },
+                    (_) => Err(5),
+                }(Os.socketConnect(fd, buf, size))
+            },
+            (true, _) => match {
+                (false) => Err(3),
+                (true) => match {
+                    (true) => Ok(()),
+                    (false) => Err(4),
+                }(mode != 1 || Os.socketListen(fd)),
+            }(Os.socketBind(fd, buf, size)),
+        }(ready, mode)
+    },
+}
+
+open :: i32 -> usize -> usize -> usize -> u16 -> u32 -> usize ->{FFI, IO} Result(i32, usize) {
+    (mode, parent, host, n, port, ms, buf) => {
+        (fd, size) := match {
+            (3) => Ok((accept(start(ms, buf)?, parent)?, 0)),
+            (_) => {
+                size := Ip.address(host, n, port, buf, Os.v6())?;
+                kind := match {
+                    (2) => 2,
+                    (_) => 1,
+                }(mode);
+                fd := Option.toResult(2, Os.socketOpen(Ram.half(buf), kind))?;
+                Ok((fd, size))
+            },
+        }(mode)?;
+        match {
+            (Err(e)) => {
+                _ := Os.socketClose(fd);
+                Err(e)
+            },
+            (Ok(())) => Ok(fd),
+        }(configure(mode, fd, buf, size, ms))
+    },
+}
+
+remaining :: Budget ->{FFI, IO} Result(i32, usize) {
+    (Budget(t, ms, work)) => {
+        now := Option.toResult(8, Os.clock(true, work + 32))?;
+        elapsed := saturatingSub(now, t) / 1000000;
+        Ok(saturatingSub(ms, elapsed))
+    },
+}
+
+retry :: Budget ->{FFI, IO} Result(i32, ()) {
+    (budget) => match {
+        (0) => Err(7),
+        (_) => Ok(()),
+    }(remaining(budget)?),
+}
+
+@tailrec
+wait :: Budget -> usize -> bool ->{FFI, IO} Result(i32, ()) {
+    (Budget(t, ms, work), fd, writing) => {
+        budget := Budget(t, ms, work);
+        timeout := match {
+            (n) if (n > 2147483647) => 2147483647,
+            (n) => Int.wrapCast(n),
+        }(remaining(budget)?);
+        match {
+            (Ok(n)) if (n > 0) => Ok(()),
+            (Err(e)) if (e != 2) => Err(15),
+            (_) => {
+                _ := retry(budget)?;
+                wait(budget, fd, writing)
+            },
+        }(Os.socketPoll(fd, writing, timeout, work))
+    },
+}
+
+@tailrec
+accept :: Budget -> usize ->{FFI, IO} Result(i32, usize) {
+    (budget, parent) => {
+        _ := wait(budget, parent, false)?;
+        match {
+            (Ok(fd)) => Ok(fd),
+            (Err(3)) => Err(6),
+            (_) => {
+                _ := retry(budget)?;
+                accept(budget, parent)
+            },
+        }(Os.socketAccept(parent))
+    },
+}

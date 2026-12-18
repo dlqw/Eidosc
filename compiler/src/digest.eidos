@@ -1,0 +1,178 @@
+// Unkeyed BLAKE3, 32-byte output, for compatibility with Eidos.lock.
+// The compiler hashes a concatenation of length-prefixed UTF-8 strings;
+// a child package contributes its 32 raw digest bytes, without a prefix.
+pub addText :: Array(u8) -> Text -> Array(u8) {
+    (input, s) => {
+        length: u64 = Int.wrapCast(Text.byteLength(s));
+        fold(Array.append, fold(Array.append, input, Int.toBytesLE(length)), Text.bytes(s))
+    },
+}
+
+rotate :: u32 -> usize -> u32 {
+    (x, n) => Int.bitOr(Int.shiftRight(x, n), Int.shiftLeft(x, 32 - n)),
+}
+
+mix :: u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) {
+    (a, b, c, d, x, y) => {
+        s := a + b + x;
+        t := rotate(Int.bitXor(d, s), 16);
+        u := c + t;
+        v := rotate(Int.bitXor(b, u), 12);
+        nextA := s + v + y;
+        nextD := rotate(Int.bitXor(t, nextA), 8);
+        nextC := u + nextD;
+        nextB := rotate(Int.bitXor(v, nextC), 7);
+        (nextA, nextB, nextC, nextD)
+    },
+}
+
+getWord :: Array(u32) -> usize -> u32 {
+    (xs, i) => Array.get(xs, i) orelse 0,
+}
+
+round :: Array(u32) -> Array(u32) -> Array(u32) {
+    (s, m) => {
+        (a, e, i, n) := mix(
+            getWord(s, 0),
+            getWord(s, 4),
+            getWord(s, 8),
+            getWord(s, 12),
+            getWord(m, 0),
+            getWord(m, 1)
+        );
+        (b, f, j, o) := mix(
+            getWord(s, 1),
+            getWord(s, 5),
+            getWord(s, 9),
+            getWord(s, 13),
+            getWord(m, 2),
+            getWord(m, 3)
+        );
+        (c, g, k, p) := mix(
+            getWord(s, 2),
+            getWord(s, 6),
+            getWord(s, 10),
+            getWord(s, 14),
+            getWord(m, 4),
+            getWord(m, 5)
+        );
+        (d, h, l, q) := mix(
+            getWord(s, 3),
+            getWord(s, 7),
+            getWord(s, 11),
+            getWord(s, 15),
+            getWord(m, 6),
+            getWord(m, 7)
+        );
+        (a0, b1, c2, d3) := mix(a, f, k, q, getWord(m, 8), getWord(m, 9));
+        (a1, b2, c3, d0) := mix(b, g, l, n, getWord(m, 10), getWord(m, 11));
+        (a2, b3, c0, d1) := mix(c, h, i, o, getWord(m, 12), getWord(m, 13));
+        (a3, b0, c1, d2) := mix(d, e, j, p, getWord(m, 14), getWord(m, 15));
+        [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3]
+    },
+}
+
+@tailrec
+rounds :: Array(u32) -> Array(u32) -> usize -> Array(u32) {
+    (s, m, 1) => {
+        xs := round(s, m);
+        map(i => Int.bitXor(getWord(xs, i), getWord(xs, i + 8)), [0, 1, 2, 3, 4, 5, 6, 7])
+    },
+    (s, m, n) => {
+        shuffled := map(getWord(m), [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]);
+        rounds(round(s, m), shuffled, n - 1)
+    },
+}
+
+iv :: () -> Array(u32) {
+    () => [
+        1779033703,
+        3144134277,
+        1013904242,
+        2773480762,
+        1359893119,
+        2600822924,
+        528734635,
+        1541459225
+    ],
+}
+
+compress :: Array(u32) -> Array(u32) -> usize -> usize -> u32 -> Array(u32) {
+    (cv, block, counter, size, flags) => {
+        tail := [
+            1779033703,
+            3144134277,
+            1013904242,
+            2773480762,
+            Int.wrapCast(counter),
+            Int.wrapCast(Int.shiftRight(counter, 32)),
+            Int.wrapCast(size),
+            flags
+        ];
+        rounds(fold(Array.append, cv, tail), block, 7)
+    },
+}
+
+byte :: Array(u8) -> usize -> u32 {
+    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+}
+
+load :: Array(u8) -> usize -> usize -> u32 {
+    (xs, pos, i) => {
+        j := pos + i * 4;
+        byte(xs, j) + Int.shiftLeft(byte(xs, j + 1), 8) + Int.shiftLeft(byte(xs, j + 2), 16) + Int.shiftLeft(
+            byte(xs, j + 3),
+            24
+        )
+    },
+}
+
+@tailrec
+chunk :: Array(u8) -> usize -> usize -> Array(u32) -> u32 -> Array(u32) {
+    (xs, pos, size, cv, root) => {
+        block := map(load(xs, pos), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        first := match {
+            (0) => 1,
+            (_) => 0,
+        }(pos % 1024);
+        match {
+            (true) => compress(cv, block, pos / 1024, size, first + 2 + root),
+            (false) => chunk(
+                xs,
+                pos + 64,
+                size - 64,
+                compress(cv, block, pos / 1024, 64, first),
+                root
+            ),
+        }(size <= 64)
+    },
+}
+
+@tailrec
+split :: usize -> usize -> usize {
+    (size, n) if (n <= (size - 1) / 2) => split(size, n * 2),
+    (_, n) => n,
+}
+
+subtree :: Array(u8) -> usize -> usize -> u32 -> Array(u32) {
+    (xs, pos, size, root) if (size <= 1024) => chunk(xs, pos, size, iv(), root),
+    (xs, pos, size, root) => {
+        n := split(size, 1024);
+        left := subtree(xs, pos, n, 0);
+        right := subtree(xs, pos + n, size - n, 0);
+        compress(iv(), fold(Array.append, left, right), 0, 64, 4 + root)
+    },
+}
+
+pub hash :: Array(u8) -> Array(u8) {
+    (xs) => Array.flatMap(Int.toBytesLE, subtree(xs, 0, Array.size(xs), 8)),
+}
+
+pub hex :: Array(u8) -> Text {
+    (bytes) => {
+        digits := Text.bytes("0123456789abcdef");
+        digit := fn(index) { Array.get(digits, Int.wrapCast(index)) orelse 0 };
+        encoded := Array.flatMap(c => [digit(c / 16), digit(c % 16)], bytes);
+        Text.fromBytes(encoded) orelse ""
+    },
+}

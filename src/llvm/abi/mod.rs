@@ -171,13 +171,25 @@ impl Signature {
         self.result.export_result(out);
         out.push_str("}\n")
     }
-    fn import(&self, out: &mut String, external: &str, internal: &str) {
+    fn import(
+        &self,
+        out: &mut String,
+        external: &str,
+        internal: &str,
+        slot: Option<&str>,
+        indirect: bool,
+    ) {
+        let target = if slot.is_some() || indirect {
+            "%method".to_string()
+        } else {
+            format!("@{external}")
+        };
         let decl = format!(
-            "{} @{external}({})",
+            "{} {target}({})",
             self.result.result_decl(),
             self.c_params()
         );
-        let args = self
+        let mut args = self
             .params
             .iter()
             .enumerate()
@@ -191,12 +203,36 @@ impl Signature {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        if indirect {
+            args.insert_str(
+                0,
+                if args.is_empty() {
+                    "i64 %address"
+                } else {
+                    "i64 %address, "
+                },
+            );
+        } else if slot.is_none() {
+            writeln!(out, "declare {decl}").unwrap();
+        }
         writeln!(
             out,
-            "declare {decl}\ndefine internal {} @{internal}({args}) {{",
+            "define internal {} @{internal}({args}) {{",
             self.result.repr
         )
         .unwrap();
+        if indirect {
+            out.push_str("  %method = inttoptr i64 %address to ptr\n");
+        } else if let Some(index) = slot {
+            writeln!(
+                out,
+                r#"  %object = inttoptr i64 %c0 to ptr
+  %table = load ptr, ptr %object, align 8
+  %slot = getelementptr ptr, ptr %table, i64 {index}
+  %method = load ptr, ptr %slot, align 8"#
+            )
+            .unwrap();
+        }
         if matches!(self.result.mode, Mode::Indirect { .. }) {
             writeln!(out, "  %sret = alloca {}, align 16", self.result.repr).unwrap();
         }
@@ -216,21 +252,40 @@ impl Signature {
 impl Backend<'_> {
     pub(super) fn boundary(&mut self, n: &str, t: &Ty, internal: &str) -> Result<()> {
         let head = &self.world.functions[n].head;
-        let sig = Signature::new(self, t, head.at)?;
+        // A raw function pointer is not an argument of the native callee.
+        // A vtable receiver, on the other hand, is also the first argument.
+        let indirect = head.has("indirect");
+        let signature;
+        let t = if indirect {
+            signature = t.split(1).1;
+            &signature
+        } else {
+            t
+        };
+        let mut sig = Signature::new(self, t, head.at)?;
+        if head.has("byRef") {
+            // Pass record inputs as pointers to copies valid for this call only.
+            for (arg, value) in t.split(usize::MAX).0.iter().zip(&mut sig.params) {
+                if layout::record(self.world, arg).is_some() {
+                    value.mode = Mode::Indirect { byval: false };
+                }
+            }
+        }
+        let slot = head.attrs.get("vtable").map(|a| a[0].as_str());
         let import = matches!(self.world.names[n].origin, Origin::Foreign);
         let external = if import {
             head.name.clone()
         } else {
             format!("ed_{}", n.replace('.', "__"))
         };
-        if !self.symbols.insert(external.clone()) {
+        if !indirect && slot.is_none() && !self.symbols.insert(external.clone()) {
             return Err(unsupported(
                 head.at,
                 format!("duplicate C symbol {external}"),
             ));
         }
         if import {
-            sig.import(&mut self.output, &external, internal)
+            sig.import(&mut self.output, &external, internal, slot, indirect)
         } else {
             sig.export(&mut self.output, &external, internal)
         }

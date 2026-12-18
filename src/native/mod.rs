@@ -160,21 +160,26 @@ impl World {
             let signature = self.entry_signature(key)?;
             let out = signature.split(1).1;
             let name = genr.function(key, &signature);
-            let action = if out == Ty::unit() {
-                format!("{name}(());")
-            } else if let Ty::Forall(_, body) = &out {
-                if matches!(**body, Ty::Fn(..)) {
-                    format!("let _ = {name}(());println!(\"<function>\");")
-                } else {
-                    if let Some(witness) = genr.rank.display_witness(self, &out, 0)? {
-                        genr.rank.require(&out, &[witness], 0)?;
-                    }
-                    format!("println!(\"{{:?}}\",{name}(()).0);")
-                }
+            if out == Ty::name("Process.Status") {
+                let ty = genr.rust_ty(&out);
+                writeln!(genr.out, "fn main()->std::process::ExitCode {{ let {ty}::StatusCode(code)={name}(()); std::process::ExitCode::from(code) }}").unwrap();
             } else {
-                format!("println!(\"{{:?}}\",{name}(()));")
-            };
-            writeln!(genr.out, "fn main(){{{action}}}").unwrap();
+                let action = if out == Ty::unit() {
+                    format!("{name}(());")
+                } else if let Ty::Forall(_, body) = &out {
+                    if matches!(**body, Ty::Fn(..)) {
+                        format!("let _ = {name}(());println!(\"<function>\");")
+                    } else {
+                        if let Some(witness) = genr.rank.display_witness(self, &out, 0)? {
+                            genr.rank.require(&out, &[witness], 0)?;
+                        }
+                        format!("println!(\"{{:?}}\",{name}(()).0);")
+                    }
+                } else {
+                    format!("println!(\"{{:?}}\",{name}(()));")
+                };
+                writeln!(genr.out, "fn main(){{{action}}}").unwrap();
+            }
         }
         while let Some((n, t)) = genr.pending.pop() {
             if !self.names[&n].ty.vars().is_empty() {
@@ -285,6 +290,20 @@ impl Native<'_> {
     }
     fn emit_fn(&mut self, n: &str, t: &Ty) -> Result<()> {
         let f = &self.w.functions[n];
+        if f.head.has("vtable") || f.head.has("byRef") || f.head.has("indirect") {
+            return Err(crate::ast::Error::new(
+                "E600",
+                f.head.at,
+                "native indirect bindings require LLVM",
+            ));
+        }
+        if f.head.address_declaration() || f.head.has("host") {
+            return Err(crate::ast::Error::new(
+                "E600",
+                f.head.at,
+                "native storage and host services require freestanding LLVM",
+            ));
+        }
         let sym = &self.w.names[n];
         let name = self.jobs[&(n.into(), t.clone())].clone();
         let (params, result) = t.split(sym.arity);
@@ -400,7 +419,10 @@ impl Native<'_> {
             "#empty" => "std::convert::Infallible".into(),
             "Text" => "String".into(),
             "File.Reader" | "File.Writer" => "Arc<std::sync::Mutex<std::fs::File>>".into(),
-            "Async.Shared" => format!("Arc<std::sync::Mutex<Option<{}>>>", self.rust_ty(xs[0])),
+            "Async.Shared" => format!(
+                "Arc<(std::sync::Mutex<Option<{}>>,std::sync::Condvar)>",
+                self.rust_ty(xs[0])
+            ),
             "Builder" => format!("Arc<std::sync::Mutex<Vec<{}>>>", self.rust_ty(xs[0])),
             "dyn" => self.dyn_type(t),
             "Mask" => format!("Simd<bool,{}>", xs[0]),

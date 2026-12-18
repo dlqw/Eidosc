@@ -1,0 +1,231 @@
+// Print the resolved syntax after expansion. Internal binder names remain
+// visible so macro hygiene and the evaluated values can be inspected.
+group :: Text -> Array(Text) -> Text -> Text {
+    (open, xs, close) => Text.concat([open, Text.join(", ", xs), close]),
+}
+
+tuple :: Array(Text) -> Text {
+    (xs) => group("(", xs, ")"),
+}
+
+constructor :: Text -> Array(Text) -> Text {
+    (name, xs) if (Array.isEmpty(xs)) => name,
+    (name, xs) => Text.concat([name, tuple(xs)]),
+}
+
+constant :: Typed.Constant -> Text {
+    (Typed.Data(t, op, items)) => {
+        xs := map(constant, items);
+        match {
+            (Ir.Literal(s)) => s,
+            (Ir.Construct(k, _)) => constructor(k, xs),
+            (Ir.Tuple) => tuple(xs),
+            (Ir.Elements) => group("[", xs, "]"),
+            (Ir.Vector) => group(Text.concat([Ty.root(t), "(["]), xs, "])"),
+            (_) => show(op),
+        }(op)
+    },
+}
+
+value :: Array(Text) -> usize -> Text {
+    (xs, i) => Array.get(xs, i) orelse "",
+}
+
+body :: Array(Text) -> Text {
+    (xs) => {
+        n := Array.size(xs);
+        last := value(xs, n - 1);
+        fold(
+            fn(t, s) { Text.concat(["{ ", s, "; ", t, " }"]) },
+            last,
+            Array.reverse(Array.take(n - 1, xs))
+        )
+    },
+}
+
+local :: Catalog.World -> Text -> Text {
+    (world, name) if (
+        Text.startsWith("#", name) == false && Option.isSome(Catalog.get(world, name))
+    ) => Text.concat(["#local:", name]),
+    (_, name) => name,
+}
+
+reference :: Catalog.World -> Array(Text) -> Text -> Text {
+    (world, locals, name) if (Array.any(n => n == name, locals)) => local(world, name),
+    (_, _, name) => name,
+}
+
+// Method syntax evaluates the receiver once, before the arguments.
+@tailrec
+dot :: Array(u8) -> usize -> usize {
+    (bytes, pos) => {
+        i := Lexer.following(bytes, pos);
+        match {
+            (Some(41)) => dot(bytes, i + 1),
+            (_) => i,
+        }(Array.get(bytes, i))
+    },
+}
+
+temporary :: Library.Decl -> Tree.Node -> Text {
+    (Library.Decl(_, Project.Unit(_, _, base, Source.Buffer(_, _, bytes, _), _), _, _), lhs) => Text.concat(
+        ["#source", show(base + dot(bytes, Tree.end(lhs) % 4294967296))]
+    ),
+}
+
+statement :: Catalog.World -> Typed.Definition -> (Array(Text), Array(Text)) -> Tree.Node -> (
+    Array(Text),
+    Array(Text)
+) {
+    (world, def, (locals, rows), item) => {
+        line := render(world, def, locals, item);
+        after := match {
+            (Tree.Let) => Groups.bound(locals, Kind.child(item, 0)),
+            (_) => locals,
+        }(Tree.form(item));
+        (after, Array.append(rows, line))
+    },
+}
+
+render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text {
+    (world, def, locals, Tree.Node(Tree.Block, _, _, _, children)) => {
+        (_, rows) := fold(statement(world, def), (locals, []), children);
+        body(rows)
+    },
+    (world, _, _, Tree.Node(Tree.Bind, _, _, name, _)) => local(world, name),
+    (world, _, locals, Tree.Node(Tree.Variable, _, _, name, _)) => reference(world, locals, name),
+    (world, def, locals, Tree.Node(form, i, j, name, children)) => {
+        scope := match {
+            (Tree.Branch, Some(pattern)) => Groups.bound(locals, pattern),
+            (_, _) => locals,
+        }(form, Array.get(children, 0));
+        xs := map(render(world, def, scope), children);
+        a := value(xs, 0);
+        b := value(xs, 1);
+        match {
+            (Tree.Constructor) => constructor(name, xs),
+            (Tree.ArgumentList) => tuple(xs),
+            (Tree.TuplePattern) => tuple(xs),
+            (Tree.Tuple) => tuple(xs),
+            (Tree.ArrayLiteral) => group("[", xs, "]"),
+            (Tree.Lambda) => group("match { ", xs, " }"),
+            (Tree.Let) => Text.concat([a, " := ", value(xs, Array.size(xs) - 1)]),
+            (Tree.Branch) if (Array.size(xs) == 3) => Text.concat(
+                [a, " if (", b, ") => ", value(xs, 2)]
+            ),
+            (Tree.Branch) => Text.concat([a, " => ", b]),
+            (Tree.Guard) => a,
+            (Tree.Infix) => Text.concat(["(", a, " ", name, " ", b, ")"]),
+            (Tree.Try) => Text.concat([a, "?"]),
+            (Tree.Negate) => Text.concat(["(0 - ", a, ")"]),
+            (Tree.Unsafe) => Text.concat(["unsafe { ", a, " }"]),
+            (Tree.Quote) => Text.concat(["quote { ", a, " }"]),
+            (Tree.Splice) => Text.concat(["$", name]),
+            (Tree.Group) => Text.concat(["{ ", Text.join(" ", xs), " }"]),
+            (Tree.Call) => Text.concat([a, tuple(Array.drop(1, xs))]),
+            (Tree.MethodCall) => {
+                lhs := Array.get(children, 0) orelse Tree.Node(Tree.Variable, i, j, "", []);
+                temp := temporary(Typed.decl(def), lhs);
+                call := reference(world, locals, name);
+                Text.concat(
+                    [
+                        "{ ",
+                        temp,
+                        " := ",
+                        a,
+                        "; ",
+                        call,
+                        tuple(Array.append(Array.drop(1, xs), temp)),
+                        " }"
+                    ]
+                )
+            },
+            (Tree.MacroCall) => match {
+                (Some(x)) => constant(x),
+                (None) => Text.concat(["@", name, tuple(xs)]),
+            }(Typed.constant(def, Tree.Node(form, i, j, name, children))),
+            (_) => name,
+        }(form)
+    },
+}
+
+definition :: Catalog.World -> (Text, Typed.Definition) -> Option(Text) {
+    (world, (k, def)) => {
+        arms := Catalog.branches(Typed.node(def));
+        name := match {
+            (true) => Text.slice(k, 6, Text.byteLength(k)) orelse k,
+            (false) => k,
+        }(Text.startsWith("#impl.", k));
+        signature := match {
+            (Some(symbol)) => Catalog.scheme(symbol),
+            (None) => Signatures.generalize(Typed.signature(def), Typed.bounds(def)),
+        }(Catalog.get(world, k));
+        match {
+            (true) => None,
+            (false) => {
+                lines := map(arm => Text.concat(["    ", render(world, def, [], arm), ",\n"]), arms);
+                Some(
+                    Text.concat(
+                        [
+                            name,
+                            " :: ",
+                            Signatures.render(signature),
+                            " {\n",
+                            Text.concat(lines),
+                            "}\n\n"
+                        ]
+                    )
+                )
+            },
+        }(Array.isEmpty(arms))
+    },
+}
+
+order :: usize -> Catalog.Instance -> (Text, Text) {
+    (i, instance) => (Ty.describe(Instances.head(instance)), Text.concat(["#", show(i), ":"])),
+}
+
+sortKey :: Dict.Map(Text, Text) -> (Text, Typed.Definition) -> Text {
+    (instances, (key, def)) if (Text.startsWith("#impl.", key)) => {
+        method := Tree.value(Typed.node(def));
+        head := Text.slice(key, 6, Text.byteLength(key) - Text.byteLength(method) - 1) orelse "";
+        Text.concat([Dict.get(instances, head) orelse key, method])
+    },
+    (_, (key, _)) => key,
+}
+
+callback :: Text -> bool {
+    (name) => name == "Callback.withRegistered" || name == "Callback.withScoped" || name == "Callback.invokeScoped",
+}
+
+helpers :: (bool, bool) -> (Text, Typed.Definition) -> (bool, bool) {
+    (flags, (_, def)) if (Library.origin(Typed.decl(def)) == Library.Standard) => flags,
+    ((graph, cb), (_, def)) => {
+        refs := Groups.references([], [], Typed.node(def));
+        (graph || Array.any(Text.startsWith("Graph."), refs), cb || Array.any(callback, refs))
+    },
+}
+
+pub describe :: Groups.Checked -> Text {
+    (Groups.Checked(world, defs)) => {
+        entries := Dict.entries(defs);
+        (graph, cb) := fold(helpers, (false, false), entries);
+        orders := Array.mapIndexed(order, Catalog.instances(world));
+        keys := fold(
+            match {
+                (m, (name, label)) => Dict.insert(m, name, label),
+            },
+            Dict.empty(),
+            orders
+        );
+        active := filter(
+            match {
+                ((k, _)) if (Text.startsWith("#graph.", k)) => graph,
+                ((k, _)) if (callback(k)) => cb,
+                (_) => true,
+            },
+            entries
+        );
+        Text.concat(Array.filterMap(definition(world), Array.sortBy(sortKey(keys), active)))
+    },
+}

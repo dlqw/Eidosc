@@ -44,22 +44,28 @@ fn run(items: Vec<Value>) -> Vec<Value> {
         .iter()
         .map(|v| frame(&v.to_string()))
         .collect::<String>();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_eidosc"))
+    run_bytes(input.into_bytes(), true)
+}
+
+fn run_bytes(input: Vec<u8>, success: bool) -> Vec<Value> {
+    let exe = std::env::var_os("EIDOS_TEST_NATIVE")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into());
+    let mut child = Command::new(exe)
         .arg("lsp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    let mut send = child.stdin.take().unwrap();
+    // Read and write concurrently. The bounded server queue must also work
+    // when a sequence of live edits fills both operating system pipes.
+    let writer = std::thread::spawn(move || send.write_all(&input));
     let result = child.wait_with_output().unwrap();
-    assert!(
+    writer.join().unwrap().unwrap();
+    assert_eq!(
         result.status.success(),
+        success,
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
@@ -362,13 +368,11 @@ fn malformed_json_and_unsupported_methods_do_not_break_framing() {
     ] {
         input += &frame(&item.to_string());
     }
-    let mut bytes = vec![];
-    assert!(eidosc::lsp::serve(input.as_bytes(), &mut bytes).unwrap());
-    let output = messages(&bytes);
+    let output = run_bytes(input.into_bytes(), true);
     assert_eq!(output[0]["error"]["code"], -32700);
     assert_eq!(output[1]["error"]["code"], -32002);
     assert_eq!(output[3]["error"]["code"], -32601);
-    assert!(!eidosc::lsp::serve(frame(&exit().to_string()).as_bytes(), vec![]).unwrap());
+    assert!(run_bytes(frame(&exit().to_string()).into_bytes(), false).is_empty());
 }
 
 fn checked_position(version: &str, pos: &Value) -> (usize, usize) {
@@ -443,9 +447,7 @@ fn incomplete_unicode_edits_keep_diagnostics_in_their_own_snapshot() {
         .iter()
         .map(|v| frame(&v.to_string()))
         .collect::<String>();
-    let mut bytes = vec![];
-    assert!(eidosc::lsp::serve(framed.as_bytes(), &mut bytes).unwrap());
-    let replies = messages(&bytes);
+    let replies = run_bytes(framed.into_bytes(), true);
     let reports = replies
         .iter()
         .filter(|v| v["method"] == "textDocument/publishDiagnostics")
@@ -587,6 +589,78 @@ fn delimiter_recovery_preserves_the_enclosing_module_and_its_siblings() {
             .map(|s| s["name"].as_str().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(names, ["M", "M.bad", "M.next", "main"], "{src}");
+    }
+}
+
+#[test]
+fn failed_incremental_changes_keep_text_and_version_until_a_valid_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("unsaved one.eidos");
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let src = "// 🌙\r\nmain::()=>1;";
+    let change = |version, changes| {
+        rpc(
+            -1,
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":version},"contentChanges":changes
+            }),
+        )
+    };
+    let warning = "choose :: bool -> i32 { (_) => 1, (true) => 2 }";
+    let items = run(vec![
+        init(),
+        open(&uri, src),
+        change(
+            2,
+            json!([{"text":"// 🌙"},{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"text":"!"}]),
+        ),
+        request(1, "formatting", &uri, 0),
+        change(2, json!([{"text":warning}])),
+        change(1, json!([{"text":"old"}])),
+        rpc(
+            -1,
+            "textDocument/didClose",
+            json!({"textDocument":{"uri":uri}}),
+        ),
+        stop(),
+        exit(),
+    ]);
+    assert!(items.iter().any(|x| {
+        x["method"] == "window/logMessage"
+            && x["params"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("surrogate")
+    }));
+    assert_eq!(
+        response(&items, 1)[0]["newText"],
+        eidosc::format_source(src).unwrap()
+    );
+    let notes = items
+        .iter()
+        .filter(|x| x["method"] == "textDocument/publishDiagnostics")
+        .map(|x| &x["params"])
+        .collect::<Vec<_>>();
+    assert_eq!(notes.len(), 3, "{items:?}");
+    assert_eq!(notes[0]["version"], 1);
+    assert_eq!(notes[1]["version"], 2);
+    assert_eq!(notes[1]["diagnostics"][0]["code"], "W103");
+    assert_eq!(notes[1]["diagnostics"][0]["severity"], 2);
+    assert_eq!(notes[2]["diagnostics"], json!([]));
+    assert!(notes[2].get("version").is_none());
+    assert!(!path.exists());
+}
+
+#[test]
+fn malformed_headers_are_rejected_before_allocating_the_body() {
+    for frame in [
+        "Content-Length: 4\r\nContent-Length: 4\r\n\r\nnull",
+        "Content-Length: 67108865\r\n\r\n",
+        "Content-Type: application/json\r\n\r\n",
+        "Content-Length: 8\r\n\r\nnull",
+    ] {
+        assert!(run_bytes(frame.as_bytes().to_vec(), false).is_empty());
     }
 }
 

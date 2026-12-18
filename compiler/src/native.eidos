@@ -1,0 +1,426 @@
+// Every definition has an explicit physical frame. Requests for helpers
+// can recursively introduce new requests. Definitions go into the module
+// only after their bodies have been generated successfully.
+literal :: Llvm.Code -> usize -> Text -> Llvm.Code {
+    (code, d, s) => {
+        (next, id) := Llvm.text(code, s);
+        Llvm.assign(next, d, ["freeze ptr ", id])
+    },
+}
+
+instruction :: Llvm.Frame -> Dict.Map(usize, Ir.Instruction) -> Llvm.Code -> Ir.Instruction -> bool -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, reducers, code, Ir.Instruction(at, d, op, xs, unused), tail) => {
+        x := Llvm.arg(xs, 0);
+        t := Llvm.physical(f, d);
+        repr := Llvm.repr(f, d);
+        match {
+            (_) if (Dict.contains(reducers, d)) => Ok(
+                LlvmData.inline(code, Llvm.reg(d), repr, None, false, map(Llvm.operand(f), xs))
+            ),
+            (Ir.Direct(c)) if (Folds.loop(c) != None && Dict.contains(reducers, x)) => LlvmLoop.direct(
+                f,
+                code,
+                at,
+                d,
+                c,
+                xs,
+                Option.toResult(Ir.Invalid(at, "missing reducer"), Dict.get(reducers, x))?
+            ),
+            (Ir.Literal(s)) if (Ty.root(t) == "Text") => Ok(literal(code, d, Value.unquote(s))),
+            (Ir.Literal(s)) => Ok(
+                Llvm.assign(code, d, ["freeze ", repr, " ", LlvmNumber.literal(at, t, s)?])
+            ),
+            (Ir.TypeName) => Ok(literal(code, d, Ty.render(Ir.ty(Llvm.body(f), x)))),
+            (Ir.Pack(dict)) => LlvmDynamic.pack(f, code, at, d, x, dict),
+            (Ir.Elements) => LlvmArrays.literal(f, code, d, xs),
+            (Ir.Tuple) => Ok(
+                LlvmData.inline(code, Llvm.reg(d), repr, None, false, map(Llvm.operand(f), xs))
+            ),
+            (Ir.Vector) => Ok(
+                LlvmData.inline(code, Llvm.reg(d), repr, None, true, map(Llvm.operand(f), xs))
+            ),
+            (Ir.Construct(name, reuse)) => LlvmData.construct(
+                f,
+                code,
+                at,
+                d,
+                name,
+                reuse,
+                map(Llvm.operand(f), xs)
+            ),
+            (Ir.Project(tag, i)) => LlvmData.project(f, code, at, d, x, tag, i),
+            (Ir.Binary(opcode)) => LlvmMath.binary(f, code, at, d, opcode, x, Llvm.arg(xs, 1)),
+            (Ir.Negate) if (Constraints.floating(LlvmNumber.element(t))) => Ok(
+                Llvm.assign(code, d, ["fneg ", Llvm.param(f, x)])
+            ),
+            (Ir.Negate) => Ok(
+                Llvm.assign(code, d, ["sub ", repr, " zeroinitializer, ", Llvm.reg(x)])
+            ),
+            (Ir.Widen) if (Llvm.repr(f, x) == repr) => Ok(
+                Llvm.assign(code, d, ["freeze ", Llvm.param(f, x)])
+            ),
+            (_) => LlvmCalls.emit(f, code, Ir.Instruction(at, d, op, xs, unused), tail),
+        }(op)
+    },
+}
+
+body :: Llvm.Context -> Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, name, source, mask) => {
+        item := Option.toResult(
+            Ir.Invalid(0, "unplanned definition"),
+            NativeLoans.lookup(Llvm.loans(ctx), source)
+        )?;
+        reducers := match {
+            (NativePlan.Definition(_, _, b)) => Folds.loops(Llvm.moduleOf(ctx), b),
+        }(item);
+        base := Llvm.frame(ctx, name, mask, item, Adapters.empty(), reducers)?;
+        (f, prepared) := SharedCode.prepare(base, item, code);
+        (start, plan) := DebugFlow.prepare(f, item, prepared)?;
+        traced := MemoryReport.enter(f, item, start);
+        done := LlvmFlow.function(plan, f, traced, reducers, instruction(f, reducers))?;
+        Ok(Llvm.withTrace(done, MemoryTrace.leave(Llvm.trace(done))))
+    },
+}
+
+definition :: Llvm.Context -> Llvm.Code -> NativePlan.Definition -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, NativePlan.Definition(name, _, _)) => body(ctx, code, name, name, []),
+}
+
+helper :: Llvm.Context -> Llvm.Code -> Text -> Llvm.Request -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, name, Llvm.Prefix(key, sig, held)) => LlvmPrefix.adapter(
+        ctx,
+        code,
+        name,
+        key,
+        sig,
+        held
+    ),
+    (ctx, code, name, Llvm.Loaned(source, mask)) => body(ctx, code, name, source, mask),
+    (ctx, code, name, Llvm.Copy(t)) => NativeRefs.helper(ctx, code, name, t, true),
+    (ctx, code, name, Llvm.Release(t)) => NativeRefs.helper(ctx, code, name, t, false),
+    (ctx, code, name, Llvm.Destroy(t)) => NativeRefs.destroy(ctx, code, name, t),
+    (ctx, code, name, Llvm.Adapter(target, sig, held, n)) => LlvmCalls.adapter(
+        ctx,
+        code,
+        name,
+        target,
+        sig,
+        held,
+        n
+    ),
+    (ctx, code, name, Llvm.Display(t)) => LlvmDisplay.display(ctx, code, name, t),
+    (ctx, code, name, Llvm.PrintStep(t)) => LlvmDisplay.step(ctx, code, name, t),
+    (ctx, code, name, Llvm.ArrayNew(t)) => LlvmArrays.allocator(ctx, code, name, t),
+    (ctx, code, name, Llvm.Push(t)) => LlvmArrays.push(ctx, code, name, t),
+    (ctx, code, name, Llvm.Builtin(c, n)) => LlvmBuiltin.emit(LlvmAbi.Owned, ctx, code, name, c, n),
+    (ctx, code, name, Llvm.Reader(c, n, mode)) => LlvmBuiltin.emit(mode, ctx, code, name, c, n),
+    (ctx, code, name, Llvm.Equal(t)) => LlvmEqual.equal(ctx, code, name, t),
+    (ctx, code, name, Llvm.Compare(t)) => LlvmEqual.step(ctx, code, name, t),
+    (ctx, code, name, Llvm.Transfer(parent, child, slot, i)) => NativeMoves.transfer(
+        ctx,
+        code,
+        name,
+        parent,
+        child,
+        slot,
+        i
+    ),
+    (ctx, code, name, Llvm.Reducer(target, key, types, out, mask, view, position)) => DebugFlow.helper(
+        position,
+        code,
+        c => LlvmLoop.specialized(ctx, c, name, target, key, types, out, mask, view)
+    ),
+    (ctx, code, name, Llvm.Table(dict)) => LlvmDynamic.table(ctx, code, name, dict),
+    (_, _, _, request) => Err(Llvm.failure(0, show(request))),
+}
+
+// Defer graph traversal until all constructors, including partial
+// constructor adapters, have registered their possible payloads.
+deferred :: Llvm.Request -> bool {
+    (Llvm.Compare(_)) => true,
+    (Llvm.PrintStep(_)) => true,
+    (_) => false,
+}
+
+@tailrec
+prepare :: Llvm.Context -> Llvm.Code -> List((Text, Llvm.Request)) -> Result(Ir.Error, Llvm.Code) {
+    (ctx, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace), out), later) => finish(
+        ctx,
+        Llvm.Code(Llvm.Unit(defs, names, later, debug, trace), out)
+    ),
+    (ctx, Llvm.Code(Llvm.Unit(defs, names, Cons((name, r), rest), debug, trace), out), later) => {
+        code := Llvm.Code(Llvm.Unit(defs, names, rest, debug, trace), out);
+        match {
+            (true) => prepare(ctx, code, Cons((name, r), later)),
+            (false) => prepare(ctx, helper(ctx, code, name, r)?, later),
+        }(deferred(r))
+    },
+}
+
+@tailrec
+finish :: Llvm.Context -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (_, Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace), out)) => Ok(
+        Llvm.Code(Llvm.Unit(defs, names, Nil, debug, trace), out)
+    ),
+    (ctx, Llvm.Code(Llvm.Unit(defs, names, Cons((name, request), rest), debug, trace), xs)) => {
+        code := Llvm.Code(Llvm.Unit(defs, names, rest, debug, trace), xs);
+        next := helper(ctx, code, name, request)?;
+        finish(ctx, next)
+    },
+}
+
+entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, NativePlan.Instance(key, sig, env)) => {
+        name := NativePlan.symbol(Llvm.plan(ctx), 0, NativePlan.Instance(key, sig, env))?;
+        (_, out, _) := Ty.split(sig, 1);
+        t := Storage.physical(Llvm.storage(ctx), Adapters.empty(), out);
+        repr := Llvm.ty(ctx, 0, t)?;
+        start := Llvm.emit(
+            code,
+            [
+                "@process.count = internal global i32 0\n@process.vector = internal global ptr null\ndefine i32 @eidos_main(i32 %argc, ptr %argv) {\n  store i32 %argc, ptr @process.count\n  store ptr %argv, ptr @process.vector\n  %result = call fastcc ",
+                repr,
+                " @",
+                name,
+                "({} zeroinitializer)\n"
+            ]
+        );
+        (next, status) := match {
+            ("Process.Status") => {
+                i := Storage.tag(Llvm.storage(ctx), 0, t, "Process.StatusCode")?;
+                body := Llvm.emit(
+                    start,
+                    [
+                        "  %code = extractvalue ",
+                        repr,
+                        " %result, ",
+                        show(i + 1),
+                        ", 0\n  %status = zext i8 %code to i32\n"
+                    ]
+                );
+                Ok((body, "%status"))
+            },
+            (_) if (t == Ty.unit()) => Ok((start, "0")),
+            (_) => {
+                (saved, printer) := Llvm.require(start, Llvm.Display(t));
+                body := Llvm.emit(
+                    saved,
+                    [
+                        "  call void @",
+                        printer,
+                        "(ptr null, ",
+                        repr,
+                        " %result)\n  call i32 @host.putchar(i32 10)\n"
+                    ]
+                );
+                Ok((body, "0"))
+            },
+        }(Ty.root(t))?;
+        released := NativeRefs.reference(ctx, 0, false, t, "%result", next)?;
+        Ok(Llvm.emit(released, ["  ret i32 ", status, "\n}\n"]))
+    },
+}
+
+pub Mode :: union { Program, Module, Free, RuntimeImage }
+
+exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
+    (mode, ctx, code, NativePlan.Instance(k, sig, env)) => {
+        name := NativePlan.symbol(Llvm.plan(ctx), 0, NativePlan.Instance(k, sig, env))?;
+        leaf := Array.get(Array.reverse(Text.split(".", k)), 0) orelse k;
+        external := match {
+            (RuntimeImage) if (
+                Text.startsWith("eidos_", leaf) || Array.any(
+                    s => s == leaf,
+                    ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"]
+                )
+            ) => Ok(leaf),
+            (RuntimeImage) => Err(Ir.Invalid(0, Text.concat(["invalid runtime export ", k]))),
+            (_) => Ok(Text.concat(["ed_", Text.replace(".", "__", k)])),
+        }(mode)?;
+        _ := match {
+            (RuntimeImage) if (external == "eidos_start") => {
+                (args, out, _) := Ty.split(sig, Ty.arity(sig));
+                input := match {
+                    (Targets.Windows) => Ty.unit(),
+                    (_) => Ty.Name("usize"),
+                }(Llvm.target(ctx));
+                Shape.ensure(
+                    0,
+                    "invalid eidos_start signature",
+                    args == [input] && out == Ty.unit()
+                )
+            },
+            (_) => Ok(()),
+        }(mode)?;
+        scratch := match {
+            (Some(sym)) => Boundary.workspace(Catalog.node(sym)) orelse 0,
+            (None) => 0,
+        }(Catalog.get(Llvm.world(ctx), k));
+        _ := Shape.ensure(
+            0,
+            "workspace requires a runtime export",
+            scratch == 0 || mode == RuntimeImage
+        )?;
+        LlvmBoundary.exported(ctx, code, external, name, sig, scratch)
+    },
+}
+
+pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> bool -> usize -> Result(
+    Ir.Error,
+    (Llvm.Code, Array(SimdSource.Need))
+) {
+    (m, target, mode, key, debug, memory, reuse, budget) => {
+        free := mode == Free || mode == RuntimeImage;
+        executable := mode == Program;
+        optimized := ListFusion.optimize(m)?;
+        services := LlvmHost.services(m);
+        _ := Shape.ensure(
+            0,
+            "host services require freestanding LLVM",
+            free || Array.isEmpty(services)
+        )?;
+        (plan, main) := match {
+            (true) => {
+                (p, root) := NativePlan.mainEntry(optimized, key)?;
+                Ok((p, Some(root)))
+            },
+            (false) if (free == false) => Ok(
+                (NativePlan.exposed(optimized, NativePlan.exports(optimized))?, None)
+            ),
+            (false) => {
+                roots := fold(Array.append, NativePlan.exports(optimized), services);
+                _ := Shape.ensure(
+                    0,
+                    "missing exported function or host service",
+                    Array.isEmpty(roots) == false
+                )?;
+                Ok((NativePlan.build(optimized, roots)?, None))
+            },
+        }(executable || (free == false && Dict.contains(Ir.bodies(m), key)))?;
+        storage := Storage.Context(Layout.prepare(Ir.world(m)), NativePlan.tables(plan));
+        loans := NativeLoans.analyze(Storage.of(storage), plan, reuse)?;
+        ctx := Llvm.Context(
+            plan,
+            storage,
+            target,
+            free,
+            mode == RuntimeImage,
+            loans,
+            SharedCode.select(plan, loans, storage, budget)
+        );
+        init := fold(
+            Llvm.snippet,
+            Llvm.withTrace(
+                Llvm.withDebug(Llvm.begin(Llvm.empty()), debug),
+                MemoryTrace.start(memory)
+            ),
+            ["host_standalone.ll", "rc.ll"]
+        );
+        runtime := Llvm.declare(init, "llvm.umul.with.overflow.i64", "{i64, i1}", "i64, i64");
+        code := Array.tryFold(definition(ctx), runtime, NativePlan.definitions(plan))?;
+        wrappers := Array.tryFold(exported(mode, ctx), code, NativePlan.exports(m))?;
+        provided := Array.tryFold(LlvmHost.provide(ctx), wrappers, services)?;
+        start := match {
+            (Some(root)) if (DebugMeta.optimized(debug)) => {
+                b := Option.toResult(Ir.Invalid(0, "missing entry"), Dict.get(Ir.bodies(m), key))?;
+                DebugFlow.helper(
+                    DebugFlow.site(ctx, key, Ir.start(b)),
+                    provided,
+                    c => entry(ctx, c, root)
+                )
+            },
+            (Some(root)) => entry(ctx, provided, root),
+            (None) if (mode == RuntimeImage) => LlvmHost.startup(target, provided),
+            (None) => Ok(provided),
+        }(main)?;
+        all := prepare(ctx, start, Nil)?;
+        rc := match {
+            (true) => "rc_parallel.ll",
+            (false) => "rc_local.ll",
+        }(Llvm.known(all, "async.used"));
+        Ok((Llvm.snippet(all, rc), SimdSource.requirements(plan)))
+    },
+}
+
+resource :: Text -> Dict.Map(Text, Text) -> (Text, Text) ->{IO} Result(Driver.Failure, Text) {
+    (root, defs, (key, _)) if (Text.startsWith("include:", key)) => {
+        file := Text.slice(key, 8, Text.byteLength(key)) orelse "";
+        path := Text.concat([root, "/src/llvm/", file]);
+        source := Result.mapError(Driver.Failure(1), Location.read(path))?;
+        match {
+            ("host_standalone.ll") => Ok(LlvmHost.wrappers(defs, source)),
+            (_) => Ok(source),
+        }(file)
+    },
+    (_, _, (_, value)) => Ok(value),
+}
+
+pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> bool -> usize ->{IO} Result(
+    Driver.Failure,
+    (Text, Array(SimdSource.Need))
+) {
+    (m, target, mode, key, debug, memory, reuse, budget) => {
+        (code, needs) := Result.mapError(
+            match {
+                (Ir.Invalid(at, msg)) => Driver.Failure(
+                    1,
+                    Text.concat(["code generation at ", show(at), ": ", msg])
+                ),
+            },
+            generate(m, target, mode, key, debug, memory, reuse, budget)
+        )?;
+        (unit, functions) := Llvm.finish(code);
+        _ := match {
+            (true) => Console.errorText(MemoryTrace.finish(Llvm.trace(Llvm.begin(unit)))),
+            (false) => true,
+        }(memory);
+        root := Targets.setting("EIDOS_SYSROOT", ".")?;
+        defs := match {
+            (Llvm.Unit(d, _, _, _, _)) => d,
+        }(unit);
+        (types, others) := Array.partition(
+            match {
+                ((k, _)) => k == "include:work.ll",
+            },
+            Dict.entries(defs)
+        );
+        (finalInfo, data) := Array.tryFold(
+            match {
+                ((st, out), (name, value)) => {
+                    text := resource(root, defs, (name, value))?;
+                    match {
+                        (true) => {
+                            label := Text.concat(
+                                ["src/llvm/", Text.slice(name, 8, Text.byteLength(name)) orelse ""]
+                            );
+                            (next, marked) := DebugFlow.annotate(st, (label, 0, 3), text);
+                            Ok((next, Array.append(out, marked)))
+                        },
+                        (false) => Ok((st, Array.append(out, text))),
+                    }(DebugMeta.optimized(st) && Text.startsWith("include:", name))
+                },
+            },
+            (Llvm.debug(Llvm.begin(unit)), []),
+            fold(Array.append, types, others)
+        )?;
+        Ok(
+            (
+                Text.concat(
+                    [
+                        "target triple = \"",
+                        Targets.triple(target),
+                        "\"\n%header = type { i64, ptr, ptr }\n%builder = type { ptr, i64 }\n",
+                        Text.join("\n", data),
+                        "\n",
+                        functions,
+                        DebugMeta.finish(finalInfo)
+                    ]
+                ),
+                needs
+            )
+        )
+    },
+}

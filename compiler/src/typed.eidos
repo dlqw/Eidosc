@@ -1,0 +1,104 @@
+// A span can contain several nested calls with the same first token.
+// Index by the full span and syntactic form within this one definition.
+pub Constant :: union { Data(Ty.Type, Ir.Op, Array(Constant)) }
+
+pub Definition :: union {
+    Definition(
+        Library.Decl,
+        Tree.Node,
+        Ty.Type,
+        Array(Ty.Bound),
+        Dict.Map(usize, Array(Typing.Fact)),
+        Dict.Map(usize, Array((Tree.Node, Constant)))
+    )
+}
+
+record :: Dict.Map(usize, Array(Typing.Fact)) -> Typing.Fact -> Dict.Map(usize, Array(Typing.Fact)) {
+    (m, Typing.Fact(start, end, form, t)) => Dict.insert(
+        m,
+        start,
+        Array.append(Dict.get(m, start) orelse [], Typing.Fact(start, end, form, t))
+    ),
+    (m, Typing.Unreachable(i)) => Dict.insert(
+        m,
+        i,
+        Array.append(Dict.get(m, i) orelse [], Typing.Unreachable(i))
+    ),
+    (m, _) => m,
+}
+
+pub make :: Library.Decl -> Tree.Node -> Ty.Type -> Array(Ty.Bound) -> Array(Typing.Fact) -> Definition {
+    (decl, node, sig, bounds, facts) => Definition(
+        decl,
+        node,
+        sig,
+        bounds,
+        fold(record, Dict.empty(), facts),
+        Dict.empty()
+    ),
+}
+
+pub method :: Ty.Bound -> Text -> Text {
+    (head, name) => Text.concat(["#impl.", Ty.describe(head), ".", name]),
+}
+
+pub typeOf :: Definition -> Tree.Node -> Ty.Type {
+    (Definition(_, _, _, _, byStart, _), node) => {
+        all := Dict.get(byStart, Tree.start(node)) orelse [];
+        fold(
+            match {
+                (_, Typing.Fact(_, last, kind, t)) if (
+                    last == Tree.end(node) && kind == Tree.form(node)
+                ) => t,
+                (prev, _) => prev,
+            },
+            Ty.Hole,
+            all
+        )
+    },
+}
+
+pub methodSite :: Tree.Node -> Tree.Node {
+    (Tree.Node(_, i, j, key, _)) => Tree.Node(Tree.Method, i, j, key, []),
+}
+
+pub openSite :: Tree.Node -> Tree.Node {
+    (Tree.Node(_, i, j, key, _)) => Tree.Node(Tree.Forall, i, j, key, []),
+}
+
+pub signature :: Definition -> Ty.Type {
+    (Definition(_, _, t, _, _, _)) => t,
+}
+
+pub node :: Definition -> Tree.Node {
+    (Definition(_, n, _, _, _, _)) => n,
+}
+
+pub decl :: Definition -> Library.Decl {
+    (Definition(d, _, _, _, _, _)) => d,
+}
+
+pub bounds :: Definition -> Array(Ty.Bound) {
+    (Definition(_, _, _, bs, _, _)) => bs,
+}
+
+pub store :: Definition -> Tree.Node -> Constant -> Definition {
+    (Definition(d, node, sig, bs, types, values), site, item) => {
+        at := Tree.start(site);
+        entries := Array.append(Dict.get(values, at) orelse [], (site, item));
+        Definition(d, node, sig, bs, types, Dict.insert(values, at, entries))
+    },
+}
+
+pub constant :: Definition -> Tree.Node -> Option(Constant) {
+    (Definition(_, _, _, _, _, values), site) => {
+        entries := Dict.get(values, Tree.start(site))?;
+        (_, value) := Array.find(
+            match {
+                ((n, _)) => site == n,
+            },
+            entries
+        )?;
+        Some(value)
+    },
+}

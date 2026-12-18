@@ -143,9 +143,11 @@ impl Machine<'_> {
         if self.constant
             && (matches!(n, "trace" | "print" | "println" | "args")
                 || crate::system::Action::named(n).is_some()
-                || n == "Random.systemSeed"
+                || matches!(n, "Random.systemSeed" | "Process.id" | "Thread.sleepMillis")
+                || crate::hardware::is_operation(n)
                 || n == "Net.request"
                 || n.starts_with("Async.")
+                || n.starts_with("Console.")
                 || n.starts_with("Clock.")
                 || n.starts_with("File.")
                 || n.starts_with("Callback."))
@@ -157,11 +159,21 @@ impl Machine<'_> {
         }
         #[cfg(target_arch = "wasm32")]
         if crate::system::Action::named(n).is_some()
+            || n.starts_with("Console.")
             || n.starts_with("File.")
             || n.starts_with("Clock.")
-            || matches!(n, "Random.systemSeed" | "Net.request")
+            || matches!(
+                n,
+                "Random.systemSeed" | "Net.request" | "Process.id" | "Thread.sleepMillis"
+            )
         {
             return Err(fault(at, &format!("{n} requires a native host")));
+        }
+        if matches!(n, "Memory.rawReserve" | "Memory.rawRelease") {
+            return Err(fault(at, "owned memory blocks require --standalone"));
+        }
+        if crate::hardware::privileged(n) {
+            return Err(fault(at, &format!("{n} requires a bare-metal LLVM target")));
         }
         if let Some(action) = crate::system::Action::named(n) {
             let input = if let [Text(s)] = args { s.as_ref() } else { "" };
@@ -170,7 +182,7 @@ impl Machine<'_> {
             return Ok(match result {
                 Ok(code) => Value::tag(
                     "Ok",
-                    vec![if action == crate::system::Action::Run {
+                    vec![if action.has_status() {
                         Int(i128::from(code), Integer::named("i64").unwrap())
                     } else if action.has_text() {
                         Text(out.into())
@@ -201,6 +213,68 @@ impl Machine<'_> {
                 };
                 optional(Some(self.apply(f, arg.clone(), at, t.parts().1[0])?))
             }
+            ("Process.id", [_]) => Int(std::process::id().into(), Integer::named("u32").unwrap()),
+            ("Thread.sleepMillis", [Int(ms, _)]) => {
+                std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
+                Product(vec![])
+            }
+            ("Cpu.spinHint", [_]) => {
+                std::hint::spin_loop();
+                Product(vec![])
+            }
+            ("Cpu.memoryBarrier", [_]) => {
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                Product(vec![])
+            }
+            ("Console.readBytes", [Int(count, _)]) => {
+                optional(io::console_read(*count as i32).map(byte_array))
+            }
+            ("Console.writeBytes" | "Console.errorBytes", [Array(xs)]) => Bool(io::console_write(
+                n == "Console.errorBytes",
+                &text::bytes_of(xs, at)?,
+            )),
+            ("Async.word", [Shared(slot), Int(op, _), Int(x, _), Int(y, _)]) => {
+                let mut guard = slot.0.lock().unwrap();
+                let Int(old, kind) = *guard else {
+                    return Err(fault(at, "invalid atomic word"));
+                };
+                let next = match *op {
+                    0 => old,
+                    1 => *x,
+                    2 => (old + *x) as u64 as i128,
+                    3 => {
+                        if old == *x {
+                            *y
+                        } else {
+                            old
+                        }
+                    }
+                    4 => {
+                        slot.1.notify_all();
+                        (old + 1) as u64 as i128
+                    }
+                    _ => return Err(fault(at, "invalid atomic operation")),
+                };
+                *guard = Int(next, kind);
+                Int(old, kind)
+            }
+            ("Async.park", [Shared(slot), Int(seen, _), Int(ms, _)]) => {
+                if let Some(e) = self.failure.get() {
+                    return Err(Exit::Error(e.clone()));
+                }
+                let guard = slot.0.lock().unwrap();
+                if matches!(*guard,Int(value,_) if value==*seen) {
+                    drop(
+                        slot.1
+                            .wait_timeout(
+                                guard,
+                                std::time::Duration::from_millis((*ms as u64).min(50)),
+                            )
+                            .unwrap(),
+                    );
+                }
+                Product(vec![])
+            }
             ("Async.fork", [work, body]) => return self.fork(work, body, t, at),
             ("Async.pause", [_]) => {
                 if let Some(e) = self.failure.get() {
@@ -209,9 +283,12 @@ impl Machine<'_> {
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 Product(vec![])
             }
-            ("Async.create", [value]) => Shared(Arc::new(std::sync::Mutex::new(value.clone()))),
+            ("Async.create", [value]) => Shared(Arc::new((
+                std::sync::Mutex::new(value.clone()),
+                std::sync::Condvar::new(),
+            ))),
             ("Async.change", [Shared(slot), f]) => {
-                let mut guard = slot.lock().unwrap();
+                let mut guard = slot.0.lock().unwrap();
                 let Product(mut pair) = self.apply(f.clone(), guard.clone(), at, &pure)? else {
                     return Err(fault(at, "invalid shared state update"));
                 };
@@ -221,12 +298,14 @@ impl Machine<'_> {
             }
             ("Parallel.join", [a, b]) => return self.join(a, b, t, at),
             (
-                "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate",
+                "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate"
+                | "File.tryWithLock",
                 [Text(path), callback],
             ) => {
                 let mode = match n {
                     "File.tryWithRead" => io::Mode::Read,
                     "File.tryWithWrite" => io::Mode::Write,
+                    "File.tryWithLock" => io::Mode::Lock,
                     _ => io::Mode::Create,
                 };
                 let handle = match io::open(path, mode) {

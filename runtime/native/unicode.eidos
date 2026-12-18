@@ -1,0 +1,243 @@
+// Modes 0..3 select NFD, NFC, NFKD and NFKC. The remaining modes
+// perform full folding, default lowercasing and default uppercasing.
+length :: u32 -> usize {
+    (m) if (m <= 1) => UnicodeTables.canonCount(),
+    (m) if (m <= 3) => UnicodeTables.compatCount(),
+    (4) => UnicodeTables.foldCount(),
+    (5) => UnicodeTables.lowerCount(),
+    (_) => UnicodeTables.upperCount(),
+}
+
+table :: u32 -> usize ->{IO} u32 {
+    (m, i) if (m <= 1) => UnicodeTables.canon(i),
+    (m, i) if (m <= 3) => UnicodeTables.compat(i),
+    (4, i) => UnicodeTables.fold(i),
+    (5, i) => UnicodeTables.lower(i),
+    (_, i) => UnicodeTables.upper(i),
+}
+
+@tailrec
+mapping :: u32 -> u32 -> usize -> usize ->{IO} usize {
+    (_, _, lo, hi) if (lo == hi) => 0,
+    (m, c, lo, hi) => {
+        mid := (lo + hi) / 2;
+        match {
+            (v) if (v < c) => mapping(m, c, mid + 1, hi),
+            (v) if (v > c) => mapping(m, c, lo, mid),
+            (_) => Int.wrapCast(table(m, mid * 2 + 1)),
+        }(table(m, mid * 2))
+    },
+}
+
+push :: usize -> usize -> u32 ->{IO} usize {
+    (0, i, _) => i + 1,
+    (out, i, c) => {
+        _ := Ram.putInt(out + i * 4, c);
+        i + 1
+    },
+}
+
+@tailrec
+sequence :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, i, _, 0) => i,
+    (out, i, start, n) => {
+        next := push(out, i, UnicodeTables.pool(start));
+        sequence(out, next, start + 1, n - 1)
+    },
+}
+
+@tailrec
+cased :: usize -> usize ->{IO} bool {
+    (_, 0) => false,
+    (p, n) => {
+        (c, w) := Utf.scalar(p, n) orelse (0, 1);
+        match {
+            (v) if (Int.bitAnd(v, 256) != 0) => cased(p + w, n - w),
+            (v) => Int.bitAnd(v, 128) != 0,
+        }(Grapheme.properties(c))
+    },
+}
+
+hangul :: usize -> usize -> u32 ->{IO} usize {
+    (out, i, n) => {
+        j := push(out, i, 4352 + n / 588);
+        k := push(out, j, 4449 + n % 588 / 28);
+        match {
+            (0) => k,
+            (t) => push(out, k, 4519 + t),
+        }(n % 28)
+    },
+}
+
+@tailrec
+expand :: u32 -> usize -> usize -> usize -> usize -> bool ->{IO} usize {
+    (_, _, 0, _, i, _) => i,
+    (m, p, n, out, i, before) => {
+        (c, w) := Utf.scalar(p, n) orelse (0, 1);
+        sigma := m == 5 && c == 931 && before && cased(p + w, n - w) == false;
+        prior := match {
+            (5) => match {
+                (v) if (Int.bitAnd(v, 256) != 0) => before,
+                (v) => Int.bitAnd(v, 128) != 0,
+            }(Grapheme.properties(c)),
+            (_) => false,
+        }(m);
+        next := match {
+            (true) => push(out, i, 962),
+            (_) if (m <= 3 && c >= 44032 && c < 55204) => hangul(out, i, c - 44032),
+            (_) => match {
+                (0) => push(out, i, c),
+                (descriptor) => sequence(out, i, descriptor / 32, descriptor % 32),
+            }(mapping(m, c, 0, length(m) / 2)),
+        }(sigma);
+        expand(m, p + w, n - w, out, next, prior)
+    },
+}
+
+@export
+pub eidos_rt_unicode_size :: u32 -> usize -> usize ->{IO} usize {
+    (m, p, n) => saturatingMul(expand(m, p, n, 0, 0, false), 2),
+}
+
+// Stable counting sort bounds work even on a long disordered run.
+combining :: u32 ->{IO} usize {
+    (c) => Int.wrapCast(Grapheme.properties(c) / 512 % 256),
+}
+
+@tailrec
+histogram :: usize -> usize -> usize ->{IO} () {
+    (p, end, _) if (p == end) => (),
+    (p, end, counts) => {
+        slot := counts + combining(Ram.int(p)) * 8;
+        _ := Ram.putWord(slot, Ram.word(slot) + 1);
+        histogram(p + 4, end, counts)
+    },
+}
+
+@tailrec
+offsets :: usize -> usize -> usize ->{IO} () {
+    (_, 0, _) => (),
+    (p, n, i) => {
+        next := i + Ram.word(p);
+        _ := Ram.putWord(p, i);
+        offsets(p + 8, n - 1, next)
+    },
+}
+
+@tailrec
+distribute :: usize -> usize -> usize -> usize ->{IO} () {
+    (p, end, _, _) if (p == end) => (),
+    (p, end, counts, tmp) => {
+        c := Ram.int(p);
+        slot := counts + combining(c) * 8;
+        i := Ram.word(slot);
+        _ := Ram.putInt(tmp + 4 * i, c);
+        _ := Ram.putWord(slot, i + 1);
+        distribute(p + 4, end, counts, tmp)
+    },
+}
+
+@tailrec
+reorder :: usize -> usize -> usize -> usize -> usize -> usize -> bool ->{FFI, IO} () {
+    (p, end, first, tmp, counts, prev, unordered) => {
+        current := match {
+            (true) => 0,
+            (false) => combining(Ram.int(p)),
+        }(p == end);
+        match {
+            (0) => {
+                _ := match {
+                    (true) => {
+                        _ := Bytes.memset(counts, 0, 2048);
+                        _ := histogram(first, p, counts);
+                        _ := offsets(counts, 256, 0);
+                        _ := distribute(first, p, counts, tmp);
+                        _ := Bytes.memcpy(first, tmp, p - first);
+                        ()
+                    },
+                    (false) => (),
+                }(unordered);
+                match {
+                    (true) => (),
+                    (false) => reorder(p + 4, end, p + 4, tmp, counts, 0, false),
+                }(p == end)
+            },
+            (_) => reorder(p + 4, end, first, tmp, counts, current, unordered || current < prev),
+        }(current)
+    },
+}
+
+@tailrec
+pair :: u64 -> usize -> usize ->{IO} Option(u32) {
+    (_, lo, hi) if (lo == hi) => None,
+    (key, lo, hi) => {
+        mid := (lo + hi) / 2;
+        match {
+            (v) if (v < key) => pair(key, mid + 1, hi),
+            (v) if (v > key) => pair(key, lo, mid),
+            (_) => Some(UnicodeTables.composed(mid)),
+        }(UnicodeTables.pairs(mid))
+    },
+}
+
+compose :: u32 -> u32 ->{IO} Option(u32) {
+    (a, b) if (a >= 4352 && a < 4371 && b >= 4449 && b < 4470) => Some(
+        44032 + (a - 4352) * 588 + (b - 4449) * 28
+    ),
+    (a, b) if (a >= 44032 && a < 55204 && (a - 44032) % 28 == 0 && b > 4519 && b < 4547) => Some(
+        a + b - 4519
+    ),
+    (a, b) => pair(Int.wrapCast(a) * 2097152 + Int.wrapCast(b), 0, UnicodeTables.pairsCount()),
+}
+
+@tailrec
+recompose :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
+    (p, end, out, _, _) if (p == end) => out,
+    (p, end, out, starter, prev) => {
+        c := Ram.int(p);
+        current := combining(c);
+        combined := match {
+            (true) => compose(Ram.int(starter), c),
+            (false) => None,
+        }(starter != 0 && (prev == 0 || prev < current));
+        match {
+            (Some(v)) => {
+                _ := Ram.putInt(starter, v);
+                recompose(p + 4, end, out, starter, prev)
+            },
+            (None) => {
+                _ := Ram.putInt(out, c);
+                next := match {
+                    (0) => out,
+                    (_) => starter,
+                }(current);
+                recompose(p + 4, end, out + 4, next, current)
+            },
+        }(combined)
+    },
+}
+
+@tailrec
+encode :: usize -> usize -> usize ->{IO} usize {
+    (p, end, out) if (p == end) => out,
+    (p, end, out) => encode(p + 4, end, Utf.encode(out, Ram.int(p))),
+}
+
+@workspace(2048)
+@export
+pub eidos_rt_unicode :: u32 -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (m, p, n, work, slots, size, counts) => {
+        tmp := work + slots / 2 * 4;
+        end := work + expand(m, p, n, work, 0, false) * 4;
+        _ := match {
+            (true) => reorder(work, end, work, tmp, counts, 0, false),
+            (false) => (),
+        }(m < 4);
+        last := match {
+            (true) => recompose(work, end, work, 0, 0),
+            (false) => end,
+        }(m == 1 || m == 3);
+        _ := Ram.putWord(size, encode(work, last, tmp) - tmp);
+        tmp
+    },
+}

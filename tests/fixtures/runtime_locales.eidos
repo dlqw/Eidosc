@@ -1,0 +1,55 @@
+number :: Locale.Locale -> Text -> Text {
+    (l, s) => match {
+        (Ok(n)) => show((Locale.decimal(l, n), Locale.cardinal(l, n), Locale.ordinal(l, n))),
+        (Err(_)) => "invalid",
+    }(Decimal.parse(s)),
+}
+
+date :: Locale.Locale -> i32 -> i32 -> i32 -> Text {
+    (l, y, m, d) => match {
+        (Ok(value)) => Locale.shortDate(l, value),
+        (Err(_)) => "invalid",
+    }(Calendar.date(y, m, d)),
+}
+
+row :: Text -> Array(Text) ->{IO} () {
+    (tag, samples) => match {
+        (None) => {
+            _ := println("missing");
+            ()
+        },
+        (Some(l)) => {
+            _ := println(
+                (
+                    Locale.name(l),
+                    date(l, 1, 1, 1),
+                    date(l, 2024, 2, 29),
+                    date(l, 1999, 12, 31),
+                    map(number(l), samples)
+                )
+            );
+            ()
+        },
+    }(Locale.named(tag)),
+}
+
+@tailrec
+test :: Array(Text) -> Array(Text) -> usize ->{IO} u8 {
+    (xs, samples, i) => match {
+        (Some(tag)) => {
+            _ := row(tag, samples);
+            test(xs, samples, i + 1)
+        },
+        (None) => 0,
+    }(Array.get(xs, i)),
+}
+
+main :: () => Process.status(
+    match {
+        (Ok(text)) => {
+            lines := Text.lines(text);
+            test(lines, Text.split(" ", Array.get(lines, 0) orelse ""), 1)
+        },
+        (Err(_)) => 1,
+    }(File.readAllText("regional.txt"))
+);

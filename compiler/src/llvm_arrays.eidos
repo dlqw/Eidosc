@@ -1,0 +1,364 @@
+// The destructor sees the initialized length, independent of capacity.
+pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, t) => {
+        repr := Llvm.ty(ctx, 0, t)?;
+        (trace, work) := NativeRefs.trace(
+            ctx,
+            repr,
+            "%visit",
+            "%pending",
+            Llvm.begin(Llvm.empty()),
+            t
+        )?;
+        (_, body) := Llvm.finish(trace);
+        destroy := match {
+            ("") => "  ret ptr %rest",
+            (_) => Text.concat(
+                [
+                    "entry:\n  %len = getelementptr %header, ptr %cell, i64 1\n  %n = load i64, ptr %len, align 1\n  %data = getelementptr i64, ptr %len, i64 1\n  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %read ]\n  %pending = phi ptr [ %rest, %entry ], [ ",
+                    work,
+                    ", %read ]\n  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n  %addr = getelementptr ",
+                    repr,
+                    ", ptr %data, i64 %i\n  %value = load ",
+                    repr,
+                    ", ptr %addr, align 1\n",
+                    body,
+                    "  %next = add i64 %i, 1\n  br label %test\ndone:\n  ret ptr %pending"
+                ]
+            ),
+        }(body);
+        Ok(
+            Llvm.emit(
+                code,
+                [
+                    "define internal ptr @",
+                    key,
+                    ".destroy(ptr %cell, ptr %rest, ptr %visit) {\n",
+                    destroy,
+                    "\n}\n",
+                    "define internal ptr @",
+                    key,
+                    "(i64 %n) {\n  %stride = ptrtoint ptr getelementptr (",
+                    repr,
+                    ", ptr null, i64 1) to i64\n  %size = call i64 @array.size(i64 %n, i64 %stride)\n  %cell = call ptr @rc.allocate(ptr null, i64 %size, ptr @",
+                    key,
+                    ".destroy)\n  %cap = getelementptr %header, ptr %cell, i32 0, i32 1\n  store i64 %n, ptr %cap\n  %length = getelementptr %header, ptr %cell, i64 1\n  store i64 %n, ptr %length, align 1\n  ret ptr %cell\n}",
+                    "\n"
+                ]
+            )
+        )
+    },
+}
+
+pub push :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, t) => {
+        repr := Llvm.ty(ctx, 0, t)?;
+        Ok(
+            Llvm.emit(
+                code,
+                [
+                    "define internal {} @",
+                    key,
+                    "(ptr %slot, ",
+                    repr,
+                    " %item) {\nentry:\n  %old = load ptr, ptr %slot\n  %cap.slot = getelementptr %builder, ptr %slot, i32 0, i32 1\n  %cap = load i64, ptr %cap.slot\n  %len = getelementptr %header, ptr %old, i64 1\n  %n = load i64, ptr %len, align 1\n  %full = icmp eq i64 %n, %cap\n  br i1 %full, label %grow, label %insert\ngrow:\n  %double = shl i64 %cap, 1\n  %empty = icmp eq i64 %cap, 0\n  %newcap = select i1 %empty, i64 1, i64 %double\n  %overflow = icmp ule i64 %newcap, %cap\n  br i1 %overflow, label %fail, label %resize\nresize:\n  %stride = ptrtoint ptr getelementptr (",
+                    repr,
+                    ", ptr null, i64 1) to i64\n  %size = call i64 @array.size(i64 %newcap, i64 %stride)\n  %new = call ptr @host.resize(ptr %old, i64 %size)\n  %oom = icmp eq ptr %new, null\n  br i1 %oom, label %fail, label %save\nfail:\n  call void @host.abort()\n  unreachable\nsave:\n  store ptr %new, ptr %slot\n  store i64 %newcap, ptr %cap.slot\n  %capacity = getelementptr %header, ptr %new, i32 0, i32 1\n  store i64 %newcap, ptr %capacity\n  br label %insert\ninsert:\n  %cell = phi ptr [ %old, %entry ], [ %new, %save ]\n  %size.slot = getelementptr %header, ptr %cell, i64 1\n  %data = getelementptr i64, ptr %size.slot, i64 1\n  %addr = getelementptr ",
+                    repr,
+                    ", ptr %data, i64 %n\n  store ",
+                    repr,
+                    " %item, ptr %addr, align 1\n  %next = add i64 %n, 1\n  store i64 %next, ptr %size.slot, align 1\n  ret {} zeroinitializer\n}",
+                    "\n"
+                ]
+            )
+        )
+    },
+}
+
+pub data :: Llvm.Code -> Text -> Text -> Llvm.Code {
+    (code, dst, p) => Llvm.line(code, [dst, " = getelementptr i8, ptr ", p, ", i64 32"]),
+}
+
+pub length :: Llvm.Code -> Text -> Text -> Llvm.Code {
+    (code, dst, p) => {
+        addr := Llvm.line(code, [dst, ".len = getelementptr %header, ptr ", p, ", i64 1"]);
+        Llvm.line(addr, [dst, " = load i64, ptr ", dst, ".len, align 1"])
+    },
+}
+
+store :: Text -> Text -> Llvm.Code -> (usize, Text) -> Llvm.Code {
+    (base, repr, code, (i, arg)) => {
+        addr := Text.concat([base, ".item", show(i)]);
+        next := Llvm.line(
+            code,
+            [addr, " = getelementptr ", repr, ", ptr ", base, ".data, i64 ", show(i)]
+        );
+        Llvm.line(next, ["store ", arg, ", ptr ", addr, ", align 1"])
+    },
+}
+
+pub element :: Ty.Type -> Result(Ir.Error, Ty.Type) {
+    (Ty.Apply(Ty.Name("Array"), t)) => Ok(t),
+    (t) => Err(Llvm.failure(0, Text.concat(["expected an array, found ", Ty.render(t)]))),
+}
+
+pub literal :: Llvm.Frame -> Llvm.Code -> usize -> Array(Ir.Operand) -> Result(Ir.Error, Llvm.Code) {
+    (f, code, d, xs) => {
+        t := element(Llvm.physical(f, d))?;
+        repr := Llvm.ty(Llvm.context(f), 0, t)?;
+        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(t));
+        start := Llvm.assign(next, d, ["call ptr @", alloc, "(i64 ", show(Array.size(xs)), ")"]);
+        base := data(start, Llvm.temp(d, "data"), Llvm.reg(d));
+        Ok(
+            fold(
+                store(Llvm.reg(d), repr),
+                base,
+                Array.mapIndexed(fn(i, x) { (i, Llvm.operand(f, x)) }, xs)
+            )
+        )
+    },
+}
+
+pub rangeBody :: Llvm.Code -> Llvm.Code {
+    (code) => {
+        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(Ty.Name("i32")));
+        Llvm.emit(
+            next,
+            [
+                "  %a = sext i32 %x to i64\n  %b = sext i32 %y to i64\n  %distance = sub i64 %b, %a\n  %empty = icmp slt i64 %distance, 0\n  %n = select i1 %empty, i64 0, i64 %distance\n  %xs = call ptr @",
+                alloc,
+                "(i64 %n)\n  %len = getelementptr %header, ptr %xs, i64 1\n  %base = getelementptr i64, ptr %len, i64 1\n  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %write ]\n  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %write\nwrite:\n  %delta = trunc i64 %i to i32\n  %value = add i32 %x, %delta\n  %addr = getelementptr i32, ptr %base, i64 %i\n  store i32 %value, ptr %addr, align 1\n  %next = add i64 %i, 1\n  br label %test\ndone:\n  ret ptr %xs",
+                "\n"
+            ]
+        )
+    },
+}
+
+pub lanes :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        vector := LlvmAbi.repr(f, 0);
+        item := element(LlvmAbi.result(f))?;
+        w := Option.toResult(
+            Llvm.failure(0, "invalid lanes argument"),
+            LlvmNumeric.width(LlvmAbi.input(f, 0))
+        )?;
+        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(item));
+        cell := Llvm.line(next, ["%xs = call ptr @", alloc, "(i64 ", w, ")"]);
+        base := data(cell, "%base", "%xs");
+        stored := match {
+            ("bool") => Llvm.emit(
+                base,
+                [
+                    "  %bytes = zext ",
+                    vector,
+                    " %x to <",
+                    w,
+                    " x i8>\n  store <",
+                    w,
+                    " x i8> %bytes, ptr %base, align 1\n"
+                ]
+            ),
+            (_) => Llvm.line(base, ["store ", vector, " %x, ptr %base, align 1"]),
+        }(Ty.root(item));
+        Ok(LlvmAbi.ret(f, stored, "%xs"))
+    },
+}
+
+pub get :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        ctx := LlvmAbi.context(f);
+        t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
+        repr := Llvm.ty(ctx, 0, t)?;
+        item := element(LlvmAbi.input(f, 0))?;
+        scalar := Llvm.ty(ctx, 0, item)?;
+        w := match {
+            ("load") => LlvmNumeric.width(t) orelse "1",
+            (_) => "1",
+        }(LlvmAbi.name(f));
+        (init, index) := match {
+            ("i64") => (code, "%y"),
+            (_) => (Llvm.line(code, ["%start = sext i32 %y to i64"]), "%start"),
+        }(LlvmAbi.repr(f, 1));
+        len := length(init, "%n", "%x");
+        bounds := Llvm.emit(
+            len,
+            [
+                "  %within = icmp ule i64 ",
+                index,
+                ", %n\n  %left = sub i64 %n, ",
+                index,
+                "\n  %fits = icmp uge i64 %left, ",
+                w,
+                "\n  %valid = and i1 %within, %fits\n  br i1 %valid, label %read, label %fail\nfail:\n"
+            ]
+        );
+        failed := LlvmAbi.none(f, LlvmAbi.release(f, bounds, 0)?)?;
+        base := data(Llvm.emit(failed, ["read:\n"]), "%base", "%x");
+        addr := Llvm.line(base, ["%addr = getelementptr ", scalar, ", ptr %base, i64 ", index]);
+        value := match {
+            ("load") if (scalar == "i1") => Llvm.emit(
+                addr,
+                [
+                    "  %bytes = load <",
+                    w,
+                    " x i8>, ptr %addr, align 1\n  %value = trunc <",
+                    w,
+                    " x i8> %bytes to ",
+                    repr,
+                    "\n"
+                ]
+            ),
+            (_) => Llvm.line(addr, ["%value = load ", repr, ", ptr %addr, align 1"]),
+        }(LlvmAbi.name(f));
+        saved := match {
+            (LlvmAbi.View) => Ok(value),
+            (LlvmAbi.Extract) if (Text.contains("ptr", repr)) => {
+                test := Llvm.emit(
+                    value,
+                    [
+                        "  %count = call i64 @rc.count(ptr %x)\n  %unique = icmp eq i64 %count, 1\n  br i1 %unique, label %move, label %copy\nmove:\n",
+                        "  store ",
+                        repr,
+                        " zeroinitializer, ptr %addr, align 1\n  br label %done\ncopy:\n"
+                    ]
+                );
+                saved := NativeRefs.reference(ctx, 0, true, t, "%value", test)?;
+                Ok(Llvm.emit(saved, ["  br label %done\ndone:\n"]))
+            },
+            (_) => NativeRefs.reference(ctx, 0, true, t, "%value", value),
+        }(LlvmAbi.mode(f))?;
+        LlvmAbi.some(f, LlvmAbi.release(f, saved, 0)?, Text.concat([repr, " %value"]))
+    },
+}
+
+pub count :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        len := length(code, "%n", "%x");
+        match {
+            ("i32") => LlvmAbi.close(
+                f,
+                Llvm.line(len, ["%count = trunc i64 %n to i32"]),
+                "%count",
+                [0]
+            ),
+            (_) => LlvmAbi.close(f, len, "%n", [0]),
+        }(LlvmAbi.out(f))
+    },
+}
+
+// Only an exclusive array is editable in place. A shared update skips
+// the overwritten slot so it never obtains ownership of the old edge.
+editable :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, (Llvm.Code, Text)) {
+    (f, code, t, repr) => {
+        (start, alloc) := Llvm.require(code, Llvm.ArrayNew(t));
+        name := Text.concat([alloc, ".edit"]);
+        (next, retain) := NativeRefs.snippet(LlvmAbi.context(f), start, true, t, "%value")?;
+        (init, copy) := match {
+            ("") => (
+                Llvm.declare(next, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg"),
+                Text.concat(
+                    [
+                        "  %stride = ptrtoint ptr getelementptr (",
+                        repr,
+                        ", ptr null, i64 1) to i64\n  %bytes = mul i64 %n, %stride\n  call void @llvm.memcpy.p0.p0.i64(ptr %target, ptr %source, i64 %bytes, i1 false)"
+                    ]
+                )
+            ),
+            (_) => (
+                next,
+                Text.concat(
+                    [
+                        "  br label %test\ntest:\n  %i = phi i64 [ 0, %shared ], [ %next, %write ]\n  %done = icmp eq i64 %i, %n\n  br i1 %done, label %finish, label %check\ncheck:\n  %omit = icmp eq i64 %i, %skip\n  br i1 %omit, label %write, label %copy\ncopy:\n  %addr = getelementptr ",
+                        repr,
+                        ", ptr %source, i64 %i\n  %value = load ",
+                        repr,
+                        ", ptr %addr, align 1\n",
+                        retain,
+                        "  br label %write\nwrite:\n  %element = phi ",
+                        repr,
+                        " [ zeroinitializer, %check ], [ %value, %copy ]\n  %dest = getelementptr ",
+                        repr,
+                        ", ptr %target, i64 %i\n  store ",
+                        repr,
+                        " %element, ptr %dest, align 1\n  %next = add i64 %i, 1\n  br label %test\nfinish:"
+                    ]
+                )
+            ),
+        }(retain);
+        source := Text.concat(
+            [
+                "define internal ptr @",
+                name,
+                "(ptr %xs, i64 %skip) {\nentry:\n  %rc = call i64 @rc.count(ptr %xs)\n  %unique = icmp eq i64 %rc, 1\n  br i1 %unique, label %reuse, label %shared\nreuse:\n  ret ptr %xs\nshared:\n  %len = getelementptr %header, ptr %xs, i64 1\n  %n = load i64, ptr %len, align 1\n  %new = call ptr @",
+                alloc,
+                "(i64 %n)\n  %size = getelementptr %header, ptr %new, i64 1\n  %source = getelementptr i64, ptr %len, i64 1\n  %target = getelementptr i64, ptr %size, i64 1\n",
+                copy,
+                "\n  %work = call ptr @rc.release(ptr %xs, ptr null)\n  call void @rc.drain(ptr %work)\n  ret ptr %new\n}",
+                "\n"
+            ]
+        );
+        Ok((Llvm.define(init, name, source), name))
+    },
+}
+
+pub append :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        t := LlvmAbi.input(f, 1);
+        repr := LlvmAbi.repr(f, 1);
+        (init, edit) := editable(f, code, t, repr)?;
+        (next, push) := Llvm.require(init, Llvm.Push(t));
+        Ok(
+            Llvm.emit(
+                next,
+                [
+                    "  %slot = alloca %builder\n  %cell = call ptr @",
+                    edit,
+                    "(ptr %x, i64 -1)\n  %capacity = getelementptr %header, ptr %cell, i32 0, i32 1\n  %cap = load i64, ptr %capacity\n  %limit = getelementptr %builder, ptr %slot, i32 0, i32 1\n  store i64 %cap, ptr %limit\n  store ptr %cell, ptr %slot\n  call {} @",
+                    push,
+                    "(ptr %slot, ",
+                    repr,
+                    " %y)\n  %result = load ptr, ptr %slot\n  ret ptr %result",
+                    "\n"
+                ]
+            )
+        )
+    },
+}
+
+pub replace :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        t := LlvmAbi.input(f, 2);
+        repr := LlvmAbi.repr(f, 2);
+        (start, edit) := editable(f, code, t, repr)?;
+        check := Llvm.emit(
+            start,
+            [
+                "  %len = getelementptr %header, ptr %x, i64 1\n  %n = load i64, ptr %len, align 1\n  %valid = icmp ult i64 %y, %n\n  br i1 %valid, label %replace, label %fail\nfail:\n"
+            ]
+        );
+        checked := LlvmAbi.name(f) == "Array.replace";
+        failed := match {
+            (true) => LlvmAbi.none(f, LlvmAbi.release(f, LlvmAbi.release(f, check, 0)?, 2)?),
+            (false) => Ok(Llvm.emit(check, ["  call void @host.abort()\n  unreachable\n"])),
+        }(checked)?;
+        save := Llvm.emit(
+            failed,
+            [
+                "\nreplace:\n  %cell = call ptr @",
+                edit,
+                "(ptr %x, i64 %y)\n  %size = getelementptr %header, ptr %cell, i64 1\n  %data = getelementptr i64, ptr %size, i64 1\n  %addr = getelementptr ",
+                repr,
+                ", ptr %data, i64 %y\n  %old = load ",
+                repr,
+                ", ptr %addr, align 1\n  store ",
+                repr,
+                " %z, ptr %addr, align 1\n"
+            ]
+        );
+        done := NativeRefs.reference(LlvmAbi.context(f), 0, false, t, "%old", save)?;
+        match {
+            (true) => LlvmAbi.some(f, done, "ptr %cell"),
+            (false) => Ok(LlvmAbi.ret(f, done, "%cell")),
+        }(checked)
+    },
+}

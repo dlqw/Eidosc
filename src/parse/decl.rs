@@ -20,7 +20,23 @@ impl Parser<'_> {
         while self.eat("@") {
             let name = self.id()?;
             let params = if self.eat("(") {
-                self.list(")", Self::path)?
+                if matches!(name.as_str(), "utf8z" | "utf16z") {
+                    if !valid_text_literal(self.peek()) {
+                        return self.err("E001", "expected a string literal");
+                    }
+                    let literal = self.take().to_owned();
+                    self.expect(")")?;
+                    vec![literal]
+                } else if matches!(name.as_str(), "storage" | "vtable" | "workspace") {
+                    self.list(")", |p| {
+                        if !p.peek().starts_with(|c: char| c.is_ascii_digit()) {
+                            return p.err("E001", "expected a decimal attribute argument");
+                        }
+                        Ok(p.take().to_owned())
+                    })?
+                } else {
+                    self.list(")", Self::path)?
+                }
             } else {
                 vec![]
             };
@@ -30,6 +46,25 @@ impl Parser<'_> {
         }
         let public = self.eat("pub");
         let at = self.at();
+        let address = ["storage", "linkAddress", "utf8z", "utf16z"]
+            .iter()
+            .any(|key| attrs.contains_key(*key));
+        if (attrs.contains_key("vtable")
+            || attrs.contains_key("byRef")
+            || attrs.contains_key("indirect"))
+            && (public || self.peek() != "extern")
+        {
+            return self.err(
+                "E401",
+                "vtable, indirect and byRef require a private extern declaration",
+            );
+        }
+        if (address || attrs.contains_key("host")) && matches!(self.peek(), "impl" | "extern") {
+            return self.err(
+                "E401",
+                "a native storage or host declaration cannot be extern or impl",
+            );
+        }
         if self.eat("impl") {
             return self.implementation(program, module, at);
         }
@@ -51,8 +86,8 @@ impl Parser<'_> {
             ("union", _) | ("opaque", Some("union")) => 10,
             _ => 12,
         };
-        if foreign {
-            self.expect(":")?;
+        if foreign || address {
+            self.expect(if address { "::" } else { ":" })?;
             self.declaration(head.at, module, &head.name, kind, public);
             let sig = Some(self.signature_at(head.at)?);
             self.expect(";")?;
@@ -65,6 +100,14 @@ impl Parser<'_> {
             return Ok(());
         }
         self.expect("::")?;
+        if head.has("host")
+            && matches!(
+                self.peek(),
+                "macro" | "module" | "union" | "opaque" | "protocol"
+            )
+        {
+            return self.err("E401", "host requires a function");
+        }
         self.declaration(head.at, module, &head.name, kind, public);
         let opaque = self.eat("opaque");
         if opaque && self.peek() != "union" {

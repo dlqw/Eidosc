@@ -1,0 +1,133 @@
+register :: usize -> Text {
+    (i) => Text.concat(["%", show(i)]),
+}
+
+operand :: Ir.Operand -> Text {
+    (Ir.Take(i)) => Text.concat(["take ", register(i)]),
+    (Ir.Dup(i)) => Text.concat(["dup ", register(i)]),
+}
+
+operands :: Array(Ir.Operand) -> Text {
+    (xs) => Text.concat(["(", Text.join(", ", map(operand, xs)), ")"]),
+}
+
+drops :: Array(usize) -> Text {
+    (xs) if (Array.isEmpty(xs)) => "",
+    (xs) => Text.concat([" drop ", Text.join(", ", map(register, xs))]),
+}
+
+edge :: Ir.Edge -> Text {
+    (Ir.Edge(i, args, discard)) => Text.concat(["b", show(i), operands(args), drops(discard)]),
+}
+
+term :: Ir.End -> Text {
+    (Ir.Jump(e)) => Text.concat(["jump ", edge(e)]),
+    (Ir.Branch(test, x, a, b)) => Text.concat(
+        ["branch ", show(test), " ", operand(x), " ? ", edge(a), " : ", edge(b)]
+    ),
+    (Ir.Return(v)) => Text.concat(["return ", operand(v)]),
+    (Ir.Fail) => "fail",
+    (Ir.Unset) => "unset",
+}
+
+callee :: Ir.Callee -> Text {
+    (Ir.Callee(name, _, mode)) => Text.concat([name, " ", show(mode)]),
+}
+
+op :: Ir.Op -> Text {
+    (Ir.Direct(c)) => Text.concat(["direct ", callee(c)]),
+    (Ir.Partial(c)) => Text.concat(["partial ", callee(c)]),
+    (Ir.Literal(s)) => Text.concat(["literal ", s]),
+    (Ir.Construct(tag, Some(cell))) => Text.concat(["construct ", tag, " reuse ", operand(cell)]),
+    (Ir.Construct(tag, None)) => Text.concat(["construct ", tag]),
+    (Ir.Pack(Ir.Dictionary(name, t, slots))) => Text.concat(
+        [
+            "pack ",
+            name,
+            "<",
+            Ty.render(t),
+            "> ",
+            Text.join(
+                ", ",
+                map(
+                    match {
+                        ((_, c)) => callee(c),
+                    },
+                    slots
+                )
+            )
+        ]
+    ),
+    (action) => show(action),
+}
+
+typed :: Ir.Body -> usize -> Text {
+    (body, r) => Text.concat([register(r), ": ", Ty.render(Ir.ty(body, r))]),
+}
+
+instruction :: Ir.Body -> Ir.Instruction -> Text {
+    (body, Ir.Instruction(_, dst, action, args, unused)) => {
+        drop := match {
+            (true) => drops([dst]),
+            (false) => "",
+        }(unused);
+        Text.concat(["    ", typed(body, dst), " = ", op(action), operands(args), drop, "\n"])
+    },
+}
+
+block :: Ir.Body -> usize -> Ir.Block -> Text {
+    (body, i, Ir.Block(params, discard, code, end)) => Text.concat(
+        [
+            "  b",
+            show(i),
+            "(",
+            Text.join(", ", map(typed(body), params)),
+            ")",
+            drops(discard),
+            "\n",
+            Text.concat(map(instruction(body), code)),
+            "    ",
+            term(end),
+            "\n"
+        ]
+    ),
+}
+
+function :: (Text, Ir.Body) -> Text {
+    ((name, body)) => Text.concat(
+        [
+            "fn ",
+            name,
+            " :: ",
+            Ty.render(Ir.signature(body)),
+            "\n",
+            Text.concat(Array.mapIndexed(block(body), Ir.blocks(body)))
+        ]
+    ),
+}
+
+pub ir :: Resolve.Program -> bool ->{IO} Result(Driver.Failure, Text) {
+    (program, reuse) => {
+        m := Warnings.lower(Groups.analyze(program)?)?;
+        layout := Layout.prepare(Ir.world(m));
+        items := Array.tryMap(
+            match {
+                ((name, b)) if (reuse) => {
+                    next := Result.mapError(
+                        match {
+                            (Ir.Invalid(at, msg)) => Driver.Failure(
+                                1,
+                                Text.concat(["[E610] ownership at ", show(at), ": ", msg])
+                            ),
+                        },
+                        NativeMoves.schedule(layout, b)
+                    )?;
+                    Ok(function((name, next)))
+                },
+                (item) => Ok(function(item)),
+            },
+            Dict.entries(Ir.bodies(m))
+        )?;
+        Ok(Text.concat(items))
+    },
+}

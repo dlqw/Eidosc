@@ -1,4 +1,4 @@
-# Eidos 1.0.0 standard library
+# Eidos 1.1.0 standard library
 
 The [compiler tests](../../src/expand/stage.rs) check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a specific declaration.
 
@@ -535,9 +535,20 @@ Random.systemSeed :: () ->{IO} Option(u64)
 
 ## Environment, directories and processes
 
+An entry can return [`Process.status(code)`](compiler.md#entry-point-types) to select an exit code. The function constructs a value and lets normal cleanup finish. `Process.run` reports the actual outcome of a child process.
+
+`Process.id()` returns the current process ID. `Thread.sleepMillis(ms)` blocks the calling thread for a scheduler-dependent interval. Both require an operating system. The [freestanding LLVM backend](compiler.md) supports them on Windows and Linux without a C runtime.
+
 [System operations](../../stdlib/system.eidos) report invalid input, permissions, path and encoding failures through `System.Error`. `Env.lookup` distinguishes a missing variable, `Ok(None)`, from an empty value, `Ok(Some(""))`.
 
+`Console.readBytes` reads the requested byte count from standard input or returns the bytes received before EOF. Negative counts and read errors return `None`. `Console.writeBytes` and `Console.errorBytes` write binary data to standard output and standard error respectively. Their text counterparts use UTF-8.
+
 ```text
+Console.readBytes :: i32 ->{IO} Option(Array(u8))
+Console.writeBytes :: Array(u8) ->{IO} bool
+Console.errorBytes :: Array(u8) ->{IO} bool
+Console.writeText :: Text ->{IO} bool
+Console.errorText :: Text ->{IO} bool
 Directory.create :: Text ->{IO} Result(System.Error, ())
 Directory.current :: () ->{IO} Result(System.Error, Text)
 Directory.list :: Text ->{IO} Result(System.Error, Array(Text))
@@ -546,7 +557,11 @@ Env.get :: Text ->{IO} Result(System.Error, Text)
 Env.lookup :: Text ->{IO} Result(System.Error, Option(Text))
 Process.Exited :: u32 -> Process.Exit
 Process.Signaled :: i32 -> Process.Exit
+Process.id :: () ->{IO} u32
 Process.run :: Text -> Array(Text) ->{IO} Result(System.Error, Process.Exit)
+Process.runToFile :: Text -> Array(Text) -> Text ->{IO} Result(System.Error, Process.Exit)
+Process.status :: u8 -> Process.Status
+Thread.sleepMillis :: u32 ->{IO} ()
 System.AlreadyExists :: System.Error
 System.InvalidArgument :: System.Error
 System.InvalidEncoding :: System.Error
@@ -558,6 +573,74 @@ System.NotFound :: System.Error
 System.Other :: System.Error
 System.PermissionDenied :: System.Error
 System.Unavailable :: System.Error
+```
+
+## Native memory
+
+[Memory.Address](../../stdlib/memory.eidos) is an opaque base address and remaining byte count. Creating a region or extracting its address requires `unsafe`. The caller must guarantee live, initialized RAM for the lifetime of all copies and prevent conflicting access. The constructor rejects null, empty, and overflowing ranges. Offsets are in bytes and must stay strictly inside the range. Reads return `None` and writes return `false` for out-of-bounds or misaligned accesses. Access requires freestanding LLVM. Use `Mmio` for device registers.
+
+Use `Memory.withView` in an `unsafe` block to borrow a readable native buffer. The caller keeps it valid until the callback returns. The compiler rejects attempts to return the view, store it or capture it in an escaping closure. Invalid regions skip the callback and return `None`.
+
+In [standalone mode](compiler.md#standalone-programs-on-windows-and-linux), `Memory.withPages` requests virtual memory directly from the OS. `Memory.withBuffer` uses a [general allocator](../../runtime/standalone/heap.rs) that pools small blocks in 64 KiB regions. Both take a byte count and lend zeroed storage aligned to at least 16 bytes. Zero size and allocation failures skip the callback and return `None`.
+
+The compiler prevents `Memory.Block` from escaping the callback. The runtime releases the storage when the callback returns. Reads and writes check bounds and natural alignment. See the [memory tests](../../tests/fixtures/standalone_memory.eidos).
+
+```text
+Memory.withBuffer :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
+Memory.withPages :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
+Memory.blockRead8 :: Memory.Block -> usize ->{IO} Option(u8)
+Memory.blockWrite8 :: Memory.Block -> usize -> u8 ->{IO} bool
+Memory.blockRead16 :: Memory.Block -> usize ->{IO} Option(u16)
+Memory.blockWrite16 :: Memory.Block -> usize -> u16 ->{IO} bool
+Memory.blockRead32 :: Memory.Block -> usize ->{IO} Option(u32)
+Memory.blockWrite32 :: Memory.Block -> usize -> u32 ->{IO} bool
+Memory.blockRead64 :: Memory.Block -> usize ->{IO} Option(u64)
+Memory.blockWrite64 :: Memory.Block -> usize -> u64 ->{IO} bool
+Memory.withView :: usize -> usize -> (Memory.View ->{e0} a) ->{e0} Option(a)
+Memory.viewRead8 :: Memory.View -> usize ->{IO} Option(u8)
+Memory.viewRead16 :: Memory.View -> usize ->{IO} Option(u16)
+Memory.viewRead32 :: Memory.View -> usize ->{IO} Option(u32)
+Memory.viewRead64 :: Memory.View -> usize ->{IO} Option(u64)
+Memory.offset :: Memory.Address -> usize -> Option(Memory.Address)
+Memory.region :: usize -> usize -> Option(Memory.Address)
+Memory.size :: Memory.Address -> usize
+Memory.value :: Memory.Address -> usize
+Memory.read8 :: Memory.Address -> usize ->{IO} Option(u8)
+Memory.read16 :: Memory.Address -> usize ->{IO} Option(u16)
+Memory.read32 :: Memory.Address -> usize ->{IO} Option(u32)
+Memory.read64 :: Memory.Address -> usize ->{IO} Option(u64)
+Memory.write8 :: Memory.Address -> usize -> u8 ->{IO} bool
+Memory.write16 :: Memory.Address -> usize -> u16 ->{IO} bool
+Memory.write32 :: Memory.Address -> usize -> u32 ->{IO} bool
+Memory.write64 :: Memory.Address -> usize -> u64 ->{IO} bool
+```
+
+## Processor and device registers
+
+Hosted programs can use `Cpu.spinHint()` and `Cpu.memoryBarrier()`. The remaining operations require an `unsafe` block and a bare-metal LLVM target. Passing `--freestanding` on a hosted target keeps these restrictions in place. [The board example](compiler.md#bare-metal-programming) isolates the hardware operations inside driver modules.
+
+`Mmio` performs a volatile access at the specified width. The caller must supply a mapped, naturally aligned address and the correct access width and permissions for the device. Volatile access alone provides no atomicity or ordering guarantee. Use the barriers required by the device. `IoPort` requires x86_64. Interrupt control changes the maskable interrupt flag on x86_64 or the IRQ mask on AArch64. Install valid handlers before enabling interrupts.
+
+```text
+Cpu.disableInterrupts :: () ->{IO} ()
+Cpu.enableInterrupts :: () ->{IO} ()
+Cpu.memoryBarrier :: () ->{IO} ()
+Cpu.spinHint :: () ->{IO} ()
+Cpu.waitForInterrupt :: () ->{IO} ()
+IoPort.read8 :: u16 ->{IO} u8
+IoPort.read16 :: u16 ->{IO} u16
+IoPort.read32 :: u16 ->{IO} u32
+IoPort.write8 :: u16 -> u8 ->{IO} ()
+IoPort.write16 :: u16 -> u16 ->{IO} ()
+IoPort.write32 :: u16 -> u32 ->{IO} ()
+Mmio.read8 :: usize ->{IO} u8
+Mmio.read16 :: usize ->{IO} u16
+Mmio.read32 :: usize ->{IO} u32
+Mmio.read64 :: usize ->{IO} u64
+Mmio.write8 :: usize -> u8 ->{IO} ()
+Mmio.write16 :: usize -> u16 ->{IO} ()
+Mmio.write32 :: usize -> u32 ->{IO} ()
+Mmio.write64 :: usize -> u64 ->{IO} ()
 ```
 
 ## Paths
@@ -600,12 +683,18 @@ File.OpenFailed :: File.Error
 File.PermissionDenied :: File.Error
 File.ReadFailed :: File.Error
 File.WriteFailed :: File.Error
+File.canonicalPath :: Text ->{IO} Result(System.Error, Text)
 File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
+File.identity :: Text ->{IO} Result(System.Error, Text)
+File.prepareEdit :: Text -> Text ->{IO} Result(System.Error, ())
+File.publish :: Text -> Text ->{IO} Result(System.Error, ())
 File.readAllBytes :: Text ->{IO} Result(File.Error, Array(u8))
 File.readAllText :: Text ->{IO} Result(File.Error, Text)
 File.readBytes :: File.Reader -> i32 ->{IO} Option(Array(u8))
 File.readText :: File.Reader ->{IO} Option(Text)
 File.remove :: Text ->{IO} Result(System.Error, ())
+File.replace :: Text -> Text ->{IO} Result(System.Error, ())
+File.sync :: Text ->{IO} Result(System.Error, ())
 File.tryFoldBytes :: File.Reader -> usize -> (a -> Array(u8) ->{e1} Result(File.Error, a)) -> a ->{IO, ..e1} Result(File.Error, a)
 File.tryReadBytes :: File.Reader -> usize ->{IO} Result(File.Error, Array(u8))
 File.tryReadText :: File.Reader ->{IO} Result(File.Error, Text)
@@ -614,7 +703,10 @@ File.tryWithRead :: Text -> (File.Reader ->{e0} Result(File.Error, a)) ->{IO, ..
 File.tryWithWrite :: Text -> (File.Writer ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
 File.tryWriteBytes :: File.Writer -> Array(u8) ->{IO} Result(File.Error, ())
 File.tryWriteText :: File.Writer -> Text ->{IO} Result(File.Error, ())
+File.withByteReader :: Text -> ((Option(usize) ->{IO} Result(File.Error, Array(u8))) ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
+File.withByteWriter :: Text -> bool -> ((Array(u8) ->{IO} Result(File.Error, ())) ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
 File.withCreate :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
+File.withExclusive :: Text -> (() ->{e0} a) ->{IO, ..e0} Result(File.Error, a)
 File.withRead :: Text -> (File.Reader ->{e0} a) ->{IO, ..e0} Option(a)
 File.withWrite :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
 File.writeAllBytes :: Text -> Array(u8) ->{IO} Result(File.Error, ())
@@ -629,6 +721,8 @@ Parallel.join :: (() -> a) -> (() -> b) -> (a, b)
 `Net.withTcp` opens a connection. `Net.withListener` opens a listening socket, and `Net.withAccepted` accepts a connection on it. `Net.withUdp` creates a datagram socket. Supply a numeric IPv4 or IPv6 address. Port zero asks the OS to choose a port for a listener or UDP socket. Query it with `Net.port` or `Net.udpPort`.
 
 Connect, receive and send timeouts use milliseconds. `Net.read` returns at most 65,536 bytes at a time and reports `EndOfStream` on an orderly shutdown. `Net.writeAll` continues until it sends every byte or encounters an error. `Net.Failed` reports the reason and the number of bytes already sent. `Net.receiveFrom` returns the source address, port and complete datagram.
+
+Programs that pass operations across stack frames can use `Net.Service`. When the callback ends, the library rejects new requests and waits for any active operation before closing the socket. Retained services return `Net.Failed(Net.CloseFailed, 0)` after closure. The descriptor stays private.
 
 ```text
 Net.AcceptFailed :: Net.Reason
@@ -652,11 +746,20 @@ Net.port :: Net.Listener ->{IO} Result(Net.Error, u16)
 Net.read :: Net.Stream -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
 Net.receiveFrom :: Net.Socket -> u32 ->{IO} Result(Net.Error, Net.Packet)
 Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+Net.servicePort :: Net.Service(a) ->{IO} Result(Net.Error, u16)
+Net.serviceRead :: Net.Service(Net.Stream) -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
+Net.serviceReceiveFrom :: Net.Service(Net.Socket) -> u32 ->{IO} Result(Net.Error, Net.Packet)
+Net.serviceSendTo :: Net.Service(Net.Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+Net.serviceWriteAll :: Net.Service(Net.Stream) -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
 Net.udpPort :: Net.Socket ->{IO} Result(Net.Error, u16)
 Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withAcceptedService :: Net.Service(Net.Listener) -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withListenerService :: Text -> u16 -> (Net.Service(Net.Listener) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withTcpService :: Text -> u16 -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.withUdp :: Text -> u16 -> (Net.Socket ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
 ```
 
@@ -664,11 +767,24 @@ The [datagram example](../../examples/async_datagram.eidos) shares a port over a
 
 ## Tasks and channels
 
+The [synchronization example](../../examples/standalone.eidos) uses an atomic counter. Exchange, compare-exchange and fetch-add return the previous value. `Async.modify` runs a pure function under a mutex. Call `Async.observe` before checking a shared condition. If the condition is still false, use `Async.waitForChange` to wait for a new notification and check the shared state again.
+
 `Async.withTask` runs the first callback on a worker thread and the second on the calling thread. Both permit `IO`. Leaving the scope requests cancellation of unfinished work and joins the worker. Cancellation is cooperative. Long computations should poll `Async.cancelled`. The deadline in `Async.runFor` limits how long the caller waits for a result. Worker cleanup can take longer. If thread creation fails, neither callback runs and the caller receives `SpawnFailed`.
 
 `Async.withChannel` creates a bounded FIFO channel. Zero capacity returns `InvalidCapacity`. `Async.close` rejects new sends and lets receivers drain pending values. Leaving the scope releases remaining values. The last argument to `Async.await`, `Async.send` and `Async.receive` selects the wait policy. See [tasks and channels](../../examples/async_tasks.eidos).
 
 ```text
+Async.atomic :: u64 ->{IO} Async.Atomic
+Async.load :: Async.Atomic ->{IO} u64
+Async.fetchAdd :: Async.Atomic -> u64 ->{IO} u64
+Async.exchange :: Async.Atomic -> u64 ->{IO} u64
+Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO} u64
+Async.mutex :: a ->{IO} Async.Mutex(a)
+Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO} b
+Async.condition :: () ->{IO} Async.Condition
+Async.observe :: Async.Condition ->{IO} u64
+Async.notifyAll :: Async.Condition ->{IO} ()
+Async.waitForChange :: Async.Condition -> u64 -> u32 ->{IO} Result(Async.Error, ())
 Async.Cancelled :: Async.Error
 Async.ClockFailed :: Async.Error
 Async.Closed :: Async.Error

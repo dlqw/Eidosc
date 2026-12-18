@@ -1,0 +1,40 @@
+// Return through all file and task scopes before the entry adapter exits.
+pub Failure :: union { Failure(u8, Text), Issue(Text, usize, Text, Text, Text) }
+
+pub describe :: Failure -> Text {
+    (Failure(_, msg)) => msg,
+    (Issue(_, _, _, _, rendered)) => rendered,
+}
+
+status :: Failure -> u8 {
+    (Failure(code, _)) => code,
+    (_) => 1,
+}
+
+pub finish :: Result(Failure, ()) ->{IO} Process.Status {
+    (Ok(())) => Process.status(0),
+    (Err(reason)) => {
+        _ := Console.errorText(Text.concat([describe(reason), "\n"]));
+        Process.status(status(reason))
+    },
+}
+
+pub output :: Text ->{IO} Result(Failure, ()) {
+    (text) => match {
+        (true) => Ok(()),
+        (false) => Err(Failure(1, "cannot write standard output")),
+    }(Console.writeText(text)),
+}
+
+pub tool :: Text -> Array(Text) ->{IO} Result(Failure, ()) {
+    (program, arguments) => match {
+        (Ok(Process.Exited(0))) => Ok(()),
+        (Ok(Process.Exited(code))) => Err(
+            Failure(1, Text.concat([program, " exited with status ", show(code)]))
+        ),
+        (Ok(Process.Signaled(signal))) => Err(
+            Failure(1, Text.concat([program, " terminated by signal ", show(signal)]))
+        ),
+        (Err(reason)) => Err(Failure(1, Text.concat([program, ": ", show(reason)]))),
+    }(Process.run(program, arguments)),
+}

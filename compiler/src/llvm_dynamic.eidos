@@ -1,0 +1,161 @@
+// The method order is the declaration order, matching Dispatch.dictionary.
+// Each thunk consumes a counted box. A multi-input implementation returns
+// a partial application holding the receiver until the last input arrives.
+methods :: Llvm.Context -> Text -> Result(Ir.Error, Array(Text)) {
+    (ctx, name) => {
+        d := Option.toResult(
+            Llvm.failure(0, "missing protocol"),
+            Instances.protocolDecl(Llvm.world(ctx), name)
+        )?;
+        Ok(map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), Catalog.methods(d)))
+    },
+}
+
+pub dispatch :: LlvmAbi.Function -> Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, proto) => {
+        names := methods(LlvmAbi.context(f), proto)?;
+        (_, slot) := Option.toResult(
+            Llvm.failure(0, "invalid method slot"),
+            Array.find(
+                match {
+                    ((name, _)) => name == LlvmAbi.name(f),
+                },
+                Array.mapIndexed(fn(i, n) { (n, i) }, names)
+            )
+        )?;
+        body := Llvm.emit(
+            code,
+            [
+                "  %table = extractvalue {ptr, ptr} %x, 0\n  %env = extractvalue {ptr, ptr} %x, 1\n",
+                "  %slot = getelementptr ptr, ptr %table, i64 ",
+                show(slot),
+                "\n  %method = load ptr, ptr %slot\n  %out = tail call ",
+                LlvmAbi.out(f),
+                " %method(ptr %env)\n"
+            ]
+        );
+        Ok(LlvmAbi.ret(f, body, "%out"))
+    },
+}
+
+pub display :: Llvm.Context -> Llvm.Code -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, Ty.Apply(Ty.Name("dyn"), Ty.Name(proto))) => {
+        index := Array.size(methods(ctx, proto)?);
+        Ok(
+            Llvm.emit(
+                code,
+                [
+                    "  %x = load {ptr, ptr}, ptr %addr, align 1\n  %table = extractvalue {ptr, ptr} %x, 0\n  %env = extractvalue {ptr, ptr} %x, 1\n",
+                    "  %slot = getelementptr ptr, ptr %table, i64 ",
+                    show(index),
+                    "\n  %print = load ptr, ptr %slot\n  call void %print(ptr %work, ptr %env)\n"
+                ]
+            )
+        )
+    },
+    (_, _, _) => Err(Llvm.failure(0, "invalid dynamic display type")),
+}
+
+method :: Llvm.Context -> Ty.Type -> Text -> Llvm.Code -> (Text, (Text, Ir.Callee)) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (ctx, t, repr, code, (label, (name, Ir.Callee(key, sig, mode)))) => {
+        (_, arity, _) := Dispatch.resolve(Llvm.world(ctx), 0, name, sig)?;
+        (_, result, _) := Ty.split(sig, 1);
+        abi := Llvm.ty(ctx, 0, result)?;
+        (init, target) := LlvmCalls.key(ctx, 0, code, Ir.Callee(key, sig, mode), arity)?;
+        start := Llvm.emit(init, ["define internal ", abi, " @", label, "(ptr %env) {\n"]);
+        recv := LlvmCalls.unpack(ctx, start, [t])?;
+        arg := Text.concat([repr, " %x0"]);
+        body := match {
+            (1) => Ok(
+                Llvm.line(recv, ["%result = tail call fastcc ", abi, " @", target, "(", arg, ")"])
+            ),
+            (_) => LlvmCalls.capture(ctx, 0, recv, "%result", target, result, [t], [arg], arity - 1),
+        }(arity)?;
+        Ok(Llvm.emit(body, ["  ret ", abi, " %result\n}\n"]))
+    },
+}
+
+pub table :: Llvm.Context -> Llvm.Code -> Text -> Ir.Dictionary -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, Ir.Dictionary(proto, t, slots)) => {
+        names := methods(ctx, proto)?;
+        _ := Shape.ensure(
+            0,
+            "inconsistent method table",
+            map(
+                match {
+                    ((k, _)) => k,
+                },
+                slots
+            ) == names
+        )?;
+        repr := Llvm.ty(ctx, 0, t)?;
+        labels := Array.mapIndexed(fn(i, k) { Text.concat([key, ".method", show(i)]) }, names);
+        entries := Array.tryFold(method(ctx, t, repr), code, Array.zip(labels, slots))?;
+        (next, step) := Llvm.require(entries, Llvm.PrintStep(t));
+        print := Text.concat([key, ".print"]);
+        rendered := Llvm.emit(
+            next,
+            [
+                "define internal void @",
+                print,
+                "(ptr %work, ptr %env) {\n  %base = getelementptr %header, ptr %env, i64 1\n",
+                "  call void @display.push(ptr %work, ptr @",
+                step,
+                ", ptr %base, i64 0)\n  ret void\n}\n"
+            ]
+        );
+        data := map(s => Text.concat(["ptr @", s]), Array.append(labels, print));
+        global := Text.concat(
+            [
+                "@",
+                key,
+                " = private constant [",
+                show(Array.size(data)),
+                " x ptr] [",
+                Text.join(", ", data),
+                "]\n"
+            ]
+        );
+        start := fold(
+            Llvm.snippet,
+            rendered,
+            ["writer.ll", "digits.ll", "work.ll", "display/work.ll"]
+        );
+        Ok(Llvm.define(start, key, global))
+    },
+}
+
+pub pack :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Ir.Dictionary -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, _, d, x, _) if (Llvm.physical(f, d) == Llvm.physical(f, x)) => Ok(
+        Llvm.assign(code, d, ["freeze ", Llvm.param(f, x)])
+    ),
+    (f, code, at, d, x, dict) => {
+        (next, key) := Llvm.require(code, Llvm.Table(dict));
+        env := Llvm.temp(d, "box");
+        boxed := NativeRefs.allocate(
+            Llvm.context(f),
+            at,
+            next,
+            env,
+            Llvm.physical(f, x),
+            Llvm.reg(x),
+            "null"
+        )?;
+        Ok(
+            LlvmData.inline(
+                boxed,
+                Llvm.reg(d),
+                "{ptr, ptr}",
+                None,
+                false,
+                [Text.concat(["ptr @", key]), Text.concat(["ptr ", env])]
+            )
+        )
+    },
+}

@@ -1,0 +1,92 @@
+// Preserve the selected implementation or the exact dictionary slot.
+// A non-static method consumes one argument before the next application.
+select :: Catalog.World -> Text -> Ty.Type -> Ty.Bound -> (Ir.Dispatch, usize) {
+    (world, name, sig, bound) => {
+        class := Ty.className(bound);
+        target := Ty.target(bound);
+        solver := Solve.isolated(Ty.Tuple([sig, target]));
+        match {
+            (Ty.Name("Array")) if (name == "map" && class == "Functor") => (
+                Ir.Static("#map_array"),
+                2
+            ),
+            (Ty.Apply(Ty.Name("dyn"), Ty.Name(p))) if (p == class) => (Ir.Dynamic(p), 1),
+            (_) => match {
+                (None) => (Ir.Parameter(class), 1),
+                (Some(item)) => {
+                    d := Instances.decl(item);
+                    method := Array.find(
+                        x => Tree.form(x) == Tree.Function && Tree.value(x) == name,
+                        Tree.parts(Library.node(d))
+                    );
+                    count := match {
+                        (Some(node)) => Catalog.arity(node),
+                        (None) => Ty.arity(sig),
+                    }(method);
+                    (Ir.Static(Typed.method(Instances.head(item), name)), count)
+                },
+            }(
+                Array.find(
+                    item => Instances.matchHead(solver, bound, item) != None,
+                    Catalog.instances(world)
+                )
+            ),
+        }(target)
+    },
+}
+
+pub resolve :: Catalog.World -> usize -> Text -> Ty.Type -> Result(
+    Ir.Error,
+    (Ir.Callee, usize, bool)
+) {
+    (world, at, name, sig) => match {
+        (None) => Err(Ir.Invalid(at, Text.concat(["unknown callee ", name]))),
+        (Some(Catalog.Symbol(_, node, scheme))) => match {
+            (Tree.Method) => {
+                (s, raw, bounds) := Catalog.instantiate(Solve.isolated(sig), scheme);
+                solved := Result.mapError(
+                    _ => Ir.Invalid(at, "invalid method signature"),
+                    Solve.unify(s, raw, sig)
+                )?;
+                bound := Array.get(bounds, 0) orelse Ty.Bound("", Ty.Hole);
+                (mode, n) := select(
+                    world,
+                    Tree.value(node),
+                    sig,
+                    Constraints.resolve(solved, bound)
+                );
+                Ok((Ir.Callee(name, sig, mode), n, false))
+            },
+            (Tree.Variant) => Ok(
+                (Ir.Callee(name, sig, Ir.Ordinary), Array.size(Tree.parts(node)), true)
+            ),
+            (Tree.Field) => Ok((Ir.Callee(name, sig, Ir.Ordinary), 1, false)),
+            (_) => Ok((Ir.Callee(name, sig, Ir.Ordinary), Catalog.arity(node), false)),
+        }(Tree.form(node)),
+    }(Catalog.get(world, name)),
+}
+
+slot :: Catalog.World -> Library.Decl -> Dict.Map(Text, Ty.Type) -> usize -> Tree.Node -> Result(
+    Ir.Error,
+    (Text, Ir.Callee)
+) {
+    (world, proto, env, at, node) => {
+        name := Project.qualify(Library.moduleName(proto), Tree.value(node));
+        sig := Ty.substitute(env, Ty.signature(node) orelse Ty.Hole);
+        (callee, _, _) := resolve(world, at, name, sig)?;
+        Ok((name, callee))
+    },
+}
+
+pub dictionary :: Catalog.World -> usize -> Text -> Ty.Type -> Result(Ir.Error, Ir.Dictionary) {
+    (world, at, name, t) => match {
+        (None) => Err(Ir.Invalid(at, "unknown protocol dictionary")),
+        (Some(d)) => {
+            node := Library.node(d);
+            param := Tree.value(Kinds.head(node, Tree.Parameter) orelse node);
+            env := Dict.insert(Dict.empty(), param, t);
+            slots := Array.tryMap(slot(world, d, env, at), Catalog.methods(d))?;
+            Ok(Ir.Dictionary(name, t, slots))
+        },
+    }(Instances.protocolDecl(world, name)),
+}

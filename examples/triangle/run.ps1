@@ -1,5 +1,9 @@
 [CmdletBinding()]
-param([string]$Compiler, [switch]$Capture)
+param(
+    [string]$Compiler,
+    [switch]$Capture,
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'target')
+)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (!$Compiler) {
@@ -13,20 +17,20 @@ if (!$Compiler) {
         $Compiler = 'eidosc'
     }
 }
-$target = (New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'target')).FullName
-$obj = Join-Path $target 'd3d11.obj'
+$target = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
+$obj = Join-Path $target 'triangle.obj'
 $exe = Join-Path $target 'triangle.exe'
-clang -std=c11 -O2 -Wall -Wextra -Werror -c (Join-Path $PSScriptRoot 'd3d11.c') -o $obj
-if ($LASTEXITCODE) { throw 'Cannot compile the Direct3D bindings' }
-& $Compiler build (Join-Path $PSScriptRoot 'main.eidos') --link $obj -o $exe
-if ($LASTEXITCODE) { throw 'Cannot build the Eidos example' }
+& $Compiler emit (Join-Path $PSScriptRoot 'main.eidos') --freestanding --emit obj -o $obj
+if ($LASTEXITCODE) { throw 'Cannot compile the Eidos example' }
+lld-link /nologo /nodefaultlib /subsystem:windows /entry:ed_start "/out:$exe" $obj kernel32.lib user32.lib shell32.lib d3d11.lib d3dcompiler.lib dxguid.lib
+if ($LASTEXITCODE) { throw 'Cannot link the Eidos example with the Windows SDK' }
 if ($Capture) {
     if (Test-Path -LiteralPath 'triangle.ppm') { throw 'Choose an output directory without triangle.ppm' }
-    $messages = & $exe --capture
-    if ($messages -or $LASTEXITCODE -or !(Test-Path -LiteralPath 'triangle.ppm')) {
-        throw "Could not capture the frame. $messages"
+    $process = Start-Process -FilePath $exe -ArgumentList '--capture' -WorkingDirectory $PWD.Path -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode -or !(Test-Path -LiteralPath 'triangle.ppm')) {
+        throw "Could not capture the frame. Exit code $($process.ExitCode)"
     }
 } else {
-    & $exe
-    if ($LASTEXITCODE) { throw "Triangle exited with code $LASTEXITCODE" }
+    $process = Start-Process -FilePath $exe -Wait -PassThru
+    if ($process.ExitCode) { throw "Triangle exited with code $($process.ExitCode)" }
 }

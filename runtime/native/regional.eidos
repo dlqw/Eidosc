@@ -1,0 +1,171 @@
+// CLDR tags are matched in ASCII, mapping underscores to hyphens.
+// Profiles are eleven consecutive u32 fields in generator order.
+@tailrec
+key :: usize -> usize -> usize ->{IO} bool {
+    (_, 0, _) => true,
+    (p, n, out) => match {
+        (b) if (b >= 128) => false,
+        (b) => {
+            v := match {
+                (95) => 45,
+                (_) if (b >= 65 && b <= 90) => b + 32,
+                (_) => b,
+            }(b);
+            _ := Ram.putByte(out, v);
+            key(p + 1, n - 1, out + 1)
+        },
+    }(Ram.byte(p)),
+}
+
+@tailrec
+lookup :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (_, _, lo, hi) if (lo == hi) => 0,
+    (p, n, lo, hi) => {
+        mid := (lo + hi) / 2;
+        match {
+            (0) => Int.wrapCast(LocaleTables.indices(mid)) + 1,
+            (v) if (v < 0) => lookup(p, n, lo, mid),
+            (_) => lookup(p, n, mid + 1, hi),
+        }(Zones.compare(p, n, LocaleTables.string(LocaleTables.names(mid))))
+    },
+}
+
+// The standard library passes year*10000 + month*100 + day. Dates
+// always have two digits for each field except the year (one to four).
+part :: usize -> usize -> usize -> bool -> u32 ->{FFI, IO} usize {
+    (out, i, p, both, zero) => match {
+        (true) => digits(out, i, p + 1, 1, zero),
+        (false) => digits(out, i, p, 2, zero),
+    }(both == false && Ram.byte(p) == 48),
+}
+
+dateField :: usize -> usize -> usize -> usize -> u32 -> bool -> u32 ->{FFI, IO} usize {
+    (out, i, p, 1, 121, true, zero) => digits(out, scalar(out, i, zero), p, 1, zero),
+    (out, i, p, n, 121, true, zero) => digits(out, i, p + n - 2, 2, zero),
+    (out, i, p, n, 121, false, zero) => digits(out, i, p, n, zero),
+    (out, i, p, n, 100, both, zero) => part(out, i, p + n + 2, both, zero),
+    (out, i, p, n, 77, both, zero) => part(out, i, p + n, both, zero),
+    (out, i, p, n, 114, _, _) => {
+        month := (Wide.byte(p + n) - 48) * 10 + Wide.byte(p + n + 1) - 48;
+        write(out, i, LocaleTables.roman(month - 1))
+    },
+    (out, i, _, _, c, _, _) => scalar(out, i, c),
+}
+
+@tailrec
+date :: usize -> usize -> usize -> usize -> usize -> usize -> u32 ->{FFI, IO} usize {
+    (_, i, _, _, _, 0, _) => i,
+    (out, i, p, n, pattern, size, zero) => {
+        (c, w) := Utf.scalar(pattern, size) orelse (0, 1);
+        both := size >= 2 * w && Bytes.memcmp(pattern, pattern + w, w) == 0;
+        next := dateField(out, i, p, n, c, both, zero);
+        skip := match {
+            (true) => w * 2,
+            (false) => w,
+        }(both);
+        date(out, next, p, n, pattern + skip, size - skip, zero)
+    },
+}
+
+@export
+pub eidos_rt_render :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (mode, handle, p, n, out) => {
+        base := (handle - 1) * 11;
+        match {
+            (0) => number(base, p, n, out),
+            (1) => {
+                (pattern, size) := LocaleTables.string(LocaleTables.profiles(base + 8));
+                date(out, 0, p, n - 4, pattern, size, LocaleTables.profiles(base + 1))
+            },
+            (_) => write(out, 0, LocaleTables.profiles(base)),
+        }(mode)
+    },
+}
+
+@workspace(32)
+@export
+pub eidos_rt_locale :: usize -> usize -> usize ->{FFI, IO} usize {
+    (p, n, tmp) => match {
+        (true) => lookup(tmp, n, 0, LocaleTables.namesCount()),
+        (false) => 0,
+    }(n <= 32 && key(p, n, tmp)),
+}
+
+// The first pass has no destination. Advance only the byte count.
+copy :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (0, i, _, n) => i + n,
+    (out, i, p, n) => {
+        _ := Bytes.memcpy(out + i, p, n);
+        i + n
+    },
+}
+
+write :: usize -> usize -> u32 ->{FFI, IO} usize {
+    (out, i, ref) => {
+        (p, n) := LocaleTables.string(ref);
+        copy(out, i, p, n)
+    },
+}
+
+scalar :: usize -> usize -> u32 ->{IO} usize {
+    (0, i, c) if (c < 128) => i + 1,
+    (0, i, c) if (c < 2048) => i + 2,
+    (0, i, c) if (c < 65536) => i + 3,
+    (0, i, _) => i + 4,
+    (out, i, c) => Utf.encode(out + i, c) - out,
+}
+
+@tailrec
+digits :: usize -> usize -> usize -> usize -> u32 ->{FFI, IO} usize {
+    (_, i, _, 0, _) => i,
+    (out, i, p, n, 48) => copy(out, i, p, n),
+    (out, i, p, n, zero) => {
+        next := scalar(out, i, zero + Int.wrapCast(Ram.byte(p) - 48));
+        digits(out, next, p + 1, n - 1, zero)
+    },
+}
+
+field :: usize ->{IO} usize { (id) => Int.wrapCast(LocaleTables.profiles(id)) }
+
+@tailrec
+groups :: usize -> usize -> usize -> usize -> usize -> usize -> usize -> u32 ->{FFI, IO} usize {
+    (out, i, p, n, primary, _, _, zero) if (n <= primary) => digits(out, i, p, n, zero),
+    (out, i, p, n, primary, secondary, sep, zero) => {
+        k := (n - primary - 1) % secondary + 1;
+        next := digits(out, i, p, k, zero);
+        offset := write(out, next, LocaleTables.profiles(sep));
+        groups(out, offset, p + k, n - k, primary, secondary, sep, zero)
+    },
+}
+
+number :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (base, p, n, out) => {
+        (i, start) := match {
+            (45) => (write(out, 0, LocaleTables.profiles(base + 2)), p + 1),
+            (_) => (0, p),
+        }(Ram.byte(p));
+        zero := LocaleTables.profiles(base + 1);
+        dot := Request.find(start, p + n, 46);
+        length := dot - start;
+        used := match {
+            (true) => groups(
+                out,
+                i,
+                start,
+                length,
+                field(base + 5),
+                field(base + 6),
+                base + 4,
+                zero
+            ),
+            (false) => digits(out, i, start, length, zero),
+        }(length >= field(base + 7));
+        match {
+            (true) => {
+                j := write(out, used, LocaleTables.profiles(base + 3));
+                digits(out, j, dot + 1, p + n - dot - 1, zero)
+            },
+            (false) => used,
+        }(dot + 1 < p + n)
+    },
+}

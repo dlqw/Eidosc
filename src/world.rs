@@ -115,6 +115,10 @@ pub(crate) fn library() -> Result<&'static Program> {
             for (path, source) in [
                 ("stdlib/array.eidos", include_str!("../stdlib/array.eidos")),
                 (
+                    "stdlib/memory.eidos",
+                    include_str!("../stdlib/memory.eidos"),
+                ),
+                (
                     "stdlib/containers.eidos",
                     include_str!("../stdlib/containers.eidos"),
                 ),
@@ -404,6 +408,9 @@ impl World {
     }
     fn insert_resolved_function(&mut self, key: String, f: Function) -> Result<()> {
         let at = f.head.at;
+        if f.head.address_declaration() || f.head.has("host") {
+            crate::hardware::validate_declaration(&f)?;
+        }
         if let Some(t) = &f.sig {
             self.kind(t, &Kind::Type, &f.requires, at)?;
             if f.head.has("export") {
@@ -420,8 +427,40 @@ impl World {
                     ));
                 }
             }
-            if matches!(f.body, Body::Foreign) {
-                self.ffi(t, at)?
+            if matches!(f.body, Body::Foreign) && !f.head.address_declaration() {
+                self.ffi(t, at)?;
+                let (params, _) = t.split(usize::MAX);
+                if let Some(attr) = f.head.attrs.get("indirect")
+                    && (!attr.is_empty()
+                        || f.head.has("vtable")
+                        || !matches!(params.first().map(Ty::root), Some("usize" | "u64")))
+                {
+                    return Err(Error::new(
+                        "E401",
+                        at,
+                        "indirect requires an address as the first argument and excludes vtable",
+                    ));
+                }
+                if let Some(slot) = f.head.attrs.get("vtable")
+                    && (!matches!(slot.as_slice(), [n] if n.parse::<u16>().is_ok())
+                        || !matches!(params.first().map(Ty::root), Some("usize" | "u64")))
+                {
+                    return Err(Error::new(
+                        "E401",
+                        at,
+                        "vtable requires one u16 slot and an address as the first argument",
+                    ));
+                }
+                if let Some(attr) = f.head.attrs.get("byRef")
+                    && (!attr.is_empty()
+                        || !params.iter().any(|t| self.data.contains_key(t.root())))
+                {
+                    return Err(Error::new(
+                        "E401",
+                        at,
+                        "byRef requires at least one repr(C) record input",
+                    ));
+                }
             }
         }
         if self.names.contains_key(&key) || self.functions.insert(key.clone(), f).is_some() {
@@ -675,37 +714,49 @@ impl World {
                     arity,
                     module: match n {
                         "Directory.readNames" => "Directory.".into(),
-                        "Process.invoke" => "Process.".into(),
+                        "File.rawReplace"
+                        | "File.rawPrepareEdit"
+                        | "File.rawPublish"
+                        | "File.tryWithLock" => "File.".into(),
+                        _ if n.starts_with("Memory.raw") => "Memory.".into(),
+                        "Process.invoke" | "Process.invokeOutput" => "Process.".into(),
                         "TimeZone.resolve" | "TimeZone.namedOffset" => "TimeZone.".into(),
                         "Locale.resolve" | "Locale.render" | "Locale.category" => "Locale.".into(),
-                        "Async.create" | "Async.change" | "Async.fork" | "Async.pause" => {
-                            "Async.".into()
-                        }
+                        "Async.create" | "Async.change" | "Async.fork" | "Async.pause"
+                        | "Async.word" | "Async.park" => "Async.".into(),
                         "Net.request" => "Net.".into(),
                         "Compression.run" => "Compression.".into(),
                         "Unicode.transform" => "Unicode.".into(),
                         "Json.parseF32" | "Json.parseF64" => "Json.".into(),
                         _ => String::new(),
                     },
-                    public: !matches!(
-                        n,
-                        "Directory.readNames"
-                            | "Process.invoke"
-                            | "TimeZone.resolve"
-                            | "TimeZone.namedOffset"
-                            | "Locale.resolve"
-                            | "Locale.render"
-                            | "Locale.category"
-                            | "Async.create"
-                            | "Async.change"
-                            | "Async.fork"
-                            | "Async.pause"
-                            | "Net.request"
-                            | "Compression.run"
-                            | "Unicode.transform"
-                            | "Json.parseF32"
-                            | "Json.parseF64"
-                    ),
+                    public: !n.starts_with("Memory.raw")
+                        && !matches!(
+                            n,
+                            "Directory.readNames"
+                                | "File.rawReplace"
+                                | "File.rawPrepareEdit"
+                                | "File.rawPublish"
+                                | "File.tryWithLock"
+                                | "Process.invoke"
+                                | "Process.invokeOutput"
+                                | "TimeZone.resolve"
+                                | "TimeZone.namedOffset"
+                                | "Locale.resolve"
+                                | "Locale.render"
+                                | "Locale.category"
+                                | "Async.create"
+                                | "Async.change"
+                                | "Async.fork"
+                                | "Async.pause"
+                                | "Async.word"
+                                | "Async.park"
+                                | "Net.request"
+                                | "Compression.run"
+                                | "Unicode.transform"
+                                | "Json.parseF32"
+                                | "Json.parseF64"
+                        ),
                     origin: Origin::Builtin,
                 },
                 0,

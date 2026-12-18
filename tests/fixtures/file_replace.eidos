@@ -1,0 +1,40 @@
+check :: () ->{IO} Result(System.Error, bool) {
+    () => {
+        old := "original";
+        alias := "alias";
+        stage := "new Ω";
+        id := File.identity(old)?;
+        same := File.identity(alias)?;
+        canonical := File.canonicalPath(old)?;
+        again := File.canonicalPath(canonical)?;
+        _ := File.prepareEdit(old, stage)?;
+        invalidEdit := File.prepareEdit("old\0bad", stage);
+        _ := File.sync(stage)?;
+        next := File.identity(stage)?;
+        conflict := File.publish(stage, old);
+        invalid := File.replace(stage, "old\0bad");
+        missing := File.replace("missing", old);
+        untouched := File.identity(old)?;
+        _ := File.replace(stage, old)?;
+        replaced := File.identity(old)?;
+        kept := File.identity(alias)?;
+        gone := File.identity(stage);
+        _ := File.publish(alias, stage)?;
+        moved := File.identity(stage)?;
+        _ := File.publish(stage, alias)?;
+        first: Result(File.Error, Result(i32, i32)) = File.withExclusive("guard", fn() { Err(42) });
+        second: Result(File.Error, Result(i32, i32)) = File.withExclusive("guard", fn() { Ok(7) });
+        _ := File.remove("guard")?;
+        Ok(
+            id == same && canonical == again && canonical != old && first == Ok(Err(42)) && second == Ok(
+                Ok(7)
+            ) && conflict == Err(System.AlreadyExists) && moved == id && invalidEdit == Err(
+                System.InvalidPath
+            ) && invalid == Err(System.InvalidPath) && missing == Err(System.NotFound) && untouched == id && replaced == next && kept == id && next != id && gone == Err(
+                System.NotFound
+            )
+        )
+    },
+}
+
+main :: () => check();

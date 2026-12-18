@@ -111,7 +111,7 @@ impl Trace {
                 self.record(i.dst, "may allocate", n)
             }
             "File.withRead" | "File.withWrite" | "File.withCreate" | "File.tryWithRead"
-            | "File.tryWithWrite" | "File.tryWithCreate" => {
+            | "File.tryWithWrite" | "File.tryWithCreate" | "File.tryWithLock" => {
                 self.record(i.dst, "may allocate", format_args!("{n} path and stream"))
             }
             _ => {}

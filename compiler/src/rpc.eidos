@@ -1,0 +1,106 @@
+// IDs are kept as JSON, so strings and numbers cannot accidentally alias.
+// Output constructors only accept encoded fields. Every source string goes
+// through Text.jsonString before being placed on the wire.
+pub Message :: union {
+    Malformed,
+    Invalid(Text),
+    Note(Text, Json.Value),
+    Request(Text, Text, Json.Value)
+}
+
+pub capabilities :: () -> Text {
+    () => "{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"1.1.0\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true},\"documentFormattingProvider\":true}}"
+}
+
+pub supports :: Text -> bool {
+    ("textDocument/hover") => true,
+    ("textDocument/definition") => true,
+    ("textDocument/references") => true,
+    ("textDocument/signatureHelp") => true,
+    ("textDocument/prepareRename") => true,
+    ("textDocument/rename") => true,
+    ("textDocument/documentSymbol") => true,
+    ("textDocument/completion") => true,
+    ("textDocument/semanticTokens/full") => true,
+    ("textDocument/inlayHint") => true,
+    ("textDocument/codeAction") => true,
+    ("textDocument/formatting") => true,
+    ("eidos/syntaxTree") => true,
+    (_) => false,
+}
+
+pub array :: Array(Text) -> Text {
+    (items) => Text.concat(["[", Text.join(",", items), "]"]),
+}
+
+pair :: (Text, Text) -> Text {
+    ((name, value)) => Text.concat([Text.jsonString(name), ":", value]),
+}
+
+pub object :: Array((Text, Text)) -> Text {
+    (items) => Text.concat(["{", Text.join(",", map(pair, items)), "}"]),
+}
+
+pub field :: Json.Value -> Text -> Result(Text, Json.Value) {
+    (data, key) => Result.mapError(_ => Text.concat(["missing field ", key]), Json.field(key, data)),
+}
+
+pub string :: Json.Value -> Text -> Result(Text, Text) {
+    (data, key) => Result.mapError(
+        _ => Text.concat(["expected string field ", key]),
+        Json.asText(field(data, key)?)
+    ),
+}
+
+pub number :: Json.Value -> Text -> Result(Text, usize) {
+    (data, key) => Result.mapError(
+        _ => Text.concat(["expected unsigned field ", key]),
+        Json.integer(field(data, key)?)
+    ),
+}
+
+pub flag :: Json.Value -> Array(Text) -> bool {
+    (params, keys) => match {
+        (Ok(value)) => Json.asBool(value) == Ok(true),
+        (_) => false,
+    }(Array.tryFold(field, params, keys)),
+}
+
+pub parse :: Array(u8) -> Message {
+    (bytes) => match {
+        (Err(_)) => Malformed,
+        (Ok(data)) => {
+            id := Result.toOption(Json.field("id", data));
+            params := match {
+                (Ok(v)) => v,
+                (Err(_)) => Result.unwrapOr(data, Json.parse("null")),
+            }(Json.field("params", data));
+            match {
+                (Ok("2.0"), Ok(method), None) => Note(method, params),
+                (Ok("2.0"), Ok(method), Some(key)) => Request(Json.render(key), method, params),
+                (_, _, Some(key)) => Invalid(Json.render(key)),
+                (_, _, None) => Invalid("null"),
+            }(string(data, "jsonrpc"), string(data, "method"), id)
+        },
+    }(Json.parse(Text.fromBytes(bytes) orelse "")),
+}
+
+pub reply :: Text -> Text -> Text {
+    (id, value) => object([("jsonrpc", "\"2.0\""), ("id", id), ("result", value)]),
+}
+
+pub error :: Text -> i32 -> Text -> Text {
+    (id, code, message) => object(
+        [
+            ("jsonrpc", "\"2.0\""),
+            ("id", id),
+            ("error", object([("code", show(code)), ("message", Text.jsonString(message))]))
+        ]
+    ),
+}
+
+pub notify :: Text -> Text -> Text {
+    (method, params) => object(
+        [("jsonrpc", "\"2.0\""), ("method", Text.jsonString(method)), ("params", params)]
+    ),
+}

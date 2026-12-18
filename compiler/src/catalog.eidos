@@ -1,0 +1,185 @@
+pub Scheme :: union { Scheme(Ty.Type, Array(Ty.Bound)) }
+
+pub Symbol :: union { Symbol(Library.Decl, Tree.Node, Scheme) }
+
+pub Instance :: union { Instance(Library.Decl, Ty.Bound, Array(Ty.Bound)) }
+
+pub World :: union {
+    World(Dict.Map(Text, Symbol), Dict.Map(Text, Library.Decl), Array(Instance), Kinds.Environment)
+}
+
+pub ty :: Scheme -> Ty.Type {
+    (Scheme(t, _)) => t,
+}
+
+pub bounds :: Scheme -> Array(Ty.Bound) {
+    (Scheme(_, bs)) => bs,
+}
+
+pub scheme :: Symbol -> Scheme {
+    (Symbol(_, _, t)) => t,
+}
+
+pub decl :: Symbol -> Library.Decl {
+    (Symbol(d, _, _)) => d,
+}
+
+pub node :: Symbol -> Tree.Node {
+    (Symbol(_, n, _)) => n,
+}
+
+pub get :: World -> Text -> Option(Symbol) {
+    (World(names, _, _, _), key) => Dict.get(names, key),
+}
+
+pub data :: World -> Text -> Option(Library.Decl) {
+    (World(_, types, _, _), key) => Dict.get(types, key),
+}
+
+pub instances :: World -> Array(Instance) {
+    (World(_, _, items, _)) => items,
+}
+
+pub kinds :: World -> Kinds.Environment {
+    (World(_, _, _, env)) => env,
+}
+
+pub set :: World -> Text -> Symbol -> World {
+    (World(names, types, items, env), key, symbol) => World(
+        Dict.insert(names, key, symbol),
+        types,
+        items,
+        env
+    ),
+}
+
+pub define :: World -> Library.Decl -> Scheme -> World {
+    (world, d, s) => set(world, Library.key(d), Symbol(d, Library.node(d), s)),
+}
+
+pub has :: Tree.Node -> Text -> bool {
+    (node, label) => Array.any(
+        x => Tree.form(x) == Tree.Attribute && Tree.value(x) == label,
+        Tree.parts(node)
+    ),
+}
+
+pub branches :: Tree.Node -> Array(Tree.Node) {
+    (node) => filter(x => Tree.form(x) == Tree.Branch, Tree.parts(node)),
+}
+
+pub arity :: Tree.Node -> usize {
+    (node) => match {
+        (Some(branch)) => Array.size(Tree.parts(Kind.child(branch, 0))),
+        (None) => Ty.arity(Ty.signature(node) orelse Ty.Hole),
+    }(Array.get(branches(node), 0)),
+}
+
+pub declared :: Tree.Node -> Scheme {
+    (node) => Scheme(Ty.signature(node) orelse Ty.Hole, Ty.requires(node)),
+}
+
+pub instantiate :: Solve.Solver -> Scheme -> (Solve.Solver, Ty.Type, Array(Ty.Bound)) {
+    (s, Scheme(t, bs)) => {
+        (next, _, ty, bounds) := Solve.instantiateNames(s, t, bs);
+        (next, ty, bounds)
+    },
+}
+
+pub methods :: Library.Decl -> Array(Tree.Node) {
+    (decl) => filter(x => Tree.form(x) == Tree.Method, Tree.parts(Library.node(decl))),
+}
+
+member :: Library.Decl -> Scheme -> World -> Tree.Node -> World {
+    (decl, Scheme(target, bs), world, node) => {
+        key := Project.qualify(Library.moduleName(decl), Tree.value(node));
+        sig := match {
+            (Tree.Variant) => {
+                args := map(field => Ty.fromNode(Kind.child(field, 0)), Tree.parts(node));
+                Scheme(Ty.function(args, target), [])
+            },
+            (_) => {
+                conditional := map(Ty.condition(Library.key(decl), target), Ty.requires(node));
+                Scheme(Ty.signature(node) orelse Ty.Hole, fold(Array.append, bs, conditional))
+            },
+        }(Tree.form(node));
+        set(world, key, Symbol(decl, node, sig))
+    },
+}
+
+projected :: Library.Decl -> Ty.Type -> World -> Tree.Node -> World {
+    (decl, target, world, variant) => {
+        fields := Array.mapIndexed(
+            fn(i, field) {
+                label := match {
+                    ("") => Text.concat(["field", show(i)]),
+                    (s) => s,
+                }(Tree.value(field));
+                name := Project.qualify(Library.key(decl), label);
+                result := Ty.fromNode(Kind.child(field, 0));
+                (name, Symbol(decl, field, Scheme(Ty.function([target], result), [])))
+            },
+            Tree.parts(variant)
+        );
+        fold(
+            match {
+                (w, (k, s)) => set(w, k, s),
+            },
+            world,
+            fields
+        )
+    },
+}
+
+declaration :: World -> Library.Decl -> World {
+    (world, d) => {
+        node := Library.node(d);
+        key := Library.key(d);
+        match {
+            (Tree.Union) => {
+                target := Ty.applied(key, map(Ty.Name, Kinds.params(node)));
+                variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node));
+                data := match {
+                    (World(names, types, items, env)) => World(
+                        names,
+                        Dict.insert(types, key, d),
+                        items,
+                        env
+                    ),
+                }(world);
+                tags := fold(member(d, Scheme(target, [])), data, variants);
+                access := Array.any(
+                    x => Tree.form(x) == Tree.Attribute && Tree.value(x) == "derive" && Array.any(
+                        y => Tree.value(y) == "Accessors",
+                        Tree.parts(x)
+                    ),
+                    Tree.parts(node)
+                );
+                match {
+                    (true, Some(variant)) => projected(d, target, tags, variant),
+                    (_, _) => tags,
+                }(access, Array.get(variants, 0))
+            },
+            (Tree.Protocol) => {
+                receiver := Ty.Name(Tree.value(Kinds.head(node, Tree.Parameter) orelse node));
+                fold(member(d, Scheme(receiver, [Ty.Bound(key, receiver)])), world, methods(d))
+            },
+            (Tree.Instance) => match {
+                (World(names, types, items, env)) => {
+                    inst := Instance(d, Ty.bound(Kind.child(node, 0)), Ty.requires(node));
+                    World(names, types, Array.append(items, inst), env)
+                },
+            }(world),
+            (Tree.Function) => define(world, d, declared(node)),
+            (Tree.Foreign) => define(world, d, declared(node)),
+            (_) => world,
+        }(Tree.form(node))
+    },
+}
+
+pub build :: Resolve.Program -> Result(Driver.Failure, World) {
+    (Resolve.Program(index, decls, pass)) => {
+        env := Kinds.validate(Resolve.Program(index, decls, pass))?;
+        Ok(fold(declaration, World(Dict.empty(), Dict.empty(), [], env), decls))
+    },
+}

@@ -1,0 +1,264 @@
+// Only a closed, total arithmetic mapper and reducer may be interleaved.
+// Division, user calls, captured values and effectful passes stay separate.
+scalar :: Ty.Type -> bool {
+    (t) => Constraints.integer(t) || Constraints.floating(t) || Ty.root(t) == "bool",
+}
+
+simple :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Literal(_), _, _)) => true,
+    (Ir.Instruction(_, _, Ir.Binary(op), _, _)) => Array.any(
+        x => x == op,
+        ["+", "-", "*", "==", "!=", "<", ">", "<=", ">="]
+    ),
+    (_) => false,
+}
+
+returned :: Ir.Block -> Option(usize) {
+    (Ir.Block(_, _, _, Ir.Return(v))) => Some(Ir.reg(v)),
+    (_) => None,
+}
+
+find :: Ir.Block -> usize -> Option(Ir.Instruction) {
+    (block, r) => Array.find(
+        match {
+            (Ir.Instruction(_, d, _, _, _)) => d == r,
+        },
+        Ir.code(block)
+    ),
+}
+
+closed :: Ir.Module -> Ir.Block -> usize -> usize -> Option((Text, Ir.Body)) {
+    (m, block, r, n) => match {
+        (Ir.Instruction(_, _, Ir.Closure(key), vs, _)) if (Array.isEmpty(vs)) => {
+            b := Dict.get(Ir.bodies(m), key)?;
+            first := Ir.block(b, 0);
+            match {
+                (true) => Some((key, b)),
+                (false) => None,
+            }(
+                Ir.arity(b) == n && Array.size(Ir.params(first)) == n && returned(first) != None && Array.all(
+                    scalar,
+                    Ir.types(b)
+                ) && Array.all(simple, Ir.code(first))
+            )
+        },
+        (_) => None,
+    }(find(block, r)?),
+}
+
+Step :: union { Step(Text, Ir.Body, usize, Option(Text)) }
+
+reduction :: Ir.Module -> Ir.Block -> usize -> bool -> Ir.Instruction -> Option(Step) {
+    (
+        m,
+        block,
+        r,
+        wrapped,
+        Ir.Instruction(_, _, Ir.Direct(Ir.Callee("List.foldLeft", _, Ir.Ordinary)), args, _)
+    ) if (Llvm.arg(args, 2) == r) => {
+        (key, step) := closed(m, block, Llvm.arg(args, 0), 2)?;
+        seed := Llvm.arg(args, 1);
+        match {
+            (Ir.Instruction(_, _, Ir.Literal(x), _, _)) => Some(
+                Step(
+                    key,
+                    step,
+                    seed,
+                    match {
+                        (true) => Some(x),
+                        (false) => None,
+                    }(wrapped)
+                )
+            ),
+            (_) => None,
+        }(find(block, seed)?)
+    },
+    (m, _, r, false, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(key, _, Ir.Ordinary)), vs, _)) if (
+        Array.size(vs) == 1 && Llvm.arg(vs, 0) == r
+    ) => {
+        b := Dict.get(Ir.bodies(m), key)?;
+        only := Ir.block(b, 0);
+        ops := Ir.code(only);
+        result := returned(only)?;
+        match {
+            (Some(Ir.Instruction(_, d, _, _, _))) if (
+                d == result && Array.size(ops) == 3 && Array.size(Ir.params(only)) == 1 && Ir.arity(
+                    b
+                ) == 1
+            ) => reduction(m, only, Array.get(Ir.params(only), 0)?, true, Array.get(ops, 2)?),
+            (_) => None,
+        }(Array.get(ops, 2))
+    },
+    (_, _, _, _, _) => None,
+}
+
+Plan :: union { Plan(Text, Ir.Body, usize, usize, usize, Option(Text), Ir.Instruction) }
+
+combine :: Ir.Module -> Text -> Ir.Block -> Dict.Map(usize, usize) -> Ir.Instruction -> Ir.Instruction -> Option(
+    Plan
+) {
+    (
+        m,
+        owner,
+        block,
+        counts,
+        Ir.Instruction(
+            at,
+            r,
+            Ir.Direct(Ir.Callee("map", _, Ir.Static("#impl.Functor(List).map"))),
+            args,
+            _
+        ),
+        Ir.Instruction(pos, d, op, vs, u)
+    ) if (Dict.get(counts, r) == Some(1) && Dict.get(counts, Llvm.arg(args, 0)) == Some(1)) => {
+        f := Llvm.arg(args, 0);
+        (mapper, first) := closed(m, block, f, 1)?;
+        call := Ir.Instruction(pos, d, op, vs, u);
+        match {
+            (Step(reducer, second, seed, lit)) => {
+                input := Ir.ty(first, 0);
+                mapped := Ir.result(first);
+                t := Ir.result(second);
+                sig := Ty.function([t, input], t);
+                name := Text.concat(["#list.fold.", owner, ".", show(d)]);
+                one := Ir.Instruction(
+                    at,
+                    2,
+                    Ir.Invoke(mapper, Ir.signature(first)),
+                    [Ir.Take(1)],
+                    false
+                );
+                two := Ir.Instruction(
+                    pos,
+                    3,
+                    Ir.Invoke(reducer, Ir.signature(second)),
+                    [Ir.Take(0), Ir.Take(2)],
+                    false
+                );
+                part := Ir.Block([0, 1], [], [one, two], Ir.Return(Ir.Take(3)));
+                child := Ir.Body(
+                    at,
+                    sig,
+                    2,
+                    t,
+                    [t, input, mapped, t],
+                    [part],
+                    Set.empty(),
+                    Set.empty(),
+                    []
+                );
+                callee := Ir.Callee(
+                    "List.foldLeft",
+                    Ty.function([sig, t, Ty.applied("List", [input])], t),
+                    Ir.Ordinary
+                );
+                init := match {
+                    (None) => seed,
+                    (_) => r,
+                }(lit);
+                foldCall := Ir.Instruction(
+                    pos,
+                    d,
+                    Ir.Direct(callee),
+                    [Ir.Take(f), Ir.Take(init), Array.get(args, 1)?],
+                    u
+                );
+                match {
+                    (true) => Some(Plan(name, child, f, r, d, lit, foldCall)),
+                    (false) => None,
+                }(Ir.ty(second, 0) == t && Ir.ty(second, 1) == mapped)
+            },
+        }(reduction(m, block, r, false, call)?)
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+pair :: Ir.Module -> Text -> Dict.Map(usize, usize) -> Ir.Block -> Array(Plan) {
+    (m, key, counts, b) => {
+        code := Ir.code(b);
+        Array.filterMap(
+            match {
+                ((x, y)) => combine(m, key, b, counts, x, y),
+            },
+            Array.zip(code, Array.drop(1, code))
+        )
+    },
+}
+
+change :: Plan -> Ir.Instruction -> Option(Ir.Instruction) {
+    (Plan(name, b, f, r, d, lit, call), Ir.Instruction(at, reg, op, args, u)) => match {
+        (_) if (reg == f) => Some(Ir.Instruction(at, reg, Ir.Closure(name), [], false)),
+        (_) if (reg == r) => Option.map(x => Ir.Instruction(at, reg, Ir.Literal(x), [], false), lit),
+        (_) if (reg == d) => Some(call),
+        (_) => Some(Ir.Instruction(at, reg, op, args, u)),
+    }(reg),
+}
+
+install :: Ir.Body -> Plan -> Ir.Body {
+    (Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names), Plan(name, child, f, r, d, lit, call)) => {
+        types := Array.replace(ts, f, Ir.signature(child)) orelse ts;
+        updated := Array.replace(types, r, Ir.result(child)) orelse types;
+        plan := Plan(name, child, f, r, d, lit, call);
+        blocks := map(
+            match {
+                (Ir.Block(ps, _, ops, end)) => Ir.Block(
+                    ps,
+                    [],
+                    Array.filterMap(change(plan), ops),
+                    end
+                ),
+            },
+            bs
+        );
+        Ir.Body(at, sig, n, out, updated, blocks, schemes, tails, names)
+    },
+}
+
+hasMap :: Ir.Instruction -> bool {
+    (
+        Ir.Instruction(
+            _,
+            _,
+            Ir.Direct(Ir.Callee("map", _, Ir.Static("#impl.Functor(List).map"))),
+            _,
+            _
+        )
+    ) => true,
+    (_) => false,
+}
+
+function :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
+    Ir.Error,
+    Dict.Map(Text, Ir.Body)
+) {
+    (m, bs, (key, b)) if (Array.any(hasMap, TailCalls.code(b))) => {
+        counts := fold(Fusion.block, Dict.empty(), Ir.blocks(b));
+        plans := Array.flatMap(pair(m, key, counts), Ir.blocks(b));
+        match {
+            (true) => Ok(bs),
+            (false) => {
+                next := Array.tryFold(
+                    match {
+                        (out, Plan(name, child, _, _, _, _, _)) => {
+                            _ := Verify.verify(m, child)?;
+                            Ok(Dict.insert(out, name, child))
+                        },
+                    },
+                    bs,
+                    plans
+                )?;
+                result := Ownership.schedule(fold(install, b, plans))?;
+                _ := Verify.verify(Ir.Module(Ir.world(m), next), result)?;
+                Ok(Dict.insert(next, key, result))
+            },
+        }(Array.isEmpty(plans))
+    },
+    (_, bs, _) => Ok(bs),
+}
+
+pub optimize :: Ir.Module -> Result(Ir.Error, Ir.Module) {
+    (m) => {
+        bs := Ir.bodies(m);
+        Ok(Ir.Module(Ir.world(m), Array.tryFold(function(m), bs, Dict.entries(bs))?))
+    },
+}

@@ -1,0 +1,74 @@
+byte :: Array(u8) -> usize -> usize {
+    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+}
+
+word :: Array(u8) -> usize -> usize {
+    (xs, i) => byte(xs, i) + 256 * (
+        byte(xs, i + 1) + 256 * (byte(xs, i + 2) + 256 * byte(xs, i + 3))
+    ),
+}
+
+@tailrec
+copy :: Array(u8) -> usize -> usize -> Array(u8) -> Array(u8) {
+    (_, _, 0, out) => out,
+    (xs, i, n, out) => copy(xs, i + 1, n - 1, Array.append(out, Array.get(xs, i) orelse 0)),
+}
+
+write :: Text ->{IO} () {
+    (s) => {
+        n := Text.byteLength(s);
+        _ := Console.writeBytes(
+            [
+                Int.wrapCast(n),
+                Int.wrapCast(n / 256),
+                Int.wrapCast(n / 65536),
+                Int.wrapCast(n / 16777216)
+            ]
+        );
+        _ := Console.writeText(s);
+        ()
+    },
+}
+
+test :: usize -> Text ->{IO} () {
+    (0, s) => {
+        _ := write(Unicode.normalize(Unicode.NFC, s));
+        _ := write(Unicode.normalize(Unicode.NFD, s));
+        _ := write(Unicode.normalize(Unicode.NFKC, s));
+        write(Unicode.normalize(Unicode.NFKD, s))
+    },
+    (1, s) => write(Text.join("|", Unicode.graphemes(s))),
+    (2, s) => {
+        _ := write(Unicode.toLower(s));
+        _ := write(Unicode.toUpper(s));
+        _ := write(Unicode.caseFold(s));
+        write(show(s))
+    },
+    (_, s) => {
+        _ := write(Text.trim(s));
+        _ := write(Text.replace("", "a", s));
+        _ := write(Text.replace("aa", "雪", s));
+        _ := write(Text.replace("海", "", s));
+        write(show(Text.scalarCount(s)))
+    },
+}
+
+@tailrec
+frames :: Array(u8) -> usize ->{IO} u8 {
+    (xs, i) if (i == Array.size(xs)) => 0,
+    (xs, i) => {
+        n := word(xs, i + 1);
+        _ := match {
+            (Some(s)) => test(byte(xs, i), s),
+            (None) => write("invalid"),
+        }(Text.fromBytes(copy(xs, i + 5, n, [])));
+        frames(xs, i + 5 + n)
+    },
+}
+
+main :: () => Process.status(
+    match {
+        (Ok(xs)) => frames(xs, 0),
+        (Err(_)) => 1,
+    }(File.readAllBytes("unicode.dat"))
+);

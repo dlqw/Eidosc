@@ -1,0 +1,150 @@
+// Each 1024-byte table has 16 counts followed by 16 insertion indices
+// and up to 288 sorted u16 symbols. Unused symbols need no initialization.
+@tailrec
+count :: usize -> usize -> usize ->{IO} () {
+    (_, _, 0) => (),
+    (tree, p, n) => {
+        at := tree + 8 * Deflate.byte(p);
+        _ := Ram.putWord(at, Ram.word(at) + 1);
+        count(tree, p + 1, n - 1)
+    },
+}
+
+@tailrec
+widths :: BitReader.Input -> usize -> usize -> usize -> usize ->{FFI, IO} Result((i32, usize), ()) {
+    (_, _, _, n, pos) if (pos == n) => Ok(()),
+    (src, tree, p, n, pos) => {
+        (value, repeats) := match {
+            (16) if (pos == 0) => Err((5, BitReader.last(src))),
+            (16) => Ok((Ram.byte(p + pos - 1), 3 + BitReader.bits(src, 2)?)),
+            (17) => Ok((0, 3 + BitReader.bits(src, 3)?)),
+            (18) => Ok((0, 11 + BitReader.bits(src, 7)?)),
+            (w) => Ok((Int.wrapCast(w), 1)),
+        }(symbol(tree, src)?)?;
+        match {
+            (true) => Err((5, BitReader.last(src))),
+            (false) => {
+                _ := Bytes.memset(p + pos, Int.wrapCast(value), repeats);
+                widths(src, tree, p, n, pos + repeats)
+            },
+        }(pos + repeats > n)
+    },
+}
+
+pub tables :: BitReader.Input -> usize -> bool ->{FFI, IO} Result((i32, usize), ()) {
+    (_, p, true) => {
+        _ := Bytes.memset(p, 8, 288);
+        _ := Bytes.memset(p + 144, 9, 112);
+        _ := Bytes.memset(p + 256, 7, 24);
+        _ := Bytes.memset(p + 288, 5, 32);
+        _ := build(p + 1024, p, 288, 0, false, false)?;
+        build(p + 2048, p + 288, 32, 0, false, false)
+    },
+    (src, p, false) => {
+        lit := 257 + BitReader.bits(src, 5)?;
+        dist := 1 + BitReader.bits(src, 5)?;
+        n := 4 + BitReader.bits(src, 4)?;
+        _ := match {
+            (true) => Err((5, BitReader.last(src))),
+            (false) => Ok(()),
+        }(lit > 286)?;
+        _ := Bytes.memset(p, 0, 19);
+        _ := lengths(src, p, n, 0)?;
+        _ := build(p + 3072, p, 19, BitReader.last(src), false, false)?;
+        _ := widths(src, p + 3072, p, lit + dist, 0)?;
+        _ := match {
+            (0) => Err((5, BitReader.last(src))),
+            (_) => Ok(()),
+        }(Ram.byte(p + 256))?;
+        at := BitReader.last(src);
+        _ := build(p + 1024, p, lit, at, true, false)?;
+        build(p + 2048, p + lit, dist, at, true, true)
+    },
+}
+
+@tailrec
+prefix :: usize -> usize -> usize -> usize ->{IO} Option((usize, usize)) {
+    (_, 16, free, total) => Some((free, total)),
+    (tree, i, free, total) => {
+        n := Ram.word(tree + 8 * i);
+        _ := Ram.putWord(tree + 128 + 8 * i, total);
+        match {
+            (true) => None,
+            (false) => prefix(tree, i + 1, free * 2 - n, total + n),
+        }(free * 2 < n)
+    },
+}
+
+@tailrec
+write :: usize -> usize -> usize -> usize ->{IO} () {
+    (_, _, n, i) if (n == i) => (),
+    (tree, p, n, i) => {
+        _ := match {
+            (0) => (),
+            (w) => {
+                at := tree + 128 + 8 * w;
+                slot := Ram.word(at);
+                _ := Ram.putHalf(tree + 256 + 2 * slot, Int.wrapCast(i));
+                Ram.putWord(at, slot + 1)
+            },
+        }(Deflate.byte(p + i));
+        write(tree, p, n, i + 1)
+    },
+}
+
+build :: usize -> usize -> usize -> usize -> bool -> bool ->{FFI, IO} Result((i32, usize), ()) {
+    (tree, p, n, at, single, empty) => {
+        _ := Bytes.memset(tree, 0, 128);
+        _ := count(tree, p, n);
+        (free, total) := Option.toResult((5, at), prefix(tree, 1, 1, 0))?;
+        valid := free == 0 || (single && total == 1 && Ram.word(tree + 8) == 1) || (
+            empty && total == 0
+        );
+        match {
+            (true) => {
+                _ := write(tree, p, n, 0);
+                Ok(())
+            },
+            (false) => Err((5, at)),
+        }(valid)
+    },
+}
+
+@tailrec
+decode :: usize -> BitReader.Input -> usize -> usize -> usize -> usize ->{IO} Result(
+    (i32, usize),
+    usize
+) {
+    (_, src, 16, _, _, _) => Err((5, BitReader.last(src))),
+    (tree, src, i, last, first, start) => {
+        code := last * 2 + BitReader.bits(src, 1)?;
+        n := Ram.word(tree + i * 8);
+        match {
+            (true) => Ok(Int.wrapCast(Ram.half(tree + 256 + (start + code - first) * 2))),
+            (false) => decode(tree, src, i + 1, code, (first + n) * 2, start + n),
+        }(code < first + n)
+    },
+}
+
+pub symbol :: usize -> BitReader.Input ->{IO} Result((i32, usize), usize) {
+    (tree, src) => decode(tree, src, 1, 0, 0, 0),
+}
+
+order :: usize -> usize {
+    (0) => 16,
+    (1) => 17,
+    (2) => 18,
+    (3) => 0,
+    (i) if (i % 2 == 0) => 6 + i / 2,
+    (i) => 9 - i / 2,
+}
+
+@tailrec
+lengths :: BitReader.Input -> usize -> usize -> usize ->{IO} Result((i32, usize), ()) {
+    (_, _, n, i) if (n == i) => Ok(()),
+    (src, p, n, i) => {
+        v := BitReader.bits(src, 3)?;
+        _ := Ram.putByte(p + order(i), Int.wrapCast(v));
+        lengths(src, p, n, i + 1)
+    },
+}

@@ -1,0 +1,251 @@
+// Text is already valid UTF-8. A non-empty valid delimiter can only
+// match on a scalar boundary. Empty delimiters advance one scalar.
+@tailrec
+pub search :: usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (_, _, p, end) if (p >= end) => end,
+    (_, size, p, end) if (size > end - p) => end,
+    (pat, size, p, end) => match {
+        (true) => p,
+        (false) => search(pat, size, p + 1, end),
+    }(Ram.byte(pat) == Ram.byte(p) && Bytes.memcmp(pat, p, size) == 0),
+}
+
+@export
+@noalloc
+pub eidos_rt_matches :: usize -> usize -> usize -> usize -> u32 ->{FFI, IO} u32 {
+    (_, 0, _, _, _) => 1,
+    (_, size, _, n, _) if (size > n) => 0,
+    (pat, size, p, n, kind) => {
+        found := match {
+            (0) => Bytes.memcmp(pat, p, size) == 0,
+            (1) => Bytes.memcmp(pat, p + n - size, size) == 0,
+            (_) => search(pat, size, p, p + n) != p + n,
+        }(kind);
+        match {
+            (true) => 1,
+            (false) => 0,
+        }(found)
+    },
+}
+
+@tailrec
+pieces :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (pat, size, p, end, sink, put) => {
+        at := search(pat, size, p, end);
+        _ := Grapheme.emit(sink, put, p, at - p);
+        match {
+            (true) => (),
+            (false) => pieces(pat, size, at + size, end, sink, put),
+        }(at == end)
+    },
+}
+
+@tailrec
+lines :: usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, end, _, _) if (p == end) => (),
+    (p, end, sink, put) => {
+        at := Request.find(p, end, 10);
+        len := match {
+            (true) => at - p - 1,
+            (false) => at - p,
+        }(at < end && at > p && Ram.byte(at - 1) == 13);
+        _ := Grapheme.emit(sink, put, p, len);
+        match {
+            (true) => (),
+            (false) => lines(at + 1, end, sink, put),
+        }(at == end)
+    },
+}
+
+@tailrec
+scalars :: usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, 0, sink, put) => Grapheme.emit(sink, put, p, 0),
+    (p, n, sink, put) => match {
+        (Some((_, w))) => {
+            _ := Grapheme.emit(sink, put, p, w);
+            scalars(p + w, n - w, sink, put)
+        },
+        (None) => Os.stop(134),
+    }(Utf.scalar(p, n)),
+}
+
+@export
+pub eidos_rt_split :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (0, 1, p, n, sink, put) => Grapheme.split(sink, put, p, n),
+    (0, _, p, n, sink, put) => lines(p, p + n, sink, put),
+    (_, 0, p, n, sink, put) => {
+        _ := Grapheme.emit(sink, put, p, 0);
+        scalars(p, n, sink, put)
+    },
+    (pat, size, p, n, sink, put) => pieces(pat, size, p, p + n, sink, put),
+}
+
+@tailrec
+countScalars :: usize -> usize -> usize ->{IO} usize {
+    (_, 0, k) => k,
+    (p, n, k) => match {
+        (b) if (b >= 128 && b < 192) => countScalars(p + 1, n - 1, k),
+        (_) => countScalars(p + 1, n - 1, k + 1),
+    }(Ram.byte(p)),
+}
+
+@export
+@noalloc
+pub eidos_rt_scalars :: usize -> usize ->{IO} usize {
+    (p, n) => countScalars(p, n, 0),
+}
+
+@tailrec
+trim :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
+    (_, 0, start, stop, size) => {
+        _ := Ram.putWord(size, stop - start);
+        start
+    },
+    (p, n, start, stop, size) => {
+        (c, w) := Utf.scalar(p, n) orelse (0, 1);
+        space := match {
+            (v) if (v < 128) => v == 32 || (v >= 9 && v <= 13),
+            (v) => Int.bitAnd(Grapheme.properties(v), 131072) != 0,
+        }(c);
+        match {
+            (true) if (start == stop) => trim(p + w, n - w, p + w, p + w, size),
+            (true) => trim(p + w, n - w, start, stop, size),
+            (false) => trim(p + w, n - w, start, p + w, size),
+        }(space)
+    },
+}
+
+@export
+pub eidos_rt_trim :: usize -> usize -> usize ->{IO} usize {
+    (p, n, size) => trim(p, n, p, p, size),
+}
+
+@tailrec
+count :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} usize {
+    (pat, size, p, end, k) => match {
+        (at) if (at == end) => k,
+        (at) => count(pat, size, at + size, end, k + 1),
+    }(search(pat, size, p, end)),
+}
+
+@export
+@noalloc
+pub eidos_rt_replace_length :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} isize {
+    (p, n, pat, size, r, width) => match {
+        (true) => -1,
+        (false) => {
+            k := match {
+                (0) => eidos_rt_scalars(p, n) + 1,
+                (_) => count(pat, size, p, p + n, 0),
+            }(size);
+            keep := n - k * size;
+            match {
+                (0) => -1,
+                (_) if (width > (9223372036854775807 - keep) / k) => -2,
+                (_) => Int.wrapCast(keep + width * k),
+            }(k)
+        },
+    }(size == width && Bytes.memcmp(pat, r, size) == 0),
+}
+
+// An empty pattern matches before the first scalar, between scalars
+// and after the last one. The two passes visit exactly the same points.
+@tailrec
+insert :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, n, r, width, out) => {
+        _ := Bytes.memcpy(out, r, width);
+        match {
+            (0) => (),
+            (_) => {
+                (_, w) := Utf.scalar(p, n) orelse (0, 1);
+                _ := Bytes.memcpy(out + width, p, w);
+                insert(p + w, n - w, r, width, out + width + w)
+            },
+        }(n)
+    },
+}
+
+@tailrec
+replace :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, end, pat, size, r, width, out) => {
+        at := search(pat, size, p, end);
+        _ := Bytes.memcpy(out, p, at - p);
+        match {
+            (true) => (),
+            (false) => {
+                _ := Bytes.memcpy(out + (at - p), r, width);
+                replace(at + size, end, pat, size, r, width, out + (at - p) + width)
+            },
+        }(at == end)
+    },
+}
+
+@export
+@noalloc
+pub eidos_rt_replace_copy :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (p, n, _, 0, r, width, out) => insert(p, n, r, width, out),
+    (p, n, pat, size, r, width, out) => replace(p, p + n, pat, size, r, width, out),
+}
+
+@tailrec
+hex :: usize -> usize -> u32 -> u32 ->{FFI} () {
+    (_, _, _, 0) => (),
+    (sink, put, c, unit) if (c < unit) => hex(sink, put, c, unit / 16),
+    (sink, put, c, unit) => {
+        d := c / unit % 16;
+        _ := Utf.send(
+            sink,
+            put,
+            match {
+                (true) => d + 48,
+                (false) => d + 87,
+            }(d < 10)
+        );
+        hex(sink, put, c, unit / 16)
+    },
+}
+
+escaped :: usize -> usize -> u32 ->{FFI} () {
+    (sink, put, v) => {
+        _ := Utf.send(sink, put, 92);
+        Utf.send(sink, put, v)
+    },
+}
+
+writeScalar :: usize -> usize -> u32 ->{FFI, IO} () {
+    (s, f, 9) => escaped(s, f, 116),
+    (s, f, 10) => escaped(s, f, 110),
+    (s, f, 13) => escaped(s, f, 114),
+    (s, f, 0) => escaped(s, f, 48),
+    (s, f, c) if (c == 34 || c == 92) => escaped(s, f, c),
+    (s, f, c) if (c >= 32 && c < 127) => Utf.send(s, f, c),
+    (s, f, c) => match {
+        (true) => Utf.emitScalar(s, f, c),
+        (false) => {
+            _ := escaped(s, f, 117);
+            _ := Utf.send(s, f, 123);
+            _ := hex(s, f, c, 1048576);
+            Utf.send(s, f, 125)
+        },
+    }(Int.bitAnd(Grapheme.properties(c), 262144) == 0),
+}
+
+@tailrec
+writeText :: usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (s, f, _, 0) => Utf.send(s, f, 34),
+    (s, f, p, n) => match {
+        (Some((c, w))) => {
+            _ := writeScalar(s, f, c);
+            writeText(s, f, p + w, n - w)
+        },
+        (None) => Os.stop(134),
+    }(Utf.scalar(p, n)),
+}
+
+@export
+pub eidos_rt_text :: usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (s, f, p, n) => {
+        _ := Utf.send(s, f, 34);
+        writeText(s, f, p, n)
+    },
+}

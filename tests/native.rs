@@ -5,12 +5,15 @@ fn cli(source: &str, action: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.eidos");
     fs::write(&path, source).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_eidosc"))
-        .arg(action)
-        .arg(path)
-        .args(args)
-        .output()
-        .unwrap()
+    Command::new(
+        std::env::var_os("EIDOS_TEST_NATIVE")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
+    )
+    .arg(action)
+    .arg(path)
+    .args(args)
+    .output()
+    .unwrap()
 }
 fn output(o: Output) -> String {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

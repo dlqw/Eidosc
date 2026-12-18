@@ -1,0 +1,261 @@
+magnitude :: i32 -> u32 { (v) => Int.wrapCast(v) }
+
+// A finite magnitude is R/S. The exact distances to the rounding
+// midpoints are low/S and high/S. At binade boundaries the lower
+// distance is half the upper one, except in the first normal binade.
+@platform
+extern "C" eidos_bits_f32: f32 ->{FFI} u32;
+
+@platform
+extern "C" eidos_bits_f64: f64 ->{FFI} u64;
+
+@tailrec
+normalize :: usize -> i32 ->{FFI, IO} i32 {
+    (w, k) => {
+        s := w + 512;
+        tmp := w + 2048;
+        _ := Bytes.memcpy(tmp, s, 8 + 4 * Ram.word(s));
+        _ := Limbs.times(tmp, 10, 0);
+        match {
+            (true) => k,
+            (false) => {
+                _ := Limbs.times(s, 10, 0);
+                normalize(w, k + 1)
+            },
+        }(Limbs.compare(w, tmp) < 0)
+    },
+}
+
+@tailrec
+zeros :: usize -> usize -> usize ->{FFI} () {
+    (_, _, 0) => (),
+    (sink, put, n) => {
+        _ := Utf.send(sink, put, 48);
+        zeros(sink, put, n - 1)
+    },
+}
+
+exponent :: usize -> usize -> i32 ->{FFI} () {
+    (s, f, k) => {
+        _ := Utf.send(s, f, 101);
+        _ := match {
+            (true) => Utf.send(s, f, 45),
+            (false) => (),
+        }(k < 0);
+        n := magnitude(
+            match {
+                (true) => -k,
+                (false) => k,
+            }(k < 0)
+        );
+        _ := match {
+            (true) => Utf.send(s, f, 48 + n / 100),
+            (false) => (),
+        }(n >= 100);
+        _ := match {
+            (true) => Utf.send(s, f, 48 + n / 10 % 10),
+            (false) => (),
+        }(n >= 10);
+        Utf.send(s, f, 48 + n % 10)
+    },
+}
+
+length :: i32 -> usize { (v) => Int.wrapCast(v) }
+
+render :: usize -> usize -> usize -> usize -> i32 ->{FFI, IO} () {
+    (s, f, out, n, k) if (k < -4 || k >= 16) => {
+        _ := Utf.emit(s, f, out, 1);
+        _ := match {
+            (true) => {
+                _ := Utf.send(s, f, 46);
+                Utf.emit(s, f, out + 1, n - 1)
+            },
+            (false) => (),
+        }(n > 1);
+        exponent(s, f, k)
+    },
+    (s, f, out, n, k) if (k < 0) => {
+        _ := Utf.send(s, f, 48);
+        _ := Utf.send(s, f, 46);
+        _ := zeros(s, f, Int.wrapCast(-k - 1));
+        Utf.emit(s, f, out, n)
+    },
+    (s, f, out, n, k) => {
+        point := length(k + 1);
+        match {
+            (true) => {
+                _ := Utf.emit(s, f, out, n);
+                _ := zeros(s, f, point - n);
+                _ := Utf.send(s, f, 46);
+                Utf.send(s, f, 48)
+            },
+            (false) => {
+                _ := Utf.emit(s, f, out, point);
+                _ := Utf.send(s, f, 46);
+                Utf.emit(s, f, out + point, n - point)
+            },
+        }(point >= n)
+    },
+}
+
+signed :: usize -> i32 { (v) => Int.wrapCast(v) }
+
+number :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (s, f, w, bits, unit, limit, bias) => {
+        exp := bits / unit % (limit + 1);
+        frac := bits % unit;
+        _ := match {
+            (true) => Utf.send(s, f, 45),
+            (false) => (),
+        }(bits / unit > limit && (exp != limit || frac == 0));
+        match {
+            (_) if (exp == limit && frac != 0) => {
+                _ := Utf.send(s, f, 78);
+                _ := Utf.send(s, f, 97);
+                Utf.send(s, f, 78)
+            },
+            (_) if (exp == limit) => {
+                _ := Utf.send(s, f, 105);
+                _ := Utf.send(s, f, 110);
+                Utf.send(s, f, 102)
+            },
+            (0) if (frac == 0) => {
+                _ := Utf.send(s, f, 48);
+                _ := Utf.send(s, f, 46);
+                Utf.send(s, f, 48)
+            },
+            (_) => {
+                (m, e) := match {
+                    (0) => (frac, 1),
+                    (_) => (unit + frac, exp),
+                }(exp);
+                power := signed(e) - signed(bias) - 2;
+                k := scale(w, m, power, frac == 0 && exp > 1);
+                tie := match {
+                    (0) => 0,
+                    (_) => -1,
+                }(m % 2);
+                (n, dec) := digits(w, k, tie, 0);
+                render(s, f, w + 2560, n, dec)
+            },
+        }(exp)
+    },
+}
+
+@workspace(2592)
+@export
+pub eidos_rt_f32 :: usize -> usize -> f32 -> usize ->{FFI, IO} () {
+    (s, f, v, w) => number(s, f, w, Int.wrapCast(unsafe { eidos_bits_f32(v) }), 8388608, 255, 150),
+}
+
+@workspace(2592)
+@export
+pub eidos_rt_f64 :: usize -> usize -> f64 -> usize ->{FFI, IO} () {
+    (s, f, v, w) => number(
+        s,
+        f,
+        w,
+        Int.wrapCast(unsafe { eidos_bits_f64(v) }),
+        4503599627370496,
+        2047,
+        1075
+    ),
+}
+
+scale :: usize -> usize -> i32 -> bool ->{FFI, IO} i32 {
+    (w, m, power, shorter) => {
+        s := w + 512;
+        low := w + 1024;
+        high := w + 1536;
+        _ := Limbs.init(w, m * 4);
+        _ := Limbs.init(s, 1);
+        _ := Limbs.init(
+            low,
+            match {
+                (true) => 1,
+                (false) => 2,
+            }(shorter)
+        );
+        _ := Limbs.init(high, 2);
+        // Lower bound for floor(log10(value)) from adjacent rational
+        // bounds on log10(2). Normalize checks the remaining digit.
+        e := Limbs.width(w) - 1 + power;
+        k := match {
+            (true) => (e * 30103 - 99999) / 100000,
+            (false) => e * 30102 / 100000,
+        }(e < 0);
+        _ := match {
+            (true) => Limbs.binary(s, Int.wrapCast(-power)),
+            (false) => {
+                shift := Int.wrapCast(power);
+                _ := Limbs.binary(w, shift);
+                _ := Limbs.binary(low, shift);
+                Limbs.binary(high, shift)
+            },
+        }(power < 0);
+        _ := match {
+            (true) => Limbs.decimal(s, Int.wrapCast(k)),
+            (false) => {
+                shift := Int.wrapCast(-k);
+                _ := Limbs.decimal(w, shift);
+                _ := Limbs.decimal(low, shift);
+                Limbs.decimal(high, shift)
+            },
+        }(k >= 0);
+        normalize(w, k)
+    },
+}
+
+@tailrec
+digit :: usize -> usize -> usize ->{IO} usize {
+    (r, s, d) => match {
+        (true) => d,
+        (false) => {
+            _ := Limbs.subtract(r, s, r);
+            digit(r, s, d + 1)
+        },
+    }(Limbs.compare(r, s) < 0),
+}
+
+@tailrec
+carry :: usize -> usize -> i32 ->{IO} (usize, i32) {
+    (out, 0, k) => {
+        _ := Ram.putByte(out, 49);
+        (1, k + 1)
+    },
+    (out, n, k) => match {
+        (57) => carry(out, n - 1, k),
+        (b) => {
+            _ := Ram.putByte(out + n - 1, b + 1);
+            (n, k)
+        },
+    }(Ram.byte(out + n - 1)),
+}
+
+@tailrec
+digits :: usize -> i32 -> i32 -> usize ->{IO} (usize, i32) {
+    (w, k, tie, n) => {
+        s := w + 512;
+        out := w + 2560;
+        tmp := w + 2048;
+        d := digit(w, s, 0);
+        _ := Ram.putByte(out + n, Int.wrapCast(d + 48));
+        _ := Limbs.subtract(s, w, tmp);
+        below := Limbs.compare(w, w + 1024) <= tie;
+        above := Limbs.compare(tmp, w + 1536) <= tie;
+        match {
+            ((false, false)) => {
+                _ := Limbs.times(w, 10, 0);
+                _ := Limbs.times(w + 1024, 10, 0);
+                _ := Limbs.times(w + 1536, 10, 0);
+                digits(w, k, tie, n + 1)
+            },
+            ((true, false)) => (n + 1, k),
+            ((false, true)) => carry(out, n + 1, k),
+            (_) => match {
+                (true) => carry(out, n + 1, k),
+                (false) => (n + 1, k),
+            }(Limbs.compare(w, tmp) >= 0),
+        }((below, above))
+    },
+}

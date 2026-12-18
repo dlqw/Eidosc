@@ -1,0 +1,71 @@
+@host(alloc)
+@noalloc
+reserve :: usize ->{FFI, IO} usize {
+    (n) => Heap.allocate(n),
+}
+
+@host(realloc)
+@noalloc
+resize :: usize -> usize ->{FFI, IO} usize {
+    (p, n) => Heap.resize(p, n),
+}
+
+@host(free)
+@noalloc
+release :: usize ->{FFI, IO} () {
+    (p) => Heap.release(p),
+}
+
+@host(abort)
+@noalloc
+abort :: () ->{FFI, IO} () {
+    () => Os.stop(134),
+}
+
+@storage(16, 8)
+output :: () ->{IO} usize;
+
+@host(putchar)
+@noalloc
+put :: i32 ->{FFI, IO} i32 {
+    (byte) => {
+        p := unsafe { output() };
+        _ := Lock.eidos_lock(p);
+        _ := Ram.putByte(p + 4, Int.wrapCast(byte));
+        ok := Os.output(p + 4, p + 8);
+        _ := Lock.eidos_unlock(p);
+        match {
+            (true) => Int.bitAnd(byte, 255),
+            (false) => -1,
+        }(ok)
+    },
+}
+
+@export
+pub eidos_rt_pause :: () ->{FFI, IO} () {
+    () => Os.sleep(1),
+}
+
+@export
+pub eidos_rt_sleep :: u32 ->{FFI, IO} () {
+    (ms) => Os.sleep(ms),
+}
+
+@export
+pub eidos_rt_clock :: u32 -> usize ->{FFI, IO} u32 {
+    (kind, p) => match {
+        (None) => 0,
+        (Some(n)) => {
+            _ := Ram.putWord(p, n);
+            1
+        },
+    }(Os.clock(kind != 0, p)),
+}
+
+@export
+pub eidos_rt_seed :: usize ->{FFI, IO} u32 {
+    (p) => match {
+        (true) => 1,
+        (false) => 0,
+    }(Os.seed(p)),
+}

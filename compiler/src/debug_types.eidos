@@ -1,0 +1,216 @@
+// Debug descriptors follow the same specialized fields as NativeLayout.
+pub describe :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Result(
+    Ir.Error,
+    (DebugMeta.State, DebugMeta.Description)
+) {
+    (ctx, stack, state, t) => match {
+        (Some(desc)) => Ok((state, desc)),
+        (None) => {
+            (next, desc) := resolve(ctx, stack, state, t)?;
+            Ok((DebugMeta.cache(next, t, desc), desc))
+        },
+    }(DebugMeta.get(state, t)),
+}
+
+fields :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Text -> Array(Ty.Type) -> Array(
+    Text
+) -> bool -> Result(Ir.Error, (DebugMeta.State, DebugMeta.Description)) {
+    (ctx, stack, state, name, ts, names, packed) => {
+        (done, parts) := Array.tryFold(
+            match {
+                ((st, out), ty) => {
+                    (next, item) := describe(ctx, stack, st, ty)?;
+                    i := Array.size(out);
+                    key := match {
+                        ("") => Text.concat(["_", show(i)]),
+                        (label) => label,
+                    }(Array.get(names, i) orelse "");
+                    field := match {
+                        (true) => DebugMeta.packed(item),
+                        (false) => item,
+                    }(packed);
+                    Ok((next, Array.append(out, (key, field))))
+                },
+            },
+            (state, []),
+            ts
+        )?;
+        Ok(DebugMeta.product(done, name, parts))
+    },
+}
+
+variant :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Text -> Library.Decl -> Ty.Type -> Tree.Node -> Result(
+    Ir.Error,
+    (DebugMeta.State, DebugMeta.Description)
+) {
+    (ctx, stack, st, name, d, t, v) => {
+        names := map(Tree.value, filter(x => Tree.form(x) == Tree.Field, Tree.parts(v)));
+        fields(
+            ctx,
+            stack,
+            st,
+            name,
+            Storage.fields(ctx, d, t, v),
+            names,
+            Storage.compact(t) && Tree.value(v) == "Cons"
+        )
+    },
+}
+
+sum :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Library.Decl -> Ty.Type -> Result(
+    Ir.Error,
+    (DebugMeta.State, DebugMeta.Description)
+) {
+    (ctx, stack, state, d, t) => {
+        (init, tag) := describe(ctx, stack, state, Ty.Name("i32"))?;
+        name := Ty.render(t);
+        (done, parts) := Array.tryFold(
+            match {
+                ((st, items), v) => {
+                    key := Project.qualify(Library.moduleName(d), Tree.value(v));
+                    label := Text.concat([name, ".", key]);
+                    (next, payload) := variant(ctx, stack, st, label, d, t, v)?;
+                    match {
+                        (0) => Ok((next, items)),
+                        (_) => Ok((next, Array.append(items, (key, payload)))),
+                    }(DebugMeta.bits(payload))
+                },
+            },
+            (init, [("tag", tag)]),
+            Layout.variants(d)
+        )?;
+        Ok(DebugMeta.product(done, name, parts))
+    },
+}
+
+managed :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Result(
+    Ir.Error,
+    (DebugMeta.State, DebugMeta.Description)
+) {
+    (ctx, stack, state, t) => {
+        name := Text.concat([Ty.render(t), ".storage"]);
+        (first, id) := DebugMeta.forward(state, name);
+        (second, ptr) := DebugMeta.pointer(first, Text.concat(["!", show(id)]));
+        saved := DebugMeta.cache(second, t, ptr);
+        match {
+            (true) => Ok((saved, ptr)),
+            (false) => {
+                path := Array.append(stack, t);
+                (init, word) := describe(ctx, path, saved, Ty.Name("u64"))?;
+                (after, visit) := DebugMeta.pointer(init, "null");
+                header := [("count", word), ("capacityOrLink", word), ("visit", visit)];
+                elem := Array.get(Ty.arguments(t), 0) orelse Ty.Name("u8");
+                (done, parts) := match {
+                    (kind) if (kind == "Text" || kind == "Array") => {
+                        (step, item) := describe(ctx, path, after, elem)?;
+                        prefix := Array.append(header, ("length", word));
+                        match {
+                            (0) => Ok((step, prefix)),
+                            (_) => {
+                                (result, data) := DebugMeta.array(step, item, "-1", 0);
+                                Ok((result, Array.append(prefix, ("data", data))))
+                            },
+                        }(DebugMeta.bits(item))
+                    },
+                    (kind) => {
+                        (st, body) := match {
+                            ("Async.Shared") => {
+                                (step, value) := describe(ctx, path, after, elem)?;
+                                Ok(
+                                    DebugMeta.product(
+                                        step,
+                                        Text.concat([Ty.render(t), ".state"]),
+                                        [("lock", word), ("value", value)]
+                                    )
+                                )
+                            },
+                            (_) => {
+                                d := Option.toResult(
+                                    Ir.Invalid(0, "missing recursive type"),
+                                    Catalog.data(Storage.world(ctx), kind)
+                                )?;
+                                sum(ctx, path, after, d, t)
+                            },
+                        }(kind)?;
+                        Ok((st, Array.append(header, ("payload", DebugMeta.packed(body)))))
+                    },
+                }(Ty.root(t))?;
+                (updated, _) := DebugMeta.complete(done, name, id, parts);
+                Ok((updated, ptr))
+            },
+        }(Array.any(x => Ty.root(x) == Ty.root(t) && Ty.contains(t, x) == false, stack))
+    },
+}
+
+resolve :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Result(
+    Ir.Error,
+    (DebugMeta.State, DebugMeta.Description)
+) {
+    (_, _, s, Ty.Name("bool")) => Ok(DebugMeta.scalar(s, "bool", 8, "boolean")),
+    (_, _, s, t) if (Constraints.floating(t)) => Ok(
+        DebugMeta.scalar(s, Ty.root(t), Int.wrapCast(Integers.width(t)), "float")
+    ),
+    (_, _, s, t) if (Ty.root(t) == "Callback") => Ok(
+        DebugMeta.scalar(s, "Callback", 64, "unsigned")
+    ),
+    (_, _, s, t) if (Constraints.integer(t)) => {
+        kind := match {
+            (true) => "signed",
+            (false) => "unsigned",
+        }(Integers.signed(t));
+        Ok(DebugMeta.scalar(s, Ty.render(t), Int.wrapCast(Integers.width(t)), kind))
+    },
+    (_, _, s, Ty.Name("#empty")) => Ok(DebugMeta.product(s, "uninhabited", [])),
+    (ctx, path, s, t) if (Layout.managed(Storage.of(ctx), t)) => managed(ctx, path, s, t),
+    (ctx, path, s, Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), Ty.Name(amount))) => {
+        (next, item) := describe(ctx, path, s, elem)?;
+        size := DebugMeta.power(DebugMeta.bits(item) * Int.wrapCast(parseInt(amount) orelse 0), 8);
+        Ok(DebugMeta.array(next, item, amount, size))
+    },
+    (_, _, s, Ty.Apply(Ty.Name("Mask"), Ty.Name(amount))) => {
+        size := DebugMeta.power(Int.wrapCast(parseInt(amount) orelse 0), 8);
+        (next, desc) := DebugMeta.scalar(s, Text.concat(["Mask(", amount, ")"]), size, "unsigned");
+        Ok((next, DebugMeta.Type(DebugMeta.number(desc), size, size)))
+    },
+    (_, _, s, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => {
+        (next, ptr) := DebugMeta.pointer(s, "null");
+        label := match {
+            ("dyn") => "table",
+            (_) => "entry",
+        }(Ty.root(t));
+        Ok(DebugMeta.product(next, Ty.render(t), [(label, ptr), ("environment", ptr)]))
+    },
+    (ctx, path, s, t) if (Ty.root(t) == "Graph" || Ty.root(t) == "NodeId") => describe(
+        ctx,
+        path,
+        s,
+        Storage.graph(ctx, 0, t)?
+    ),
+    (ctx, path, s, Ty.Tuple(xs)) => fields(ctx, path, s, Ty.render(Ty.Tuple(xs)), xs, [], false),
+    (ctx, path, s, Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(xs))) => fields(
+        ctx,
+        path,
+        s,
+        "function",
+        xs,
+        [],
+        false
+    ),
+    (ctx, path, s, Ty.Forall(names, t)) => fields(
+        ctx,
+        path,
+        s,
+        "function",
+        Storage.slots(ctx, Ty.Forall(names, t)),
+        [],
+        false
+    ),
+    (ctx, path, s, t) => match {
+        (None) => Ok(DebugMeta.pointer(s, "null")),
+        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+            v := Option.toResult(Ir.Invalid(0, "missing record"), Array.get(Layout.variants(d), 0))?;
+            variant(ctx, path, s, Ty.render(t), d, t, v)
+        },
+        (Some(d)) => sum(ctx, path, s, d, t),
+    }(Catalog.data(Storage.world(ctx), Ty.root(t))),
+}

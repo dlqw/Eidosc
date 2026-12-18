@@ -188,7 +188,14 @@ impl Header {
     /// Library visibility enables name lookup. Only the user's public
     /// declarations and explicit SIMD contracts seed native code generation.
     pub(crate) fn native_root(&self) -> bool {
-        (self.source.is_none() && self.public) || self.has("requireSimd") || self.has("export")
+        (self.source.is_none() && self.public)
+            || self.has("requireSimd")
+            || self.has("export")
+            || self.has("host")
+    }
+
+    pub(crate) fn address_declaration(&self) -> bool {
+        self.has("storage") || self.has("linkAddress") || self.has("utf8z") || self.has("utf16z")
     }
 
     pub fn path(&self) -> String {

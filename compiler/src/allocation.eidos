@@ -1,0 +1,248 @@
+// Inspect each reachable specialization, including the concrete methods
+// selected by a protocol call. Keep the path and source of every edge.
+Task :: union { Task(Text, Ty.Type, Array(Ty.Type), Array(Text)) }
+
+Proof :: union {
+    Proof(
+        Ir.Module,
+        Layout.Context,
+        Array(Ty.Bound),
+        Ir.Body,
+        Dict.Map(usize, Ty.Type),
+        Dict.Map(usize, Ir.Instruction),
+        Array(Text)
+    )
+}
+
+at :: Ir.Instruction -> usize {
+    (Ir.Instruction(i, _, _, _, _)) => i,
+}
+
+intrinsic :: Text -> bool {
+    (name) if (Text.startsWith("Int.", name)) => name != "Int.toBytesLE" && name != "Int.toBytesBE",
+    (n) => Array.any(
+        prefix => Text.startsWith(prefix, n),
+        ["Cpu.", "IoPort.", "Mmio.", "Memory.rawRead", "Memory.rawWrite"]
+    ) || Array.any(
+        x => n == x,
+        [
+            "splat",
+            "load",
+            "get",
+            "Array.get",
+            "select",
+            "len",
+            "Array.size",
+            "parseInt",
+            "Text.bytes",
+            "Text.fromBytes",
+            "Text.byteLength",
+            "Text.scalarCount",
+            "Text.startsWith",
+            "Text.endsWith",
+            "Text.contains"
+        ]
+    ),
+}
+
+callee :: Ir.Module -> Array(Text) -> usize -> Ir.Callee -> Result(Text, Option(Task)) {
+    (m, path, pos, Ir.Callee(name, sig, _)) => {
+        (selected, _, _) := Result.mapError(
+            _ => name,
+            Dispatch.resolve(Ir.world(m), pos, name, sig)
+        )?;
+        key := Option.toResult(
+            Text.concat(["unresolved or dynamic dispatch of ", name]),
+            Ir.target(selected)
+        )?;
+        match {
+            (true, _) => Ok(Some(Task(key, sig, [], Array.append(path, key)))),
+            (_, Some(Catalog.Symbol(d, node, _))) if (
+                Library.origin(d) == Library.Arithmetic || (
+                    Library.origin(d) == Library.Builtin && intrinsic(key)
+                ) || (
+                    Tree.form(node) == Tree.Foreign && (
+                        Boundary.address(node) || Catalog.has(node, "platform")
+                    )
+                )
+            ) => Ok(None),
+            (_, Some(Catalog.Symbol(_, node, _))) if (Tree.form(node) == Tree.Field) => Ok(None),
+            (_, _) => Err(key),
+        }(Dict.contains(Ir.bodies(m), key), Catalog.get(Ir.world(m), key))
+    },
+}
+
+target :: Dict.Map(usize, Ty.Type) -> Ir.Callee -> Ir.Callee {
+    (env, Ir.Callee(key, sig, ev)) => Ir.Callee(key, Ty.rename(env, sig), ev),
+}
+
+callback :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
+    (Proof(m, _, _, body, env, _, path), Ir.Instruction(_, r, Ir.Closure(key), args, _)) => {
+        captures := map(v => Ty.rename(env, Ir.ty(body, Ir.reg(v))), args);
+        Ok(Some(Task(key, Ty.rename(env, Ir.ty(body, r)), captures, Array.append(path, key))))
+    },
+    (Proof(m, _, _, _, env, _, path), Ir.Instruction(i, _, Ir.Partial(c), _, _)) => callee(
+        m,
+        path,
+        i,
+        target(env, c)
+    ),
+    (_, _) => Err("unknown reducer"),
+}
+
+adapt :: Layout.Context -> Ty.Type -> Ty.Type -> bool {
+    (_, a, b) if (a == b) => false,
+    (layout, Ty.Forall(_, t), b) => adapt(layout, t, b),
+    (layout, a, Ty.Forall(_, t)) => adapt(layout, a, t),
+    (layout, a, b) if (Layout.recursive(layout, a) || Ty.root(a) == "Array") => Ty.root(a) == Ty.root(
+        b
+    ) && Ty.arguments(a) != Ty.arguments(b),
+    (layout, Ty.Tuple(xs), Ty.Tuple(ys)) => Array.any(
+        match {
+            ((x, y)) => adapt(layout, x, y),
+        },
+        Array.zip(xs, ys)
+    ),
+    (layout, a, b) => match {
+        (Some(d)) if (Ty.root(a) == Ty.root(b)) => Array.any(
+            v => adapt(
+                layout,
+                Ty.Tuple(Constraints.fields(d, a, v)),
+                Ty.Tuple(Constraints.fields(d, b, v))
+            ),
+            Layout.variants(d)
+        ),
+        (_) => false,
+    }(Catalog.data(Layout.world(layout), Ty.root(a))),
+}
+
+operation :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
+    (Proof(m, layout, bounds, body, env, folds, path), Ir.Instruction(pos, dst, op, args, unused)) => {
+        r := Ir.reg(Array.get(args, 0) orelse Ir.Take(0));
+        from := Ty.rename(env, Ir.ty(body, r));
+        to := Ty.rename(env, Ir.ty(body, dst));
+        match {
+            (_) if (Dict.contains(folds, dst)) => Ok(None),
+            (Ir.Direct(Ir.Callee(key, _, _))) if (key == "fold" || key == "#fold.range") => {
+                def := Option.toResult("indirect reducer", Dict.get(folds, r))?;
+                callback(Proof(m, layout, bounds, body, env, folds, path), def)
+            },
+            (Ir.Direct(c)) => callee(m, path, pos, target(env, c)),
+            (Ir.Invoke(key, _)) => {
+                child := Option.toResult("missing closure", Dict.get(Ir.bodies(m), key))?;
+                captures := Array.take(Array.size(args) - Ir.arity(child), args);
+                types := map(v => Ty.rename(env, Ir.ty(body, Ir.reg(v))), captures);
+                Ok(
+                    Some(
+                        Task(
+                            key,
+                            Ty.rename(env, Ir.signature(child)),
+                            types,
+                            Array.append(path, key)
+                        )
+                    )
+                )
+            },
+            (Ir.Construct(_, _)) if (Array.isEmpty(args) == false && Layout.recursive(layout, to)) => Err(
+                "recursive constructor may allocate on shared input"
+            ),
+            (Ir.Elements) => Err("array storage"),
+            (Ir.Binary(name)) if (
+                (name == "==" || name == "!=") && Scratch.required(layout, bounds, from)
+            ) => Err(
+                Text.concat(
+                    [
+                        "structural comparison of ",
+                        Ty.render(from),
+                        " may allocate temporary storage"
+                    ]
+                )
+            ),
+            (Ir.Pack(_)) if (from != to) => Err("dynamic protocol receiver"),
+            (Ir.Apply) => Err("indirect call"),
+            (Ir.Partial(_)) if (Array.isEmpty(args) == false) => Err("captured environment"),
+            (Ir.Closure(_)) if (Array.isEmpty(args) == false) => Err("captured environment"),
+            (Ir.Instantiate) if (adapt(layout, from, to)) => Err("specialized container storage"),
+            (Ir.Quantify) if (adapt(layout, from, to)) => Err("quantified container storage"),
+            (_) => Ok(None),
+        }(op)
+    },
+}
+
+inspect :: Dict.Map(Text, Typed.Definition) -> Text -> Proof -> List(Task) -> Ir.Instruction -> Result(
+    Driver.Failure,
+    List(Task)
+) {
+    (defs, key, Proof(m, layout, bounds, body, env, folds, path), tasks, i) => match {
+        (Ok(None)) => Ok(tasks),
+        (Ok(Some(child))) => Ok(Cons(child, tasks)),
+        (Err(msg)) => {
+            reason := Text.concat(
+                ["allocation cannot be excluded in ", Text.join(" -> ", path), ": ", msg]
+            );
+            Err(TailCalls.fail(defs, key, at(i), "E601", reason))
+        },
+    }(operation(Proof(m, layout, bounds, body, env, folds, path), i)),
+}
+
+@tailrec
+visit :: Ir.Module -> Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Ty.Bound) -> Set.Set(
+    Text
+) -> List(Task) -> Result(Driver.Failure, ()) {
+    (_, _, _, _, _, Nil) => Ok(()),
+    (m, layout, defs, bounds, seen, Cons(Task(key, sig, captures, path), rest)) => {
+        body := Option.toResult(
+            TailCalls.fail(defs, key, 0, "E601", "cannot verify external allocation behavior"),
+            Dict.get(Ir.bodies(m), key)
+        )?;
+        t := Ty.Tuple(Array.append(captures, sig));
+        match {
+            (true) => Err(
+                TailCalls.fail(defs, key, Ir.start(body), "E601", "type expansion limit exceeded")
+            ),
+            (false) => {
+                id := Text.concat([key, "/", Signatures.render(Signatures.generalize(t, []))]);
+                match {
+                    (true) => visit(m, layout, defs, bounds, seen, rest),
+                    (false) => {
+                        env := Result.mapError(
+                            _ => TailCalls.fail(
+                                defs,
+                                key,
+                                Ir.start(body),
+                                "E601",
+                                "inconsistent specialization"
+                            ),
+                            Bindings.matchBody(body, sig, captures)
+                        )?;
+                        reducers := Folds.direct(m, body, env);
+                        proof := Proof(m, layout, bounds, body, env, reducers, path);
+                        more := Array.tryFold(inspect(defs, key, proof), rest, TailCalls.code(body))?;
+                        visit(m, layout, defs, bounds, Set.insert(seen, id), more)
+                    },
+                }(Set.contains(seen, id))
+            },
+        }(Stored.limited(t))
+    },
+}
+
+pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(
+    Driver.Failure,
+    Ir.Module
+) {
+    (layout, m, defs) => {
+        names := Set.toArray(TailCalls.roots(defs, "noalloc"));
+        _ := Array.tryMap(
+            fn(name) {
+                d := Option.toResult(
+                    TailCalls.fail(defs, name, 0, "E601", "missing allocation contract"),
+                    Dict.get(defs, name)
+                )?;
+                root := Task(name, Typed.signature(d), [], [name]);
+                visit(m, layout, defs, Typed.bounds(d), Set.empty(), Cons(root, Nil))
+            },
+            names
+        )?;
+        Ok(m)
+    },
+}

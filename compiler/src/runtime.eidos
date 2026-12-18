@@ -1,0 +1,89 @@
+@tailrec
+drive :: (
+    Array(Files.Service) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+        Eval.Error,
+        (Eval.State, Value.Data)
+    )
+) -> Concurrent.Session -> Array(Files.Service) -> Machine.Event ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (_, _, _, Machine.Answer(state, v)) => Ok((state, v)),
+    (invoke, session, streams, Machine.Request(state, site, name, args, k)) => {
+        a := Value.at(args, 0);
+        b := Value.at(args, 1);
+        (next, v) := match {
+            (_) if (name == "print" || name == "println" || name == "trace") => Concurrent.print(
+                session,
+                site,
+                state,
+                name,
+                a
+            ),
+            ("Async.fork") => Concurrent.fork(
+                session,
+                invoke(streams, site, state),
+                site,
+                state,
+                a,
+                b
+            ),
+            ("Callback.invoke") => Concurrent.registered(
+                invoke(streams, site, state),
+                site,
+                state,
+                a,
+                b
+            ),
+            (_) if (Text.startsWith("Async.", name) || Text.startsWith("Callback.", name)) => Concurrent.action(
+                session,
+                site,
+                state,
+                name,
+                args
+            ),
+            (_) if (Text.startsWith("File.", name) && LlvmSystem.action(name) == None) => Files.call(
+                invoke,
+                streams,
+                site,
+                state,
+                name,
+                args
+            ),
+            (_) if (Sockets.handles(name)) => Sockets.call(
+                invoke(streams, site, state),
+                site,
+                state,
+                name,
+                args
+            ),
+            (_) => Ok((state, Services.call(site, name, args)?)),
+        }(name)?;
+        drive(invoke, session, streams, Machine.reply(Concurrent.context(session), k, next, v)?)
+    },
+}
+
+apply :: Concurrent.Session -> Array(Files.Service) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (session, streams, site, state, f, v) => drive(
+        apply(session),
+        session,
+        streams,
+        Machine.callback(Concurrent.context(session), state, site, f, v)?
+    ),
+}
+
+pub mainEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
+    (ctx, key) => {
+        session := Concurrent.create(ctx);
+        (state, v) := drive(
+            apply(session),
+            session,
+            [],
+            Machine.begin(ctx, Eval.start(Eval.Runtime), key, [Value.unit()])?
+        )?;
+        Ok((Eval.write(state, Concurrent.output(session)), v))
+    },
+}

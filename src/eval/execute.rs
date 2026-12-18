@@ -80,17 +80,37 @@ impl Frame<'_> {
     }
 }
 
-pub fn interpret(w: &World, module: &Module, entry: &str, arguments: &[String]) -> Result<String> {
+pub fn interpret(
+    w: &World,
+    module: &Module,
+    entry: &str,
+    arguments: &[String],
+) -> Result<(String, u8)> {
     let mut m = Machine::new(w, false);
     m.arguments = arguments;
     let value = entry_value(&mut m, module, entry)?;
-    if module.bodies[entry].result != Ty::unit() {
-        m.output
-            .lock()
-            .unwrap()
-            .push_str(&format!("{}\n", display::Public(&value, m.world)))
-    }
-    Ok(Arc::into_inner(m.output).unwrap().into_inner().unwrap())
+    let result = &module.bodies[entry].result;
+    let status = if result == &Ty::name("Process.Status") {
+        let Value::Tag(_, fields) = &value else {
+            unreachable!("Process.Status must be a tagged value")
+        };
+        let Value::Int(code, _) = fields[0] else {
+            unreachable!("Process.Status must carry a u8")
+        };
+        code as u8
+    } else {
+        if result != &Ty::unit() {
+            m.output
+                .lock()
+                .unwrap()
+                .push_str(&format!("{}\n", display::Public(&value, m.world)))
+        }
+        0
+    };
+    Ok((
+        Arc::into_inner(m.output).unwrap().into_inner().unwrap(),
+        status,
+    ))
 }
 
 pub(super) fn entry_value<'a>(

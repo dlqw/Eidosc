@@ -1,0 +1,261 @@
+// Discover concrete functions from their uses. Register the symbol before
+// walking its body so a recursive call always finds an existing definition.
+pub Instance :: union { Instance(Text, Ty.Type, Array(Ty.Type)) }
+
+pub Definition :: union { Definition(Text, Instance, Ir.Body) }
+
+pub Plan :: union { Plan(Ir.Module, Dict.Map(Text, Text), Array(Definition), Adapters.Table) }
+
+Pending :: union { Pending(Dict.Map(Text, Text), List((Text, Instance))) }
+
+pub id :: Instance -> Text {
+    (Instance(key, sig, env)) => Text.concat(
+        [key, "|", Adapters.key(Ty.Tuple(Array.append(env, sig)))]
+    ),
+}
+
+pub symbol :: Plan -> usize -> Instance -> Result(Ir.Error, Text) {
+    (Plan(_, symbols, _, _), at, instance) => Option.toResult(
+        Ir.Invalid(at, "unplanned function instance"),
+        Dict.get(symbols, id(instance))
+    ),
+}
+
+pub definitions :: Plan -> Array(Definition) {
+    (Plan(_, _, defs, _)) => defs,
+}
+
+pub tables :: Plan -> Adapters.Table {
+    (Plan(_, _, _, table)) => table,
+}
+
+pub program :: Plan -> Ir.Module {
+    (Plan(m, _, _, _)) => m,
+}
+
+pub staticCall :: Ir.Module -> Ir.Callee -> Option(Instance) {
+    (m, Ir.Callee(name, sig, mode)) => {
+        target := Ir.target(Ir.Callee(name, sig, mode))?;
+        key := match {
+            (Some(sym)) if (
+                Text.startsWith("Graph.", target) && Library.origin(Catalog.decl(sym)) == Library.Builtin
+            ) => Text.concat(["#graph.", Tree.value(Catalog.node(sym))]),
+            (_) => target,
+        }(Catalog.get(Ir.world(m), target));
+        Some(Instance(key, sig, []))
+    },
+}
+
+pub closure :: Ir.Body -> Text -> usize -> Array(Ir.Operand) -> Instance {
+    (body, key, dst, xs) => Instance(key, Ir.ty(body, dst), map(x => Ir.ty(body, Ir.reg(x)), xs)),
+}
+
+enqueue :: Ir.Module -> usize -> Pending -> Instance -> Result(Ir.Error, Pending) {
+    (m, at, Pending(symbols, todo), Instance(key, sig, env)) => {
+        _ := Storage.check(at, sig)?;
+        _ := Array.tryMap(Storage.check(at), env)?;
+        instance := Instance(key, sig, env);
+        name := id(instance);
+        match {
+            (true) => Ok(Pending(symbols, todo)),
+            (false) => {
+                symbol := Text.concat(["native.", show(Dict.size(symbols))]);
+                Ok(Pending(Dict.insert(symbols, name, symbol), Cons((symbol, instance), todo)))
+            },
+        }(Dict.contains(Ir.bodies(m), key) == false || Dict.contains(symbols, name))
+    },
+}
+
+callee :: Ir.Module -> usize -> Pending -> Ir.Callee -> Result(Ir.Error, Pending) {
+    (m, at, queue, c) => match {
+        (Some(instance)) => enqueue(m, at, queue, instance),
+        (None) => Ok(queue),
+    }(staticCall(m, c)),
+}
+
+discover :: Ir.Module -> Ir.Body -> Pending -> Ir.Instruction -> Result(Ir.Error, Pending) {
+    (m, body, queue, Ir.Instruction(at, dst, op, xs, _)) => match {
+        (Ir.Direct(c)) => callee(m, at, queue, c),
+        (Ir.Partial(Ir.Callee(name, sig, _))) if (RankPrefix.compact(sig)) => {
+            targets := Array.tryMap(
+                RankPrefix.target(Ir.world(m), at, name),
+                RankPrefix.leaves(sig)
+            )?;
+            Array.tryFold(callee(m, at), queue, targets)
+        },
+        (Ir.Partial(c)) => callee(m, at, queue, c),
+        (Ir.Closure(key)) => enqueue(m, at, queue, closure(body, key, dst, xs)),
+        (Ir.Invoke(key, sig)) => {
+            inner := Option.toResult(
+                Ir.Invalid(at, "missing local body"),
+                Dict.get(Ir.bodies(m), key)
+            )?;
+            n := Array.size(xs) - Ir.arity(inner);
+            types := map(x => Ir.ty(body, Ir.reg(x)), xs);
+            enqueue(m, at, queue, Instance(key, sig, Array.take(n, types)))
+        },
+        (Ir.Pack(Ir.Dictionary(_, _, slots))) => Array.tryFold(
+            match {
+                (q, (_, method)) => callee(m, at, q, method),
+            },
+            queue,
+            slots
+        ),
+        (Ir.Quoted(_, _, _)) => Err(Ir.Invalid(at, "syntax cannot reach native code")),
+        (_) => Ok(queue),
+    }(op),
+}
+
+@tailrec
+walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> Result(
+    Ir.Error,
+    Plan
+) {
+    (compact, m, table, Pending(symbols, Nil), defs) => Ok(Plan(m, symbols, defs, table)),
+    (compact, m, table, Pending(symbols, Cons((symbol, Instance(name, sig, env)), rest)), defs) => {
+        raw := Option.toResult(Ir.Invalid(0, "missing function body"), Dict.get(Ir.bodies(m), name))?;
+        (newTable, lowered) := Result.mapError(
+            match {
+                (Ir.Invalid(at, msg)) => Ir.Invalid(
+                    at,
+                    Text.concat([name, " :: ", Ty.render(sig), ": ", msg])
+                ),
+            },
+            Result.andThen(Rank.lower(compact, m, table), Specialize.body(m, raw, sig, env))
+        )?;
+        b := ListPipeline.lower(m, lowered);
+        next := Array.tryFold(
+            fn(q, block) { Array.tryFold(discover(m, b), q, Ir.code(block)) },
+            Pending(symbols, rest),
+            Ir.blocks(b)
+        )?;
+        item := Definition(symbol, Instance(name, sig, env), b);
+        walk(compact, m, newTable, next, Array.append(defs, item))
+    },
+}
+
+// Indirect consumers and stored fields can be discovered after their
+// constructors. Replan until every producer sees the final set of slots.
+@tailrec
+plan :: bool -> Ir.Module -> Array(Instance) -> Adapters.Table -> usize -> Result(Ir.Error, Plan) {
+    (_, _, _, _, 0) => Err(Ir.Invalid(0, "polymorphic adapter planning did not converge")),
+    (compact, m, roots, table, left) => {
+        initial := Pending(Dict.empty(), Nil);
+        queue := Array.tryFold(enqueue(m, 0), initial, roots)?;
+        result := walk(compact, m, table, queue, [])?;
+        next := tables(result);
+        match {
+            (true) => Ok(result),
+            (false) => plan(compact, m, roots, next, left - 1),
+        }(table == next)
+    },
+}
+
+pub build :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
+    (m, roots) => match {
+        (Err(Ir.Invalid(_, msg))) if (Text.endsWith(RankPrefix.unsupported(), msg)) => plan(
+            false,
+            m,
+            roots,
+            Adapters.empty(),
+            128
+        ),
+        (result) => result,
+    }(plan(true, m, roots, Adapters.empty(), 128)),
+}
+
+pub exports :: Ir.Module -> Array(Instance) {
+    (m) => Array.filterMap(
+        match {
+            ((k, b)) => match {
+                (Some(sym)) if (Catalog.has(Catalog.node(sym), "export")) => Some(
+                    Instance(k, Ir.signature(b), [])
+                ),
+                (_) => None,
+            }(Catalog.get(Ir.world(m), k)),
+        },
+        Dict.entries(Ir.bodies(m))
+    ),
+}
+
+publicFunctions :: Ir.Module -> Array(Instance) {
+    (m) => Array.filterMap(
+        match {
+            ((k, b)) => match {
+                (Some(sym)) if (
+                    Library.origin(Catalog.decl(sym)) == Library.User && (
+                        Library.has(Tree.Public, Catalog.node(sym)) || Catalog.has(
+                            Catalog.node(sym),
+                            "requireSimd"
+                        )
+                    ) && Catalog.has(Catalog.node(sym), "export") == false && Catalog.has(
+                        Catalog.node(sym),
+                        "host"
+                    ) == false && Array.isEmpty(Ty.parameters(Ir.signature(b))) && Array.isEmpty(
+                        Ty.variables(Ir.signature(b))
+                    )
+                ) => Some(Instance(k, Ir.signature(b), [])),
+                (_) => None,
+            }(Catalog.get(Ir.world(m), k)),
+        },
+        Dict.entries(Ir.bodies(m))
+    ),
+}
+
+// Public monomorphic functions remain callable independently of main.
+// Their linkage also prevents optimization from reducing every public
+// loop to the constant arguments of one particular entry point.
+pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
+    (m, base) => {
+        extra := publicFunctions(m);
+        plan := build(m, fold(Array.append, base, extra))?;
+        match {
+            (Plan(program, table, defs, adapters)) => {
+                (symbols, _) := Array.tryFold(
+                    match {
+                        ((map, used), Instance(k, sig, env)) => {
+                            label := Text.concat(["ed_", Text.replace(".", "__", k)]);
+                            _ := Shape.ensure(
+                                0,
+                                "duplicate native symbol",
+                                Set.contains(used, label) == false
+                            )?;
+                            Ok(
+                                (
+                                    Dict.insert(map, id(Instance(k, sig, env)), label),
+                                    Set.insert(used, label)
+                                )
+                            )
+                        },
+                    },
+                    (table, Set.empty()),
+                    extra
+                )?;
+                renamed := map(
+                    match {
+                        (Definition(old, item, b)) => Definition(
+                            Dict.get(symbols, id(item)) orelse old,
+                            item,
+                            b
+                        ),
+                    },
+                    defs
+                );
+                Ok(Plan(program, symbols, renamed, adapters))
+            },
+        }(plan)
+    },
+}
+
+pub mainEntry :: Ir.Module -> Text -> Result(Ir.Error, (Plan, Instance)) {
+    (m, key) => {
+        main := Option.toResult(
+            Ir.Invalid(0, Text.concat(["missing entry function ", key])),
+            Dict.get(Ir.bodies(m), key)
+        )?;
+        (args, _, _) := Ty.split(Ir.signature(main), Ir.arity(main));
+        _ := Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;
+        entry := Instance(key, Ir.signature(main), []);
+        Ok((exposed(m, Array.append(exports(m), entry))?, entry))
+    },
+}

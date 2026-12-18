@@ -1,0 +1,112 @@
+// Physical types use only LLVM structural products, vectors, scalars and
+// opaque pointers. Union payloads are zero-initialized before a field write.
+pub render :: Layout.Kind -> Text {
+    (Layout.Pointer) => "ptr",
+    (Layout.Real("f32")) => "float",
+    (Layout.Real(_)) => "double",
+    (Layout.Integer(n)) => Text.concat(["i", n]),
+    (Layout.Product(xs)) => Text.concat(["{", Text.join(", ", map(render, xs)), "}"]),
+    (Layout.Packed(xs)) => Text.concat(["<{", Text.join(", ", map(render, xs)), "}>"]),
+    (Layout.Vector(elem, width)) => Text.concat(["<", width, " x ", render(elem), ">"]),
+    (Layout.Abstract(t)) => Ty.render(t),
+}
+
+scalar :: Layout.Kind -> bool {
+    (Layout.Integer(_)) => true,
+    (Layout.Real(_)) => true,
+    (_) => false,
+}
+
+product :: Storage.Context -> usize -> Set.Set(Text) -> Array(Ty.Type) -> Result(
+    Ir.Error,
+    Layout.Kind
+) {
+    (ctx, at, path, fields) => Ok(Layout.Product(Array.tryMap(resolve(ctx, at, path), fields)?)),
+}
+
+inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
+    (ctx, at, path, Ty.Tuple(xs)) => product(ctx, at, path, xs),
+    (ctx, at, path, Ty.Apply(Ty.Name("#packed"), Ty.Tuple(xs))) => Ok(
+        Layout.Packed(Array.tryMap(resolve(ctx, at, path), xs)?)
+    ),
+    (ctx, at, path, Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(xs))) => product(ctx, at, path, xs),
+    (_, _, _, Ty.Name("#empty")) => Ok(Layout.Product([])),
+    (ctx, at, path, Ty.Forall(xs, t)) => product(
+        ctx,
+        at,
+        path,
+        Storage.slots(ctx, Ty.Forall(xs, t))
+    ),
+    (ctx, at, path, t) if (Ty.root(t) == "Graph" || Ty.root(t) == "NodeId") => resolve(
+        ctx,
+        at,
+        path,
+        Storage.graph(ctx, at, t)?
+    ),
+    (ctx, at, path, t) if (Ty.root(t) == "Simd" || Ty.root(t) == "Mask") => {
+        xs := Ty.arguments(t);
+        elem := match {
+            ("Mask") => Ty.Name("bool"),
+            (_) => Array.get(xs, 0) orelse Ty.Hole,
+        }(Ty.root(t));
+        number := Ty.root(Array.get(Array.reverse(xs), 0) orelse Ty.Hole);
+        width := parseInt(number) orelse 0;
+        _ := Shape.ensure(at, "invalid SIMD width", width > 0 && width <= 1024)?;
+        item := resolve(ctx, at, path, elem)?;
+        _ := Shape.ensure(at, "invalid SIMD element", scalar(item))?;
+        Ok(Layout.Vector(item, number))
+    },
+    (ctx, at, _, t) if (
+        Constraints.integer(t) || Constraints.floating(t) || Ty.root(t) == "bool" || Ty.root(t) == "Callback"
+    ) => {
+        item := Layout.of(Storage.of(ctx), t);
+        _ := Shape.ensure(at, "invalid scalar type", scalar(item))?;
+        Ok(item)
+    },
+    (ctx, at, path, t) => match {
+        (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
+            v := Option.toResult(
+                Ir.Invalid(at, "record lacks fields"),
+                Array.get(Layout.variants(d), 0)
+            )?;
+            product(ctx, at, path, Storage.fields(ctx, d, t, v))
+        },
+        (Some(_)) => match {
+            (Ty.Tuple(xs)) => product(ctx, at, path, xs),
+            (_) => Err(Ir.Invalid(at, "invalid union payload")),
+        }(Storage.payload(ctx, at, t)?),
+        (_) => Err(Ir.Invalid(at, Text.concat(["no native layout for ", Ty.render(t)]))),
+    }(Catalog.data(Storage.world(ctx), Ty.root(t))),
+}
+
+resolve :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
+    (_, _, _, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Ok(
+        Layout.Product([Layout.Pointer, Layout.Pointer])
+    ),
+    (ctx, _, _, t) if (
+        Layout.managed(Storage.of(ctx), t) || Array.any(
+            x => x == Ty.root(t),
+            ["Builder", "File.Reader", "File.Writer"]
+        )
+    ) => Ok(Layout.Pointer),
+    (ctx, at, path, t) => {
+        id := show(t);
+        _ := Shape.ensure(
+            at,
+            "recursive native layout",
+            Set.size(path) < 128 && Set.contains(path, id) == false
+        )?;
+        inline(ctx, at, Set.insert(path, id), t)
+    },
+}
+
+pub of :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
+    (ctx, at, t) => {
+        _ := Storage.check(at, t)?;
+        resolve(ctx, at, Set.empty(), t)
+    },
+}
+
+pub ty :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
+    (ctx, at, t) => Ok(render(of(ctx, at, t)?)),
+}

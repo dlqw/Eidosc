@@ -1,0 +1,91 @@
+// 0 is unlocked, 1 is owned, 2 is owned with possible waiters.
+// Each wake is paired with another value check in the OS wait operation.
+@platform
+extern "C" eidos_atomic_cas: usize -> u32 -> u32 ->{FFI} u32;
+
+@platform
+extern "C" eidos_atomic_swap: usize -> u32 ->{FFI} u32;
+
+@platform
+extern "C" eidos_atomic_load: usize ->{FFI} u32;
+
+@platform
+extern "C" eidos_atomic_store: usize -> u32 ->{FFI} ();
+
+pub load :: usize ->{FFI} u32 {
+    (p) => unsafe { eidos_atomic_load(p) },
+}
+
+pub store :: usize -> u32 ->{FFI} () {
+    (p, v) => unsafe { eidos_atomic_store(p, v) },
+}
+
+@tailrec
+contend :: usize ->{FFI, IO} () {
+    (p) => match {
+        (0) => (),
+        (_) => {
+            _ := Os.waitMutex(p);
+            contend(p)
+        },
+    }(unsafe { eidos_atomic_swap(p, 2) }),
+}
+
+@export
+@noalloc
+pub eidos_lock :: usize ->{FFI, IO} () {
+    (p) => match {
+        (0) => (),
+        (_) => contend(p),
+    }(unsafe { eidos_atomic_cas(p, 0, 1) }),
+}
+
+@export
+@noalloc
+pub eidos_unlock :: usize ->{FFI} () {
+    (p) => match {
+        (2) => Os.wake(p, false),
+        (_) => (),
+    }(unsafe { eidos_atomic_swap(p, 0) }),
+}
+
+// The public Async word has a separate, sequentially consistent 64-bit
+// protocol. A wake only prompts a recheck of the complete sequence.
+@platform
+extern "C" eidos_atomic_get64: usize ->{FFI} u64;
+
+@platform
+extern "C" eidos_atomic_swap64: usize -> u64 ->{FFI} u64;
+
+@platform
+extern "C" eidos_atomic_add64: usize -> u64 ->{FFI} u64;
+
+@platform
+extern "C" eidos_atomic_cas64: usize -> u64 -> u64 ->{FFI} u64;
+
+@export
+@noalloc
+pub eidos_rt_atomic :: usize -> u32 -> u64 -> u64 ->{FFI} u64 {
+    (p, 0, _, _) => unsafe { eidos_atomic_get64(p) },
+    (p, 1, x, _) => unsafe { eidos_atomic_swap64(p, x) },
+    (p, 2, x, _) => unsafe { eidos_atomic_add64(p, x) },
+    (p, 3, x, y) => unsafe { eidos_atomic_cas64(p, x, y) },
+    (p, 4, _, _) => {
+        old := unsafe { eidos_atomic_add64(p, 1) };
+        _ := Os.wake(p, true);
+        old
+    },
+    (_, _, _, _) => {
+        _ := Os.stop(134);
+        0
+    },
+}
+
+@export
+pub eidos_rt_wait_word :: usize -> u64 -> u32 ->{FFI, IO} () {
+    (_, _, 0) => (),
+    (p, seen, ms) => match {
+        (true) => Os.waitWord(p, Int.wrapCast(seen), ms),
+        (false) => (),
+    }(unsafe { eidos_atomic_get64(p) } == seen),
+}

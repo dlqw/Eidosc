@@ -1,0 +1,101 @@
+// Only the root manifest selects the origin. Never let a dependency or a
+// package name introduce a second authority, credentials or request headers.
+pub Endpoint :: union { Endpoint(Text, Text, Text, u16, Text, bool, bool) }
+
+pub base :: Endpoint -> Text {
+    (Endpoint(url, _, _, _, _, _, _)) => url,
+}
+
+error :: () => "expected an HTTPS registry URL without credentials, query or fragment";
+
+digit :: u8 -> bool { (c) => c >= 48 && c <= 57 }
+
+octet :: Text -> bool {
+    (s) => s != "" && Array.all(digit, Text.bytes(s)) && match {
+        (Some(v)) => v >= 0 && v <= 255 && show(v) == s,
+        (_) => false,
+    }(parseInt(s)),
+}
+
+local :: Text -> bool {
+    ("localhost") => true,
+    ("[::1]") => true,
+    (name) => {
+        xs := Text.split(".", name);
+        Array.size(xs) == 4 && Array.get(xs, 0) == Some("127") && Array.all(octet, xs)
+    },
+}
+
+hostChar :: u8 -> bool {
+    (c) => digit(c) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95,
+}
+
+host :: Text -> Result(Text, (Text, Text)) {
+    (authority) if (Text.startsWith("[", authority)) => {
+        parts := Text.split("]", authority);
+        ip := Array.get(parts, 0) orelse "";
+        suffix := Array.get(parts, 1) orelse "";
+        valid := Array.all(
+            c => digit(c) || (c >= 97 && c <= 102) || c == 58 || c == 46,
+            Array.drop(1, Text.bytes(ip))
+        );
+        match {
+            (true) => Ok(
+                (Text.concat([ip, "]"]), Text.slice(suffix, 1, Text.byteLength(suffix)) orelse "")
+            ),
+            (false) => Err(error()),
+        }(
+            Array.size(parts) == 2 && valid && Text.contains(":", ip) && (
+                suffix == "" || Text.startsWith(":", suffix)
+            )
+        )
+    },
+    (authority) => {
+        parts := Text.split(":", authority);
+        name := Array.get(parts, 0) orelse "";
+        match {
+            (true) => Ok((name, Array.get(parts, 1) orelse "")),
+            (false) => Err(error()),
+        }(name != "" && Array.size(parts) <= 2 && Array.all(hostChar, Text.bytes(name)))
+    },
+}
+
+@tailrec
+trimEnd :: Text -> Text {
+    (s) if (Text.endsWith("/", s)) => trimEnd(Text.slice(s, 0, Text.byteLength(s) - 1) orelse ""),
+    (s) => s,
+}
+
+pub parse :: Text -> Result(Text, Endpoint) {
+    (url) => {
+        pieces := Text.split("://", url);
+        scheme := Unicode.toLower(Array.get(pieces, 0) orelse "");
+        parts := Text.split("/", Array.get(pieces, 1) orelse "");
+        (name, raw) := host(Unicode.toLower(Array.get(parts, 0) orelse ""))?;
+        secure := scheme == "https";
+        loopback := local(name);
+        standard: u16 = match {
+            (true) => 443,
+            (false) => 80,
+        }(secure);
+        port: u16 = match {
+            ("") => Ok(standard),
+            (_) if (Array.all(digit, Text.bytes(raw))) => Result.mapError(
+                _ => error(),
+                Int.parse(raw)
+            ),
+            (_) => Err(error()),
+        }(raw)?;
+        authority := match {
+            (true) => name,
+            (false) => Text.concat([name, ":", show(port)]),
+        }(port == standard);
+        path := trimEnd(Text.concat(["/", Text.join("/", Array.drop(1, parts))]));
+        normalized := Text.concat([scheme, "://", authority, path]);
+        bad := Array.any(c => c <= 32 || c == 127 || c == 92 || c == 35 || c == 63, Text.bytes(url));
+        match {
+            (true) => Ok(Endpoint(normalized, authority, name, port, path, secure, loopback)),
+            (false) => Err(error()),
+        }(Array.size(pieces) == 2 && bad == false && (secure || (scheme == "http" && loopback)))
+    },
+}

@@ -12,6 +12,10 @@ impl emit::Function<'_> {
             trace.builtin(n, i);
         }
         let out = &self.repr[i.dst];
+        if let Some(op) = crate::hardware::lookup(n) {
+            b.hardware_operation(n, op, i.at)?;
+            return Ok(format!("call {out} @hardware.{n}({})", args.join(", ")));
+        }
         if let Some(op) = crate::numeric::Scalar::lookup(n) {
             let types = i
                 .args
@@ -26,11 +30,54 @@ impl emit::Function<'_> {
             return Ok(format!("call {out} @{key}({})", args.join(", ")));
         }
         match n {
+            "Memory.rawReserve" | "Memory.rawRelease" => {
+                if !b.standalone {
+                    return Err(unsupported(
+                        i.at,
+                        "owned memory blocks require --standalone",
+                    ));
+                }
+                if n == "Memory.rawReserve" {
+                    b.intrinsic("eidos_reserve", "i64", "i64, i32");
+                    Ok(format!("call i64 @eidos_reserve({})", args.join(", ")))
+                } else {
+                    b.intrinsic("eidos_release", "void", "i64, i64, i32");
+                    writeln!(self.code, "  call void @eidos_release({})", args.join(", ")).unwrap();
+                    Ok("freeze {} zeroinitializer".into())
+                }
+            }
+            "Process.id" | "Thread.sleepMillis" => {
+                if b.freestanding {
+                    let key = b.os_operation(n, i.at)?;
+                    return Ok(format!("call {out} @{key}({})", args.join(", ")));
+                }
+                if !(b.target.contains("windows")
+                    || b.target.contains("mingw")
+                    || b.target.contains("linux")
+                    || b.target.contains("apple")
+                    || b.target.contains("freebsd"))
+                {
+                    return Err(unsupported(
+                        i.at,
+                        format!("{n} requires a supported hosted target"),
+                    ));
+                }
+                b.format_runtime = true;
+                if n == "Process.id" {
+                    b.intrinsic("eidos_rt_process_id", "i32", "");
+                    Ok("call i32 @eidos_rt_process_id()".into())
+                } else {
+                    b.intrinsic("eidos_rt_sleep", "void", "i32");
+                    writeln!(self.code, "  call void @eidos_rt_sleep({})", args[0]).unwrap();
+                    Ok("freeze {} zeroinitializer".into())
+                }
+            }
             "Callback.register" | "Callback.invoke" | "Callback.unregister" => {
                 let key = b.registration(n, sig, i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
             }
-            "Async.create" | "Async.change" | "Async.fork" | "Async.pause" => {
+            "Async.create" | "Async.change" | "Async.fork" | "Async.pause" | "Async.word"
+            | "Async.park" => {
                 let key = b.async_operation(n, sig, i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
             }
@@ -50,6 +97,25 @@ impl emit::Function<'_> {
             _ if crate::system::Action::named(n).is_some() => {
                 let key = b.system_operation(n, &self.types[i.dst], i.at)?;
                 Ok(format!("call {out} @{key}({})", args.join(", ")))
+            }
+            "Console.readBytes" | "Console.writeBytes" | "Console.errorBytes" => {
+                let (index, op) = match n {
+                    "Console.readBytes" => (0, "File.readBytes"),
+                    "Console.writeBytes" => (1, "File.writeBytes"),
+                    _ => (2, "File.writeBytes"),
+                };
+                let key = b.file_operation(op, &self.types[i.dst], i.at)?;
+                b.intrinsic("eidos_rt_stdio", "ptr", "i32");
+                writeln!(
+                    self.code,
+                    "  %stdio{} = call ptr @eidos_rt_stdio(i32 {index})",
+                    i.dst
+                )
+                .unwrap();
+                Ok(format!(
+                    "call {out} @{key}(ptr %stdio{}, {})",
+                    i.dst, args[0]
+                ))
             }
             _ if n.starts_with("File.") => {
                 let key = b.file_operation(n, &self.types[i.dst], i.at)?;

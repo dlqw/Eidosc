@@ -74,15 +74,15 @@ mod os {
     pub fn poll(p: &mut super::Poll, ms: i32) -> i32 {
         unsafe { WSAPoll(p, 1, ms) }
     }
-    pub fn pending() -> bool {
+    pub fn pending(_: i32) -> bool {
         matches!(unsafe { WSAGetLastError() }, 10035..=10037)
     }
-    pub fn interrupted() -> bool {
+    pub fn interrupted(_: i32) -> bool {
         unsafe { WSAGetLastError() == 10004 }
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(eidos_standalone)))]
 mod os {
     pub type Socket = i32;
     pub type Count = isize;
@@ -146,7 +146,7 @@ mod os {
     pub fn poll(p: &mut super::Poll, ms: i32) -> i32 {
         unsafe { raw_poll(p, 1, ms) }
     }
-    pub fn pending() -> bool {
+    pub fn pending(_: i32) -> bool {
         let n = unsafe { *errno() };
         if BSD {
             matches!(n, 35..=37)
@@ -154,11 +154,13 @@ mod os {
             matches!(n, 11 | 114 | 115)
         }
     }
-    pub fn interrupted() -> bool {
+    pub fn interrupted(_: i32) -> bool {
         unsafe { *errno() == 4 }
     }
 }
-use os::{Count, Length, Socket};
+#[cfg(not(all(eidos_standalone, target_os = "linux")))]
+use os::Count;
+use os::{Length, Socket};
 
 #[repr(C)]
 struct Poll {
@@ -218,6 +220,12 @@ impl Address {
     }
 }
 
+#[cfg(all(eidos_standalone, target_os = "linux"))]
+#[path = "standalone/net.rs"]
+mod os;
+#[cfg(all(eidos_standalone, target_os = "linux"))]
+use os::{accept4, bind, connect, getsockname, getsockopt, listen, recv, recvfrom, send, sendto};
+#[cfg(not(all(eidos_standalone, target_os = "linux")))]
 unsafe extern "system" {
     fn bind(s: Socket, addr: *const Address, len: u32) -> i32;
     fn listen(s: Socket, backlog: i32) -> i32;
@@ -275,9 +283,9 @@ impl Budget {
         loop {
             let ms = self.remaining()?.min(i32::MAX as u32);
             match os::poll(&mut poll, ms as i32) {
-                -1 if !os::interrupted() => return Err(WAIT),
-                -1 | 0 if self.remaining()? == 0 => return Err(TIMEOUT),
-                -1 | 0 => continue,
+                n if n < 0 && !os::interrupted(n) => return Err(WAIT),
+                n if n <= 0 && self.remaining()? == 0 => return Err(TIMEOUT),
+                n if n <= 0 => continue,
                 _ => return Ok(()),
             }
         }
@@ -315,11 +323,15 @@ fn open(mode: i32, parent: Socket, host: &str, port: u16, ms: u32) -> Result<usi
             };
             #[cfg(not(any(target_os = "linux", target_os = "android")))]
             let s = unsafe { accept(parent, core::ptr::null_mut(), core::ptr::null_mut()) };
-            if s != os::BAD {
+            #[cfg(all(eidos_standalone, target_os = "linux"))]
+            let accepted = s >= 0;
+            #[cfg(not(all(eidos_standalone, target_os = "linux")))]
+            let accepted = s != os::BAD;
+            if accepted {
                 guard.0 = s;
                 break;
             }
-            if !os::pending() && !os::interrupted() {
+            if !os::pending(s as i32) && !os::interrupted(s as i32) {
                 return Err(ACCEPT);
             }
             if budget.remaining()? == 0 {
@@ -338,8 +350,9 @@ fn open(mode: i32, parent: Socket, host: &str, port: u16, ms: u32) -> Result<usi
         }
         if mode == 0 {
             let budget = Budget::new(ms)?;
-            if unsafe { connect(s, &addr, addr.len()) } != 0 {
-                if !os::pending() {
+            let status = unsafe { connect(s, &addr, addr.len()) };
+            if status != 0 {
+                if !os::pending(status) {
                     return Err(CONNECT);
                 }
                 budget.wait(s, true)?;
@@ -468,7 +481,7 @@ impl Request<'_> {
                         None => unsafe { send(fd, bytes.as_ptr(), n, os::SEND) },
                     };
                     if count < 0 {
-                        if !os::pending() && !os::interrupted() {
+                        if !os::pending(count as i32) && !os::interrupted(count as i32) {
                             return Err(WRITE);
                         }
                         if budget.remaining()? == 0 {
@@ -512,7 +525,7 @@ impl Request<'_> {
                         }
                     };
                     if count < 0 {
-                        if !os::pending() && !os::interrupted() {
+                        if !os::pending(count as i32) && !os::interrupted(count as i32) {
                             return Err(READ);
                         }
                         if budget.remaining()? == 0 {

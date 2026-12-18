@@ -1,0 +1,223 @@
+// The only accepted address forms are numeric IPv4 and IPv6. All
+// offsets are bounded by the borrowed text length or the sockaddr size.
+@tailrec
+decimal :: usize -> usize -> usize -> u32 ->{IO} Option((u8, usize)) {
+    (p, end, start, v) if (p >= end) => match {
+        (true) => Some((Int.wrapCast(v), p)),
+        (false) => None,
+    }(p > start),
+    (p, end, start, v) => match {
+        (46) if (p > start) => Some((Int.wrapCast(v), p)),
+        (c) if (c >= 48 && c <= 57 && p - start < 3 && (p == start || v != 0)) => {
+            n := v * 10 + Int.wrapCast(c - 48);
+            match {
+                (true) => decimal(p + 1, end, start, n),
+                (false) => None,
+            }(n <= 255)
+        },
+        (_) => None,
+    }(Ram.byte(p)),
+}
+
+@tailrec
+v4 :: usize -> usize -> usize -> usize ->{IO} bool {
+    (p, end, out, left) => match {
+        (Some((b, mark))) => {
+            _ := Ram.putByte(out, b);
+            match {
+                (1) => mark == end,
+                (_) if (mark < end) => v4(mark + 1, end, out + 1, left - 1),
+                (_) => false,
+            }(left)
+        },
+        (None) => false,
+    }(decimal(p, end, p, 0)),
+}
+
+digit :: u8 -> Option(u32) {
+    (c) if (c >= 48 && c <= 57) => Some(Int.wrapCast(c - 48)),
+    (c) if (c >= 65 && c <= 70) => Some(Int.wrapCast(c - 55)),
+    (c) if (c >= 97 && c <= 102) => Some(Int.wrapCast(c - 87)),
+    (_) => None,
+}
+
+@tailrec
+hex :: usize -> usize -> u32 ->{IO} Option(u32) {
+    (p, end, v) if (p == end) => Some(v),
+    (p, end, v) => match {
+        (Some(x)) => hex(p + 1, end, v * 16 + x),
+        (None) => None,
+    }(digit(Ram.byte(p))),
+}
+
+put :: usize -> u32 ->{IO} () {
+    (p, n) => {
+        _ := Ram.putByte(p, Int.wrapCast(n / 256));
+        Ram.putByte(p + 1, Int.wrapCast(n % 256))
+    },
+}
+
+pub address :: usize -> usize -> u16 -> usize -> u16 ->{FFI, IO} Result(i32, u32) {
+    (p, n, port, addr, family) => {
+        _ := Bytes.memset(addr, 0, 128);
+        _ := put(addr + 2, Int.wrapCast(port));
+        end := p + n;
+        v6 := Request.find(p, end, 58) < end;
+        valid := match {
+            (false) => v4(p, end, addr + 4, 4),
+            (true) => match {
+                (true) => groups(p + 2, end, addr + 8, 0, 0),
+                (false) => groups(p, end, addr + 8, 0, 16),
+            }(n >= 2 && Ram.byte(p) == 58 && Ram.byte(p + 1) == 58),
+        }(v6);
+        match {
+            (false, _) => Err(1),
+            (true, false) => {
+                _ := Ram.putHalf(addr, 2);
+                Ok(16)
+            },
+            (true, true) => {
+                _ := Ram.putHalf(addr, family);
+                Ok(28)
+            },
+        }(valid, v6)
+    },
+}
+
+read :: usize ->{IO} u32 {
+    (p) => Int.wrapCast(Ram.byte(p)) * 256 + Int.wrapCast(Ram.byte(p + 1)),
+}
+
+pub port :: usize ->{IO} usize {
+    (addr) => Int.wrapCast(read(addr + 2)),
+}
+
+number :: usize -> u32 -> u32 ->{IO} usize {
+    (p, v, base) => {
+        start := match {
+            (true) => number(p, v / base, base),
+            (false) => p,
+        }(v >= base);
+        digit := v % base;
+        c := match {
+            (true) => digit + 48,
+            (false) => digit + 87,
+        }(digit < 10);
+        _ := Ram.putByte(start, Int.wrapCast(c));
+        start + 1
+    },
+}
+
+@tailrec
+print4 :: usize -> usize -> usize ->{IO} usize {
+    (p, out, n) => {
+        end := number(out, Int.wrapCast(Ram.byte(p)), 10);
+        match {
+            (1) => end,
+            (_) => {
+                _ := Ram.putByte(end, 46);
+                print4(p + 1, end + 1, n - 1)
+            },
+        }(n)
+    },
+}
+
+// Compress the first longest zero run only, never a single segment.
+@tailrec
+longest :: usize -> usize -> usize -> usize -> usize ->{IO} (usize, usize) {
+    (_, 8, _, start, width) => (start, width),
+    (p, i, run, start, width) => match {
+        (0) if (run + 1 > width) => longest(p + 2, i + 1, run + 1, i - run, run + 1),
+        (0) => longest(p + 2, i + 1, run + 1, start, width),
+        (_) => longest(p + 2, i + 1, 0, start, width),
+    }(read(p)),
+}
+
+@tailrec
+print6 :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
+    (_, out, 8, _, _) => out,
+    (p, out, i, start, width) if (i == start && width >= 2) => {
+        _ := Ram.putByte(out, 58);
+        _ := Ram.putByte(out + 1, 58);
+        print6(p, out + 2, i + width, start, width)
+    },
+    (p, out, i, start, width) => {
+        dst := match {
+            (true) => out,
+            (false) => {
+                _ := Ram.putByte(out, 58);
+                out + 1
+            },
+        }(i == 0 || (width >= 2 && i == start + width));
+        next := number(dst, read(p + i * 2), 16);
+        print6(p, next, i + 1, start, width)
+    },
+}
+
+pub peer :: usize -> usize -> u16 ->{FFI, IO} Result(i32, usize) {
+    (addr, out, v6) => match {
+        (2) => Ok(print4(addr + 4, out, 4) - out),
+        (family) if (family == v6) => {
+            p := addr + 8;
+            (start, width) := longest(p, 0, 0, 0, 0);
+            match {
+                (true) => {
+                    _ := Ram.putByte(out, 58);
+                    _ := Ram.putByte(out + 1, 58);
+                    _ := Bytes.memset(out + 2, 102, 4);
+                    _ := Ram.putByte(out + 6, 58);
+                    Ok(print4(p + 12, out + 7, 4) - out)
+                },
+                (false) => Ok(print6(p, out, 0, start, width) - out),
+            }(start == 0 && width == 5 && read(p + 10) == 65535)
+        },
+        (_) => Err(1),
+    }(Ram.half(addr)),
+}
+
+expand :: usize -> usize -> usize ->{FFI, IO} bool {
+    (_, n, 16) => n == 16,
+    (base, n, gap) if (gap <= n && n < 16) => {
+        _ := Bytes.memmove(base + gap + 16 - n, base + gap, n - gap);
+        _ := Bytes.memset(base + gap, 0, 16 - n);
+        true
+    },
+    (_, _, _) => false,
+}
+
+@tailrec
+groups :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} bool {
+    (p, end, base, n, gap) if (p == end) => expand(base, n, gap),
+    (_, _, _, 16, _) => false,
+    (p, end, base, n, gap) => {
+        mark := Request.find(p, end, 58);
+        match {
+            (true) if (n <= 12 && mark == end) => v4(p, end, base + n, 4) && expand(
+                base,
+                n + 4,
+                gap
+            ),
+            (true) => false,
+            (false) if (mark == p || mark - p > 4) => false,
+            (false) => match {
+                (None) => false,
+                (Some(v)) => {
+                    _ := put(base + n, v);
+                    both := mark + 1 < end && Ram.byte(mark + 1) == 58;
+                    match {
+                        (_) if (mark == end) => expand(base, n + 2, gap),
+                        (true) if (gap == 16 && n + 2 < 16) => groups(
+                            mark + 2,
+                            end,
+                            base,
+                            n + 2,
+                            n + 2
+                        ),
+                        (false) if (mark + 1 < end) => groups(mark + 1, end, base, n + 2, gap),
+                        (_) => false,
+                    }(both)
+                },
+            }(hex(p, mark, 0)),
+        }(Request.find(p, mark, 46) < mark)
+    },
+}

@@ -1,0 +1,172 @@
+// A resolver belongs to a single root project. Transitive dependencies inherit
+// its origin, pins and validated index snapshots, never their own registry.
+pub Source :: union {
+    Local(Location.Root),
+    Remote(Location.Root, RegistryUrl.Endpoint, Async.Mutex(Dict.Map(Text, Dict.Map(Text, Text))))
+}
+
+pub open :: Location.Root -> Text ->{IO} Result(Text, Source) {
+    (root, url) if (Text.contains("://", url)) => {
+        endpoint := RegistryUrl.parse(url)?;
+        folder := Text.concat(
+            ["target/eidos-registry/", RegistryFiles.digest(RegistryUrl.base(endpoint))]
+        );
+        Ok(Remote(RegistryCache.child(root, folder)?, endpoint, Async.mutex(Dict.empty())))
+    },
+    (root, path) => Ok(Local(RegistryCache.child(root, path)?)),
+}
+
+stable :: Text -> Dict.Map(Text, Text) -> () -> (Text, Text) -> Result(Text, ()) {
+    (name, latest, (), (v, digest)) => match {
+        (Some(hash)) if (hash != digest) => Err(
+            Text.concat([name, " ", v, ": published checksum changed"])
+        ),
+        (_) => Ok(()),
+    }(Dict.get(latest, v)),
+}
+
+save :: Text -> Text -> Text -> Dict.Map(Text, Text) ->{IO} Result(Text, ()) {
+    (name, path, raw, entries) => {
+        _ := match {
+            (Err(System.NotFound)) => Ok(()),
+            (Err(e)) => Err(Location.error(path, show(e))),
+            (Ok(_)) => {
+                old := RegistryFiles.index(RegistryFiles.read(path, RegistryFiles.maxIndex())?)?;
+                Array.tryFold(stable(name, entries), (), Dict.entries(old))
+            },
+        }(File.identity(path))?;
+        AtomicFile.write(path, Text.bytes(raw))
+    },
+}
+
+index :: Location.Root -> RegistryUrl.Endpoint -> Text -> bool ->{IO} Result(
+    Text,
+    Dict.Map(Text, Text)
+) {
+    (folder, endpoint, name, offline) => {
+        path := Location.join(folder, "index.json")?;
+        raw := match {
+            (true) => Result.mapError(
+                e => Text.concat(["offline: ", name, " index unavailable: ", e]),
+                RegistryFiles.read(path, RegistryFiles.maxIndex())
+            ),
+            (false) => RegistryTransport.fetch(
+                folder,
+                endpoint,
+                false,
+                Text.concat([name, "/index.json"]),
+                RegistryFiles.maxIndex()
+            ),
+        }(offline)?;
+        entries := Result.mapError(Location.error(name), RegistryFiles.index(raw))?;
+        _ := match {
+            (true) => Ok(()),
+            (false) => {
+                _ := AtomicFile.mkdir(folder)?;
+                guard := Location.join(folder, ".lock")?;
+                Result.mapError(
+                    e => Location.error(guard, show(e)),
+                    File.withExclusive(guard, fn() { save(name, path, raw, entries) })
+                )?
+            },
+        }(offline)?;
+        Ok(entries)
+    },
+}
+
+candidate :: Array(SemVer.Constraint) -> Option((SemVer.Version, Text, Text)) -> (Text, Text) -> Result(
+    Text,
+    Option((SemVer.Version, Text, Text))
+) {
+    (rules, best, (v, hash)) => {
+        version := SemVer.parse(v)?;
+        match {
+            (Some((old, _, _))) if (SemVer.compare(old, version) >= 0) => Ok(best),
+            (_) if (SemVer.accepts(rules, version)) => Ok(Some((version, v, hash))),
+            (_) => Ok(best),
+        }(best)
+    },
+}
+
+lookup :: Location.Root -> RegistryUrl.Endpoint -> Async.Mutex(Dict.Map(Text, Dict.Map(Text, Text))) -> bool -> Text -> Text -> Array(
+    SemVer.Constraint
+) ->{IO} Result(Text, (Text, Text)) {
+    (folder, endpoint, saved, offline, name, req, rules) => {
+        cached := Async.modify(saved, m => (m, Dict.get(m, name)));
+        entries := match {
+            (Some(items)) => Ok(items),
+            (None) => {
+                items := index(folder, endpoint, name, offline)?;
+                _ := Async.modify(saved, m => (Dict.insert(m, name, items), ()));
+                Ok(items)
+            },
+        }(cached)?;
+        best := Array.tryFold(candidate(rules), None, Dict.entries(entries))?;
+        match {
+            (Some((_, v, hash))) => Ok((v, hash)),
+            (None) => Err(Text.concat(["no version of ", name, " matching ", req])),
+        }(best)
+    },
+}
+
+pinned :: Text -> Text -> Text -> Array(SemVer.Constraint) -> Array(Manifest.Locked) -> Result(
+    Text,
+    Option((Text, Text))
+) {
+    (prefix, alias, name, rules, pins) => match {
+        (None) => Ok(None),
+        (Some(Manifest.Locked(_, _, version, _, source))) => {
+            parsed := SemVer.parse(version)?;
+            expected := Text.concat([prefix, version, "#"]);
+            url := source orelse "";
+            hash := Text.slice(url, Text.byteLength(expected), Text.byteLength(url)) orelse "";
+            match {
+                (false) => Ok(None),
+                (_) if (Text.startsWith(expected, url) == false) => Err(
+                    Location.error(name, "registry differs from lock. Run eidosc lock")
+                ),
+                (_) if (RegistryFiles.validDigest(hash) == false) => Err(
+                    Location.error(name, "invalid locked registry checksum")
+                ),
+                (_) => Ok(Some((version, hash))),
+            }(SemVer.accepts(rules, parsed))
+        },
+    }(
+        Array.find(
+            match {
+                (Manifest.Locked(a, n, _, _, _)) => a == alias && n == name,
+            },
+            pins
+        )
+    ),
+}
+
+pub resolve :: Location.Root -> Option(Source) -> Array(Manifest.Locked) -> Text -> Manifest.Dependency -> bool ->{IO} Result(
+    Text,
+    (Text, Option(Text))
+) {
+    (
+        _,
+        Some(Remote(root, endpoint, saved)),
+        pins,
+        alias,
+        Manifest.Dependency(_, None, Some(name), req, rules),
+        offline
+    ) if (Manifest.validName(name)) => {
+        prefix := Text.concat([RegistryUrl.base(endpoint), "/", name, "/"]);
+        folder := RegistryCache.child(root, name)?;
+        (version, digest) := match {
+            (Some(pair)) => Ok(pair),
+            (None) => lookup(folder, endpoint, saved, offline, name, req, rules),
+        }(pinned(prefix, alias, name, rules, pins)?)?;
+        file := RegistryCache.load(folder, endpoint, offline, name, version, digest)?;
+        Ok((file, Some(Text.concat([prefix, version, "#", digest]))))
+    },
+    (here, registry, pins, alias, dep, _) => {
+        local := match {
+            (Some(Local(root))) => Some(root),
+            (_) => None,
+        }(registry);
+        Ok((Location.resolve(here, local, pins, alias, dep)?, None))
+    },
+}

@@ -1,0 +1,194 @@
+// Each decoder consumes only the borrowed range. On malformed input
+// the first byte of the offending scalar stays outside the valid prefix.
+@indirect
+extern "C" append: usize -> usize -> u32 ->{FFI} ();
+
+pub send :: usize -> usize -> u32 ->{FFI} () {
+    (sink, put, b) => unsafe { append(put, sink, b) },
+}
+
+next :: usize ->{IO} Option(u32) {
+    (p) => match {
+        (b) if (b >= 128 && b <= 191) => Some(Int.wrapCast(b - 128)),
+        (_) => None,
+    }(Ram.byte(p)),
+}
+
+pub scalar :: usize -> usize ->{IO} Option((u32, usize)) {
+    (_, 0) => None,
+    (p, n) => match {
+        (b) if (b < 128) => Some((Int.wrapCast(b), 1)),
+        (b) if (b >= 194 && b <= 223 && n >= 2) => Some(
+            (Int.wrapCast(b - 192) * 64 + next(p + 1)?, 2)
+        ),
+        (b) if (b >= 224 && b <= 239 && n >= 3) => {
+            v := Int.wrapCast(b - 224) * 4096 + next(p + 1)? * 64 + next(p + 2)?;
+            match {
+                (true) => Some((v, 3)),
+                (false) => None,
+            }(v >= 2048 && (v < 55296 || v > 57343))
+        },
+        (b) if (b >= 240 && b <= 244 && n >= 4) => {
+            v := Int.wrapCast(b - 240) * 262144 + next(p + 1)? * 4096 + next(p + 2)? * 64 + next(
+                p + 3
+            )?;
+            match {
+                (true) => Some((v, 4)),
+                (false) => None,
+            }(v >= 65536 && v <= 1114111)
+        },
+        (_) => None,
+    }(Ram.byte(p)),
+}
+
+@tailrec
+prefix :: usize -> usize -> usize -> bool ->{IO} usize {
+    (_, n, i, _) if (i >= n) => i,
+    (p, n, i, plain) => match {
+        (None) => i,
+        (Some((0, _))) if (plain) => i,
+        (Some((_, width))) => prefix(p, n, i + width, plain),
+    }(scalar(p + i, n - i)),
+}
+
+pub plain :: usize -> usize ->{IO} bool {
+    (p, n) => prefix(p, n, 0, true) == n,
+}
+
+@export
+pub eidos_rt_valid_prefix :: usize -> usize ->{IO} usize {
+    (p, n) => prefix(p, n, 0, false),
+}
+
+@export
+@noalloc
+pub eidos_rt_utf8 :: usize -> usize ->{IO} u32 {
+    (p, n) => match {
+        (true) => 1,
+        (false) => 0,
+    }(prefix(p, n, 0, false) == n),
+}
+
+@tailrec
+pub emit :: usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (_, _, _, 0) => (),
+    (sink, put, p, n) => {
+        _ := send(sink, put, Int.wrapCast(Ram.byte(p)));
+        emit(sink, put, p + 1, n - 1)
+    },
+}
+
+pub emitScalar :: usize -> usize -> u32 ->{FFI} () {
+    (sink, put, c) if (c < 128) => send(sink, put, c),
+    (sink, put, c) => {
+        _ := match {
+            (_) if (c < 2048) => send(sink, put, 192 + c / 64),
+            (_) if (c < 65536) => {
+                _ := send(sink, put, 224 + c / 4096);
+                send(sink, put, 128 + c / 64 % 64)
+            },
+            (_) => {
+                _ := send(sink, put, 240 + c / 262144);
+                _ := send(sink, put, 128 + c / 4096 % 64);
+                send(sink, put, 128 + c / 64 % 64)
+            },
+        }(c);
+        send(sink, put, 128 + c % 64)
+    },
+}
+
+@tailrec
+pub writeWide :: usize -> usize -> usize ->{IO} Option(usize) {
+    (out, _, 0) => {
+        _ := Ram.putHalf(out, 0);
+        Some(out)
+    },
+    (out, p, n) => match {
+        (Some((c, w))) if (c < 65536) => {
+            _ := Ram.putHalf(out, Int.wrapCast(c));
+            writeWide(out + 2, p + w, n - w)
+        },
+        (Some((c, w))) => {
+            _ := Ram.putHalf(out, Int.wrapCast(55296 + (c - 65536) / 1024));
+            _ := Ram.putHalf(out + 2, Int.wrapCast(56320 + (c - 65536) % 1024));
+            writeWide(out + 4, p + w, n - w)
+        },
+        (None) => None,
+    }(scalar(p, n)),
+}
+
+// The operating system borrows the resulting zero-terminated buffer.
+// The caller owns it and releases it after capturing any system error.
+pub wide :: usize -> usize ->{FFI, IO} usize {
+    (_, n) if (n > 4611686018427387902) => 0,
+    (p, n) => match {
+        (0) => 0,
+        (out) => match {
+            (None) => {
+                _ := Heap.release(out);
+                0
+            },
+            (Some(_)) => out,
+        }(writeWide(out, p, n)),
+    }(Heap.allocate((n + 1) * 2)),
+}
+
+@tailrec
+pub fromWide :: usize -> usize -> usize ->{FFI, IO} bool {
+    (sink, put, p) => match {
+        (0) => true,
+        (c) if (c < 55296 || c > 57343) => {
+            _ := emitScalar(sink, put, Int.wrapCast(c));
+            fromWide(sink, put, p + 2)
+        },
+        (c) if (c <= 56319) => match {
+            (low) if (low >= 56320 && low <= 57343) => {
+                scalarValue := 65536 + Int.wrapCast(c - 55296) * 1024 + Int.wrapCast(low - 56320);
+                _ := emitScalar(sink, put, scalarValue);
+                fromWide(sink, put, p + 4)
+            },
+            (_) => false,
+        }(Ram.half(p + 2)),
+        (_) => false,
+    }(Ram.half(p)),
+}
+
+pub terminated :: usize -> usize ->{FFI, IO} usize {
+    (_, n) if (n >= 9223372036854775807) => 0,
+    (p, n) => match {
+        (0) => 0,
+        (out) => {
+            _ := Bytes.memcpy(out, p, n);
+            _ := Ram.putByte(out + n, 0);
+            out
+        },
+    }(Heap.allocate(n + 1)),
+}
+
+pub encode :: usize -> u32 ->{IO} usize {
+    (p, c) if (c < 128) => {
+        _ := Ram.putByte(p, Int.wrapCast(c));
+        p + 1
+    },
+    (p, c) => {
+        q := match {
+            (_) if (c < 2048) => {
+                _ := Ram.putByte(p, Int.wrapCast(192 + c / 64));
+                p + 1
+            },
+            (_) if (c < 65536) => {
+                _ := Ram.putByte(p, Int.wrapCast(224 + c / 4096));
+                _ := Ram.putByte(p + 1, Int.wrapCast(128 + c / 64 % 64));
+                p + 2
+            },
+            (_) => {
+                _ := Ram.putByte(p, Int.wrapCast(240 + c / 262144));
+                _ := Ram.putByte(p + 1, Int.wrapCast(128 + c / 4096 % 64));
+                _ := Ram.putByte(p + 2, Int.wrapCast(128 + c / 64 % 64));
+                p + 3
+            },
+        }(c);
+        _ := Ram.putByte(q, Int.wrapCast(128 + c % 64));
+        q + 1
+    },
+}

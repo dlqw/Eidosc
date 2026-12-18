@@ -1,6 +1,49 @@
-# The Eidos 1.0.0 compiler
+# The Eidos 1.1.0 compiler
 
-The commands below use PowerShell from the root of a source checkout. The reference environment is Windows x86_64 with MSVC, Rust 1.95.0 and Clang 22. Cargo uses the versions in [Cargo.lock](../../Cargo.lock). By default `eidosc` emits LLVM IR, invokes Clang to produce an object and calls the native linker. Use `--backend rust` for the Rust source backend. Emitting Rust source with `--emit rust` also selects that backend.
+## Use the standalone SDK
+
+From the unpacked SDK root, check the compiler sources and build [the readings example](../../examples/readings.eidos). Replace the input path with the location of your copy. Pass `--standalone` to use the runtime objects listed in `manifest.json`. Install LLVM's `opt` and `llc`, plus `ld.lld` on Linux or `lld-link` and the Windows SDK import libraries on Windows.
+
+```powershell
+& .\bin\eidosc.exe check compiler --locked --offline
+& .\bin\eidosc.exe build ..\readings.eidos --standalone --offline --no-cache -o ..\readings.exe
+& ..\readings.exe
+```
+
+```sh
+./bin/eidosc check compiler --locked --offline
+./bin/eidosc build ../readings.eidos --standalone --offline --no-cache -o ../readings
+../readings
+```
+
+The program prints `(42, [3, 7], [42, 43, 44])`.
+
+## Rebuild with Eidos
+
+The commands below use a standalone Eidos compiler on a Windows x64 host. Run them from the repository root, set `$seed` to the compiler path and choose a new directory for `$out`. Put LLVM's `opt`, `llc` and `lld-link` on the search path and make the Windows SDK import libraries available through `LIB`.
+
+```powershell
+New-Item -ItemType Directory -Path $out
+$env:EIDOS_SYSROOT = (Get-Location).Path
+$flags = @("--offline", "--locked", "--no-cache", "--target", "x86_64-pc-windows-msvc")
+& $seed build runtime/native/win64 @flags --freestanding --emit runtime -o "$out/runtime.o"
+if ($LASTEXITCODE) { throw "Runtime build failed" }
+& $seed build compiler @flags --standalone --runtime-object "$out/runtime.o" -o "$out/eidosc.exe"
+if ($LASTEXITCODE) { throw "Compiler build failed" }
+& "$out/eidosc.exe" check compiler --offline --locked
+```
+
+For Linux, use `ld.lld` and omit the `.exe` suffix. Use [linux-x64](../../runtime/native/linux-x64/Eidos.toml) with `x86_64-unknown-linux-gnu` or [linux-arm64](../../runtime/native/linux-arm64/Eidos.toml) with `aarch64-unknown-linux-gnu`.
+
+### Verify two successive builds
+
+The [Windows](../../scripts/bootstrap/selfhost.py) and [Linux](../../scripts/bootstrap/linux.py) checks repeat the build in fresh environments. Only the compiler executable passes from one build to the next. Each generation rebuilds the runtime object from source. The checks compare the resulting binaries on the same platform and test diagnostics, inferred types, intermediate representations and program output. The [acceptance script](../../scripts/bootstrap/accept.py) verifies the three platforms' records and packages the standalone SDKs.
+
+To use the standalone SDK from a different directory, point both `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` at its root. The former locates the standard library and LLVM fragments. The latter locates `manifest.json` and the native runtime objects. The Cargo commands below build the original seed compiler.
+
+## Build the seed compiler
+
+The commands below use PowerShell from the root of a source checkout. The reference environment is Windows x86_64 with MSVC, Rust 1.95.0 and Clang 22. Cargo uses the versions in [Cargo.lock](../../Cargo.lock). By default the seed compiler emits LLVM IR, invokes Clang to produce an object and calls the native linker. Use `--backend rust` for the Rust source backend. Emitting Rust source with `--emit rust` also selects that backend.
 
 ## Run a source file
 
@@ -113,7 +156,111 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 & $compiler build examples/ffi/layout.eidos --emit lib -o target/layout.lib
 ```
 
-`--emit obj` and `--emit lib` start at concrete public functions and functions requiring SIMD verification, then include reachable implementations. An explicit `--entry` also emits a program entry point. Provide external symbols during final linkage. On a freestanding target supply the allocator and termination functions. Export C functions with both `pub` and `@export`. Mark structures `@repr(C)`. Plain `pub` does not guarantee a C calling convention. The Rust, LLVM and assembly outputs also support libraries without `main`.
+`--emit obj` and `--emit lib` start at concrete public functions and functions requiring SIMD verification, then include reachable implementations. An explicit `--entry` also emits a program entry point. Provide external symbols during final linkage. On a freestanding target, provide the host services referenced by the emitted object. Export C functions with both `pub` and `@export`. Mark structures `@repr(C)`. Plain `pub` does not guarantee a C calling convention. The Rust, LLVM and assembly outputs also support libraries without `main`.
+
+## Systems programming principles
+
+The compiler checks types, privileges and target support and selects instructions. Standard library and board modules encapsulate platform differences, native handles, raw addresses and resource lifetimes. Applications use typed Eidos functions. Drivers keep unsafe operations inside the implementation and expose any remaining safety requirements explicitly. The goal is to build operating systems and drivers without requiring C source or libc. Check the dependencies of each linked image.
+
+### Standalone programs on Windows and Linux
+
+In standalone and freestanding builds, the [LLVM backend](../../src/llvm/division.rs) computes floating remainders in an internal helper. LLVM can otherwise introduce calls to `fmod` and `fmodf`. The [standalone tests](../../tests/standalone.rs) check executable imports and compare scalar and vector results with the interpreter, including subnormals, signed zero, infinities and invalid inputs.
+
+For the same targets, [fused multiply-add](../../src/llvm/fma.ll) stores the exact binary32 or binary64 product in a 128-bit integer, aligns the addend with a sticky bit and rounds once after addition. This removes the need for libm's `fma` and `fmaf`. The [test cases](../../tests/fixtures/standalone_fma.eidos) include cancellation that brings an overflowing intermediate product back into range.
+
+Run the [synchronization example](../../examples/standalone.eidos) on Windows x64 and inspect a [UDP program](../../examples/async_datagram.eidos). The first command prints `Ok(Ok(("ready", 1, true)))`. Define a normal Eidos `main`. The driver supplies startup and teardown.
+
+```powershell
+$compiler = ".\target\release\eidosc.exe"
+& $compiler run examples/standalone.eidos --standalone
+& $compiler build examples/async_datagram.eidos --standalone -o target/datagram.exe
+llvm-readobj --coff-imports target/datagram.exe
+```
+
+The default mode uses the normal hosted startup. Use `--standalone` for LLVM executables on Windows x64 MSVC and x86_64 or AArch64 Linux. The [build script](../../build.rs) embeds a [no_std Rust runtime](../../runtime/standalone/mod.rs) and startup assembly. Windows links SDK imports with LLD and no default libraries. Linux links a static ELF with direct system calls. Eidos application builds require LLVM tools, with no invocation of rustc. Extra objects passed with `--link` may introduce their own dependencies. Standalone mode owns the host services and excludes custom `@host` implementations, sanitizers and `--freestanding`.
+
+The default compiler embeds its host target. Install the Rust libraries for additional targets or point `EIDOS_RUNTIME_SYSROOT` at a matching sysroot.
+
+The compiler build strips debug records from the Linux runtime object with the toolchain's `rust-objcopy` or a local `llvm-objcopy`. Set `LLVM_OBJCOPY` to override the tool path. This step preserves Eidos application debug information produced by `--debug`.
+
+Rebuild the compiler and inspect the Linux program.
+
+```powershell
+$env:EIDOS_RUNTIME_TARGETS = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu"
+cargo build --release --locked
+& $compiler build examples/standalone.eidos --standalone --target aarch64-unknown-linux-gnu -o target/standalone-arm64
+llvm-readobj --needed-libs --program-headers target/standalone-arm64
+```
+
+For `Process.id` and `Thread.sleepMillis`, the [freestanding LLVM backend](../../src/llvm/process.rs) uses Kernel32 on Windows and direct system calls on x86_64 and AArch64 Linux. Interrupted Linux sleeps retry with the remaining duration. The [Linux probe](../../examples/freestanding/linux/process.eidos) links with its [assembly entry](../../examples/freestanding/linux/start.S) and no dynamic loader. In `--freestanding` mode the caller provides required file and networking services. In `--standalone` mode the compiler links those services into the executable. Hosted builds keep their usual runtime.
+
+The [Windows x64 triangle](../../examples/triangle/README.en.md) links a single Eidos object with SDK libraries and no CRT startup. The [module](../../examples/triangle/main.eidos) owns its native handles and releases acquired interfaces even if setup fails. Its public drawing function returns a `Result`. Use these private declarations inside a platform module.
+
+| Attribute | Contract |
+| --- | --- |
+| `@utf8z("text")`, `@utf16z("text")` | A private `() ->{IO} usize` declaration returns the address of read-only, zero-terminated data in freestanding LLVM. Interior NULs are rejected. |
+| `@indirect` | A private `extern "C"` declaration takes a function address first. The native callee receives only the remaining arguments. |
+| `@vtable(2)` | The receiver's first word points to a method table. Slot indices start at zero. The receiver is also passed to the method. |
+| `@byRef` | Each `@repr(C)` record argument is passed by address using a temporary copy valid only during the call. |
+
+Use `@indirect` or `@vtable` on a private foreign declaration with a `usize` or `u64` first parameter. They are mutually exclusive. Either may be combined with `@byRef`. Calls require `unsafe`. Type checking enforces the declared signature. The driver author must verify the actual ABI, address and lifetime. [Memory.withView](api.md) limits a borrowed buffer to its callback.
+
+## Bare-metal programming
+
+The [AArch64 example](../../examples/freestanding/virt/main.eidos) boots on QEMU's `virt` machine. A [short assembly entry](../../examples/freestanding/virt/start.S) sets up the stack and calls `ed_boot`. The Eidos board and console modules handle interrupts and serial output. The image needs no allocator, C source, or libc.
+
+```powershell
+cargo build --release --locked
+$board = "examples/freestanding/virt"
+& .\target\release\eidosc.exe emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
+clang --target=aarch64-none-elf -c "$board/start.S" -o target/start.o
+ld.lld --no-undefined -T "$board/virt.ld" target/start.o target/boot.o -o target/virt.elf
+llvm-nm --undefined-only target/virt.elf
+qemu-system-aarch64 -M virt -cpu cortex-a53 -display none -monitor none -serial stdio -nic none -kernel target/virt.elf
+```
+
+The guest prints `Eidos` and a newline, then waits for interrupts. Press Ctrl+C to exit. To verify the output automatically, set `QEMU_SYSTEM_AARCH64` to the emulator executable and run `cargo test --locked --test freestanding`. Without that variable the test still checks the instructions and links the image. Other programs may need host services. Check their undefined symbols with `llvm-nm`.
+
+### Testing timer interrupts and context switches
+
+The [timer example](../../examples/freestanding/timer/schedule.eidos) alternates between two 16 KiB stacks on one virtual CPU. [x86_64](../../examples/freestanding/timer/x86_64.S) enters long mode, handles PIT interrupts at vector 32 and returns via `iretq`. The backend disables the red zone for bare x86_64 functions. [AArch64](../../examples/freestanding/timer/aarch64.S) installs EL1 vectors, handles physical timer interrupt 30 with GICv2 and returns via `eret`.
+
+The first interrupt starts the second task. The next two restore each task in turn. The guest checks general registers, selected SIMD registers, flags, stack pointers and stack guards before printing `OK`. Interrupts occur at designated wait points. This test covers single-core execution only.
+
+```powershell
+$env:QEMU_SYSTEM_AARCH64 = (Get-Command qemu-system-aarch64).Source
+$env:QEMU_SYSTEM_X86_64 = (Get-Command qemu-system-x86_64).Source
+cargo test --locked --test freestanding
+```
+
+The [tests](../../tests/freestanding.rs) always build and link both images with Clang and LLVM tools. Each boot check runs when the corresponding emulator variable is set.
+
+### Providing memory services in Eidos
+
+The [single-threaded allocator](../../examples/freestanding/arena.eidos) supplies the heap operations needed by [a managed array example](../../examples/freestanding/managed.eidos). Build both objects for the same target. The following link checks symbol resolution, with an ordinary function as the entry for inspection. A bootable image also needs startup code and a memory map.
+
+```powershell
+$target = "x86_64-unknown-none-elf"
+$compiler = ".\target\release\eidosc.exe"
+& $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
+& $compiler emit examples/freestanding/arena.eidos --emit obj --target $target -o target/arena.o
+ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
+llvm-nm --undefined-only target/managed.elf
+```
+
+Freestanding LLVM accepts private address declarations with the signature `() ->{IO} usize`. Use `@storage(65536, 16)` for 64 KiB of static storage aligned to 16 bytes or `@linkAddress(symbol)` for an address supplied at link time. Startup must zero the BSS. The allocator uses a separate 8 KiB span table. Never call it concurrently or from a reentrant interrupt handler.
+
+Use `unsafe` to obtain the address and create a bounded [memory region](api.md#native-memory). A linker symbol alone carries no length or access guarantees. The [memory tests](../../tests/fixtures/memory.eidos) demonstrate alignment and bounds checks.
+
+Implement [host services](../../runtime/eidos_host.h) as private `@noalloc` functions. The compiler converts pointer arguments and results to and from `usize`. The address zero represents null. A returning abort hook triggers a trap.
+
+| Attribute | Required signature |
+| --- | --- |
+| `@host(alloc)` | `usize ->{IO} usize` |
+| `@host(realloc)` | `usize -> usize ->{IO} usize` |
+| `@host(free)` | `usize ->{IO} ()` |
+| `@host(abort)` | `() ->{IO} ()` |
+| `@host(putchar)` | `i32 ->{IO} i32` |
 
 ## Sample programs
 
@@ -170,6 +317,8 @@ Remove-Item Env:EIDOS_TEST_SEED
 ```
 
 ## Entry point types
+
+Return `Process.status(17)` directly from an entry function to finish with exit code 17 after scoped cleanup. The adapter accepts a `u8` and leaves explicit output intact. An ordinary entry such as `main :: () => 17;` still prints 17 and exits with status 0. Rust callers can use [`CheckedProgram::interpret_with_status`](../../src/lib.rs) to collect interpreter output and status without exiting the host.
 
 A standalone entry point has no caller to supply type arguments. After generalization the [entry checker](../../src/kind.rs) defaults unconstrained value types to `()` and open effect tails to the empty row. The same default applies to unresolved local monomorphic variables. Without further context `@typeName(None)` returns `"Option(())"`. A remaining choice of protocol instance produces `E303`.
 

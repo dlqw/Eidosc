@@ -209,7 +209,17 @@ impl Metadata {
         } else {
             // The payload is stored directly after the three header words,
             // with unaligned accesses even when it contains a wide vector.
-            let mut payload = self.variants(w, t, at)?;
+            let mut payload = if t.root() == "Async.Shared" {
+                // Async.create stores a lock word followed by the state,
+                // with the tuple's internal padding and no union tag.
+                let value = self.describe(w, t.parts().1[0], at)?;
+                self.product(
+                    &format!("{t}.state"),
+                    vec![("lock".into(), word), ("value".into(), value)],
+                )
+            } else {
+                self.variants(w, t, at)?
+            };
             payload.align = 8;
             fields.push(("payload".into(), payload));
         }

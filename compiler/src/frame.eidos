@@ -1,0 +1,116 @@
+// No value is read through an unchecked address. Verified register
+// numbers address the current activation only, never another frame.
+pub Slots :: union { Slots(Dict.Map(usize, Value.Data)) }
+
+pub Code :: union { Code(Text, Ir.Body, Dict.Map(usize, Ty.Type)) }
+
+pub Cursor :: union { Cursor(Code, usize, usize, Slots) }
+
+pub name :: Code -> Text {
+    (Code(key, _, _)) => key,
+}
+
+pub body :: Code -> Ir.Body {
+    (Code(_, b, _)) => b,
+}
+
+pub bindings :: Code -> Dict.Map(usize, Ty.Type) {
+    (Code(_, _, env)) => env,
+}
+
+pub ty :: Code -> usize -> Ty.Type {
+    (Code(_, body, env), r) if (Dict.isEmpty(env)) => Ir.ty(body, r),
+    (Code(_, body, env), r) => Ty.rename(env, Ir.ty(body, r)),
+}
+
+pub put :: Slots -> usize -> Value.Data -> Slots {
+    (Slots(m), i, v) => Slots(Dict.insert(m, i, v)),
+}
+
+pub write :: Cursor -> usize -> bool -> Value.Data -> Cursor {
+    (cursor, _, true, _) => cursor,
+    (Cursor(c, id, idx, s), r, false, v) => Cursor(c, id, idx, put(s, r, v)),
+}
+
+pub read :: Eval.Site -> Slots -> Ir.Operand -> Result(Eval.Error, (Slots, Value.Data)) {
+    (site, Slots(m), operand) => {
+        r := Ir.reg(operand);
+        v := Option.toResult(Eval.fail(site, "E610", "empty register"), Dict.get(m, r))?;
+        match {
+            (Ir.Take(_)) => Ok((Slots(Dict.remove(m, r)), v)),
+            (Ir.Dup(_)) => Ok((Slots(m), v)),
+        }(operand)
+    },
+}
+
+pub take :: Eval.Site -> Slots -> Array(Ir.Operand) -> Result(
+    Eval.Error,
+    (Slots, Array(Value.Data))
+) {
+    (site, s, args) => Array.tryFold(
+        match {
+            ((prev, xs), v) => {
+                (next, item) := read(site, prev, v)?;
+                Ok((next, Array.append(xs, item)))
+            },
+        },
+        (s, []),
+        args
+    ),
+}
+
+release :: Slots -> Array(usize) -> Slots {
+    (Slots(m), ids) => Slots(fold(Dict.remove, m, ids)),
+}
+
+enter :: Code -> usize -> Slots -> Array(Value.Data) -> Cursor {
+    (c, id, s, values) => match {
+        (Ir.Block(params, drops, _, _)) => {
+            assigned := fold(
+                match {
+                    (prev, (r, x)) => put(prev, r, x),
+                },
+                s,
+                Array.zip(params, values)
+            );
+            Cursor(c, id, 0, release(assigned, drops))
+        },
+    }(Ir.block(body(c), id)),
+}
+
+pub jump :: Eval.Site -> Code -> Slots -> Ir.Edge -> Result(Eval.Error, Cursor) {
+    (site, c, s, Ir.Edge(to, args, drops)) => {
+        (next, values) := take(site, release(s, drops), args)?;
+        Ok(enter(c, to, next, values))
+    },
+}
+
+pub start :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Array(Value.Data) -> Result(
+    Eval.Error,
+    Cursor
+) {
+    (site, key, b, sig, types, args) => {
+        env := match {
+            (true) => Ok(Dict.empty()),
+            (false) => Result.mapError(
+                _ => Eval.fault(site, Text.concat(["cannot instantiate ", key])),
+                Bindings.matchBody(b, sig, types)
+            ),
+        }(Ir.signature(b) == sig && Array.isEmpty(types))?;
+        Ok(enter(Code(key, b, env), 0, Slots(Dict.empty()), args))
+    },
+}
+
+pub test :: Eval.Context -> Eval.State -> Eval.Site -> Code -> Ir.Test -> usize -> Value.Data -> Result(
+    Eval.Error,
+    (Eval.State, bool)
+) {
+    (_, state, _, _, Ir.True, _, v) => Ok((state, Value.flag(v))),
+    (_, state, _, _, Ir.Tag(tag), _, v) => Ok((state, Value.named(v, tag))),
+    (ctx, state, site, c, Ir.Equal(s), r, v) => {
+        t := ty(c, r);
+        literal := Result.mapError(Eval.fault(site), Value.literal(s, t))?;
+        (after, result) := Eval.binary(ctx, site, state, "==", t, v, literal)?;
+        Ok((after, Value.flag(result)))
+    },
+}

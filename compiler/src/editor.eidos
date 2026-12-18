@@ -1,0 +1,219 @@
+// A workspace keeps client versions separate from compiler inputs. Multiple
+// modules and transitive dependencies can name the same physical document.
+pub Buffer :: union { Buffer(Text, i64, LspText.Doc) }
+
+pub Documents :: union { Documents(bool, bool, Dict.Map(Text, Buffer)) }
+
+pub Snapshot :: union { Snapshot(Project.Loaded, Result(Driver.Failure, Groups.Checked)) }
+
+pub Sessions :: union { Sessions(Dict.Map(Text, Result(Text, Snapshot))) }
+
+pub init :: Json.Value -> Documents {
+    (params) => Documents(
+        Rpc.flag(params, ["capabilities", "workspace", "workspaceEdit", "documentChanges"]),
+        Rpc.flag(
+            params,
+            [
+                "capabilities",
+                "textDocument",
+                "signatureHelp",
+                "signatureInformation",
+                "parameterInformation",
+                "labelOffsetSupport"
+            ]
+        ),
+        Dict.empty()
+    ),
+}
+
+pub changes :: Documents -> bool {
+    (Documents(enabled, _, _)) => enabled,
+}
+
+pub offsets :: Documents -> bool {
+    (Documents(_, enabled, _)) => enabled,
+}
+
+pub buffer :: Documents -> Text -> Option(Buffer) {
+    (Documents(_, _, items), id) => Dict.get(items, id),
+}
+
+pub url :: Documents -> Text -> Text {
+    (docs, id) => match {
+        (Some(Buffer(uri, _, _))) => uri,
+        (_) => LspPath.uri(id),
+    }(buffer(docs, id)),
+}
+
+pub version :: Documents -> Text -> Text {
+    (docs, id) => match {
+        (Some(Buffer(_, n, _))) => show(n),
+        (_) => "null",
+    }(buffer(docs, id)),
+}
+
+pub versioned :: Documents -> Text -> Text {
+    (docs, id) => Rpc.object(
+        [("uri", Text.jsonString(url(docs, id))), ("version", version(docs, id))]
+    ),
+}
+
+pub id :: Json.Value ->{IO} Result(Text, Text) {
+    (params) => LspPath.path(Rpc.string(Rpc.field(params, "textDocument")?, "uri")?),
+}
+
+revision :: Json.Value -> Result(Text, i64) {
+    (doc) => Result.mapError(
+        _ => "expected a document version",
+        Json.integer(Rpc.field(doc, "version")?)
+    ),
+}
+
+pub apply :: Documents -> Text -> Json.Value ->{IO} Result(Text, Option(Documents)) {
+    (docs, "workspace/didChangeWatchedFiles", _) => Ok(Some(docs)),
+    (Documents(edits, labels, items), method, params) if (
+        method == "textDocument/didOpen" || method == "textDocument/didChange" || method == "textDocument/didClose" || method == "textDocument/didSave"
+    ) => {
+        doc := Rpc.field(params, "textDocument")?;
+        uri := Rpc.string(doc, "uri")?;
+        file := LspPath.path(uri)?;
+        match {
+            ("textDocument/didOpen") => {
+                next := Buffer(uri, revision(doc)?, LspText.index(Rpc.string(doc, "text")?));
+                Ok(Some(Documents(edits, labels, Dict.insert(items, file, next))))
+            },
+            ("textDocument/didChange") => {
+                (original, old, source) := match {
+                    (Buffer(u, n, d)) => (u, n, d),
+                }(Option.toResult("file not open", Dict.get(items, file))?);
+                current := revision(doc)?;
+                match {
+                    (true) => Ok(None),
+                    (false) => {
+                        s := LspText.update(
+                            LspText.text(source),
+                            Rpc.field(params, "contentChanges")?
+                        )?;
+                        next := Buffer(original, current, LspText.index(s));
+                        Ok(Some(Documents(edits, labels, Dict.insert(items, file, next))))
+                    },
+                }(current <= old)
+            },
+            ("textDocument/didClose") => Ok(
+                Some(Documents(edits, labels, Dict.remove(items, file)))
+            ),
+            (_) => Ok(Some(Documents(edits, labels, items))),
+        }(method)
+    },
+    (_, _, _) => Ok(None),
+}
+
+read :: Documents -> Text ->{IO} Result(Text, Text) {
+    (docs, file) => match {
+        (Some(Buffer(_, _, doc))) => Ok(LspText.text(doc)),
+        (None) => Location.read(file),
+    }(buffer(docs, LspPath.identity(file))),
+}
+
+canonical :: Project.Unit ->{IO} Project.Unit {
+    (Project.Unit(name, owner, base, Source.Buffer(file, text, bytes, lines), assets)) => Project.Unit(
+        name,
+        owner,
+        base,
+        Source.Buffer(LspPath.identity(file), text, bytes, lines),
+        assets
+    ),
+}
+
+pub file :: Project.Unit -> Text {
+    (Project.Unit(_, _, _, Source.Buffer(path, _, _, _), _)) => path,
+}
+
+pub source :: Project.Unit -> Source.Buffer {
+    (Project.Unit(_, _, _, src, _)) => src,
+}
+
+pub doc :: Project.Unit -> LspText.Doc {
+    (Project.Unit(_, _, _, Source.Buffer(_, s, _, _), _)) => LspText.index(s),
+}
+
+pub units :: Snapshot -> Array(Project.Unit) {
+    (Snapshot(project, _)) => Project.files(project),
+}
+
+pub checked :: Snapshot -> Option(Groups.Checked) {
+    (Snapshot(_, result)) => Result.toOption(result),
+}
+
+pub analyze :: Project.Loaded ->{IO} Result(Driver.Failure, Groups.Checked) {
+    (project) => {
+        checked := Groups.checkProgram(Resolve.project(project)?, true)?;
+        _ := Lower.build(checked)?;
+        Ok(checked)
+    },
+}
+
+pub load :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {
+    (docs, Sessions(old), root) => {
+        loaded := Project.open(root, false, false, false, read(docs))?;
+        match {
+            (Some(Ok(Snapshot(project, previous)))) if (
+                Project.fingerprint(project) == Project.fingerprint(loaded) && Project.protected(
+                    project
+                ) == Project.protected(loaded)
+            ) => Ok(Snapshot(project, previous)),
+            (_) => match {
+                (Project.Loaded(files, pins, digest, paths, base)) => {
+                    project := Project.Loaded(
+                        Array.mapIndexed(fn(_, unit) { canonical(unit) }, files),
+                        pins,
+                        digest,
+                        paths,
+                        base
+                    );
+                    Ok(Snapshot(project, analyze(project)))
+                },
+            }(loaded),
+        }(Dict.get(old, root))
+    },
+}
+
+pub includes :: Text -> Snapshot -> bool {
+    (path, snapshot) => Array.any(u => file(u) == path, units(snapshot)),
+}
+
+pub view :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {
+    (docs, old, path) => {
+        root := LspPath.root(path);
+        snapshot := load(docs, old, root)?;
+        match {
+            (true) => Ok(snapshot),
+            (false) => load(docs, old, path),
+        }(includes(path, snapshot))
+    },
+}
+
+refresh :: Documents -> Sessions -> Sessions -> Text ->{IO} Sessions {
+    (docs, old, Sessions(items), path) => {
+        root := LspPath.root(path);
+        candidate := match {
+            (Some(value)) => value,
+            (None) => load(docs, old, root),
+        }(Dict.get(items, root));
+        updated := Dict.insert(items, root, candidate);
+        match {
+            (Ok(snapshot)) if (root != path && includes(path, snapshot) == false) => Sessions(
+                Dict.insert(updated, path, load(docs, old, path))
+            ),
+            (_) => Sessions(updated),
+        }(candidate)
+    },
+}
+
+pub projects :: Documents -> Sessions ->{IO} Sessions {
+    (Documents(edits, labels, items), old) => Array.foldLeft(
+        refresh(Documents(edits, labels, items), old),
+        Sessions(Dict.empty()),
+        Dict.keys(items)
+    ),
+}

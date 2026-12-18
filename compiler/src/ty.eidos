@@ -1,0 +1,345 @@
+// Names in a signature are lexical binders. Inference variables are
+// numbered separately so instantiation never captures a source binder.
+pub Type :: union {
+    Hole,
+    Var(usize),
+    Name(Text),
+    Apply(Type, Type),
+    Tuple(Array(Type)),
+    Arrow(Type, Type, Type),
+    Forall(Array(Text), Type),
+    Row(Array(Text), Array(Type))
+}
+
+pub Bound :: union { Bound(Text, Type), Conditional(Text, Type, Text, Type), Inclusion(Type, Type) }
+
+pub unit :: () -> Type {
+    () => Tuple([]),
+}
+
+pub pure :: () -> Type {
+    () => Row([], []),
+}
+
+pub variable :: Type -> bool {
+    (Var(_)) => true,
+    (_) => false,
+}
+
+pub isArrow :: Type -> bool {
+    (Arrow(_, _, _)) => true,
+    (_) => false,
+}
+
+pub apply :: Type -> Type -> Type {
+    (Name(ctor), Name(width)) if (
+        (ctor == "Int" || ctor == "UInt") && width != "" && Array.all(
+            c => c >= 48 && c <= 57,
+            Text.bytes(width)
+        )
+    ) => match {
+        ("Int") => Name(Text.concat(["i", width])),
+        (_) => Name(Text.concat(["u", width])),
+    }(ctor),
+    (head, arg) => Apply(head, arg),
+}
+
+pub applied :: Text -> Array(Type) -> Type {
+    (name, args) => fold(apply, Name(name), args),
+}
+
+pub root :: Type -> Text {
+    (Name(n)) => n,
+    (Apply(h, _)) => root(h),
+    (_) => "",
+}
+
+pub arguments :: Type -> Array(Type) {
+    (Apply(head, tail)) => Array.append(arguments(head), tail),
+    (_) => [],
+}
+
+pub function :: Array(Type) -> Type -> Type {
+    (args, out) => fold(fn(result, arg) { Arrow(arg, pure(), result) }, out, Array.reverse(args)),
+}
+
+pub children :: Type -> Array(Type) {
+    (Apply(a, b)) => [a, b],
+    (Arrow(a, e, b)) => [a, e, b],
+    (Forall(_, body)) => [body],
+    (Tuple(xs)) => xs,
+    (Row(_, tails)) => tails,
+    (_) => [],
+}
+
+pub contains :: Type -> Type -> bool {
+    (item, ty) => item == ty || Array.any(contains(item), children(ty)),
+}
+
+pub quantified :: Type -> bool {
+    (Forall(_, _)) => true,
+    (ty) => Array.any(quantified, children(ty)),
+}
+
+pub unique :: Array(Text) -> Array(Text) {
+    (items) => Array.sort(
+        map(
+            match {
+                ((name, _)) => name,
+            },
+            Array.groupBy(x => x, items)
+        )
+    ),
+}
+
+addTail :: (Array(Text), Array(Type)) -> Type -> (Array(Text), Array(Type)) {
+    ((keys, tails), Row(labels, other)) => fold(
+        addTail,
+        (fold(Array.append, keys, labels), tails),
+        other
+    ),
+    ((keys, tails), v) if (Array.any(x => x == v, tails)) => (keys, tails),
+    ((keys, tails), v) => (keys, Array.append(tails, v)),
+}
+
+pub row :: Array(Text) -> Array(Type) -> Type {
+    (labels, variables) => {
+        (keys, items) := fold(addTail, (labels, []), variables);
+        match {
+            (0, 1) => Array.get(items, 0) orelse pure(),
+            (_, _) => Row(unique(keys), Array.sortBy(show, items)),
+        }(Array.size(keys), Array.size(items))
+    },
+}
+
+pub effects :: Type -> (Array(Text), Array(Type)) {
+    (Row(labels, tails)) => (labels, tails),
+    (v) => ([], [v]),
+}
+
+pub join :: Type -> Type -> Type {
+    (x, y) => row([], [x, y]),
+}
+
+pub fromNode :: Tree.Node -> Type {
+    (node) => {
+        items := Tree.parts(node);
+        match {
+            (Tree.TypeName) => Name(Tree.value(node)),
+            (Tree.Dynamic) => Apply(Name("dyn"), Name(Tree.value(node))),
+            (Tree.TupleType) => Tuple(map(fromNode, items)),
+            (Tree.Applied) => fold(
+                apply,
+                fromNode(Kind.child(node, 0)),
+                map(fromNode, Array.drop(1, items))
+            ),
+            (Tree.Arrow) => Arrow(
+                fromNode(Kind.child(node, 0)),
+                fromNode(Kind.child(node, 1)),
+                fromNode(Kind.child(node, 2))
+            ),
+            (Tree.Effects) => {
+                (labels, tails) := Array.partition(x => Tree.form(x) == Tree.Name, items);
+                row(map(Tree.value, labels), map(x => Name(Tree.value(x)), tails))
+            },
+            (Tree.Forall) => {
+                n := Array.size(items) - 1;
+                Forall(map(Tree.value, Array.take(n, items)), fromNode(Kind.child(node, n)))
+            },
+            (_) => Hole,
+        }(Tree.form(node))
+    },
+}
+
+pub signature :: Tree.Node -> Option(Type) {
+    (node) => Option.map(
+        fromNode,
+        Array.find(x => Tree.form(x) == Tree.Arrow || Tree.form(x) == Tree.Forall, Tree.parts(node))
+    ),
+}
+
+pub bound :: Tree.Node -> Bound {
+    (node) => Bound(Tree.value(node), fromNode(Kind.child(node, 0))),
+}
+
+pub requires :: Tree.Node -> Array(Bound) {
+    (node) => match {
+        (Some(req)) => map(bound, Tree.parts(req)),
+        (None) => [],
+    }(Kinds.head(node, Tree.Requires)),
+}
+
+pub input :: Type -> Text {
+    (ty) if (isArrow(ty)) => Text.concat(["(", render(ty), ")"]),
+    (Forall(names, body)) => Text.concat(["(", render(Forall(names, body)), ")"]),
+    (ty) => render(ty),
+}
+
+pub render :: Type -> Text {
+    (Hole) => "_",
+    (Name(n)) if (Text.startsWith("#reflection.", n)) => Text.slice(n, 12, Text.byteLength(n)) orelse n,
+    (Name(n)) => n,
+    (Var(i)) => Text.concat(["?", show(i)]),
+    (Tuple(items)) => Text.concat(["(", Text.join(", ", map(render, items)), ")"]),
+    (Apply(Name("dyn"), p)) => Text.concat(["dyn ", render(p)]),
+    (Apply(f, t)) => {
+        args := arguments(Apply(f, t));
+        head := fold(
+            fn(h, _) {
+                match {
+                    (Apply(k, _)) => k,
+                    (_) => h,
+                }(h)
+            },
+            Apply(f, t),
+            args
+        );
+        Text.concat([render(head), "(", Text.join(", ", map(render, args)), ")"])
+    },
+    (Forall(names, body)) => Text.concat(["forall ", Text.join(", ", names), ". ", render(body)]),
+    (Arrow(arg, e, out)) => {
+        sep := match {
+            (true) => " -> ",
+            (false) => Text.concat([" ->{", render(e), "} "]),
+        }(e == pure());
+        Text.concat([input(arg), sep, render(out)])
+    },
+    (Row(labels, tails)) => Text.join(
+        ", ",
+        fold(Array.append, labels, map(t => Text.concat(["..", render(t)]), tails))
+    ),
+}
+
+pub transform :: (Type -> Option(Type)) -> Type -> Type {
+    (replace, ty) => match {
+        (Some(new)) => new,
+        (None) => match {
+            (Apply(f, x)) => apply(transform(replace, f), transform(replace, x)),
+            (Arrow(a, e, b)) => Arrow(
+                transform(replace, a),
+                transform(replace, e),
+                transform(replace, b)
+            ),
+            (Tuple(xs)) => Tuple(map(transform(replace), xs)),
+            (Row(labels, tails)) => row(labels, map(transform(replace), tails)),
+            (Forall(names, body)) => {
+                inner := match {
+                    (Name(n)) if (Array.any(x => x == n, names)) => None,
+                    (other) => replace(other),
+                };
+                Forall(names, transform(inner, body))
+            },
+            (_) => ty,
+        }(ty),
+    }(replace(ty)),
+}
+
+pub substitute :: Dict.Map(Text, Type) -> Type -> Type {
+    (bindings, ty) => transform(
+        match {
+            (Name(n)) => Dict.get(bindings, n),
+            (_) => None,
+        },
+        ty
+    ),
+}
+
+pub rename :: Dict.Map(usize, Type) -> Type -> Type {
+    (bindings, ty) => transform(
+        match {
+            (Var(i)) => Dict.get(bindings, i),
+            (_) => None,
+        },
+        ty
+    ),
+}
+
+pub variables :: Type -> Array(usize) {
+    (Var(i)) => [i],
+    (ty) => Array.sort(
+        map(
+            match {
+                ((i, _)) => i,
+            },
+            Array.groupBy(x => x, Array.flatMap(variables, children(ty)))
+        )
+    ),
+}
+
+pub parameters :: Type -> Array(Text) {
+    (Name(n)) if (TypeSyntax.generic(n)) => [n],
+    (Forall(names, body)) => filter(x => Array.any(y => x == y, names) == false, parameters(body)),
+    (ty) => unique(Array.flatMap(parameters, children(ty))),
+}
+
+pub split :: Type -> usize -> (Array(Type), Type, Type) {
+    (ty, n) => splitFrom(ty, n, [], pure()),
+}
+
+@tailrec
+splitFrom :: Type -> usize -> Array(Type) -> Type -> (Array(Type), Type, Type) {
+    (Arrow(arg, e, body), n, args, _) if (n > 0) => splitFrom(
+        body,
+        n - 1,
+        Array.append(args, arg),
+        e
+    ),
+    (result, _, args, e) => (args, result, e),
+}
+
+pub arity :: Type -> usize {
+    (Arrow(_, _, body)) => 1 + arity(body),
+    (_) => 0,
+}
+
+pub open :: Type -> Option((Type, Type, Type)) {
+    (Arrow(x, e, y)) => Some((x, e, y)),
+    (_) => None,
+}
+
+pub strip :: Type -> Type {
+    (Forall(_, body)) => body,
+    (t) => t,
+}
+
+pub target :: Bound -> Type {
+    (Bound(_, t)) => t,
+    (Conditional(_, t, _, _)) => t,
+    (Inclusion(a, b)) => Tuple([a, b]),
+}
+
+pub className :: Bound -> Text {
+    (Bound(n, _)) => n,
+    (Conditional(n, _, _, _)) => n,
+    (Inclusion(_, _)) => "#row",
+}
+
+pub inclusion :: Bound -> bool {
+    (Inclusion(_, _)) => true,
+    (_) => false,
+}
+
+pub plain :: Bound -> Bound {
+    (b) => Bound(className(b), target(b)),
+}
+
+pub condition :: Text -> Type -> Bound -> Bound {
+    (p, r, b) => Conditional(className(b), target(b), p, r),
+}
+
+pub mapBound :: (Type -> Type) -> Bound -> Bound {
+    (f, Bound(n, t)) => Bound(n, f(t)),
+    (f, Conditional(n, t, p, r)) => Conditional(n, f(t), p, f(r)),
+    (f, Inclusion(a, b)) => Inclusion(f(a), f(b)),
+}
+
+pub subject :: Bound -> Type {
+    (Bound(_, t)) => t,
+    (Conditional(_, t, _, r)) => Tuple([t, r]),
+    (Inclusion(a, b)) => Tuple([a, b]),
+}
+
+pub describe :: Bound -> Text {
+    (Inclusion(a, b)) => Text.concat(["{", render(a), "} ⊆ {", render(b), "}"]),
+    (b) => Text.concat([className(b), "(", render(target(b)), ")"]),
+}

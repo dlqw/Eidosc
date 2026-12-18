@@ -1,0 +1,197 @@
+// Before the first shared cell we own the remaining suffix. From then
+// on keep a single owner alive and traverse the rest as a borrowed list.
+start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Text -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, reduce, source, src, head, slot) => {
+        ctx := LlvmAbi.context(f);
+        nil := show(Storage.tag(Llvm.storage(ctx), 0, source, "Nil")?);
+        input := match {
+            (true) => "%z",
+            (false) => "%y",
+        }(reduce);
+        root := match {
+            (true) => input,
+            (false) => "null",
+        }(Text.endsWith(".borrow", LlvmAbi.name(f)));
+        (init, carry) := match {
+            (true) => (
+                code,
+                Text.concat(
+                    ["  %acc = phi ", LlvmAbi.out(f), " [ %y, %entry ], [ %result, %publish ]\n"]
+                )
+            ),
+            (false) => (
+                Llvm.line(code, ["%head = alloca ptr"]),
+                "  %slot = phi ptr [ %head, %entry ], [ %link, %publish ]\n"
+            ),
+        }(reduce);
+        Ok(
+            Llvm.emit(
+                init,
+                [
+                    "  br label %loop\nloop:\n  %cell = phi ptr [ ",
+                    input,
+                    ", %entry ], [ %tail, %publish ]\n",
+                    carry,
+                    "  %held = phi ptr [ ",
+                    root,
+                    ", %entry ], [ %owner, %publish ]\n  %addr = getelementptr %header, ptr %cell, i64 1\n",
+                    "  %kind = load i32, ptr %addr, align 1\n  %empty = icmp eq i32 %kind, ",
+                    nil,
+                    "\n  br i1 %empty, label %done, label %ownership\n",
+                    "ownership:\n  %owned = icmp eq ptr %held, null\n  br i1 %owned, label %inspect, label %read\n",
+                    "inspect:\n  %refs = call i64 @rc.count(ptr %cell)\n  %single = icmp eq i64 %refs, 1\n  %saved = select i1 %single, ptr null, ptr %cell\n  br label %read\n",
+                    "read:\n  %owner = phi ptr [ %held, %ownership ], [ %saved, %inspect ]\n  %unique = icmp eq ptr %owner, null\n",
+                    "  %item = getelementptr ",
+                    src,
+                    ", ptr %addr, i32 0, i32 ",
+                    slot,
+                    ", i32 0\n  %value = load ",
+                    head,
+                    ", ptr %item, align 1\n",
+                    "  %next = getelementptr ",
+                    src,
+                    ", ptr %addr, i32 0, i32 ",
+                    slot,
+                    ", i32 1\n  %tail = load ptr, ptr %next, align 1\n"
+                ]
+            )
+        )
+    },
+}
+
+discard :: Llvm.Code -> Llvm.Code {
+    (code) => Llvm.emit(
+        code,
+        [
+            "  br i1 %unique, label %discard, label %publish\ndiscard:\n  call void @host.free(ptr %cell)\n  br label %publish\npublish:\n"
+        ]
+    ),
+}
+
+publish :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
+    (f, code, source, z) => {
+        ctx := LlvmAbi.context(f);
+        out := LlvmAbi.result(f);
+        payload := Storage.payload(Llvm.storage(ctx), 0, out)?;
+        repr := Llvm.ty(ctx, 0, payload)?;
+        tag := Storage.tag(Llvm.storage(ctx), 0, out, "Cons")?;
+        slot := show(tag + 1);
+        (init, destroy) := Llvm.require(
+            Llvm.define(code, LlvmData.witness(out, tag), ""),
+            Llvm.Destroy(payload)
+        );
+        size := Text.concat(
+            ["ptrtoint (ptr getelementptr ({%header, ", repr, "}, ptr null, i64 1) to i64)"]
+        );
+        alloc := Text.concat(
+            ["call ptr @rc.allocate(ptr null, i64 ", size, ", ptr @", destroy, ")\n"]
+        );
+        next := match {
+            (true) => Llvm.emit(
+                init,
+                [
+                    "  br i1 %unique, label %publish, label %fresh\nfresh:\n  %new = ",
+                    alloc,
+                    "  br label %publish\npublish:\n  %dest = phi ptr [ %cell, %produce ], [ %new, %fresh ]\n"
+                ]
+            ),
+            (false) => Llvm.emit(discard(init), ["  %dest = ", alloc]),
+        }(source == out);
+        Ok(
+            Llvm.emit(
+                next,
+                [
+                    "  %target = getelementptr %header, ptr %dest, i64 1\n  %tagged = insertvalue ",
+                    repr,
+                    " zeroinitializer, i32 ",
+                    show(tag),
+                    ", 0\n",
+                    "  %filled = insertvalue ",
+                    repr,
+                    " %tagged, ",
+                    z,
+                    " %mapped, ",
+                    slot,
+                    ", 0\n  store ",
+                    repr,
+                    " %filled, ptr %target, align 1\n",
+                    "  store ptr %dest, ptr %slot, align 1\n  %link = getelementptr ",
+                    repr,
+                    ", ptr %target, i32 0, i32 ",
+                    slot,
+                    ", i32 1\n"
+                ]
+            )
+        )
+    },
+}
+
+pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, target) => {
+        ctx := LlvmAbi.context(f);
+        reduce := Text.startsWith("#list.fold", LlvmAbi.name(f));
+        source := LlvmAbi.input(
+            f,
+            match {
+                (true) => 2,
+                (false) => 1,
+            }(reduce)
+        );
+        t := Option.toResult(
+            Llvm.failure(0, "missing item type"),
+            Array.get(Ty.arguments(source), 0)
+        )?;
+        a := Llvm.ty(ctx, 0, t)?;
+        src := Llvm.ty(ctx, 0, Storage.payload(Llvm.storage(ctx), 0, source)?)?;
+        slot := show(Storage.tag(Llvm.storage(ctx), 0, source, "Cons")? + 1);
+        begin := start(f, code, reduce, source, src, a, slot)?;
+        view := LlvmLoop.reads(target);
+        prior := match {
+            (true) => Ok(begin),
+            (false) => LlvmLoop.onOwner(ctx, begin, t, true, "dup"),
+        }(view)?;
+        item := Text.concat([a, " %value"]);
+        (dst, z, args) := match {
+            (true) => Ok(
+                ("%result", LlvmAbi.out(f), [Text.concat([LlvmAbi.out(f), " %acc"]), item])
+            ),
+            (false) => {
+                mapped := Option.toResult(
+                    Llvm.failure(0, "missing list result"),
+                    Array.get(Ty.arguments(LlvmAbi.result(f)), 0)
+                )?;
+                Ok(("%mapped", Llvm.ty(ctx, 0, mapped)?, [item]))
+            },
+        }(reduce)?;
+        call := LlvmLoop.invoke(f, prior, target, dst, z, args)?;
+        after := match {
+            (true) => LlvmLoop.onOwner(ctx, call, t, false, "release"),
+            (false) => Ok(call),
+        }(view)?;
+        produced := Llvm.emit(after, ["  br label %produce\nproduce:\n"]);
+        advanced := match {
+            (true) => Ok(discard(produced)),
+            (false) => publish(f, produced, source, z),
+        }(reduce)?;
+        done := Llvm.emit(advanced, ["  br label %loop\ndone:\n"]);
+        released := match {
+            (true) => Ok(done),
+            (false) => NativeRefs.reference(ctx, 0, false, source, "%held", done),
+        }(Text.endsWith(".borrow", LlvmAbi.name(f)))?;
+        match {
+            (true) => LlvmAbi.close(f, released, "%acc", [0]),
+            (false) => LlvmAbi.close(
+                f,
+                Llvm.emit(
+                    released,
+                    ["  store ptr %cell, ptr %slot, align 1\n  %result = load ptr, ptr %head\n"]
+                ),
+                "%result",
+                [0]
+            ),
+        }(reduce)
+    },
+}

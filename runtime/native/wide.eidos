@@ -1,0 +1,145 @@
+// All operands are caller-owned little-endian buffers. The high byte
+// may contain arbitrary padding. Never assume that a word is aligned.
+pub width :: i32 -> usize {
+    (bits) if (bits < 0) => Int.wrapCast(-bits),
+    (bits) => Int.wrapCast(bits),
+}
+
+pub size :: i32 -> usize { (bits) => (width(bits) + 7) / 8 }
+
+bit :: usize -> usize { (n) => Int.shiftLeft(1, Int.wrapCast(n)) }
+
+sign :: i32 -> usize { (bits) => bit((width(bits) - 1) % 8) }
+
+pub byte :: usize ->{IO} usize { (p) => Int.wrapCast(Ram.byte(p)) }
+
+pub put :: usize -> usize ->{IO} () { (p, x) => Ram.putByte(p, Int.wrapCast(x)) }
+
+pub word :: usize -> usize ->{IO} usize {
+    (_, 0) => 0,
+    (p, 1) => byte(p),
+    (p, 2) => byte(p) + byte(p + 1) * 256,
+    (p, 3) => byte(p) + byte(p + 1) * 256 + byte(p + 2) * 65536,
+    (p, _) if (p % 4 == 0) => Int.wrapCast(Ram.int(p)),
+    (p, _) => byte(p) + byte(p + 1) * 256 + byte(p + 2) * 65536 + byte(p + 3) * 16777216,
+}
+
+@tailrec
+pub store :: usize -> usize -> usize ->{IO} () {
+    (_, 0, _) => (),
+    (p, n, v) if (n >= 4 && p % 4 == 0) => Ram.putInt(p, Int.wrapCast(v)),
+    (p, n, v) => {
+        _ := put(p, v);
+        store(p + 1, min(n, 4) - 1, v / 256)
+    },
+}
+
+pub min :: usize -> usize -> usize {
+    (a, b) if (a < b) => a,
+    (_, b) => b,
+}
+
+@tailrec
+pub significant :: usize -> usize ->{IO} usize {
+    (_, 0) => 0,
+    (p, n) => match {
+        (0) => significant(p, n - 1),
+        (_) => n,
+    }(byte(p + n - 1)),
+}
+
+pub negative :: i32 -> usize ->{IO} bool {
+    (bits, p) => bits < 0 && Int.bitAnd(byte(p + size(bits) - 1), sign(bits)) != 0,
+}
+
+pub minimum :: i32 -> usize ->{IO} bool {
+    (bits, p) => byte(p + size(bits) - 1) == sign(bits) && significant(p, size(bits) - 1) == 0,
+}
+
+pub trim :: i32 -> usize ->{IO} () {
+    (bits, p) => {
+        top := p + size(bits) - 1;
+        put(top, byte(top) % (sign(bits) * 2))
+    },
+}
+
+pub overflow :: i32 -> usize ->{IO} bool {
+    (bits, p) => byte(p + size(bits) - 1) >= sign(bits) * 2,
+}
+
+@tailrec
+invert :: usize -> usize -> usize ->{IO} () {
+    (_, 0, _) => (),
+    (p, n, carry) => {
+        v := 255 - byte(p) + carry;
+        _ := put(p, v);
+        invert(p + 1, n - 1, v / 256)
+    },
+}
+
+pub negate :: i32 -> usize ->{IO} () {
+    (bits, p) => {
+        _ := invert(p, size(bits), 1);
+        trim(bits, p)
+    },
+}
+
+pub magnitude :: i32 -> usize ->{IO} bool {
+    (bits, p) => {
+        _ := trim(bits, p);
+        match {
+            (true) => {
+                _ := negate(bits, p);
+                true
+            },
+            (false) => false,
+        }(negative(bits, p))
+    },
+}
+
+extend :: i32 -> usize -> usize -> usize ->{IO} usize {
+    (bits, _, i, fill) if (i >= size(bits)) => fill,
+    (bits, p, i, fill) if (i + 1 == size(bits)) => {
+        unit := sign(bits) * 2;
+        byte(p + i) % unit + (fill / unit) * unit
+    },
+    (_, p, i, _) => byte(p + i),
+}
+
+@tailrec
+shift :: i32 -> usize -> usize -> usize -> bool -> usize -> usize ->{IO} () {
+    (bits, _, out, i, _, _, _) if (i == size(bits)) => trim(bits, out),
+    (bits, p, out, i, right, count, fill) => {
+        offset := count / 8;
+        factor := bit(count % 8);
+        v := match {
+            (true) => {
+                j := i + offset;
+                (extend(bits, p, j, fill) + extend(bits, p, j + 1, fill) * 256) / factor
+            },
+            (false) if (i < offset) => 0,
+            (false) => {
+                j := i - offset;
+                low := match {
+                    (0) => 0,
+                    (_) => byte(p + j - 1),
+                }(j);
+                (low + byte(p + j) * 256) * factor / 256
+            },
+        }(right);
+        _ := put(out + i, v);
+        shift(bits, p, out, i + 1, right, count, fill)
+    },
+}
+
+@export
+@noalloc
+pub eidos_rt_shift :: i32 -> u32 -> usize -> usize -> usize ->{IO} () {
+    (bits, right, count, p, out) => {
+        fill := match {
+            (true) => 255,
+            (false) => 0,
+        }(negative(bits, p));
+        shift(bits, p, out, 0, right != 0, min(width(bits), count), fill)
+    },
+}

@@ -2,7 +2,7 @@ use eidosc::Project;
 use std::{path::Path, process::Command};
 
 fn run(program: &str, args: &[&str], file: &Path) -> String {
-    let output = Command::new(program).args(args).arg(file).output().unwrap();
+    let output = command(program).args(args).arg(file).output().unwrap();
     assert!(
         output.status.success(),
         "{}: {}",
@@ -12,6 +12,14 @@ fn run(program: &str, args: &[&str], file: &Path) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 const COMPILER: &str = env!("CARGO_BIN_EXE_eidosc");
+fn command(program: &str) -> Command {
+    if program == COMPILER
+        && let Some(exe) = std::env::var_os("EIDOS_TEST_NATIVE")
+    {
+        return Command::new(exe);
+    }
+    Command::new(program)
+}
 const VALUES: &str = "tests/fixtures/debug_values.eidos";
 
 #[test]
@@ -249,17 +257,42 @@ fn numeric_maps_load_and_store_the_same_slot_only_on_the_unique_path() {
     let program =
         eidosc::CheckedProgram::analyze(include_str!("fixtures/vector_report.eidos")).unwrap();
     for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
-        let ir = program.compile_llvm(None, Some(target)).unwrap().source;
+        let native = std::env::var_os("EIDOS_TEST_NATIVE").is_some();
+        let ir = if native {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("map.ll");
+            run(
+                COMPILER,
+                &["build", LOOPS, "--target", target, "--emit", "llvm", "-o"],
+                &path,
+            );
+            std::fs::read_to_string(path).unwrap()
+        } else {
+            program.compile_llvm(None, Some(target)).unwrap().source
+        };
         let (_, body) = ir
             .split_once("br i1 %unique, label %inplace.test, label %start")
             .unwrap();
-        let (unique, shared) = body.split_once("ret ptr %xs").unwrap();
+        let input = if native { "%y" } else { "%xs" };
+        let (unique, shared) = body.split_once(&format!("ret ptr {input}")).unwrap();
         assert!(unique.contains("load float, ptr %slot"));
         assert!(unique.contains("store float %updated, ptr %slot"));
-        assert!(!unique.contains("@array.new"));
+        assert!(!unique.contains(" = call ptr @"));
         let (copy, _) = shared.split_once("ret ptr %result").unwrap();
-        assert!(copy.contains("@array.new"));
-        assert!(copy.contains("@array.consumed(ptr %xs, i1 false)"));
+        if native {
+            let allocator = copy
+                .split_once("%result = call ptr @")
+                .unwrap()
+                .1
+                .split_once("(i64 %n)")
+                .unwrap()
+                .0;
+            assert!(ir.contains(&format!("define internal ptr @{allocator}(i64 %n)")));
+            assert!(ir.contains(&format!("@{allocator}.destroy(")));
+        } else {
+            assert!(copy.contains("@array.new"));
+        }
+        assert!(copy.contains(&format!("@array.consumed(ptr {input}, i1 false)")));
     }
 }
 
@@ -268,7 +301,7 @@ fn optimized_loop_remarks_preserve_positions_without_debug_storage() {
     let dir = tempfile::tempdir().unwrap();
     for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
         let output = dir.path().join("loops.ll");
-        let result = Command::new(COMPILER)
+        let result = command(COMPILER)
             .args([
                 "emit",
                 LOOPS,
@@ -305,7 +338,7 @@ fn optimized_loop_remarks_preserve_positions_without_debug_storage() {
 
 #[test]
 fn vector_report_is_separate_from_program_output_and_rejects_disabled_modes() {
-    let output = Command::new(COMPILER)
+    let output = command(COMPILER)
         .args(["run", LOOPS, "--vector-report"])
         .output()
         .unwrap();
@@ -314,7 +347,7 @@ fn vector_report_is_separate_from_program_output_and_rejects_disabled_modes() {
     let report = String::from_utf8(output.stderr).unwrap();
     assert!(report.contains("[-Rpass-analysis=loop-vectorize]"));
     for args in [&["--debug"][..], &["--scalar"], &["--backend", "rust"]] {
-        let output = Command::new(COMPILER)
+        let output = command(COMPILER)
             .args(["run", LOOPS, "--vector-report"])
             .args(args)
             .output()
@@ -376,7 +409,44 @@ fn memory_report_tracks_codegen_sites_without_modifying_the_module() {
     ] {
         let project = Project::open(file).unwrap();
         let mut program = project.analyze().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("module.ll");
+        let cli = |budget: &str, flags: &[&str]| {
+            let r = command(COMPILER)
+                .args([
+                    "build",
+                    file,
+                    "--emit",
+                    "llvm",
+                    "--specialization-budget",
+                    budget,
+                ])
+                .args(flags)
+                .arg("-o")
+                .arg(&output)
+                .output()
+                .unwrap();
+            assert!(
+                r.status.success(),
+                "{file}: {}",
+                String::from_utf8_lossy(&r.stderr)
+            );
+            (
+                std::fs::read_to_string(&output).unwrap(),
+                String::from_utf8(r.stderr).unwrap(),
+            )
+        };
         for specialization_budget in [0, 4096] {
+            if std::env::var_os("EIDOS_TEST_NATIVE").is_some() {
+                let limit = specialization_budget.to_string();
+                let (plain, empty) = cli(&limit, &[]);
+                let (observed, report) = cli(&limit, &["--memory-report"]);
+                assert!(empty.is_empty(), "{empty}");
+                assert_eq!(plain, observed);
+                for site in sites {
+                    assert!(report.contains(site), "{site} in {report}");
+                }
+            }
             let options = LlvmOptions {
                 specialization_budget,
                 ..Default::default()
@@ -396,6 +466,10 @@ fn memory_report_tracks_codegen_sites_without_modifying_the_module() {
                     observed.memory_report
                 );
             }
+        }
+        if std::env::var_os("EIDOS_TEST_NATIVE").is_some() {
+            let (_, report) = cli("4096", &["--memory-report", "--no-node-reuse"]);
+            assert!(!report.contains("reuse candidate"), "{report}");
         }
         program.disable_node_reuse().unwrap();
         let report = program
@@ -419,7 +493,7 @@ fn memory_report_is_independent_of_program_output_and_object_cache() {
     std::fs::write(&file, "main :: () { xs := [1,2]; (xs,xs) }").unwrap();
     let mut reports = vec![];
     for status in ["miss", "hit"] {
-        let output = Command::new(COMPILER)
+        let output = command(COMPILER)
             .arg("run")
             .arg(&file)
             .args(["--memory-report", "--cache-stats", "--cache-dir"])
@@ -440,7 +514,7 @@ fn memory_report_is_independent_of_program_output_and_object_cache() {
         reports.push(report.split("LLVM cache").next().unwrap().to_owned());
     }
     assert_eq!(reports[0], reports[1]);
-    let invalid = Command::new(COMPILER)
+    let invalid = command(COMPILER)
         .arg("interpret")
         .arg(file)
         .arg("--memory-report")
@@ -483,6 +557,24 @@ fn debug_locations_end_at_last_use_and_at_branch_specific_drops() {
         .compile_llvm_debug(Some("main"), None, &p)
         .unwrap()
         .source;
+    let ir = if std::env::var_os("EIDOS_TEST_NATIVE").is_some() {
+        let ll = tmp.path().join("ranges.ll");
+        run(
+            COMPILER,
+            &[
+                "build",
+                file.to_str().unwrap(),
+                "-g",
+                "--emit",
+                "llvm",
+                "-o",
+            ],
+            &ll,
+        );
+        std::fs::read_to_string(ll).unwrap()
+    } else {
+        ir
+    };
     let id = |name: &str| {
         ir.lines()
             .find(|line| line.contains(&format!("!DILocalVariable(name: \"{name}\"")))

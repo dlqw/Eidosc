@@ -1,0 +1,262 @@
+// The source backend uses its own host layouts. The specialization plan
+// determines the exact set of concrete types before any Rust is printed.
+pub Context :: union {
+    Context(NativePlan.Plan, Storage.Context, Dict.Map(Text, (Text, Ty.Type)), Set.Set(Text))
+}
+
+pub plan :: Context -> NativePlan.Plan {
+    (Context(p, _, _, _)) => p,
+}
+
+pub storage :: Context -> Storage.Context {
+    (Context(_, s, _, _)) => s,
+}
+
+pub world :: Context -> Catalog.World {
+    (ctx) => Storage.world(storage(ctx)),
+}
+
+pub shared :: Context -> Ty.Type -> bool {
+    (ctx, t) => Layout.recursive(Storage.of(storage(ctx)), t),
+}
+
+pub physical :: Context -> Ty.Type -> Ty.Type {
+    (ctx, Ty.Forall(ns, t)) => Adapters.product(Storage.slots(storage(ctx), Ty.Forall(ns, t))),
+    (ctx, t) => Storage.physical(storage(ctx), Adapters.empty(), t),
+}
+
+pub packed :: Context -> Ty.Type -> bool {
+    (ctx, t) => match {
+        (Some(decl)) => Catalog.has(Library.node(decl), "repr"),
+        (_) => false,
+    }(Catalog.data(world(ctx), Ty.root(t))),
+}
+
+pub last :: Text -> Text {
+    (s) => Array.get(Array.reverse(Text.split(".", s)), 0) orelse s,
+}
+
+pub nth :: Ty.Type -> usize -> Ty.Type {
+    (t, i) => Array.get(Ty.arguments(t), i) orelse Ty.Hole,
+}
+
+pub tuple :: Array(Text) -> Text {
+    (xs) if (Array.isEmpty(xs)) => "()",
+    (xs) => Text.concat(["(", Text.join(",", xs), ",)"]),
+}
+
+pub fixed :: Ty.Type -> bool {
+    (t) => Constraints.integer(t) && Array.any(x => x == Integers.width(t), [8, 16, 32, 64, 128]) == false,
+}
+
+pub id :: Context -> Ty.Type -> Text {
+    (Context(_, _, table, _), t) => match {
+        (Some((label, _))) => label,
+        (_) => "",
+    }(Dict.get(table, Adapters.key(t))),
+}
+
+pub entries :: Context -> Array((Text, Ty.Type)) {
+    (Context(_, _, table, _)) => Dict.values(table),
+}
+
+pub wide :: Ty.Type -> bool {
+    (Ty.Tuple(xs)) => Array.size(xs) > 12,
+    (_) => false,
+}
+
+pub custom :: Context -> Ty.Type -> bool {
+    (ctx, t) => match {
+        ("Result") => false,
+        ("Option") => false,
+        ("Graph") => false,
+        ("NodeId") => false,
+        ("File.Reader") => false,
+        ("File.Writer") => false,
+        ("Async.Shared") => false,
+        ("Builder") => false,
+        (n) => Catalog.data(world(ctx), n) != None,
+    }(Ty.root(t)),
+}
+
+pub repr :: Context -> Ty.Type -> Text {
+    (ctx, Ty.Arrow(x, _, y)) => Text.concat(["Fun<", ty(ctx, x), ",", ty(ctx, y), ">"]),
+    (ctx, Ty.Tuple(xs)) if (Array.size(xs) <= 12) => tuple(map(ty(ctx), xs)),
+    (ctx, t) if (fixed(t)) => {
+        n := Integers.width(t);
+        Text.concat(["Fixed<", show((n + 7) / 8), ",", show(n), ",", show(Integers.signed(t)), ">"])
+    },
+    (ctx, t) => {
+        name := Ty.root(t);
+        label := id(ctx, t);
+        match {
+            ("#empty") => "std::convert::Infallible",
+            ("Text") => "String",
+            (n) if (n == "File.Reader" || n == "File.Writer") => "Arc<std::sync::Mutex<std::fs::File>>",
+            ("Builder") => Text.concat(["Arc<std::sync::Mutex<Vec<", ty(ctx, nth(t, 0)), ">>>"]),
+            ("Async.Shared") => Text.concat(
+                ["Arc<(std::sync::Mutex<Option<", ty(ctx, nth(t, 0)), ">>,std::sync::Condvar)>"]
+            ),
+            ("Callback") => Text.concat(
+                [
+                    "Callback<",
+                    ty(ctx, nth(t, 0)),
+                    ",",
+                    Text.slice(label, 1, Text.byteLength(label)) orelse "",
+                    ">"
+                ]
+            ),
+            ("Mask") => Text.concat(["Simd<bool,", Ty.render(nth(t, 0)), ">"]),
+            ("Result") => Text.concat(["Result<", ty(ctx, nth(t, 1)), ",", ty(ctx, nth(t, 0)), ">"]),
+            (n) if (n == "Array" || n == "Option" || n == "Simd" || n == "Graph") => Text.concat(
+                [n, "<", Text.join(",", map(ty(ctx), Ty.arguments(t))), ">"]
+            ),
+            (_) if (shared(ctx, t)) => Text.concat(["Shared<", label, ">"]),
+            (_) if (label != "") => label,
+            ("") => "()",
+            (_) => name,
+        }(name)
+    },
+}
+
+pub ty :: Context -> Ty.Type -> Text {
+    (ctx, t) => repr(ctx, physical(ctx, t)),
+}
+
+pub variant :: Context -> Ty.Type -> Text -> Text {
+    (ctx, t, key) => {
+        label := id(ctx, physical(ctx, t));
+        match {
+            (n) if (n == "Option" || n == "Result") => last(key),
+            (_) if (packed(ctx, t)) => label,
+            (_) => Text.concat([label, "::", last(key)]),
+        }(Ty.root(t))
+    },
+}
+
+pub fields :: Context -> Ty.Type -> Tree.Node -> Array(Ty.Type) {
+    (ctx, t, v) => match {
+        (Some(d)) => Storage.fields(storage(ctx), d, t, v),
+        (_) => [],
+    }(Catalog.data(world(ctx), Ty.root(t))),
+}
+
+pub cases :: Context -> Ty.Type -> Array(Tree.Node) {
+    (Context(p, s, table, tags), t) => match {
+        (Some(d)) => {
+            variants := Layout.variants(d);
+            match {
+                (false) => variants,
+                (true) => filter(
+                    v => Array.isEmpty(Tree.parts(v)) || Set.contains(
+                        tags,
+                        Text.concat([Adapters.key(t), "|", Tree.value(v)])
+                    ),
+                    variants
+                ),
+            }(Layout.recursive(Storage.of(s), t) && Stored.growing(Storage.world(s), t))
+        },
+        (_) => [],
+    }(Catalog.data(Storage.world(s), Ty.root(t))),
+}
+
+pub methods :: Context -> Ty.Type -> Result(Ir.Error, Array((Text, Ir.Callee))) {
+    (ctx, Ty.Apply(Ty.Name("dyn"), Ty.Name(name))) => match {
+        (Ir.Dictionary(_, _, slots)) => Ok(slots),
+    }(Dispatch.dictionary(world(ctx), 0, name, Ty.Apply(Ty.Name("dyn"), Ty.Name(name)))?),
+    (_, _) => Err(Ir.Invalid(0, "invalid dynamic type")),
+}
+
+children :: Context -> Ty.Type -> Result(Ir.Error, Array(Ty.Type)) {
+    (_, Ty.Tuple(xs)) => Ok(xs),
+    (_, Ty.Arrow(a, _, b)) => Ok([a, b]),
+    (ctx, t) if (Ty.root(t) == "dyn") => Ok(
+        map(
+            match {
+                ((_, Ir.Callee(_, sig, _))) => {
+                    (_, r, _) := Ty.split(sig, 1);
+                    r
+                },
+            },
+            methods(ctx, t)?
+        )
+    ),
+    (ctx, t) if (custom(ctx, t)) => Ok(Array.flatMap(fields(ctx, t), cases(ctx, t))),
+    (_, t) => Ok(Adapters.fields(t) orelse Ty.arguments(t)),
+}
+
+@tailrec
+discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Context) {
+    (ctx, _, Nil) => Ok(ctx),
+    (Context(p, storage, table, tags), seen, Cons(raw, rest)) => {
+        ctx := Context(p, storage, table, tags);
+        t := physical(ctx, raw);
+        _ := Storage.check(0, t)?;
+        k := Adapters.key(t);
+        match {
+            (true) => discover(ctx, seen, rest),
+            (false) => {
+                special := custom(ctx, t) || wide(t) || Adapters.fields(t) != None || Ty.root(t) == "dyn" || Ty.root(
+                    t
+                ) == "Callback";
+                next := match {
+                    (true) => Dict.insert(table, k, (Text.concat(["D", show(Dict.size(table))]), t)),
+                    (false) => table,
+                }(special);
+                queue := fold(fn(xs, x) { Cons(x, xs) }, rest, children(ctx, t)?);
+                discover(Context(p, storage, next, tags), Set.insert(seen, k), queue)
+            },
+        }(Set.contains(seen, k))
+    },
+}
+
+tag :: Context -> Ir.Body -> Set.Set(Text) -> Ir.Instruction -> Set.Set(Text) {
+    (ctx, b, tags, Ir.Instruction(_, d, Ir.Construct(k, _), _, _)) => Set.insert(
+        tags,
+        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, d))), "|", last(k)])
+    ),
+    (ctx, b, tags, Ir.Instruction(_, d, Ir.Project(Some(k), _), xs, _)) => Set.insert(
+        tags,
+        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, Llvm.arg(xs, 0)))), "|", last(k)])
+    ),
+    (ctx, b, tags, Ir.Instruction(_, _, Ir.Partial(Ir.Callee(k, sig, _)), _, _)) => {
+        (_, result, _) := Ty.split(sig, Ty.arity(sig));
+        Set.insert(tags, Text.concat([Adapters.key(physical(ctx, result)), "|", last(k)]))
+    },
+    (_, _, tags, _) => tags,
+}
+
+signature :: List(Ty.Type) -> Ir.Instruction -> List(Ty.Type) {
+    (q, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, sig, _)), _, _)) => Cons(sig, q),
+    (q, Ir.Instruction(_, _, Ir.Partial(Ir.Callee(_, sig, _)), _, _)) => Cons(sig, q),
+    (q, Ir.Instruction(_, _, Ir.Pack(Ir.Dictionary(_, _, slots)), _, _)) => fold(
+        match {
+            (xs, (_, Ir.Callee(_, sig, _))) => Cons(sig, xs),
+        },
+        q,
+        slots
+    ),
+    (q, _) => q,
+}
+
+pub index :: NativePlan.Plan -> Result(Ir.Error, Context) {
+    (p) => {
+        storage := Storage.Context(
+            Layout.prepare(Ir.world(NativePlan.program(p))),
+            NativePlan.tables(p)
+        );
+        empty := Context(p, storage, Dict.empty(), Set.empty());
+        (tags, queue) := fold(
+            match {
+                ((tags, q), NativePlan.Definition(_, _, b)) => {
+                    code := TailCalls.code(b);
+                    types := fold(fn(xs, t) { Cons(t, xs) }, Cons(Ir.result(b), q), Ir.types(b));
+                    (fold(tag(empty, b), tags, code), fold(signature, types, code))
+                },
+            },
+            (Set.empty(), Nil),
+            NativePlan.definitions(p)
+        );
+        discover(Context(p, storage, Dict.empty(), tags), Set.empty(), queue)
+    },
+}

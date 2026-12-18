@@ -2,8 +2,15 @@ Option :: union(a) { None, Some(a) }
 Result :: union(e, a) { Err(e), Ok(a) }
 List :: union(a) { Nil, Cons(a, List(a)) }
 
+Memory :: module {
+    pub Address :: opaque union { Range(usize, usize) }
+    pub View :: opaque union { Borrowed(Address) }
+    pub Block :: opaque union { Owned(Address) }
+}
+
 Process :: module {
     pub Exit :: union { Exited(u32), Signaled(i32) }
+    pub Status :: opaque union { StatusCode(u8) }
 }
 
 System :: module {
@@ -44,6 +51,8 @@ Net :: module {
     pub Stream :: opaque union { Tcp(usize) }
     pub Listener :: opaque union { Server(usize) }
     pub Socket :: opaque union { Udp(usize) }
+    Lease :: union { Available(usize), Busy(bool), Closed }
+    pub Service :: opaque union(a) { Service(Async.Mutex(Lease)) }
     pub Reason :: union {
         InvalidAddress, OpenFailed, BindFailed, ListenFailed, ConnectFailed, AcceptFailed,
         Timeout, ClockFailed, ReadFailed, WriteFailed, EndOfStream, InvalidSize,
@@ -54,11 +63,14 @@ Net :: module {
 }
 
 Async :: module {
+    pub Atomic :: opaque union { Word(Async.Shared(u64)) }
+    pub Mutex :: opaque union(a) { Protected(Async.Shared(a)) }
+    pub Condition :: opaque union { Event(Async.Shared(u64)) }
     pub Error :: union { Cancelled, Timeout, WouldBlock, Closed, InvalidCapacity, ClockFailed, SpawnFailed }
     State :: union(a) { Pending, Stopped, Finished(a) }
     pub Token :: opaque union { Probe(() ->{IO} bool) }
-    pub Task :: opaque union(a) { Job(Async.Shared(State(a))) }
-    pub Channel :: opaque union(a) { Pipe(usize, Async.Shared((bool, Queue.Queue(a)))) }
+    pub Task :: opaque union(a) { Job(Async.Shared(State(a)), Condition) }
+    pub Channel :: opaque union(a) { Pipe(usize, Async.Shared((bool, Queue.Queue(a))), Condition) }
     pub Wait :: union { NoWait, Forever, ForMillis(u64), UntilCancelled(Token), ForTask(Token, u64) }
 }
 

@@ -1,0 +1,142 @@
+// Each label and each rigid tail is an independent atom. For an atom,
+// propagate impossible destinations before selecting the forced ones.
+Part :: union { Part(Array(Ty.Type), Array(usize)) }
+
+Rule :: union { Rule(Part, Part) }
+
+member :: Array(usize) -> usize -> bool {
+    (items, v) => Array.any(i => i == v, items),
+}
+
+unique :: Array(usize) -> Array(usize) {
+    (items) => Array.sort(
+        map(
+            match {
+                ((i, _)) => i,
+            },
+            Array.groupBy(x => x, items)
+        )
+    ),
+}
+
+make :: Array(usize) -> Ty.Type -> Part {
+    (flexible, ty) => {
+        (labels, tails) := Ty.effects(ty);
+        (vars, fixed) := Array.partition(
+            match {
+                (Ty.Var(i)) => member(flexible, i),
+                (_) => false,
+            },
+            tails
+        );
+        atoms := fold(Array.append, fixed, map(s => Ty.Row([s], []), labels));
+        Part(atoms, Array.flatMap(Ty.variables, vars))
+    },
+}
+
+present :: Ty.Type -> Array(usize) -> Part -> bool {
+    (atom, choices, Part(known, vars)) => Array.any(x => x == atom, known) || Array.any(
+        member(choices),
+        vars
+    ),
+}
+
+eliminate :: Ty.Type -> Array(usize) -> Rule -> Result(Text, Array(usize)) {
+    (atom, possible, Rule(_, target)) if (present(atom, possible, target)) => Ok(possible),
+    (atom, _, Rule(Part(known, _), _)) if (Array.any(x => x == atom, known)) => Err(
+        Text.concat(["effect ", Ty.render(atom), " exceeds the allowed rows"])
+    ),
+    (_, possible, Rule(Part(_, vars), _)) => Ok(filter(i => member(vars, i) == false, possible)),
+}
+
+@tailrec
+prune :: Array(Rule) -> Ty.Type -> Array(usize) -> Result(Text, Array(usize)) {
+    (rules, atom, possible) => {
+        next := Array.tryFold(eliminate(atom), possible, rules)?;
+        match {
+            (true) => Ok(next),
+            (false) => prune(rules, atom, next),
+        }(Array.size(next) == Array.size(possible))
+    },
+}
+
+require :: Ty.Type -> Array(usize) -> Array(usize) -> (Array(usize), Array(usize)) -> Rule -> (
+    Array(usize),
+    Array(usize)
+) {
+    (atom, _, chosen, pair, Rule(source, target)) if (
+        present(atom, chosen, source) == false || present(atom, chosen, target)
+    ) => pair,
+    (_, possible, _, (forced, others), Rule(_, Part(_, vars))) => {
+        candidates := filter(member(possible), vars);
+        match {
+            (1) => (fold(Array.append, forced, candidates), others),
+            (_) => (forced, fold(Array.append, others, candidates)),
+        }(Array.size(candidates))
+    },
+}
+
+@tailrec
+select :: Array(Rule) -> Ty.Type -> Array(usize) -> Array(usize) -> Array(usize) {
+    (rules, atom, possible, chosen) => {
+        (forced, other) := fold(require(atom, possible, chosen), ([], []), rules);
+        match {
+            (0, 0) => chosen,
+            (0, _) => select(rules, atom, possible, unique(fold(Array.append, chosen, other))),
+            (_, _) => select(rules, atom, possible, unique(fold(Array.append, chosen, forced))),
+        }(Array.size(forced), Array.size(other))
+    },
+}
+
+solve :: Array(Rule) -> Array(usize) -> Ty.Type -> Result(Text, (Ty.Type, Array(usize))) {
+    (rules, flexible, atom) => {
+        possible := prune(rules, atom, flexible)?;
+        Ok((atom, select(rules, atom, possible, [])))
+    },
+}
+
+collect :: Array((Ty.Type, Array(usize))) -> usize -> (usize, Ty.Type) {
+    (solutions, i) => {
+        values := Array.filterMap(
+            match {
+                ((atom, vars)) if (member(vars, i)) => Some(atom),
+                (_) => None,
+            },
+            solutions
+        );
+        (i, Ty.row([], values))
+    },
+}
+
+pub bounds :: Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Text, Array((usize, Ty.Type))) {
+    (pairs, flexible) => {
+        rules := map(
+            match {
+                ((a, b)) => Rule(make(flexible, a), make(flexible, b)),
+            },
+            pairs
+        );
+        sources := Array.flatMap(
+            match {
+                (Rule(Part(atoms, _), _)) => atoms,
+            },
+            rules
+        );
+        atoms := map(
+            match {
+                ((_, items)) => Array.get(items, 0) orelse Ty.pure(),
+            },
+            Array.groupBy(show, sources)
+        );
+        vars := unique(
+            Array.flatMap(
+                match {
+                    (Rule(Part(_, a), Part(_, b))) => fold(Array.append, a, b),
+                },
+                rules
+            )
+        );
+        solutions := Array.tryMap(solve(rules, flexible), atoms)?;
+        Ok(map(collect(solutions), vars))
+    },
+}

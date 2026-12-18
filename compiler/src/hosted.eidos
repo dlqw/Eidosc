@@ -1,0 +1,88 @@
+rename :: Text -> Text {
+    (name) => Text.concat(["--redefine-sym=", name, "=eidos_private_", name]),
+}
+
+// Rename only the isolated copy. Platform startup supplies main's arguments
+// and must be free to provide its own memory and stack support functions.
+pub adapt :: Targets.Target -> Text ->{IO} Result(Driver.Failure, ()) {
+    (target, rt) => {
+        objcopy := Targets.setting("LLVM_OBJCOPY", "llvm-objcopy")?;
+        reserved := match {
+            (Targets.Windows) => ["__chkstk", "_fltused"],
+            (_) => ["_start"],
+        }(target);
+        symbols := fold(
+            Array.append,
+            reserved,
+            ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"]
+        );
+        aliases := fold(
+            Array.append,
+            map(rename, symbols),
+            ["--redefine-sym=eidos_host_main=main", rt]
+        );
+        Driver.tool(objcopy, aliases)
+    },
+}
+
+// Explicit hosted object links can depend on platform startup (for example
+// a third-party terminal library). Never use it in standalone builds.
+pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text) -> bool ->{IO} Result(
+    Driver.Failure,
+    ()
+) {
+    (target, output, obj, rt, files, name, debug) => {
+        driver := Targets.setting("CLANG", "clang")?;
+        _ := adapt(target, rt)?;
+        args := [
+            Text.concat(["--target=", Targets.triple(target)]),
+            "-fuse-ld=lld",
+            "-o",
+            output,
+            obj,
+            rt
+        ];
+        base := match {
+            (Some(kind)) => Array.append(args, Text.concat(["-fsanitize=", kind])),
+            (None) => args,
+        }(name);
+        options := match {
+            (Targets.Windows) => [
+                "-Wl,kernel32.lib,shell32.lib,ws2_32.lib,bcrypt.lib,synchronization.lib,/stack:8388608"
+            ],
+            (_) => [],
+        }(target);
+        switches := match {
+            (true) => Array.append(options, "-g"),
+            (_) => options,
+        }(debug);
+        Driver.tool(driver, fold(Array.append, fold(Array.append, base, files), switches))
+    },
+}
+
+// A COFF archive may be linked later by an external driver, outside this
+// process. Carry its system imports in the member containing the entry.
+pub imports :: Targets.Target -> Text -> Text {
+    (Targets.Windows, source) => Text.concat(
+        [
+            source,
+            "\n!llvm.linker.options = !{!10000001,!10000002,!10000003,!10000004,!10000005}\n!10000001 = !{!\"/DEFAULTLIB:kernel32.lib\"}\n!10000002 = !{!\"/DEFAULTLIB:shell32.lib\"}\n!10000003 = !{!\"/DEFAULTLIB:ws2_32.lib\"}\n!10000004 = !{!\"/DEFAULTLIB:bcrypt.lib\"}\n!10000005 = !{!\"/DEFAULTLIB:synchronization.lib\"}\n"
+        ]
+    ),
+    (_, source) => source,
+}
+
+pub archive :: Targets.Target -> Targets.Bundle -> Text -> Text -> Text -> Text ->{IO} Result(
+    Driver.Failure,
+    ()
+) {
+    (target, bundle, tool, archivePath, obj, rt) => {
+        bytes := Targets.object(bundle, target, true)?;
+        _ := Result.mapError(
+            e => Driver.Failure(1, Location.error(rt, show(e))),
+            File.writeAllBytes(rt, bytes)
+        )?;
+        _ := adapt(target, rt)?;
+        Driver.tool(tool, ["rcsD", archivePath, obj, rt])
+    },
+}

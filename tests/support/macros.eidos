@@ -1,0 +1,45 @@
+// Rebuild the isolated standard syntax library from the original
+// declarations with the completed first-stage macro environment.
+signatures :: Catalog.World -> Array((Text, Catalog.Scheme)) {
+    (Catalog.World(symbols, _, _, _)) => Dict.entries(
+        Dict.mapValues(fn(_, s) { Catalog.scheme(s) }, symbols)
+    ),
+}
+
+test :: () ->{IO} Result(Driver.Failure, Array(bool)) {
+    () => {
+        lib := Library.load()?;
+        (index, items) := Names.build(lib, [])?;
+        all := Array.tryMap(Resolve.resolve(index), items)?;
+        program := Resolve.Program(index, all, Expand.Inactive);
+        result := Schedule.bootstrap(program)?;
+        match {
+            (Schedule.LibraryStage(expanded, m)) => {
+                raw := Schedule.functions(program);
+                (_, again) := Array.tryFold(
+                    Expand.declaration(Expand.Engine(index, m, Ir.world(m))),
+                    (Expand.empty(), []),
+                    raw
+                )?;
+                other := Stage.compile(program, again)?;
+                Ok(
+                    [
+                        Array.isEmpty(raw) == false,
+                        Array.size(raw) == Array.size(expanded),
+                        map(Library.node, raw) != map(Library.node, expanded),
+                        map(Library.node, expanded) == map(Library.node, again),
+                        signatures(Ir.world(m)) == signatures(Ir.world(other)),
+                        Dict.entries(Ir.bodies(m)) == Dict.entries(Ir.bodies(other))
+                    ]
+                )
+            },
+        }(result)
+    },
+}
+
+main :: () => Driver.finish(
+    match {
+        (Ok(checks)) => Driver.output(show(checks)),
+        (Err(e)) => Err(e),
+    }(test())
+);

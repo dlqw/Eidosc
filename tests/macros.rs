@@ -154,11 +154,14 @@ fn deeply_nested_standard_macro_runs_on_the_cli_stack() {
         "n <- Some(n+1);".repeat(96)
     );
     std::fs::write(&input, source).unwrap();
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_eidosc"))
-        .arg("interpret")
-        .arg(&input)
-        .output()
-        .unwrap();
+    let result = std::process::Command::new(
+        std::env::var_os("EIDOS_TEST_NATIVE")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
+    )
+    .arg("interpret")
+    .arg(&input)
+    .output()
+    .unwrap();
     assert!(
         result.status.success(),
         "{}: {}",
@@ -171,13 +174,16 @@ fn deeply_nested_standard_macro_runs_on_the_cli_stack() {
             .path()
             .join(backend)
             .with_extension(std::env::consts::EXE_EXTENSION);
-        let build = std::process::Command::new(env!("CARGO_BIN_EXE_eidosc"))
-            .arg("build")
-            .arg(&input)
-            .args(["--backend", backend, "-o"])
-            .arg(&path)
-            .output()
-            .unwrap();
+        let build = std::process::Command::new(
+            std::env::var_os("EIDOS_TEST_NATIVE")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
+        )
+        .arg("build")
+        .arg(&input)
+        .args(["--backend", backend, "-o"])
+        .arg(&path)
+        .output()
+        .unwrap();
         assert!(
             build.status.success(),
             "{backend} {}: {}",

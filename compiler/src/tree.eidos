@@ -1,0 +1,276 @@
+// The cursor is immutable. A failed speculative parse leaves the caller's
+// starting position available for a different production or recovery.
+pub Word :: union { Word(Lexer.Kind, Text, usize, usize) }
+
+pub Cursor :: union { Cursor(Array(Word), usize, usize, bool) }
+
+pub Fault :: union { Fault(usize, Text, Text) }
+
+pub Form :: union {
+    FileUnit,
+    Module,
+    Union,
+    Opaque,
+    Variant,
+    Field,
+    Protocol,
+    Method,
+    Instance,
+    Function,
+    Foreign,
+    Macro,
+    Attribute,
+    Public,
+    Requires,
+    Constraint,
+    KindName,
+    KindArrow,
+    Name,
+    Parameter,
+    TypeName,
+    Dynamic,
+    Applied,
+    TupleType,
+    Arrow,
+    Forall,
+    Effects,
+    Tail,
+    Bind,
+    Constructor,
+    TuplePattern,
+    PatternLiteral,
+    ArgumentList,
+    Guard,
+    Branch,
+    Block,
+    Let,
+    BindingType,
+    Literal,
+    Variable,
+    Tuple,
+    ArrayLiteral,
+    Lambda,
+    Call,
+    MethodCall,
+    Infix,
+    Try,
+    Negate,
+    Unsafe,
+    Quote,
+    Splice,
+    MacroCall,
+    TypedCall,
+    Group,
+    Raw,
+    SyntaxError,
+}
+
+pub Node :: union { Node(Form, usize, usize, Text, Array(Node)) }
+
+pub form :: Node -> Form { (Node(f, _, _, _, _)) => f }
+
+pub value :: Node -> Text { (Node(_, _, _, v, _)) => v }
+
+pub parts :: Node -> Array(Node) { (Node(_, _, _, _, children)) => children }
+
+pub start :: Node -> usize { (Node(_, first, _, _, _)) => first }
+
+pub end :: Node -> usize { (Node(_, _, last, _, _)) => last }
+
+word :: Text -> Lexer.Token -> Word {
+    (text, Lexer.Token(kind, first, last)) => Word(
+        kind,
+        Text.slice(text, first, last) orelse "",
+        first,
+        last
+    ),
+}
+
+pub cursor :: Source.Buffer -> Array(Lexer.Token) -> Cursor {
+    (Source.Buffer(_, text, _, _), tokens) => Cursor(map(word(text), tokens), 0, 0, false),
+}
+
+pub index :: Cursor -> usize { (Cursor(_, i, _, _)) => i }
+
+pub depth :: Cursor -> usize { (Cursor(_, _, d, _)) => d }
+
+pub recovering :: Cursor -> bool { (Cursor(_, _, _, flag)) => flag }
+
+pub skip :: Cursor -> usize -> Cursor {
+    (Cursor(words, i, d, flag), n) => Cursor(words, i + n, d, flag),
+}
+
+pub advance :: Cursor -> Cursor { (p) => skip(p, 1) }
+
+pub current :: Cursor -> Word {
+    (Cursor(words, i, _, _)) => Array.get(words, i) orelse Word(Lexer.End, "", 0, 0),
+}
+
+pub peek :: Cursor -> Text {
+    (p) => match {
+        (Word(_, s, _, _)) => s,
+    }(current(p)),
+}
+
+pub look :: Cursor -> Text { (p) => peek(advance(p)) }
+
+pub kind :: Cursor -> Lexer.Kind {
+    (p) => match {
+        (Word(k, _, _, _)) => k,
+    }(current(p)),
+}
+
+pub at :: Cursor -> usize {
+    (p) => match {
+        (Word(_, _, offset, _)) => offset,
+    }(current(p)),
+}
+
+previousEnd :: Cursor -> usize {
+    (Cursor(_, 0, _, _)) => 0,
+    (Cursor(words, i, _, _)) => match {
+        (Some(Word(_, _, _, offset))) => offset,
+        (None) => 0,
+    }(Array.get(words, i - 1)),
+}
+
+pub make :: Form -> Cursor -> Cursor -> Text -> Array(Node) -> Node {
+    (f, first, rest, label, children) => Node(
+        f,
+        at(first),
+        match {
+            (true) => at(first),
+            (false) => previousEnd(rest),
+        }(index(first) == index(rest)),
+        label,
+        children
+    ),
+}
+
+pub leaf :: Form -> Cursor -> Node {
+    (f, p) => make(f, p, advance(p), peek(p), []),
+}
+
+pub failure :: Cursor -> Text -> Fault {
+    (p, message) => Fault(at(p), "E001", message),
+}
+
+pub expect :: Cursor -> Text -> Result(Fault, Cursor) {
+    (p, s) if (peek(p) == s) => Ok(advance(p)),
+    (p, s) => {
+        found := peek(p);
+        (code, hint) := match {
+            ("|") => (
+                "E002",
+                "use (pattern) => value and separate branches with commas, without a leading bar"
+            ),
+            (_) => ("E001", "calls require parentheses, e.g. f(x, y)"),
+        }(found);
+        Err(
+            Fault(
+                at(p),
+                code,
+                Text.concat(["expected '", s, "', found '", found, "' (", hint, ")"])
+            )
+        )
+    },
+}
+
+pub upper :: Text -> bool {
+    (s) => {
+        c := Array.get(Text.bytes(s), 0) orelse 0;
+        c >= 65 && c <= 90
+    },
+}
+
+pub identifier :: Cursor -> Result(Fault, (Node, Cursor)) {
+    (p) if (kind(p) != Lexer.Id) => Err(failure(p, "expected identifier")),
+    (p) => {
+        s := peek(p);
+        reserved := [
+            "fn",
+            "match",
+            "union",
+            "module",
+            "pub",
+            "unsafe",
+            "extern",
+            "opaque",
+            "impl",
+            "protocol",
+            "forall",
+            "dyn",
+            "where",
+            "if",
+            "orelse",
+            "quote",
+            "macro"
+        ];
+        match {
+            (true) => Err(failure(p, "reserved word cannot be an identifier")),
+            (false) => Ok((leaf(Name, p), advance(p))),
+        }(Array.any(x => x == s, reserved))
+    },
+}
+
+@tailrec
+morePath :: Cursor -> Cursor -> Text -> bool -> Result(Fault, (Node, Cursor)) {
+    (first, p, name, true) if (peek(p) == ".") => {
+        (part, rest) := identifier(advance(p))?;
+        morePath(first, rest, Text.concat([name, ".", value(part)]), upper(value(part)))
+    },
+    (first, p, name, _) => Ok((make(Name, first, p, name, []), p)),
+}
+
+pub path :: Cursor -> Result(Fault, (Node, Cursor)) {
+    (p) => {
+        (head, rest) := identifier(p)?;
+        morePath(p, rest, value(head), upper(value(head)))
+    },
+}
+
+pub nested :: (Cursor -> Result(Fault, (Node, Cursor))) -> Cursor -> Result(Fault, (Node, Cursor)) {
+    (_, p) if (depth(p) >= 128) => Err(Fault(at(p), "E004", "nesting limit exceeded")),
+    (read, Cursor(words, i, d, flag)) => {
+        (tree, rest) := read(Cursor(words, i, d + 1, flag))?;
+        Ok((tree, Cursor(words, index(rest), d, flag)))
+    },
+}
+
+@tailrec
+more :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Array(Node) -> Result(
+    Fault,
+    (Array(Node), Cursor)
+) {
+    (_, close, p, items) if (peek(p) == close) => Ok((items, advance(p))),
+    (read, close, p, items) => {
+        (item, after) := read(p)?;
+        next := Array.append(items, item);
+        match {
+            (",") => more(read, close, advance(after), next),
+            (_) => {
+                rest := expect(after, close)?;
+                Ok((next, rest))
+            },
+        }(peek(after))
+    },
+}
+
+pub list :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Result(
+    Fault,
+    (Array(Node), Cursor)
+) {
+    (read, close, p) => more(read, close, p, []),
+}
+
+pub dump :: Node -> Text {
+    (Node(f, first, last, label, children)) => {
+        prefix := Text.concat(
+            ["(", show(f), " ", show(first), " ", show(last), " ", Text.jsonString(label)]
+        );
+        match {
+            (true) => Text.concat([prefix, ")"]),
+            (false) => Text.concat([prefix, " ", Text.join(" ", map(dump, children)), ")"]),
+        }(Array.size(children) == 0)
+    },
+}

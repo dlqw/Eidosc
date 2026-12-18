@@ -1,0 +1,237 @@
+// Rust is opt-in. Emit the source without probing a runtime manifest,
+// Cargo, the seed compiler or rustc. Other formats use rustc directly.
+Options :: union { Options(Text, Text, Array(Text), Dict.Map(Text, Text), Array(Text), bool) }
+
+filename :: bool -> Text -> Text {
+    (true, "exe") => "eidos.exe",
+    (false, "exe") => "eidos",
+    (true, "lib") => "eidos.lib",
+    (false, "lib") => "libeidos.a",
+    (_, "obj") => "eidos.o",
+    (_, "llvm") => "eidos.ll",
+    (_, "asm") => "eidos.s",
+    (_, _) => "eidos.rs",
+}
+
+cleanup :: Text ->{IO} Result(Driver.Failure, ()) {
+    (dir) => {
+        names := Result.mapError(
+            e => Driver.Failure(1, Location.error(dir, show(e))),
+            Directory.list(dir)
+        )?;
+        _ := Array.tryMap(
+            fn(name) {
+                path := Text.concat([dir, "/", name]);
+                Result.mapError(
+                    e => Driver.Failure(1, Location.error(path, show(e))),
+                    File.remove(path)
+                )
+            },
+            names
+        )?;
+        Result.mapError(
+            e => Driver.Failure(1, Location.error(dir, show(e))),
+            Directory.removeEmpty(dir)
+        )
+    },
+}
+
+rustc :: Text -> Text -> Options -> (Text, Array(SimdSource.Need), bool) ->{IO} Result(
+    Driver.Failure,
+    u8
+) {
+    (dir, source, Options(format, dest, links, flags, args, run), (text, needs, executable)) => {
+        input := Text.concat([dir, "/unit.rs"]);
+        _ := Result.mapError(
+            e => Driver.Failure(1, Location.error(input, show(e))),
+            File.writeAllText(input, text)
+        )?;
+        mode := match {
+            ("obj") => "obj",
+            ("asm") => "asm",
+            ("llvm") => "llvm-ir",
+            (_) => "link",
+        }(format);
+        emit := match {
+            (true) => mode,
+            (false) => Text.concat([mode, ",asm"]),
+        }(Array.isEmpty(needs) || format == "asm");
+        crate := match {
+            ("lib") => "--crate-type=staticlib",
+            (_) if (executable) => "--crate-type=bin",
+            (_) => "--crate-type=lib",
+        }(format);
+        common := [
+            input,
+            "--edition=2024",
+            "-Copt-level=3",
+            "-Cpanic=abort",
+            "-Coverflow-checks=no",
+            "-Ccodegen-units=1",
+            "--crate-name=eidos",
+            "--color=never",
+            "--emit",
+            emit,
+            "--out-dir",
+            dir,
+            crate
+        ];
+        tuned := match {
+            (true) => Array.append(common, "-Ctarget-cpu=native"),
+            (false) => common,
+        }(Dict.contains(flags, "--native"));
+        scalar := Dict.contains(flags, "--scalar");
+        switches := match {
+            (true) => fold(Array.append, tuned, ["-Cno-vectorize-loops", "-Cno-vectorize-slp"]),
+            (false) => tuned,
+        }(scalar);
+        paths := Array.tryMap(Toolchain.absolute, links)?;
+        extra := map(path => Text.concat(["-Clink-arg=", path]), paths);
+        tool := Targets.setting("RUSTC", "rustc")?;
+        _ := Driver.tool(tool, fold(Array.append, switches, extra))?;
+        _ := SimdMachine.check(Text.concat([dir, "/eidos.s"]), dir, true, scalar, needs)?;
+        match {
+            (true) => Toolchain.execute(source, args),
+            (false) => {
+                _ := Result.mapError(
+                    e => Driver.Failure(1, Location.error(dest, show(e))),
+                    File.replace(source, dest)
+                )?;
+                Ok(0)
+            },
+        }(run)
+    },
+}
+
+validate :: Text -> Dict.Map(Text, Text) -> bool -> Array(Text) -> Array(Text) -> Result(
+    Driver.Failure,
+    ()
+) {
+    (format, flags, run, links, args) => {
+        invalid := fn(msg) { Err(Driver.Failure(2, msg)) };
+        unsupported := [
+            "--no-node-reuse",
+            "--sanitize",
+            "--target",
+            "--runtime-object",
+            "--freestanding",
+            "--specialization-budget"
+        ];
+        match {
+            (_) if (Dict.contains(flags, "--vector-report")) => invalid(
+                "--vector-report requires build, run or emit with the LLVM backend"
+            ),
+            (_) if (Dict.contains(flags, "--memory-report")) => invalid(
+                "--memory-report requires build, run or emit with the LLVM backend"
+            ),
+            (_) if (Dict.contains(flags, "--standalone")) => invalid(
+                "--standalone requires an LLVM executable without --freestanding or sanitizers"
+            ),
+            (_) if (Dict.contains(flags, "--debug") || Dict.contains(flags, "-g")) => invalid(
+                "debug information requires --backend llvm"
+            ),
+            (Some(flag)) => invalid(Text.concat([flag, " requires --backend llvm"])),
+            (_) if ((Dict.get(flags, "--backend") orelse "rust") != "rust") => invalid(
+                "--emit rust requires --backend rust"
+            ),
+            (_) if (
+                Array.any(x => x == format, ["exe", "obj", "lib", "asm", "llvm", "rust"]) == false
+            ) => invalid(Text.concat(["unknown output format ", format])),
+            (_) if (format != "exe" && (run || Array.isEmpty(links) == false)) => invalid(
+                "run and --link require --emit exe"
+            ),
+            (_) if (run == false && Array.isEmpty(args) == false) => invalid(
+                "program arguments require run"
+            ),
+            (_) => Ok(()),
+        }(Array.find(Dict.contains(flags), unsupported))
+    },
+}
+
+output :: Text -> bool -> Text -> Text {
+    (path, windows, format) => {
+        base := match {
+            (true) => Text.slice(path, 0, Text.byteLength(path) - 6) orelse path,
+            (false) => path,
+        }(Text.endsWith(".eidos", path));
+        extension := match {
+            ("lib") if (windows) => ".lib",
+            ("lib") => ".a",
+            ("exe") if (windows) => ".exe",
+            ("exe") => "",
+            ("asm") => ".s",
+            ("obj") => ".o",
+            ("llvm") => ".ll",
+            (_) => ".rs",
+        }(format);
+        Text.concat([base, extension])
+    },
+}
+
+pub command :: bool -> Text -> Dict.Map(Text, Text) -> Array(Text) -> Array(Text) ->{IO} Result(
+    Driver.Failure,
+    u8
+) {
+    (run, path, flags, links, args) => {
+        format := Dict.get(flags, "--emit") orelse "exe";
+        _ := validate(format, flags, run, links, args)?;
+        project := Result.mapError(
+            Driver.Failure(1),
+            Project.load(
+                path,
+                Dict.contains(flags, "--locked"),
+                false,
+                Dict.contains(flags, "--offline")
+            )
+        )?;
+        m := Warnings.lower(Groups.checkProgram(Resolve.project(project)?, true)?)?;
+        explicit := Dict.contains(flags, "--entry");
+        key := match {
+            (Some(k)) if (Dict.contains(Ir.bodies(m), k) == false) => Err(
+                Driver.Failure(1, Text.concat(["[E200] unknown function ", k]))
+            ),
+            (Some(k)) => Ok(k),
+            (_) if (format == "obj" || format == "lib") => Ok(""),
+            (_) => Ok("main"),
+        }(Dict.get(flags, "--entry"))?;
+        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
+        windows := match {
+            (Location.Root(style, _)) => style == Path.Windows,
+        }(cwd);
+        dest := Dict.get(flags, "-o") orelse output(path, windows, format);
+        _ := match {
+            (true) => Ok(()),
+            (false) => Result.mapError(Driver.Failure(1), Build.protect(project, dest, false)),
+        }(run)?;
+        unit := RustUnit.compile(m, key, explicit || format == "exe")?;
+        status := match {
+            ("rust", (text, _, _)) => {
+                _ := Result.mapError(Driver.Failure(1), AtomicFile.write(dest, Text.bytes(text)))?;
+                Ok(0)
+            },
+            (_, _) => {
+                parent := match {
+                    (true) => Ok(cwd),
+                    (false) => Result.mapError(
+                        Driver.Failure(1),
+                        Location.parent(cwd, Toolchain.absolute(dest)?)
+                    ),
+                }(run)?;
+                dir := Result.mapError(Driver.Failure(1), AtomicFile.reserve(parent, 8))?;
+                source := Text.concat([dir, "/", filename(windows, format)]);
+                result := rustc(dir, source, Options(format, dest, links, flags, args, run), unit);
+                removed := cleanup(dir);
+                code := result?;
+                _ := removed?;
+                Ok(code)
+            },
+        }(format, unit)?;
+        match {
+            (true) => Ok(status),
+            (false) => {
+                _ := Driver.output(Text.concat([dest, "\n"]))?;
+                Ok(status)
+            },
+        }(run)
+    },
+}

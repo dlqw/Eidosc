@@ -1,0 +1,153 @@
+pub files :: LspSymbols.Index -> Array(LspFile.File) {
+    (idx) => LspAnalysis.files(LspSymbols.view(idx)),
+}
+
+pub locate :: Editor.Documents -> LspSymbols.Index -> (usize, usize) -> Option(Text) {
+    (docs, idx, (n, at)) => Some(LspFile.location(docs, Array.get(files(idx), n)?, at)),
+}
+
+find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> LspFile.File -> usize -> Tree.Word -> Option(
+    (usize, usize)
+) {
+    (idx, symbol, include, file, i, token) if (
+        LspParse.value(token) == LspSymbols.short(LspSymbols.key(symbol))
+    ) => {
+        def := LspSymbols.resolve(idx, file, i)?;
+        here := (LspFile.number(file), LspParse.start(token));
+        match {
+            (true) => Some(here),
+            (false) => None,
+        }(
+            (include || Some(here) != LspSymbols.site(symbol)) && LspSymbols.site(symbol) == LspSymbols.site(
+                def
+            ) && LspSymbols.key(symbol) == LspSymbols.key(def)
+        )
+    },
+    (_, _, _, _, _, _) => None,
+}
+
+pub occurrences :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> Array((usize, usize)) {
+    (idx, symbol, include) => Array.flatMap(
+        fn(file) {
+            xs := Array.mapIndexed(find(idx, symbol, include, file), LspFile.words(file));
+            Array.filterMap(x => x, xs)
+        },
+        files(idx)
+    ),
+}
+
+unique :: (Set.Set(Text), Array(Text)) -> Text -> (Set.Set(Text), Array(Text)) {
+    ((seen, out), value) => match {
+        (true) => (seen, out),
+        (false) => (Set.insert(seen, value), Array.append(out, value)),
+    }(Set.contains(seen, value)),
+}
+
+pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Json.Value -> (
+    usize,
+    LspSymbols.Symbol
+) -> Text {
+    (docs, idx, _, "textDocument/definition", _, (_, symbol)) => Option.andThen(
+        locate(docs, idx),
+        LspSymbols.site(symbol)
+    ) orelse "null",
+    (docs, idx, _, "textDocument/references", params, (_, symbol)) => {
+        include := Rpc.flag(params, ["context", "includeDeclaration"]);
+        refs := Array.filterMap(locate(docs, idx), occurrences(idx, symbol, include));
+        (_, items) := fold(unique, (Set.empty(), []), refs);
+        Rpc.array(items)
+    },
+    (_, _, file, _, _, (at, symbol)) => {
+        name := LspSymbols.key(symbol);
+        value := match {
+            (None) => name,
+            (Some(detail)) => Text.concat([name, " :: ", detail]),
+        }(LspSymbols.detail(symbol));
+        Rpc.object(
+            [
+                (
+                    "contents",
+                    Rpc.object([("kind", "\"plaintext\""), ("value", Text.jsonString(value))])
+                ),
+                ("range", LspFile.span(file, at))
+            ]
+        )
+    },
+}
+
+classify :: LspFile.File -> usize -> Tree.Word -> Option(LspSymbols.Symbol) -> Option(usize) {
+    (file, i, _, _) if (i != 0 && LspParse.get(LspFile.words(file), i - 1) == "@") => Some(8),
+    (_, _, token, Some(symbol)) => match {
+        (2) => Some(0),
+        (6) => Some(2),
+        (10) => Some(3),
+        (22) => Some(4),
+        (11) => Some(5),
+        (13) => Some(6),
+        (_) if (Tree.upper(LspParse.value(token))) => Some(4),
+        (_) => Some(1),
+    }(LspSymbols.kind(symbol)),
+    (file, _, token, None) if (LspFile.isType(file, LspParse.start(token))) => Some(7),
+    (_, _, _, _) => None,
+}
+
+TokenState :: union { TokenState(usize, usize, usize, Array(Text)) }
+
+semantic :: LspSymbols.Index -> LspFile.File -> TokenState -> Tree.Word -> TokenState {
+    (idx, file, TokenState(i, row, col, data), Tree.Word(Lexer.Id, key, at, end)) => {
+        symbol := LspSymbols.resolve(idx, file, i);
+        match {
+            (None) => TokenState(i + 1, row, col, data),
+            (Some(code)) => {
+                (line, unit) := LspText.at(LspFile.doc(file), at);
+                dx := match {
+                    (true) => unit - col,
+                    (false) => unit,
+                }(row == line);
+                modifier := match {
+                    (true) => "1",
+                    (false) => "0",
+                }(Option.andThen(LspSymbols.site, symbol) == Some((LspFile.number(file), at)));
+                values := [show(line - row), show(dx), show(end - at), show(code), modifier];
+                TokenState(i + 1, line, unit, fold(Array.append, data, values))
+            },
+        }(classify(file, i, Tree.Word(Lexer.Id, key, at, end), symbol))
+    },
+    (_, _, TokenState(i, row, col, data), _) => TokenState(i + 1, row, col, data),
+}
+
+pub tokens :: LspSymbols.Index -> LspFile.File -> Text {
+    (idx, file) => match {
+        (TokenState(_, _, _, data)) => Rpc.object([("data", Rpc.array(data))]),
+    }(fold(semantic(idx, file), TokenState(0, 0, 0, []), LspFile.words(file))),
+}
+
+hint :: LspSymbols.Index -> LspText.Doc -> (usize, usize) -> LspFile.Decl -> Option(Text) {
+    (LspSymbols.Index(_, values, _), doc, (a, b), LspFile.Decl(name, 12, i, _, node)) if (
+        Ty.signature(node) == None
+    ) => {
+        at := i + Text.byteLength(LspSymbols.short(name));
+        sig := LspSymbols.detail(Dict.get(values, name)?)?;
+        match {
+            (true) => Some(
+                Rpc.object(
+                    [
+                        ("position", LspText.position(doc, at)),
+                        ("kind", "1"),
+                        ("label", Text.jsonString(Text.concat([": ", sig])))
+                    ]
+                )
+            ),
+            (false) => None,
+        }(a <= at && at <= b)
+    },
+    (_, _, _, _) => None,
+}
+
+pub hints :: LspSymbols.Index -> LspFile.File -> Json.Value -> Result(Text, Text) {
+    (idx, file, params) => {
+        doc := LspFile.doc(file);
+        range := LspText.bounds(doc, Rpc.field(params, "range")?)?;
+        Ok(Rpc.array(Array.filterMap(hint(idx, doc, range), LspFile.declarations(file))))
+    },
+}

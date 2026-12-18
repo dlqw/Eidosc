@@ -1,0 +1,231 @@
+// Derivations produce ordinary instance and function declarations. They
+// still pass through name resolution, kind inference and method checking.
+typeNode :: Tree.Node -> Ty.Type -> Tree.Node {
+    (site, Ty.Name(name)) => SyntaxValues.node(site, Tree.TypeName, name, []),
+    (site, Ty.Apply(f, x)) => SyntaxValues.node(
+        site,
+        Tree.Applied,
+        "",
+        [typeNode(site, f), typeNode(site, x)]
+    ),
+    (site, Ty.Tuple(ts)) => SyntaxValues.node(site, Tree.TupleType, "", map(typeNode(site), ts)),
+    (site, Ty.Arrow(a, e, b)) => SyntaxValues.node(
+        site,
+        Tree.Arrow,
+        "",
+        [typeNode(site, a), typeNode(site, e), typeNode(site, b)]
+    ),
+    (site, Ty.Row(labels, tails)) => {
+        keys := map(x => SyntaxValues.node(site, Tree.Name, x, []), labels);
+        more := map(x => SyntaxValues.node(site, Tree.Tail, Ty.render(x), []), tails);
+        SyntaxValues.node(site, Tree.Effects, "", fold(Array.append, keys, more))
+    },
+    (site, Ty.Forall(names, t)) => {
+        vars := map(name => SyntaxValues.node(site, Tree.Name, name, []), names);
+        SyntaxValues.node(site, Tree.Forall, "", Array.append(vars, typeNode(site, t)))
+    },
+    (site, _) => SyntaxValues.node(site, Tree.SyntaxError, "invalid generated type", []),
+}
+
+pub arity :: Kind.Kind -> usize {
+    (Kind.Arrow(_, rest)) => 1 + arity(rest),
+    (_) => 0,
+}
+
+invalid :: Eval.Site -> Eval.Error {
+    (site) => Eval.fail(site, "E501", "invalid declaration returned by derivation"),
+}
+
+bound :: Eval.Site -> Tree.Node -> Value.Data -> Result(Eval.Error, Tree.Node) {
+    (site, origin, Value.Product(xs)) => {
+        t := Reflect.decode(site, Value.at(xs, 1))?;
+        Ok(
+            SyntaxValues.node(
+                origin,
+                Tree.Constraint,
+                Value.raw(Value.at(xs, 0)),
+                [typeNode(origin, t)]
+            )
+        )
+    },
+    (site, _, _) => Err(invalid(site)),
+}
+
+method :: Eval.Site -> Tree.Node -> Value.Data -> Result(Eval.Error, Tree.Node) {
+    (site, origin, Value.Product(xs)) => {
+        expr := SyntaxValues.expect(site, Value.at(xs, 1))?;
+        match {
+            (Tree.Lambda) => Ok(
+                SyntaxValues.node(
+                    origin,
+                    Tree.Function,
+                    Value.raw(Value.at(xs, 0)),
+                    Tree.parts(expr)
+                )
+            ),
+            (_) => Err(Eval.fail(site, "E501", "generated methods must be functions")),
+        }(Tree.form(expr))
+    },
+    (site, _, _) => Err(invalid(site)),
+}
+
+projection :: Eval.Site -> Library.Decl -> Array(Tree.Node) -> Value.Data -> Result(
+    Eval.Error,
+    Tree.Node
+) {
+    (site, d, fields, Value.Product(xs)) => {
+        index := Value.index(Value.at(xs, 0));
+        field := Option.toResult(invalid(site), Array.get(fields, index))?;
+        body := SyntaxValues.expect(site, Value.at(xs, 1))?;
+        n := Library.node(d);
+        suffix := match {
+            ("") => Text.concat(["field", show(index)]),
+            (s) => s,
+        }(Tree.value(field));
+        key := Project.qualify(Tree.value(n), suffix);
+        target := Ty.applied(Library.key(d), map(Ty.Name, Kinds.params(n)));
+        arrow := Ty.Arrow(target, Ty.pure(), Ty.fromNode(Kind.child(field, 0)));
+        signature := typeNode(field, arrow);
+        head := match {
+            (true) => [SyntaxValues.node(field, Tree.Public, "pub", []), signature],
+            (false) => [signature],
+        }(Names.exported(d));
+        match {
+            (Tree.Lambda) => Ok(
+                SyntaxValues.node(
+                    field,
+                    Tree.Function,
+                    key,
+                    fold(Array.append, head, Tree.parts(body))
+                )
+            ),
+            (_) => Err(invalid(site)),
+        }(Tree.form(body))
+    },
+    (site, _, _, _) => Err(invalid(site)),
+}
+
+unique :: (Set.Set(Text), Array(Tree.Node)) -> Tree.Node -> (Set.Set(Text), Array(Tree.Node)) {
+    ((seen, xs), item) => {
+        key := Ty.describe(Ty.bound(item));
+        match {
+            (true) => (seen, xs),
+            (false) => (Set.insert(seen, key), Array.append(xs, item)),
+        }(Set.contains(seen, key))
+    },
+}
+
+pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
+    Eval.Error,
+    Array(Tree.Node)
+) {
+    (_, d, site, Value.Tag("#reflection.Projections", xs)) => {
+        cases := filter(n => Tree.form(n) == Tree.Variant, Tree.parts(Library.node(d)));
+        match {
+            (1, Some(v)) => Array.tryMap(
+                projection(site, d, Tree.parts(v)),
+                SyntaxValues.items(site, Value.at(xs, 0))?
+            ),
+            (_, _) => Err(Eval.fail(site, "E501", "accessors require a single constructor")),
+        }(Array.size(cases), Array.get(cases, 0))
+    },
+    (index, d, site, Value.Tag("#reflection.Implementation", xs)) => {
+        name := Value.raw(Value.at(xs, 0));
+        missing := Eval.fail(site, "E301", Text.concat(["unknown protocol ", name]));
+        (key, symbol) := Option.toResult(
+            missing,
+            Names.lookup(index, Names.Protocol, Library.moduleName(d), name)
+        )?;
+        count := match {
+            (Names.Symbol(proto, _, _)) => arity(Kinds.protocolKind(proto)),
+        }(symbol);
+        origin := Library.node(d);
+        params := Kinds.params(origin);
+        match {
+            (true) => Err(
+                Eval.fail(site, "E501", Text.concat([name, " requires a type constructor"]))
+            ),
+            (false) => {
+                target := Ty.applied(
+                    Library.key(d),
+                    map(Ty.Name, Array.take(Array.size(params) - count, params))
+                );
+                head := SyntaxValues.node(origin, Tree.Constraint, key, [typeNode(origin, target)]);
+                raw := Array.tryMap(bound(site, origin), SyntaxValues.items(site, Value.at(xs, 1))?)?;
+                (_, bounds) := fold(unique, (Set.empty(), []), raw);
+                requires := SyntaxValues.node(origin, Tree.Requires, "", bounds);
+                methods := Array.tryMap(
+                    method(site, origin),
+                    SyntaxValues.items(site, Value.at(xs, 2))?
+                )?;
+                Ok(
+                    [
+                        SyntaxValues.node(
+                            origin,
+                            Tree.Instance,
+                            key,
+                            fold(Array.append, [head, requires], methods)
+                        )
+                    ]
+                )
+            },
+        }(count > Array.size(params))
+    },
+    (_, _, site, _) => Err(invalid(site)),
+}
+
+publish :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Expand.Budget, Array(Library.Decl))
+) {
+    (engine, d, (budget, items), node) => {
+        (next, item) := Expand.generated(d, node, budget, node)?;
+        Expand.declaration(engine, (next, items), Expand.body(d, item))
+    },
+}
+
+derive :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Expand.Budget, Array(Library.Decl))
+) {
+    (Expand.Engine(index, m, world), d, (budget, items), attribute) => {
+        name := Tree.value(attribute);
+        origin := Library.node(d);
+        missing := Library.fault(d, origin, "E501", Text.concat(["unknown derivation ", name]));
+        (key, sym) := Option.toResult(
+            missing,
+            Names.lookup(index, Names.Value, Library.moduleName(d), name)
+        )?;
+        _ := Names.access(d, attribute, Names.Value, false, key, sym)?;
+        fnBody := Option.toResult(missing, Dict.get(Ir.bodies(m), key))?;
+        (params, _, _) := Ty.split(Ir.signature(fnBody), Ir.arity(fnBody));
+        match {
+            (true) => {
+                engine := Expand.Engine(index, m, world);
+                input := Reflect.declaration(world, d, origin);
+                (after, v) := Expand.invoke(engine, d, origin, budget, key, [input], Dict.empty())?;
+                site := Eval.Site(key, Tree.start(origin));
+                generated := Result.mapError(
+                    Expand.diagnostic(d, origin, key),
+                    decode(index, d, site, v)
+                )?;
+                Array.tryFold(publish(engine, d), (after, items), generated)
+            },
+            (false) => Err(missing),
+        }(params == [Ty.applied("#reflection.Declaration", [Quotes.expr()])])
+    },
+}
+
+pub apply :: Expand.Engine -> (Expand.Budget, Array(Library.Decl)) -> Library.Decl -> Result(
+    Driver.Failure,
+    (Expand.Budget, Array(Library.Decl))
+) {
+    (engine, (budget, items), d) => {
+        attrs := filter(
+            x => Tree.form(x) == Tree.Attribute && Tree.value(x) == "derive",
+            Tree.parts(Library.node(d))
+        );
+        names := Array.flatMap(Tree.parts, attrs);
+        Array.tryFold(derive(engine, d), (budget, Array.append(items, d)), names)
+    },
+}

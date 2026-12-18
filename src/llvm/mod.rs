@@ -25,6 +25,8 @@ mod dynamic;
 mod emit;
 mod equality;
 mod file;
+mod fma;
+mod hardware;
 mod host;
 mod layout;
 mod location;
@@ -73,6 +75,7 @@ impl Sanitizer {
 
 pub struct LlvmUnit {
     freestanding: bool,
+    standalone: bool,
     debug: bool,
     codeview: bool,
     pub source: String,
@@ -89,6 +92,8 @@ pub struct LlvmOptions<'a> {
     pub target: Option<&'a str>,
     /// Use the explicit host service ABI even on a hosted target.
     pub freestanding: bool,
+    /// Provide OS startup and all host services without a C runtime.
+    pub standalone: bool,
     /// Collect the memory report without changing the generated LLVM module.
     pub memory_sources: Option<&'a crate::Project>,
     /// Optimizer source positions without local storage or debug sections.
@@ -101,6 +106,7 @@ impl Default for LlvmOptions<'_> {
         Self {
             target: None,
             freestanding: false,
+            standalone: false,
             debug_sources: None,
             remark_sources: None,
             memory_sources: None,
@@ -135,6 +141,7 @@ struct Job {
 struct Backend<'a> {
     target: &'a str,
     freestanding: bool,
+    standalone: bool,
     debug: Option<debug::Metadata>,
     format_runtime: bool,
     abi: abi::Abi,
@@ -145,6 +152,8 @@ struct Backend<'a> {
     calls: layout::Calls,
     tail_error: Option<Error>,
     jobs: Map<Instance, String>,
+    provided: Set<String>,
+    storage: Map<String, String>,
     sharing: shared::Sharing,
     pending: Vec<Job>,
     displays: Map<Ty, String>,
@@ -200,7 +209,10 @@ fn compile_pass(
     let (mut backend, codeview) = Backend::new(w, m, options, indirect)?;
     for (key, f) in &w.functions {
         if f.head.native_root() && w.names[key].ty.vars().is_empty() {
-            backend.request(key, &w.names[key].ty, f.head.at)?;
+            let symbol = backend.request(key, &w.names[key].ty, f.head.at)?;
+            if let Some(service) = f.head.attrs.get("host") {
+                backend.provide(&service[0], &symbol, f.head.at)?;
+            }
         }
     }
 
@@ -228,18 +240,28 @@ impl<'a> Backend<'a> {
         let LlvmOptions {
             target,
             freestanding,
+            standalone,
             debug_sources: sources,
             remark_sources,
             memory_sources,
             specialization_budget,
         } = options;
+        if standalone
+            && (freestanding || host::bare_target(target.unwrap_or(env!("EIDOS_HOST_TARGET"))))
+        {
+            return Err(unsupported(
+                0,
+                "standalone requires an operating system and owns its host services",
+            ));
+        }
         let codeview = sources.is_some()
             && target
                 .unwrap_or(env!("EIDOS_HOST_TARGET"))
                 .contains("windows-msvc");
         let mut backend = Self {
             target: target.unwrap_or(env!("EIDOS_HOST_TARGET")),
-            freestanding: freestanding || target.is_some_and(host::bare_target),
+            freestanding: standalone || freestanding || target.is_some_and(host::bare_target),
+            standalone,
             debug: sources
                 .or(remark_sources)
                 .map(|p| debug::Metadata::new(p, codeview, sources.is_none())),
@@ -249,6 +271,8 @@ impl<'a> Backend<'a> {
             module: m,
             borrows: Borrows::infer(m, w),
             jobs: Map::new(),
+            provided: Set::new(),
+            storage: Map::new(),
             calls: Default::default(),
             tail_error: None,
             rank: rank::Pass::new(indirect),
@@ -306,7 +330,15 @@ impl<'a> Backend<'a> {
         let ret = layout::ty(self.world, &result, f.at)?;
         self.calls.check(&symbol, vec!["{}".into()], &ret, f.at)?;
         let mut main = format!("  %result = call {ret} @{symbol}({{}} zeroinitializer)\n");
-        if result != Ty::unit() {
+        let status = result == Ty::name("Process.Status");
+        if status {
+            let payload = layout::tag_index(self.world, &result, "Process.StatusCode", f.at)? + 1;
+            writeln!(
+                main,
+                "  %code = extractvalue {ret} %result, {payload}, 0\n  %status = zext i8 %code to i32"
+            )
+            .unwrap();
+        } else if result != Ty::unit() {
             let printer = self.display(&result, f.at)?;
             writeln!(
                 main,
@@ -315,7 +347,11 @@ impl<'a> Backend<'a> {
             .unwrap();
         }
         self.reference(&mut main, &result, "%result", false, f.at)?;
-        main.push_str("  ret i32 0\n}\n");
+        main.push_str(if status {
+            "  ret i32 %status\n}\n"
+        } else {
+            "  ret i32 0\n}\n"
+        });
 
         Ok(main)
     }
@@ -350,11 +386,53 @@ impl<'a> Backend<'a> {
         }
         self.host_services(writer)?;
         self.verify_noalloc()?;
+        // MSVC objects using floating point reference this linker marker.
+        // A Windows image with /nodefaultlib supplies it without CRT startup.
+        if self.freestanding
+            && self.target.contains("windows-msvc")
+            && (self.output.contains("float") || self.output.contains("double"))
+            && self.symbols.insert("_fltused".into())
+        {
+            self.output
+                .push_str("@_fltused = weak_odr constant i32 39029\n");
+        }
+        if self.target.starts_with("x86_64-") && host::bare_target(self.target) {
+            // Interrupt frames can overwrite the SysV red zone. Apply to every
+            // definition, including generated wrappers, helpers and workers.
+            let mut kernel = String::with_capacity(self.output.len());
+            for line in self.output.lines() {
+                if line.starts_with("define ") {
+                    let mut depth = 0;
+                    let end = line
+                        .char_indices()
+                        .find_map(|(i, c)| {
+                            match c {
+                                '(' => depth += 1,
+                                ')' => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        return Some(i + 1);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            None
+                        })
+                        .ok_or_else(|| unsupported(0, "missing kernel function parameters"))?;
+                    let (signature, rest) = line.split_at(end);
+                    writeln!(kernel, "{signature} noredzone{rest}").unwrap();
+                } else {
+                    writeln!(kernel, "{line}").unwrap();
+                }
+            }
+            self.output = kernel;
+        }
         if let Some(debug) = self.debug {
             self.output.push_str(&debug.finish());
         }
         Ok(rank::Output::Unit(LlvmUnit {
             freestanding: self.freestanding,
+            standalone: self.standalone,
             debug,
             codeview,
             sanitizer: None,
@@ -388,8 +466,9 @@ impl Backend<'_> {
             t.check_instantiation(n, at)?;
         }
         let f = &self.world.functions[n];
-        let boundary =
-            f.head.has("export") || matches!(self.world.names[n].origin, Origin::Foreign);
+        let boundary = f.head.has("export")
+            || f.head.has("host")
+            || matches!(self.world.names[n].origin, Origin::Foreign);
         let name = if !key.borrowed.is_empty() {
             format!("borrow.{}", self.jobs.len())
         } else if !boundary && f.head.native_root() {
@@ -405,7 +484,9 @@ impl Backend<'_> {
             return Err(unsupported(at, format!("duplicate symbol {name}")));
         }
         self.jobs.insert(key.clone(), name.clone());
-        if boundary {
+        if f.head.address_declaration() {
+            self.address(&f.head, &name)?;
+        } else if boundary && !f.head.has("host") {
             self.boundary(n, t, &name)?
         }
         if !matches!(self.world.names[n].origin, Origin::Foreign) {

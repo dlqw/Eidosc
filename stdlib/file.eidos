@@ -1,4 +1,83 @@
 File :: module {
+    // Keep the two paths separate until validation. The private ABI uses
+    // one NUL separator and never falls back to copying across volumes.
+    pub replace :: Text -> Text ->{IO} Result(System.Error, ()) {
+        (src, dest) if (src == "" || dest == "" || Text.contains("\0", src) || Text.contains("\0", dest)) =>
+            Err(System.InvalidPath),
+        (src, dest) => rawReplace(Text.join("\0", [src, dest])),
+    }
+
+    // The operating system must reject an existing destination atomically.
+    pub publish :: Text -> Text ->{IO} Result(System.Error, ()) {
+        (src, dest) if (src == "" || dest == "" || Text.contains("\0", src) || Text.contains("\0", dest)) =>
+            Err(System.InvalidPath),
+        (src, dest) => rawPublish(Text.join("\0", [src, dest])),
+    }
+
+    // A scoped lock never exposes the native handle or permits writes.
+    pub withExclusive :: Text -> (() ->{e} a) ->{IO, ..e} Result(Error, a) {
+        (path, client) => tryWithLock(path, _ => Ok(client())),
+    }
+
+    pub prepareEdit :: Text -> Text ->{IO} Result(System.Error, ()) {
+        (src, dest) if (src == "" || dest == "" || Text.contains("\0", src) || Text.contains("\0", dest)) =>
+            Err(System.InvalidPath),
+        (src, dest) => rawPrepareEdit(Text.join("\0", [src, dest])),
+    }
+
+    // None means closed. Some(None) means one caller has borrowed the
+    // operation. A caller must put it back even when the IO itself failed.
+    @tailrec
+    acquire :: Async.Mutex(Option(Option(a))) ->{IO} Option(a) {
+        (slot) => {
+            state := Async.modify(slot, match {
+                (None) => (None, None),
+                (Some(op)) => (Some(None), Some(op)),
+            });
+            match {
+                (Some(None)) => {
+                    _ := Thread.sleepMillis(1);
+                    acquire(slot)
+                },
+                (Some(value)) => value,
+                (None) => None,
+            }(state)
+        },
+    }
+    perform :: Async.Mutex(Option(Option(a ->{IO} Result(Error, b)))) -> a ->{IO} Result(Error, b) {
+        (slot, input) => match {
+            (None) => Err(CloseFailed),
+            (Some(operation)) => {
+                result := operation(input);
+                _ := Async.modify(slot, _ => (Some(Some(operation)), ()));
+                result
+            },
+        }(acquire(slot)),
+    }
+    // The client receives only the revocable operation. Remove the
+    // closure that borrows the file before the opening callback returns.
+    protect :: (a ->{IO} Result(Error, b)) -> ((a ->{IO} Result(Error, b)) ->{e} c) ->{IO, ..e} c {
+        (operation, client) => {
+            slot := Async.mutex(Some(Some(operation)));
+            value := client(perform(slot));
+            _ := acquire(slot);
+            _ := Async.modify(slot, _ => (None, ()));
+            value
+        },
+    }
+
+    pub withByteReader :: Text -> ((Option(usize) ->{IO} Result(Error, Array(u8))) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+        (path, client) => File.tryWithRead(path, file => protect(match {
+            (Some(count)) => File.tryReadBytes(file, count),
+            (None) => Result.map(Text.bytes, File.tryReadText(file)),
+        }, client)),
+    }
+
+    pub withByteWriter :: Text -> bool -> ((Array(u8) ->{IO} Result(Error, ())) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+        (path, true, client) => File.tryWithCreate(path, file => protect(bytes => File.tryWriteBytes(file, bytes), client)),
+        (path, false, client) => File.tryWithWrite(path, file => protect(bytes => File.tryWriteBytes(file, bytes), client)),
+    }
+
     pub readAllText :: Text ->{IO} Result(Error, Text) {
         (path) => File.tryWithRead(path, file => File.tryReadText(file)),
     }

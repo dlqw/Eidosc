@@ -75,7 +75,9 @@ finish:
             return Ok(windows);
         }
         runtime_ir!(self, "parallel_budget.ll");
-        if windows {
+        if self.standalone {
+            runtime_ir!(self, "parallel_standalone.ll");
+        } else if windows {
             runtime_ir!(self, "parallel_windows.ll");
         } else {
             if self.target.contains("apple") || self.target.contains("freebsd") {
@@ -100,6 +102,38 @@ impl Backend<'_> {
         let (args, result) = sig.split(self.world.names[op].arity);
         let name = format!("{op}.{}", self.memory_id(sig));
         if !self.symbols.insert(name.clone()) {
+            return Ok(name);
+        }
+        if matches!(op, "Async.word" | "Async.park") {
+            self.format_runtime = true;
+            // The shared payload follows the RC header and the lock word.
+            // Both operations borrow the cell across the native call.
+            let (ty, params, call, ret) = if op == "Async.word" {
+                self.intrinsic("eidos_rt_atomic", "i64", "ptr, i32, i64, i64");
+                (
+                    "i64",
+                    "i32 %op, i64 %x, i64 %y",
+                    "%old = call i64 @eidos_rt_atomic(ptr %p, i32 %op, i64 %x, i64 %y)",
+                    "i64 %old",
+                )
+            } else {
+                self.intrinsic("eidos_rt_wait_word", "void", "ptr, i64, i32");
+                (
+                    "{}",
+                    "i64 %seen, i32 %ms",
+                    "call void @eidos_rt_wait_word(ptr %p, i64 %seen, i32 %ms)",
+                    "{} zeroinitializer",
+                )
+            };
+            writeln!(
+                self.output,
+                r#"define internal {ty} @{name}(ptr %cell, {params}) {{
+  %p = getelementptr {{%header, i64, i64}}, ptr %cell, i32 0, i32 2
+  {call}
+  ret {ret}
+}}"#
+            )
+            .unwrap();
             return Ok(name);
         }
         if op == "Async.pause" {
@@ -155,6 +189,24 @@ impl Backend<'_> {
         } else {
             let answer = layout::ty(self.world, &result, at)?;
             let pair = format!("{{{state},{answer}}}");
+            let (lock, unlock) = if self.standalone {
+                self.intrinsic("eidos_lock", "void", "ptr");
+                self.intrinsic("eidos_unlock", "void", "ptr");
+                (
+                    "call void @eidos_lock(ptr %base)",
+                    "call void @eidos_unlock(ptr %base)",
+                )
+            } else {
+                (
+                    r#"br label %lock
+lock:
+  %prior = cmpxchg ptr %base, i64 0, i64 1 acquire monotonic, align 8
+  %held = extractvalue {i64,i1} %prior, 1
+  br i1 %held, label %change, label %lock
+change:"#,
+                    "store atomic i64 0, ptr %base release, align 8",
+                )
+            };
             // The caller transfers its reference to the adapter. The pure
             // transition consumes the old state and closure exactly once.
             // Publish new edges before unlocking: a cell marked as shared
@@ -167,19 +219,14 @@ entry:
   %slot = getelementptr {repr}, ptr %base, i32 0, i32 1
   %code = extractvalue {{ptr,ptr}} %f, 0
   %env = extractvalue {{ptr,ptr}} %f, 1
-  br label %lock
-lock:
-  %prior = cmpxchg ptr %base, i64 0, i64 1 acquire monotonic, align 8
-  %held = extractvalue {{i64,i1}} %prior, 1
-  br i1 %held, label %change, label %lock
-change:
+  {lock}
   %old = load {state}, ptr %slot, align 1
   %both = call {pair} %code(ptr %env, {state} %old)
   %next = extractvalue {pair} %both, 0
   %result = extractvalue {pair} %both, 1
   store {state} %next, ptr %slot, align 1
   call ptr @{visit}(ptr %cell, ptr null, ptr @async.publish)
-  store atomic i64 0, ptr %base release, align 8
+  {unlock}
   %dead = call ptr @rc.release(ptr %cell,ptr null)
   call void @rc.drain(ptr %dead)
   ret {answer} %result

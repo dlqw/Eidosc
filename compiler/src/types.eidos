@@ -1,0 +1,218 @@
+pub generic :: Text -> bool {
+    (name) => {
+        bytes := Text.bytes(name);
+        c := Array.get(bytes, 0) orelse 0;
+        integer := (c == 105 || c == 117) && Array.size(bytes) > 1 && Array.all(
+            d => d >= 48 && d <= 57,
+            Array.drop(1, bytes)
+        );
+        c >= 97 && c <= 122 && integer == false && Array.any(
+            x => x == name,
+            ["usize", "isize", "bool", "f32", "f64", "dyn"]
+        ) == false
+    },
+}
+
+pub read :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => Tree.nested(typeBody, p),
+}
+
+typeBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.peek(p) == "forall") => {
+        (params, after) := Tree.list(Tree.identifier, ".", Tree.advance(p))?;
+        names := map(Tree.value, params);
+        valid := Array.size(names) > 0 && Array.all(generic, names) && Array.all(
+            name => Array.size(filter(x => x == name, names)) == 1,
+            names
+        );
+        match {
+            (false) => Err(
+                Tree.Fault(
+                    Tree.at(after),
+                    "E301",
+                    "forall requires distinct lowercase type variables"
+                )
+            ),
+            (true) => {
+                (body, rest) := read(after)?;
+                Ok((Tree.make(Tree.Forall, p, rest, "", Array.append(params, body)), rest))
+            },
+        }(valid)
+    },
+    (p) => {
+        (atom, after) := primary(p)?;
+        (lhs, op) := applications(p, atom, after)?;
+        match {
+            ("->") => {
+                (effects, right) := row(Tree.advance(op))?;
+                (rhs, rest) := read(right)?;
+                Ok((Tree.make(Tree.Arrow, p, rest, "", [lhs, effects, rhs]), rest))
+            },
+            (_) => Ok((lhs, op)),
+        }(Tree.peek(op))
+    },
+}
+
+primary :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.kind(p) == Lexer.Number) => Ok((Tree.leaf(Tree.TypeName, p), Tree.advance(p))),
+    (p) => match {
+        ("(") if (Tree.look(Tree.advance(p)) == ":") => Err(
+            Tree.Fault(
+                Tree.at(Tree.advance(p)),
+                "E003",
+                "write A -> B -> C for two inputs, (A, B) -> C for a pair"
+            )
+        ),
+        ("(") => {
+            (items, rest) := Tree.list(read, ")", Tree.advance(p))?;
+            match {
+                (1) => Ok((Array.get(items, 0) orelse Tree.leaf(Tree.TupleType, p), rest)),
+                (_) => Ok((Tree.make(Tree.TupleType, p, rest, "", items), rest)),
+            }(Array.size(items))
+        },
+        ("fn") => Err(
+            Tree.Fault(
+                Tree.at(p),
+                "E003",
+                "replace fn(...) with A -> B -> C for two inputs or (A, B) -> C for a pair"
+            )
+        ),
+        ("dyn") => {
+            (name, rest) := Tree.path(Tree.advance(p))?;
+            Ok((Tree.make(Tree.Dynamic, p, rest, Tree.value(name), []), rest))
+        },
+        (_) => {
+            (name, rest) := Tree.path(p)?;
+            Ok((Tree.make(Tree.TypeName, p, rest, Tree.value(name), []), rest))
+        },
+    }(Tree.peek(p)),
+}
+
+applications :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, lhs, p) if (Tree.peek(p) == "(") => {
+        (args, rest) := Tree.list(read, ")", Tree.advance(p))?;
+        applications(
+            first,
+            Tree.make(Tree.Applied, first, rest, "", fold(Array.append, [lhs], args)),
+            rest
+        )
+    },
+    (_, lhs, p) => Ok((lhs, p)),
+}
+
+row :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.peek(p) == "{") => labels(p, Tree.advance(p), [], false),
+    (p) => Ok((Tree.make(Tree.Effects, p, p, "", []), p)),
+}
+
+@tailrec
+labels :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> bool -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, items, open) => {
+        dots := Tree.peek(p) == "..";
+        start := match {
+            (true) => Tree.advance(p),
+            (false) => p,
+        }(dots);
+        (id, after) := Tree.identifier(start)?;
+        name := Tree.value(id);
+        tail := match {
+            (true) if (dots == false && open == false) => Ok(false),
+            (false) if (generic(name) && (dots || Array.size(items) == 0)) => Ok(true),
+            (_) => Err(Tree.Fault(Tree.at(after), "E304", "expected an open row tail such as ..e")),
+        }(Tree.upper(name))?;
+        item := match {
+            (true) => Tree.make(Tree.Tail, p, after, name, []),
+            (false) => id,
+        }(tail);
+        next := Array.append(items, item);
+        match {
+            (true) => {
+                rest := Tree.expect(after, "}")?;
+                Ok((Tree.make(Tree.Effects, first, rest, "", next), rest))
+            },
+            (false) => {
+                rest := Tree.expect(after, ",")?;
+                labels(first, rest, next, open || tail)
+            },
+        }(Tree.peek(after) == "}" || (tail && dots == false))
+    },
+}
+
+pub signature :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (t, rest) := read(p)?;
+        result := match {
+            (Tree.Forall) => Array.get(Tree.parts(t), Array.size(Tree.parts(t)) - 1) orelse t,
+            (_) => t,
+        }(Tree.form(t));
+        match {
+            (Tree.Arrow) => Ok((t, rest)),
+            (_) => Err(Tree.Fault(Tree.at(rest), "E003", "a function signature requires an arrow")),
+        }(Tree.form(result))
+    },
+}
+
+pub kind :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => Tree.nested(kindBody, p),
+}
+
+kindBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (lhs, op) := match {
+            ("(") => {
+                (inner, close) := kind(Tree.advance(p))?;
+                rest := Tree.expect(close, ")")?;
+                Ok((inner, rest))
+            },
+            ("Row") => Ok((Tree.leaf(Tree.KindName, p), Tree.advance(p))),
+            ("Nat") => Ok((Tree.leaf(Tree.KindName, p), Tree.advance(p))),
+            (_) => {
+                rest := Tree.expect(p, "Type")?;
+                Ok((Tree.leaf(Tree.KindName, p), rest))
+            },
+        }(Tree.peek(p))?;
+        match {
+            ("->") => {
+                (rhs, rest) := kind(Tree.advance(op))?;
+                Ok((Tree.make(Tree.KindArrow, p, rest, "", [lhs, rhs]), rest))
+            },
+            (_) => Ok((lhs, op)),
+        }(Tree.peek(op))
+    },
+}
+
+pub bound :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (name, after) := Tree.path(p)?;
+        start := Tree.expect(after, "(")?;
+        (ty, close) := read(start)?;
+        rest := Tree.expect(close, ")")?;
+        Ok((Tree.make(Tree.Constraint, p, rest, Tree.value(name), [ty]), rest))
+    },
+}
+
+pub constraints :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.peek(p) == "where") => bounds(p, Tree.advance(p), []),
+    (p) => Ok((Tree.make(Tree.Requires, p, p, "", []), p)),
+}
+
+@tailrec
+bounds :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, items) => {
+        (item, rest) := bound(p)?;
+        next := Array.append(items, item);
+        match {
+            (",") => bounds(first, Tree.advance(rest), next),
+            (_) => Ok((Tree.make(Tree.Requires, first, rest, "", next), rest)),
+        }(Tree.peek(rest))
+    },
+}

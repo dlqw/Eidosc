@@ -1,0 +1,185 @@
+// Only the analysis worker writes responses. The reader may set a
+// cancellation flag while analysis owns the workspace and its snapshots.
+pub Inbox :: union { Inbox(Async.Channel(Rpc.Message), Async.Mutex(Dict.Map(Text, bool))) }
+
+length :: Text -> Option(usize) -> Result(Text, Option(usize)) {
+    (row, previous) => {
+        pieces := Text.split(":", row);
+        match {
+            ("content-length") if (Array.size(pieces) > 1 && previous != None) => Err(
+                "duplicate Content-Length"
+            ),
+            ("content-length") if (Array.size(pieces) > 1) => {
+                s := Text.trim(Text.join(":", Array.drop(1, pieces)));
+                match {
+                    (Ok(n)) if (
+                        n <= 67108864 && s != "" && Array.all(
+                            c => c >= 48 && c <= 57,
+                            Text.bytes(s)
+                        )
+                    ) => Ok(Some(n)),
+                    (_) => Err("invalid Content-Length"),
+                }(Int.parse(s))
+            },
+            (_) => Ok(previous),
+        }(Unicode.toLower(Array.get(pieces, 0) orelse ""))
+    },
+}
+
+@tailrec
+header :: usize -> Array(u8) -> Option(usize) ->{IO} Result(Text, Option(usize)) {
+    (n, _, _) if (n >= 8191) => Err("invalid LSP header"),
+    (n, bytes, size) => {
+        part := Option.toResult("cannot read standard input", Console.readBytes(1))?;
+        match {
+            (None) if (n == 0) => Ok(None),
+            (None) => Err("invalid LSP header"),
+            (Some(10)) => {
+                row := Option.toResult("invalid LSP header", Text.fromBytes(bytes))?;
+                match {
+                    (true) => Result.map(Some, Option.toResult("missing Content-Length", size)),
+                    (false) => header(n + 1, [], length(row, size)?),
+                }(row == "" || row == "\r")
+            },
+            (Some(b)) => header(n + 1, Array.append(bytes, b), size),
+        }(Array.get(part, 0))
+    },
+}
+
+read :: () ->{IO} Result(Text, Option(Rpc.Message)) {
+    () => match {
+        (None) => Ok(None),
+        (Some(n)) => {
+            body := Option.toResult(
+                "cannot read standard input",
+                Console.readBytes(Int.wrapCast(n))
+            )?;
+            match {
+                (true) => Ok(Some(Rpc.parse(body))),
+                (false) => Err("truncated LSP request"),
+            }(Array.size(body) == n)
+        },
+    }(header(0, [], None)?),
+}
+
+send :: () -> Text ->{IO} Result(Text, ()) {
+    ((), body) => {
+        frame := Text.concat(["Content-Length: ", show(Text.byteLength(body)), "\r\n\r\n", body]);
+        Result.mapError(Driver.describe, Driver.output(frame))
+    },
+}
+
+register :: Inbox -> Rpc.Message ->{IO} bool {
+    (Inbox(_, pending), Rpc.Request(id, method, _)) if (Rpc.supports(method)) => {
+        _ := Async.modify(pending, m => (Dict.insert(m, id, false), ()));
+        true
+    },
+    (Inbox(_, pending), Rpc.Note("$/cancelRequest", data)) => {
+        key := Result.unwrapOr("null", Result.map(Json.render, Json.field("id", data)));
+        _ := Async.modify(
+            pending,
+            fn(m) {
+                match {
+                    (true) => (Dict.insert(m, key, true), ()),
+                    (false) => (m, ()),
+                }(Dict.contains(m, key))
+            }
+        );
+        false
+    },
+    (_, _) => true,
+}
+
+@tailrec
+listen :: Inbox ->{IO} Result(Text, ()) {
+    (Inbox(queue, pending)) => match {
+        (None) => Ok(()),
+        (Some(message)) => {
+            inbox := Inbox(queue, pending);
+            forward := register(inbox, message);
+            _ := match {
+                (true) => Result.mapError(show, Async.send(queue, message, Async.Forever)),
+                (false) => Ok(()),
+            }(forward)?;
+            match {
+                (Rpc.Note("exit", _)) => Ok(()),
+                (_) => listen(inbox),
+            }(message)
+        },
+    }(read()?),
+}
+
+cancelled :: Inbox -> Rpc.Message -> bool ->{IO} Option(Text) {
+    (Inbox(_, pending), Rpc.Request(id, method, _), done) if (Rpc.supports(method)) => Async.modify(
+        pending,
+        fn(m) {
+            match {
+                (Some(true)) => (
+                    Dict.remove(m, id),
+                    Some(Rpc.error(id, -32800, "Request cancelled"))
+                ),
+                (_) if (done) => (Dict.remove(m, id), None),
+                (_) => (m, None),
+            }(Dict.get(m, id))
+        }
+    ),
+    (_, _, _) => None,
+}
+
+@tailrec
+work :: Inbox -> (a -> Rpc.Message ->{IO} (a, Array(Text), Option(bool))) -> a ->{IO} Result(
+    Text,
+    bool
+) {
+    (Inbox(queue, pending), dispatch, state) => match {
+        (Err(Async.Closed)) => Ok(false),
+        (Err(e)) => Err(show(e)),
+        (Ok(message)) => {
+            inbox := Inbox(queue, pending);
+            (next, replies, stop) := match {
+                (Some(error)) => (state, [error], None),
+                (None) => {
+                    (after, output, exit) := dispatch(state, message);
+                    match {
+                        (Some(error)) => (after, [error], exit),
+                        (None) => (after, output, exit),
+                    }(cancelled(inbox, message, true))
+                },
+            }(cancelled(inbox, message, false));
+            _ := Array.tryFold(send, (), replies)?;
+            match {
+                (Some(ok)) => Ok(ok),
+                (None) => work(inbox, dispatch, next),
+            }(stop)
+        },
+    }(Async.receive(queue, Async.Forever)),
+}
+
+pub serve :: (a -> Rpc.Message ->{IO} (a, Array(Text), Option(bool))) -> a ->{IO} Result(Text, bool) {
+    (dispatch, state) => {
+        spawned := Result.mapError(
+            show,
+            Async.withChannel(
+                16,
+                fn(queue) {
+                    inbox := Inbox(queue, Async.mutex(Dict.empty()));
+                    Async.withTask(
+                        fn(_) {
+                            result := work(inbox, dispatch, state);
+                            _ := Async.close(queue);
+                            result
+                        },
+                        fn(task) {
+                            reader := listen(inbox);
+                            _ := Async.close(queue);
+                            worker := Result.mapError(show, Async.await(task, Async.Forever))?;
+                            _ := reader?;
+                            worker
+                        }
+                    )
+                }
+            )
+        )?;
+        Result.mapError(show, spawned)?
+    },
+}

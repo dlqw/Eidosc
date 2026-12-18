@@ -1,0 +1,176 @@
+// A shared aggregate can have far more elements in its unfolded form
+// than in memory. Charge comparisons while traversing and stop on a mismatch.
+pub compare :: Text -> a -> a -> bool where Ordered(a) {
+    ("==", x, y) => x == y,
+    ("!=", x, y) => x != y,
+    ("<", x, y) => x < y,
+    ("<=", x, y) => x <= y,
+    (">", x, y) => x > y,
+    (_, x, y) => x >= y,
+}
+
+scalar :: Text -> Value.Data -> Value.Data -> Option(bool) {
+    ("==", Value.Id(x), Value.Id(y)) => Some(x == y),
+    (op, Value.Small(x), Value.Small(y)) => Some(compare(op, x, y)),
+    (op, Value.Wide(x), Value.Wide(y)) => Some(compare(op, BigInt.compare(x, y), 0)),
+    (op, Value.Single(x), Value.Single(y)) => Some(compare(op, x, y)),
+    (op, Value.Real(x), Value.Real(y)) => Some(compare(op, x, y)),
+    (op, Value.Truth(x), Value.Truth(y)) => Some(compare(op, x, y)),
+    (op, Value.String(x), Value.String(y)) => Some(compare(op, x, y)),
+    (_, _, _) => None,
+}
+
+same :: Value.Data -> Value.Data -> bool {
+    (Value.Tag(x, _), Value.Tag(y, _)) => x == y,
+    (Value.Product(_), Value.Product(_)) => true,
+    (Value.Elements(_), Value.Elements(_)) => true,
+    (Value.Vector(_), Value.Vector(_)) => true,
+    (_, _) => false,
+}
+
+// The balancing tree and the split between the front and back of a
+// queue are private. Only compare the ordered entries of each container.
+@tailrec
+ordered :: usize -> Array(Value.Data) -> List(Array(Value.Data)) -> Value.Data -> Result(
+    Text,
+    (usize, Array(Value.Data))
+) {
+    (0, _, _, Value.Tag("Dict.Node", _)) => Err("evaluation budget exhausted during comparison"),
+    (fuel, out, stack, Value.Tag("Dict.Node", xs)) => ordered(
+        fuel - 1,
+        out,
+        Cons(xs, stack),
+        Value.at(xs, 2)
+    ),
+    (fuel, out, Nil, _) => Ok((fuel, out)),
+    (fuel, out, Cons(xs, rest), _) => ordered(
+        fuel,
+        Array.append(Array.append(out, Value.at(xs, 0)), Value.at(xs, 1)),
+        rest,
+        Value.at(xs, 3)
+    ),
+}
+
+@tailrec
+sequence :: usize -> Array(Value.Data) -> Value.Data -> Result(Text, (usize, Array(Value.Data))) {
+    (0, _, Value.Tag("Cons", _)) => Err("evaluation budget exhausted during comparison"),
+    (fuel, out, Value.Tag("Cons", xs)) => sequence(
+        fuel - 1,
+        Array.append(out, Value.at(xs, 0)),
+        Value.at(xs, 1)
+    ),
+    (fuel, out, _) => Ok((fuel, out)),
+}
+
+entries :: usize -> Value.Data -> Result(Text, (usize, Array(Value.Data))) {
+    (fuel, Value.Tag("Queue.Parts", xs)) => {
+        (after, front) := sequence(fuel, [], Value.at(xs, 0))?;
+        (left, back) := sequence(after, [], Value.at(xs, 1))?;
+        Ok((left, fold(Array.append, front, Array.reverse(back))))
+    },
+    (fuel, v) => ordered(fuel, [], Nil, v),
+}
+
+Work :: union { Pair(Value.Data, Value.Data), Fields(Array(Value.Data), Array(Value.Data), usize) }
+
+@tailrec
+equal :: usize -> List(Work) -> Result(Text, (bool, usize)) {
+    (fuel, Nil) => Ok((true, fuel)),
+    (fuel, Cons(Fields(xs, ys, i), rest)) if (i == Array.size(xs)) => equal(fuel, rest),
+    (fuel, Cons(Fields(xs, ys, i), rest)) if (i + 1 == Array.size(xs)) => equal(
+        fuel,
+        Cons(Pair(Value.at(xs, i), Value.at(ys, i)), rest)
+    ),
+    (fuel, Cons(Fields(xs, ys, i), rest)) => equal(
+        fuel,
+        Cons(Pair(Value.at(xs, i), Value.at(ys, i)), Cons(Fields(xs, ys, i + 1), rest))
+    ),
+    (0, _) => Err("evaluation budget exhausted during comparison"),
+    (fuel, Cons(Pair(Value.String(a), Value.String(b)), rest)) => {
+        x := Text.byteLength(a);
+        y := Text.byteLength(b);
+        cost := match {
+            (true) => x,
+            (false) => y,
+        }(x < y);
+        match {
+            (_) if (cost >= fuel) => Err("evaluation budget exhausted during comparison"),
+            (_) if (a == b) => equal(fuel - cost - 1, rest),
+            (_) => Ok((false, fuel - cost - 1)),
+        }(cost)
+    },
+    (fuel, Cons(Pair(Value.Tag(n, a), Value.Tag(m, b)), rest)) if (
+        n == m && (n == "Queue.Parts" || n == "Dict.Node")
+    ) => {
+        (after, xs) := entries(fuel - 1, Value.Tag(n, a))?;
+        (left, ys) := entries(after, Value.Tag(m, b))?;
+        match {
+            (true) => equal(left, Cons(Fields(xs, ys, 0), rest)),
+            (false) => Ok((false, left)),
+        }(Array.size(xs) == Array.size(ys))
+    },
+    (fuel, Cons(Pair(a, b), rest)) => match {
+        (Some(false)) => Ok((false, fuel - 1)),
+        (Some(true)) => equal(fuel - 1, rest),
+        (None) if (same(a, b) && Array.size(Value.fields(a)) == Array.size(Value.fields(b))) => equal(
+            fuel - 1,
+            Cons(Fields(Value.fields(a), Value.fields(b), 0), rest)
+        ),
+        (_) => Ok((false, fuel - 1)),
+    }(scalar("==", a, b)),
+}
+
+float :: Text -> a -> a -> a where Floating(a) {
+    ("+", x, y) => x + y,
+    ("-", x, y) => x - y,
+    ("*", x, y) => x * y,
+    ("/", x, y) => x / y,
+    (_, x, y) => x % y,
+}
+
+number :: Text -> Ty.Type -> Value.Data -> Value.Data -> Result(Text, Value.Data) {
+    (op, t, Value.Small(x), Value.Small(y)) => Integers.small(op, t, x, y),
+    (op, t, Value.Wide(x), Value.Wide(y)) => Integers.wide(op, t, x, y),
+    (op, _, Value.Single(x), Value.Single(y)) => Ok(Value.Single(float(op, x, y))),
+    (op, _, Value.Real(x), Value.Real(y)) => Ok(Value.Real(float(op, x, y))),
+    (_, _, _, _) => Err("incompatible arithmetic operands"),
+}
+
+pub negate :: Ty.Type -> Value.Data -> Result(Text, Value.Data) {
+    (t, Value.Small(x)) => Ok(Value.Small(Integers.wrap(t, -x))),
+    (t, Value.Wide(x)) => Ok(Integers.narrow(t, BigInt.negate(x))),
+    (_, Value.Single(x)) => Ok(Value.Single(-x)),
+    (_, Value.Real(x)) => Ok(Value.Real(-x)),
+    (Ty.Apply(Ty.Apply(_, t), _), Value.Vector(xs)) => Ok(
+        Value.Vector(Array.tryMap(negate(t), xs)?)
+    ),
+    (_, _) => Err("invalid negation"),
+}
+
+pub binary :: Text -> Ty.Type -> Value.Data -> Value.Data -> usize -> Result(
+    Text,
+    (Value.Data, usize)
+) {
+    (op, Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), _), Value.Vector(xs), Value.Vector(ys), fuel) => {
+        (items, left) := Array.tryFold(
+            match {
+                ((out, remaining), (x, y)) => {
+                    (v, n) := binary(op, elem, x, y, remaining)?;
+                    Ok((Array.append(out, v), n))
+                },
+            },
+            ([], fuel),
+            Array.zip(xs, ys)
+        )?;
+        Ok((Value.Vector(items), left))
+    },
+    (op, _, a, b, fuel) if (op == "==" || op == "!=") => {
+        (result, left) := equal(fuel, Cons(Pair(a, b), Nil))?;
+        Ok((Value.Truth(result == (op == "==")), left))
+    },
+    (op, _, a, b, fuel) if (Array.any(s => s == op, ["<", ">", "<=", ">="])) => {
+        result := Option.toResult("incompatible ordered operands", scalar(op, a, b))?;
+        Ok((Value.Truth(result), fuel))
+    },
+    (op, t, a, b, fuel) => Ok((number(op, t, a, b)?, fuel)),
+}

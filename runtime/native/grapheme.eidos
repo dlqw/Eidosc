@@ -1,0 +1,83 @@
+// Unicode 17.0.0 extended grapheme clusters. Track only suffixes
+// needed for Indic conjuncts, emoji ZWJ sequences and RI parity.
+State :: union { Boundary(u32, u32, bool, bool, bool) }
+
+@tailrec
+lookup :: u32 -> usize -> usize ->{IO} usize {
+    (_, lo, hi) if (lo + 1 >= hi) => lo,
+    (c, lo, hi) => {
+        mid := (lo + hi) / 2;
+        match {
+            (true) => lookup(c, lo, mid),
+            (false) => lookup(c, mid, hi),
+        }(UnicodeTables.starts(mid) > c)
+    },
+}
+
+pub properties :: u32 ->{IO} u32 {
+    (c) => UnicodeTables.props(lookup(c, 0, UnicodeTables.startsCount())),
+}
+
+boundary :: u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool -> bool {
+    (1, 2, _, _, _, _, _) => false,
+    (a, b, _, _, _, _, _) if ((a >= 1 && a <= 3) || (b >= 1 && b <= 3)) => true,
+    (9, b, _, _, _, _, _) if (b == 9 || b == 10 || b == 12 || b == 13) => false,
+    (a, b, _, _, _, _, _) if ((a == 12 || a == 10) && (b == 10 || b == 11)) => false,
+    (a, 11, _, _, _, _, _) if (a == 13 || a == 11) => false,
+    (a, b, _, _, _, _, _) if (a == 7 || b == 4 || b == 5 || b == 8) => false,
+    (_, _, 3, 1, _, _, _) => false,
+    (_, _, _, _, true, true, _) => false,
+    (6, 6, _, _, _, _, true) => false,
+    (_, _, _, _, _, _, _) => true,
+}
+
+push :: State -> u32 -> (State, bool) {
+    (Boundary(a, indic, prior, joined, odd), bits) => {
+        b := bits % 16;
+        pict := Int.bitAnd(bits, 16) != 0;
+        inc := bits / 32 % 4;
+        split := boundary(a, b, indic, inc, joined, pict, odd);
+        status := match {
+            (1) => 1,
+            (2) => indic,
+            (3) if (indic != 0) => 3,
+            (_) => 0,
+        }(inc);
+        (
+            Boundary(b, status, pict || (prior && b == 4), prior && b == 5, b == 6 && odd == false),
+            split
+        )
+    },
+}
+
+@indirect
+extern "C" part: usize -> usize -> usize -> usize ->{FFI} ();
+
+pub emit :: usize -> usize -> usize -> usize ->{FFI} () {
+    (sink, put, p, n) => unsafe { part(put, sink, p, n) },
+}
+
+@tailrec
+walk :: usize -> usize -> usize -> usize -> usize -> State ->{FFI, IO} () {
+    (_, _, _, 0, 0, _) => (),
+    (sink, put, p, 0, start, _) => emit(sink, put, start, p - start),
+    (sink, put, p, n, start, state) => match {
+        (None) => Os.stop(134),
+        (Some((c, w))) => {
+            (next, split) := push(state, properties(c));
+            head := match {
+                (true) if (p > start) => {
+                    _ := emit(sink, put, start, p - start);
+                    p
+                },
+                (_) => start,
+            }(split);
+            walk(sink, put, p + w, n - w, head, next)
+        },
+    }(Utf.scalar(p, n)),
+}
+
+pub split :: usize -> usize -> usize -> usize ->{FFI, IO} () {
+    (_, _, _, 0) => (),
+    (sink, put, p, n) => walk(sink, put, p, n, p, Boundary(0, 0, false, false, false)),
+}

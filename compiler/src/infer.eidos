@@ -1,0 +1,700 @@
+// Every expression returns the updated group state and the type at that
+// source site. Expected types guide higher-rank inputs and tuple packing.
+pub prototype :: Typing.State -> usize -> Ty.Type -> (Typing.State, Ty.Type) {
+    (state, n, hint) => {
+        (initial, expected) := Typing.open(state, hint);
+        (params, out, _) := Ty.split(expected, n);
+        (start, result) := match {
+            (true) => (initial, out),
+            (false) => Typing.fresh(initial),
+        }(Ty.quantified(out));
+        arrows(start, n, params, result, true)
+    },
+}
+
+@tailrec
+arrows :: Typing.State -> usize -> Array(Ty.Type) -> Ty.Type -> bool -> (Typing.State, Ty.Type) {
+    (state, 0, _, out, _) => (state, out),
+    (state, n, expected, out, last) => {
+        (next, e) := match {
+            (true) => Typing.fresh(state),
+            (false) => (state, Ty.pure()),
+        }(last);
+        (after, arg) := match {
+            (Some(ty)) if (Ty.quantified(ty)) => (next, ty),
+            (_) => Typing.fresh(next),
+        }(Array.get(expected, n - 1));
+        arrows(after, n - 1, expected, Ty.Arrow(arg, e, out), false)
+    },
+}
+
+infer :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node, hint) => {
+        (next, ty) := expression(scope, state, node, hint)?;
+        (after, used) := match {
+            (Ty.Forall(_, _)) => (next, ty),
+            (_) => Typing.open(next, ty),
+        }(hint);
+        Ok((Typing.fact(after, node, used), used))
+    },
+}
+
+pub value :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node) => infer(scope, state, node, Ty.Hole),
+}
+
+operator :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node) => {
+        (first, left) := value(scope, state, Kind.child(node, 0))?;
+        (second, right) := value(scope, first, Kind.child(node, 1))?;
+        op := Tree.value(node);
+        match {
+            ("orelse") => {
+                (fresh, item) := Typing.fresh(second);
+                next := Typing.unify(scope, node, fresh, Ty.Apply(Ty.Name("Option"), item), left)?;
+                alternative(scope, node, next, item, right)
+            },
+            (_) => {
+                next := Typing.unify(scope, node, second, left, right)?;
+                t := Typing.resolve(next, left);
+                match {
+                    (_) if (op == "&&" || op == "||") => Ok(
+                        (Typing.unify(scope, node, next, Ty.Name("bool"), t)?, t)
+                    ),
+                    (_) if (Array.any(x => x == op, ["==", "!=", "<", ">", "<=", ">="])) => match {
+                        (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), n)) => Ok(
+                            (next, Ty.Apply(Ty.Name("Mask"), n))
+                        ),
+                        (_) => {
+                            class := match {
+                                (true) => "Equatable",
+                                (false) => "Ordered",
+                            }(op == "==" || op == "!=");
+                            Ok((Typing.obligations(next, [Ty.Bound(class, t)]), Ty.Name("bool")))
+                        },
+                    }(t),
+                    (_) => Ok((Typing.obligations(next, [Ty.Bound("Num", t)]), t)),
+                }(())
+            },
+        }(op)
+    },
+}
+
+propagate :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, _, node) if (Typing.guard(scope)) => Err(
+        Typing.fail(scope, node, "E305", "cannot return from a guard")
+    ),
+    (scope, state, node) => {
+        (first, t) := value(scope, state, Kind.child(node, 0))?;
+        (second, container) := Typing.fresh(first);
+        (third, item) := Typing.fresh(second);
+        (fourth, other) := Typing.fresh(third);
+        solved := Result.mapError(
+            _ => Typing.fail(scope, node, "E305", "? requires Option or Result"),
+            Solve.unify(Typing.solver(fourth), Ty.Apply(container, item), t)
+        )?;
+        next := Typing.unify(
+            scope,
+            node,
+            Typing.replace(fourth, solved),
+            Typing.output(scope),
+            Ty.Apply(container, other)
+        )?;
+        Ok((Typing.note(next, Typing.Propagated(node, t)), item))
+    },
+}
+
+count :: Typing.State -> (usize, usize, usize) {
+    (Typing.State(_, b, n, e, _)) => (Array.size(b), Array.size(n), Array.size(e)),
+}
+
+universal :: Typing.Scope -> Tree.Node -> Typing.State -> usize -> Ty.Type -> Ty.Type -> Result(
+    Driver.Failure,
+    Typing.State
+) {
+    (scope, node, state, start, expected, actual) => {
+        checked := Typing.numbers(scope, start, state)?;
+        solved := Typing.constrain(
+            scope,
+            node,
+            checked,
+            Solve.argument(Typing.solver(checked), expected, actual, Typing.fixed(scope, checked))
+        )?;
+        Ok(Typing.note(solved, Typing.Explicit(expected, actual)))
+    },
+}
+
+tupleEntry :: Typing.Scope -> Array(Ty.Type) -> (Typing.State, Array(Ty.Type)) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Array(Ty.Type))
+) {
+    (scope, hints, (state, items), node) => {
+        expected := Array.get(hints, Array.size(items)) orelse Ty.Hole;
+        (_, start, _) := count(state);
+        (next, t) := infer(scope, state, node, expected)?;
+        match {
+            (Ty.Forall(_, _)) => {
+                checked := universal(scope, node, next, start, expected, t)?;
+                Ok((checked, Array.append(items, expected)))
+            },
+            (_) => Ok((next, Array.append(items, t))),
+        }(expected)
+    },
+}
+
+Call :: union { Call(Typing.State, Ty.Type, Application.Edges, Option(Array(usize))) }
+
+arrow :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type, Ty.Type, Ty.Type)
+) {
+    (scope, node, state, t, actual) => match {
+        (Ty.Arrow(x, e, y)) => Ok((state, x, e, y)),
+        (Ty.Var(_)) => {
+            (next, eff) := Typing.fresh(state);
+            (after, out) := Typing.fresh(next);
+            unified := Typing.unify(scope, node, after, t, Ty.Arrow(actual, eff, out))?;
+            Ok((unified, actual, eff, out))
+        },
+        (ty) => Err(
+            Typing.fail(
+                scope,
+                node,
+                "E201",
+                Text.concat(["cannot apply another argument to ", Ty.render(ty)])
+            )
+        ),
+    }(Typing.resolve(state, t)),
+}
+
+argument :: Typing.Scope -> Call -> Tree.Node -> Result(Driver.Failure, Call) {
+    (scope, Call(state, callee, edges, before), node) => {
+        raw := Typing.resolve(state, callee);
+        (opened, t) := Typing.open(state, raw);
+        start := match {
+            (Ty.Forall(_, _)) => Typing.fact(opened, Typed.openSite(node), t),
+            (_) => opened,
+        }(raw);
+        (_, index, _) := count(start);
+        hint := match {
+            (Ty.Arrow(x, _, _)) => x,
+            (_) => Ty.Hole,
+        }(t);
+        (after, actual) := infer(scope, start, node, hint)?;
+        (next, input, effect, out) := arrow(scope, node, after, t, actual)?;
+        match {
+            (Ty.Forall(_, _)) => {
+                checked := Typing.numbers(scope, index, next)?;
+                protected := fold(
+                    Array.append,
+                    Typing.fixed(scope, checked),
+                    Ty.variables(Typing.resolve(checked, Ty.Tuple([out, effect])))
+                );
+                (solved, pending) := Result.mapError(
+                    Typing.report(scope, node),
+                    Application.quantified(Typing.solver(checked), edges, input, actual, protected)
+                )?;
+                evidence := Typing.note(
+                    Typing.replace(checked, solved),
+                    Typing.Explicit(input, actual)
+                );
+                Ok(Call(Typing.effect(evidence, effect), out, pending, before))
+            },
+            (_) => {
+                saved := match {
+                    (None) if (Ty.isArrow(input) && Ty.variable(actual)) => Some(
+                        Typing.fixed(scope, next)
+                    ),
+                    (_) => before,
+                }(before);
+                (solved, pending) := Result.mapError(
+                    Typing.report(scope, node),
+                    Application.accept(Typing.solver(next), edges, input, actual)
+                )?;
+                Ok(Call(Typing.effect(Typing.replace(next, solved), effect), out, pending, saved))
+            },
+        }(input)
+    },
+}
+
+pub call :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Array(Tree.Node) -> usize -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node, callee, args, start) => {
+        result := Array.tryFold(
+            argument(scope),
+            Call(state, callee, Application.empty(), None),
+            args
+        )?;
+        match {
+            (Call(next, ty, edges, before)) => {
+                finished := Result.mapError(
+                    Typing.report(scope, node),
+                    Application.finish(next, start, edges, ty, Typing.fixed(scope, next), before)
+                )?;
+                Ok((finished, Typing.resolve(finished, ty)))
+            },
+        }(result)
+    },
+}
+
+method :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node) => {
+        (start, _, _) := count(state);
+        base := Kind.child(node, 0);
+        (first, receiver) := value(scope, state, base)?;
+        key := Text.concat(["#source", show(Tree.start(node))]);
+        temp := Tree.Node(Tree.Variable, Tree.start(base), Tree.end(base), key, []);
+        local := Typing.define(scope, key, Typing.Mono(receiver));
+        (next, callee) := Typing.lookup(scope, node, first, Tree.value(node))?;
+        recorded := Typing.fact(next, Typed.methodSite(node), callee);
+        call(
+            local,
+            recorded,
+            node,
+            callee,
+            Array.append(Array.drop(1, Tree.parts(node)), temp),
+            start
+        )
+    },
+}
+
+annotate :: Typing.Scope -> Tree.Node -> Typing.State -> (Typing.State, Ty.Type) {
+    (scope, node, state) => match {
+        (Some(ann)) => {
+            raw := Ty.fromNode(Kind.child(ann, 0));
+            (next, _, t) := Solve.named(Typing.solver(state), Typing.names(scope), raw);
+            (Typing.replace(state, next), t)
+        },
+        (None) => (state, Ty.Hole),
+    }(Kinds.head(node, Tree.BindingType)),
+}
+
+// Every name projected from one pure binding sees the same environment.
+// A shared requirement belongs to each projection that depends on it.
+affected :: Array(usize) -> Ty.Bound -> bool {
+    (vars, b) => Array.any(i => Array.any(j => i == j, vars), Ty.variables(Ty.subject(b))),
+}
+
+project :: Solve.Solver -> Array(usize) -> Array(Ty.Bound) -> (Typing.Scope, Array(usize)) -> Tree.Node -> (
+    Typing.Scope,
+    Array(usize)
+) {
+    (s, fixed, needs, (scope, all), node) => match {
+        (Tree.Bind, Some(Typing.Mono(t))) => {
+            ty := Solve.resolve(s, t);
+            vars := Solve.diff(Ty.variables(ty), fixed);
+            match {
+                (true) => (scope, all),
+                (false) => {
+                    local := filter(affected(vars), needs);
+                    binding := Typing.Poly(Catalog.Scheme(ty, local), fixed);
+                    (Typing.define(scope, Tree.value(node), binding), fold(Array.append, all, vars))
+                },
+            }(Array.isEmpty(vars))
+        },
+        (_, _) => fold(project(s, fixed, needs), (scope, all), Tree.parts(node)),
+    }(Tree.form(node), Typing.local(scope, Tree.value(node))),
+}
+
+generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> (usize, usize, usize) -> (
+    Typing.Scope,
+    Typing.State
+) {
+    (outer, inner, Typing.State(s, bs, nums, e, f), pattern, (b, n, c)) => {
+        state := Typing.State(s, bs, nums, e, f);
+        effects := Ty.row([], map(Solve.resolve(s), Array.drop(c, e)));
+        match {
+            (false) => (inner, state),
+            (true) => {
+                fixed := fold(
+                    Array.append,
+                    Typing.fixed(outer, state),
+                    Array.flatMap(
+                        match {
+                            (Numbers.Literal(_, v)) => Ty.variables(Solve.resolve(s, v)),
+                        },
+                        Array.drop(n, nums)
+                    )
+                );
+                required := map(Constraints.resolve(s), Array.drop(b, bs));
+                (scope, vars) := project(s, fixed, required, (inner, []), pattern);
+                shared := filter(x => affected(vars, x) == false, required);
+                (scope, Typing.State(s, fold(Array.append, Array.take(b, bs), shared), nums, e, f))
+            },
+        }(effects == Ty.pure())
+    },
+}
+
+binding :: (Typing.Scope, Typing.State) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.Scope, Typing.State)
+) {
+    ((scope, state), node) => {
+        pattern := Kind.child(node, 0);
+        body := Kind.child(node, Array.size(Tree.parts(node)) - 1);
+        start := count(state);
+        (begin, index, _) := start;
+        (first, hint) := annotate(scope, node, state);
+        (next, ty) := infer(scope, first, body, hint)?;
+        (checked, t) := match {
+            (Ty.Hole) => Ok((next, ty)),
+            (Ty.Forall(_, _)) => Ok((universal(scope, body, next, index, hint, ty)?, hint)),
+            (_) => {
+                (s, edges) := Result.mapError(
+                    Typing.report(scope, body),
+                    Application.accept(Typing.solver(next), Application.empty(), hint, ty)
+                )?;
+                constrained := Application.finish(
+                    Typing.replace(next, s),
+                    begin,
+                    edges,
+                    Ty.unit(),
+                    Typing.fixed(scope, state),
+                    None
+                );
+                Ok((Result.mapError(Typing.report(scope, body), constrained)?, hint))
+            },
+        }(hint)?;
+        (inner, bound) := Patterns.bind(scope, checked, node, [pattern], [t])?;
+        Ok(generalize(scope, inner, bound, pattern, start))
+    },
+}
+
+effects :: Typing.State -> Array(Ty.Type) {
+    (Typing.State(_, _, _, e, _)) => e,
+}
+
+reset :: Typing.State -> Array(Ty.Type) -> Typing.State {
+    (Typing.State(s, b, n, _, f), e) => Typing.State(s, b, n, e, f),
+}
+
+guard :: Typing.Scope -> Typing.State -> Tree.Node -> Result(Driver.Failure, Typing.State) {
+    (scope, state, branch) => match {
+        (None) => Ok(state),
+        (Some(node)) => {
+            inner := Typing.returning(scope, Typing.output(scope), true);
+            (next, t) := value(inner, reset(state, []), Kind.child(node, 0))?;
+            checked := Typing.unify(inner, node, next, Ty.Name("bool"), t)?;
+            pure := Array.tryFold(
+                fn(s, e) {
+                    Typing.constrain(scope, node, s, Solve.rows(Typing.solver(s), e, Ty.pure()))
+                },
+                checked,
+                effects(checked)
+            )?;
+            Ok(reset(pure, effects(state)))
+        },
+    }(Kinds.head(branch, Tree.Guard))
+}
+
+body :: Typing.Scope -> Array(Ty.Type) -> Ty.Type -> bool -> (
+    Typing.State,
+    Application.Edges,
+    Ty.Type
+) -> Tree.Node -> Result(Driver.Failure, (Typing.State, Application.Edges, Ty.Type)) {
+    (scope, params, out, declared, (state, edges, prev), branch) => {
+        patterns := Tree.parts(Kind.child(branch, 0));
+        (inside, first) := Patterns.bind(
+            Typing.returning(scope, out, false),
+            state,
+            branch,
+            patterns,
+            params
+        )?;
+        checked := guard(inside, first, branch)?;
+        expr := Kind.child(branch, Array.size(Tree.parts(branch)) - 1);
+        (_, start, _) := count(checked);
+        (next, t) := infer(inside, checked, expr, out)?;
+        match {
+            (Ty.Forall(_, _)) => Ok((universal(inside, expr, next, start, out, t)?, edges, prev)),
+            (_) if (declared == false && prev == Ty.Hole) => Ok((next, edges, t)),
+            (_) if (declared == false) => {
+                (s, joined) := Result.mapError(
+                    Typing.report(inside, expr),
+                    Join.combine(Typing.solver(next), Typing.fixed(inside, next), true, prev, t)
+                )?;
+                Ok((Typing.replace(next, s), edges, joined))
+            },
+            (_) => {
+                (solved, pending) := Result.mapError(
+                    Typing.report(inside, expr),
+                    Application.accept(Typing.solver(next), edges, out, t)
+                )?;
+                Ok((Typing.replace(next, solved), pending, prev))
+            },
+        }(out)
+    },
+}
+
+inferEffects :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> bool -> Result(
+    Driver.Failure,
+    Typing.State
+) {
+    (scope, node, state, expected, declared) => {
+        actual := Ty.row([], map(Typing.resolve(state), effects(state)));
+        target := Typing.resolve(state, expected);
+        (labels, tails) := Ty.effects(actual);
+        (allowed, open) := Ty.effects(target);
+        match {
+            (_) if (declared && Solve.subset(actual, target)) => Ok(state),
+            (Ty.Var(_)) => Typing.unify(
+                scope,
+                node,
+                state,
+                target,
+                Ty.row(labels, Solve.diff(tails, [target]))
+            ),
+            (_) if (Array.isEmpty(Solve.diff(labels, allowed)) == false) => Err(
+                Typing.fail(
+                    scope,
+                    node,
+                    "E304",
+                    Text.concat(["effects ", Ty.render(actual), " exceed ", Ty.render(target)])
+                )
+            ),
+            (_) => Array.tryFold(
+                fn(current, t) {
+                    Typing.unify(scope, node, current, t, Array.get(open, 0) orelse target)
+                },
+                state,
+                tails
+            ),
+        }(target)
+    },
+}
+
+prefix :: Ty.Type -> usize -> bool {
+    (_, n) if (n <= 1) => true,
+    (Ty.Arrow(_, e, r), n) => e == Ty.pure() && prefix(r, n - 1),
+    (_, _) => false,
+}
+
+pub arms :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> bool -> Result(
+    Driver.Failure,
+    Typing.State
+) {
+    (scope, state, node, sig, declared) => {
+        branches := Catalog.branches(node);
+        arity := Catalog.arity(node);
+        (params, out, fx) := Ty.split(sig, arity);
+        match {
+            (_) if (Array.size(params) != arity) => Err(
+                Typing.fail(scope, node, "E101", "more patterns than arrow inputs")
+            ),
+            (_) if (prefix(sig, arity) == false) => Err(
+                Typing.fail(scope, node, "E304", "partial application cannot run the body")
+            ),
+            (_) => {
+                (inferred, links, common) := Array.tryFold(
+                    body(scope, params, out, declared),
+                    (reset(state, []), Application.empty(), Ty.Hole),
+                    branches
+                )?;
+                next := match {
+                    (Ty.Hole) => Ok(inferred),
+                    (_) => Typing.unify(scope, node, inferred, out, common),
+                }(common)?;
+                (start, _, _) := count(state);
+                remaining := match {
+                    (true) => Ty.unit(),
+                    (false) => out,
+                }(declared);
+                result := Application.finish(
+                    next,
+                    start,
+                    links,
+                    remaining,
+                    Typing.fixed(scope, state),
+                    None
+                );
+                joined := Result.mapError(Typing.report(scope, node), result)?;
+                finished := inferEffects(scope, node, joined, fx, declared)?;
+                dead := Patterns.coverage(
+                    scope,
+                    node,
+                    branches,
+                    map(Typing.resolve(finished), params)
+                )?;
+                noted := fold(
+                    fn(acc, branch) {
+                        bodyNode := Kind.child(branch, Array.size(Tree.parts(branch)) - 1);
+                        Typing.note(acc, Typing.Unreachable(Tree.start(bodyNode)))
+                    },
+                    finished,
+                    dead
+                );
+                Ok(reset(noted, effects(state)))
+            },
+        }(())
+    },
+}
+
+intrinsic :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node) if (Tree.value(node) == "eval" && Array.size(Tree.parts(node)) == 1) => {
+        expr := Kind.child(node, 0);
+        (next, t) := value(scope, reset(state, []), expr)?;
+        captured := Array.find(
+            name => match {
+                (None) => false,
+                (Some(_)) => true,
+            }(Typing.local(scope, name)),
+            Groups.references([], [], expr)
+        );
+        match {
+            (Some(name)) => Err(
+                Typing.fail(
+                    scope,
+                    node,
+                    "E504",
+                    Text.concat(["constant expression captures runtime binding ", name])
+                )
+            ),
+            (None) => {
+                checked := Array.tryFold(
+                    fn(s, e) { Typing.unify(scope, node, s, e, Ty.pure()) },
+                    next,
+                    effects(next)
+                )?;
+                Ok((reset(checked, effects(state)), t))
+            },
+        }(captured)
+    },
+    (scope, state, node) if (Tree.value(node) == "typeName" && Array.size(Tree.parts(node)) == 1) => {
+        (next, _) := value(scope, state, Kind.child(node, 0))?;
+        Ok((next, Ty.Name("Text")))
+    },
+    (scope, state, node) if (Tree.value(node) == "pack" && Array.size(Tree.parts(node)) == 2) => {
+        name := Tree.value(Kind.child(node, 0));
+        (next, t) := value(scope, state, Kind.child(node, 1))?;
+        world := Typing.world(scope);
+        _ := Result.mapError(
+            Typing.fail(scope, node, "E301"),
+            Kinds.dynamic(Catalog.kinds(world), name)
+        )?;
+        match {
+            (None) => Err(Typing.fail(scope, node, "E301", "unknown dynamic protocol")),
+            (Some(p)) => {
+                param := Tree.value(
+                    Kinds.head(Library.node(p), Tree.Parameter) orelse Library.node(p)
+                );
+                env := Dict.insert(Dict.empty(), param, t);
+                all := Array.flatMap(Ty.requires, Catalog.methods(p));
+                needs := map(b => Ty.condition(name, t, Ty.mapBound(Ty.substitute(env), b)), all);
+                obligations := fold(Array.append, [Ty.Bound(name, t)], needs);
+                Ok((Typing.obligations(next, obligations), Ty.applied("dyn", [Ty.Name(name)])))
+            },
+        }(Instances.protocolDecl(world, name))
+    },
+    (scope, _, node) => Err(
+        Typing.fail(scope, node, "E502", "macro expansion required before inference")
+    ),
+}
+
+alternative :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (_, _, state, Ty.Hole, t) => Ok((state, t)),
+    (scope, node, state, left, right) => {
+        result := Join.combine(Typing.solver(state), Typing.fixed(scope, state), true, left, right);
+        (s, ty) := Result.mapError(Typing.report(scope, node), result)?;
+        Ok((Typing.replace(state, s), ty))
+    },
+}
+
+element :: Typing.Scope -> (Typing.State, Ty.Type) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, (state, expected), item) => {
+        (next, t) := value(scope, state, item)?;
+        alternative(scope, item, next, expected, t)
+    },
+}
+
+expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node, hint) => {
+        items := Tree.parts(node);
+        name := Tree.value(node);
+        match {
+            (Tree.Literal) => Ok(Typing.literal(state, node)),
+            (Tree.Variable) => Typing.lookup(scope, node, state, name),
+            (Tree.Infix) => operator(scope, state, node),
+            (Tree.Try) => propagate(scope, state, node),
+            (Tree.Unsafe) => infer(scope, state, Kind.child(node, 0), hint),
+            (Tree.Tuple) => {
+                hints := match {
+                    (Ty.Tuple(xs)) => xs,
+                    (_) => [],
+                }(hint);
+                (next, types) := Array.tryFold(tupleEntry(scope, hints), (state, []), items)?;
+                Ok((next, Ty.Tuple(types)))
+            },
+            (Tree.ArrayLiteral) => {
+                (after, item) := match {
+                    (true) => Ok(Typing.fresh(state)),
+                    (false) => Array.tryFold(element(scope), (state, Ty.Hole), items),
+                }(Array.isEmpty(items))?;
+                Ok((after, Ty.applied("Array", [item])))
+            },
+            (Tree.Negate) => {
+                (next, t) := value(scope, state, Kind.child(node, 0))?;
+                Ok((Typing.obligations(next, [Ty.Bound("Num", t)]), t))
+            },
+            (Tree.Call) => {
+                (start, _, _) := count(state);
+                (next, callee) := value(scope, state, Kind.child(node, 0))?;
+                call(scope, next, node, callee, Array.drop(1, items), start)
+            },
+            (Tree.MethodCall) => method(scope, state, node),
+            (Tree.Block) => {
+                n := Array.size(items) - 1;
+                (inner, next) := Array.tryFold(binding, (scope, state), Array.take(n, items))?;
+                infer(inner, next, Kind.child(node, n), hint)
+            },
+            (Tree.Lambda) => {
+                (next, sig) := prototype(state, Catalog.arity(node), hint);
+                finished := arms(scope, next, node, sig, false)?;
+                Ok((finished, Typing.resolve(finished, sig)))
+            },
+            (Tree.TypedCall) => ByValue.expand(scope, state, node, Typing.stage(scope)),
+            (Tree.MacroCall) => intrinsic(scope, state, node),
+            (Tree.Quote) if (Library.origin(Typing.decl(scope)) == Library.Prepared) => {
+                next := Array.tryFold(
+                    fn(s, name) {
+                        x := Tree.Node(Tree.Variable, Tree.start(node), Tree.end(node), name, []);
+                        (after, t) := value(scope, s, x)?;
+                        Typing.unify(scope, node, after, t, Quotes.expr())
+                    },
+                    state,
+                    Quotes.names(node)
+                )?;
+                Ok((next, Quotes.expr()))
+            },
+            (_) => Err(Typing.fail(scope, node, "E502", "syntax object outside macro")),
+        }(Tree.form(node))
+    },
+}

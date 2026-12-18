@@ -1,0 +1,44 @@
+wide :: Text -> Result(Int.ParseError, i257) {
+    (s) => Int.parse(s),
+}
+
+sample :: () {
+    x := Result.toOption(wide("123456789123456789123456789123456789"))?;
+    y := Result.toOption(wide("-9999999999999"))?;
+    f := Result.toOption(Json.parse("4.9406564584124654e-324"))?;
+    g := Result.toOption(Json.parse("-1.40129846e-45"))?;
+    text := Unicode.normalize(Unicode.NFC, "á한");
+    raw := Text.bytes(Text.replace("", "👩‍💻", text));
+    packed := Result.toOption(Compression.compress(Compression.Gzip, raw))?;
+    decoded := Result.toOption(Compression.decompress(Compression.Gzip, Array.size(raw), packed))?;
+    zone := TimeZone.named("America/New_York")?;
+    locale := Locale.named("en_US")?;
+    date := Result.toOption(Calendar.date(2026, 3, 4))?;
+    Some(
+        x / y * y + x % y == x && show(x) == "123456789123456789123456789123456789" && show(
+            Result.toOption(Json.asF64(f))?
+        ) == "5e-324" && show(Result.toOption(Json.asF32(g))?) == "-1e-45" && text == "á한" && decoded == raw && Array.size(
+            Unicode.graphemes(Text.fromBytes(raw)?)
+        ) == 5 && Unicode.toLower("ΟΣ") == "ος" && Text.fromBytes([192, 128]) == None && TimeZone.offsetAt(
+            zone,
+            1710053999999
+        ) == -18000 && TimeZone.offsetAt(zone, 1710054000000) == -14400 && Locale.integer(
+            locale,
+            123456789
+        ) == "123,456,789" && Locale.shortDate(locale, date) == "3/4/26" && Locale.ordinal(
+            locale,
+            Decimal.fromInt(23)
+        ) == Locale.Few
+    )
+}
+
+main :: () {
+    passed := sample();
+    _ := println(passed);
+    Process.status(
+        match {
+            (Some(true)) => 0,
+            (_) => 1,
+        }(passed)
+    )
+}

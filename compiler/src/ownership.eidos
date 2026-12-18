@@ -1,0 +1,115 @@
+// Last uses transfer a value. Earlier uses duplicate it. Schedule
+// backwards from each exit so the two outgoing edges can drop different
+// sets of values even if both eventually lead to the same continuation.
+Plan :: union { Plan(Dict.Map(usize, Set.Set(usize)), Dict.Map(usize, Ir.Block)) }
+
+consume :: Set.Set(usize) -> Ir.Operand -> (Set.Set(usize), Ir.Operand) {
+    (live, value) => {
+        r := Ir.reg(value);
+        match {
+            (true) => (live, Ir.Dup(r)),
+            (false) => (Set.insert(live, r), Ir.Take(r)),
+        }(Set.contains(live, r))
+    },
+}
+
+arguments :: Set.Set(usize) -> Array(Ir.Operand) -> (Set.Set(usize), Array(Ir.Operand)) {
+    (live, values) => {
+        (next, args) := fold(
+            fn(pair, value) {
+                (before, rev) := pair;
+                (after, v) := consume(before, value);
+                (after, Array.append(rev, v))
+            },
+            (live, []),
+            Array.reverse(values)
+        );
+        (next, Array.reverse(args))
+    },
+}
+
+incoming :: Dict.Map(usize, Set.Set(usize)) -> Ir.Edge -> (Set.Set(usize), Ir.Edge) {
+    (needs, Ir.Edge(id, args, _)) => {
+        (live, values) := arguments(Dict.get(needs, id) orelse Set.empty(), args);
+        (live, Ir.Edge(id, values, []))
+    },
+}
+
+discard :: Ir.Edge -> Set.Set(usize) -> Ir.Edge {
+    (Ir.Edge(id, args, _), drops) => Ir.Edge(id, args, Set.toArray(drops)),
+}
+
+outgoing :: Dict.Map(usize, Set.Set(usize)) -> Ir.End -> (Set.Set(usize), Ir.End) {
+    (_, Ir.Return(x)) => (Set.insert(Set.empty(), Ir.reg(x)), Ir.Return(Ir.Take(Ir.reg(x)))),
+    (needs, Ir.Jump(edge)) => {
+        (live, next) := incoming(needs, edge);
+        (live, Ir.Jump(next))
+    },
+    (needs, Ir.Branch(test, value, a, b)) => {
+        (yes, left) := incoming(needs, a);
+        (no, right) := incoming(needs, b);
+        l := discard(left, Set.difference(no, yes));
+        r := discard(right, Set.difference(yes, no));
+        (all, v) := consume(Set.unite(yes, no), value);
+        (all, Ir.Branch(test, v, l, r))
+    },
+    (_, term) => (Set.empty(), term),
+}
+
+storage :: Set.Set(usize) -> Ir.Op -> (Set.Set(usize), Ir.Op) {
+    (live, Ir.Construct(tag, Some(x))) => {
+        (next, value) := consume(live, x);
+        (next, Ir.Construct(tag, Some(value)))
+    },
+    (live, op) => (live, op),
+}
+
+instruction :: (Set.Set(usize), Array(Ir.Instruction)) -> Ir.Instruction -> (
+    Set.Set(usize),
+    Array(Ir.Instruction)
+) {
+    ((live, rev), Ir.Instruction(at, dst, op, args, _)) => {
+        unused := Set.contains(live, dst) == false;
+        (before, action) := storage(Set.remove(live, dst), op);
+        (next, values) := arguments(before, args);
+        (next, Array.append(rev, Ir.Instruction(at, dst, action, values, unused)))
+    },
+}
+
+block :: Ir.Body -> Plan -> usize -> Plan {
+    (body, Plan(needs, blocks), id) => {
+        current := Ir.block(body, id);
+        (live, term) := outgoing(needs, Ir.end(current));
+        (entry, code) := fold(instruction, (live, []), Array.reverse(Ir.code(current)));
+        params := Ir.params(current);
+        drops := filter(r => Set.contains(entry, r) == false, params);
+        required := fold(Set.remove, entry, params);
+        next := Ir.Block(params, drops, Array.reverse(code), term);
+        Plan(Dict.insert(needs, id, required), Dict.insert(blocks, id, next))
+    },
+}
+
+pub schedule :: Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (body) => {
+        order := Flow.order(body)?;
+        plan := fold(block(body), Plan(Dict.empty(), Dict.empty()), Array.reverse(order));
+        match {
+            (Plan(needs, blocks)) if (Set.isEmpty(Dict.get(needs, 0) orelse Set.empty())) => Ok(
+                Ir.replace(body, Dict.values(blocks))
+            ),
+            (_) => Err(Ir.bad(body, "unbound register at entry")),
+        }(plan)
+    },
+}
+
+pub liveOut :: Ir.Body -> Array(usize) -> Array(Set.Set(usize)) {
+    (body, order) => match {
+        (Plan(needs, _)) => map(
+            fn(b) {
+                (live, _) := outgoing(needs, Ir.end(b));
+                live
+            },
+            Ir.blocks(body)
+        ),
+    }(fold(block(body), Plan(Dict.empty(), Dict.empty()), Array.reverse(order))),
+}

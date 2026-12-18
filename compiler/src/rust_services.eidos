@@ -1,0 +1,218 @@
+// These expressions are emitted only in explicit compatibility builds.
+// The default compiler and runtime never link the optional Rust services.
+errors :: RustTypes.Context -> Ty.Type -> Text -> Array(Text) -> Text {
+    (ctx, out, moduleName, names) => {
+        err := RustTypes.nth(out, 0);
+        arms := map(
+            fn(n) {
+                (pattern, arg) := match {
+                    ("InvalidUtf8") => ("(i)", "i"),
+                    (_) => ("", ""),
+                }(n);
+                Text.concat(
+                    [
+                        moduleName,
+                        "::Failure::",
+                        n,
+                        pattern,
+                        "=>",
+                        RustTypes.variant(ctx, err, n),
+                        "(",
+                        arg,
+                        ")"
+                    ]
+                )
+            },
+            names
+        );
+        Text.concat(["|e|match e{", Text.join(",", arms), "}"])
+    },
+}
+
+system :: RustTypes.Context -> Ty.Type -> i32 -> Text {
+    (ctx, out, n) => {
+        mapper := errors(
+            ctx,
+            out,
+            "system",
+            [
+                "InvalidName",
+                "InvalidPath",
+                "NotFound",
+                "AlreadyExists",
+                "PermissionDenied",
+                "InvalidEncoding",
+                "NotDirectory",
+                "NotEmpty",
+                "Unavailable",
+                "Other",
+                "InvalidArgument"
+            ]
+        );
+        input := match {
+            (1) => "\"\"",
+            (_) => "&x",
+        }(n);
+        result := match {
+            (_) if (n < 3 || n == 7 || n == 8) => "output",
+            (_) if (n == 6 || n == 11) => "code",
+            (_) => "()",
+        }(n);
+        Text.concat(
+            [
+                "{let mut output=String::new();system::request(system::Action::by_code(",
+                show(n),
+                ").unwrap(),",
+                input,
+                ",|s|output.push_str(s)).map(|code|",
+                result,
+                ").map_err(",
+                mapper,
+                ")}"
+            ]
+        )
+    },
+}
+
+file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
+    (ctx, key, out) => {
+        mapper := errors(
+            ctx,
+            out,
+            "file_io",
+            [
+                "InvalidPath",
+                "NotFound",
+                "AlreadyExists",
+                "PermissionDenied",
+                "OpenFailed",
+                "InvalidCount",
+                "ReadFailed",
+                "InvalidUtf8",
+                "WriteFailed",
+                "CloseFailed"
+            ]
+        );
+        wrap := fn(call) { Some(Text.concat([call, ".map_err(", mapper, ")"])) };
+        match {
+            (n) if (Text.startsWith("File.tryWith", n)) => {
+                mode := Text.slice(n, 12, Text.byteLength(n)) orelse "";
+                Some(
+                    Text.concat(
+                        [
+                            "file_io::open(&x,file_io::Mode::",
+                            mode,
+                            ").map_err(",
+                            mapper,
+                            ").and_then(|file|{let answer=y.call(file.clone());let closed=file_io::close(file).map_err(",
+                            mapper,
+                            ");answer.and_then(|v|closed.map(|_|v))})"
+                        ]
+                    )
+                )
+            },
+            ("File.tryReadText") => wrap("file_io::try_read_text(&x)"),
+            ("File.tryReadBytes") => wrap("file_io::try_read_bytes(&x,y).map(Arc::new)"),
+            ("File.tryWriteText") => wrap("file_io::try_write_bytes(&x,y.as_bytes())"),
+            ("File.tryWriteBytes") => wrap("file_io::try_write_bytes(&x,&y)"),
+            ("File.tryFoldBytes") => Some(
+                Text.concat(
+                    [
+                        "file_io::try_fold_bytes(&x,y,|s,bytes|z.call(s).call(Arc::new(bytes)),w,",
+                        mapper,
+                        ")"
+                    ]
+                )
+            ),
+            (n) if (Text.startsWith("File.with", n)) => {
+                mode := match {
+                    ("File.withRead") => "open",
+                    ("File.withCreate") => "create_new",
+                    (_) => "create",
+                }(n);
+                Some(
+                    Text.concat(
+                        [
+                            "std::fs::File::",
+                            mode,
+                            "(x).ok().map(|file|y.call(Arc::new(std::sync::Mutex::new(file))))"
+                        ]
+                    )
+                )
+            },
+            ("File.readText") => Some(
+                "{use std::io::Read;let mut text=String::new();let result=x.lock().unwrap().read_to_string(&mut text);result.ok().map(|_|text)}"
+            ),
+            ("File.readBytes") => Some("file_io::read_bytes(&x,y).map(Arc::new)"),
+            ("File.foldBytes") => Some(
+                "file_io::fold_bytes(&x,y,|s,bytes|Ok::<_,std::convert::Infallible>(z.call(s).call(Arc::new(bytes))),w).unwrap()"
+            ),
+            ("File.writeText") => Some("file_io::write_bytes(&x,y.as_bytes())"),
+            ("File.writeBytes") => Some("file_io::write_bytes(&x,&y)"),
+            (_) => None,
+        }(key)
+    },
+}
+
+pub call :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
+    (ctx, k, out) => match {
+        (_, Some(n)) => Some(system(ctx, out, n)),
+        (n, _) if (Text.startsWith("File.", n)) => file(ctx, n, out),
+        ("Callback.register", _) => Some(
+            Text.concat(["<", RustTypes.ty(ctx, RustTypes.nth(out, 0)), ">::register(x)"])
+        ),
+        ("Callback.invoke", _) => Some("x.invoke(y)"),
+        ("Callback.unregister", _) => Some("x.unregister()"),
+        ("Process.id", _) => Some("std::process::id()"),
+        ("Thread.sleepMillis", _) => Some(
+            "std::thread::sleep(std::time::Duration::from_millis(x as u64))"
+        ),
+        ("Cpu.spinHint", _) => Some("std::hint::spin_loop()"),
+        ("Cpu.memoryBarrier", _) => Some(
+            "std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst)"
+        ),
+        ("Random.systemSeed", _) => Some("random::seed()"),
+        ("Clock.unixMillis", _) => Some("clock::read(false).map(|n|n as i64)"),
+        ("Clock.monotonicNanos", _) => Some("clock::read(true)"),
+        ("Console.readBytes", _) => Some("file_io::console_read(x).map(Arc::new)"),
+        ("Console.writeBytes", _) => Some("file_io::console_write(false,&x)"),
+        ("Console.errorBytes", _) => Some("file_io::console_write(true,&x)"),
+        ("Async.create", _) => Some(
+            "Arc::new((std::sync::Mutex::new(Some(x)),std::sync::Condvar::new()))"
+        ),
+        ("Async.word", _) => Some(
+            "{let mut slot=x.0.lock().unwrap();let old=slot.unwrap();*slot=Some(match y{0=>old,1=>z,2=>old.wrapping_add(z),3=>if z==old{w}else{old},4=>{x.1.notify_all();old.wrapping_add(1)},_=>unreachable!()});old}"
+        ),
+        ("Async.park", _) => Some(
+            "{let slot=x.0.lock().unwrap();if *slot==Some(y){drop(x.1.wait_timeout(slot,std::time::Duration::from_millis(z as u64)).unwrap());}}"
+        ),
+        ("Async.change", _) => Some(
+            "{let mut guard=x.0.lock().unwrap();let (next,answer)=y.call(guard.take().unwrap());*guard=Some(next);answer}"
+        ),
+        ("Async.pause", _) => Some("std::thread::sleep(std::time::Duration::from_millis(1))"),
+        ("Async.fork", _) => Some(
+            "std::thread::scope(|s|{let child=std::thread::Builder::new().spawn_scoped(s,move ||x.call(())).ok()?;let answer=y.call(());child.join().unwrap_or_else(|e|std::panic::resume_unwind(e));Some(answer)})"
+        ),
+        ("Parallel.join", _) => Some("parallel::join(move ||x.call(()),move ||y.call(()))"),
+        ("Net.request", _) => Some(
+            "{let mut out=vec![0u8;net::capacity(x,b)];let reply=net::Request{mode:x,handle:y,host:&z,port:w,ms:a,limit:b,data:&c}.run(&mut out);out.truncate(reply.used);(reply.code,reply.number,reply.peer.text().to_owned(),Arc::new(out))}"
+        ),
+        ("Locale.resolve", _) => Some("locales_core::resolve(&x)"),
+        ("Locale.category", _) => Some("locales_core::category(x,y,&z)"),
+        ("Locale.render", _) => Some(
+            "{let mut out=String::new();locales_core::render(x,y,&z,|part|out.push_str(part));out}"
+        ),
+        ("TimeZone.resolve", _) => Some("zones_core::resolve(&x)"),
+        ("TimeZone.namedOffset", _) => Some("zones_core::offset(x,y)"),
+        ("Compression.run", _) => Some(
+            "match deflate::plan(x,&z,y).and_then(|n|{let mut out=vec![0u8;n];deflate::run(x,&z,&mut out).map(|_|out)}){Ok(out)=>(0i32,0usize,Arc::new(out)),Err((status,offset))=>(status,offset,Arc::new(Vec::<u8>::new()))}"
+        ),
+        ("Unicode.transform", _) => Some(
+            "{let mut work=vec![0;unicode_core::workspace(x,&y)];unicode_core::convert(x,&y,&mut work).to_owned()}"
+        ),
+        ("Unicode.graphemes", _) => Some(
+            "Arc::new(unicode_core::graphemes(&x).map(str::to_owned).collect::<Vec<_>>())"
+        ),
+        (_, _) => None,
+    }(k, LlvmSystem.action(k)),
+}

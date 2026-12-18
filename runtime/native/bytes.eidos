@@ -1,0 +1,91 @@
+// The compiler can lower aggregate moves to these symbols. Volatile
+// bytes stop loop idiom recognition from making them call themselves.
+@platform
+extern "C" eidos_volatile_read: usize ->{FFI} u8;
+
+@platform
+extern "C" eidos_volatile_write: usize -> u8 ->{FFI} ();
+
+@tailrec
+transfer :: usize -> usize -> usize -> bool ->{FFI} () {
+    (_, _, 0, _) => (),
+    (dst, src, n, true) => unsafe {
+        _ := eidos_volatile_write(dst + n - 1, eidos_volatile_read(src + n - 1));
+        transfer(dst, src, n - 1, true)
+    },
+    (dst, src, n, false) => unsafe {
+        _ := eidos_volatile_write(dst, eidos_volatile_read(src));
+        transfer(dst + 1, src + 1, n - 1, false)
+    },
+}
+
+@export
+@noalloc
+pub memcpy :: usize -> usize -> usize ->{FFI} usize {
+    (dst, src, n) => {
+        _ := transfer(dst, src, n, false);
+        dst
+    },
+}
+
+@export
+@noalloc
+pub memmove :: usize -> usize -> usize ->{FFI} usize {
+    (dst, src, n) => {
+        _ := transfer(dst, src, n, dst > src);
+        dst
+    },
+}
+
+@tailrec
+fill :: usize -> u8 -> usize ->{FFI} () {
+    (_, _, 0) => (),
+    (dst, b, n) => unsafe {
+        _ := eidos_volatile_write(dst, b);
+        fill(dst + 1, b, n - 1)
+    },
+}
+
+@export
+@noalloc
+pub memset :: usize -> i32 -> usize ->{FFI} usize {
+    (dst, b, n) => {
+        _ := fill(dst, Int.wrapCast(b), n);
+        dst
+    },
+}
+
+diff :: u8 -> u8 -> i32 {
+    (a, b) => Int.wrapCast(a) - Int.wrapCast(b),
+}
+
+@export
+@noalloc
+@tailrec
+pub memcmp :: usize -> usize -> usize ->{FFI} i32 {
+    (_, _, 0) => 0,
+    (a, b, n) => match {
+        (0) => memcmp(a + 1, b + 1, n - 1),
+        (d) => d,
+    }(unsafe { diff(eidos_volatile_read(a), eidos_volatile_read(b)) }),
+}
+
+@export
+@noalloc
+pub bcmp :: usize -> usize -> usize ->{FFI} i32 {
+    (a, b, n) => memcmp(a, b, n),
+}
+
+@tailrec
+length :: usize -> usize ->{FFI} usize {
+    (p, n) => match {
+        (0) => n,
+        (_) => length(p, n + 1),
+    }(unsafe { eidos_volatile_read(p + n) }),
+}
+
+@export
+@noalloc
+pub strlen :: usize ->{FFI} usize {
+    (p) => length(p, 0),
+}

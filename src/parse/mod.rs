@@ -2,6 +2,7 @@ mod decl;
 mod expr;
 mod format;
 pub(crate) mod index;
+mod lex;
 mod relocate;
 pub use format::format_source;
 mod tokens;
@@ -11,20 +12,7 @@ use logos::Logos;
 use std::boxed::Box as B;
 pub(crate) use tokens::Tokens;
 
-#[derive(Logos, Debug, PartialEq)]
-#[logos(skip r"[ \t\r\n]+")]
-enum Lex {
-    #[regex(r"//[^\r\n]*", allow_greedy = true)]
-    Comment,
-    #[regex(r"[a-zA-Z_][a-zA-Z_0-9]*")]
-    Id,
-    #[regex(r"[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")]
-    Number,
-    #[regex(r#""([^"\\\r\n]|\\["\\nrt0])*""#)]
-    Text,
-    #[regex(r"::|:=|->|=>|<-|==|!=|<=|>=|&&|\|\||\.\.|[-+*/%(),.;:=<>{}\[\]@?!$|]")]
-    Symbol,
-}
+use lex::Lex;
 #[derive(Clone, Copy)]
 struct Token<'a> {
     at: usize,

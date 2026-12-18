@@ -1,0 +1,209 @@
+// Each 64 KiB mapping starts with a 48-byte page header. A live
+// allocation carries a 16-byte prefix [owner page, requested length].
+// A free block uses its first word as a link. Only non-full pages are
+// indexed. The shared lock protects the index and all page metadata.
+@storage(96, 16)
+index :: () ->{IO} usize;
+
+head :: usize ->{IO} usize {
+    (class) => unsafe { index() } + 8 + class * 8,
+}
+
+@tailrec
+classOf :: usize -> usize -> usize -> usize {
+    (total, stride, level) if (total <= stride) => level,
+    (total, stride, level) => classOf(total, stride * 2, level + 1),
+}
+
+stride :: usize -> usize {
+    (class) => Int.shiftLeft(32, Int.wrapCast(class)),
+}
+
+insert :: usize ->{IO} () {
+    (page) => {
+        slot := head(Ram.word(page + 32));
+        old := Ram.word(slot);
+        _ := Ram.putWord(page, old);
+        _ := Ram.putWord(page + 8, 0);
+        _ := match {
+            (0) => (),
+            (_) => Ram.putWord(old + 8, page),
+        }(old);
+        Ram.putWord(slot, page)
+    },
+}
+
+// Scoped heap memory is always zeroed, including reused blocks. Pages
+// returned directly by the operating system are already zero-filled.
+@export
+pub eidos_reserve :: usize -> u32 ->{FFI, IO} usize {
+    (0, _) => 0,
+    (n, _) if (n > 9223372036854775807) => 0,
+    (n, 0) => match {
+        (0) => 0,
+        (p) => Bytes.memset(p, 0, n),
+    }(allocate(n)),
+    (n, _) => Os.mapPages(n),
+}
+
+@export
+pub eidos_release :: usize -> usize -> u32 ->{FFI, IO} () {
+    (0, _, _) => (),
+    (p, _, 0) => release(p),
+    (p, n, _) => Os.unmap(p, n),
+}
+
+unlink :: usize ->{IO} () {
+    (page) => {
+        next := Ram.word(page);
+        prev := Ram.word(page + 8);
+        _ := match {
+            (0) => Ram.putWord(head(Ram.word(page + 32)), next),
+            (_) => Ram.putWord(prev, next),
+        }(prev);
+        match {
+            (0) => (),
+            (_) => Ram.putWord(next + 8, prev),
+        }(next)
+    },
+}
+
+@tailrec
+slots :: usize -> usize -> usize -> usize ->{IO} usize {
+    (_, _, 0, last) => last,
+    (p, step, count, last) => {
+        _ := Ram.putWord(p, last);
+        slots(p + step, step, count - 1, p)
+    },
+}
+
+create :: usize ->{FFI, IO} usize {
+    (class) => match {
+        (0) => 0,
+        (page) => {
+            step := stride(class);
+            free := slots(page + 48, step, (65536 - 48) / step, 0);
+            _ := Ram.putWord(page + 16, free);
+            _ := Ram.putWord(page + 24, 0);
+            _ := Ram.putWord(page + 32, class);
+            _ := insert(page);
+            page
+        },
+    }(Os.mapPages(65536)),
+}
+
+prepare :: usize -> usize -> usize ->{IO} usize {
+    (0, _, _) => 0,
+    (p, page, n) => {
+        _ := Ram.putWord(p, page);
+        _ := Ram.putWord(p + 8, n);
+        p + 16
+    },
+}
+
+small :: usize -> usize ->{FFI, IO} usize {
+    (class, n) => {
+        p := match {
+            (0) => create(class),
+            (page) => page,
+        }(Ram.word(head(class)));
+        match {
+            (0) => 0,
+            (_) => {
+                b := Ram.word(p + 16);
+                next := Ram.word(b);
+                _ := Ram.putWord(p + 16, next);
+                _ := Ram.putWord(p + 24, Ram.word(p + 24) + 1);
+                _ := match {
+                    (0) => unlink(p),
+                    (_) => (),
+                }(next);
+                prepare(b, p, n)
+            },
+        }(p)
+    },
+}
+
+pub allocate :: usize ->{FFI, IO} usize {
+    (n) if (n > 9223372036854775791) => 0,
+    (n) if (n > 32752) => prepare(Os.mapPages(n + 16), 0, n),
+    (n) => {
+        lock := unsafe { index() };
+        _ := Lock.eidos_lock(lock);
+        result := small(classOf(n + 16, 32, 0), n);
+        _ := Lock.eidos_unlock(lock);
+        result
+    },
+}
+
+recycle :: usize -> usize ->{FFI, IO} () {
+    (block, page) => {
+        lock := unsafe { index() };
+        _ := Lock.eidos_lock(lock);
+        free := Ram.word(page + 16);
+        _ := match {
+            (0) => insert(page),
+            (_) => (),
+        }(free);
+        _ := Ram.putWord(block, free);
+        _ := Ram.putWord(page + 16, block);
+        live := Ram.word(page + 24) - 1;
+        _ := Ram.putWord(page + 24, live);
+        _ := match {
+            (0) => unlink(page),
+            (_) => (),
+        }(live);
+        _ := Lock.eidos_unlock(lock);
+        match {
+            (0) => Os.unmap(page, 65536),
+            (_) => (),
+        }(live)
+    },
+}
+
+pub release :: usize ->{FFI, IO} () {
+    (0) => (),
+    (p) => match {
+        (0) => Os.unmap(p - 16, Ram.word(p - 8) + 16),
+        (page) => recycle(p - 16, page),
+    }(Ram.word(p - 16)),
+}
+
+@tailrec
+copy :: usize -> usize -> usize ->{IO} () {
+    (_, _, 0) => (),
+    (dst, src, n) if (n >= 8) => {
+        _ := Ram.putWord(dst, Ram.word(src));
+        copy(dst + 8, src + 8, n - 8)
+    },
+    (dst, src, n) => {
+        _ := Ram.putByte(dst, Ram.byte(src));
+        copy(dst + 1, src + 1, n - 1)
+    },
+}
+
+pub resize :: usize -> usize ->{FFI, IO} usize {
+    (0, n) => allocate(n),
+    (p, n) => {
+        page := Ram.word(p - 16);
+        old := Ram.word(p - 8);
+        match {
+            (true) => {
+                _ := Ram.putWord(p - 8, n);
+                p
+            },
+            (false) => match {
+                (0) => 0,
+                (next) => {
+                    amount := match {
+                        (true) => old,
+                        (false) => n,
+                    }(old < n);
+                    _ := copy(next, p, amount);
+                    _ := release(p);
+                    next
+                },
+            }(allocate(n)),
+        }(old == n || (page != 0 && n <= stride(Ram.word(page + 32)) - 16))
+    },
+}

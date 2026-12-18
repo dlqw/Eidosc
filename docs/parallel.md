@@ -83,7 +83,20 @@ python tests/cross_linux.py target/debug/eidosc.exe --tsan
 | `Async.UntilCancelled(token)` | 程序在每次尝试操作前都会检查取消状态。 |
 | `Async.ForTask(token, ms)` | 程序会同时检查取消状态和等待时间。 |
 
-当前实现会在重试前请求系统休眠一毫秒。因为系统调度和资源清理也会花费时间，所以等待时间无法保证整个函数的返回时刻。取消检查和通道操作分别使用了独立的共享状态。如果取消请求恰好在本次检查后到达，本次操作仍有可能成功。
+独立程序会在检查任务或通道之前记录通知次数。等待方准备休眠时，系统会再次比较这个值。因此，在检查状态和休眠之间到达的通知也会被发现。因为取消令牌可能来自另一个任务，所以带有令牌的等待仍然会每隔至多一毫秒请求重新检查。系统调度和资源清理也会花费时间，所以等待时间无法保证整个函数的返回时刻。普通托管模式的 LLVM 后端仍然会在重试前请求休眠一毫秒。
+
+### 程序怎样同步共享的数据
+
+[同步示例](../examples/standalone.eidos)会让工作线程更新一个计数器和一段文本。调用方会在启动工作线程之前调用 `Async.observe`，工作线程会在更新完成后调用 `Async.notifyAll`。随后，调用方会通过 `Async.waitForChange` 等待通知次数发生变化。因为多个更新可能先后完成，所以调用方在收到通知后仍然需要再次检查业务条件。
+
+| 接口 | 调用时会发生什么 |
+| --- | --- |
+| `Async.atomic` | 调用方会获得一个无符号的 64 位原子计数器。独立程序会使用顺序一致的原子操作。 |
+| `Async.exchange`、`Async.fetchAdd` 和 `Async.compareExchange` | 这三个函数都会返回操作之前的值。加法会在溢出时回绕。比较交换只有在旧值等于预期值时才会写入。 |
+| `Async.mutex` 和 `Async.modify` | 修改函数会在互斥锁保护下接收旧值，并且会返回新值和本次操作的结果。类型检查器会要求更新函数保持纯净。 |
+| `Async.condition` | 条件变量会保存通知次数。等待函数会在计数变化时成功返回，超时后会返回 `Err(Async.Timeout)`。 |
+
+[Windows 实现](../runtime/standalone/windows.rs)会通过 [WaitOnAddress](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress) 等待通知。[Linux 实现](../runtime/standalone/linux.rs)会通过内核的地址等待机制唤醒线程。两个平台都会在作用域结束时等待工作线程退出，然后才会回收资源。
 
 [LLVM 后端](../src/llvm/parallel.rs)会在工作线程启动前把闭包引用的数据标记为线程共享。通道每次写入新值时也会先完成共享标记，再允许其他线程读取。解释器和 Rust 后端会使用互斥锁保护状态。因为异步任务可以互相等待，所以线程创建失败时 `Async.withTask` 会直接返回 `SpawnFailed`。`Parallel.join` 仍然可以在当前线程依次完成两项纯计算。
 

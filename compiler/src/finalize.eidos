@@ -1,0 +1,100 @@
+// A generalized local may be used at several types. Propagate type
+// information back to the literal through each alias, without equating
+// independent instantiations.
+Evidence :: union { Evidence(Array(usize), Dict.Map(usize, Array(Ty.Type))) }
+
+collect :: Solve.Solver -> Evidence -> Typing.Fact -> Evidence {
+    (s, Evidence(known, uses), Typing.Instance(i, v)) => {
+        xs := Dict.get(uses, i) orelse [];
+        Evidence(known, Dict.insert(uses, i, Array.append(xs, Solve.resolve(s, v))))
+    },
+    (s, Evidence(known, uses), Typing.Explicit(expected, actual)) => {
+        bound := Solve.diff(
+            Ty.variables(Solve.resolve(s, actual)),
+            Ty.variables(Solve.resolve(s, expected))
+        );
+        Evidence(fold(Array.append, known, bound), uses)
+    },
+    (_, state, _) => state,
+}
+
+knownVar :: (Array(usize), Dict.Map(usize, Ty.Type)) -> (usize, Array(Ty.Type)) -> (
+    Array(usize),
+    Dict.Map(usize, Ty.Type)
+) {
+    ((known, unique), (i, uses)) => {
+        first := Ty.rename(unique, Array.get(uses, 0) orelse Ty.Hole);
+        same := Array.isEmpty(Ty.variables(first)) && Array.all(
+            v => Ty.rename(unique, v) == first,
+            uses
+        );
+        types := match {
+            (true) => Dict.insert(unique, i, first),
+            (false) => unique,
+        }(same);
+        match {
+            (true) => (Array.append(known, i), types),
+            (false) => (known, types),
+        }(Array.isEmpty(Solve.diff(Ty.variables(Ty.Tuple(uses)), known)))
+    },
+}
+
+verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Type) -> Array(
+    Typing.Fact
+) -> Typing.Fact -> Result(Driver.Failure, Array(Typing.Fact)) {
+    (scope, s, known, unique, out, Typing.EmptyArray(node, t)) => {
+        value := Solve.resolve(s, Ty.rename(unique, Solve.resolve(s, t)));
+        match {
+            (false) => Err(
+                Typing.fail(scope, node, "E303", "empty array requires a known element type")
+            ),
+            (true) => Ok(
+                Array.append(
+                    out,
+                    Typing.Fact(Tree.start(node), Tree.end(node), Tree.form(node), value)
+                )
+            ),
+        }(Array.isEmpty(Solve.diff(Ty.variables(value), known)))
+    },
+    (scope, s, _, _, out, Typing.Propagated(node, t)) => match {
+        (root) if (root == "Option" || root == "Result") => Ok(out),
+        (_) => Err(Typing.fail(scope, node, "E305", "? requires Option or Result")),
+    }(Ty.root(Solve.resolve(s, t))),
+    (scope, s, _, unique, out, Typing.Fact(start, end, kind, t)) => {
+        ty := Solve.resolve(s, Ty.rename(unique, Solve.resolve(s, t)));
+        node := Tree.Node(kind, start, end, "", []);
+        match {
+            (_) if (
+                (Ty.root(ty) == "Simd" || Ty.root(ty) == "Mask") && Ty.variable(
+                    Array.get(Array.reverse(Ty.arguments(ty)), 0) orelse Ty.Hole
+                )
+            ) => Err(Typing.fail(scope, node, "E301", "vector width must be known at compile time")),
+            (_) => Ok(Array.append(out, Typing.Fact(start, end, kind, ty))),
+        }(kind)
+    },
+    (_, _, _, _, out, Typing.Unreachable(at)) => Ok(Array.append(out, Typing.Unreachable(at))),
+    (_, _, _, _, out, _) => Ok(out),
+}
+
+pub check :: Typing.Scope -> Solve.Solver -> Tree.Node -> Ty.Type -> bool -> Array(Typing.Fact) -> Result(
+    Driver.Failure,
+    Array(Typing.Fact)
+) {
+    (scope, s, node, t, declared, facts) => {
+        (params, _, _) := Ty.split(t, Catalog.arity(node));
+        visible := match {
+            (true) => t,
+            (false) => Ty.Tuple(params),
+        }(declared);
+        match {
+            (Evidence(base, uses)) => {
+                (known, unique) := fold(
+                    knownVar,
+                    (base, Dict.empty()),
+                    Array.reverse(Dict.entries(uses))
+                );
+                Array.tryFold(verify(scope, s, known, unique), [], facts)
+            },
+        }(fold(collect(s), Evidence(Ty.variables(visible), Dict.empty()), facts))
+    },
+}

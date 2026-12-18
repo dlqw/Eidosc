@@ -1,4 +1,4 @@
-# Eidos 1.0.0 的标准库接口
+# Eidos 1.1.0 的标准库接口
 
 [编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
 
@@ -535,9 +535,20 @@ Random.systemSeed :: () ->{IO} Option(u64)
 
 ## 环境变量、目录和进程
 
+入口函数可以直接返回 [`Process.status(code)`](compiler.md#程序入口如何确定类型) 来指定退出码。这个函数只会构造状态值，因此调用它不会提前结束进程。`Process.run` 则会返回子进程的实际退出结果。
+
+`Process.id()` 会返回进程编号。`Thread.sleepMillis(ms)` 会暂停当前线程。两者都需要操作系统。[LLVM 后端](system.md)已经支持在 Windows 和 Linux 的独立程序中直接执行这两个操作，程序无须链接 C 运行库。
+
 [系统接口](system.md)会通过 `System.Error` 报告无效输入、权限、路径和编码错误。`Env.lookup` 会把缺少变量和空字符串分别表示为 `Ok(None)` 和 `Ok(Some(""))`。
 
+`Console.readBytes` 会从标准输入读取指定数量的字节。如果输入提前结束，它会返回已经读到的字节。负数长度和读取错误会使它返回 `None`。`Console.writeBytes` 和 `Console.errorBytes` 会分别写入标准输出和标准错误。对应的文本接口会使用 UTF-8 编码。
+
 ```text
+Console.readBytes :: i32 ->{IO} Option(Array(u8))
+Console.writeBytes :: Array(u8) ->{IO} bool
+Console.errorBytes :: Array(u8) ->{IO} bool
+Console.writeText :: Text ->{IO} bool
+Console.errorText :: Text ->{IO} bool
 Directory.create :: Text ->{IO} Result(System.Error, ())
 Directory.current :: () ->{IO} Result(System.Error, Text)
 Directory.list :: Text ->{IO} Result(System.Error, Array(Text))
@@ -546,7 +557,11 @@ Env.get :: Text ->{IO} Result(System.Error, Text)
 Env.lookup :: Text ->{IO} Result(System.Error, Option(Text))
 Process.Exited :: u32 -> Process.Exit
 Process.Signaled :: i32 -> Process.Exit
+Process.id :: () ->{IO} u32
 Process.run :: Text -> Array(Text) ->{IO} Result(System.Error, Process.Exit)
+Process.runToFile :: Text -> Array(Text) -> Text ->{IO} Result(System.Error, Process.Exit)
+Process.status :: u8 -> Process.Status
+Thread.sleepMillis :: u32 ->{IO} ()
 System.AlreadyExists :: System.Error
 System.InvalidArgument :: System.Error
 System.InvalidEncoding :: System.Error
@@ -558,6 +573,74 @@ System.NotFound :: System.Error
 System.Other :: System.Error
 System.PermissionDenied :: System.Error
 System.Unavailable :: System.Error
+```
+
+## 裸机内存
+
+[内存模块](../stdlib/memory.eidos)会使用不透明类型 `Memory.Address` 保存起始地址和剩余字节数。因为编译器无法验证物理地址的有效性，所以调用方必须在 `unsafe` 中调用 `Memory.region` 或 `Memory.value`。创建内存区域时，调用方必须保证这段内存在使用期间始终有效，并且必须防止并发读写冲突。
+
+`Memory.region` 会拒绝零地址、零长度和末地址溢出的范围。`Memory.offset` 会以字节为单位移动地址并缩短范围，超出末尾或刚好到达末尾时会返回 `None`。读写函数会检查边界和自然对齐。检查失败时，读取会返回 `None`，写入会返回 `false`，两者都不会访问内存。实际读写需要独立模式下的 LLVM 后端。设备寄存器仍然需要使用 `Mmio`。
+
+驱动程序可以在 `unsafe` 中调用 `Memory.withView` 来借用一段可读的内存。调用方必须保证这段内存在回调结束前一直有效。如果地址范围无效，函数将会直接返回 `None`。编译器会拒绝返回或保存视图的代码，并且会阻止普通闭包捕获视图。
+
+在 [`--standalone` 模式](compiler.md#操作系统上的程序怎样独立链接)下，`Memory.withPages` 会向操作系统申请虚拟内存。`Memory.withBuffer` 会使用[通用分配器](../runtime/standalone/heap.rs)，其中的小块内存会共用 64 KiB 的区域。两个接口都会按字节接收长度，并且会提供已经清零、至少按 16 字节对齐的内存。长度为零或分配失败时，函数会跳过回调并且返回 `None`。
+
+回调会通过 `Memory.Block` 访问内存。读写函数会检查边界和自然对齐。编译器会拒绝让内存块离开回调的代码，因为运行时会在回调返回时释放内存。[内存测试](../tests/fixtures/standalone_memory.eidos)已经覆盖了越界、未对齐和重复分配。
+
+```text
+Memory.withBuffer :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
+Memory.withPages :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
+Memory.blockRead8 :: Memory.Block -> usize ->{IO} Option(u8)
+Memory.blockWrite8 :: Memory.Block -> usize -> u8 ->{IO} bool
+Memory.blockRead16 :: Memory.Block -> usize ->{IO} Option(u16)
+Memory.blockWrite16 :: Memory.Block -> usize -> u16 ->{IO} bool
+Memory.blockRead32 :: Memory.Block -> usize ->{IO} Option(u32)
+Memory.blockWrite32 :: Memory.Block -> usize -> u32 ->{IO} bool
+Memory.blockRead64 :: Memory.Block -> usize ->{IO} Option(u64)
+Memory.blockWrite64 :: Memory.Block -> usize -> u64 ->{IO} bool
+Memory.withView :: usize -> usize -> (Memory.View ->{e0} a) ->{e0} Option(a)
+Memory.viewRead8 :: Memory.View -> usize ->{IO} Option(u8)
+Memory.viewRead16 :: Memory.View -> usize ->{IO} Option(u16)
+Memory.viewRead32 :: Memory.View -> usize ->{IO} Option(u32)
+Memory.viewRead64 :: Memory.View -> usize ->{IO} Option(u64)
+Memory.offset :: Memory.Address -> usize -> Option(Memory.Address)
+Memory.region :: usize -> usize -> Option(Memory.Address)
+Memory.size :: Memory.Address -> usize
+Memory.value :: Memory.Address -> usize
+Memory.read8 :: Memory.Address -> usize ->{IO} Option(u8)
+Memory.read16 :: Memory.Address -> usize ->{IO} Option(u16)
+Memory.read32 :: Memory.Address -> usize ->{IO} Option(u32)
+Memory.read64 :: Memory.Address -> usize ->{IO} Option(u64)
+Memory.write8 :: Memory.Address -> usize -> u8 ->{IO} bool
+Memory.write16 :: Memory.Address -> usize -> u16 ->{IO} bool
+Memory.write32 :: Memory.Address -> usize -> u32 ->{IO} bool
+Memory.write64 :: Memory.Address -> usize -> u64 ->{IO} bool
+```
+
+## 处理器与设备寄存器
+
+普通程序可以调用 `Cpu.spinHint` 和 `Cpu.memoryBarrier`。其余操作会要求调用方使用 `unsafe`，并且 LLVM 后端只会为[裸机目标](freestanding.md)生成相应的指令。`IoPort` 模块只支持 x86_64 架构。
+
+```text
+Cpu.disableInterrupts :: () ->{IO} ()
+Cpu.enableInterrupts :: () ->{IO} ()
+Cpu.memoryBarrier :: () ->{IO} ()
+Cpu.spinHint :: () ->{IO} ()
+Cpu.waitForInterrupt :: () ->{IO} ()
+IoPort.read8 :: u16 ->{IO} u8
+IoPort.read16 :: u16 ->{IO} u16
+IoPort.read32 :: u16 ->{IO} u32
+IoPort.write8 :: u16 -> u8 ->{IO} ()
+IoPort.write16 :: u16 -> u16 ->{IO} ()
+IoPort.write32 :: u16 -> u32 ->{IO} ()
+Mmio.read8 :: usize ->{IO} u8
+Mmio.read16 :: usize ->{IO} u16
+Mmio.read32 :: usize ->{IO} u32
+Mmio.read64 :: usize ->{IO} u64
+Mmio.write8 :: usize -> u8 ->{IO} ()
+Mmio.write16 :: usize -> u16 ->{IO} ()
+Mmio.write32 :: usize -> u32 ->{IO} ()
+Mmio.write64 :: usize -> u64 ->{IO} ()
 ```
 
 ## 路径
@@ -600,12 +683,18 @@ File.OpenFailed :: File.Error
 File.PermissionDenied :: File.Error
 File.ReadFailed :: File.Error
 File.WriteFailed :: File.Error
+File.canonicalPath :: Text ->{IO} Result(System.Error, Text)
 File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
+File.identity :: Text ->{IO} Result(System.Error, Text)
+File.prepareEdit :: Text -> Text ->{IO} Result(System.Error, ())
+File.publish :: Text -> Text ->{IO} Result(System.Error, ())
 File.readAllBytes :: Text ->{IO} Result(File.Error, Array(u8))
 File.readAllText :: Text ->{IO} Result(File.Error, Text)
 File.readBytes :: File.Reader -> i32 ->{IO} Option(Array(u8))
 File.readText :: File.Reader ->{IO} Option(Text)
 File.remove :: Text ->{IO} Result(System.Error, ())
+File.replace :: Text -> Text ->{IO} Result(System.Error, ())
+File.sync :: Text ->{IO} Result(System.Error, ())
 File.tryFoldBytes :: File.Reader -> usize -> (a -> Array(u8) ->{e1} Result(File.Error, a)) -> a ->{IO, ..e1} Result(File.Error, a)
 File.tryReadBytes :: File.Reader -> usize ->{IO} Result(File.Error, Array(u8))
 File.tryReadText :: File.Reader ->{IO} Result(File.Error, Text)
@@ -614,7 +703,10 @@ File.tryWithRead :: Text -> (File.Reader ->{e0} Result(File.Error, a)) ->{IO, ..
 File.tryWithWrite :: Text -> (File.Writer ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
 File.tryWriteBytes :: File.Writer -> Array(u8) ->{IO} Result(File.Error, ())
 File.tryWriteText :: File.Writer -> Text ->{IO} Result(File.Error, ())
+File.withByteReader :: Text -> ((Option(usize) ->{IO} Result(File.Error, Array(u8))) ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
+File.withByteWriter :: Text -> bool -> ((Array(u8) ->{IO} Result(File.Error, ())) ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
 File.withCreate :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
+File.withExclusive :: Text -> (() ->{e0} a) ->{IO, ..e0} Result(File.Error, a)
 File.withRead :: Text -> (File.Reader ->{e0} a) ->{IO, ..e0} Option(a)
 File.withWrite :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
 File.writeAllBytes :: Text -> Array(u8) ->{IO} Result(File.Error, ())
@@ -629,6 +721,8 @@ Parallel.join :: (() -> a) -> (() -> b) -> (a, b)
 `Net.withTcp` 和 `Net.withListener` 会分别建立 TCP 连接和监听套接字。`Net.withAccepted` 会在监听套接字上接收连接。`Net.withUdp` 会创建 UDP 套接字。调用者需要传入数字形式的 IPv4 或 IPv6 地址。端口号为零时，系统会为监听套接字和 UDP 套接字分配端口号。程序可以通过 `Net.port` 或 `Net.udpPort` 获取实际的端口号。
 
 连接、接收和发送接口都会按照毫秒计算超时。`Net.read` 每次最多会返回 65536 个字节，连接正常关闭时会返回 `EndOfStream`。`Net.writeAll` 会持续发送数据，直到全部字节发送完毕或发生错误。`Net.Failed` 会报告失败原因和本次操作已经发送的字节数。`Net.receiveFrom` 会返回来源地址、端口和完整的数据报。
+
+解释器等需要跨栈帧传递操作的程序可以使用 `Net.Service`。标准库会在回调结束时拒绝新的请求，并且会等正在进行的操作返回后关闭套接字。保留的服务值在关闭后会返回 `Net.Failed(Net.CloseFailed, 0)`。调用方无法从服务值取得底层描述符。
 
 ```text
 Net.AcceptFailed :: Net.Reason
@@ -652,11 +746,20 @@ Net.port :: Net.Listener ->{IO} Result(Net.Error, u16)
 Net.read :: Net.Stream -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
 Net.receiveFrom :: Net.Socket -> u32 ->{IO} Result(Net.Error, Net.Packet)
 Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+Net.servicePort :: Net.Service(a) ->{IO} Result(Net.Error, u16)
+Net.serviceRead :: Net.Service(Net.Stream) -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
+Net.serviceReceiveFrom :: Net.Service(Net.Socket) -> u32 ->{IO} Result(Net.Error, Net.Packet)
+Net.serviceSendTo :: Net.Service(Net.Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+Net.serviceWriteAll :: Net.Service(Net.Stream) -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
 Net.udpPort :: Net.Socket ->{IO} Result(Net.Error, u16)
 Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withAcceptedService :: Net.Service(Net.Listener) -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withListenerService :: Text -> u16 -> (Net.Service(Net.Listener) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withTcpService :: Text -> u16 -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.withUdp :: Text -> u16 -> (Net.Socket ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
+Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
 Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
 ```
 
@@ -664,11 +767,24 @@ Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
 
 ## 异步任务和通道
 
+[同步示例](parallel.md)会用 `Async.atomic` 保存计数器。交换、比较交换和加法操作都会返回修改前的值。`Async.modify` 会在互斥锁保护下运行纯函数。调用方会先通过 `Async.observe` 读取通知次数，再检查共享状态。如果条件还没有满足，调用方可以通过 `Async.waitForChange` 等待通知次数发生变化，并且在唤醒后重新检查共享状态。
+
 `Async.withTask` 会在工作线程上执行第一个回调，并且会在调用线程上执行第二个回调。两个回调都可以使用 `IO` 效果。调用线程离开作用域时会请求取消尚未完成的任务，并且会等待工作线程退出。因为取消采用了协作方式，所以执行长时间计算的工作线程需要定期调用 `Async.cancelled`。`Async.runFor` 的时间限制只约束等待结果的时间。调用线程还会等待工作线程完成清理。线程创建失败时，两个回调都不会执行，调用者会收到 `SpawnFailed`。
 
 `Async.withChannel` 会创建指定容量的先进先出通道。容量为零时，程序会返回 `InvalidCapacity`。`Async.close` 会拒绝后续发送，但是接收方仍然可以取出通道中的数据。作用域结束时，程序会清空通道并且释放剩余数据。`Async.await`、`Async.send` 和 `Async.receive` 的最后一个参数会决定等待方式。[并发示例](../examples/async_tasks.eidos)演示了任务与通道的组合。
 
 ```text
+Async.atomic :: u64 ->{IO} Async.Atomic
+Async.load :: Async.Atomic ->{IO} u64
+Async.fetchAdd :: Async.Atomic -> u64 ->{IO} u64
+Async.exchange :: Async.Atomic -> u64 ->{IO} u64
+Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO} u64
+Async.mutex :: a ->{IO} Async.Mutex(a)
+Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO} b
+Async.condition :: () ->{IO} Async.Condition
+Async.observe :: Async.Condition ->{IO} u64
+Async.notifyAll :: Async.Condition ->{IO} ()
+Async.waitForChange :: Async.Condition -> u64 -> u32 ->{IO} Result(Async.Error, ())
 Async.Cancelled :: Async.Error
 Async.ClockFailed :: Async.Error
 Async.Closed :: Async.Error

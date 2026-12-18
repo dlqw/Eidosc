@@ -1,0 +1,340 @@
+// Schema-facing TOML reader. Keep key components separate so a quoted
+// resource name containing a dot cannot turn into a nested table.
+pub Value :: union { StringValue(Text), IntegerValue(u32), Table, TableArray(usize) }
+
+pub Field :: union { Field(Array(Text), Value) }
+
+pub lookup :: Array(Field) -> Array(Text) -> Option(Value) {
+    (items, key) => match {
+        (Some(Field(_, value))) => Some(value),
+        (None) => None,
+    }(
+        Array.find(
+            match {
+                (Field(name, _)) => name == key,
+            },
+            items
+        )
+    ),
+}
+
+pub get :: Array(Field) -> Array(Text) -> Option(Text) {
+    (items, key) => match {
+        (Some(StringValue(value))) => Some(value),
+        (_) => None,
+    }(lookup(items, key)),
+}
+
+pub require :: Array(Field) -> Array(Text) -> Result(Text, Text) {
+    (items, key) => match {
+        (Some(text)) => Ok(text),
+        (None) => Err(Text.concat(["missing string ", Text.join(".", key)])),
+    }(get(items, key)),
+}
+
+byte :: Array(u8) -> usize -> u8 {
+    (xs, i) => Array.get(xs, i) orelse 0,
+}
+
+position :: usize -> Text -> Text {
+    (i, msg) => Text.concat(["byte ", show(i), ": ", msg]),
+}
+
+@tailrec
+comment :: Array(u8) -> usize -> usize {
+    (xs, i) if (i < Array.size(xs) && byte(xs, i) != 10 && byte(xs, i) != 13) => comment(xs, i + 1),
+    (_, i) => i,
+}
+
+@tailrec
+skip :: Array(u8) -> usize -> bool -> usize {
+    (xs, i, lines) => match {
+        (c) if (c == 32 || c == 9) => skip(xs, i + 1, lines),
+        (35) if (lines) => skip(xs, comment(xs, i), true),
+        (10) if (lines) => skip(xs, i + 1, true),
+        (13) if (lines && byte(xs, i + 1) == 10) => skip(xs, i + 2, true),
+        (_) => i,
+    }(byte(xs, i)),
+}
+
+@tailrec
+hex :: Array(u8) -> usize -> usize -> u32 -> Result(Text, Array(u8)) {
+    (_, i, 0, value) => match {
+        (Ok(s)) => Ok(Text.bytes(s)),
+        (Err(_)) => Err(position(i, "invalid Unicode scalar")),
+    }(Unicode.fromScalar(value)),
+    (xs, i, left, value) => {
+        digit := match {
+            (c) if (c >= 48 && c <= 57) => Ok(c - 48),
+            (c) if (c >= 65 && c <= 70) => Ok(c - 55),
+            (c) if (c >= 97 && c <= 102) => Ok(c - 87),
+            (_) => Err(position(i, "invalid hexadecimal escape")),
+        }(byte(xs, i))?;
+        hex(xs, i + 1, left - 1, value * 16 + Int.wrapCast(digit))
+    },
+}
+
+escape :: Array(u8) -> usize -> Result(Text, (Array(u8), usize)) {
+    (xs, i) => match {
+        (34) => Ok(([34], i + 1)),
+        (92) => Ok(([92], i + 1)),
+        (98) => Ok(([8], i + 1)),
+        (116) => Ok(([9], i + 1)),
+        (110) => Ok(([10], i + 1)),
+        (102) => Ok(([12], i + 1)),
+        (114) => Ok(([13], i + 1)),
+        (101) => Ok(([27], i + 1)),
+        (120) => Ok((hex(xs, i + 1, 2, 0)?, i + 3)),
+        (117) => Ok((hex(xs, i + 1, 4, 0)?, i + 5)),
+        (85) => Ok((hex(xs, i + 1, 8, 0)?, i + 9)),
+        (_) => Err(position(i, "invalid string escape")),
+    }(byte(xs, i)),
+}
+
+@tailrec
+white :: Array(u8) -> usize -> usize {
+    (xs, i) => match {
+        (c) if (c == 32 || c == 9 || c == 13 || c == 10) => white(xs, i + 1),
+        (_) => i,
+    }(byte(xs, i)),
+}
+
+@tailrec
+quoted :: Array(u8) -> usize -> u8 -> bool -> Array(u8) -> Result(Text, (Text, usize)) {
+    (xs, i, _, _, _) if (i >= Array.size(xs)) => Err(position(i, "unterminated string")),
+    (xs, i, q, multiline, out) => match {
+        (c) if (c == q && multiline == false) => Ok((Text.fromBytes(out) orelse "", i + 1)),
+        (c) if (c == q && byte(xs, i + 1) == q && byte(xs, i + 2) == q) => match {
+            (true) if (byte(xs, i + 4) == q) => Ok(
+                (Text.fromBytes(Array.append(Array.append(out, q), q)) orelse "", i + 5)
+            ),
+            (true) => Ok((Text.fromBytes(Array.append(out, q)) orelse "", i + 4)),
+            (false) => Ok((Text.fromBytes(out) orelse "", i + 3)),
+        }(byte(xs, i + 3) == q),
+        (92) if (
+            q == 34 && multiline && (
+                byte(xs, skip(xs, i + 1, false)) == 10 || byte(xs, skip(xs, i + 1, false)) == 13
+            )
+        ) => quoted(xs, white(xs, i + 1), q, true, out),
+        (92) if (q == 34) => {
+            (data, after) := escape(xs, i + 1)?;
+            quoted(xs, after, q, multiline, fold(Array.append, out, data))
+        },
+        (13) if (multiline && byte(xs, i + 1) == 10) => quoted(
+            xs,
+            i + 2,
+            q,
+            true,
+            Array.append(out, 10)
+        ),
+        (10) if (multiline) => quoted(xs, i + 1, q, true, Array.append(out, 10)),
+        (c) if ((c < 32 && c != 9) || c == 127) => Err(position(i, "control character in string")),
+        (c) => quoted(xs, i + 1, q, multiline, Array.append(out, c)),
+    }(byte(xs, i)),
+}
+
+bare :: u8 -> bool {
+    (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45,
+}
+
+@tailrec
+bareEnd :: Array(u8) -> usize -> usize {
+    (xs, i) if (bare(byte(xs, i))) => bareEnd(xs, i + 1),
+    (_, i) => i,
+}
+
+part :: Text -> Array(u8) -> usize -> Result(Text, (Text, usize)) {
+    (_, xs, i) if (byte(xs, i) == 34 || byte(xs, i) == 39) => quoted(
+        xs,
+        i + 1,
+        byte(xs, i),
+        false,
+        []
+    ),
+    (text, xs, i) if (bare(byte(xs, i))) => {
+        end := bareEnd(xs, i);
+        Ok((Text.slice(text, i, end) orelse "", end))
+    },
+    (_, _, i) => Err(position(i, "expected key")),
+}
+
+@tailrec
+key :: Text -> Array(u8) -> usize -> Array(Text) -> Result(Text, (Array(Text), usize)) {
+    (text, xs, i, prefix) => {
+        (name, after) := part(text, xs, skip(xs, i, false))?;
+        j := skip(xs, after, false);
+        parts := Array.append(prefix, name);
+        match {
+            (46) => key(text, xs, j + 1, parts),
+            (_) => Ok((parts, j)),
+        }(byte(xs, j))
+    },
+}
+
+put :: Array(Field) -> Array(Text) -> Value -> Result(Text, Array(Field)) {
+    (items, path, value) => match {
+        (None) => Ok(Array.append(items, Field(path, value))),
+        (_) => Err(Text.concat(["duplicate key ", Text.join(".", path)])),
+    }(lookup(items, path)),
+}
+
+appendTable :: Array(Field) -> Array(Text) -> Result(Text, (Array(Field), Array(Text))) {
+    (items, path) => {
+        index := match {
+            (None) => Ok(0),
+            (Some(TableArray(n))) => Ok(n),
+            (_) => Err("table conflicts with array"),
+        }(lookup(items, path))?;
+        others := filter(
+            match {
+                (Field(k, _)) => k != path,
+            },
+            items
+        );
+        Ok(
+            (
+                Array.append(others, Field(path, TableArray(index + 1))),
+                Array.append(path, show(index))
+            )
+        )
+    },
+}
+
+assignment :: Text -> Array(u8) -> usize -> Array(Text) -> Array(Field) -> usize -> Result(
+    Text,
+    (Array(Field), usize)
+) {
+    (text, xs, i, prefix, items, depth) => {
+        (path, equal) := key(text, xs, i, prefix)?;
+        match {
+            (61) => value(text, xs, skip(xs, equal + 1, false), path, items, depth),
+            (_) => Err(position(equal, "expected '='")),
+        }(byte(xs, equal))
+    },
+}
+
+inline :: Text -> Array(u8) -> usize -> Array(Text) -> Array(Field) -> usize -> Result(
+    Text,
+    (Array(Field), usize)
+) {
+    (_, xs, i, _, items, _) if (byte(xs, i) == 125) => Ok((items, i + 1)),
+    (text, xs, i, path, items, depth) => {
+        (next, after) := assignment(text, xs, i, path, items, depth)?;
+        j := skip(xs, after, true);
+        match {
+            (125) => Ok((next, j + 1)),
+            (44) => inline(text, xs, skip(xs, j + 1, true), path, next, depth),
+            (_) => Err(position(j, "expected ',' or '}'")),
+        }(byte(xs, j))
+    },
+}
+
+tables :: Text -> Array(u8) -> usize -> Array(Text) -> Array(Field) -> usize -> Result(
+    Text,
+    (Array(Field), usize)
+) {
+    (_, xs, i, _, items, _) if (byte(xs, i) == 93) => Ok((items, i + 1)),
+    (text, xs, i, path, items, depth) if (byte(xs, i) == 123) => {
+        (start, prefix) := appendTable(items, path)?;
+        (next, after) := inline(text, xs, skip(xs, i + 1, true), prefix, start, depth)?;
+        j := skip(xs, after, true);
+        match {
+            (93) => Ok((next, j + 1)),
+            (44) => tables(text, xs, skip(xs, j + 1, true), path, next, depth),
+            (_) => Err(position(j, "expected ',' or ']'")),
+        }(byte(xs, j))
+    },
+    (_, _, i, _, _, _) => Err(position(i, "expected package record")),
+}
+
+value :: Text -> Array(u8) -> usize -> Array(Text) -> Array(Field) -> usize -> Result(
+    Text,
+    (Array(Field), usize)
+) {
+    (_, _, i, _, _, depth) if (depth >= 64) => Err(position(i, "table nesting limit exceeded")),
+    (text, xs, i, path, items, depth) => match {
+        (123) => inline(text, xs, skip(xs, i + 1, true), path, put(items, path, Table)?, depth + 1),
+        (91) => tables(
+            text,
+            xs,
+            skip(xs, i + 1, true),
+            path,
+            put(items, path, TableArray(0))?,
+            depth + 1
+        ),
+        (q) if (q == 34 || q == 39) => {
+            multi := byte(xs, i + 1) == q && byte(xs, i + 2) == q;
+            start := match {
+                (false) => i + 1,
+                (true) if (byte(xs, i + 3) == 10) => i + 4,
+                (true) if (byte(xs, i + 3) == 13 && byte(xs, i + 4) == 10) => i + 5,
+                (_) => i + 3,
+            }(multi);
+            (s, end) := quoted(xs, start, q, multi, [])?;
+            Ok((put(items, path, StringValue(s))?, end))
+        },
+        (_) => {
+            end := bareEnd(xs, i);
+            match {
+                (Ok(n)) => Ok((put(items, path, IntegerValue(n))?, end)),
+                (Err(_)) => Err(position(i, "expected string, table or format number")),
+            }(Int.parse(Text.slice(text, i, end) orelse ""))
+        },
+    }(byte(xs, i)),
+}
+
+heading :: Text -> Array(u8) -> usize -> Array(Field) -> Result(
+    Text,
+    (Array(Field), Array(Text), usize)
+) {
+    (text, xs, i, items) => {
+        many := byte(xs, i + 1) == 91;
+        begin := match {
+            (true) => i + 2,
+            (false) => i + 1,
+        }(many);
+        (path, end) := key(text, xs, begin, [])?;
+        match {
+            (93) if (many && byte(xs, end + 1) == 93) => {
+                (next, prefix) := appendTable(items, path)?;
+                Ok((next, prefix, end + 2))
+            },
+            (93) if (many == false) => Ok((put(items, path, Table)?, path, end + 1)),
+            (_) => Err(position(end, "expected end of table header")),
+        }(byte(xs, end))
+    },
+}
+
+@tailrec
+document :: Text -> Array(u8) -> usize -> Array(Text) -> Array(Field) -> Result(Text, Array(Field)) {
+    (_, xs, i, _, items) if (i == Array.size(xs)) => Ok(items),
+    (text, xs, i, prefix, items) => {
+        (next, path, end) := match {
+            (91) => heading(text, xs, i, items),
+            (_) => {
+                (fields, after) := assignment(text, xs, i, prefix, items, 0)?;
+                Ok((fields, prefix, after))
+            },
+        }(byte(xs, i))?;
+        last := skip(xs, end, false);
+        match {
+            (c) if (
+                last == Array.size(xs) || c == 35 || c == 10 || (
+                    c == 13 && byte(xs, last + 1) == 10
+                )
+            ) => document(text, xs, skip(xs, last, true), path, next),
+            (_) => Err(position(last, "expected line ending")),
+        }(byte(xs, last))
+    },
+}
+
+pub parse :: Text -> Result(Text, Array(Field)) {
+    (text) => {
+        xs := Text.bytes(text);
+        begin := match {
+            (true) => 3,
+            (false) => 0,
+        }(byte(xs, 0) == 239 && byte(xs, 1) == 187 && byte(xs, 2) == 191);
+        document(text, xs, skip(xs, begin, true), [], [])
+    },
+}

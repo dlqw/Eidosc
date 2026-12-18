@@ -1,0 +1,168 @@
+// Convert directly to the destination precision. Every midpoint of
+// adjacent finite binary64 values can be written with fewer than 800
+// significant decimal digits (a 54-bit numerator times at most 5^1075).
+// A nonzero suffix after 800 digits therefore only breaks an exact tie.
+@platform
+extern "C" eidos_bits_u32: u32 ->{FFI} f32;
+
+@platform
+extern "C" eidos_bits_u64: u64 ->{FFI} f64;
+
+sign :: usize -> usize ->{IO} (bool, usize) {
+    (p, end) if (p == end) => (false, p),
+    (p, _) => match {
+        (45) => (true, p + 1),
+        (43) => (false, p + 1),
+        (_) => (false, p),
+    }(Ram.byte(p)),
+}
+
+@tailrec
+expDigits :: usize -> usize -> i64 ->{IO} Option(i64) {
+    (p, end, x) if (p == end) => Some(x),
+    (p, end, x) => match {
+        (d) if (d >= 48 && d <= 57) => {
+            v := match {
+                (true) => 9223372036854775807,
+                (false) => x * 10 + Int.wrapCast(d - 48),
+            }(x > 922337203685477579);
+            expDigits(p + 1, end, v)
+        },
+        (_) => None,
+    }(Ram.byte(p)),
+}
+
+exponent :: usize -> usize ->{IO} Option(i64) {
+    (p, end) => {
+        (neg, q) := sign(p, end);
+        match {
+            (true) => None,
+            (false) => {
+                e := expDigits(q, end, 0)?;
+                match {
+                    (true) => Some(-e),
+                    (false) => Some(e),
+                }(neg)
+            },
+        }(q == end)
+    },
+}
+
+@tailrec
+scan :: usize -> usize -> usize -> bool -> bool -> i64 -> i64 -> bool ->{IO} Option(
+    (i64, i64, bool)
+) {
+    (_, p, end, _, false, _, _, _) if (p == end) => None,
+    (_, p, end, _, _, k, n, sticky) if (p == end) => Some((k, n, sticky)),
+    (w, p, end, point, seen, k, n, sticky) => match {
+        (46) if (point == false) => scan(w, p + 1, end, true, seen, k, n, sticky),
+        (d) if ((d == 101 || d == 69) && seen) => Some(
+            (saturatingAdd(k, exponent(p + 1, end)?), n, sticky)
+        ),
+        (d) if (d >= 48 && d <= 57) => {
+            dec := match {
+                (true) => k - 1,
+                (false) => k,
+            }(point);
+            match {
+                (0) if (d == 48) => scan(w, p + 1, end, point, true, dec, 0, false),
+                (800) => scan(w, p + 1, end, point, true, dec + 1, n, sticky || d != 48),
+                (_) => {
+                    _ := Limbs.times(w, 10, Int.wrapCast(d - 48));
+                    scan(w, p + 1, end, point, true, dec + 1, n + 1, sticky)
+                },
+            }(n)
+        },
+        (_) => None,
+    }(Ram.byte(p)),
+}
+
+// One leading bit and exactly the destination fraction bits, followed
+// by a remainder comparison for nearest, ties to even.
+@tailrec
+quotient :: usize -> usize -> usize -> usize -> bool ->{IO} usize {
+    (a, b, unit, acc, sticky) => {
+        v := match {
+            (true) => {
+                _ := Limbs.subtract(a, b, a);
+                acc + unit
+            },
+            (false) => acc,
+        }(Limbs.compare(a, b) >= 0);
+        _ := Limbs.times(a, 2, 0);
+        match {
+            (1) => match {
+                (0) if (sticky || v % 2 == 1) => v + 1,
+                (1) => v + 1,
+                (_) => v,
+            }(Limbs.compare(a, b)),
+            (_) => quotient(a, b, unit / 2, v, sticky),
+        }(unit)
+    },
+}
+
+convert :: usize -> i64 -> i64 -> bool -> usize -> i32 ->{IO} Option(usize) {
+    (_, _, 0, _, _, _) => Some(0),
+    (_, k, _, _, _, _) if (k < -324) => Some(0),
+    (_, k, _, _, _, _) if (k > 308) => None,
+    (a, k, n, sticky, unit, bias) => {
+        b := a + 512;
+        _ := Limbs.init(b, 1);
+        _ := match {
+            (true) => Limbs.decimal(a, Int.wrapCast(k + 1 - n)),
+            (false) => Limbs.decimal(b, Int.wrapCast(n - k - 1)),
+        }(k + 1 >= n);
+        diff := Limbs.width(a) - Limbs.width(b);
+        base := match {
+            (true) => 1 - bias,
+            (false) => diff,
+        }(diff < 1 - bias);
+        _ := match {
+            (true) => Limbs.binary(a, Int.wrapCast(-base)),
+            (false) => Limbs.binary(b, Int.wrapCast(base)),
+        }(base < 0);
+        e := match {
+            (true) => {
+                _ := Limbs.times(a, 2, 0);
+                base - 1
+            },
+            (false) => base,
+        }(base > 1 - bias && Limbs.compare(a, b) < 0);
+        v := Int.wrapCast(e + bias - 1) * unit + quotient(a, b, unit, 0, sticky);
+        match {
+            (true) => Some(v),
+            (false) => None,
+        }(e <= bias && v < Int.wrapCast(2 * bias + 1) * unit)
+    },
+}
+
+parse :: usize -> usize -> usize -> usize -> i32 ->{IO} Option(usize) {
+    (w, p, n, unit, bias) => {
+        _ := Limbs.init(w, 0);
+        (neg, q) := sign(p, p + n);
+        (k, digits, sticky) := scan(w, q, p + n, false, false, -1, 0, false)?;
+        v := convert(w, k, digits, sticky, unit, bias)?;
+        match {
+            (true) => Some(v + Int.wrapCast(2 * bias + 2) * unit),
+            (false) => Some(v),
+        }(neg)
+    },
+}
+
+@workspace(1024)
+@export
+pub eidos_rt_parse_f32 :: usize -> usize -> usize ->{FFI, IO} f32 {
+    (p, n, w) => unsafe {
+        eidos_bits_u32(Int.wrapCast(parse(w, p, n, 8388608, 127) orelse 2143289344))
+    },
+}
+
+@workspace(1024)
+@export
+pub eidos_rt_parse_f64 :: usize -> usize -> usize ->{FFI, IO} f64 {
+    (p, n, w) => unsafe {
+        eidos_bits_u64(
+            Int.wrapCast(parse(w, p, n, 4503599627370496, 1023) orelse 9221120237041090560)
+        )
+    },
+}

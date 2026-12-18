@@ -1,0 +1,222 @@
+// The first pass has no destination. Both passes check distances
+// relative to the beginning of the current member and enforce the same
+// output limit. Copying matches must proceed in increasing address order.
+Window :: union { Window(usize, usize, usize, usize) }
+
+@tailrec
+copy :: usize -> usize -> usize ->{IO} () {
+    (_, _, 0) => (),
+    (dst, back, n) => {
+        _ := Ram.putByte(dst, Ram.byte(dst - back));
+        copy(dst + 1, back, n - 1)
+    },
+}
+
+trailer :: i32 -> BitReader.Input -> usize -> usize -> usize ->{IO} Result((i32, usize), ()) {
+    (1, src, out, _, size) => {
+        at := BitReader.position(src);
+        a := BitReader.bits(src, 8)?;
+        b := BitReader.bits(src, 8)?;
+        c := BitReader.bits(src, 8)?;
+        d := BitReader.bits(src, 8)?;
+        expected := ((a * 256 + b) * 256 + c) * 256 + d;
+        match {
+            (true) => Ok(()),
+            (false) => Err((8, at)),
+        }(out == 0 || Int.wrapCast(Deflate.adler32(out, size)) == expected)
+    },
+    (2, src, out, base, size) => {
+        at := BitReader.position(src);
+        crc := BitReader.bits(src, 32)?;
+        n := BitReader.bits(src, 32)?;
+        match {
+            (false) => Err((8, at + 4)),
+            (true) => match {
+                (true) => Ok(()),
+                (false) => Err((8, at)),
+            }(out == 0 || Int.wrapCast(Deflate.crc32(out + base, size - base)) == crc),
+        }(n == (size - base) % 4294967296)
+    },
+    (_, _, _, _, _) => Ok(()),
+}
+
+@tailrec
+members :: i32 -> BitReader.Input -> usize -> usize -> usize -> usize ->{FFI, IO} Result(
+    (i32, usize),
+    usize
+) {
+    (format, BitReader.Input(p, n, slot), table, out, limit, base) => {
+        src := BitReader.Input(p, n, slot);
+        window := header(format, src)?;
+        size := blocks(src, table, Window(out, limit, base, window), base)?;
+        _ := trailer(format, src, out, base, size)?;
+        pos := BitReader.position(src);
+        more := format == 2 && n - pos >= 2 && Ram.byte(p + pos) == 31 && Ram.byte(p + pos + 1) == 139;
+        match {
+            (true, _) => Ok(size),
+            (_, false) => Err((9, pos)),
+            (_, true) => members(format, src, table, out, limit, size),
+        }(pos == n, more)
+    },
+}
+
+pub decode :: i32 -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} Result(
+    (i32, usize),
+    usize
+) {
+    (format, p, n, out, limit, table) => {
+        slot := table + 4096;
+        _ := Ram.putWord(slot, 0);
+        members(format, BitReader.Input(p, n, slot), table, out, limit, 0)
+    },
+}
+
+@tailrec
+symbols :: BitReader.Input -> usize -> Window -> usize ->{IO} Result((i32, usize), usize) {
+    (src, table, Window(out, limit, base, window), pos) => {
+        state := Window(out, limit, base, window);
+        match {
+            (256) => Ok(pos),
+            (code) if (code < 256) => match {
+                (true) => Err((7, BitReader.last(src))),
+                (false) => {
+                    _ := match {
+                        (0) => (),
+                        (_) => Ram.putByte(out + pos, Int.wrapCast(code)),
+                    }(out);
+                    symbols(src, table, state, pos + 1)
+                },
+            }(pos == limit),
+            (code) if (code <= 285) => {
+                (n, back) := reference(src, table, code - 257)?;
+                match {
+                    (_) if (back > pos - base || back > window) => Err((6, BitReader.last(src))),
+                    (_) if (n > limit - pos) => Err((7, BitReader.last(src))),
+                    (_) => {
+                        _ := match {
+                            (0) => (),
+                            (_) => copy(out + pos, back, n),
+                        }(out);
+                        symbols(src, table, state, pos + n)
+                    },
+                }(back)
+            },
+            (_) => Err((4, BitReader.last(src))),
+        }(Huffman.symbol(table + 1024, src)?)
+    },
+}
+
+stored :: BitReader.Input -> Window -> usize ->{FFI, IO} Result((i32, usize), usize) {
+    (src, Window(out, limit, _, _), pos) => {
+        _ := BitReader.align(src);
+        n := BitReader.bits(src, 16)?;
+        check := BitReader.bits(src, 16)?;
+        match {
+            (false) => Err((4, BitReader.last(src))),
+            (true) => {
+                at := BitReader.position(src);
+                data := BitReader.take(src, n)?;
+                match {
+                    (true) => Err((7, at)),
+                    (false) => {
+                        _ := match {
+                            (0) => 0,
+                            (_) => Bytes.memcpy(out + pos, data, n),
+                        }(out);
+                        Ok(pos + n)
+                    },
+                }(n > limit - pos)
+            },
+        }(check == 65535 - n)
+    },
+}
+
+@tailrec
+blocks :: BitReader.Input -> usize -> Window -> usize ->{FFI, IO} Result((i32, usize), usize) {
+    (src, table, state, pos) => {
+        last := BitReader.bits(src, 1)?;
+        next := match {
+            (3) => Err((4, BitReader.last(src))),
+            (0) => stored(src, state, pos),
+            (kind) => {
+                _ := Huffman.tables(src, table, kind == 1)?;
+                symbols(src, table, state, pos)
+            },
+        }(BitReader.bits(src, 2)?)?;
+        match {
+            (0) => blocks(src, table, state, next),
+            (_) => {
+                _ := BitReader.align(src);
+                Ok(next)
+            },
+        }(last)
+    },
+}
+
+@tailrec
+terminated :: BitReader.Input ->{IO} Result((i32, usize), ()) {
+    (src) => match {
+        (0) => Ok(()),
+        (_) => terminated(src),
+    }(BitReader.bits(src, 8)?),
+}
+
+header :: i32 -> BitReader.Input ->{IO} Result((i32, usize), usize) {
+    (1, src) => {
+        a := BitReader.bits(src, 8)?;
+        b := BitReader.bits(src, 8)?;
+        match {
+            (_) if (a % 16 != 8 || a / 16 > 7 || (a * 256 + b) % 31 != 0) => Err((2, 0)),
+            (_) if (Int.bitAnd(b, 32) != 0) => Err((3, 1)),
+            (_) => Ok(Deflate.power(8 + a / 16)),
+        }(a)
+    },
+    (2, src) => {
+        start := BitReader.position(src);
+        head := BitReader.take(src, 10)?;
+        flags := Ram.byte(head + 3);
+        valid := Ram.byte(head) == 31 && Ram.byte(head + 1) == 139 && Ram.byte(head + 2) == 8 && flags < 32;
+        _ := match {
+            (true) => Ok(()),
+            (false) => Err((2, start)),
+        }(valid)?;
+        _ := match {
+            (0) => Ok(0),
+            (_) => BitReader.take(src, BitReader.bits(src, 16)?),
+        }(Int.bitAnd(flags, 4))?;
+        _ := match {
+            (0) => Ok(()),
+            (_) => terminated(src),
+        }(Int.bitAnd(flags, 8))?;
+        _ := match {
+            (0) => Ok(()),
+            (_) => terminated(src),
+        }(Int.bitAnd(flags, 16))?;
+        end := BitReader.position(src);
+        match {
+            (0) => Ok(32768),
+            (_) => {
+                expected := BitReader.bits(src, 16)?;
+                match {
+                    (true) => Ok(32768),
+                    (false) => Err((8, end)),
+                }(expected == Int.wrapCast(Deflate.crc32(head, end - start) % 65536))
+            },
+        }(Int.bitAnd(flags, 2))
+    },
+    (_, _) => Ok(32768),
+}
+
+reference :: BitReader.Input -> usize -> usize ->{IO} Result((i32, usize), (usize, usize)) {
+    (src, table, index) => {
+        (length, extra) := Deflate.length(index);
+        len := length + BitReader.bits(src, extra)?;
+        match {
+            (j) if (j >= 30) => Err((6, BitReader.last(src))),
+            (j) => {
+                (dist, bits) := Deflate.distance(j);
+                Ok((len, dist + BitReader.bits(src, bits)?))
+            },
+        }(Huffman.symbol(table + 2048, src)?)
+    },
+}

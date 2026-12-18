@@ -92,7 +92,22 @@ pub(super) fn scopes<'a>(source: &str, tokens: &mut Vec<Token<'a>>, errors: &mut
                 && tokens.get(i + 1).is_some_and(|t| {
                     matches!(
                         t.text,
-                        "derive" | "repr" | "export" | "tailrec" | "noalloc" | "requireSimd"
+                        "derive"
+                            | "repr"
+                            | "export"
+                            | "tailrec"
+                            | "noalloc"
+                            | "requireSimd"
+                            | "storage"
+                            | "workspace"
+                            | "platform"
+                            | "linkAddress"
+                            | "utf8z"
+                            | "utf16z"
+                            | "vtable"
+                            | "indirect"
+                            | "byRef"
+                            | "host"
                     )
                 })
             || tokens.get(i + 1).is_some_and(|next| next.text == "::");

@@ -1,0 +1,136 @@
+// Single-threaded host. Startup must zero .bss before the first allocation.
+Arena :: module {
+    @storage(65536, 16)
+    data :: () ->{IO} usize;
+    // Only the first unit of each live block has a nonzero span.
+    @storage(8192, 2)
+    spans :: () ->{IO} usize;
+    table :: () ->{IO} Option(Memory.Address) {
+        () => unsafe { Memory.region(spans(), 8192) },
+    }
+    units :: usize -> usize {
+        (n) if (n > 0 && n <= 65536) => (n + 15) / 16,
+        (_) => 0,
+    }
+    span :: Memory.Address -> usize ->{IO} usize {
+        (t, index) => Int.wrapCast(Memory.read16(t, index * 2) orelse 0),
+    }
+    mark :: Memory.Address -> usize -> usize ->{IO} bool {
+        (t, index, count) => Memory.write16(t, index * 2, Int.wrapCast(count)),
+    }
+    @tailrec
+    find :: Memory.Address -> usize -> usize -> usize ->{IO} Option(usize) {
+        (_, need, start, _) if (start + need > 4096) => None,
+        (t, need, start, cursor) if (cursor == start + need) => match {
+            (true) => Some(start),
+            (false) => None,
+        }(mark(t, start, need)),
+        (t, need, start, cursor) => match {
+            (0) => find(t, need, start, cursor + 1),
+            (used) => find(t, need, cursor + used, cursor + used),
+        }(span(t, cursor)),
+    }
+    allocate :: usize ->{IO} Option(usize) {
+        (0) => None,
+        (count) => {
+            t := table()?;
+            index := find(t, count, 0, 0)?;
+            Some(unsafe { data() } + index * 16)
+        },
+    }
+    indexOf :: usize ->{IO} Option(usize) {
+        (p) => {
+            base := unsafe { data() };
+            match {
+                (true) => Some((p - base) / 16),
+                (false) => None,
+            }(p >= base && p - base < 65536 && Int.bitAnd(p, 15) == 0)
+        },
+    }
+    @tailrec
+    available :: Memory.Address -> usize -> usize ->{IO} bool {
+        (_, _, end) if (end > 4096) => false,
+        (_, cursor, end) if (cursor >= end) => true,
+        (t, cursor, end) => match {
+            (0) => available(t, cursor + 1, end),
+            (_) => false,
+        }(span(t, cursor)),
+    }
+    @tailrec
+    copy :: Memory.Address -> Memory.Address -> usize ->{IO} bool {
+        (_, _, 0) => true,
+        (src, dst, left) => {
+            i := left - 1;
+            match {
+                (Some(byte)) => match {
+                    (true) => copy(src, dst, i),
+                    (false) => false,
+                }(Memory.write8(dst, i, byte)),
+                (None) => false,
+            }(Memory.read8(src, i))
+        },
+    }
+    resize :: usize -> usize ->{IO} Option(usize) {
+        (_, 0) => None,
+        (0, count) => allocate(count),
+        (p, count) => {
+            t := table()?;
+            start := indexOf(p)?;
+            old := span(t, start);
+            match {
+                (0, _) => None,
+                (_, true) => {
+                    _ := mark(t, start, count);
+                    Some(p)
+                },
+                (_, false) => {
+                    // The old block remains live until the copy succeeds.
+                    next := find(t, count, 0, 0)?;
+                    q := unsafe { data() } + next * 16;
+                    src := unsafe { Memory.region(p, old * 16) };
+                    dst := unsafe { Memory.region(q, count * 16) };
+                    moved := match {
+                        (Some(a), Some(b)) => copy(a, b, old * 16),
+                        (_, _) => false,
+                    }(src, dst);
+                    match {
+                        (true) => {
+                            _ := mark(t, start, 0);
+                            Some(q)
+                        },
+                        (false) => {
+                            _ := mark(t, next, 0);
+                            None
+                        },
+                    }(moved)
+                },
+            }(old, available(t, start + old, start + count))
+        },
+    }
+    @host(alloc)
+    @noalloc
+    reserve :: usize ->{IO} usize {
+        (bytes) => allocate(units(bytes)) orelse 0,
+    }
+    @host(realloc)
+    @noalloc
+    change :: usize -> usize ->{IO} usize {
+        (p, bytes) => resize(p, units(bytes)) orelse 0,
+    }
+    @host(free)
+    @noalloc
+    release :: usize ->{IO} () {
+        (p) => match {
+            (Some(t), Some(i)) => {
+                _ := mark(t, i, 0);
+                ()
+            },
+            (_, _) => (),
+        }(table(), indexOf(p)),
+    }
+    @host(abort)
+    @noalloc
+    abort :: () ->{IO} () {
+        () => (),
+    }
+}

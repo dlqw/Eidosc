@@ -1,0 +1,100 @@
+// Small values keep the bit pattern in i128. At width 128 and above
+// arithmetic uses the standard library's unbounded integer operations.
+pub signed :: Ty.Type -> bool {
+    (t) => Text.startsWith("i", Ty.root(t)) || Ty.root(t) == "Int",
+}
+
+pub width :: Ty.Type -> i32 {
+    (Ty.Apply(_, Ty.Name(n))) => parseInt(n) orelse 0,
+    (t) => match {
+        ("usize") => 64,
+        ("isize") => 64,
+        (n) => parseInt(Text.slice(n, 1, Text.byteLength(n)) orelse "") orelse 0,
+    }(Ty.root(t)),
+}
+
+pub wrap :: Ty.Type -> i128 -> i128 {
+    (t, x) => {
+        bit := Int.shiftLeft(1, Int.wrapCast(width(t) - 1));
+        low := Int.bitAnd(x, bit - 1);
+        high := Int.bitAnd(x, bit);
+        match {
+            (true) => low - high,
+            (false) => low + high,
+        }(signed(t))
+    },
+}
+
+pub bounds :: Ty.Type -> (BigInt.BigInt, BigInt.BigInt) {
+    (t) => {
+        one := BigInt.fromInt(1);
+        match {
+            (true) => {
+                high := Numbers.power(width(t) - 1);
+                (BigInt.negate(high), BigInt.subtract(high, one))
+            },
+            (false) => (BigInt.zero(), BigInt.subtract(Numbers.power(width(t)), one)),
+        }(signed(t))
+    },
+}
+
+pub narrow :: Ty.Type -> BigInt.BigInt -> Value.Data {
+    (t, n) if (width(t) < 128) => Value.Small(wrap(t, BigInt.wrapCast(n))),
+    (t, n) => {
+        m := Numbers.power(width(t));
+        rem := Result.unwrapOr(BigInt.zero(), BigInt.remainder(n, m));
+        positive := match {
+            (true) => BigInt.add(rem, m),
+            (false) => rem,
+        }(BigInt.isNegative(rem));
+        match {
+            (true) => Value.Wide(BigInt.subtract(positive, m)),
+            (false) => Value.Wide(positive),
+        }(signed(t) && BigInt.compare(positive, Numbers.power(width(t) - 1)) >= 0)
+    },
+}
+
+pub small :: Text -> Ty.Type -> i128 -> i128 -> Result(Text, Value.Data) {
+    (op, t, x, y) => match {
+        (_) if ((op == "/" || op == "%") && y == 0) => Err("division by zero"),
+        (_) if (
+            (op == "/" || op == "%") && y == -1 && signed(t) && x == -Int.shiftLeft(
+                1,
+                Int.wrapCast(width(t) - 1)
+            )
+        ) => Err("signed division overflow"),
+        ("+") => Ok(Value.Small(wrap(t, x + y))),
+        ("-") => Ok(Value.Small(wrap(t, x - y))),
+        ("*") => Ok(Value.Small(wrap(t, x * y))),
+        ("/") => Ok(Value.Small(x / y)),
+        ("%") => Ok(Value.Small(x % y)),
+        (_) => Err("invalid integer operator"),
+    }(op),
+}
+
+pub wide :: Text -> Ty.Type -> BigInt.BigInt -> BigInt.BigInt -> Result(Text, Value.Data) {
+    (op, t, x, y) => {
+        (low, _) := bounds(t);
+        match {
+            (_) if ((op == "/" || op == "%") && BigInt.isZero(y)) => Err("division by zero"),
+            (_) if (
+                (op == "/" || op == "%") && signed(t) && BigInt.compare(x, low) == 0 && BigInt.compare(
+                    y,
+                    BigInt.fromInt(-1)
+                ) == 0
+            ) => Err("signed division overflow"),
+            ("+") => Ok(narrow(t, BigInt.add(x, y))),
+            ("-") => Ok(narrow(t, BigInt.subtract(x, y))),
+            ("*") => Ok(narrow(t, BigInt.multiply(x, y))),
+            ("/") => Result.mapError(
+                _ => "division by zero",
+                Result.map(Value.Wide, BigInt.divide(x, y))
+            ),
+            ("%") => Result.mapError(
+                _ => "division by zero",
+                Result.map(Value.Wide, BigInt.remainder(x, y))
+            ),
+            (_) => Err("invalid integer operator"),
+        }(op)
+    },
+}

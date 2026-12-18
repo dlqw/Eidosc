@@ -1,0 +1,345 @@
+// A caller may loan a value only when the callee cannot consume it.
+// Start with the local sinks, then propagate them across every direct
+// call until the signatures of mutually recursive functions stabilize.
+pub Info :: union { Info(NativePlan.Definition, Dict.Map(usize, Text), Array(usize)) }
+
+pub Table :: union { Table(Dict.Map(Text, Info), Dict.Map(Text, Set.Set(usize))) }
+
+pub Frame :: union { Frame(Set.Set(usize), Dict.Map(usize, Array(usize)), Set.Set(usize)) }
+
+pub registers :: Frame -> Set.Set(usize) {
+    (Frame(rs, _, _)) => rs,
+}
+
+pub call :: Frame -> usize -> Array(usize) {
+    (Frame(_, cs, _), d) => Dict.get(cs, d) orelse [],
+}
+
+pub overwritten :: Frame -> usize -> bool {
+    (Frame(_, _, sites), d) => Set.contains(sites, d),
+}
+
+pub lookup :: Table -> Text -> Option(NativePlan.Definition) {
+    (Table(entries, _), name) => match {
+        (Info(item, _, _)) => Some(item),
+    }(Dict.get(entries, name)?),
+}
+
+target :: NativePlan.Plan -> Ir.Body -> Ir.Instruction -> Option(NativePlan.Instance) {
+    (plan, _, Ir.Instruction(_, _, Ir.Direct(c), _, _)) => NativePlan.staticCall(
+        NativePlan.program(plan),
+        c
+    ),
+    (plan, b, Ir.Instruction(_, _, Ir.Invoke(k, sig), args, _)) => {
+        inner := Dict.get(Ir.bodies(NativePlan.program(plan)), k)?;
+        captures := Array.take(Array.size(args) - Ir.arity(inner), args);
+        Some(NativePlan.Instance(k, sig, map(x => Ir.ty(b, Ir.reg(x)), captures)))
+    },
+    (_, _, _) => None,
+}
+
+site :: NativePlan.Plan -> Ir.Body -> Dict.Map(usize, Text) -> Ir.Instruction -> Dict.Map(
+    usize,
+    Text
+) {
+    (plan, b, m, Ir.Instruction(at, d, op, args, u)) => match {
+        (Some(instance)) => match {
+            (Ok(symbol)) => Dict.insert(m, d, symbol),
+            (_) => m,
+        }(NativePlan.symbol(plan, at, instance)),
+        (None) => m,
+    }(target(plan, b, Ir.Instruction(at, d, op, args, u))),
+}
+
+index :: bool -> Layout.Context -> NativePlan.Plan -> Dict.Map(Text, Info) -> NativePlan.Definition -> Result(
+    Ir.Error,
+    Dict.Map(Text, Info)
+) {
+    (reuse, layout, plan, m, NativePlan.Definition(name, instance, b)) => {
+        body := match {
+            (true) => NativeMoves.schedule(layout, b),
+            (false) => Ok(b),
+        }(reuse)?;
+        sites := fold(site(plan, body), Dict.empty(), TailCalls.code(body));
+        Ok(
+            Dict.insert(
+                m,
+                name,
+                Info(NativePlan.Definition(name, instance, body), sites, Flow.order(body)?)
+            )
+        )
+    },
+}
+
+edge :: Ir.Body -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
+    (b, used, Ir.Edge(id, vs, _)) => fold(
+        match {
+            (out, (r, v)) if (Set.contains(used, r)) => Set.insert(out, Ir.reg(v)),
+            (out, _) => out,
+        },
+        used,
+        Array.zip(Ir.params(Ir.block(b, id)), vs)
+    ),
+}
+
+sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Set.Set(usize) -> Ir.Instruction -> Set.Set(
+    usize
+) {
+    (known, sites, used, Ir.Instruction(_, d, op, args, _)) if (LlvmFlow.borrow(op) == false) => {
+        start := match {
+            (Ir.Construct(_, Some(v))) => Set.insert(used, Ir.reg(v)),
+            (_) => used,
+        }(op);
+        match {
+            (None) => {
+                owned := match {
+                    (Some(n)) => Array.take(n, args),
+                    (None) => args,
+                }(ListPipeline.position(op));
+                fold(Set.insert, start, map(Ir.reg, owned))
+            },
+            (Some(name)) => {
+                positions := Dict.get(known, name) orelse Set.empty();
+                fold(
+                    match {
+                        (out, (i, v)) if (Set.contains(positions, i)) => Set.insert(out, Ir.reg(v)),
+                        (out, _) => out,
+                    },
+                    start,
+                    Array.mapIndexed(fn(i, x) { (i, x) }, args)
+                )
+            },
+        }(Dict.get(sites, d))
+    },
+    (_, _, used, _) => used,
+}
+
+consumed :: Dict.Map(Text, Set.Set(usize)) -> Info -> Set.Set(usize) {
+    (known, Info(NativePlan.Definition(_, _, b), sites, order)) => fold(
+        fn(used, i) {
+            block := Ir.block(b, i);
+            needs := match {
+                (Ir.Return(v)) => Set.insert(used, Ir.reg(v)),
+                (Ir.Jump(e)) => edge(b, used, e),
+                (Ir.Branch(_, _, a, c)) => edge(b, edge(b, used, a), c),
+                (_) => used,
+            }(Ir.end(block));
+            fold(sink(known, sites), needs, Ir.code(block))
+        },
+        Set.empty(),
+        Array.reverse(order)
+    ),
+}
+
+entry :: Info -> Array(usize) {
+    (Info(NativePlan.Definition(_, _, b), _, _)) => Ir.params(Ir.block(b, 0)),
+}
+
+summary :: Dict.Map(Text, Set.Set(usize)) -> (Text, Info) -> Dict.Map(Text, Set.Set(usize)) {
+    (known, (name, info)) => {
+        used := consumed(known, info);
+        next := fold(
+            match {
+                (xs, (i, r)) if (Set.contains(used, r)) => Set.insert(xs, i),
+                (xs, _) => xs,
+            },
+            Set.empty(),
+            Array.mapIndexed(fn(i, r) { (i, r) }, entry(info))
+        );
+        match {
+            (true) => known,
+            (false) => Dict.insert(known, name, next),
+        }(next == (Dict.get(known, name) orelse Set.empty()))
+    },
+}
+
+@tailrec
+fix :: Dict.Map(Text, Info) -> Dict.Map(Text, Set.Set(usize)) -> Table {
+    (entries, known) => {
+        next := fold(summary, known, Dict.entries(entries));
+        match {
+            (true) => Table(entries, next),
+            (false) => fix(entries, next),
+        }(known == next)
+    },
+}
+
+pub analyze :: Layout.Context -> NativePlan.Plan -> bool -> Result(Ir.Error, Table) {
+    (layout, plan, reuse) => {
+        entries := Array.tryFold(
+            index(reuse, layout, plan),
+            Dict.empty(),
+            NativePlan.definitions(plan)
+        )?;
+        Ok(fix(entries, Dict.empty()))
+    },
+}
+
+// A join is borrowed only if every incoming edge is borrowed. An owned
+// predecessor might release its parent before a later projection.
+inherit :: Ir.Body -> Set.Set(usize) -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
+    (b, rs, owned, Ir.Edge(id, args, _)) => fold(
+        match {
+            (out, (r, v)) if (Set.contains(rs, Ir.reg(v)) == false) => Set.insert(out, r),
+            (out, _) => out,
+        },
+        owned,
+        Array.zip(Ir.params(Ir.block(b, id)), args)
+    ),
+}
+
+projected :: Ir.Op -> bool {
+    (Ir.Project(_, _)) => true,
+    (Ir.Direct(c)) => LlvmFlow.reads(Ir.key(c)),
+    (_) => false,
+}
+
+live :: Array(Text) -> usize -> bool {
+    (repr, r) => Text.contains("ptr", Array.get(repr, r) orelse ""),
+}
+
+view :: Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
+    (repr, used, rs, Ir.Instruction(_, d, op, vs, _)) if (
+        projected(op) && Set.contains(rs, Llvm.arg(vs, 0)) && Set.contains(used, d) == false && live(
+            repr,
+            d
+        )
+    ) => Set.insert(rs, d),
+    (_, _, rs, _) => rs,
+}
+
+extend :: Ir.Body -> Array(Text) -> Set.Set(usize) -> (Set.Set(usize), Set.Set(usize)) -> usize -> (
+    Set.Set(usize),
+    Set.Set(usize)
+) {
+    (b, repr, used, (rs, owned), id) => {
+        block := Ir.block(b, id);
+        params := filter(
+            r => id != 0 && Set.contains(used, r) == false && Set.contains(owned, r) == false && live(
+                repr,
+                r
+            ),
+            Ir.params(block)
+        );
+        next := fold(view(repr, used), fold(Set.insert, rs, params), Ir.code(block));
+        marks := match {
+            (Ir.Jump(e)) => inherit(b, next, owned, e),
+            (Ir.Branch(_, _, a, c)) => inherit(b, next, inherit(b, next, owned, a), c),
+            (_) => owned,
+        }(Ir.end(block));
+        (next, marks)
+    },
+}
+
+eligible :: Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Array(Ir.Operand) -> (
+    usize,
+    Ir.Operand
+) -> Option(usize) {
+    (repr, rs, used, vs, (i, v)) => {
+        r := Ir.reg(v);
+        match {
+            (true) => Some(i),
+            (false) => None,
+        }(
+            live(repr, r) && Set.contains(used, i) == false && (
+                Set.contains(rs, r) || Array.any(x => x == Ir.Take(r), vs) == false
+            )
+        )
+    },
+}
+
+loans :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Array(Text) -> Set.Set(usize) -> Dict.Map(
+    usize,
+    Array(usize)
+) -> Ir.Instruction -> Dict.Map(usize, Array(usize)) {
+    (_, _, _, rs, calls, Ir.Instruction(_, d, op, args, _)) if (ListPipeline.position(op) != None) => {
+        n := ListPipeline.position(op) orelse 0;
+        r := Llvm.arg(args, n);
+        match {
+            (true) => Dict.insert(calls, d, [n]),
+            (false) => calls,
+        }(Set.contains(rs, r) || Array.get(args, n) == Some(Ir.Dup(r)))
+    },
+    (known, sites, repr, rs, calls, Ir.Instruction(_, d, _, args, _)) => match {
+        (None) => calls,
+        (Some(name)) => {
+            used := Dict.get(known, name) orelse Set.empty();
+            mask := Array.filterMap(
+                eligible(repr, rs, used, args),
+                Array.mapIndexed(fn(i, v) { (i, v) }, args)
+            );
+            match {
+                (true) => calls,
+                (false) => Dict.insert(calls, d, mask),
+            }(Array.isEmpty(mask))
+        },
+    }(Dict.get(sites, d)),
+}
+
+// A chain ending in a branch may borrow through the test as long as
+// the first projected owner stays live on both sides.
+@tailrec
+test :: Set.Set(usize) -> Array(Ir.Instruction) -> usize -> usize -> Array(usize) -> Set.Set(usize) {
+    (rs, _, 0, _, _) => rs,
+    (rs, ops, n, r, chain) => match {
+        (Some(Ir.Instruction(_, d, Ir.Project(_, _), args, _))) if (d == r) => {
+            v := Array.get(args, 0) orelse Ir.Take(0);
+            parent := Ir.reg(v);
+            path := Array.append(chain, r);
+            match {
+                (true) => fold(Set.insert, rs, path),
+                (false) => test(rs, ops, n - 1, parent, path),
+            }(v == Ir.Dup(parent) || Set.contains(rs, parent))
+        },
+        (_) => rs,
+    }(Array.get(ops, n - 1)),
+}
+
+pattern :: Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
+    (rs, Ir.Block(_, _, ops, Ir.Branch(_, Ir.Take(r), _, _))) => test(
+        rs,
+        ops,
+        Array.size(ops),
+        r,
+        []
+    ),
+    (rs, _) => rs,
+}
+
+local :: Table -> Text -> Array(Text) -> Array(usize) -> Info -> Frame {
+    (
+        Table(entries, known),
+        name,
+        repr,
+        mask,
+        Info(NativePlan.Definition(symbol, instance, b), sites, order)
+    ) => {
+        info := Info(NativePlan.Definition(symbol, instance, b), sites, order);
+        params := entry(info);
+        roots := fold(Set.insert, Set.empty(), Array.filterMap(i => Array.get(params, i), mask));
+        (rs, _) := match {
+            (true) => (roots, Set.empty()),
+            (false) => fold(extend(b, repr, consumed(known, info)), (roots, Set.empty()), order),
+        }(Array.isEmpty(mask));
+        final := fold(pattern, rs, Ir.blocks(b));
+        Frame(
+            final,
+            fold(loans(known, sites, repr, final), Dict.empty(), TailCalls.code(b)),
+            NativeOverwrite.analyze(b, order)
+        )
+    },
+}
+
+pub frame :: Table -> Text -> Array(Text) -> Array(usize) -> Result(Ir.Error, Frame) {
+    (Table(entries, known), name, repr, mask) => {
+        info := Option.toResult(Ir.Invalid(0, "missing borrow summary"), Dict.get(entries, name))?;
+        Ok(local(Table(entries, known), name, repr, mask, info))
+    },
+}
+
+pub readOnly :: Table -> Text -> usize -> bool {
+    (Table(entries, known), name, i) => Dict.contains(entries, name) && Set.contains(
+        Dict.get(known, name) orelse Set.empty(),
+        i
+    ) == false,
+}

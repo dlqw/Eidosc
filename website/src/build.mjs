@@ -206,7 +206,7 @@ function gamePreview(en, guide = false) {
 }
 
 const exhibits = {
-  triangle: ['main.eidos', 'd3d11.c', 'run.ps1', 'README.md', 'README.en.md'],
+  triangle: ['main.eidos', 'run.ps1', 'README.md', 'README.en.md'],
   cornell: ['main.eidos', 'README.md', 'README.en.md'],
 }
 
@@ -509,7 +509,7 @@ function article(id, manual) {
         continue
       }
       if (
-        !/^(?:(?:src|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|tasklist\.md)$)/.test(
+        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|tasklist\.md)$)/.test(
           src,
         )
       )

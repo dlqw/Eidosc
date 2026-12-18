@@ -1,4 +1,43 @@
-# 如何使用 eidosc 1.0.0
+# 如何使用 eidosc 1.1.0
+
+## 我们怎样使用独立工具包
+
+我们可以在解压后的工具包根目录中运行下面的命令。编译器会先检查工具包中的编译器源码，再使用清单中的本机运行时对象构建应用程序。因为工具包只包含独立运行时，所以我们在构建应用程序时需要指定 `--standalone`。我们可以把[示例源码](../examples/readings.eidos)放在工具包外面，并且将命令中的路径换成它的实际位置。
+
+```powershell
+& .\bin\eidosc.exe check compiler --locked --offline
+& .\bin\eidosc.exe build ..\readings.eidos --standalone --offline --no-cache -o ..\readings.exe
+& ..\readings.exe
+```
+
+```sh
+./bin/eidosc check compiler --locked --offline
+./bin/eidosc build ../readings.eidos --standalone --offline --no-cache -o ../readings
+../readings
+```
+
+这个示例会输出 `(42, [3, 7], [42, 43, 44])`。构建程序时，系统需要提供 LLVM 的 `opt` 和 `llc`。Linux 需要提供 `ld.lld`，Windows 需要提供 `lld-link` 和 Windows SDK 的系统导入库。
+
+## 我们怎样用 Eidos 重建编译器
+
+如果我们已经取得了独立的 Eidos 编译器，就可以从源码构建对应目标的运行时，再用新对象链接[下一代编译器](../compiler/Eidos.toml)。我们可以在工具包的根目录中运行 `bin/eidosc`。如果我们要在其他目录中使用编译器，就要把 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT` 都设为工具包根目录的绝对路径。
+
+我们在 Windows x64 上重建[运行时](../runtime/native/win64/Eidos.toml)和编译器时，会先把 `$seed` 设为独立编译器的完整路径，再把 `$out` 设为新的输出目录。下面的命令会在源码仓库的根目录中执行。系统的搜索路径中需要有 `opt`、`llc` 和 `lld-link`，并且 `LIB` 需要包含 Windows SDK 的系统导入库目录。
+
+```powershell
+New-Item -ItemType Directory -Path $out
+$env:EIDOS_SYSROOT = (Get-Location).Path
+$flags = @("--offline", "--locked", "--no-cache", "--target", "x86_64-pc-windows-msvc")
+& $seed build runtime/native/win64 @flags --freestanding --emit runtime -o "$out/runtime.o"
+if ($LASTEXITCODE) { throw "Runtime build failed" }
+& $seed build compiler @flags --standalone --runtime-object "$out/runtime.o" -o "$out/eidosc.exe"
+if ($LASTEXITCODE) { throw "Compiler build failed" }
+& "$out/eidosc.exe" check compiler --offline --locked
+```
+
+Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项目换成 `linux-x64`，并且会把目标设为 `x86_64-unknown-linux-gnu`。我们在 AArch64 上会选择 `linux-arm64` 和 `aarch64-unknown-linux-gnu`。[自举指南](../design/bootstrap.md)已经给出了隔离环境中的两轮重建命令和依赖检查方法。
+
+## 我们怎样构建种子编译器
 
 我们已经在 Windows x86_64 的 MSVC 环境中使用 Rust 1.95.0 和 Clang 22 验证了本页的示例。Cargo 将会根据 [Cargo.lock](../Cargo.lock) 构建编译器。命令行默认会使用[独立的 LLVM 后端](control-flow.md)，由 Clang 生成目标文件，再由本机链接器生成可执行文件。程序员可以通过 `--backend rust` 选择原有的源码后端。单独指定 `--emit rust` 也会选择这个后端。
 
@@ -117,6 +156,83 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 
 `--emit obj` 和 `--emit lib` 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 `--entry` 时，编译器还会生成程序入口。[交叉编译教程](cross-linux.md)已经给出了独立链接的示例。如果目标没有操作系统，我们可以按照[宿主接口说明](freestanding.md)提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 `@export` 和 `pub`，结构体需要使用 `@repr(C)`。普通的 `pub` 函数没有承诺 C 调用约定。对于没有 `main` 的源文件，`rust`、`llvm` 和 `asm` 也可以直接输出库代码。
 
+## 怎样构建独立程序
+
+在独立和裸机模式下，[LLVM 后端](../src/llvm/division.rs)会为浮点取余生成内部函数。因为目标平台上的 LLVM 可能会把取余指令转换为对 `fmod` 或 `fmodf` 的调用，所以内部函数会直接计算每个标量或向量元素的余数。[独立程序测试](../tests/standalone.rs)会将极小值、负零、无穷大和无效输入的结果与解释器进行比较，并且会检查可执行文件的导入项。
+
+在这两种模式下，[融合乘加的实现](../src/llvm/fma.ll)会用 128 位整数保存单精度或双精度浮点数的精确乘积。它会对齐加数，并且会保留被移出部分是否非零的信息。它在完成加法后才会舍入一次，因此程序无需链接数学库的 `fma` 和 `fmaf`。[测试用例](../tests/fixtures/standalone_fma.eidos)已经覆盖了乘积溢出后与加数抵消的情况。
+
+编译器会检查类型和权限，并且会根据目标架构选择指令。[平台模块](system.md)会封装系统调用、原生句柄和资源的生命周期。[Windows 图形示例](../examples/triangle/README.md)已经可以直接链接 Windows SDK 的导入库。[Linux 示例](../examples/freestanding/linux/process.eidos)会在独立模式下直接调用内核。
+
+### 操作系统上的程序怎样独立链接
+
+我们接下来会在 Windows x64 的开发环境中运行[同步示例](../examples/standalone.eidos)，再构建[异步数据报示例](../examples/async_datagram.eidos)。编译器会自动提供程序入口，因此应用程序只需要定义 `main`。同步示例会输出 `Ok(Ok(("ready", 1, true)))`。
+
+```powershell
+$compiler = ".\target\release\eidosc.exe"
+& $compiler run examples/standalone.eidos --standalone
+& $compiler build examples/async_datagram.eidos --standalone -o target/datagram.exe
+llvm-readobj --coff-imports target/datagram.exe
+```
+
+| 模式 | 编译器会怎样提供运行时服务 |
+| --- | --- |
+| 默认模式 | 编译器会保留原有的宿主启动方式和运行库依赖。 |
+| `--standalone` | LLVM 后端会将[独立运行时](../runtime/standalone/mod.rs)链接到可执行文件中。Windows 版本会使用 LLD 和 Windows SDK 的系统导入库。Linux 版本会使用 LLD 生成静态 ELF 文件。 |
+| `--freestanding` | 编译器会将服务交给调用方提供，适合[裸机映像](freestanding.md)和自定义启动代码。 |
+
+独立运行时已经用不依赖标准库的 Rust 代码和少量启动汇编实现了平台操作。[编译器的构建脚本](../build.rs)会预先生成目标文件。应用程序构建时只会调用 LLVM 工具。因为独立运行时已经提供了宿主服务，所以这个模式不能与 `@host`、`--freestanding` 或检测器运行库同时使用。调用方通过 `--link` 添加的外部代码仍然可能引入额外依赖。
+
+默认构建会包含本机目标。如果开发者已经为 Rust 工具链安装了相应的目标库，还可以将两个 Linux 目标一起编入编译器。开发者可以通过 `EIDOS_RUNTIME_SYSROOT` 指定自定义的目标库目录。
+
+构建脚本会使用 Rust 自带的 `rust-objcopy` 清除 Linux 运行时目标文件中的调试记录。如果工具链没有提供这个工具，脚本会使用 `llvm-objcopy`。开发者可以通过 `LLVM_OBJCOPY` 指定工具路径。因为构建脚本只会处理运行时，所以 `--debug` 仍然会保留 Eidos 程序的调试信息。
+
+我们接下来会在同一个 PowerShell 会话中设置目标列表，然后会检查 AArch64 程序是否依赖动态加载器。
+
+```powershell
+$env:EIDOS_RUNTIME_TARGETS = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu"
+cargo build --release --locked
+& $compiler build examples/standalone.eidos --standalone --target aarch64-unknown-linux-gnu -o target/standalone-arm64
+llvm-readobj --needed-libs --program-headers target/standalone-arm64
+```
+
+### 如何启动裸机程序
+
+我们接下来会使用 Clang 的汇编器和 LLD 生成 [AArch64 串口示例](../examples/freestanding/virt/main.eidos)的映像。启动代码会设置栈指针，随后 Eidos 会向串口写入 `Eidos` 和换行符。虚拟机等待中断时，我们可以按下 `Ctrl+C` 结束模拟。
+
+```powershell
+cargo build --release --locked
+$board = "examples/freestanding/virt"
+& .\target\release\eidosc.exe emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
+clang --target=aarch64-none-elf -c "$board/start.S" -o target/start.o
+ld.lld --no-undefined -T "$board/virt.ld" target/start.o target/boot.o -o target/virt.elf
+llvm-nm --undefined-only target/virt.elf
+qemu-system-aarch64 -M virt -cpu cortex-a53 -display none -monitor none -serial stdio -nic none -kernel target/virt.elf
+```
+
+### 如何验证中断返回
+
+[定时器测试](../tests/freestanding.rs)会分别构建两种架构的映像。我们设置了模拟器的路径后，测试还会启动对应的虚拟机。两个任务会在三次定时器中断中交替运行，并且会检查恢复后的寄存器和栈。
+
+```powershell
+$env:QEMU_SYSTEM_AARCH64 = (Get-Command qemu-system-aarch64).Source
+$env:QEMU_SYSTEM_X86_64 = (Get-Command qemu-system-x86_64).Source
+cargo test --locked --test freestanding
+```
+
+### 如何使用 Eidos 提供内存服务
+
+[单线程分配器](../examples/freestanding/arena.eidos)已经通过 `@host` 提供了[动态数组示例](../examples/freestanding/managed.eidos)所需的内存服务。我们将会把两个目标文件链接到一起，再检查未解析的符号。这次链接只会验证依赖关系。程序要在裸机上启动，还需要[启动代码和内存布局](freestanding.md)。
+
+```powershell
+$target = "x86_64-unknown-none-elf"
+$compiler = ".\target\release\eidosc.exe"
+& $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
+& $compiler emit examples/freestanding/arena.eidos --emit obj --target $target -o target/arena.o
+ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
+llvm-nm --undefined-only target/managed.elf
+```
+
 ## 从示例了解语言功能
 
 | 示例 | 程序会演示哪些行为 |
@@ -172,6 +288,8 @@ Remove-Item Env:EIDOS_TEST_SEED
 ```
 
 ## 程序入口如何确定类型
+
+如果入口函数直接返回 `Process.status(17)`，程序将会在释放作用域内的资源后向操作系统返回退出码 `17`，并且会保留程序主动写出的内容。这个接口会接受一个 `u8`。普通整数的返回行为没有改变，例如 `main :: () => 17;` 仍然会打印 `17` 并且返回退出码 `0`。调用方还可以使用 [`CheckedProgram::interpret_with_status`](../src/lib.rs) 在 Rust 进程内同时取得解释器的输出和退出码。
 
 编译器会先保留函数签名中可以推广的变量。因为可执行程序的入口没有调用者提供类型实参，所以[入口检查器](../src/kind.rs)会为剩余的无约束值类型选用 `()`，并且会将未指定的效果行尾设为空行。局部表达式中无法再获得类型信息的单态变量也会使用这个规则。例如 `@typeName(None)` 在没有其他上下文时将会返回 `"Option(())"`。如果编译器仍然需要选择具体的协议实例，入口检查器将会报告 `E303`。
 

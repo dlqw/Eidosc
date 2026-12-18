@@ -1,0 +1,118 @@
+// The generator proves all bounds are below 10^6 and all moduli
+// divide 10^6. Preserve six low digits and a high nonzero flag.
+Operands :: union { Values(usize, usize, usize, usize) }
+
+@tailrec
+operand :: usize -> usize -> usize ->{IO} usize {
+    (p, end, x) if (p >= end) => x,
+    (p, end, x) => {
+        v := x * 10 + Wide.byte(p) - 48;
+        next := match {
+            (true) => 1000000 + v % 1000000,
+            (false) => v,
+        }(v >= 1000000);
+        operand(p + 1, end, next)
+    },
+}
+
+@tailrec
+trim :: usize -> usize ->{IO} usize {
+    (p, end) if (p >= end) => p,
+    (p, end) => match {
+        (48) => trim(p, end - 1),
+        (_) => end,
+    }(Ram.byte(end - 1)),
+}
+
+parse :: usize -> usize ->{IO} Operands {
+    (p, end) => {
+        start := match {
+            (45) => p + 1,
+            (_) => p,
+        }(Ram.byte(p));
+        dot := Request.find(start, end, 46);
+        frac := Wide.min(dot + 1, end);
+        Values(
+            operand(start, dot, 0),
+            end - frac,
+            operand(frac, end, 0),
+            operand(frac, trim(frac, end), 0)
+        )
+    },
+}
+
+select :: Operands -> usize -> Option(usize) {
+    (Values(_, _, _, t), 110) if (t != 0) => None,
+    (Values(i, _, _, _), c) if (c == 110 || c == 105) => Some(i),
+    (Values(_, v, _, _), 118) => Some(v),
+    (Values(_, _, f, _), 102) => Some(f),
+    (Values(_, _, _, t), 116) => Some(t),
+    (_, _) => Some(0),
+}
+
+op :: usize ->{IO} usize { (i) => Int.wrapCast(LocaleTables.program(i)) }
+
+@tailrec
+ranges :: usize -> usize -> usize ->{IO} bool {
+    (_, 0, _) => false,
+    (p, n, x) => match {
+        (true) => true,
+        (false) => ranges(p + 2, n - 1, x),
+    }(op(p) <= x && x <= op(p + 1)),
+}
+
+test :: Operands -> usize -> usize ->{IO} bool {
+    (values, p, n) => match {
+        (None) => false,
+        (Some(x)) => {
+            value := match {
+                (0) => x,
+                (m) => x % m,
+            }(op(p + 1));
+            ranges(p + 4, n, value)
+        },
+    }(select(values, op(p))),
+}
+
+@tailrec
+terms :: Operands -> usize -> usize -> bool ->{IO} (usize, bool) {
+    (_, p, 0, ok) => (p, ok),
+    (v, p, left, ok) => {
+        n := op(p + 3);
+        matches := test(v, p, n) != (op(p + 2) != 0);
+        terms(v, p + 4 + 2 * n, left - 1, ok && matches)
+    },
+}
+
+@tailrec
+alternatives :: Operands -> usize -> usize -> bool ->{IO} (usize, bool) {
+    (_, p, 0, ok) => (p, ok),
+    (v, p, left, ok) => {
+        (next, value) := terms(v, p + 1, op(p), true);
+        alternatives(v, next, left - 1, ok || value)
+    },
+}
+
+@tailrec
+categories :: Operands -> usize -> usize ->{IO} u32 {
+    (_, _, 0) => 0,
+    (v, p, left) => match {
+        ((_, true)) => LocaleTables.program(p),
+        ((next, false)) => categories(v, next, left - 1),
+    }(alternatives(v, p + 2, op(p + 1), false)),
+}
+
+@export
+pub eidos_rt_category :: u32 -> usize -> usize -> usize ->{IO} u32 {
+    (mode, handle, p, n) => {
+        field := match {
+            (0) => 9,
+            (_) => 10,
+        }(mode);
+        id := LocaleTables.profiles((handle - 1) * 11 + field);
+        start := index(LocaleTables.starts(Int.wrapCast(id)));
+        categories(parse(p, p + n), start + 1, op(start))
+    },
+}
+
+index :: u32 -> usize { (v) => Int.wrapCast(v) }

@@ -1,0 +1,132 @@
+// A recovered program is used only to answer read-only queries. Never
+// replace the checked snapshot or authorize a workspace edit with it.
+pub View :: union { View(Array(LspFile.File), bool, Groups.Checked, Array(LspBindings.Bindings)) }
+
+pub files :: View -> Array(LspFile.File) {
+    (View(all, _, _, _)) => all,
+}
+
+pub checked :: View -> bool {
+    (View(_, ok, _, _)) => ok,
+}
+
+pub world :: View -> Catalog.World {
+    (View(_, _, Groups.Checked(w, _), _)) => w,
+}
+
+pub locals :: View -> LspFile.File -> LspBindings.Bindings {
+    (View(_, _, _, bindings), file) => Array.get(bindings, LspFile.number(file)) orelse LspBindings.empty(),
+}
+
+clean :: Tree.Node -> Tree.Node {
+    (node) if (Tree.form(node) == Tree.Module || Tree.form(node) == Tree.FileUnit) => Quotes.children(
+        node,
+        map(clean, filter(x => Tree.form(x) != Tree.SyntaxError, Tree.parts(node)))
+    ),
+    (node) => node,
+}
+
+partial :: Array(Library.Decl) -> LspFile.File -> Array(Library.Decl) {
+    (items, file) => Library.fromTree(
+        Library.User,
+        items,
+        LspFile.unit(file),
+        clean(LspParse.root(LspFile.syntax(file)))
+    ),
+}
+
+recover :: Array(Library.Decl) -> Array(LspFile.File) -> Result(Driver.Failure, Groups.Checked) {
+    (library, files) => {
+        (isolated, base, p) := Resolve.indexed(library, fold(partial, [], files))?;
+        program := Schedule.project(isolated, base, p)?;
+        value := Groups.checkProgram(program, true)?;
+        _ := Lower.build(value)?;
+        Ok(value)
+    },
+}
+
+// Expansion can succeed even when an identifier still being typed prevents
+// resolution. Recover lexical scope only, without inventing a type for it.
+expand :: Expand.Engine -> (Expand.Budget, Array(Library.Decl)) -> Library.Decl -> Result(
+    Driver.Failure,
+    (Expand.Budget, Array(Library.Decl))
+) {
+    (engine, (budget, items), d) if (
+        Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Function && Array.isEmpty(
+            Expand.calls([], Library.node(d))
+        ) == false
+    ) => {
+        (next, item) := Expand.syntax(engine, budget, d)?;
+        Ok((next, Array.append(items, item)))
+    },
+    (_, state, _) => Ok(state),
+}
+
+unresolved :: Array(Library.Decl) -> Array(LspFile.File) -> Result(
+    Driver.Failure,
+    Array(Library.Decl)
+) {
+    (library, files) => {
+        (isolated, base, p) := Resolve.indexed(library, fold(partial, [], files))?;
+        match {
+            (None, _) => Ok([]),
+            (Some(engine), Resolve.Program(_, decls, _)) => {
+                (_, items) := Array.tryFold(expand(engine), (Expand.empty(), []), decls)?;
+                Ok(items)
+            },
+        }(Schedule.engine(isolated, base, p)?, p)
+    },
+}
+
+lexical :: Array(Library.Decl) -> LspFile.File -> LspBindings.Bindings {
+    (decls, file) => fold(
+        LspBindings.lexical(file),
+        LspBindings.raw(file),
+        filter(d => belongs(d, file), decls)
+    ),
+}
+
+prelude :: Array(Library.Decl) -> Result(Driver.Failure, Groups.Checked) {
+    (library) => {
+        (_, _, program) := Resolve.indexed(library, [])?;
+        Ok(Groups.Checked(Catalog.build(program)?, Dict.empty()))
+    },
+}
+
+pub belongs :: Library.Decl -> LspFile.File -> bool {
+    (Library.Decl(Library.User, Project.Unit(prefix, _, base, _, _), _, _), file) => match {
+        (Project.Unit(name, _, i, _, _)) => prefix == name && base == i,
+    }(LspFile.unit(file)),
+    (_, _) => false,
+}
+
+bindings :: Array(Typed.Definition) -> LspFile.File -> LspBindings.Bindings {
+    (defs, file) => {
+        selected := filter(d => belongs(Typed.decl(d), file), defs);
+        fold(LspBindings.collect(file), LspBindings.raw(file), selected)
+    },
+}
+
+view :: Array(LspFile.File) -> bool -> Groups.Checked -> View {
+    (files, ok, Groups.Checked(w, definitions)) => {
+        defs := filter(d => Library.origin(Typed.decl(d)) == Library.User, Dict.values(definitions));
+        View(files, ok, Groups.Checked(w, definitions), map(bindings(defs), files))
+    },
+}
+
+pub load :: Editor.Snapshot -> Array(LspFile.File) ->{IO} Result(Text, View) {
+    (snapshot, files) => match {
+        (Some(value)) => Ok(view(files, true, value)),
+        (None) => {
+            library := Result.mapError(Driver.describe, Library.load())?;
+            match {
+                (Ok(program)) => Ok(view(files, false, program)),
+                (Err(_)) => {
+                    libraryOnly := Result.mapError(Driver.describe, prelude(library))?;
+                    expanded := Result.unwrapOr([], unresolved(library, files));
+                    Ok(View(files, false, libraryOnly, map(lexical(expanded), files)))
+                },
+            }(recover(library, files))
+        },
+    }(Editor.checked(snapshot)),
+}

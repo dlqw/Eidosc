@@ -1,0 +1,22 @@
+// One CPU, two stacks. Interrupts remain masked while the saved frame changes.
+Scheduler :: module {
+    @storage(8, 8)
+    slot :: () ->{IO} usize;
+    pub exchange :: usize ->{IO} Option(usize) {
+        (frame) => {
+            cell := unsafe { Memory.region(slot(), 8) }?;
+            previous := Memory.read64(cell, 0)?;
+            match {
+                (true) => Some(Int.wrapCast(previous)),
+                (false) => None,
+            }(Memory.write64(cell, 0, Int.wrapCast(frame)))
+        },
+    }
+}
+
+@export
+@noalloc
+pub switchFrame :: usize ->{IO} usize {
+    (frame) if (Int.bitAnd(frame, 15) == 0) => Scheduler.exchange(frame) orelse 1,
+    (_) => 1,
+}

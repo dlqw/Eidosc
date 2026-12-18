@@ -1,0 +1,200 @@
+// Resolve prerequisites against fresh instance parameters. Only constraints
+// still mentioning an abstract type may remain in the published signature.
+pub integer :: Ty.Type -> bool {
+    (t) => {
+        n := Ty.root(t);
+        n == "Int" || n == "UInt" || n == "usize" || n == "isize" || (
+            (Text.startsWith("u", n) || Text.startsWith("i", n)) && Kind.builtin(n) == Some(
+                Kind.Type
+            )
+        )
+    },
+}
+
+pub floating :: Ty.Type -> bool {
+    (t) => Ty.root(t) == "f32" || Ty.root(t) == "f64",
+}
+
+scalar :: Ty.Type -> bool {
+    (t) => integer(t) || floating(t) || Ty.root(t) == "Text" || Ty.root(t) == "bool",
+}
+
+builtin :: Text -> Ty.Type -> bool {
+    ("Integer", t) => integer(t),
+    ("ScalarInteger", t) => integer(t),
+    ("Floating", t) => floating(t),
+    ("Num", t) => integer(t) || floating(t) || Ty.root(t) == "Simd",
+    ("Functor", t) if (Ty.root(t) == "Array") => true,
+    (n, Ty.Apply(Ty.Name("dyn"), Ty.Name(p))) => n == p,
+    (_, _) => false,
+}
+
+comparison :: Text -> bool {
+    (n) => n == "Equatable" || n == "Ordered" || n == "StructuralEq",
+}
+
+abstract :: Ty.Type -> bool {
+    (Ty.Var(_)) => true,
+    (Ty.Apply(f, _)) => abstract(f),
+    (_) => false,
+}
+
+pub fields :: Library.Decl -> Ty.Type -> Tree.Node -> Array(Ty.Type) {
+    (decl, ty, variant) => {
+        pairs := Array.zip(Kinds.params(Library.node(decl)), Ty.arguments(ty));
+        subst := fold(
+            match {
+                (m, (n, t)) => Dict.insert(m, n, t),
+            },
+            Dict.empty(),
+            pairs
+        );
+        map(x => Ty.substitute(subst, Ty.fromNode(Kind.child(x, 0))), Tree.parts(variant))
+    },
+}
+
+compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Bound)) {
+    (_, _, t) if (scalar(t)) => Ok([]),
+    (_, "Ordered", t) => Err(
+        Solve.Error(
+            "E202",
+            Text.concat(["ordering requires scalar operands, found ", Ty.render(t)])
+        )
+    ),
+    (_, "StructuralEq", t) if (Ty.root(t) == "Simd") => Ok([]),
+    (_, _, t) if (Ty.root(t) == "Simd") => Err(
+        Solve.Error(
+            "E202",
+            Text.concat(["comparing ", Ty.render(t), " produces a mask, expected bool"])
+        )
+    ),
+    (_, _, t) if (Ty.root(t) == "Mask" || Ty.root(t) == "NodeId") => Ok([]),
+    (_, _, Ty.Tuple(xs)) => Ok(map(Ty.Bound("StructuralEq"), xs)),
+    (_, _, Ty.Apply(Ty.Name("Array"), x)) => Ok([Ty.Bound("StructuralEq", x)]),
+    (world, _, t) => match {
+        (Some(decl)) => match {
+            (Ok(stored)) => Ok(map(Ty.Bound("StructuralEq"), stored)),
+            (Err(Stored.UnknownHead)) if (Stored.growing(world, t)) => Ok(
+                [Ty.Bound("StructuralEq", t)]
+            ),
+            (Err(Stored.UnknownHead)) => {
+                variants := filter(
+                    x => Tree.form(x) == Tree.Variant,
+                    Tree.parts(Library.node(decl))
+                );
+                Ok(map(Ty.Bound("StructuralEq"), Array.flatMap(fields(decl, t), variants)))
+            },
+            (Err(Stored.Unsupported(field))) => Err(
+                Solve.Error(
+                    "E202",
+                    Text.concat(
+                        [
+                            "cannot compare ",
+                            Ty.render(t),
+                            ": unsupported field type ",
+                            Ty.render(field)
+                        ]
+                    )
+                )
+            ),
+            (Err(Stored.Limit)) => Err(Solve.Error("E303", "unbounded structural equality")),
+        }(Stored.fields(world, t)),
+        (None) => Err(Solve.Error("E202", Text.concat(["cannot compare ", Ty.render(t)]))),
+    }(Catalog.data(world, Ty.root(t))),
+}
+
+prerequisites :: Catalog.World -> Solve.Solver -> Ty.Bound -> Result(Solve.Error, Array(Ty.Bound)) {
+    (_, _, Ty.Bound(n, Ty.Apply(Ty.Apply(Ty.Name("Simd"), x), _))) if (
+        n == "Integer" || n == "Floating"
+    ) => Ok([Ty.Bound(n, x)]),
+    (world, _, Ty.Bound(n, t)) if (comparison(n)) => compare(world, n, t),
+    (_, _, Ty.Bound(n, t)) if (builtin(n, t)) => Ok([]),
+    (world, s, bound) => {
+        matches := Array.filterMap(Instances.matchHead(s, bound), Catalog.instances(world));
+        match {
+            (Some(bs)) => Ok(bs),
+            (None) => Err(
+                Solve.Error("E303", Text.concat(["no instance for ", Ty.describe(bound)]))
+            ),
+        }(Array.get(matches, 0))
+    },
+}
+
+pub resolve :: Solve.Solver -> Ty.Bound -> Ty.Bound {
+    (s, b) => Ty.mapBound(Solve.resolve(s), b),
+}
+
+known :: Array(Ty.Bound) -> Ty.Bound -> bool {
+    (items, key) => Array.any(x => x == key || x == Ty.plain(key), items),
+}
+
+require :: Catalog.World -> Solve.Solver -> Array(Ty.Bound) -> Array(Ty.Bound) -> Ty.Bound -> Result(
+    Solve.Error,
+    Array(Ty.Bound)
+) {
+    (_, _, _, out, Ty.Conditional(_, _, p, Ty.Apply(Ty.Name("dyn"), Ty.Name(n)))) if (n == p) => Ok(
+        out
+    ),
+    (_, _, _, out, b) if (known(out, b)) => Ok(out),
+    (_, _, _, out, b) if (abstract(Ty.target(b))) => Ok(Array.append(out, b)),
+    (_, _, stack, out, b) if (comparison(Ty.className(b)) && known(stack, b)) => Ok(out),
+    (_, _, stack, _, b) if (
+        known(stack, b) || Array.size(stack) >= 64 || Stored.limited(Ty.target(b))
+    ) => Err(
+        Solve.Error(
+            "E303",
+            Text.concat(["cyclic constraint or resolution budget exceeded for ", Ty.className(b)])
+        )
+    ),
+    (world, s, stack, out, b) => {
+        raw := prerequisites(world, s, Ty.plain(b))?;
+        more := match {
+            (Ty.Conditional(_, _, p, r)) if (Ty.variable(r)) => map(Ty.condition(p, r), raw),
+            (_) => raw,
+        }(b);
+        match {
+            (true) => Ok(Array.append(out, b)),
+            (false) => Array.tryFold(require(world, s, Array.append(stack, b)), out, more),
+        }(comparison(Ty.className(b)) && known(more, b) && Stored.growing(world, Ty.target(b)))
+    },
+}
+
+implies :: Ty.Bound -> Ty.Bound -> bool {
+    (Ty.Bound(_, a), Ty.Bound(_, b)) if (a != b) => false,
+    (Ty.Bound("ScalarInteger", _), Ty.Bound(n, _)) => n == "Num" || n == "Integer" || comparison(n),
+    (Ty.Bound(n, _), Ty.Bound("Num", _)) => n == "Integer" || n == "Floating",
+    (Ty.Bound("Ordered", _), Ty.Bound(n, _)) => n == "Equatable" || n == "StructuralEq",
+    (Ty.Bound("Equatable", _), Ty.Bound("StructuralEq", _)) => true,
+    (_, _) => false,
+}
+
+publish :: Array(usize) -> Array(Ty.Bound) -> bool -> Array(Ty.Bound) -> Ty.Bound -> Result(
+    Solve.Error,
+    Array(Ty.Bound)
+) {
+    (_, premises, _, output, b) if (Array.any(x => implies(Ty.plain(x), Ty.plain(b)), premises)) => Ok(
+        output
+    ),
+    (params, _, _, _, b) if (
+        Array.any(i => Array.any(x => x == i, params) == false, Ty.variables(Ty.target(b)))
+    ) => Err(Solve.Error("E303", Text.concat(["ambiguous ", Ty.describe(b)]))),
+    (_, premises, true, _, b) if (known(premises, b) == false) => Err(
+        Solve.Error("E303", Text.concat(["missing constraint ", Ty.describe(b)]))
+    ),
+    (_, _, _, out, b) => Ok(Array.append(out, b)),
+}
+
+pub infer :: Catalog.World -> Solve.Solver -> Ty.Type -> Array(Ty.Bound) -> Array(Ty.Bound) -> bool -> Result(
+    Solve.Error,
+    Array(Ty.Bound)
+) {
+    (world, s, sig, declared, required, explicit) => {
+        allowed := Array.tryFold(require(world, s, []), [], map(resolve(s), declared))?;
+        all := Array.tryFold(require(world, s, []), allowed, map(resolve(s), required))?;
+        premises := match {
+            (true) => allowed,
+            (false) => all,
+        }(explicit);
+        Array.tryFold(publish(Ty.variables(sig), premises, explicit), [], all)
+    },
+}

@@ -1,0 +1,79 @@
+pub file :: Array(LspFile.File) -> Text -> Result(Text, LspFile.File) {
+    (files, id) => Option.toResult("not in project", Array.find(f => LspFile.name(f) == id, files)),
+}
+
+// Source-only requests must work in a new, unsaved file, even when a
+// neighboring manifest or dependency currently fails to load.
+pub document :: Editor.Documents -> Text -> Text -> Json.Value -> Result(Text, Text) {
+    (docs, id, "textDocument/formatting", _) => Lsp.format(docs, id),
+    (docs, id, method, params) => match {
+        (None) => Err("file not open"),
+        (Some(Editor.Buffer(_, version, doc))) => match {
+            ("eidos/syntaxTree") => Ok(LspTree.inspect(LspText.text(doc), version)),
+            (_) => LspActions.provide(docs, id, doc, params),
+        }(method)
+    }(Editor.buffer(docs, id)),
+}
+
+pub index :: Editor.Documents -> Editor.Sessions -> Text ->{IO} Result(
+    Text,
+    (Editor.Snapshot, Array(LspFile.File), LspFile.File)
+) {
+    (docs, sessions, id) => {
+        snapshot := Editor.view(docs, sessions, id)?;
+        files := Array.mapIndexed(LspFile.index, Editor.units(snapshot));
+        Ok((snapshot, files, file(files, id)?))
+    },
+}
+
+pub request :: Editor.Documents -> Editor.Sessions -> Text -> Text -> Json.Value ->{IO} Result(
+    Text,
+    Text
+) {
+    (docs, _, id, method, params) if (
+        method == "textDocument/formatting" || method == "eidos/syntaxTree" || method == "textDocument/codeAction"
+    ) => document(docs, id, method, params),
+    (docs, sessions, id, method, params) => {
+        (snapshot, files, file) := index(docs, sessions, id)?;
+        match {
+            ("textDocument/signatureHelp") => LspSignature.request(
+                docs,
+                snapshot,
+                files,
+                file,
+                params
+            ),
+            ("textDocument/documentSymbol") => Ok(LspFile.symbols(docs, file)),
+            (_) => {
+                symbols := LspSymbols.build(LspAnalysis.load(snapshot, files)?);
+                match {
+                    ("textDocument/semanticTokens/full") => Ok(Navigation.tokens(symbols, file)),
+                    ("textDocument/inlayHint") => Navigation.hints(symbols, file, params),
+                    (_) => {
+                        at := LspText.offset(LspFile.doc(file), Rpc.field(params, "position")?)?;
+                        match {
+                            (_) if (method == "textDocument/completion") => Ok(
+                                LspCompletion.items(symbols, file, at)
+                            ),
+                            (None) => Ok("null"),
+                            (Some(selection)) if (
+                                method == "textDocument/prepareRename" || method == "textDocument/rename"
+                            ) => LspRename.request(
+                                docs,
+                                snapshot,
+                                symbols,
+                                file,
+                                method,
+                                params,
+                                selection
+                            ),
+                            (Some(selection)) => Ok(
+                                Navigation.lookup(docs, symbols, file, method, params, selection)
+                            ),
+                        }(LspSymbols.select(symbols, file, at))
+                    },
+                }(method)
+            },
+        }(method)
+    },
+}

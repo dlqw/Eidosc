@@ -1,0 +1,338 @@
+// The work stack borrows the root. Descending through cyclic layouts
+// never places a pointer into a temporary step's stack frame on it.
+text :: Llvm.Code -> Text -> Llvm.Code {
+    (code, s) => Llvm.emit(
+        code,
+        map(
+            b => Text.concat(["  call void @write.byte(ptr %sink, i32 ", show(b), ")\n"]),
+            Text.bytes(s)
+        )
+    ),
+}
+
+pub display :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, t) => {
+        repr := Llvm.ty(ctx, 0, t)?;
+        start := fold(Llvm.snippet, code, ["writer.ll", "digits.ll", "work.ll", "display/work.ll"]);
+        (next, step) := Llvm.require(start, Llvm.PrintStep(t));
+        Ok(
+            Llvm.emit(
+                next,
+                [
+                    "define internal void @",
+                    key,
+                    "(ptr %sink, ",
+                    repr,
+                    " %value) {\n  %root = alloca ",
+                    repr,
+                    "\n  store ",
+                    repr,
+                    " %value, ptr %root\n  call void @display.run(ptr %sink, ptr @",
+                    step,
+                    ", ptr %root)\n  ret void\n}",
+                    "\n"
+                ]
+            )
+        )
+    },
+}
+
+arrayStep :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, item) => {
+        repr := Llvm.ty(ctx, 0, item)?;
+        (next, step) := Llvm.require(code, Llvm.PrintStep(item));
+        Ok(
+            Llvm.emit(
+                next,
+                [
+                    "  %cell = load ptr, ptr %addr, align 1\n  %length = getelementptr %header, ptr %cell, i64 1\n  %n = load i64, ptr %length, align 1\n  %first = icmp eq i64 %index, 0\n  br i1 %first, label %open, label %test\nopen:\n  call void @write.byte(ptr %sink, i32 91)\n  br label %test\ntest:\n  %end = icmp eq i64 %index, %n\n  br i1 %end, label %close, label %separator\nseparator:\n  br i1 %first, label %item, label %comma\ncomma:\n  call void @display.comma(ptr %sink, ptr %work, ptr null, i64 0)\n  br label %item\nitem:\n  %next = add i64 %index, 1\n  %data = getelementptr i64, ptr %length, i64 1\n  %element = getelementptr ",
+                    repr,
+                    ", ptr %data, i64 %index\n  call void @display.push(ptr %work, ptr @",
+                    key,
+                    ", ptr %addr, i64 %next)\n  call void @display.push(ptr %work, ptr @",
+                    step,
+                    ", ptr %element, i64 0)\n  ret void\nclose:\n  call void @write.byte(ptr %sink, i32 93)",
+                    "\n"
+                ]
+            )
+        )
+    },
+}
+
+queue :: Text -> Text -> Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
+    (repr, base, path, variant, code, (i, t)) => {
+        (next, step) := Llvm.require(code, Llvm.PrintStep(t));
+        addr := Text.concat(["%v", show(variant), ".f", show(i)]);
+        field := Llvm.line(
+            next,
+            [addr, " = getelementptr ", repr, ", ptr ", base, ", i32 0, i32 ", path, show(i)]
+        );
+        item := Llvm.line(
+            field,
+            ["call void @display.push(ptr %work, ptr @", step, ", ptr ", addr, ", i64 0)"]
+        );
+        match {
+            (0) => item,
+            (_) => Llvm.line(
+                item,
+                ["call void @display.push(ptr %work, ptr @display.comma, ptr null, i64 0)"]
+            ),
+        }(i)
+    },
+}
+
+fields :: Llvm.Code -> Text -> Text -> usize -> Array(Ty.Type) -> Llvm.Code {
+    (code, repr, base, variant, xs) => {
+        open := text(code, "(");
+        close := Llvm.line(open, ["call void @display.push(ptr %work, ptr null, ptr null, i64 1)"]);
+        path := match {
+            (0) => "",
+            (_) => Text.concat([show(variant), ", i32 "]),
+        }(variant);
+        fold(
+            queue(repr, base, path, variant),
+            close,
+            Array.reverse(Array.mapIndexed(fn(i, t) { (i, t) }, xs))
+        )
+    },
+}
+
+branch :: Llvm.Context -> Library.Decl -> Ty.Type -> Text -> Text -> Llvm.Code -> (usize, Tree.Node) -> Llvm.Code {
+    (ctx, d, t, repr, base, code, (i, v)) => {
+        storage := Llvm.storage(ctx);
+        start := Llvm.emit(code, ["case", show(i), ":\n"]);
+        name := text(start, Tree.value(v));
+        ts := Storage.fields(storage, d, t, v);
+        end := match {
+            (true) => name,
+            (false) => fields(name, repr, base, i + 1, ts),
+        }(Array.isEmpty(ts));
+        match {
+            (true) => Llvm.line(end, ["ret void"]),
+            (false) => Llvm.line(start, ["unreachable"]),
+        }(LlvmData.reachable(ctx, start, t, i, ts))
+    },
+}
+
+variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (ctx, code, d, t, repr) => {
+        storage := Llvm.storage(ctx);
+        cases := Layout.variants(d);
+        match {
+            (true) => {
+                v := Option.toResult(Llvm.failure(0, "empty record"), Array.get(cases, 0))?;
+                printed := fields(
+                    text(code, Tree.value(v)),
+                    repr,
+                    "%addr",
+                    0,
+                    Storage.fields(storage, d, t, v)
+                );
+                Ok(Llvm.line(printed, ["ret void"]))
+            },
+            (false) => {
+                (init, base, abi) := match {
+                    ("ptr") => {
+                        load := Llvm.emit(
+                            code,
+                            [
+                                "  %cell = load ptr, ptr %addr, align 1\n  %data = getelementptr %header, ptr %cell, i64 1\n"
+                            ]
+                        );
+                        payload := Storage.payload(storage, 0, t)?;
+                        Ok((load, "%data", Llvm.ty(ctx, 0, payload)?))
+                    },
+                    (_) => Ok((code, "%addr", repr)),
+                }(repr)?;
+                labels := Array.mapIndexed(
+                    fn(i, v) { Text.concat(["    i32 ", show(i), ", label %case", show(i), "\n"]) },
+                    cases
+                );
+                start := Llvm.emit(
+                    init,
+                    [
+                        "  %tag = load i32, ptr ",
+                        base,
+                        ", align 1\n  switch i32 %tag, label %bad [\n",
+                        Text.concat(labels),
+                        "  ]\nbad:\n  unreachable\n"
+                    ]
+                );
+                Ok(
+                    fold(
+                        branch(ctx, d, t, abi, base),
+                        start,
+                        Array.mapIndexed(fn(i, v) { (i, v) }, cases)
+                    )
+                )
+            },
+        }(LlvmFlow.record(ctx, t))
+    },
+}
+
+integer :: Llvm.Code -> Ty.Type -> Text -> Llvm.Code {
+    (code, t, repr) if (Integers.width(t) > 64) => {
+        padded := Text.concat(["i", show((Integers.width(t) + 7) / 8 * 8)]);
+        start := Llvm.declare(code, "eidos_rt_wide", "void", "ptr, ptr, ptr, i32");
+        (next, arg) := match {
+            (true) => (start, "%x"),
+            (false) => (Llvm.line(start, ["%pad = zext ", repr, " %x to ", padded]), "%pad"),
+        }(padded == repr);
+        Llvm.emit(
+            next,
+            [
+                "  %buf = alloca ",
+                padded,
+                "\n  store ",
+                padded,
+                " ",
+                arg,
+                ", ptr %buf\n",
+                "  call void @eidos_rt_wide(ptr %sink, ptr @write.byte, ptr %buf, i32 ",
+                LlvmMath.runtimeBits(t),
+                ")\n"
+            ]
+        )
+    },
+    (code, t, repr) => {
+        (cast, func) := match {
+            (true) => ("sext", "signed"),
+            (false) => ("zext", "digits"),
+        }(Integers.signed(t));
+        (next, value) := match {
+            ("i64") => (code, "%x"),
+            (_) => (Llvm.line(code, ["%wide = ", cast, " ", repr, " %x to i64"]), "%wide"),
+        }(repr);
+        Llvm.line(next, ["call void @write.", func, "(ptr %sink, i64 ", value, ")"])
+    },
+}
+
+lane :: Text -> Text -> Text -> Llvm.Code -> i32 -> Llvm.Code {
+    (repr, item, printer, code, i) => {
+        next := match {
+            (0) => code,
+            (_) => text(code, ", "),
+        }(i);
+        value := Text.concat(["%lane", show(i)]);
+        arg := Llvm.line(next, [value, " = extractelement ", repr, " %x, i32 ", show(i)]);
+        Llvm.line(arg, ["call void @", printer, "(ptr %sink, ", item, " ", value, ")"])
+    },
+}
+
+scalar :: Llvm.Context -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, t, repr) => {
+        next := Llvm.line(code, ["%x = load ", repr, ", ptr %addr, align 1"]);
+        match {
+            ("Text") => {
+                decl := Llvm.declare(next, "eidos_rt_text", "void", "ptr, ptr, ptr, i64");
+                Ok(
+                    Llvm.emit(
+                        Llvm.snippet(decl, "text/view.ll"),
+                        [
+                            "  %n = call i64 @text.length(ptr %x)\n  %p = call ptr @text.data(ptr %x)\n  call void @eidos_rt_text(ptr %sink, ptr @write.byte, ptr %p, i64 %n)\n"
+                        ]
+                    )
+                )
+            },
+            ("bool") => {
+                yes := text(Llvm.emit(next, ["  br i1 %x, label %yes, label %no\nyes:\n"]), "true");
+                Ok(text(Llvm.emit(yes, ["  ret void\nno:\n"]), "false"))
+            },
+            (_) if (Constraints.integer(t)) => Ok(integer(next, t, repr)),
+            (_) if (Constraints.floating(t)) => {
+                name := Text.concat(["eidos_rt_", Ty.root(t)]);
+                decl := Llvm.declare(next, name, "void", Text.concat(["ptr, ptr, ", repr]));
+                Ok(
+                    Llvm.line(
+                        decl,
+                        ["call void @", name, "(ptr %sink, ptr @write.byte, ", repr, " %x)"]
+                    )
+                )
+            },
+            (root) if (root == "Simd" || root == "Mask") => {
+                item := LlvmNumber.element(t);
+                width := parseInt(
+                    Ty.root(Array.get(Array.reverse(Ty.arguments(t)), 0) orelse Ty.Hole)
+                ) orelse 0;
+                (begin, printer) := Llvm.require(next, Llvm.Display(item));
+                lanes := fold(
+                    lane(repr, Llvm.ty(ctx, 0, item)?, printer),
+                    text(begin, "Simd(["),
+                    range(0, width)
+                );
+                Ok(text(lanes, "])"))
+            },
+            ("Callback") => Ok(text(code, "<callback>")),
+            ("Graph") => Ok(text(code, "<graph>")),
+            ("NodeId") => {
+                start := text(next, "NodeId { slot: ");
+                slot := Llvm.emit(
+                    start,
+                    [
+                        "  %slot = extractvalue {i64,i64} %x, 0\n  call void @write.digits(ptr %sink, i64 %slot)\n"
+                    ]
+                );
+                gen := Llvm.emit(
+                    text(slot, ", generation: "),
+                    [
+                        "  %gen = extractvalue {i64,i64} %x, 1\n  call void @write.digits(ptr %sink, i64 %gen)\n"
+                    ]
+                );
+                Ok(text(gen, " }"))
+            },
+            ("Async.Shared") => Ok(text(code, "<shared>")),
+            ("Builder") => Ok(text(code, "<builder>")),
+            ("File.Reader") => Ok(text(code, "<file>")),
+            ("File.Writer") => Ok(text(code, "<file>")),
+            (_) if (Ty.isArrow(t) || Ty.root(t) == "#adapters") => Ok(text(code, "<function>")),
+            (_) => Err(Llvm.failure(0, Text.concat(["printing ", Ty.render(t)]))),
+        }(Ty.root(t))
+    },
+}
+
+stepBody :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, Ty.Apply(Ty.Name("Array"), item), _) => arrayStep(ctx, code, key, item),
+    (ctx, code, _, Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(xs)), repr) => match {
+        (Some(t)) if (Ty.isArrow(t) == false) => {
+            (next, step) := Llvm.require(code, Llvm.PrintStep(t));
+            Ok(
+                Llvm.emit(
+                    next,
+                    [
+                        "  %first = getelementptr ",
+                        repr,
+                        ", ptr %addr, i32 0, i32 0\n  call void @display.push(ptr %work, ptr @",
+                        step,
+                        ", ptr %first, i64 0)\n"
+                    ]
+                )
+            )
+        },
+        (_) => Ok(text(code, "<function>")),
+    }(Array.get(xs, 0)),
+    (ctx, code, _, t, _) if (Ty.root(t) == "dyn") => LlvmDynamic.display(ctx, code, t),
+    (_, code, _, Ty.Tuple(xs), repr) => Ok(fields(code, repr, "%addr", 0, xs)),
+    (ctx, code, _, t, repr) => scalar(ctx, code, t, repr),
+}
+
+pub step :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, t) => {
+        repr := Llvm.ty(ctx, 0, t)?;
+        start := Llvm.emit(
+            code,
+            ["define internal void @", key, "(ptr %sink, ptr %work, ptr %addr, i64 %index) {\n"]
+        );
+        end := match {
+            (_) if (Ty.root(t) == "#empty") => Ok(Llvm.line(start, ["unreachable"])),
+            (Some(d)) if (Library.has(Tree.Opaque, Library.node(d))) => Ok(
+                Llvm.line(text(start, "<opaque>"), ["ret void"])
+            ),
+            (Some(d)) => variant(ctx, start, d, t, repr),
+            (None) => Ok(Llvm.line(stepBody(ctx, start, key, t, repr)?, ["ret void"])),
+        }(Catalog.data(Llvm.world(ctx), Ty.root(t)))?;
+        Ok(Llvm.emit(end, ["}\n"]))
+    },
+}

@@ -1,0 +1,122 @@
+pub bytes :: Value.Data -> Array(u8) {
+    (v) => map(x => Int.wrapCast(Value.index(x)), Value.fields(v)),
+}
+
+pub array :: Array(u8) -> Value.Data {
+    (xs) => Value.Elements(map(x => Value.Small(Int.wrapCast(x)), xs)),
+}
+
+pub strings :: Array(Text) -> Value.Data {
+    (xs) => Value.Elements(map(Value.String, xs)),
+}
+
+pub call :: Text -> Value.Data -> Value.Data -> Value.Data -> Result(Text, Value.Data) {
+    ("Text.bytes", Value.String(s), _, _) => Ok(array(Text.bytes(s))),
+    ("Text.fromBytes", v, _, _) => Ok(
+        Value.optional(Option.map(Value.String, Text.fromBytes(bytes(v))))
+    ),
+    ("Text.byteLength", Value.String(s), _, _) => Ok(Value.size(Text.byteLength(s))),
+    ("Text.scalarCount", Value.String(s), _, _) => Ok(Value.size(Text.scalarCount(s))),
+    ("Text.slice", Value.String(s), a, b) => Ok(
+        Value.optional(Option.map(Value.String, Text.slice(s, Value.index(a), Value.index(b))))
+    ),
+    ("Text.startsWith", Value.String(a), Value.String(b), _) => Ok(
+        Value.Truth(Text.startsWith(a, b))
+    ),
+    ("Text.endsWith", Value.String(a), Value.String(b), _) => Ok(Value.Truth(Text.endsWith(a, b))),
+    ("Text.contains", Value.String(a), Value.String(b), _) => Ok(Value.Truth(Text.contains(a, b))),
+    ("Text.join", Value.String(delim), Value.Elements(xs), _) => Ok(
+        Value.String(Text.join(delim, map(Value.raw, xs)))
+    ),
+    ("Text.replace", Value.String(a), Value.String(b), Value.String(s)) => Ok(
+        Value.String(Text.replace(a, b, s))
+    ),
+    ("Text.split", Value.String(a), Value.String(s), _) => Ok(strings(Text.split(a, s))),
+    ("Text.lines", Value.String(s), _, _) => Ok(strings(Text.lines(s))),
+    ("Text.trim", Value.String(s), _, _) => Ok(Value.String(Text.trim(s))),
+    ("parseInt", Value.String(s), _, _) => Ok(
+        Value.optional(Option.map(n => Value.Small(Int.wrapCast(n)), parseInt(s)))
+    ),
+    (name, _, _, _) => Err(Text.concat(["invalid text operation ", name])),
+}
+
+// Compute the byte cost before constructing an expanded string.
+charge :: Eval.Site -> Eval.State -> Text -> Value.Data -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    Eval.State
+) {
+    (site, state, name, a, b, c) => {
+        x := Value.raw(a);
+        y := Value.raw(b);
+        z := Value.raw(c);
+        n := Text.byteLength(x);
+        m := Text.byteLength(y);
+        match {
+            ("Text.join") => {
+                items := Value.fields(b);
+                len := Array.size(items);
+                after := Eval.spend(site, state, len)?;
+                initial := saturatingMul(n, saturatingSub(len, 1));
+                size := fold(
+                    fn(total, s) { saturatingAdd(total, Text.byteLength(Value.raw(s))) },
+                    initial,
+                    items
+                );
+                Eval.spend(site, after, size)
+            },
+            ("Text.replace") => {
+                len := Text.byteLength(z);
+                after := Eval.spend(site, state, saturatingAdd(n, len))?;
+                match {
+                    (true) => Ok(after),
+                    (false) => {
+                        count := match {
+                            (0) => Text.scalarCount(z) + 1,
+                            (_) => Array.size(Text.split(x, z)) - 1,
+                        }(n);
+                        remaining := len - count * n;
+                        match {
+                            (0) => Ok(after),
+                            (_) => Eval.spend(
+                                site,
+                                after,
+                                saturatingAdd(remaining, saturatingMul(count, m))
+                            ),
+                        }(count)
+                    },
+                }(x == y)
+            },
+            ("Text.fromBytes") => Eval.spend(site, state, Array.size(Value.fields(a))),
+            ("Text.byteLength") => Ok(state),
+            ("Text.slice") => Ok(state),
+            (_) if (name == "Text.contains" || name == "Text.split") => Eval.spend(
+                site,
+                state,
+                saturatingAdd(n, m)
+            ),
+            (_) if ((name == "Text.startsWith" || name == "Text.endsWith") && m < n) => Eval.spend(
+                site,
+                state,
+                m
+            ),
+            (_) => Eval.spend(site, state, n),
+        }(name)
+    },
+}
+
+pub evaluate :: Eval.Site -> Eval.State -> Text -> Value.Data -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (site, state, name, a, b, c) => {
+        after := charge(site, state, name, a, b, c)?;
+        result := Result.mapError(Eval.fault(site), call(name, a, b, c))?;
+        cost := match {
+            ("Text.lines") => Array.size(Value.fields(result)),
+            ("Text.split") => Array.size(Value.fields(result)),
+            ("Text.slice") => Text.byteLength(Value.raw(Value.at(Value.fields(result), 0))),
+            (_) => 0,
+        }(name);
+        Ok((Eval.spend(site, after, cost)?, result))
+    },
+}

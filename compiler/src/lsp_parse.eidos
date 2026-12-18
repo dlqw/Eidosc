@@ -1,0 +1,128 @@
+// Preserve both the real token stream and the parser's repaired tree.
+// Synthetic closing delimiters must never become rename or edit targets.
+pub Syntax :: union { Syntax(Array(Tree.Word), Tree.Node, Array(Tree.Fault)) }
+
+raw :: Tree.Cursor -> Array(Tree.Word) {
+    (Tree.Cursor(words, _, _, _)) => filter(
+        match {
+            (Tree.Word(kind, _, _, _)) => kind != Lexer.End,
+        },
+        words
+    ),
+}
+
+pub words :: Syntax -> Array(Tree.Word) {
+    (Syntax(items, _, _)) => items,
+}
+
+pub root :: Syntax -> Tree.Node {
+    (Syntax(_, node, _)) => node,
+}
+
+pub errors :: Syntax -> Array(Tree.Fault) {
+    (Syntax(_, _, items)) => items,
+}
+
+pub recover :: Source.Buffer -> Syntax {
+    (src) => {
+        cursor := Tree.cursor(src, Result.unwrapOr([], Lexer.tokenize(src, true)));
+        (repaired, faults) := Recovery.prepare(src, cursor);
+        match {
+            (Ok(node)) => Syntax(
+                raw(cursor),
+                node,
+                fold(Array.append, faults, Recovery.errors(node))
+            ),
+            (Err(fault)) => Syntax(raw(cursor), Recovery.issue(fault), Array.append(faults, fault)),
+        }(DeclSyntax.file(repaired))
+    },
+}
+
+pub start :: Tree.Word -> usize {
+    (Tree.Word(_, _, i, _)) => i,
+}
+
+pub end :: Tree.Word -> usize {
+    (Tree.Word(_, _, _, j)) => j,
+}
+
+pub value :: Tree.Word -> Text {
+    (Tree.Word(_, s, _, _)) => s,
+}
+
+pub get :: Array(Tree.Word) -> usize -> Text {
+    (words, i) => Option.map(value, Array.get(words, i)) orelse "",
+}
+
+pub name :: u8 -> bool {
+    (b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57),
+}
+
+@tailrec
+pub wordEnd :: Array(u8) -> usize -> usize {
+    (bytes, i) => match {
+        (Some(b)) if (name(b)) => wordEnd(bytes, i + 1),
+        (_) => i,
+    }(Array.get(bytes, i)),
+}
+
+@tailrec
+pub pathEnd :: Array(u8) -> usize -> usize {
+    (bytes, i) => {
+        last := wordEnd(bytes, i);
+        b := Array.get(bytes, i) orelse 0;
+        match {
+            (true) => pathEnd(bytes, last + 1),
+            (false) => last,
+        }(
+            last > i && b >= 65 && b <= 90 && Array.get(bytes, last) == Some(46) && name(
+                Array.get(bytes, last + 1) orelse 0
+            )
+        )
+    },
+}
+
+@tailrec
+search :: Array(Tree.Word) -> usize -> usize -> usize -> usize {
+    (_, _, lo, hi) if (lo >= hi) => lo,
+    (words, at, lo, hi) => {
+        mid := lo + (hi - lo) / 2;
+        match {
+            (Some(token)) if (start(token) < at) => search(words, at, mid + 1, hi),
+            (_) => search(words, at, lo, mid),
+        }(Array.get(words, mid))
+    },
+}
+
+pub seek :: Array(Tree.Word) -> usize -> usize {
+    (words, at) => search(words, at, 0, Array.size(words)),
+}
+
+@tailrec
+find :: Array(Tree.Word) -> usize -> Tree.Node -> usize {
+    (words, i, node) => match {
+        (Some(word)) if (start(word) < Tree.end(node)) => match {
+            (true) => start(word),
+            (false) => find(words, i + 1, node),
+        }(value(word) == Tree.value(node) && get(words, i + 1) == "::"),
+        (_) => Tree.start(node),
+    }(Array.get(words, i)),
+}
+
+pub anchor :: Array(Tree.Word) -> Tree.Node -> usize {
+    (words, node) => match {
+        (f) if (
+            f == Tree.Function || f == Tree.Union || f == Tree.Module || f == Tree.Macro || f == Tree.Protocol
+        ) => find(words, seek(words, Tree.start(node)), node),
+        (Tree.Foreign) => {
+            tokens := Array.takeWhile(
+                w => start(w) < Tree.end(node),
+                Array.drop(seek(words, Tree.start(node)), words)
+            );
+            Option.map(start, Array.find(w => value(w) == Tree.value(node), tokens)) orelse Tree.start(
+                node
+            )
+        },
+        (_) => Tree.start(node),
+    }(Tree.form(node)),
+}

@@ -1,0 +1,73 @@
+// An open callback row is a constraint on the whole application. Widen
+// only closed callbacks here. The verifier solves open inputs together.
+pub argument :: Emit.State -> usize -> Ty.Type -> usize -> (Emit.State, usize) {
+    (s, _, t, r) if (Ty.isArrow(t) && Array.isEmpty(Ty.variables(t)) == false) => (s, r),
+    (s, at, t, r) => coerce(s, at, t, r),
+}
+
+pub coerce :: Emit.State -> usize -> Ty.Type -> usize -> (Emit.State, usize) {
+    (s, _, t, r) if (Emit.typeOf(s, r) == t || t == Ty.Hole) => (s, r),
+    (s, at, Ty.Forall(names, t), r) => Emit.op(s, at, Ty.Forall(names, t), Ir.Quantify, [r]),
+    (s, at, t, r) if (Ty.isArrow(t)) => Emit.op(s, at, t, Ir.Widen, [r]),
+    (s, _, _, r) => (s, r),
+}
+
+pub short :: Emit.State -> Tree.Node -> Ty.Type -> usize -> (Emit.State, usize) {
+    (state, node, t, r) => {
+        (first, right) := Emit.reserve(state);
+        (s, join) := Emit.reserve(first);
+        done := match {
+            ("orelse") => {
+                yes := Emit.test(s, Ir.Tag("Some"), r, right);
+                inner := Array.get(Ty.arguments(Emit.typeOf(s, r)), 0) orelse Ty.Hole;
+                (read, v) := Emit.op(yes, Tree.start(node), inner, Ir.Project(Some("Some"), 0), [r]);
+                (after, x) := coerce(read, Tree.start(node), t, v);
+                Emit.jump(after, join, [x])
+            },
+            ("&&") => Emit.end(
+                s,
+                Ir.Branch(Ir.True, Ir.Take(r), Ir.edge(right, []), Ir.edge(join, [r]))
+            ),
+            (_) => Emit.end(
+                s,
+                Ir.Branch(Ir.True, Ir.Take(r), Ir.edge(join, [r]), Ir.edge(right, []))
+            ),
+        }(Tree.value(node));
+        (Emit.enter(done, right), join)
+    },
+}
+
+pub propagate :: Emit.Context -> Emit.State -> Tree.Node -> usize -> (Emit.State, usize) {
+    (ctx, state, node, r) => {
+        input := Emit.typeOf(state, r);
+        at := Tree.start(node);
+        (ok, bad) := match {
+            ("Option") => ("Some", "None"),
+            (_) => ("Ok", "Err"),
+        }(Ty.root(input));
+        (s, no) := Emit.reserve(state);
+        yes := Emit.test(s, Ir.Tag(ok), r, no);
+        failure := Emit.enter(yes, no);
+        (after, args) := match {
+            ("None") => (failure, []),
+            (_) => {
+                (next, invalid) := Emit.reserve(failure);
+                valid := Emit.test(next, Ir.Tag(bad), r, invalid);
+                unreachable := Emit.end(Emit.enter(valid, invalid), Ir.Fail);
+                branch := Emit.enter(unreachable, Emit.current(valid));
+                ty := Array.get(Ty.arguments(input), 0) orelse Ty.Hole;
+                (read, v) := Emit.op(branch, at, ty, Ir.Project(Some(bad), 0), [r]);
+                (read, [v])
+            },
+        }(bad);
+        (err, value) := Emit.op(after, at, Emit.output(ctx), Ir.Construct(bad, None), args);
+        finished := Emit.end(err, Ir.Return(Ir.Take(value)));
+        Emit.op(
+            Emit.enter(finished, Emit.current(yes)),
+            at,
+            Emit.ty(ctx, node),
+            Ir.Project(Some(ok), 0),
+            [r]
+        )
+    },
+}

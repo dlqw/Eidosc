@@ -1,0 +1,133 @@
+// Each multiplication row consumes full 32-bit factors. Product,
+// incoming carry and a destination word together still fit in 64 bits.
+@tailrec
+row :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} bool {
+    (_, _, _, 0, _, carry) => carry != 0,
+    (_, 0, out, n, _, carry) => {
+        _ := Wide.store(out, n, carry);
+        n < 4 && carry >= Int.shiftLeft(1, Int.wrapCast(n * 8))
+    },
+    (b, m, out, n, f, carry) => {
+        v := f * Wide.word(b, m) + Wide.word(out, n) + carry;
+        _ := Wide.store(out, n, v);
+        match {
+            (true) => m > 4 || v >= Int.shiftLeft(1, Int.wrapCast(n * 8)),
+            (false) => row(b + 4, saturatingSub(m, 4), out + 4, n - 4, f, v / 4294967296),
+        }(n <= 4)
+    },
+}
+
+@tailrec
+product :: usize -> usize -> usize -> usize -> usize -> bool ->{IO} bool {
+    (_, _, _, _, 0, lost) => lost,
+    (a, b, m, out, n, lost) => {
+        f := Wide.word(a, n);
+        overflow := f != 0 && row(b, m, out, n, f, 0);
+        product(a + 4, b, m, out + 4, saturatingSub(n, 4), lost || overflow)
+    },
+}
+
+multiply :: i32 -> usize -> usize -> usize ->{FFI, IO} (bool, bool) {
+    (bits, a, b, out) => {
+        x := Wide.magnitude(bits, a);
+        y := Wide.magnitude(bits, b);
+        n := Wide.size(bits);
+        _ := Bytes.memset(out, 0, n);
+        lost := product(a, b, Wide.significant(b, n), out, n, false) || Wide.overflow(bits, out);
+        _ := Wide.trim(bits, out);
+        overflow := lost || (
+            Wide.negative(bits, out) && (x == y || Wide.minimum(bits, out) == false)
+        );
+        _ := match {
+            (true) => Wide.negate(bits, out),
+            (false) => (),
+        }(x != y);
+        (overflow, x != y)
+    },
+}
+
+@tailrec
+sum :: usize -> usize -> usize -> usize -> bool -> usize ->{IO} usize {
+    (_, _, _, 0, _, carry) => carry,
+    (a, b, out, n, sub, carry) => {
+        y := Wide.byte(b);
+        v := Wide.byte(a) + carry + match {
+            (true) => 255 - y,
+            (false) => y,
+        }(sub);
+        _ := Wide.put(out, v);
+        sum(a + 1, b + 1, out + 1, n - 1, sub, v / 256)
+    },
+}
+
+add :: i32 -> usize -> usize -> usize -> bool ->{IO} (bool, bool) {
+    (bits, a, b, out, sub) => {
+        _ := Wide.trim(bits, a);
+        _ := Wide.trim(bits, b);
+        x := Wide.negative(bits, a);
+        y := Wide.negative(bits, b);
+        carry := sum(
+            a,
+            b,
+            out,
+            Wide.size(bits),
+            sub,
+            match {
+                (true) => 1,
+                (false) => 0,
+            }(sub)
+        );
+        lost := match {
+            (true) => carry == 0,
+            (false) => carry != 0 || Wide.overflow(bits, out),
+        }(sub);
+        _ := Wide.trim(bits, out);
+        match {
+            (true) => (x == (y != sub) && x != Wide.negative(bits, out), x),
+            (false) => (lost, sub),
+        }(bits < 0)
+    },
+}
+
+limit :: i32 -> usize -> bool ->{FFI, IO} () {
+    (bits, out, low) => {
+        n := Wide.size(bits);
+        _ := Bytes.memset(
+            out,
+            match {
+                (true) => 0,
+                (false) => 255,
+            }(low),
+            n
+        );
+        sign := Int.shiftLeft(1, Int.wrapCast((Wide.width(bits) - 1) % 8));
+        match {
+            (true) if (low) => Wide.put(out + n - 1, sign),
+            (true) => Wide.put(out + n - 1, sign - 1),
+            (false) => Wide.trim(bits, out),
+        }(bits < 0)
+    },
+}
+
+@export
+@noalloc
+pub eidos_rt_fixed :: i32 -> u32 -> usize -> usize -> usize -> usize ->{FFI, IO} u32 {
+    (bits, 47, a, b, q, r) => match {
+        (true) => 0,
+        (false) => 1,
+    }(LongDivision.signed(bits, a, b, q, r)),
+    (bits, op, a, b, out, _) => {
+        (lost, low) := match {
+            (42) => multiply(bits, a, b, out),
+            (c) => add(bits, a, b, out, c == 45),
+        }(op % 256);
+        _ := match {
+            (true) => limit(bits, out, low),
+            (false) => (),
+        }(lost && Int.bitAnd(op, 256) != 0);
+        match {
+            (true) => 1,
+            (false) => 0,
+        }(lost)
+    },
+}

@@ -8,6 +8,9 @@ from pathlib import Path
 from zipfile import ZipFile
 from zoneinfo import _zoneinfo
 
+from compiler_names import write_names
+import native_tables
+
 # https://pypi.org/project/tzdata/2026.6/
 DIGEST = "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec"
 archive = Path(sys.argv[1])
@@ -83,3 +86,15 @@ result += table("YEARS", "i64", [epoch(y)-epoch(2000) for y in range(2000,2400)]
 result += table("SHAPES", "usize", [shape(y) for y in range(2000,2400)])
 result += table("TAILS", "Rule", [f"({s},{d},{list(r)})" for s,d,r in rules], 1)
 Path(__file__).with_name("zones_data.rs").write_text(result, encoding="utf-8", newline="\n")
+write_names("zone", names, "IANA tzdb 2026f", "TZDATA-LICENSE.txt")
+strings = native_tables.Strings()
+native_tables.emit("zone", "ZoneTables", [
+    ("names", [strings.add(n) for n in names], "u32"),
+    ("pool", strings.pool, "u8"),
+    ("zones", [v for key in keys for v in key], "i32"),
+    ("stamps", history, "i64"),
+    ("offsets", offsets, "i32"),
+    ("years", [epoch(y)-epoch(2000) for y in range(2000, 2400)], "i64"),
+    ("shapes", [shape(y) for y in range(2000, 2400)], "u8"),
+    ("tails", [v for s, d, r in rules for pair in ((s, d), *r) for v in pair], "i32"),
+], "Generated from IANA tzdb 2026f by generate_zones.py. See TZDATA-LICENSE.txt.")

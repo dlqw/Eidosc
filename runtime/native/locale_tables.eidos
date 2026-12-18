@@ -1,0 +1,63 @@
+// Generated from Unicode CLDR 49 by generate_locales.py. See CLDR-LICENSE.txt.
+@linkAddress(eidos_data_7c2bd3bc0d79039d095efa13fcd48427de913a54ce065c800b84ba47267929a7)
+base :: () ->{IO} usize;
+
+pub profilesCount :: () -> usize {
+    () => 7227,
+}
+pub profiles :: usize ->{IO} u32 {
+    (i) if (i < 7227) => Ram.int(unsafe { base() } + 0 + i * 4),
+    (_) => 0,
+}
+
+pub namesCount :: () -> usize {
+    () => 1758,
+}
+pub names :: usize ->{IO} u32 {
+    (i) if (i < 1758) => Ram.int(unsafe { base() } + 28908 + i * 4),
+    (_) => 0,
+}
+
+pub indicesCount :: () -> usize {
+    () => 1758,
+}
+pub indices :: usize ->{IO} u32 {
+    (i) if (i < 1758) => Ram.int(unsafe { base() } + 35940 + i * 4),
+    (_) => 0,
+}
+
+pub romanCount :: () -> usize {
+    () => 12,
+}
+pub roman :: usize ->{IO} u32 {
+    (i) if (i < 12) => Ram.int(unsafe { base() } + 42972 + i * 4),
+    (_) => 0,
+}
+
+pub string :: u32 ->{IO} (usize,usize) {
+    (descriptor) => (unsafe { base() } + 43020 + Int.wrapCast(descriptor/256),Int.wrapCast(descriptor%256)),
+}
+
+pub poolCount :: () -> usize {
+    () => 14923,
+}
+pub pool :: usize ->{IO} u8 {
+    (i) if (i < 14923) => Ram.byte(unsafe { base() } + 43020 + i * 1),
+    (_) => 0,
+}
+
+pub programCount :: () -> usize {
+    () => 2436,
+}
+pub program :: usize ->{IO} u32 {
+    (i) if (i < 2436) => Ram.int(unsafe { base() } + 57944 + i * 4),
+    (_) => 0,
+}
+
+pub startsCount :: () -> usize {
+    () => 64,
+}
+pub starts :: usize ->{IO} u32 {
+    (i) if (i < 64) => Ram.int(unsafe { base() } + 67688 + i * 4),
+    (_) => 0,
+}

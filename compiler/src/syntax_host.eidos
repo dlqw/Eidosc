@@ -1,0 +1,107 @@
+resource :: Catalog.World -> Eval.Site -> Text -> Result(Eval.Error, Value.Data) {
+    (world, Eval.Site(name, at), key) => {
+        owner := Array.get(Text.split("$lambda", name), 0) orelse name;
+        items := match {
+            (Some(Catalog.Symbol(Library.Decl(_, Project.Unit(_, _, _, _, assets), _, _), _, _))) => assets,
+            (_) => [],
+        }(Catalog.get(world, owner));
+        match {
+            (Some((_, text))) => Ok(Value.String(text)),
+            (None) => Err(
+                Eval.Error(name, at, "E502", Text.concat(["undeclared macro resource ", key]))
+            ),
+        }(
+            Array.find(
+                match {
+                    ((k, _)) => k == key,
+                },
+                items
+            )
+        )
+    },
+}
+
+build :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Text -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    Tree.Node
+) {
+    (inv, state, site, origin, name, a, b) => match {
+        ("Syntax.fresh", _) => Ok(
+            SyntaxValues.node(origin, Tree.Variable, Quotes.fresh(inv, state), [])
+        ),
+        ("Syntax.integer", Value.Small(n)) => Ok(
+            SyntaxValues.node(origin, Tree.Literal, show(n), [])
+        ),
+        ("Syntax.text", Value.String(s)) => Ok(
+            SyntaxValues.node(origin, Tree.Literal, Reify.quoted(s), [])
+        ),
+        ("Syntax.tuple", _) => Ok(
+            SyntaxValues.node(origin, Tree.Tuple, "", SyntaxValues.trees(site, a)?)
+        ),
+        ("Syntax.cases", _) => SyntaxValues.cases(site, origin, a),
+        ("Syntax.call", Value.Syntax(f)) => Ok(
+            SyntaxValues.call(origin, f, SyntaxValues.trees(site, b)?)
+        ),
+        ("Syntax.apply", Value.Syntax(f)) => Ok(
+            SyntaxValues.call(origin, f, [SyntaxValues.expect(site, b)?])
+        ),
+        ("Syntax.lambda", Value.Syntax(param)) => SyntaxValues.lambda(
+            Quotes.fresh(inv, state),
+            site,
+            origin,
+            param,
+            SyntaxValues.expect(site, b)?
+        ),
+        ("Syntax.parse", Value.Syntax(group)) => TokenTrees.parse(inv, state, site, group),
+        (_, _) => Err(Eval.fail(site, "E502", Text.concat(["invalid syntax operation ", name]))),
+    }(name, a),
+}
+
+pub call :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (ctx, state, site, name, a, b) => {
+        inv := Eval.invocation(ctx, site)?;
+        origin := match {
+            (Eval.Invocation(_, _, n, _, _, _)) => n,
+        }(inv);
+        match {
+            ("Syntax.resource", _) => Ok((state, resource(Eval.world(ctx), site, Value.raw(a))?)),
+            (_, _) if (
+                Array.any(
+                    s => s == name,
+                    [
+                        "Syntax.reflect",
+                        "Syntax.fieldName",
+                        "Syntax.typeOf",
+                        "Syntax.atField",
+                        "Syntax.failField",
+                        "Syntax.variants"
+                    ]
+                )
+            ) => Ok((state, Reflect.call(inv, site, name, a, b)?)),
+            ("Syntax.isLiteral", Value.Syntax(n)) => Ok(
+                (state, Value.Truth(Tree.form(n) == Tree.Literal))
+            ),
+            ("Syntax.isIdentifier", Value.Syntax(n)) => Ok(
+                (state, Value.Truth(Tree.form(n) == Tree.Variable))
+            ),
+            ("Syntax.isEmpty", Value.Syntax(n)) => Ok(
+                (state, Value.Truth(Array.isEmpty(Tree.parts(n))))
+            ),
+            ("Syntax.split", Value.Syntax(n)) => Ok(
+                (state, Value.optional(TokenTrees.split(n, Value.raw(b))))
+            ),
+            ("Syntax.fail", _) => Err(Eval.fail(site, "E502", Value.raw(a))),
+            ("Syntax.failDeclaration", _) => Err(Eval.fail(site, "E501", Value.raw(a))),
+            ("Syntax.error", Value.Syntax(n)) => Err(
+                Eval.Error("", Tree.start(n), "E502", Value.raw(b))
+            ),
+            (_, _) => {
+                result := build(inv, state, site, origin, name, a, b)?;
+                Ok((Quotes.account(site, state, result)?, Value.Syntax(result)))
+            },
+        }(name, a)
+    },
+}

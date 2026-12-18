@@ -227,7 +227,7 @@ impl Native<'_> {
             };
             let success = if action.has_text() {
                 "output"
-            } else if action == crate::system::Action::Run {
+            } else if action.has_status() {
                 "code"
             } else {
                 "()"
@@ -246,12 +246,49 @@ impl Native<'_> {
             "Callback.register" => format!("<{}>::register({x})", self.rust_ty(ty.parts().1[0])),
             "Callback.invoke" => format!("({x}).invoke({})", xs[1]),
             "Callback.unregister" => format!("({x}).unregister()"),
+            "Process.id" => format!("{{let _={x};std::process::id()}}"),
+            "Thread.sleepMillis" => {
+                format!("std::thread::sleep(std::time::Duration::from_millis(({x}) as u64))")
+            }
+            "Cpu.spinHint" => format!("{{let _={x};std::hint::spin_loop()}}"),
+            "Cpu.memoryBarrier" => format!(
+                "{{let _={x};std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst)}}"
+            ),
+            "Memory.rawReserve" | "Memory.rawRelease" => {
+                return Err(Error::new(
+                    "E600",
+                    at,
+                    "owned memory blocks require --standalone",
+                ));
+            }
+            _ if crate::hardware::privileged(n) => {
+                return Err(Error::new(
+                    "E600",
+                    at,
+                    format!("{n} requires a bare-metal LLVM target"),
+                ));
+            }
             "Random.systemSeed" => format!("{{let _={x};random::seed()}}"),
             "Clock.unixMillis" => format!("{{let _={x};clock::read(false).map(|n|n as i64)}}"),
             "Clock.monotonicNanos" => format!("{{let _={x};clock::read(true)}}"),
-            "Async.create" => format!("Arc::new(std::sync::Mutex::new(Some({x})))"),
+            "Console.readBytes" => format!("file_io::console_read({x}).map(Arc::new)"),
+            "Console.writeBytes" | "Console.errorBytes" => format!(
+                "file_io::console_write({},&({x}))",
+                n == "Console.errorBytes"
+            ),
+            "Async.create" => {
+                format!("Arc::new((std::sync::Mutex::new(Some({x})),std::sync::Condvar::new()))")
+            }
+            "Async.word" => format!(
+                "{{let (cell,op,x,y)=({x},{},{},{});let mut slot=cell.0.lock().unwrap();let old=slot.unwrap();*slot=Some(match op{{0=>old,1=>x,2=>old.wrapping_add(x),3=>if x==old{{y}}else{{old}},4=>{{cell.1.notify_all();old.wrapping_add(1)}},_=>unreachable!()}});old}}",
+                xs[1], xs[2], xs[3]
+            ),
+            "Async.park" => format!(
+                "{{let (cell,seen,ms)=({x},{},{});let slot=cell.0.lock().unwrap();if *slot==Some(seen){{drop(cell.1.wait_timeout(slot,std::time::Duration::from_millis(ms as u64)).unwrap());}}}}",
+                xs[1], xs[2]
+            ),
             "Async.change" => format!(
-                "{{let state={x};let f={};let mut guard=state.lock().unwrap();let (next,answer)=f.call(guard.take().unwrap());*guard=Some(next);answer}}",
+                "{{let state={x};let f={};let mut guard=state.0.lock().unwrap();let (next,answer)=f.call(guard.take().unwrap());*guard=Some(next);answer}}",
                 xs[1]
             ),
             "Async.pause" => {
@@ -265,7 +302,8 @@ impl Native<'_> {
                 "{{let left={x};let right={};parallel::join(move ||left.call(()),move ||right.call(()))}}",
                 xs[1]
             ),
-            "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate" => {
+            "File.tryWithRead" | "File.tryWithWrite" | "File.tryWithCreate"
+            | "File.tryWithLock" => {
                 let mode = n.strip_prefix("File.tryWith").unwrap();
                 let mapper = self.file_error_mapper(ty);
                 format!(

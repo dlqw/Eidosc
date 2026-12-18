@@ -1,0 +1,202 @@
+// Effects from different workers share one ordered output buffer. The
+// first failed worker interrupts waits in its siblings.
+pub Session :: union {
+    Session(Eval.Context, Async.Mutex(Array(Text)), Async.Mutex(Option(Eval.Error)))
+}
+
+pub create :: Eval.Context ->{IO} Session {
+    (ctx) => Session(ctx, Async.mutex([]), Async.mutex(None)),
+}
+
+pub context :: Session -> Eval.Context {
+    (Session(ctx, _, _)) => ctx,
+}
+
+pub output :: Session ->{IO} Text {
+    (Session(_, log, _)) => Text.concat(Async.modify(log, xs => ([], xs))),
+}
+
+pub print :: Session -> Eval.Site -> Eval.State -> Text -> Value.Data ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (Session(ctx, log, _), site, state, name, v) => {
+        (next, text) := Eval.format(ctx, site, state, v)?;
+        line := match {
+            ("print") => text,
+            (_) => Text.concat([text, "\n"]),
+        }(name);
+        _ := Async.modify(log, xs => (Array.append(xs, line), ()));
+        value := match {
+            ("trace") => v,
+            (_) => Value.unit(),
+        }(name);
+        Ok((next, value))
+    },
+}
+
+pub failed :: Session ->{IO} Result(Eval.Error, ()) {
+    (Session(_, _, problem)) => match {
+        (None) => Ok(()),
+        (Some(e)) => Err(e),
+    }(Async.modify(problem, x => (x, x))),
+}
+
+record :: Async.Mutex(Option(Eval.Error)) -> Result(Eval.Error, (Eval.State, Value.Data)) ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (problem, Err(e)) => {
+        _ := Async.modify(problem, old => (Some(old orelse e), ()));
+        Err(e)
+    },
+    (_, answer) => answer,
+}
+
+update :: Eval.Context -> Eval.Site -> Eval.State -> Value.Data -> Value.Data -> (
+    Value.Data,
+    Result(Eval.Error, (Eval.State, Value.Data))
+) {
+    (ctx, site, state, f, current) => match {
+        (Ok(Machine.Answer(next, Value.Product(pair)))) if (Array.size(pair) == 2) => (
+            Value.at(pair, 0),
+            Ok((next, Value.at(pair, 1)))
+        ),
+        (Err(e)) => (current, Err(e)),
+        (_) => (current, Err(Eval.fault(site, "invalid shared state update"))),
+    }(Machine.callback(ctx, state, site, f, current)),
+}
+
+word :: usize -> u64 -> u64 -> Value.Data -> (Value.Data, Value.Data) {
+    (op, x, y, Value.Small(n)) => {
+        old := Int.wrapCast(n);
+        value := match {
+            (1) => x,
+            (2) => old + x,
+            (3) if (old == x) => y,
+            (4) => old + 1,
+            (_) => old,
+        }(op);
+        (Value.Small(Int.wrapCast(value)), Value.Small(n))
+    },
+    (_, _, _, v) => (v, Value.unit()),
+}
+
+park :: Async.Mutex(Value.Data) -> Async.Condition -> Value.Data -> usize ->{IO} () {
+    (slot, event, seen, ms) => {
+        ticket := Async.observe(event);
+        unchanged := Async.modify(slot, x => (x, Value.index(x) == Value.index(seen)));
+        match {
+            (true) => {
+                n := match {
+                    (true) => 50,
+                    (false) => Int.wrapCast(ms),
+                }(ms > 50);
+                _ := Async.waitForChange(event, ticket, n);
+                ()
+            },
+            (false) => (),
+        }(unchanged)
+    },
+}
+
+pub action :: Session -> Eval.Site -> Eval.State -> Text -> Array(Value.Data) ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (session, site, state, name, args) => {
+        b := Value.at(args, 1);
+        c := Value.at(args, 2);
+        match {
+            ("Async.create", a) => Ok((state, Value.Shared(Async.mutex(a), Async.condition()))),
+            ("Async.change", Value.Shared(slot, _)) => Async.modify(
+                slot,
+                update(context(session), site, state, b)
+            ),
+            ("Async.word", Value.Shared(slot, event)) => {
+                op := Value.index(b);
+                x := Int.wrapCast(Value.index(c));
+                y := Int.wrapCast(Value.index(Value.at(args, 3)));
+                previous := Async.modify(slot, word(op, x, y));
+                _ := match {
+                    (4) => Async.notifyAll(event),
+                    (_) => (),
+                }(op);
+                Ok((state, previous))
+            },
+            ("Async.park", Value.Shared(slot, event)) => {
+                _ := failed(session)?;
+                _ := park(slot, event, b, Value.index(c));
+                Ok((state, Value.unit()))
+            },
+            ("Async.pause", _) => {
+                _ := failed(session)?;
+                _ := Thread.sleepMillis(1);
+                Ok((state, Value.unit()))
+            },
+            ("Callback.register", f) => Ok(
+                (state, Value.optional(Some(Value.Registration(Async.mutex(Some(f))))))
+            ),
+            ("Callback.unregister", Value.Registration(slot)) => {
+                found := Async.modify(
+                    slot,
+                    match {
+                        (Some(_)) => (None, true),
+                        (None) => (None, false),
+                    }
+                );
+                Ok((state, Value.Truth(found)))
+            },
+            (_, _) => Err(Eval.fault(site, "invalid shared state operation")),
+        }(name, Value.at(args, 0))
+    },
+}
+
+pub fork :: Session -> (
+    Value.Data -> Value.Data ->{IO} Result(Eval.Error, (Eval.State, Value.Data))
+) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (Session(_, _, problem), invoke, site, state, work, body) => {
+        used := Async.mutex(0);
+        result := Async.withTask(
+            fn(_) {
+                match {
+                    (Ok((after, _))) => Async.modify(
+                        used,
+                        _ => (Eval.fuel(state) - Eval.fuel(after), ())
+                    ),
+                    (Err(_)) => (),
+                }(record(problem, invoke(work, Value.unit())))
+            },
+            fn(_) { record(problem, invoke(body, Value.unit())) }
+        );
+        match {
+            (Err(_)) => Ok((state, Value.optional(None))),
+            (Ok(answer)) => {
+                _ := match {
+                    (Some(e)) => Err(e),
+                    (None) => Ok(()),
+                }(Async.modify(problem, x => (x, x)))?;
+                (next, v) := answer?;
+                extra := Async.modify(used, x => (x, x));
+                Ok((Eval.spend(site, next, extra)?, Value.optional(Some(v))))
+            },
+        }(result)
+    },
+}
+
+pub registered :: (Value.Data -> Value.Data ->{IO} Result(Eval.Error, (Eval.State, Value.Data))) -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->{IO} Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (invoke, site, state, Value.Registration(slot), arg) => match {
+        (Some(f)) => {
+            (next, v) := invoke(f, arg)?;
+            Ok((next, Value.optional(Some(v))))
+        },
+        (None) => Ok((state, Value.optional(None))),
+    }(Async.modify(slot, x => (x, x))),
+    (_, site, _, _, _) => Err(Eval.fault(site, "invalid callback")),
+}

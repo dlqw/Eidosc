@@ -1,8 +1,14 @@
 //! Allocation-free formatting shared by stdout and the text builder.
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
+#[cfg(any(not(eidos_standalone), windows))]
 mod clock;
+#[cfg(eidos_standalone)]
+mod standalone;
+#[cfg(all(eidos_standalone, target_os = "linux"))]
+use standalone::linux::clock;
 mod deflate;
+#[cfg(not(eidos_standalone))]
 mod file;
 mod integer;
 mod locales_core;
@@ -14,11 +20,54 @@ mod net;
 #[used]
 #[unsafe(link_section = ".drectve")]
 static WINSOCK_IMPORT: [u8; b" /DEFAULTLIB:ws2_32.lib ".len()] = *b" /DEFAULTLIB:ws2_32.lib ";
+#[cfg(not(eidos_standalone))]
 mod random;
+#[cfg(eidos_standalone)]
+use standalone::os as random;
 mod system;
 mod text;
 mod unicode_core;
 mod zones_core;
+
+// Atomic words have a distinct opaque public type. Only its private wrapper
+// can pass an aligned 64-bit payload here. The caller retains the owner.
+#[unsafe(no_mangle)]
+pub extern "C" fn eidos_rt_atomic(
+    word: &core::sync::atomic::AtomicU64,
+    op: u32,
+    x: u64,
+    y: u64,
+) -> u64 {
+    use core::sync::atomic::Ordering::SeqCst;
+    match op {
+        0 => word.load(SeqCst),
+        1 => word.swap(x, SeqCst),
+        2 => word.fetch_add(x, SeqCst),
+        3 => word
+            .compare_exchange(x, y, SeqCst, SeqCst)
+            .unwrap_or_else(|old| old),
+        // The event counter uses a full 64-bit sequence. Linux compares
+        // its low word when parking. A wake is only a hint to recheck.
+        4 => {
+            let old = word.fetch_add(1, SeqCst);
+            #[cfg(eidos_standalone)]
+            standalone::os::wake(word.as_ptr().cast(), true);
+            old
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn eidos_rt_wait_word(word: &core::sync::atomic::AtomicU64, seen: u64, ms: u32) {
+    if ms == 0 || word.load(core::sync::atomic::Ordering::SeqCst) != seen {
+        return;
+    }
+    #[cfg(eidos_standalone)]
+    standalone::os::wait(word.as_ptr().cast(), seen as u32, Some(ms));
+    #[cfg(not(eidos_standalone))]
+    eidos_rt_pause();
+}
 
 use core::{
     ffi::c_void,
@@ -204,9 +253,12 @@ pub unsafe extern "C" fn eidos_rt_arg(sink: *mut c_void, put: Put, arg: *const c
     }
 }
 
+#[cfg(not(eidos_standalone))]
 unsafe extern "C" {
     fn abort() -> !;
 }
+#[cfg(eidos_standalone)]
+use standalone::eidos_host_abort as abort;
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: abort has no preconditions and never unwinds across the ABI.
@@ -355,14 +407,48 @@ pub unsafe extern "C" fn eidos_rt_render(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn eidos_rt_pause() {
+    eidos_rt_sleep(1);
+}
+
+#[cfg(all(not(eidos_standalone), any(windows, unix)))]
+#[unsafe(no_mangle)]
+pub extern "C" fn eidos_rt_process_id() -> u32 {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentProcessId() -> u32;
+        }
+        unsafe { GetCurrentProcessId() }
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn getpid() -> i32;
+        }
+        unsafe { getpid() as u32 }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn eidos_rt_sleep(ms: u32) {
+    #[cfg(all(eidos_standalone, target_os = "linux"))]
+    standalone::linux::sleep(ms);
     #[cfg(windows)]
     {
         unsafe extern "system" {
             fn Sleep(milliseconds: u32);
         }
-        unsafe { Sleep(1) };
+        // Windows reserves DWORD_MAX for an infinite wait.
+        if ms == u32::MAX {
+            unsafe {
+                Sleep(ms - 1);
+                Sleep(1)
+            };
+        } else {
+            unsafe { Sleep(ms) };
+        }
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, not(eidos_standalone)))]
     {
         #[repr(C)]
         struct Timespec {
@@ -372,11 +458,21 @@ pub extern "C" fn eidos_rt_pause() {
         unsafe extern "C" {
             fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> i32;
         }
-        let interval = Timespec {
-            sec: 0,
-            nsec: 1_000_000,
+        let mut interval = Timespec {
+            sec: (ms / 1000) as _,
+            nsec: ((ms % 1000) * 1_000_000) as _,
         };
-        unsafe { nanosleep(&interval, core::ptr::null_mut()) };
+        loop {
+            // A signal can interrupt nanosleep. Only retry if the host
+            // actually returned a remaining interval.
+            let mut remaining = Timespec { sec: 0, nsec: 0 };
+            if unsafe { nanosleep(&interval, &mut remaining) } == 0
+                || (remaining.sec == 0 && remaining.nsec == 0)
+            {
+                break;
+            }
+            interval = remaining;
+        }
     }
 }
 

@@ -1,0 +1,67 @@
+// Rewrite only saturated uses of the bundled list operations. A method
+// selected from a user-defined protocol must retain its original body.
+pub position :: Ir.Op -> Option(usize) {
+    (Ir.Direct(Ir.Callee("#list.map", _, _))) => Some(1),
+    (Ir.Direct(Ir.Callee("#list.fold", _, _))) => Some(2),
+    (_) => None,
+}
+
+recognize :: Ir.Module -> Ir.Callee -> Option(Text) {
+    (m, c) => {
+        (key, _) := Folds.loop(c)?;
+        match {
+            ("#list.map") => Some(key),
+            ("#list.fold") => {
+                sym := Catalog.get(Ir.world(m), "List.foldLeft")?;
+                match {
+                    (Library.Standard) => Some(key),
+                    (_) => None,
+                }(Library.origin(Catalog.decl(sym)))
+            },
+            (_) => None,
+        }(key)
+    },
+}
+
+operation :: Ir.Module -> Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> Ir.Instruction {
+    (m, loops, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(k, sig, mode)), vs, u)) if (
+        Dict.contains(loops, Llvm.arg(vs, 0))
+    ) => {
+        c := Ir.Callee(k, sig, mode);
+        next := match {
+            (Some(name)) => Ir.Callee(name, sig, Ir.Ordinary),
+            (_) => c,
+        }(recognize(m, c));
+        Ir.Instruction(at, d, Ir.Direct(next), vs, u)
+    },
+    (_, _, op) => op,
+}
+
+contains :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(c), _, _)) => match {
+        (Some((key, _))) => Text.startsWith("#list.", key),
+        (_) => false,
+    }(Folds.loop(c)),
+    (_) => false,
+}
+
+pub lower :: Ir.Module -> Ir.Body -> Ir.Body {
+    (m, b) if (Array.any(contains, TailCalls.code(b))) => {
+        loops := Folds.loops(m, b);
+        Ir.replace(
+            b,
+            map(
+                match {
+                    (Ir.Block(ps, ds, ops, end)) => Ir.Block(
+                        ps,
+                        ds,
+                        map(operation(m, loops), ops),
+                        end
+                    ),
+                },
+                Ir.blocks(b)
+            )
+        )
+    },
+    (_, b) => b,
+}

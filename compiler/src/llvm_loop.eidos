@@ -1,0 +1,519 @@
+// Map and fold consume each element. Filter lends a copy to the
+// predicate, then transfers or releases the original on the chosen arm.
+rangeStart :: Llvm.Code -> Text -> Text -> Llvm.Code {
+    (code, lo, hi) => Llvm.emit(
+        code,
+        [
+            "  %lo = sext i32 ",
+            lo,
+            " to i64\n  %hi = sext i32 ",
+            hi,
+            " to i64\n  %distance = sub i64 %hi, %lo\n  %empty = icmp slt i64 %distance, 0\n  %n = select i1 %empty, i64 0, i64 %distance\n  %unique = freeze i1 true\n"
+        ]
+    ),
+}
+
+arrayStart :: Llvm.Code -> Text -> Llvm.Code {
+    (code, input) => {
+        start := LlvmArrays.data(LlvmArrays.length(code, "%n", input), "%src", input);
+        Llvm.emit(
+            start,
+            ["  %rc = call i64 @rc.count(ptr ", input, ")\n  %unique = icmp eq i64 %rc, 1\n"]
+        )
+    },
+}
+
+read :: Llvm.Code -> bool -> Text -> Llvm.Code {
+    (code, true, _) => Llvm.emit(
+        code,
+        ["  %sum = add i64 %lo, %i\n  %value = trunc i64 %sum to i32\n"]
+    ),
+    (code, false, repr) => Llvm.emit(
+        code,
+        [
+            "  %addr = getelementptr ",
+            repr,
+            ", ptr %src, i64 %i\n  %value = load ",
+            repr,
+            ", ptr %addr, align 1\n"
+        ]
+    ),
+}
+
+pub onOwner :: Llvm.Context -> Llvm.Code -> Ty.Type -> bool -> Text -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, t, copy, label) => {
+        (next, action) := NativeRefs.snippet(ctx, code, copy, t, "%value")?;
+        (yes, no) := match {
+            (true) => (".end", ".run"),
+            (false) => (".run", ".end"),
+        }(copy);
+        match {
+            ("") => Ok(next),
+            (_) => Ok(
+                Llvm.emit(
+                    next,
+                    [
+                        "  br i1 %unique, label %",
+                        label,
+                        yes,
+                        ", label %",
+                        label,
+                        no,
+                        "\n",
+                        label,
+                        ".run:\n",
+                        action,
+                        "  br label %",
+                        label,
+                        ".end\n",
+                        label,
+                        ".end:\n"
+                    ]
+                )
+            ),
+        }(action)
+    },
+}
+
+// A non-escaping reducer is represented by its capture tuple. No unary
+// adapter is needed, even when the reduction is empty or used twice.
+pub direct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Ir.Callee -> Array(Ir.Operand) -> Ir.Instruction -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, at, d, c, args, Ir.Instruction(_, r, op, fields, _)) => {
+        ctx := Llvm.context(f);
+        (key, n) := Option.toResult(Ir.Invalid(at, "not a loop"), Folds.loop(c))?;
+        arity := Array.size(fields) + n;
+        (start, target, intrinsic) := match {
+            (Ir.Closure(k)) => Ok(
+                (
+                    code,
+                    NativePlan.symbol(
+                        Llvm.plan(ctx),
+                        at,
+                        NativePlan.closure(Llvm.body(f), k, r, fields)
+                    )?,
+                    false
+                )
+            ),
+            (Ir.Partial(method)) if (n == 1 && LlvmFlow.borrow(Ir.Direct(method))) => {
+                (next, symbol) := Llvm.require(code, Llvm.Reader(method, arity, LlvmAbi.ReadOnly));
+                Ok((next, symbol, true))
+            },
+            (Ir.Partial(method)) => {
+                (next, symbol) := LlvmCalls.key(ctx, at, code, method, arity)?;
+                Ok((next, symbol, false))
+            },
+            (_) => Err(Ir.Invalid(at, "unexpected reducer")),
+        }(op)?;
+        indexed := Array.mapIndexed(fn(i, v) { i }, fields);
+        captures := filter(
+            i => intrinsic || NativeLoans.readOnly(Llvm.loans(ctx), target, i),
+            indexed
+        );
+        view := intrinsic || NativeLoans.readOnly(Llvm.loans(ctx), target, arity - 1);
+        mask := match {
+            (true) => Array.append(captures, arity - 1),
+            (false) => captures,
+        }(view);
+        (ready, callback) := match {
+            (true) => (start, target),
+            (false) => LlvmCalls.borrowed(start, target, mask),
+        }(intrinsic);
+        inputs := map(v => Llvm.physical(f, Ir.reg(v)), args);
+        name := match {
+            (true) => Text.concat([key, ".borrow"]),
+            (false) => key,
+        }(
+            Text.startsWith("#list.", key) && Array.isEmpty(NativeLoans.call(Llvm.info(f), d)) == false
+        );
+        (next, symbol) := Llvm.require(
+            ready,
+            Llvm.Reducer(
+                callback,
+                name,
+                inputs,
+                Llvm.physical(f, d),
+                captures,
+                view,
+                match {
+                    (true) => DebugFlow.origin(f, at),
+                    (false) => None,
+                }(DebugMeta.optimized(Llvm.debug(ready)))
+            )
+        );
+        Ok(
+            Llvm.assign(
+                next,
+                d,
+                [
+                    "call fastcc ",
+                    Llvm.repr(f, d),
+                    " @",
+                    symbol,
+                    "(",
+                    Text.join(", ", map(Llvm.operand(f), args)),
+                    ")"
+                ]
+            )
+        )
+    },
+}
+
+pub Callback :: union { Known(Text, Array(usize), bool), Indirect }
+
+pub reads :: Callback -> bool {
+    (Known(_, _, view)) => view,
+    (_) => false,
+}
+
+pub specialized :: Llvm.Context -> Llvm.Code -> Text -> Text -> Text -> Array(Ty.Type) -> Ty.Type -> Array(
+    usize
+) -> bool -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, name, target, k, types, out, captures, view) => {
+        f := LlvmAbi.create(ctx, name, k, types, out)?;
+        callback := Known(target, captures, view);
+        init := LlvmAbi.open(f, code);
+        end := match {
+            (_) if (Text.startsWith("#list.", k)) => LlvmList.emit(f, init, callback),
+            (true) => reduction(f, init, callback),
+            (false) => transformWith(f, init, callback),
+        }(k == "fold" || k == "#fold.range")?;
+        Ok(Llvm.emit(end, ["}\n"]))
+    },
+}
+
+capture :: Llvm.Context -> Array(usize) -> Text -> Llvm.Code -> (usize, Ty.Type) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (_, mask, _, code, (i, _)) if (Array.any(x => x == i, mask)) => Ok(code),
+    (ctx, _, prefix, code, (i, t)) => NativeRefs.reference(
+        ctx,
+        0,
+        true,
+        t,
+        Text.concat([prefix, show(i)]),
+        code
+    ),
+}
+
+pub invoke :: LlvmAbi.Function -> Llvm.Code -> Callback -> Text -> Text -> Array(Text) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, code, Known(target, mask, _), dst, repr, args) => match {
+        (Ty.Tuple(fields)) => {
+            ctx := LlvmAbi.context(f);
+            prefix := Text.concat([dst, ".held"]);
+            names := Llvm.indices(prefix, fields);
+            unpack := Array.mapIndexed(
+                fn(i, s) {
+                    Text.concat(
+                        ["  ", s, " = extractvalue ", LlvmAbi.repr(f, 0), " %x, ", show(i), "\n"]
+                    )
+                },
+                names
+            );
+            saved := Array.tryFold(
+                capture(ctx, mask, prefix),
+                Llvm.emit(code, unpack),
+                Array.mapIndexed(fn(i, t) { (i, t) }, fields)
+            )?;
+            captured := Llvm.paramTypes(ctx, 0, fields, names)?;
+            values := fold(Array.append, captured, args);
+            Ok(
+                Llvm.line(
+                    saved,
+                    [dst, " = call fastcc ", repr, " @", target, "(", Text.join(", ", values), ")"]
+                )
+            )
+        },
+        (_) => Err(Llvm.failure(0, "missing loop environment")),
+    }(LlvmAbi.input(f, 0)),
+    (f, code, Indirect, dst, repr, args) => {
+        dup := NativeRefs.reference(LlvmAbi.context(f), 0, true, LlvmAbi.input(f, 0), "%x", code)?;
+        x := Array.get(args, 0) orelse "";
+        match {
+            (Some(y)) => {
+                partial := LlvmCalls.apply(dup, "%partial", "{ptr, ptr}", "%x", x);
+                Ok(LlvmCalls.apply(partial, dst, repr, "%partial", y))
+            },
+            (None) => Ok(LlvmCalls.apply(dup, dst, repr, "%x", x)),
+        }(Array.get(args, 1))
+    },
+}
+
+pub reduce :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => reduction(f, code, Indirect),
+}
+
+reduction :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, target) => {
+        ctx := LlvmAbi.context(f);
+        range := LlvmAbi.name(f) == "#fold.range";
+        t := match {
+            (true) => Ok(Ty.Name("i32")),
+            (false) => LlvmArrays.element(LlvmAbi.input(f, 2)),
+        }(range)?;
+        a := LlvmAbi.out(f);
+        b := Llvm.ty(ctx, 0, t)?;
+        start := match {
+            (true) => rangeStart(code, "%z", "%w"),
+            (false) => arrayStart(code, "%z"),
+        }(range);
+        loop := Llvm.emit(
+            start,
+            [
+                "  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %step ]\n  %acc = phi ",
+                a,
+                " [ %y, %entry ], [ %result, %step ]\n",
+                "  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n"
+            ]
+        );
+        input := read(loop, range, b);
+        item := match {
+            (true) => Ok(input),
+            (false) => onOwner(ctx, input, t, true, "copy"),
+        }(reads(target))?;
+        reduced := invoke(
+            f,
+            item,
+            target,
+            "%result",
+            a,
+            [Text.concat([a, " %acc"]), Text.concat([b, " %value"])]
+        )?;
+        call := match {
+            (true) => onOwner(ctx, reduced, t, false, "release"),
+            (false) => Ok(reduced),
+        }(reads(target))?;
+        done := Llvm.emit(
+            call,
+            ["  br label %step\nstep:\n  %next = add i64 %i, 1\n  br label %test\ndone:\n"]
+        );
+        end := match {
+            (true) => done,
+            (false) => Llvm.line(done, ["call void @array.consumed(ptr %z, i1 %unique)"]),
+        }(range);
+        LlvmAbi.close(f, end, "%acc", [0])
+    },
+}
+
+allocate :: Llvm.Code -> bool -> bool -> Ty.Type -> Llvm.Code {
+    (code, range, reuse, t) => {
+        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(t));
+        match {
+            (true) => Llvm.emit(
+                next,
+                ["  br label %start\nstart:\n  %result = call ptr @", alloc, "(i64 %n)\n"]
+            ),
+            (false) => Llvm.emit(
+                next,
+                [
+                    "  %inplace = and i1 %unique, ",
+                    show(reuse),
+                    "\n  br i1 %inplace, label %start, label %copy\ncopy:\n",
+                    "  %new = call ptr @",
+                    alloc,
+                    "(i64 %n)\n  br label %start\nstart:\n  %result = phi ptr [ %y, %entry ], [ %new, %copy ]\n"
+                ]
+            ),
+        }(range)
+    },
+}
+
+filterStep :: LlvmAbi.Function -> Callback -> Llvm.Code -> Ty.Type -> Text -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, target, code, t, repr) => {
+        ctx := LlvmAbi.context(f);
+        retained := match {
+            (true) => Ok(code),
+            (false) => NativeRefs.reference(ctx, 0, true, t, "%value", code),
+        }(reads(target))?;
+        call := invoke(f, retained, target, "%keep", "i1", [Text.concat([repr, " %value"])])?;
+        test := Llvm.emit(call, ["  br i1 %keep, label %accept, label %reject\nreject:\n"]);
+        rejected := onOwner(ctx, test, t, false, "drop.item")?;
+        accepted := Llvm.emit(
+            rejected,
+            ["  br label %discard\ndiscard:\n  br label %advance\naccept:\n"]
+        );
+        next := onOwner(ctx, accepted, t, true, "copy.item")?;
+        Ok(
+            Llvm.emit(
+                next,
+                [
+                    "  br label %write\nwrite:\n  %dest = getelementptr ",
+                    repr,
+                    ", ptr %target, i64 %used\n  store ",
+                    repr,
+                    " %value, ptr %dest, align 1\n",
+                    "  %more = add i64 %used, 1\n  br label %advance\nadvance:\n  %count = phi i64 [ %more, %write ], [ %used, %discard ]\n"
+                ]
+            )
+        )
+    },
+}
+
+pub transform :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => transformWith(f, code, Indirect),
+}
+
+transformWith :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, target) => {
+        ctx := LlvmAbi.context(f);
+        range := Text.endsWith(".range", LlvmAbi.name(f));
+        keep := Text.contains("filter", LlvmAbi.name(f));
+        src := match {
+            (true) => Ok(Ty.Name("i32")),
+            (false) => LlvmArrays.element(LlvmAbi.input(f, 1)),
+        }(range)?;
+        dst := LlvmArrays.element(LlvmAbi.result(f))?;
+        a := Llvm.ty(ctx, 0, src)?;
+        z := Llvm.ty(ctx, 0, dst)?;
+        start := match {
+            (true) => rangeStart(code, "%y", "%z"),
+            (false) => arrayStart(code, "%y"),
+        }(range);
+        match {
+            (true) => numericMap(f, start, target, src, a),
+            (false) => generalMap(f, start, target, range, keep, src, dst, a, z),
+        }(
+            range == false && keep == false && src == dst && (
+                Constraints.integer(src) || Constraints.floating(src)
+            ) && Text.contains("ptr", a) == false
+        )
+    },
+}
+
+generalMap :: LlvmAbi.Function -> Llvm.Code -> Callback -> bool -> bool -> Ty.Type -> Ty.Type -> Text -> Text -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, start, target, range, keep, src, dst, a, z) => {
+        ctx := LlvmAbi.context(f);
+        buffer := allocate(start, range, src == dst, dst);
+        loop := Llvm.emit(
+            buffer,
+            [
+                "  %size = getelementptr %header, ptr %result, i64 1\n  %target = getelementptr i64, ptr %size, i64 1\n  br label %test\ntest:\n",
+                "  %i = phi i64 [ 0, %start ], [ %next, %advance ]\n  %used = phi i64 [ 0, %start ], [ %count, %advance ]\n",
+                "  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n"
+            ]
+        );
+        item := read(loop, range, a);
+        step := match {
+            (true) => filterStep(f, target, item, src, a),
+            (false) => {
+                owned := match {
+                    (true) => Ok(item),
+                    (false) => onOwner(ctx, item, src, true, "copy.item"),
+                }(reads(target))?;
+                mapped := invoke(f, owned, target, "%mapped", z, [Text.concat([a, " %value"])])?;
+                result := match {
+                    (true) => onOwner(ctx, mapped, src, false, "drop.item"),
+                    (false) => Ok(mapped),
+                }(reads(target))?;
+                Ok(
+                    Llvm.emit(
+                        result,
+                        [
+                            "  %dest = getelementptr ",
+                            z,
+                            ", ptr %target, i64 %i\n  store ",
+                            z,
+                            " %mapped, ptr %dest, align 1\n",
+                            "  br label %advance\nadvance:\n  %count = add i64 %used, 1\n"
+                        ]
+                    )
+                )
+            },
+        }(keep)?;
+        done := Llvm.emit(
+            step,
+            [
+                "  %next = add i64 %i, 1\n  br label %test\ndone:\n  store i64 %used, ptr %size, align 1\n"
+            ]
+        );
+        end := match {
+            (true) => done,
+            (false) => Llvm.emit(
+                done,
+                [
+                    "  br i1 %inplace, label %finish, label %consume\nconsume:\n  call void @array.consumed(ptr %y, i1 %unique)\n  br label %finish\nfinish:\n"
+                ]
+            ),
+        }(range);
+        LlvmAbi.close(f, end, "%result", [0])
+    },
+}
+
+// Keep the load and store on the same address in the unique loop.
+// A destination phi would force LLVM to version this loop for aliasing.
+numericMap :: LlvmAbi.Function -> Llvm.Code -> Callback -> Ty.Type -> Text -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (f, start, target, t, repr) => {
+        (code, alloc) := Llvm.require(start, Llvm.ArrayNew(t));
+        first := Llvm.emit(
+            code,
+            [
+                "  br i1 %unique, label %inplace.test, label %start\ninplace.test:\n",
+                "  %index = phi i64 [ 0, %entry ], [ %inc, %inplace.body ]\n",
+                "  %complete = icmp eq i64 %index, %n\n  br i1 %complete, label %inplace.done, label %inplace.body\ninplace.body:\n",
+                "  %slot = getelementptr ",
+                repr,
+                ", ptr %src, i64 %index\n  %old = load ",
+                repr,
+                ", ptr %slot, align 1\n"
+            ]
+        );
+        applied := invoke(f, first, target, "%updated", repr, [Text.concat([repr, " %old"])])?;
+        stored := Llvm.emit(
+            applied,
+            [
+                "  store ",
+                repr,
+                " %updated, ptr %slot, align 1\n",
+                "  %inc = add i64 %index, 1\n  br label %inplace.test\ninplace.done:\n"
+            ]
+        );
+        unique := LlvmAbi.close(f, stored, "%y", [0])?;
+        copy := Llvm.emit(
+            unique,
+            [
+                "start:\n  %result = call ptr @",
+                alloc,
+                "(i64 %n)\n",
+                "  %size = getelementptr %header, ptr %result, i64 1\n  store i64 %n, ptr %size, align 1\n",
+                "  %dest = getelementptr i64, ptr %size, i64 1\n  br label %test\ntest:\n",
+                "  %i = phi i64 [ 0, %start ], [ %next, %read ]\n",
+                "  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n"
+            ]
+        );
+        mapped := invoke(
+            f,
+            read(copy, false, repr),
+            target,
+            "%mapped",
+            repr,
+            [Text.concat([repr, " %value"])]
+        )?;
+        done := Llvm.emit(
+            mapped,
+            [
+                "  %to = getelementptr ",
+                repr,
+                ", ptr %dest, i64 %i\n  store ",
+                repr,
+                " %mapped, ptr %to, align 1\n",
+                "  %next = add i64 %i, 1\n  br label %test\ndone:\n  call void @array.consumed(ptr %y, i1 false)\n"
+            ]
+        );
+        LlvmAbi.close(f, done, "%result", [0])
+    },
+}

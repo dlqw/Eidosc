@@ -1,0 +1,147 @@
+// Track actual user delimiters. The parser may insert synthetic closers
+// while recovering a declaration, but those cannot apply an argument.
+pub Call :: union { Call(usize, usize, bool) }
+
+Group :: union { Group(Text, Option(Call)) }
+
+start :: LspFile.File -> usize -> Option(Call) {
+    (_, 0) => None,
+    (file, open) => {
+        words := LspFile.words(file);
+        i := open - 1;
+        match {
+            (Some(Tree.Word(Lexer.Id, name, at, _))) if (
+                name != "fn" && name != "if" && name != "match" && name != "orelse" && LspFile.isType(
+                    file,
+                    at
+                ) == false
+            ) => {
+                receiver := i >= 2 && LspParse.get(words, i - 1) == "." && Tree.upper(
+                    LspParse.get(words, i - 2)
+                ) == false;
+                Some(Call(i, 0, receiver))
+            },
+            (_) => None,
+        }(Array.get(words, i))
+    },
+}
+
+one :: bool -> usize {
+    (true) => 1,
+    (false) => 0,
+}
+
+finish :: Text -> Call -> Call {
+    (last, Call(i, n, receiver)) => Call(
+        i,
+        n + one(last != "," && (receiver == false || last != "(")) + one(receiver),
+        false
+    ),
+}
+
+@tailrec
+active :: List(Group) -> bool -> Option((Call, bool)) {
+    (Nil, _) => None,
+    (Cons(Group(_, None), tail), _) => active(tail, false),
+    (Cons(Group(_, Some(Call(i, n, receiver))), _), top) => Some(
+        (Call(i, n, receiver), top && receiver == false)
+    ),
+}
+
+@tailrec
+scan :: LspFile.File -> usize -> usize -> List(Group) -> Option(Call) -> Option((Call, bool)) {
+    (_, end, i, groups, _) if (i >= end) => active(groups, true),
+    (file, end, i, groups, previous) => {
+        words := LspFile.words(file);
+        match {
+            ("(") => {
+                call := match {
+                    (None) => start(file, i),
+                    (_) => previous,
+                }(previous);
+                scan(file, end, i + 1, Cons(Group(")", call), groups), None)
+            },
+            ("[") => scan(file, end, i + 1, Cons(Group("]", None), groups), None),
+            ("{") => scan(file, end, i + 1, Cons(Group("}", None), groups), None),
+            (s) if (s == ")" || s == "]" || s == "}") => {
+                (rest, completed) := match {
+                    (Cons(Group(close, call), tail)) if (close == s && i > 0) => (
+                        tail,
+                        Option.map(finish(LspParse.get(words, i - 1)), call)
+                    ),
+                    (_) => (Nil, None),
+                }(groups);
+                scan(file, end, i + 1, rest, completed)
+            },
+            (",") => {
+                next := match {
+                    (Cons(Group(close, Some(Call(k, n, r))), tail)) => Cons(
+                        Group(close, Some(Call(k, n + 1, r))),
+                        tail
+                    ),
+                    (_) => groups,
+                }(groups);
+                scan(file, end, i + 1, next, None)
+            },
+            (_) => scan(file, end, i + 1, groups, None),
+        }(LspParse.get(words, i))
+    },
+}
+
+pub at :: LspFile.File -> usize -> Option((Call, bool)) {
+    (file, offset) => scan(file, LspParse.seek(LspFile.words(file), offset), 0, Nil, None),
+}
+
+replace :: Text -> Tree.Word -> Text -> Text {
+    (s, Tree.Word(_, _, a, b), value) => Text.concat(
+        [Text.slice(s, 0, a) orelse "", value, Text.slice(s, b, Text.byteLength(s)) orelse ""]
+    ),
+}
+
+brace :: usize -> Tree.Word -> usize {
+    (n, Tree.Word(_, "{", _, _)) => n + 1,
+    (n, Tree.Word(_, "}", _, _)) if (n != 0) => n - 1,
+    (n, _) => n,
+}
+
+@tailrec
+close :: usize -> Array(Text) -> Text {
+    (0, parts) => Text.concat(parts),
+    (n, parts) => close(n - 1, Array.append(parts, "}")),
+}
+
+// At an unfinished call check f itself or f(prefix). Replacements keep
+// the source position of every real identifier before the cursor.
+pub prefix :: LspFile.File -> usize -> Option(Text) {
+    (file, at) => {
+        s := LspText.text(LspFile.doc(file));
+        words := LspFile.words(file);
+        i := LspParse.seek(words, at);
+        last := Array.get(words, saturatingSub(i, 1))?;
+        value := LspParse.value(last);
+        match {
+            (_) if (i == 0 || (value != "(" && value != ",")) => None,
+            (Some(next)) if (value == "(" && LspParse.value(next) == ")") => Some(
+                replace(replace(s, last, " "), next, " ")
+            ),
+            (Some(next)) if (LspParse.value(next) != "}" && LspParse.value(next) != ";") => None,
+            (other) => {
+                remaining := replace(
+                    s,
+                    last,
+                    match {
+                        (",") => ")",
+                        (_) => " ",
+                    }(value)
+                );
+                match {
+                    (Some(_)) => Some(remaining),
+                    (None) => match {
+                        (0) => Some(Text.concat([remaining, "\n;"])),
+                        (n) => Some(close(n, [remaining, "\n"])),
+                    }(fold(brace, 0, words))
+                }(other)
+            },
+        }(Array.get(words, i))
+    },
+}

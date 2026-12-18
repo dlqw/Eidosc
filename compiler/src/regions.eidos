@@ -1,0 +1,259 @@
+// Handles are lexical capabilities. A nested synchronous operation can
+// borrow an outer handle, but an ordinary closure cannot capture one.
+Capability :: union { View, Block, Stream, Listener, Socket, Reader, Writer, Callback, Builder }
+
+Binding :: union { Local, Borrowed(Capability), Inaccessible }
+
+Context :: union { Context(Catalog.World, Library.Decl, Dict.Map(Text, Binding), bool) }
+
+open :: Text -> Option((Capability, usize)) {
+    ("Memory.withView") => Some((View, 2)),
+    ("Memory.withBuffer") => Some((Block, 1)),
+    ("Memory.withPages") => Some((Block, 1)),
+    ("Net.withTcp") => Some((Stream, 3)),
+    ("Net.withAccepted") => Some((Stream, 2)),
+    ("Net.withListener") => Some((Listener, 2)),
+    ("Net.withUdp") => Some((Socket, 2)),
+    ("Callback.withScoped") => Some((Callback, 1)),
+    ("buildArray") => Some((Builder, 0)),
+    ("File.withRead") => Some((Reader, 1)),
+    ("File.tryWithRead") => Some((Reader, 1)),
+    ("File.withWrite") => Some((Writer, 1)),
+    ("File.tryWithWrite") => Some((Writer, 1)),
+    ("File.withCreate") => Some((Writer, 1)),
+    ("File.tryWithCreate") => Some((Writer, 1)),
+    ("File.tryWithLock") => Some((Writer, 1)),
+    (_) => None,
+}
+
+action :: Text -> Option((Capability, usize)) {
+    ("Memory.viewRead8") => Some((View, 1)),
+    ("Memory.viewRead16") => Some((View, 1)),
+    ("Memory.viewRead32") => Some((View, 1)),
+    ("Memory.viewRead64") => Some((View, 1)),
+    ("Memory.blockRead8") => Some((Block, 1)),
+    ("Memory.blockRead16") => Some((Block, 1)),
+    ("Memory.blockRead32") => Some((Block, 1)),
+    ("Memory.blockRead64") => Some((Block, 1)),
+    ("Memory.blockWrite8") => Some((Block, 2)),
+    ("Memory.blockWrite16") => Some((Block, 2)),
+    ("Memory.blockWrite32") => Some((Block, 2)),
+    ("Memory.blockWrite64") => Some((Block, 2)),
+    ("Net.port") => Some((Listener, 0)),
+    ("Net.udpPort") => Some((Socket, 0)),
+    ("Net.sendTo") => Some((Socket, 4)),
+    ("Net.receiveFrom") => Some((Socket, 1)),
+    ("Net.read") => Some((Stream, 2)),
+    ("Net.writeAll") => Some((Stream, 2)),
+    ("Callback.invokeScoped") => Some((Callback, 1)),
+    ("push") => Some((Builder, 1)),
+    ("File.readText") => Some((Reader, 0)),
+    ("File.tryReadText") => Some((Reader, 0)),
+    ("File.readBytes") => Some((Reader, 1)),
+    ("File.tryReadBytes") => Some((Reader, 1)),
+    ("File.foldBytes") => Some((Reader, 3)),
+    ("File.tryFoldBytes") => Some((Reader, 3)),
+    ("File.writeText") => Some((Writer, 1)),
+    ("File.tryWriteText") => Some((Writer, 1)),
+    ("File.writeBytes") => Some((Writer, 1)),
+    ("File.tryWriteBytes") => Some((Writer, 1)),
+    (_) => None,
+}
+
+privileged :: Text -> bool {
+    ("Cpu.spinHint") => false,
+    ("Cpu.memoryBarrier") => false,
+    (name) => Text.startsWith("Cpu.", name) || Text.startsWith("IoPort.", name) || Text.startsWith(
+        "Mmio.",
+        name
+    ) || Text.startsWith("Memory.raw", name),
+}
+
+fail :: Context -> Tree.Node -> Driver.Failure {
+    (Context(_, d, _, _), node) => Library.fault(
+        d,
+        node,
+        "E402",
+        "scoped handle must be used directly by its matching operation inside the defining callback"
+    ),
+}
+
+permission :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
+    (Context(_, _, _, true), _, _) => Ok(()),
+    (Context(world, d, _, false), node, name) => match {
+        (Some(Catalog.Symbol(decl, target, _))) => {
+            foreign := Tree.form(target) == Tree.Foreign && Library.origin(decl) == Library.User;
+            restricted := Array.any(
+                Catalog.has(target),
+                ["host", "storage", "linkAddress", "utf8z", "utf16z"]
+            );
+            match {
+                (_) if (
+                    restricted || name == "Memory.withView" || name == "Memory.region" || name == "Memory.value" || (
+                        Library.origin(decl) == Library.Builtin && privileged(name)
+                    )
+                ) => Err(
+                    Library.fault(d, node, "E401", Text.concat([name, " requires an unsafe block"]))
+                ),
+                (_) if (foreign) => Err(
+                    Library.fault(d, node, "E401", "foreign function requires unsafe block")
+                ),
+                (_) => Ok(()),
+            }(())
+        },
+        (None) => Ok(()),
+    }(Catalog.get(world, name)),
+}
+
+shadow :: Context -> Tree.Node -> Context {
+    (Context(world, d, env, allow), Tree.Node(Tree.Bind, _, _, name, _)) => Context(
+        world,
+        d,
+        Dict.insert(env, name, Local),
+        allow
+    ),
+    (ctx, node) => fold(shadow, ctx, Tree.parts(node)),
+}
+
+capture :: Text -> Binding -> Binding {
+    (_, Local) => Local,
+    (_, _) => Inaccessible,
+}
+
+children :: Context -> Array(Tree.Node) -> Result(Driver.Failure, ()) {
+    (ctx, items) => {
+        _ := Array.tryMap(visit(ctx), items)?;
+        Ok(())
+    },
+}
+
+statement :: Context -> Tree.Node -> Result(Driver.Failure, Context) {
+    (ctx, node) => {
+        _ := visit(ctx, node)?;
+        match {
+            (Tree.Let) => Ok(shadow(ctx, Kind.child(node, 0))),
+            (_) => Ok(ctx),
+        }(Tree.form(node))
+    },
+}
+
+require :: Context -> Capability -> Tree.Node -> Result(Driver.Failure, ()) {
+    (Context(world, d, env, allow), cap, node) => match {
+        (Tree.Variable, Some(Borrowed(actual))) if (actual == cap) => Ok(()),
+        (_, _) => Err(fail(Context(world, d, env, allow), node)),
+    }(Tree.form(node), Dict.get(env, Tree.value(node))),
+}
+
+callback :: Context -> Capability -> Tree.Node -> Result(Driver.Failure, ()) {
+    (Context(world, d, env, allow), cap, node) => {
+        branch := Kind.child(node, 0);
+        args := Kind.child(branch, 0);
+        param := Kind.child(args, 0);
+        valid := Tree.form(node) == Tree.Lambda && Array.size(Tree.parts(node)) == 1 && Array.size(
+            Tree.parts(branch)
+        ) == 2 && Array.size(Tree.parts(args)) == 1 && Tree.form(param) == Tree.Bind;
+        match {
+            (false) => Err(fail(Context(world, d, env, allow), node)),
+            (true) => visit(
+                Context(world, d, Dict.insert(env, Tree.value(param), Borrowed(cap)), allow),
+                Kind.child(branch, 1)
+            ),
+        }(valid)
+    },
+}
+
+fileAdapter :: Context -> bool {
+    (Context(_, d, env, _)) => Library.origin(d) == Library.Standard && Library.moduleName(d) == "File" && Array.all(
+        match {
+            (Borrowed(Reader)) => true,
+            (Borrowed(Writer)) => true,
+            (Borrowed(_)) => false,
+            (_) => true,
+        },
+        Dict.values(env)
+    ),
+}
+
+call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
+    (ctx, node, "File.protect") if (
+        fileAdapter(ctx) && Array.size(Tree.parts(node)) == 3 && Tree.form(Kind.child(node, 1)) == Tree.Lambda && Array.all(
+            x => Array.size(Tree.parts(Kind.child(x, 0))) == 1,
+            Tree.parts(Kind.child(node, 1))
+        )
+    ) => {
+        _ := visit(ctx, Kind.child(node, 2))?;
+        children(ctx, Tree.parts(Kind.child(node, 1)))
+    },
+    (ctx, node, name) => {
+        args := Array.drop(1, Tree.parts(node));
+        _ := permission(ctx, Kind.child(node, 0), name)?;
+        match {
+            (Some((cap, n)), _) if (Array.size(args) == n + 1) => {
+                init := Array.take(n, args);
+                _ := match {
+                    ("Net.withAccepted") => {
+                        _ := require(ctx, Listener, Kind.child(node, 1))?;
+                        children(ctx, Array.drop(1, init))
+                    },
+                    (_) => children(ctx, init),
+                }(name)?;
+                callback(ctx, cap, Kind.child(node, n + 1))
+            },
+            (_, Some((cap, n))) if (Array.size(args) == n + 1) => {
+                _ := require(ctx, cap, Kind.child(node, 1))?;
+                reducer := Kind.child(node, 3);
+                synchronous := (name == "File.foldBytes" || name == "File.tryFoldBytes") && Tree.form(
+                    reducer
+                ) == Tree.Lambda && Array.all(
+                    x => Array.size(Tree.parts(Kind.child(x, 0))) == 2,
+                    Tree.parts(reducer)
+                );
+                match {
+                    (true) => {
+                        _ := visit(ctx, Kind.child(node, 2))?;
+                        _ := visit(ctx, Kind.child(node, 4))?;
+                        children(ctx, Tree.parts(reducer))
+                    },
+                    (false) => children(ctx, Array.drop(1, args)),
+                }(synchronous)
+            },
+            (None, None) => children(ctx, args),
+            (_, _) => Err(fail(ctx, node)),
+        }(open(name), action(name))
+    },
+}
+
+visit :: Context -> Tree.Node -> Result(Driver.Failure, ()) {
+    (Context(world, d, env, allow), node) => {
+        ctx := Context(world, d, env, allow);
+        first := Kind.child(node, 0);
+        name := Tree.value(node);
+        match {
+            (Tree.Call) if (
+                Tree.form(first) == Tree.Variable && Dict.contains(env, Tree.value(first)) == false
+            ) => call(ctx, node, Tree.value(first)),
+            (Tree.Variable) => match {
+                (Some(Local)) => Ok(()),
+                (Some(_)) => Err(fail(ctx, node)),
+                (None) if (open(name) != None || action(name) != None) => Err(fail(ctx, node)),
+                (None) => permission(ctx, node, name),
+            }(Dict.get(env, name)),
+            (Tree.Unsafe) => children(Context(world, d, env, true), Tree.parts(node)),
+            (Tree.Block) => {
+                _ := Array.tryFold(statement, ctx, Tree.parts(node))?;
+                Ok(())
+            },
+            (Tree.Branch) => children(shadow(ctx, first), Array.drop(1, Tree.parts(node))),
+            (Tree.Lambda) => children(
+                Context(world, d, Dict.mapValues(capture, env), allow),
+                Tree.parts(node)
+            ),
+            (Tree.Quote) => Ok(()),
+            (_) => children(ctx, Tree.parts(node)),
+        }(Tree.form(node))
+    },
+}
+
+pub validate :: Catalog.World -> Library.Decl -> Result(Driver.Failure, ()) {
+    (world, d) => visit(Context(world, d, Dict.empty(), false), Library.node(d)),
+}

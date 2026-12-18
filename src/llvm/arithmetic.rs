@@ -169,6 +169,7 @@ impl Backend<'_> {
         let shape = Shape::new(self.world, input, at)?;
         let repr = &shape.repr;
         let (kind, saturate) = match op {
+            Numeric::Fma if self.freestanding => return self.fused_multiply_add(input, repr, at),
             Numeric::Fma => {
                 let key = format!("llvm.fma.{}", shape.suffix(shape.scalar.root()));
                 self.intrinsic(&key, repr, &format!("{repr}, {repr}, {repr}"));

@@ -1,0 +1,57 @@
+// The registry verifies a private signature key before copying a closure
+// out of the table. Removing the token cannot revoke an in-flight copy.
+pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, code) => {
+        name := LlvmAbi.name(f);
+        handle := match {
+            ("Callback.register") => Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole,
+            (_) => LlvmAbi.input(f, 0),
+        }(name);
+        _ := Shape.ensure(
+            0,
+            "unresolved callback signature",
+            Ty.root(handle) == "Callback" && Array.isEmpty(Ty.variables(handle))
+        )?;
+        key := Text.concat(["callback.type.", Sha256.hex(Text.bytes(Adapters.key(handle)))]);
+        init := Llvm.snippet(Llvm.define(code, "async.used", ""), "registry.ll");
+        start := Llvm.define(init, key, Text.concat(["@", key, " = private constant i8 0\n"]));
+        match {
+            ("Callback.register") => {
+                call := Llvm.emit(
+                    start,
+                    [
+                        "  %value = call i64 @callback.insert(ptr @",
+                        key,
+                        ", {ptr,ptr} %x)\n  %valid = icmp ne i64 %value, 0\n"
+                    ]
+                );
+                LlvmAbi.optional(f, call, "%valid", "i64 %value")
+            },
+            ("Callback.unregister") => {
+                call := Llvm.line(start, ["%ok = call i1 @callback.remove(i64 %x, ptr @", key, ")"]);
+                Ok(LlvmAbi.ret(f, call, "%ok"))
+            },
+            ("Callback.invoke") => {
+                t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
+                repr := Llvm.ty(LlvmAbi.context(f), 0, t)?;
+                load := Llvm.emit(
+                    start,
+                    [
+                        "  %f = call {ptr,ptr} @callback.acquire(i64 %x, ptr @",
+                        key,
+                        ", i1 false)\n  %fn = extractvalue {ptr,ptr} %f, 0\n",
+                        "  %ok = icmp ne ptr %fn, null\n  br i1 %ok, label %invoke, label %failure\ninvoke:\n  %env = extractvalue {ptr,ptr} %f, 1\n",
+                        "  %value = call ",
+                        repr,
+                        " %fn(ptr %env, ",
+                        LlvmAbi.repr(f, 1),
+                        " %y)\n"
+                    ]
+                );
+                done := LlvmAbi.some(f, load, Text.concat([repr, " %value"]))?;
+                LlvmAbi.none(f, LlvmAbi.release(f, Llvm.emit(done, ["failure:\n"]), 1)?)
+            },
+            (_) => Err(Llvm.failure(0, name)),
+        }(name)
+    },
+}

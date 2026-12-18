@@ -1,0 +1,244 @@
+// Identifiers introduced by a quotation belong to its definition.
+// Spliced trees already carry the bindings of the caller.
+Template :: union { Template(Names.Index, Text, Text, Dict.Map(Text, Tree.Node), Eval.Site) }
+
+global :: Template -> Text -> Text {
+    (Template(index, prefix, _, _, _), name) => match {
+        (Some((key, _))) => Text.concat(["::", key]),
+        (None) => Text.concat(["::", name]),
+    }(Names.lookup(index, Names.Value, prefix, name)),
+}
+
+bind :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Dict.Map(Text, Text) {
+    (Template(_, _, fresh, _, _), env, Tree.Node(Tree.Bind, at, _, name, _)) if (name != "_") => Dict.insert(
+        env,
+        name,
+        Text.concat([fresh, show(at), "_", name])
+    ),
+    (ctx, env, node) => fold(bind(ctx), env, Tree.parts(node)),
+}
+
+pattern :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
+    (_, env, Tree.Node(Tree.Bind, i, j, name, _)) => Tree.Node(
+        Tree.Bind,
+        i,
+        j,
+        Dict.get(env, name) orelse name,
+        []
+    ),
+    (ctx, env, n) => {
+        key := match {
+            (Tree.Constructor) => global(ctx, Tree.value(n)),
+            (_) => Tree.value(n),
+        }(Tree.form(n));
+        Quotes.update(n, key, map(pattern(ctx, env), Tree.parts(n)))
+    },
+}
+
+statement :: Template -> (Dict.Map(Text, Text), Array(Tree.Node)) -> Tree.Node -> Result(
+    Eval.Error,
+    (Dict.Map(Text, Text), Array(Tree.Node))
+) {
+    (ctx, (env, items), n) if (Tree.form(n) == Tree.Let) => {
+        param := Kind.child(n, 0);
+        names := bind(ctx, env, param);
+        rest := Array.tryMap(visit(ctx, env), Array.drop(1, Tree.parts(n)))?;
+        parts := fold(Array.append, [pattern(ctx, names, param)], rest);
+        Ok((names, Array.append(items, Quotes.children(n, parts))))
+    },
+    (ctx, (env, items), n) => Ok((env, Array.append(items, visit(ctx, env, n)?))),
+}
+
+tokens :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
+    (Template(_, prefix, fresh, inputs, _), env, n) => {
+        items := map(
+            fn(token) {
+                name := Tree.value(token);
+                parts := match {
+                    (Some(x)) => [Tree.Node(Tree.Splice, 0, 0, name, [x])],
+                    (None) => Tree.parts(token),
+                }(Dict.get(inputs, name));
+                extra := match {
+                    (Some(local)) => Array.append(parts, Tree.Node(Tree.Bind, 0, 0, local, [])),
+                    (None) => parts,
+                }(Dict.get(env, name));
+                Quotes.children(token, extra)
+            },
+            Tree.parts(n)
+        );
+        Quotes.update(n, Text.concat(["::", prefix, "|", fresh]), items)
+    },
+}
+
+pub parsed :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Tree.Node -> Result(
+    Eval.Error,
+    Tree.Node
+) {
+    (_, _, _, Tree.Node(Tree.Group, _, _, "", _), expr) => Ok(expr),
+    (inv, state, site, group, expr) => {
+        prefix := Expand.key(Tree.value(group));
+        (locals, inputs) := fold(
+            match {
+                ((env, items), token) => {
+                    name := Tree.value(token);
+                    local := match {
+                        (Some(binding)) => Dict.insert(env, name, Tree.value(binding)),
+                        (None) => env,
+                    }(Kinds.head(token, Tree.Bind));
+                    values := match {
+                        (Some(splice)) => Dict.insert(items, name, Kind.child(splice, 0)),
+                        (None) => items,
+                    }(Kinds.head(token, Tree.Splice));
+                    (local, values)
+                },
+            },
+            (Dict.empty(), Dict.empty()),
+            Tree.parts(group)
+        );
+        index := match {
+            (Eval.Invocation(i, _, _, _, _, _)) => i,
+        }(inv);
+        fresh := Array.get(Text.split("|", Tree.value(group)), 1) orelse Quotes.fresh(inv, state);
+        visit(Template(index, prefix, fresh, inputs, site), locals, expr)
+    },
+}
+
+visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tree.Node) {
+    (Template(_, _, _, inputs, site), _, Tree.Node(Tree.Splice, _, _, name, _)) => Option.toResult(
+        Eval.fail(site, "E502", "unknown syntax splice"),
+        Dict.get(inputs, name)
+    ),
+    (ctx, env, n) => {
+        name := Tree.value(n);
+        xs := Tree.parts(n);
+        match {
+            (Tree.Block) => {
+                (_, out) := Array.tryFold(statement(ctx), (env, []), xs)?;
+                Ok(Quotes.children(n, out))
+            },
+            (Tree.Branch) => {
+                params := Kind.child(n, 0);
+                names := bind(ctx, env, params);
+                rest := Array.tryMap(visit(ctx, names), Array.drop(1, xs))?;
+                Ok(Quotes.children(n, fold(Array.append, [pattern(ctx, names, params)], rest)))
+            },
+            (Tree.Variable) => Ok(Quotes.rename(n, Dict.get(env, name) orelse scoped(ctx, name))),
+            (Tree.Group) => Ok(tokens(ctx, env, n)),
+            (Tree.MacroCall) if (name == "pack") => {
+                rest := Array.tryMap(visit(ctx, env), Array.drop(1, xs))?;
+                Ok(Quotes.children(n, fold(Array.append, Array.take(1, xs), rest)))
+            },
+            (kind) => {
+                key := match {
+                    (Tree.MethodCall) => global(ctx, name),
+                    (Tree.MacroCall) if (name != "eval" && name != "typeName") => global(ctx, name),
+                    (_) => name,
+                }(kind);
+                Ok(Quotes.update(n, key, Array.tryMap(visit(ctx, env), xs)?))
+            },
+        }(Tree.form(n))
+    },
+}
+
+input :: Eval.Site -> Dict.Map(Text, Tree.Node) -> (Text, Value.Data) -> Result(
+    Eval.Error,
+    Dict.Map(Text, Tree.Node)
+) {
+    (_, m, (name, Value.Syntax(n))) => Ok(Dict.insert(m, name, n)),
+    (site, _, _) => Err(Eval.fail(site, "E502", "splice requires expression syntax")),
+}
+
+pub instantiate :: Eval.Invocation -> Eval.State -> Eval.Site -> Text -> Tree.Node -> Array(Text) -> Array(
+    Value.Data
+) -> Result(Eval.Error, (Eval.State, Tree.Node)) {
+    (inv, state, site, prefix, node, names, args) => {
+        inputs := Array.tryFold(input(site), Dict.empty(), Array.zip(names, args))?;
+        index := match {
+            (Eval.Invocation(i, _, _, _, _, _)) => i,
+        }(inv);
+        ctx := Template(index, prefix, Quotes.fresh(inv, state), inputs, site);
+        item := visit(ctx, Dict.empty(), node)?;
+        Ok((Quotes.account(site, state, item)?, item))
+    },
+}
+
+// Quoted identifiers keep their expansion identity across token splits.
+// Only the matching Syntax.lambda may capture these occurrences.
+scoped :: Template -> Text -> Text {
+    (Template(index, prefix, fresh, inputs, site), name) => {
+        owner := Array.get(Text.split("_", fresh), 0) orelse fresh;
+        Text.concat([global(Template(index, prefix, fresh, inputs, site), name), "|", owner])
+    },
+}
+
+// Rename the caller's bindings before erasing the absolute-name marker.
+// Otherwise a caller's local f could capture a quoted reference to ::f.
+names :: Dict.Map(Text, Text) -> Tree.Node -> Dict.Map(Text, Text) {
+    (env, Tree.Node(Tree.Bind, i, _, name, _)) if (name != "_") => Dict.insert(
+        env,
+        name,
+        Text.concat(["#local", show(i), "_", name])
+    ),
+    (env, n) => fold(names, env, Tree.parts(n)),
+}
+
+line :: (Dict.Map(Text, Text), Array(Tree.Node)) -> Tree.Node -> (
+    Dict.Map(Text, Text),
+    Array(Tree.Node)
+) {
+    ((env, out), n) if (Tree.form(n) == Tree.Let) => {
+        p := Kind.child(n, 0);
+        after := names(env, p);
+        rest := map(rename(env), Array.drop(1, Tree.parts(n)));
+        item := Quotes.children(n, fold(Array.append, [rename(after, p)], rest));
+        (after, Array.append(out, item))
+    },
+    ((env, out), n) => (env, Array.append(out, rename(env, n))),
+}
+
+rename :: Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
+    (env, n) => match {
+        (Tree.Variable) => Quotes.rename(n, Dict.get(env, Tree.value(n)) orelse Tree.value(n)),
+        (Tree.Bind) => Quotes.rename(n, Dict.get(env, Tree.value(n)) orelse Tree.value(n)),
+        (Tree.Quote) => splices(env, n),
+        (Tree.Group) => n,
+        (Tree.Block) => {
+            (_, xs) := fold(line, (env, []), Tree.parts(n));
+            Quotes.children(n, xs)
+        },
+        (Tree.Branch) => Quotes.children(
+            n,
+            map(rename(names(env, Kind.child(n, 0))), Tree.parts(n))
+        ),
+        (_) => Quotes.children(n, map(rename(env), Tree.parts(n))),
+    }(Tree.form(n)),
+}
+
+pub locals :: Tree.Node -> Tree.Node {
+    (n) => rename(Dict.empty(), n),
+}
+
+splices :: Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
+    (env, n) if (Tree.form(n) == Tree.Splice) => Quotes.rename(
+        n,
+        Dict.get(env, Tree.value(n)) orelse Tree.value(n)
+    ),
+    (env, n) if (Tree.form(n) == Tree.Group) => {
+        (_, items) := fold(
+            match {
+                ((true, xs), x) => (
+                    false,
+                    Array.append(
+                        xs,
+                        Quotes.rename(x, Dict.get(env, Tree.value(x)) orelse Tree.value(x))
+                    )
+                ),
+                ((_, xs), x) => (Tree.value(x) == "$", Array.append(xs, x)),
+            },
+            (false, []),
+            Tree.parts(n)
+        );
+        Quotes.children(n, items)
+    },
+    (env, n) => Quotes.children(n, map(splices(env), Tree.parts(n))),
+}

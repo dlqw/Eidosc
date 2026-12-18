@@ -1,0 +1,99 @@
+// All source spans are half-open byte offsets. Only diagnostics use scalar columns.
+pub Buffer :: union { Buffer(path: Text, text: Text, bytes: Array(u8), starts: Array(usize)) }
+
+@tailrec
+lineStarts :: Array(u8) -> usize -> Array(usize) -> Array(usize) {
+    (bytes, i, lines) => match {
+        (None) => lines,
+        (Some(10)) => lineStarts(bytes, i + 1, Array.append(lines, i + 1)),
+        (Some(_)) => lineStarts(bytes, i + 1, lines),
+    }(Array.get(bytes, i)),
+}
+
+pub fromText :: Text -> Text -> Buffer {
+    (path, text) => {
+        bytes := Text.bytes(text);
+        Buffer(path, text, bytes, lineStarts(bytes, 0, [0]))
+    },
+}
+
+pub issue :: Buffer -> usize -> Text -> Text -> Driver.Failure {
+    (Buffer(path, text, bytes, lines), at, code, msg) => Driver.Issue(
+        path,
+        at % 4294967296,
+        code,
+        msg,
+        diagnostic(Buffer(path, text, bytes, lines), at, code, msg)
+    ),
+}
+
+pub position :: Buffer -> usize -> (usize, usize) {
+    (Buffer(_, text, _, lines), at) => {
+        offset := at % 4294967296;
+        i := findLine(lines, offset, 0, Array.size(lines));
+        start := Array.get(lines, i) orelse 0;
+        (i + 1, Text.scalarCount(Text.slice(text, start, offset) orelse "") + 1)
+    },
+}
+
+pub read :: Text ->{IO} Result(Driver.Failure, Buffer) {
+    (path) => match {
+        (Ok(text)) => Ok(fromText(path, text)),
+        (Err(reason)) => Err(Driver.Failure(1, Text.concat([path, ": ", show(reason)]))),
+    }(File.tryWithRead(path, input => File.tryReadText(input))),
+}
+
+@tailrec
+findLine :: Array(usize) -> usize -> usize -> usize -> usize {
+    (_, _, lo, hi) if (hi - lo <= 1) => lo,
+    (lines, offset, lo, hi) => {
+        mid := lo + (hi - lo) / 2;
+        match {
+            (true) => findLine(lines, offset, mid, hi),
+            (false) => findLine(lines, offset, lo, mid),
+        }((Array.get(lines, mid) orelse 0) <= offset)
+    },
+}
+
+@tailrec
+padding :: usize -> Array(u8) -> Text {
+    (0, spaces) => Text.fromBytes(spaces) orelse "",
+    (n, spaces) => padding(n - 1, Array.append(spaces, 32)),
+}
+
+pub diagnostic :: Buffer -> usize -> Text -> Text -> Text {
+    (Buffer(path, text, bytes, lines), position, code, message) => {
+        offset := position % 4294967296;
+        line := findLine(lines, offset, 0, Array.size(lines));
+        begin := Array.get(lines, line) orelse 0;
+        prefix := Text.slice(text, begin, offset) orelse "";
+        column := Text.scalarCount(prefix);
+        end := match {
+            (None) => Array.size(bytes),
+            (Some(next)) => match {
+                (true) => next - 2,
+                (false) => next - 1,
+            }(next - begin >= 2 && Array.get(bytes, next - 2) == Some(13)),
+        }(Array.get(lines, line + 1));
+        context := Text.slice(text, begin, end) orelse "";
+        spaces := padding(column, []);
+        Text.concat(
+            [
+                path,
+                ":",
+                show(line + 1),
+                ":",
+                show(column + 1),
+                " [",
+                code,
+                "] ",
+                message,
+                "\n",
+                context,
+                "\n",
+                spaces,
+                "^"
+            ]
+        )
+    },
+}

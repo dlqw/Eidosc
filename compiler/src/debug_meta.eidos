@@ -1,0 +1,308 @@
+// Bit sizes and alignment are those of the physical types in LLVM.
+// Metadata node numbers share one namespace for the complete module.
+pub Description :: union { Type(usize, usize, usize) }
+
+pub State :: union { State(Array(Text), Dict.Map(Text, Description), bool) }
+
+pub empty :: () -> State { () => State([], Dict.empty(), false) }
+
+pub optimized :: State -> bool { (State(_, _, flag)) => flag }
+
+pub enabled :: State -> bool { (State(nodes, _, _)) => Array.isEmpty(nodes) == false }
+
+pub number :: Description -> usize { (Type(id, _, _)) => id }
+
+pub bits :: Description -> usize { (Type(_, n, _)) => n }
+
+pub packed :: Description -> Description { (Type(id, size, _)) => Type(id, size, 8) }
+
+pub get :: State -> Ty.Type -> Option(Description) {
+    (State(_, cache, _), ty) => Dict.get(cache, show(ty)),
+}
+
+pub cache :: State -> Ty.Type -> Description -> State {
+    (State(nodes, map, flag), ty, desc) => State(nodes, Dict.insert(map, show(ty), desc), flag),
+}
+
+pub node :: State -> Text -> (State, usize) {
+    (State(xs, table, flag), value) => {
+        i := Array.size(xs);
+        (State(Array.append(xs, value), table, flag), i)
+    },
+}
+
+pub replace :: State -> usize -> Text -> State {
+    (State(xs, table, flag), i, value) => State(Array.replace(xs, i, value) orelse xs, table, flag),
+}
+
+pub escape :: Text -> Text {
+    (s) => {
+        hex := Text.bytes("0123456789ABCDEF");
+        digit := fn(i) { Array.get(hex, Int.wrapCast(i)) orelse 0 };
+        bytes := Array.flatMap(
+            match {
+                (b) if (b >= 32 && b <= 126 && b != 34 && b != 92) => [b],
+                (b) => [92, digit(b / 16), digit(b % 16)],
+            },
+            Text.bytes(s)
+        );
+        Text.fromBytes(bytes) orelse ""
+    },
+}
+
+pub file :: Text -> Text {
+    (path) => {
+        parts := Text.split("/", Text.replace("\\", "/", path));
+        index := Array.size(parts) - 1;
+        dir := Text.join("/", Array.take(index, parts));
+        leaf := Array.get(parts, index) orelse "";
+        Text.concat(["!DIFile(filename: \"", escape(leaf), "\", directory: \"", escape(dir), "\")"])
+    },
+}
+
+pub start :: Text -> bool -> bool -> State {
+    (path, windows, opt) => {
+        emission := match {
+            (true) => "NoDebug",
+            (false) => "FullDebug",
+        }(opt);
+        target := match {
+            (true) => "!{i32 2, !\"CodeView\", i32 1}",
+            (false) => "!{i32 7, !\"Dwarf Version\", i32 4}",
+        }(windows);
+        cu := Text.concat(
+            [
+                "distinct !DICompileUnit(language: 32768, file: !4, producer: \"eidosc 1.1.0\", isOptimized: ",
+                show(opt),
+                ", runtimeVersion: 0, emissionKind: ",
+                emission,
+                ")"
+            ]
+        );
+        State(
+            [
+                cu,
+                "!{i32 2, !\"Debug Info Version\", i32 3}",
+                target,
+                "!DISubroutineType(types: !{null})",
+                file(path)
+            ],
+            Dict.empty(),
+            opt
+        )
+    },
+}
+
+pub scope :: State -> Text -> Text -> usize -> usize -> (State, usize) {
+    (state, name, symbol, source, line) => {
+        flags := match {
+            (true) => " | DISPFlagOptimized",
+            (false) => "",
+        }(optimized(state));
+        node(
+            state,
+            Text.concat(
+                [
+                    "distinct !DISubprogram(name: \"",
+                    escape(name),
+                    "\", linkageName: \"",
+                    escape(symbol),
+                    "\", scope: !",
+                    show(source),
+                    ", file: !",
+                    show(source),
+                    ", line: ",
+                    show(line),
+                    ", type: !3, scopeLine: ",
+                    show(line),
+                    ", spFlags: DISPFlagDefinition",
+                    flags,
+                    ", unit: !0)"
+                ]
+            )
+        )
+    },
+}
+
+pub location :: State -> usize -> usize -> usize -> (State, usize) {
+    (state, scope, line, col) => node(
+        state,
+        Text.concat(
+            [
+                "!DILocation(line: ",
+                show(line),
+                ", column: ",
+                show(col % 65536),
+                ", scope: !",
+                show(scope),
+                ")"
+            ]
+        )
+    ),
+}
+
+pub finish :: State -> Text {
+    (State(xs, _, _)) if (Array.isEmpty(xs)) => "",
+    (State(xs, _, _)) => Text.concat(
+        [
+            "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n",
+            Text.concat(
+                Array.mapIndexed(fn(i, s) { Text.concat(["!", show(i), " = ", s, "\n"]) }, xs)
+            )
+        ]
+    ),
+}
+
+pub round :: usize -> usize -> usize { (n, a) => (n + a - 1) / a * a }
+
+@tailrec
+pub power :: usize -> usize -> usize {
+    (n, p) if (n <= p) => p,
+    (n, p) => power(n, p * 2),
+}
+
+pub scalar :: State -> Text -> usize -> Text -> (State, Description) {
+    (state, name, n, kind) => {
+        (next, id) := node(
+            state,
+            Text.concat(
+                [
+                    "!DIBasicType(name: \"",
+                    escape(name),
+                    "\", size: ",
+                    show(n),
+                    ", encoding: DW_ATE_",
+                    kind,
+                    ")"
+                ]
+            )
+        );
+        align := match {
+            (true) => 128,
+            (false) => power(n, 8),
+        }(n > 128);
+        (next, Type(id, round(n, align), align))
+    },
+}
+
+pub pointer :: State -> Text -> (State, Description) {
+    (state, base) => {
+        (next, id) := node(
+            state,
+            Text.concat(
+                [
+                    "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: ",
+                    base,
+                    ", size: 64, align: 64)"
+                ]
+            )
+        );
+        (next, Type(id, 64, 64))
+    },
+}
+
+pub array :: State -> Description -> Text -> usize -> (State, Description) {
+    (state, Type(elem, _, _), n, size) => {
+        (step, dims) := node(state, Text.concat(["!DISubrange(count: ", n, ")"]));
+        align := match {
+            (0) => 8,
+            (_) => size,
+        }(size);
+        (next, id) := node(
+            step,
+            Text.concat(
+                [
+                    "!DICompositeType(tag: DW_TAG_array_type, baseType: !",
+                    show(elem),
+                    ", size: ",
+                    show(size),
+                    ", align: ",
+                    show(align),
+                    ", elements: !{!",
+                    show(dims),
+                    "})"
+                ]
+            )
+        );
+        (next, Type(id, size, align))
+    },
+}
+
+pub forward :: State -> Text -> (State, usize) {
+    (state, name) => node(
+        state,
+        Text.concat(
+            [
+                "!DICompositeType(tag: DW_TAG_structure_type, name: \"",
+                escape(name),
+                "\", flags: DIFlagFwdDecl)"
+            ]
+        )
+    ),
+}
+
+pub complete :: State -> Text -> usize -> Array((Text, Description)) -> (State, Description) {
+    (state, name, id, fields) => {
+        (done, size, alignment, refs) := fold(
+            match {
+                ((st, used, a, ids), (field, Type(base, width, align))) => {
+                    offset := round(used, align);
+                    (next, ref) := node(
+                        st,
+                        Text.concat(
+                            [
+                                "!DIDerivedType(tag: DW_TAG_member, name: \"",
+                                escape(field),
+                                "\", scope: !",
+                                show(id),
+                                ", baseType: !",
+                                show(base),
+                                ", size: ",
+                                show(width),
+                                ", align: ",
+                                show(align),
+                                ", offset: ",
+                                show(offset),
+                                ")"
+                            ]
+                        )
+                    );
+                    largest := match {
+                        (true) => align,
+                        (false) => a,
+                    }(align > a);
+                    (
+                        next,
+                        offset + width,
+                        largest,
+                        Array.append(ids, Text.concat(["!", show(ref)]))
+                    )
+                },
+            },
+            (state, 0, 8, []),
+            fields
+        );
+        n := round(size, alignment);
+        value := Text.concat(
+            [
+                "distinct !DICompositeType(tag: DW_TAG_structure_type, name: \"",
+                escape(name),
+                "\", size: ",
+                show(n),
+                ", align: ",
+                show(alignment),
+                ", elements: !{",
+                Text.join(", ", refs),
+                "})"
+            ]
+        );
+        (replace(done, id, value), Type(id, n, alignment))
+    },
+}
+
+pub product :: State -> Text -> Array((Text, Description)) -> (State, Description) {
+    (state, name, fields) => {
+        (next, id) := forward(state, name);
+        complete(next, name, id, fields)
+    },
+}

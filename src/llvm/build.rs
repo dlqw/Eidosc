@@ -4,6 +4,7 @@ use std::{fs, path::Path, process::Command};
 pub(super) type BuildResult<T> = std::result::Result<T, String>;
 
 const RUNTIMES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/runtime_index.rs"));
+const STANDALONE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/standalone_index.rs"));
 impl LlvmUnit {
     /// Clang's instrumentation pass only processes marked IR functions.
     /// Mark the generated runtime and ABI thunks as well as user code.
@@ -11,6 +12,9 @@ impl LlvmUnit {
         self.sanitize(Sanitizer::Address)
     }
     pub fn sanitize(&mut self, sanitizer: Sanitizer) -> BuildResult<()> {
+        if self.standalone {
+            return Err("standalone executables cannot link sanitizer runtimes".into());
+        }
         if let Some(active) = self.sanitizer {
             return if active == sanitizer {
                 Ok(())
@@ -107,6 +111,9 @@ impl Build {
         if self.emit == Emit::Exe && !unit.executable {
             return Err("missing entry point".into());
         }
+        if unit.standalone && self.emit != Emit::Exe {
+            return Err("standalone requires executable output".into());
+        }
         if self.native_cpu && unit.target.is_some() {
             return Err("--native and --target cannot be combined".into());
         }
@@ -164,6 +171,7 @@ impl Build {
                         .args(unit.runtime(dir.path())?),
                 )?;
             }
+            Emit::Exe if unit.standalone => self.link_standalone(unit, &compiled, &output)?,
             Emit::Exe => self.clang(unit, &compiled, &output, Emit::Exe, None)?,
             Emit::Object | Emit::Assembly | Emit::Llvm => {}
             Emit::Rust => unreachable!(),
@@ -177,6 +185,68 @@ impl Build {
             a.publish(&compiled)?;
         }
         Ok(hit)
+    }
+    fn link_standalone(&self, unit: &LlvmUnit, input: &Path, output: &Path) -> BuildResult<()> {
+        let target = unit.target.as_deref().unwrap_or(env!("EIDOS_HOST_TARGET"));
+        let (_, bytes) = STANDALONE.iter().find(|(t,_)| *t == target)
+            .ok_or_else(|| format!("no standalone runtime for {target}; supported targets are Windows x64 MSVC and x86_64/aarch64 Linux; rebuild with EIDOS_RUNTIME_TARGETS={target}"))?;
+        let runtime = input.with_file_name("standalone.o");
+        fs::write(&runtime, bytes).map_err(|e| e.to_string())?;
+        let mut link = if target.contains("windows") {
+            let mut cmd =
+                Command::new(std::env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into()));
+            cmd.args([
+                "/nologo",
+                "/machine:x64",
+                "/nodefaultlib",
+                "/subsystem:console",
+                "/entry:eidos_start",
+                "/opt:ref",
+                "/stack:8388608",
+            ])
+            .arg(format!("/out:{}", output.display()))
+            .args([
+                "kernel32.lib",
+                "shell32.lib",
+                "ws2_32.lib",
+                "bcrypt.lib",
+                "synchronization.lib",
+            ]);
+            if let Some(pdb) = self.debug_symbols(unit) {
+                cmd.arg("/debug:full")
+                    .arg(format!("/pdb:{}", output.with_extension("pdb").display()))
+                    .arg(format!(
+                        "/pdbaltpath:{}",
+                        std::path::absolute(pdb)
+                            .map_err(|e| e.to_string())?
+                            .display()
+                    ));
+            }
+            cmd
+        } else {
+            let mut cmd = Command::new(
+                std::env::var_os("LD_LLD")
+                    .unwrap_or_else(|| format!("ld.lld{}", std::env::consts::EXE_SUFFIX).into()),
+            );
+            cmd.args([
+                "-static",
+                "--no-undefined",
+                "--gc-sections",
+                "-z",
+                "noexecstack",
+                "-e",
+                "_start",
+                "-o",
+            ])
+            .arg(output);
+            cmd
+        };
+        link.arg(input).arg(runtime);
+        for path in &self.links {
+            link.arg(path.canonicalize().map_err(|e| e.to_string())?);
+        }
+        run(&mut link)?;
+        Ok(())
     }
     fn compiler(&self, unit: &LlvmUnit) -> Command {
         let mut cmd = Command::new(std::env::var_os("CLANG").unwrap_or_else(|| "clang".into()));
@@ -197,6 +267,15 @@ impl Build {
         }
         if unit.freestanding {
             cmd.args(["-ffreestanding", "-fno-builtin"]);
+            if unit.standalone
+                && unit
+                    .target
+                    .as_deref()
+                    .unwrap_or(env!("EIDOS_HOST_TARGET"))
+                    .starts_with("aarch64-")
+            {
+                cmd.arg("-mno-outline-atomics");
+            }
         }
         if self.scalar {
             cmd.args(["-fno-vectorize", "-fno-slp-vectorize"]);

@@ -1,0 +1,212 @@
+// A slot stores the physical signature requested at one instantiation.
+// Slots are compiler-private products and must never be mistaken for tuples
+// from user code, even when both products have the same LLVM spelling.
+pub Table :: union { Table(Dict.Map(Text, (Ty.Type, Array(Ty.Type)))) }
+
+pub empty :: () -> Table {
+    () => Table(Dict.empty()),
+}
+
+canonical :: Dict.Map(Text, Ty.Type) -> usize -> Ty.Type -> Ty.Type {
+    (env, depth, ty) => Ty.transform(
+        match {
+            (Ty.Forall(names, body)) => {
+                indexed := Array.mapIndexed(
+                    fn(i, x) { (x, Text.concat(["#bound.", show(depth), ".", show(i)])) },
+                    names
+                );
+                inner := fold(
+                    match {
+                        (m, (n, key)) => Dict.insert(m, n, Ty.Name(key)),
+                    },
+                    env,
+                    indexed
+                );
+                binders := map(
+                    match {
+                        ((_, n)) => n,
+                    },
+                    indexed
+                );
+                Some(Ty.Forall(binders, canonical(inner, depth + 1, body)))
+            },
+            (Ty.Name(n)) if (Text.startsWith("!", n)) => Dict.get(
+                env,
+                Text.slice(n, 1, Text.byteLength(n)) orelse ""
+            ),
+            (Ty.Name(n)) => Dict.get(env, n),
+            (_) => None,
+        },
+        ty
+    ),
+}
+
+pub key :: Ty.Type -> Text {
+    (t) => show(canonical(Dict.empty(), 0, t)),
+}
+
+// Effect widening has no machine instruction. A caller and a callee
+// separated by a widening must therefore use identical slot positions.
+// Keep ordinary symbol and callback identities fully effect-sensitive.
+abi :: Ty.Type -> Text {
+    (t) => key(
+        Ty.transform(
+            match {
+                (Ty.Row(_, tails)) if (Array.isEmpty(tails)) => Some(Ty.pure()),
+                (_) => None,
+            },
+            t
+        )
+    ),
+}
+
+pub slotKey :: Ty.Type -> Ty.Type -> Text {
+    (Ty.Forall(_, _), slot) => abi(slot),
+    (_, slot) => key(slot),
+}
+
+// Project the shared set of demands into the source scheme. The slot
+// supplies concrete arguments, but fixed effects belong to the declaration.
+view :: Ty.Type -> Ty.Type -> Ty.Type {
+    (Ty.Arrow(x, Ty.Row(labels, tails), y), Ty.Arrow(a, _, b)) if (Array.isEmpty(tails)) => Ty.Arrow(
+        view(x, a),
+        Ty.Row(labels, []),
+        view(y, b)
+    ),
+    (Ty.Apply(f, x), Ty.Apply(g, a)) => Ty.Apply(view(f, g), view(x, a)),
+    (Ty.Tuple(xs), Ty.Tuple(ys)) => Ty.Tuple(
+        map(
+            match {
+                ((x, y)) => view(x, y),
+            },
+            Array.zip(xs, ys)
+        )
+    ),
+    (Ty.Forall(_, x), Ty.Forall(names, y)) => Ty.Forall(names, view(x, y)),
+    (_, t) => t,
+}
+
+pub product :: Array(Ty.Type) -> Ty.Type {
+    (slots) => Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(slots)),
+}
+
+pub fields :: Ty.Type -> Option(Array(Ty.Type)) {
+    (Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(xs))) => Some(xs),
+    (_) => None,
+}
+
+pub entries :: Table -> Array((Ty.Type, Array(Ty.Type))) {
+    (Table(m)) => Dict.values(m),
+}
+
+pub set :: Table -> Ty.Type -> Array(Ty.Type) -> Table {
+    (Table(m), t, xs) => Table(Dict.insert(m, slotKey(t, t), (t, xs))),
+}
+
+pub get :: Table -> Ty.Type -> Option(Array(Ty.Type)) {
+    (Table(m), t) => Option.map(
+        match {
+            ((_, xs)) => match {
+                (Ty.Forall(_, body)) => map(view(body), xs),
+                (_) => xs,
+            }(t),
+        },
+        Dict.get(m, slotKey(t, t))
+    ),
+}
+
+pub add :: Table -> Ty.Type -> Ty.Type -> Table {
+    (table, t, slot) => {
+        slots := get(table, t) orelse [];
+        match {
+            (true) => table,
+            (false) => set(table, t, Array.append(slots, slot)),
+        }(Array.any(x => slotKey(t, x) == slotKey(t, slot), slots))
+    },
+}
+
+// Assign names by first occurrence, independently of the solver's IDs.
+collect :: (Dict.Map(usize, Ty.Type), Array(Ty.Type)) -> Ty.Type -> (
+    Dict.Map(usize, Ty.Type),
+    Array(Ty.Type)
+) {
+    ((env, labels), Ty.Var(i)) if (Dict.contains(env, i) == false) => {
+        label := Ty.Name(Text.concat(["#layout.", show(Array.size(labels))]));
+        (Dict.insert(env, i, label), Array.append(labels, label))
+    },
+    (acc, t) => fold(collect, acc, Ty.children(t)),
+}
+
+pub seal :: Ty.Type -> Array((Ty.Type, Array(Ty.Type))) -> Ty.Type {
+    (t, items) => {
+        (subst, names) := collect((Dict.empty(), []), t);
+        stored := map(
+            match {
+                ((a, xs)) => Ty.Tuple([Ty.rename(subst, a), Ty.Tuple(xs)]),
+            },
+            items
+        );
+        Ty.applied(
+            "#fields",
+            [Ty.Tuple(names), Ty.rename(subst, t), Ty.Tuple(Array.sortBy(key, stored))]
+        )
+    },
+}
+
+unseal :: Array(Ty.Type) -> Ty.Type -> Array(Ty.Type) -> Option((Ty.Type, Table)) {
+    (names, original, fields) => {
+        open := fold(
+            match {
+                (m, (i, Ty.Name(n))) => Dict.insert(m, n, Ty.Var(i)),
+                (m, _) => m,
+            },
+            Dict.empty(),
+            Array.mapIndexed(fn(i, n) { (i, n) }, names)
+        );
+        pairs := Array.filterMap(
+            match {
+                (Ty.Tuple(xs)) => match {
+                    (Some(a), Some(Ty.Tuple(entries))) => Some((Ty.substitute(open, a), entries)),
+                    (_, _) => None,
+                }(Array.get(xs, 0), Array.get(xs, 1)),
+                (_) => None,
+            },
+            fields
+        );
+        entries := fold(
+            match {
+                (m, (k, xs)) => set(m, k, xs),
+            },
+            empty(),
+            pairs
+        );
+        match {
+            (true) => Some((Ty.substitute(open, original), entries)),
+            (false) => None,
+        }(Array.size(fields) == Array.size(pairs) && Dict.size(open) == Array.size(names))
+    },
+}
+
+pub metadata :: Ty.Type -> Option((Ty.Type, Table)) {
+    (
+        Ty.Apply(
+            _,
+            Ty.Apply(
+                Ty.Apply(Ty.Apply(Ty.Name("#fields"), Ty.Tuple(names)), original),
+                Ty.Tuple(items)
+            )
+        )
+    ) => unseal(names, original, items),
+    (_) => None,
+}
+
+pub logicalEntry :: Ty.Type -> Ty.Type -> (Ty.Type, Option((Ty.Type, Array(Ty.Type)))) {
+    (Ty.Arrow(_, _, rest), Ty.Arrow(arg, e, result)) => match {
+        (Some(xs)) => (Ty.Arrow(arg, e, rest), Some((rest, xs))),
+        (None) => {
+            (out, suffix) := logicalEntry(rest, result);
+            (Ty.Arrow(arg, e, out), suffix)
+        },
+    }(fields(result)),
+    (_, slot) => (slot, None),
+}

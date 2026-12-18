@@ -1,0 +1,71 @@
+// Generated from IANA tzdb 2026f by generate_zones.py. See TZDATA-LICENSE.txt.
+@linkAddress(eidos_data_dc53136bb085a11e7d547f3facae8fe31838cb755d7c66611d72ec26ccc77ab5)
+base :: () ->{IO} usize;
+
+pub namesCount :: () -> usize {
+    () => 598,
+}
+pub names :: usize ->{IO} u32 {
+    (i) if (i < 598) => Ram.int(unsafe { base() } + 0 + i * 4),
+    (_) => 0,
+}
+
+pub string :: u32 ->{IO} (usize,usize) {
+    (descriptor) => (unsafe { base() } + 2392 + Int.wrapCast(descriptor/256),Int.wrapCast(descriptor%256)),
+}
+
+pub poolCount :: () -> usize {
+    () => 8504,
+}
+pub pool :: usize ->{IO} u8 {
+    (i) if (i < 8504) => Ram.byte(unsafe { base() } + 2392 + i * 1),
+    (_) => 0,
+}
+
+pub zonesCount :: () -> usize {
+    () => 2392,
+}
+pub zones :: usize ->{IO} i32 {
+    (i) if (i < 2392) => Int.wrapCast(Ram.int(unsafe { base() } + 10896 + i * 4)),
+    (_) => 0,
+}
+
+pub stampsCount :: () -> usize {
+    () => 17085,
+}
+pub stamps :: usize ->{IO} i64 {
+    (i) if (i < 17085) => Int.wrapCast(Ram.word(unsafe { base() } + 20464 + i * 8)),
+    (_) => 0,
+}
+
+pub offsetsCount :: () -> usize {
+    () => 17085,
+}
+pub offsets :: usize ->{IO} i32 {
+    (i) if (i < 17085) => Int.wrapCast(Ram.int(unsafe { base() } + 157144 + i * 4)),
+    (_) => 0,
+}
+
+pub yearsCount :: () -> usize {
+    () => 400,
+}
+pub years :: usize ->{IO} i64 {
+    (i) if (i < 400) => Int.wrapCast(Ram.word(unsafe { base() } + 225488 + i * 8)),
+    (_) => 0,
+}
+
+pub shapesCount :: () -> usize {
+    () => 400,
+}
+pub shapes :: usize ->{IO} u8 {
+    (i) if (i < 400) => Ram.byte(unsafe { base() } + 228688 + i * 1),
+    (_) => 0,
+}
+
+pub tailsCount :: () -> usize {
+    () => 1920,
+}
+pub tails :: usize ->{IO} i32 {
+    (i) if (i < 1920) => Int.wrapCast(Ram.int(unsafe { base() } + 229088 + i * 4)),
+    (_) => 0,
+}

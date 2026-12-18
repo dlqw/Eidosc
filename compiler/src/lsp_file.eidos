@@ -1,0 +1,281 @@
+// Keep source ordinals so the meaning of a token can be compared after a
+// rename even when the UTF-8 lengths of every subsequent line have changed.
+pub Decl :: union { Decl(Text, usize, usize, bool, Tree.Node) }
+
+pub Scope :: union { Scope(Text, usize, usize) }
+
+pub File :: union {
+    File(
+        usize,
+        Project.Unit,
+        LspText.Doc,
+        LspParse.Syntax,
+        Array(Decl),
+        Array(Scope),
+        Set.Set(usize)
+    )
+}
+
+Index :: union { Index(Array(Decl), Array(Scope), Set.Set(usize)) }
+
+pub number :: File -> usize {
+    (File(i, _, _, _, _, _, _)) => i,
+}
+
+pub unit :: File -> Project.Unit {
+    (File(_, u, _, _, _, _, _)) => u,
+}
+
+pub name :: File -> Text {
+    (file) => Editor.file(unit(file)),
+}
+
+pub doc :: File -> LspText.Doc {
+    (File(_, _, d, _, _, _, _)) => d,
+}
+
+pub syntax :: File -> LspParse.Syntax {
+    (File(_, _, _, s, _, _, _)) => s,
+}
+
+pub words :: File -> Array(Tree.Word) {
+    (file) => LspParse.words(syntax(file)),
+}
+
+pub declarations :: File -> Array(Decl) {
+    (File(_, _, _, _, ds, _, _)) => ds,
+}
+
+pub isType :: File -> usize -> bool {
+    (File(_, _, _, _, _, _, types), i) => Set.contains(types, i),
+}
+
+pub owner :: File -> Text {
+    (File(_, Project.Unit(_, pkg, _, _, _), _, _, _, _, _)) => pkg,
+}
+
+pub moduleName :: File -> usize -> Text {
+    (File(_, Project.Unit(prefix, _, _, _, _), _, _, _, scopes, _), at) => fold(
+        match {
+            (_, Scope(key, a, b)) if (a <= at && at < b) => key,
+            (current, _) => current,
+        },
+        prefix,
+        scopes
+    ),
+}
+
+pub span :: File -> usize -> Text {
+    (file, at) => match {
+        (LspText.Doc(_, bytes, _)) => LspText.range(doc(file), at, LspParse.wordEnd(bytes, at)),
+    }(doc(file)),
+}
+
+pub location :: Editor.Documents -> File -> usize -> Text {
+    (docs, file, i) => Rpc.object(
+        [("uri", Text.jsonString(Editor.url(docs, name(file)))), ("range", span(file, i))]
+    ),
+}
+
+symbol :: Editor.Documents -> File -> Decl -> Text {
+    (docs, file, Decl(key, kind, at, _, _)) => Rpc.object(
+        [
+            ("name", Text.jsonString(key)),
+            ("kind", show(kind)),
+            ("location", location(docs, file, at))
+        ]
+    ),
+}
+
+pub symbols :: Editor.Documents -> File -> Text {
+    (docs, file) => Rpc.array(map(symbol(docs, file), declarations(file))),
+}
+
+kind :: Tree.Form -> usize {
+    (Tree.Module) => 2,
+    (Tree.Union) => 10,
+    (Tree.Protocol) => 11,
+    (Tree.Variant) => 22,
+    (Tree.Method) => 6,
+    (f) if (f == Tree.Function || f == Tree.Foreign || f == Tree.Macro) => 12,
+    (_) => 0,
+}
+
+tail :: Array(Tree.Word) -> Tree.Node -> usize {
+    (words, node) => {
+        parts := Text.split(".", Tree.value(node));
+        at := LspParse.seek(words, Tree.start(node));
+        start := match {
+            ("dyn") => at + 1,
+            (_) => at,
+        }(LspParse.get(words, at));
+        Option.map(LspParse.start, Array.get(words, start + 2 * (Array.size(parts) - 1))) orelse Tree.start(
+            node
+        )
+    },
+}
+
+types :: Array(Tree.Word) -> Set.Set(usize) -> Tree.Node -> Set.Set(usize) {
+    (words, seen, node) => {
+        next := match {
+            (f) if (f == Tree.TypeName || f == Tree.Dynamic || f == Tree.Constraint) => Set.insert(
+                seen,
+                tail(words, node)
+            ),
+            (_) => seen,
+        }(Tree.form(node));
+        fold(types(words), next, Tree.parts(node))
+    },
+}
+
+// Even when a body failed to parse, keep the declaration and a complete
+// signature before the error. Scan only the start of this failed item.
+@tailrec
+partial :: Array(Tree.Word) -> usize -> usize -> Option(Tree.Node) {
+    (words, i, limit) => match {
+        (Some(Tree.Word(Lexer.Id, key, at, _))) if (
+            at <= limit && LspParse.get(words, i + 1) == "::"
+        ) => {
+            cursor := Tree.Cursor(words, i + 2, 0, false);
+            next := Tree.peek(cursor);
+            form := match {
+                ("union") => Tree.Union,
+                ("module") => Tree.Module,
+                ("protocol") => Tree.Protocol,
+                ("macro") => Tree.Macro,
+                (_) => Tree.Function,
+            }(next);
+            signature := match {
+                (Ok((t, _))) => [t],
+                (_) => [],
+            }(TypeSyntax.signature(cursor));
+            Some(Tree.Node(form, at, limit, key, signature))
+        },
+        (Some(w)) if (LspParse.start(w) < limit && LspParse.value(w) != "{") => partial(
+            words,
+            i + 1,
+            limit
+        ),
+        (_) => None,
+    }(Array.get(words, i)),
+}
+
+record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
+    (words, prefix, exported, Index(items, scopes, marked), node) => {
+        code := kind(Tree.form(node));
+        key := Project.qualify(prefix, Tree.value(node));
+        at := LspParse.anchor(words, node);
+        entries := match {
+            (0) => items,
+            (_) => Array.append(
+                items,
+                Decl(key, code, at, exported || Library.has(Tree.Public, node), node)
+            ),
+        }(code);
+        names := match {
+            (true) => Set.insert(marked, at),
+            (false) => marked,
+        }(code == 10 || code == 11);
+        initial := Index(entries, scopes, names);
+        match {
+            (Tree.Module) => {
+                next := Index(entries, Array.append(scopes, Scope(key, at, Tree.end(node))), names);
+                start := LspParse.seek(words, at) + 4;
+                members(words, key, next, start, Tree.parts(node))
+            },
+            (form) if (form == Tree.Union || form == Tree.Protocol) => {
+                visible := Library.has(Tree.Public, node) && Library.has(Tree.Opaque, node) == false;
+                // Derivation replaces the indexed field with a generated
+                // function. Keep its name and token from the original union.
+                projections := Names.accessors(
+                    node,
+                    filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node))
+                );
+                declared := fold(
+                    match {
+                        (xs, field) => Array.append(
+                            xs,
+                            Decl(
+                                Project.qualify(prefix, Tree.value(field)),
+                                12,
+                                Tree.start(field),
+                                visible,
+                                field
+                            )
+                        ),
+                    },
+                    entries,
+                    projections
+                );
+                fold(
+                    record(words, prefix, visible),
+                    Index(declared, scopes, names),
+                    Tree.parts(node)
+                )
+            },
+            (_) => initial,
+        }(Tree.form(node))
+    },
+}
+
+members :: Array(Tree.Word) -> Text -> Index -> usize -> Array(Tree.Node) -> Index {
+    (words, prefix, state, start, nodes) => {
+        (result, _) := fold(
+            match {
+                ((before, i), node) => {
+                    item := match {
+                        (Tree.SyntaxError) => partial(words, i, Tree.start(node)),
+                        (_) => Some(node),
+                    }(Tree.form(node));
+                    after := match {
+                        (Some(d)) => record(words, prefix, false, before, d),
+                        (None) => before,
+                    }(item);
+                    (after, LspParse.seek(words, Tree.end(node)))
+                },
+            },
+            (state, start),
+            nodes
+        );
+        result
+    },
+}
+
+// Parser recovery may retry a public declaration after consuming its
+// visibility marker. The later complete node wins at the same token.
+unique :: Array(Decl) -> Array(Decl) {
+    (ds) => Dict.values(
+        fold(
+            match {
+                (m, Decl(key, kind, at, visible, node)) => Dict.insert(
+                    m,
+                    at,
+                    Decl(key, kind, at, visible, node)
+                ),
+            },
+            Dict.empty(),
+            ds
+        )
+    ),
+}
+
+pub index :: usize -> Project.Unit -> File {
+    (i, Project.Unit(prefix, pkg, base, src, assets)) => {
+        u := Project.Unit(prefix, pkg, base, src, assets);
+        parsed := LspParse.recover(src);
+        tree := LspParse.root(parsed);
+        tokens := LspParse.words(parsed);
+        initial := Index([], [], types(tokens, Set.empty(), tree));
+        match {
+            (Index(ds, scopes, marked)) => File(
+                i,
+                u,
+                Editor.doc(u),
+                parsed,
+                unique(ds),
+                scopes,
+                marked
+            ),
+        }(members(tokens, prefix, initial, 0, Tree.parts(tree)))
+    },
+}

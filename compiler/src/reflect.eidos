@@ -1,0 +1,193 @@
+// Constructor authority stays in a syntax value. Its displayed name is
+// never parsed as a constructor to grant access to an opaque type.
+tag :: Text -> Array(Value.Data) -> Value.Data {
+    (name, fields) => Value.Tag(Project.qualify("#reflection", name), fields),
+}
+
+parameter :: Kind.Kind -> Value.Data {
+    (Kind.Arrow(a, b)) => tag("ArrowKind", [parameter(a), parameter(b)]),
+    (Kind.Row) => tag("RowKind", []),
+    (Kind.Nat) => tag("NaturalKind", []),
+    (_) => tag("ValueKind", []),
+}
+
+params :: (Kind.Kind, Array(Value.Data)) -> Text -> (Kind.Kind, Array(Value.Data)) {
+    ((Kind.Arrow(arg, rest), xs), name) => (
+        rest,
+        Array.append(xs, Value.Product([Value.String(name), parameter(arg)]))
+    ),
+    (pair, _) => pair,
+}
+
+pub field :: Ty.Type -> Value.Data {
+    (Ty.Name(n)) => tag("NamedType", [Value.String(n)]),
+    (Ty.Apply(f, a)) => tag("AppliedType", [field(f), field(a)]),
+    (Ty.Tuple(xs)) => tag("TupleType", [SyntaxValues.list(map(field, xs))]),
+    (Ty.Arrow(a, e, b)) => tag("FunctionType", [field(a), field(e), field(b)]),
+    (Ty.Forall(xs, t)) => tag(
+        "QuantifiedType",
+        [SyntaxValues.list(map(Value.String, xs)), field(t)]
+    ),
+    (t) => tag("NamedType", [Value.String(Ty.render(t))]),
+}
+
+pub decode :: Eval.Site -> Value.Data -> Result(Eval.Error, Ty.Type) {
+    (site, Value.Tag(key, xs)) => {
+        a := Value.at(xs, 0);
+        b := Value.at(xs, 1);
+        match {
+            ("#reflection.NamedType") => Ok(Ty.Name(Value.raw(a))),
+            ("#reflection.AppliedType") => Ok(Ty.Apply(decode(site, a)?, decode(site, b)?)),
+            ("#reflection.TupleType") => Ok(
+                Ty.Tuple(Array.tryMap(decode(site), SyntaxValues.items(site, a)?)?)
+            ),
+            ("#reflection.FunctionType") => Ok(
+                Ty.Arrow(decode(site, a)?, decode(site, b)?, decode(site, Value.at(xs, 2))?)
+            ),
+            ("#reflection.QuantifiedType") => Ok(
+                Ty.Forall(map(Value.raw, SyntaxValues.items(site, a)?), decode(site, b)?)
+            ),
+            (_) => Err(Eval.fail(site, "E501", "invalid reflected type")),
+        }(key)
+    },
+    (site, _) => Err(Eval.fail(site, "E501", "expected field type")),
+}
+
+variant :: Library.Decl -> Ty.Type -> Tree.Node -> Tree.Node -> Value.Data {
+    (d, target, origin, v) => {
+        key := Project.qualify(Library.moduleName(d), Tree.value(v));
+        handle := SyntaxValues.node(origin, Tree.Variable, Text.concat(["::", key]), []);
+        fields := Constraints.fields(d, target, v);
+        tag(
+            "Constructor",
+            [Value.String(key), Value.Syntax(handle), SyntaxValues.list(map(field, fields))]
+        )
+    },
+}
+
+variants :: Library.Decl -> Tree.Node -> Ty.Type -> Value.Data {
+    (d, origin, t) => {
+        cases := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d)));
+        SyntaxValues.list(map(variant(d, t, origin), cases))
+    },
+}
+
+pub declaration :: Catalog.World -> Library.Decl -> Tree.Node -> Value.Data {
+    (world, d, origin) => {
+        key := Library.key(d);
+        names := Kinds.params(Library.node(d));
+        kind := Kinds.lookup(Catalog.kinds(world), key) orelse Kind.Type;
+        (_, args) := fold(params, (kind, []), names);
+        t := Ty.applied(key, map(Ty.Name, names));
+        tag("Declaration", [Value.String(key), SyntaxValues.list(args), variants(d, origin, t)])
+    },
+}
+
+visible :: Library.Decl -> Library.Decl -> Eval.Site -> Result(Eval.Error, ()) {
+    (caller, d, _) if (Library.moduleName(caller) == Library.moduleName(d) || Names.exported(d)) => Ok(
+        ()
+    ),
+    (_, d, site) => Err(
+        Eval.fail(site, "E401", Text.concat(["private representation of ", Library.key(d)]))
+    ),
+}
+
+inspect :: Eval.Invocation -> Eval.Site -> Tree.Node -> Result(Eval.Error, Value.Data) {
+    (Eval.Invocation(index, caller, _, _, _, world), site, Tree.Node(Tree.Variable, i, j, name, _)) => {
+        home := match {
+            (true) => "",
+            (false) => Library.moduleName(caller),
+        }(Text.startsWith("::", name));
+        unknown := Eval.fail(site, "E502", Text.concat(["unknown data type ", name]));
+        (key, symbol) := Option.toResult(
+            unknown,
+            Names.lookup(index, Names.Data, home, Expand.key(name))
+        )?;
+        location := Tree.Node(Tree.Variable, i, j, name, []);
+        _ := Result.mapError(
+            _ => Eval.fail(site, "E401", "private type"),
+            Names.access(caller, location, Names.Data, false, key, symbol)
+        )?;
+        d := Option.toResult(unknown, Catalog.data(world, key))?;
+        _ := visible(caller, d, site)?;
+        Ok(declaration(world, d, location))
+    },
+    (_, site, _) => Err(Eval.fail(site, "E502", "reflection expects a type name")),
+}
+
+position :: Eval.Invocation -> Eval.Site -> Value.Data -> Result(Eval.Error, (Tree.Node, usize)) {
+    (Eval.Invocation(_, caller, _, _, _, world), site, Value.Product(pair)) => {
+        handle := SyntaxValues.expect(site, Value.at(pair, 0))?;
+        key := Expand.key(Tree.value(handle));
+        invalid := Eval.fail(site, "E501", "invalid reflected field position");
+        sym := Option.toResult(invalid, Catalog.get(world, key))?;
+        d := Catalog.decl(sym);
+        v := Catalog.node(sym);
+        _ := visible(caller, d, site)?;
+        index := Value.index(Value.at(pair, 1));
+        match {
+            (Tree.Variant) => Ok(
+                (Option.toResult(invalid, Array.get(Tree.parts(v), index))?, index)
+            ),
+            (_) => Err(invalid),
+        }(Tree.form(v))
+    },
+    (_, site, _) => Err(Eval.fail(site, "E501", "expected reflected field position")),
+}
+
+pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> Result(
+    Eval.Error,
+    Value.Data
+) {
+    (inv, site, "Syntax.reflect", Value.Syntax(n), _) => inspect(inv, site, n),
+    (Eval.Invocation(_, _, _, _, types, _), site, "Syntax.typeOf", Value.Syntax(n), _) => match {
+        (Some(t)) if (t != Ty.Hole && Array.isEmpty(Ty.variables(t))) => Ok(field(t)),
+        (_) => Err(
+            Eval.fail(site, "E502", "type information requires a determined by-value parameter")
+        ),
+    }(Dict.get(types, Tree.value(n))),
+    (inv, site, name, a, b) => {
+        (member, index) := position(inv, site, a)?;
+        at := Tree.start(member);
+        match {
+            ("Syntax.fieldName") => match {
+                ("") => Ok(Value.String(Text.concat(["field", show(index)]))),
+                (s) => Ok(Value.String(s)),
+            }(Tree.value(member)),
+            ("Syntax.failField") => Err(Eval.Error("#field", at, "E501", Value.raw(b))),
+            ("Syntax.atField") => {
+                expr := SyntaxValues.expect(site, b)?;
+                Ok(
+                    Value.Syntax(
+                        SyntaxValues.node(
+                            member,
+                            Tree.form(expr),
+                            Tree.value(expr),
+                            Tree.parts(expr)
+                        )
+                    )
+                )
+            },
+            ("Syntax.variants") => match {
+                (Eval.Invocation(_, caller, _, _, _, world)) => {
+                    t := decode(site, b)?;
+                    absent := Eval.Error(
+                        "#field",
+                        at,
+                        "E501",
+                        Text.concat(["no visible structure for ", Ty.render(t)])
+                    );
+                    d := Option.toResult(absent, Catalog.data(world, Ty.root(t)))?;
+                    _ := visible(caller, d, site)?;
+                    match {
+                        (true) => Ok(variants(d, member, t)),
+                        (false) => Err(
+                            Eval.Error("#field", at, "E501", "expected fully applied type")
+                        ),
+                    }(Array.size(Ty.arguments(t)) == Array.size(Kinds.params(Library.node(d))))
+                },
+            }(inv),
+            (_) => Err(Eval.fail(site, "E502", "invalid reflection request")),
+        }(name)
+    },
+}

@@ -1,0 +1,59 @@
+// Projection of a union arm is dominated by its tag test. On failure,
+// execution continues at the next arm with the original input values.
+pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tree.Node, usize) -> (
+    Emit.State,
+    Dict.Map(Text, usize)
+) {
+    (ctx, no, (s, env), (p, r)) => match {
+        (Tree.Bind) if (Tree.value(p) == "_") => (s, env),
+        (Tree.Bind) => (
+            Emit.bind(s, Tree.value(p), r, Tree.start(p)),
+            Dict.insert(env, Tree.value(p), r)
+        ),
+        (Tree.PatternLiteral) => (Emit.test(s, Ir.Equal(Tree.value(p)), r, no), env),
+        (form) => {
+            (next, tag) := match {
+                (Tree.TuplePattern) => (s, None),
+                (_) => (Emit.test(s, Ir.Tag(Tree.value(p)), r, no), Some(Tree.value(p))),
+            }(form);
+            fields := Array.mapIndexed(fn(i, child) { (i, child) }, Tree.parts(p));
+            fold(project(ctx, no, r, tag), (next, env), fields)
+        },
+    }(Tree.form(p)),
+}
+
+project :: Emit.Context -> usize -> usize -> Option(Text) -> (Emit.State, Dict.Map(Text, usize)) -> (
+    usize,
+    Tree.Node
+) -> (Emit.State, Dict.Map(Text, usize)) {
+    (_, _, _, _, pair, (_, child)) if (Tree.form(child) == Tree.Bind && Tree.value(child) == "_") => pair,
+    (ctx, no, parent, tag, (s, env), (i, child)) => {
+        (next, r) := Emit.op(
+            s,
+            Tree.start(child),
+            Emit.ty(ctx, child),
+            Ir.Project(tag, i),
+            [parent]
+        );
+        bind(ctx, no, (next, env), (child, r))
+    },
+}
+
+irrefutable :: Tree.Node -> bool {
+    (node) => Tree.form(node) == Tree.Bind || (
+        Tree.form(node) == Tree.TuplePattern && Array.all(irrefutable, Tree.parts(node))
+    ),
+}
+
+pub local :: Emit.Context -> Emit.State -> Dict.Map(Text, usize) -> Tree.Node -> usize -> (
+    Emit.State,
+    Dict.Map(Text, usize)
+) {
+    (ctx, s, env, p, r) if (irrefutable(p)) => bind(ctx, 0, (s, env), (p, r)),
+    (ctx, s, env, p, r) => {
+        (first, no) := Emit.reserve(s);
+        (next, inner) := bind(ctx, no, (first, env), (p, r));
+        sealed := Emit.end(Emit.enter(next, no), Ir.Fail);
+        (Emit.enter(sealed, Emit.current(next)), inner)
+    },
+}

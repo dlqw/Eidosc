@@ -1,0 +1,149 @@
+// Propagate a tail-recursion contract to every member of its recursive
+// component. A closure or partial application is an edge too, but cannot
+// prove constant stack usage for the recursive call.
+pub target :: Ir.Instruction -> Option(Text) {
+    (Ir.Instruction(_, _, Ir.Direct(c), _, _)) => Ir.target(c),
+    (Ir.Instruction(_, _, Ir.Partial(c), _, _)) => Ir.target(c),
+    (Ir.Instruction(_, _, Ir.Invoke(name, _), _, _)) => Some(name),
+    (Ir.Instruction(_, _, Ir.Closure(name), _, _)) => Some(name),
+    (_) => None,
+}
+
+pub code :: Ir.Body -> Array(Ir.Instruction) {
+    (body) => Array.flatMap(Ir.code, Ir.blocks(body)),
+}
+
+edges :: Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Array(Text) {
+    (bs, _, body) => Ty.unique(filter(Dict.contains(bs), Array.filterMap(target, code(body)))),
+}
+
+pub owner :: Dict.Map(Text, Typed.Definition) -> Text -> Option(Typed.Definition) {
+    (defs, key) => Dict.get(defs, Array.get(Text.split("$lambda", key), 0) orelse key),
+}
+
+pub fail :: Dict.Map(Text, Typed.Definition) -> Text -> usize -> Text -> Text -> Driver.Failure {
+    (defs, key, at, code, msg) => match {
+        (Some(d)) => Library.fault(
+            Typed.decl(d),
+            Tree.Node(Tree.Function, at, at, key, []),
+            code,
+            msg
+        ),
+        (None) => Driver.Failure(1, Text.concat(["[", code, "] ", key, " ", msg])),
+    }(owner(defs, key)),
+}
+
+pub roots :: Dict.Map(Text, Typed.Definition) -> Text -> Set.Set(Text) {
+    (defs, attr) => fold(
+        Set.insert,
+        Set.empty(),
+        Dict.keys(Dict.filter(fn(_, d) { Catalog.has(Typed.node(d), attr) }, defs))
+    ),
+}
+
+compatible :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
+    (layout, body, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, sig, _)), args, _)) => {
+        n := Array.size(args);
+        (params, result, _) := Ty.split(Ir.signature(body), n);
+        (inputs, out, _) := Ty.split(sig, n);
+        Ir.arity(body) == n && Array.size(Ir.params(Ir.block(body, 0))) == n && result == out && Array.size(
+            inputs
+        ) == n && Array.all(
+            match {
+                ((a, b)) => Layout.compatible(layout, a, b),
+            },
+            Array.zip(params, inputs)
+        )
+    },
+    (_, _, _) => false,
+}
+
+instruction :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text) -> Text -> Ir.Body -> Ir.Block -> Set.Set(
+    usize
+) -> Ir.Instruction -> Result(Driver.Failure, Set.Set(usize)) {
+    (layout, defs, group, key, body, block, seen, inst) => match {
+        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (Array.any(k => k == child, group)) => {
+            last := Array.get(Ir.code(block), Array.size(Ir.code(block)) - 1);
+            tail := Ir.end(block) == Ir.Return(Ir.Take(dst)) && last == Some(inst);
+            match {
+                (true) => Ok(Set.insert(seen, dst)),
+                (false) => Err(
+                    fail(
+                        defs,
+                        key,
+                        at,
+                        "E603",
+                        Text.concat(["cannot guarantee constant stack for ", key, " -> ", child])
+                    )
+                ),
+            }(tail && compatible(layout, body, inst))
+        },
+        (_, _) => Ok(seen),
+    }(target(inst), inst),
+}
+
+member :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text) -> Dict.Map(
+    Text,
+    Ir.Body
+) -> Text -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
+    (layout, defs, group, bs, key) => match {
+        (Some(Ir.Body(at, sig, n, t, ts, blocks, schemes, _, names))) => {
+            body := Ir.Body(at, sig, n, t, ts, blocks, schemes, Set.empty(), names);
+            tails := Array.tryFold(
+                fn(xs, b) {
+                    Array.tryFold(instruction(layout, defs, group, key, body, b), xs, Ir.code(b))
+                },
+                Set.empty(),
+                blocks
+            )?;
+            Ok(Dict.insert(bs, key, Ir.Body(at, sig, n, t, ts, blocks, schemes, tails, names)))
+        },
+        (None) => Err(fail(defs, key, 0, "E610", "missing recursive body")),
+    }(Dict.get(bs, key)),
+}
+
+check :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(
+    Text,
+    Ir.Body
+) -> Array(Text) -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
+    (layout, defs, names, bs, group) if (Array.any(Set.contains(names), group)) => Array.tryFold(
+        member(layout, defs, group),
+        bs,
+        group
+    ),
+    (_, _, _, bs, _) => Ok(bs),
+}
+
+// A loop inside a search or copy helper is valid. A call path back into
+// the allocator entry itself would need its own service while providing it.
+provider :: Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(Text, Array(Text)) -> Array(
+    Text
+) -> Result(Driver.Failure, ()) {
+    (defs, hosts, graph, group) => match {
+        (Some(key)) if (
+            Array.size(group) > 1 || Array.any(x => x == key, Dict.get(graph, key) orelse [])
+        ) => {
+            at := Option.map(d => Tree.start(Typed.node(d)), Dict.get(defs, key)) orelse 0;
+            Err(fail(defs, key, at, "E601", Text.concat(["recursive host service ", key])))
+        },
+        (_) => Ok(()),
+    }(Array.find(Set.contains(hosts), group)),
+}
+
+pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(
+    Driver.Failure,
+    Ir.Module
+) {
+    (layout, Ir.Module(world, bs), defs) => {
+        names := roots(defs, "tailrec");
+        graph := Dict.mapValues(edges(bs), bs);
+        groups := Components.order(graph);
+        hosts := roots(defs, "host");
+        _ := match {
+            (0) => Ok([]),
+            (_) => Array.tryMap(provider(defs, hosts, graph), groups),
+        }(Set.size(hosts))?;
+        next := Array.tryFold(check(layout, defs, names), bs, groups)?;
+        Ok(Ir.Module(world, next))
+    },
+}

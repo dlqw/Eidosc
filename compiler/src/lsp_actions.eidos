@@ -1,0 +1,245 @@
+// All proposed fixes come from parsing the current buffer. The client may
+// filter actions but it cannot supply replacement text via a diagnostic.
+Fix :: union { Fix(usize, usize, Text, Text, bool) }
+
+first :: Source.Buffer -> Option(Tree.Fault) {
+    (src) => match {
+        (Err(Driver.Issue(_, at, code, msg, _))) => Some(Tree.Fault(at, code, msg)),
+        (Ok(tokens)) => match {
+            (Err(e)) => Some(e),
+            (Ok(_)) => None,
+        }(DeclSyntax.file(Tree.cursor(src, tokens))),
+        (_) => None,
+    }(Lexer.scan(src)),
+}
+
+closing :: Text -> bool {
+    (s) => s == ")" || s == "]" || s == "}",
+}
+
+previous :: Array(Tree.Word) -> usize -> Option(Tree.Word) {
+    (words, at) => Array.get(Array.reverse(Array.takeWhile(w => LspParse.start(w) < at, words)), 0),
+}
+
+suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
+    (s, words, Tree.Fault(i, code, message)) => {
+        rest := Text.slice(s, i, Text.byteLength(s))?;
+        c := Text.slice(rest, 0, 1) orelse "";
+        before := previous(words, i);
+        prev := Option.map(LspParse.value, before) orelse "";
+        match {
+            (_) if (code == "E002" && c == "|") => {
+                replacement := match {
+                    (true) => "",
+                    (false) => ",",
+                }(prev == "{" || prev == ",");
+                Some(Fix(i, i + 1, replacement, "Use comma-separated branches", false))
+            },
+            (_) if (
+                Text.endsWith("names must start with an uppercase letter", message) && c >= "a" && c <= "z"
+            ) => Some(Fix(i, i + 1, Unicode.toUpper(c), "Capitalize declaration name", false)),
+            (_) if (Text.startsWith("unexpected", message) && closing(c)) => Some(
+                Fix(i, i + 1, "", "Remove unexpected delimiter", false)
+            ),
+            (_) if (Text.startsWith("expected '", message) || Text.startsWith("missing '", message)) => {
+                want := Array.get(Text.split("'", message), 1)?;
+                pairs := [
+                    ("::", ":="),
+                    ("::", ":"),
+                    ("::", "="),
+                    ("=>", "->"),
+                    ("=>", "="),
+                    (";", ","),
+                    ("=", ":=")
+                ];
+                match {
+                    (Some((_, old))) => Some(
+                        Fix(
+                            i,
+                            i + Text.byteLength(old),
+                            want,
+                            Text.concat(["Replace ", old, " with ", want]),
+                            false
+                        )
+                    ),
+                    (None) if (
+                        closing(want) || Array.any(x => x == want, [";", ",", "=>", "::", "=", ":"])
+                    ) => {
+                        start := LspParse.end(before?);
+                        auto := want == ";" || (rest == "" && closing(want));
+                        Some(Fix(start, start, want, Text.concat(["Insert missing ", want]), auto))
+                    },
+                    (None) => None,
+                }(
+                    Array.find(
+                        match {
+                            ((a, b)) => a == want && Text.startsWith(b, rest),
+                        },
+                        pairs
+                    )
+                )
+            },
+            (_) => None,
+        }(())
+    },
+}
+
+replace :: Text -> Fix -> Text {
+    (s, Fix(a, b, value, _, _)) => Text.concat(
+        [Text.slice(s, 0, a) orelse "", value, Text.slice(s, b, Text.byteLength(s)) orelse ""]
+    ),
+}
+
+action :: Editor.Documents -> Text -> LspText.Doc -> Text -> Fix -> Text {
+    (docs, id, doc, kind, Fix(a, b, value, title, auto)) => {
+        edits := Rpc.array([LspText.edit(doc, a, b, value)]);
+        edit := match {
+            (true) => Rpc.object(
+                [
+                    (
+                        "documentChanges",
+                        Rpc.array(
+                            [
+                                Rpc.object(
+                                    [("textDocument", Editor.versioned(docs, id)), ("edits", edits)]
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+            (false) => Rpc.object([("changes", Rpc.object([(Editor.url(docs, id), edits)]))]),
+        }(Editor.changes(docs));
+        Rpc.object(
+            [
+                ("kind", Text.jsonString(kind)),
+                ("title", Text.jsonString(title)),
+                ("edit", edit),
+                ("isPreferred", show(auto))
+            ]
+        )
+    },
+}
+
+@tailrec
+automatic :: Text -> usize -> Option(Text) {
+    (s, left) => {
+        src := Source.fromText("", s);
+        match {
+            (None) => Some(s),
+            (_) if (left == 0) => None,
+            (Some(error)) => match {
+                (Some(Fix(a, b, value, title, true))) => automatic(
+                    replace(s, Fix(a, b, value, title, true)),
+                    left - 1
+                ),
+                (_) => None,
+            }(suggest(s, LspParse.words(LspParse.recover(src)), error))
+        }(first(src))
+    },
+}
+
+better :: Text -> usize -> usize -> Fix -> Option(Fix) {
+    (s, at, count, Fix(a, b, value, title, auto)) => {
+        fix := Fix(a, b, value, title, auto);
+        src := Source.fromText("", replace(s, fix));
+        match {
+            (true) => Some(fix),
+            (false) if (at < Text.byteLength(s) && closing(value)) => {
+                comma := Fix(a, b, ",", "Separate list items with a comma", false);
+                match {
+                    (None) => Some(comma),
+                    (_) => None,
+                }(first(Source.fromText("", replace(s, comma))))
+            },
+            (_) => None,
+        }(first(src) == None || Array.size(LspParse.errors(LspParse.recover(src))) < count)
+    },
+}
+
+quick :: LspText.Doc -> LspParse.Syntax -> (usize, usize) -> Tree.Fault -> Option(Fix) {
+    (LspText.Doc(s, bytes, _), syntax, (a, b), Tree.Fault(i, code, msg)) => {
+        fix := suggest(s, LspParse.words(syntax), Tree.Fault(i, code, msg))?;
+        match {
+            (Fix(start, _, _, _, _)) if (a <= LspParse.wordEnd(bytes, i) && (i <= b || start <= b)) => better(
+                s,
+                i,
+                Array.size(LspParse.errors(syntax)),
+                fix
+            ),
+            (_) => None,
+        }(fix)
+    },
+}
+
+allows :: Text -> Option(Array(Json.Value)) -> bool {
+    (_, None) => true,
+    (kind, Some(filters)) => Array.any(
+        fn(value) {
+            prefix := Result.unwrapOr("", Json.asText(value));
+            kind == prefix || Text.startsWith(Text.concat([prefix, "."]), kind)
+        },
+        filters
+    ),
+}
+
+unique :: Array(Text) -> Text -> Array(Text) {
+    (items, item) => match {
+        (true) => items,
+        (false) => Array.append(items, item),
+    }(Array.any(x => x == item, items)),
+}
+
+pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(Text, Text) {
+    (docs, id, doc, params) => {
+        s := LspText.text(doc);
+        src := Source.fromText(id, s);
+        span := LspText.bounds(doc, Rpc.field(params, "range")?)?;
+        only := match {
+            (Ok(context)) => Result.toOption(
+                Result.andThen(Json.asArray, Json.field("only", context))
+            ),
+            (_) => None,
+        }(Json.field("context", params));
+        match {
+            (None) => Ok("[]"),
+            (Some(error)) => {
+                syntax := LspParse.recover(src);
+                edits := match {
+                    (true) => {
+                        errors := fold(Array.append, [error], LspParse.errors(syntax));
+                        map(
+                            action(docs, id, doc, "quickfix"),
+                            Array.filterMap(quick(doc, syntax, span), errors)
+                        )
+                    },
+                    (false) => [],
+                }(allows("quickfix", only));
+                all := match {
+                    (Some(_)) if (allows("source.fixAll.eidos", only)) => automatic(s, 32),
+                    (_) => None,
+                }(only);
+                items := match {
+                    (Some(next)) => Array.append(
+                        edits,
+                        action(
+                            docs,
+                            id,
+                            doc,
+                            "source.fixAll.eidos",
+                            Fix(
+                                0,
+                                Text.byteLength(s),
+                                next,
+                                "Repair missing Eidos punctuation",
+                                true
+                            )
+                        )
+                    ),
+                    (None) => edits,
+                }(all);
+                Ok(Rpc.array(fold(unique, [], items)))
+            },
+        }(first(src))
+    },
+}

@@ -1,0 +1,163 @@
+// Functions contain acyclic basic blocks. A recursive call creates a
+// new frame. Registers are numbered once per function, including captures.
+pub Error :: union { Invalid(usize, Text) }
+
+pub Operand :: union { Take(usize), Dup(usize) }
+
+pub Dispatch :: union { Ordinary, Static(Text), Parameter(Text), Dynamic(Text) }
+
+pub Callee :: union { Callee(Text, Ty.Type, Dispatch) }
+
+pub Dictionary :: union { Dictionary(Text, Ty.Type, Array((Text, Callee))) }
+
+pub Op :: union {
+    Literal(Text),
+    Tuple,
+    Elements,
+    Vector,
+    Binary(Text),
+    Negate,
+    Project(Option(Text), usize),
+    Construct(Text, Option(Operand)),
+    Closure(Text),
+    Invoke(Text, Ty.Type),
+    Widen,
+    Instantiate,
+    Quantify,
+    Direct(Callee),
+    Partial(Callee),
+    Apply,
+    Pack(Dictionary),
+    TypeName,
+    Quoted(Text, Tree.Node, Array(Text))
+}
+
+pub Instruction :: union { Instruction(usize, usize, Op, Array(Operand), bool) }
+
+pub Test :: union { True, Equal(Text), Tag(Text) }
+
+pub Edge :: union { Edge(usize, Array(Operand), Array(usize)) }
+
+pub End :: union { Unset, Fail, Return(Operand), Jump(Edge), Branch(Test, Operand, Edge, Edge) }
+
+pub Block :: union { Block(Array(usize), Array(usize), Array(Instruction), End) }
+
+// Source binding at a block boundary or just after a defining register.
+pub Binding :: union { Binding(usize, Option(usize), usize, Text, usize) }
+
+pub Body :: union {
+    Body(
+        usize,
+        Ty.Type,
+        usize,
+        Ty.Type,
+        Array(Ty.Type),
+        Array(Block),
+        Set.Set(usize),
+        Set.Set(usize),
+        Array(Binding)
+    )
+}
+
+pub Module :: union { Module(Catalog.World, Dict.Map(Text, Body)) }
+
+pub reg :: Operand -> usize {
+    (Take(i)) => i,
+    (Dup(i)) => i,
+}
+
+pub edge :: usize -> Array(usize) -> Edge {
+    (to, values) => Edge(to, map(Take, values), []),
+}
+
+pub dest :: Edge -> usize {
+    (Edge(i, _, _)) => i,
+}
+
+pub successors :: End -> Array(usize) {
+    (Jump(e)) => [dest(e)],
+    (Branch(_, _, a, b)) => [dest(a), dest(b)],
+    (_) => [],
+}
+
+pub params :: Block -> Array(usize) {
+    (Block(xs, _, _, _)) => xs,
+}
+
+pub code :: Block -> Array(Instruction) {
+    (Block(_, _, xs, _)) => xs,
+}
+
+pub end :: Block -> End {
+    (Block(_, _, _, t)) => t,
+}
+
+pub start :: Body -> usize {
+    (Body(i, _, _, _, _, _, _, _, _)) => i,
+}
+
+pub signature :: Body -> Ty.Type {
+    (Body(_, sig, _, _, _, _, _, _, _)) => sig,
+}
+
+pub arity :: Body -> usize {
+    (Body(_, _, n, _, _, _, _, _, _)) => n,
+}
+
+pub result :: Body -> Ty.Type {
+    (Body(_, _, _, t, _, _, _, _, _)) => t,
+}
+
+pub types :: Body -> Array(Ty.Type) {
+    (Body(_, _, _, _, ts, _, _, _, _)) => ts,
+}
+
+pub blocks :: Body -> Array(Block) {
+    (Body(_, _, _, _, _, bs, _, _, _)) => bs,
+}
+
+pub schemes :: Body -> Set.Set(usize) {
+    (Body(_, _, _, _, _, _, xs, _, _)) => xs,
+}
+
+pub tails :: Body -> Set.Set(usize) {
+    (Body(_, _, _, _, _, _, _, xs, _)) => xs,
+}
+
+pub bindings :: Body -> Array(Binding) {
+    (Body(_, _, _, _, _, _, _, _, items)) => items,
+}
+
+pub replace :: Body -> Array(Block) -> Body {
+    (Body(i, t, n, out, ts, _, ss, rs, names), bs) => Body(i, t, n, out, ts, bs, ss, rs, names),
+}
+
+pub ty :: Body -> usize -> Ty.Type {
+    (body, r) => Array.get(types(body), r) orelse Ty.Hole,
+}
+
+pub block :: Body -> usize -> Block {
+    (body, id) => Array.get(blocks(body), id) orelse Block([], [], [], Unset),
+}
+
+pub bad :: Body -> Text -> Error {
+    (body, msg) => Invalid(start(body), msg),
+}
+
+pub key :: Callee -> Text {
+    (Callee(name, _, _)) => name,
+}
+
+pub target :: Callee -> Option(Text) {
+    (Callee(n, _, Ordinary)) => Some(n),
+    (Callee(_, _, Static(k))) => Some(k),
+    (_) => None,
+}
+
+pub world :: Module -> Catalog.World {
+    (Module(w, _)) => w,
+}
+
+pub bodies :: Module -> Dict.Map(Text, Body) {
+    (Module(_, bs)) => bs,
+}

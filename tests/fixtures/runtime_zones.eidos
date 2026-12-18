@@ -1,0 +1,43 @@
+millis :: Text -> i64 {
+    (s) => Result.toOption(Int.parse(s)) orelse 0,
+}
+
+row :: Text ->{IO} () {
+    (line) => {
+        fields := Text.split(" ", line);
+        name := Array.get(fields, 0) orelse "";
+        zone := TimeZone.named(name);
+        results := Array.mapIndexed(
+            fn(i, x) {
+                match {
+                    (0) => 0,
+                    (_) => match {
+                        (Some(z)) => TimeZone.offsetAt(z, millis(x)),
+                        (None) => 2147483647,
+                    }(zone),
+                }(i)
+            },
+            fields
+        );
+        _ := println(results);
+        ()
+    },
+}
+
+@tailrec
+test :: Array(Text) -> usize ->{IO} u8 {
+    (xs, i) => match {
+        (Some(line)) => {
+            _ := row(line);
+            test(xs, i + 1)
+        },
+        (None) => 0,
+    }(Array.get(xs, i)),
+}
+
+main :: () => Process.status(
+    match {
+        (Ok(text)) => test(Text.lines(text), 0),
+        (Err(_)) => 1,
+    }(File.readAllText("zones.txt"))
+);

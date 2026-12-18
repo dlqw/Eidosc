@@ -1,0 +1,41 @@
+// LLVM's instrumentation passes only visit marked definitions. The attribute
+// belongs before the optional source location, including on generated helpers.
+mark :: Text -> Text -> Result(Driver.Failure, Text) {
+    (name, line) if (Text.startsWith("define ", line)) => {
+        header := Option.toResult(
+            Driver.Failure(1, "unexpected LLVM function header"),
+            Text.slice(line, 0, Text.byteLength(line) - 2)
+        )?;
+        attribute := Text.concat([" sanitize_", name]);
+        match {
+            (false) => Err(
+                Driver.Failure(1, Text.concat(["unexpected LLVM function header: ", line]))
+            ),
+            (_) if (Text.contains(" !dbg ", header)) => Ok(
+                Text.replace(" !dbg ", Text.concat([attribute, " !dbg "]), line)
+            ),
+            (_) => Ok(Text.concat([header, attribute, " {"])),
+        }(Text.endsWith(" {", line))
+    },
+    (_, line) => Ok(line),
+}
+
+pub annotate :: Dict.Map(Text, Text) -> Text -> Result(Driver.Failure, Text) {
+    (flags, source) => match {
+        (None) => Ok(source),
+        (Some(name)) => Ok(
+            Text.join(
+                "\n",
+                Array.tryMap(mark(name), Text.split("\n", Text.replace("\r\n", "\n", source)))?
+            )
+        ),
+    }(Dict.get(flags, "--sanitize")),
+}
+
+pub pipeline :: Text -> Dict.Map(Text, Text) -> Text {
+    (passes, flags) => match {
+        (Some("address")) => Text.concat([passes, ",asan<use-after-scope>"]),
+        (Some("thread")) => Text.concat([passes, ",tsan-module,function(tsan)"]),
+        (_) => passes,
+    }(Dict.get(flags, "--sanitize")),
+}

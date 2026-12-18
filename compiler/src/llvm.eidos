@@ -1,0 +1,360 @@
+// Module declarations and generated helpers are shared by all functions.
+// A pending helper already has a symbol, which allows recursive types.
+pub Context :: union {
+    Context(
+        NativePlan.Plan,
+        Storage.Context,
+        Targets.Target,
+        bool,
+        bool,
+        NativeLoans.Table,
+        Set.Set(Text)
+    )
+}
+
+pub Frame :: union {
+    Frame(
+        Context,
+        Text,
+        Ir.Body,
+        Array(Ty.Type),
+        Array(Text),
+        Text,
+        NativeLoans.Frame,
+        SharedCode.Dispatch
+    )
+}
+
+pub Request :: union {
+    Copy(Ty.Type),
+    Release(Ty.Type),
+    Destroy(Ty.Type),
+    Display(Ty.Type),
+    PrintStep(Ty.Type),
+    ArrayNew(Ty.Type),
+    Push(Ty.Type),
+    Equal(Ty.Type),
+    Compare(Ty.Type),
+    Prefix(Text, Ty.Type, Array(Ty.Type)),
+    Loaned(Text, Array(usize)),
+    Reader(Ir.Callee, usize, LlvmAbi.Mode),
+    Builtin(Ir.Callee, usize),
+    Adapter(Text, Ty.Type, Array(Ty.Type), usize),
+    Transfer(Ty.Type, Ty.Type, usize, usize),
+    Reducer(Text, Text, Array(Ty.Type), Ty.Type, Array(usize), bool, Option((Text, usize, usize))),
+    Table(Ir.Dictionary),
+    Foreign(Text, Ty.Type)
+}
+
+pub Unit :: union {
+    Unit(
+        Dict.Map(Text, Text),
+        Dict.Map(Text, Text),
+        List((Text, Request)),
+        DebugMeta.State,
+        MemoryTrace.State
+    )
+}
+
+pub Code :: union { Code(Unit, Array(Text)) }
+
+pub plan :: Context -> NativePlan.Plan {
+    (Context(p, _, _, _, _, _, _)) => p,
+}
+
+pub storage :: Context -> Storage.Context {
+    (Context(_, ctx, _, _, _, _, _)) => ctx,
+}
+
+pub target :: Context -> Targets.Target {
+    (Context(_, _, target, _, _, _, _)) => Targets.platform(target),
+}
+
+pub bare :: Context -> bool {
+    (Context(_, _, target, free, _, _, _)) => free && Targets.isBare(target),
+}
+
+pub freestanding :: Context -> bool {
+    (Context(_, _, _, flag, _, _, _)) => flag,
+}
+
+pub runtimeImage :: Context -> bool {
+    (Context(_, _, _, _, flag, _, _)) => flag,
+}
+
+pub loans :: Context -> NativeLoans.Table {
+    (Context(_, _, _, _, _, table, _)) => table,
+}
+
+pub world :: Context -> Catalog.World {
+    (ctx) => Storage.world(storage(ctx)),
+}
+
+pub moduleOf :: Context -> Ir.Module {
+    (ctx) => NativePlan.program(plan(ctx)),
+}
+
+pub context :: Frame -> Context {
+    (Frame(ctx, _, _, _, _, _, _, _)) => ctx,
+}
+
+pub body :: Frame -> Ir.Body {
+    (Frame(_, _, b, _, _, _, _, _)) => b,
+}
+
+pub name :: Frame -> Text {
+    (Frame(_, n, _, _, _, _, _, _)) => n,
+}
+
+pub result :: Frame -> Text {
+    (Frame(_, _, _, _, _, s, _, _)) => s,
+}
+
+pub physical :: Frame -> usize -> Ty.Type {
+    (Frame(_, _, _, xs, _, _, _, _), r) => Array.get(xs, r) orelse Ty.Hole,
+}
+
+pub info :: Frame -> NativeLoans.Frame {
+    (Frame(_, _, _, _, _, _, x, _)) => x,
+}
+
+pub borrowed :: Frame -> usize -> bool {
+    (f, r) => Set.contains(NativeLoans.registers(info(f)), r),
+}
+
+pub ty :: Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
+    (ctx, at, t) => NativeLayout.ty(storage(ctx), at, t),
+}
+
+pub frame :: Context -> Text -> Array(usize) -> NativePlan.Definition -> Adapters.Table -> Dict.Map(
+    usize,
+    Ir.Instruction
+) -> Result(Ir.Error, Frame) {
+    (ctx, name, mask, NativePlan.Definition(symbol, _, b), tables, reducers) => {
+        physical := Storage.physical(storage(ctx), tables);
+        types := Array.mapIndexed(
+            fn(i, t) {
+                match {
+                    (Some(Ir.Instruction(_, _, _, vs, _))) => Ty.Tuple(
+                        map(v => physical(Ir.ty(b, Ir.reg(v))), vs)
+                    ),
+                    (None) => physical(t),
+                }(Dict.get(reducers, i))
+            },
+            Ir.types(b)
+        );
+        abi := Array.tryMap(ty(ctx, Ir.start(b)), types)?;
+        out := ty(ctx, Ir.start(b), physical(Ir.result(b)))?;
+        Ok(
+            Frame(
+                ctx,
+                name,
+                b,
+                types,
+                abi,
+                out,
+                NativeLoans.frame(loans(ctx), symbol, abi, mask)?,
+                SharedCode.Direct
+            )
+        )
+    },
+}
+
+pub reg :: usize -> Text {
+    (r) => Text.concat(["%r", show(r)]),
+}
+
+pub repr :: Frame -> usize -> Text {
+    (Frame(_, _, _, _, types, _, _, _), r) => Array.get(types, r) orelse "",
+}
+
+pub param :: Frame -> usize -> Text {
+    (f, r) => Text.concat([repr(f, r), " ", reg(r)]),
+}
+
+pub operand :: Frame -> Ir.Operand -> Text {
+    (f, v) => param(f, Ir.reg(v)),
+}
+
+pub value :: Ir.Operand -> Text {
+    (v) => reg(Ir.reg(v)),
+}
+
+pub arg :: Array(Ir.Operand) -> usize -> usize {
+    (xs, i) => Ir.reg(Array.get(xs, i) orelse Ir.Take(0)),
+}
+
+pub temp :: usize -> Text -> Text {
+    (r, label) => Text.concat([reg(r), ".", label]),
+}
+
+pub empty :: () -> Unit {
+    () => Unit(Dict.empty(), Dict.empty(), Nil, DebugMeta.empty(), MemoryTrace.Off),
+}
+
+pub begin :: Unit -> Code {
+    (unit) => Code(unit, []),
+}
+
+pub finish :: Code -> (Unit, Text) {
+    (Code(unit, xs)) => (unit, Text.concat(xs)),
+}
+
+pub emit :: Code -> Array(Text) -> Code {
+    (Code(unit, xs), parts) => Code(unit, Array.append(xs, Text.concat(parts))),
+}
+
+pub line :: Code -> Array(Text) -> Code {
+    (code, xs) => emit(code, ["  ", Text.concat(xs), "\n"]),
+}
+
+pub assign :: Code -> usize -> Array(Text) -> Code {
+    (code, r, xs) => line(code, [reg(r), " = ", Text.concat(xs)]),
+}
+
+pub define :: Code -> Text -> Text -> Code {
+    (Code(Unit(defs, names, todo, debug, trace), xs), key, source) => Code(
+        Unit(Dict.insert(defs, key, source), names, todo, debug, trace),
+        xs
+    ),
+}
+
+pub known :: Code -> Text -> bool {
+    (Code(Unit(defs, _, _, _, _), _), name) => Dict.contains(defs, name),
+}
+
+pub require :: Code -> Request -> (Code, Text) {
+    (code, request) => requireAs(code, request, show(request)),
+}
+
+pub requireAs :: Code -> Request -> Text -> (Code, Text) {
+    (Code(Unit(defs, names, todo, debug, trace), xs), request, key) => {
+        match {
+            (Some(name)) => (Code(Unit(defs, names, todo, debug, trace), xs), name),
+            (None) => {
+                name := Text.concat(["gen.", show(Dict.size(names))]);
+                next := Unit(
+                    defs,
+                    Dict.insert(names, key, name),
+                    Cons((name, request), todo),
+                    debug,
+                    trace
+                );
+                (Code(next, xs), name)
+            },
+        }(Dict.get(names, key))
+    },
+}
+
+pub failure :: usize -> Text -> Ir.Error {
+    (at, why) => Ir.Invalid(at, Text.concat(["direct LLVM backend: ", why])),
+}
+
+pub text :: Code -> Text -> (Code, Text) {
+    (Code(Unit(defs, names, todo, debug, trace), out), s) => {
+        key := Text.concat(["text:", s]);
+        match {
+            (Some(id)) => (Code(Unit(defs, names, todo, debug, trace), out), id),
+            (None) => {
+                name := Text.concat(["@text.", show(Dict.size(names))]);
+                n := show(Text.byteLength(s));
+                hex := Text.bytes("0123456789ABCDEF");
+                digit := fn(i) { Array.get(hex, Int.wrapCast(i)) orelse 0 };
+                data := Array.flatMap(x => [92, digit(x / 16), digit(x % 16)], Text.bytes(s));
+                source := Text.concat(
+                    [
+                        name,
+                        " = private unnamed_addr constant {%header, i64, [",
+                        n,
+                        " x i8]} ",
+                        "{%header {i64 -1, ptr null, ptr null}, i64 ",
+                        n,
+                        ", [",
+                        n,
+                        " x i8] c\"",
+                        Text.fromBytes(data) orelse "",
+                        "\"}, align 8\n"
+                    ]
+                );
+                updated := Unit(
+                    Dict.insert(defs, name, source),
+                    Dict.insert(names, key, name),
+                    todo,
+                    debug,
+                    trace
+                );
+                (Code(updated, out), name)
+            },
+        }(Dict.get(names, key))
+    },
+}
+
+pub snippet :: Code -> Text -> Code {
+    (code, file) => define(code, Text.concat(["include:", file]), ""),
+}
+
+pub declare :: Code -> Text -> Text -> Text -> Code {
+    (code, name, out, params) => define(
+        code,
+        name,
+        Text.concat(["declare ", out, " @", name, "(", params, ")\n"])
+    ),
+}
+
+pub paramTypes :: Context -> usize -> Array(Ty.Type) -> Array(Text) -> Result(Ir.Error, Array(Text)) {
+    (ctx, at, types, names) => {
+        _ := Shape.ensure(
+            at,
+            "argument count does not match call",
+            Array.size(types) == Array.size(names)
+        )?;
+        repr := Array.tryMap(ty(ctx, at), types)?;
+        Ok(
+            map(
+                match {
+                    ((t, x)) => Text.concat([t, " ", x]),
+                },
+                Array.zip(repr, names)
+            )
+        )
+    },
+}
+
+pub indices :: Text -> Array(Ty.Type) -> Array(Text) {
+    (prefix, types) => Array.mapIndexed(fn(i, t) { Text.concat([prefix, show(i)]) }, types),
+}
+
+pub debug :: Code -> DebugMeta.State {
+    (Code(Unit(_, _, _, info, _), _)) => info,
+}
+
+pub withDebug :: Code -> DebugMeta.State -> Code {
+    (Code(Unit(d, n, t, _, trace), xs), info) => Code(Unit(d, n, t, info, trace), xs),
+}
+
+pub trace :: Code -> MemoryTrace.State {
+    (Code(Unit(_, _, _, _, state), _)) => state,
+}
+
+pub withTrace :: Code -> MemoryTrace.State -> Code {
+    (Code(Unit(d, n, t, info, _), xs), state) => Code(Unit(d, n, t, info, state), xs),
+}
+
+pub record :: Code -> usize -> Text -> Text -> Code {
+    (Code(Unit(d, n, t, info, state), xs), r, action, detail) => Code(
+        Unit(d, n, t, info, MemoryTrace.record(state, r, action, detail)),
+        xs
+    ),
+}
+
+pub shared :: Context -> Set.Set(Text) {
+    (Context(_, _, _, _, _, _, names)) => names,
+}
+
+pub dispatch :: Frame -> SharedCode.Dispatch {
+    (Frame(_, _, _, _, _, _, _, v)) => v,
+}
+
+pub withDispatch :: Frame -> SharedCode.Dispatch -> Frame {
+    (Frame(ctx, k, b, ts, abi, out, loans, _), v) => Frame(ctx, k, b, ts, abi, out, loans, v),
+}
