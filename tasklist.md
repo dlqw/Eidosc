@@ -702,3 +702,9 @@ python -B scripts/bootstrap/test_fields.py $compiler --macro-overhead --samples 
 | 合计 | 721 | 588 | 133 | 增加了 16 行 | 减少了 886 个 |
 
 [语句测试](scripts/bootstrap/test_unit_statements.py)已经检查了返回值、错误传播、未确定的类型参数、部分应用、效果、宏、格式化和编辑器诊断。解释器、LLVM 后端和 Rust 后端已经按相同顺序执行了测试中的调用。[过渡构建](design/bootstrap.md)已经从旧版本工具包依次构建了支持选择性导入和表达式语句的编译器。Windows x64 上两次隔离构建生成的编译器和运行时对象已经分别逐字节相同。
+
+## 条件表达式的待办事项
+
+**TODO　我们将按评审决定暂缓实施[第 2 项条件表达式](design/proposals/1.3/conditionals.md)。** 因为用户已经优先授权了类型别名、字符串插值和备选模式，所以编译器目前将保留 `if` 守卫、`match` 和 `@when` 的现有行为。
+
+恢复这项工作需要用户重新授权，并且需要确认两个分支是否都必须出现，以及 `?` 是否沿用外层函数的返回位置。获得授权后，我们会先扩展[表达式解析器](compiler/src/expressions.eidos)，再通过[类型检查器](compiler/src/infer.eidos)和[分支生成逻辑](compiler/src/branches.eidos)实现条件跳转。最后，我们将对照解释器和原生后端验证单次求值、未选中的分支、错误传播、效果及尾调用，并且复测格式化和编辑器诊断。
