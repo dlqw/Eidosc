@@ -297,8 +297,12 @@ Use a compiler rebuilt from the current sources. Keep `EIDOS_RUNTIME_ROOT` point
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_short_names.py $compiler -v
+python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 ```
+
+For an SDK that predates selective imports, run `python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 $sdk $out` in a checkout containing that commit. The script builds the compatible compiler in a separate snapshot and uses it to compile the current sources.
 
 ### Compatibility checks for the deprecated Rust seed
 

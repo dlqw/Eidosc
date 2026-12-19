@@ -353,8 +353,14 @@ let unit = program.compile_llvm(Some("main"), None)?;
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_short_names.py $compiler -v
+python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 ```
+
+[名称解析测试](../scripts/bootstrap/test_short_names.py)会同时检查解释器、LLVM 和 Rust 后端，并且会向语言服务器发送跳转、补全、引用和重命名请求。如果工具包中的编译器无法识别选择性导入，我们将会先按照[旧版工具包的升级说明](../design/bootstrap.md#旧版工具包怎样构建使用了选择性导入的编译器)构建过渡版本。
+
+当我们传入 `--compiler` 时，[源码统计脚本](../scripts/bootstrap/measure_source.py)会调用解析器。脚本会把以小写名称为直接调用目标的普通调用计入 `named_calls`，其中带模块前缀的调用会被计入 `qualified_calls`。脚本会把前缀及其末尾的点号计入 `prefix_chars`，并且会把链式调用、导入声明和导入中的非空白字符分别计入 `method_calls`、`imports` 和 `import_chars`。这些数字会反映源码中的写法，无法直接说明运行时的性能。
 
 ### 我们怎样复测已弃用的 Rust 实现
 
