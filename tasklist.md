@@ -458,3 +458,54 @@ Windows x86_64 主机已经通过了 `cargo test --locked --all-targets --no-fai
 | 影响自举的改动 | 集成验收将复用[任务 49 的验证方法](design/bootstrap.md#修正后的验收结果)。维护者将在 Windows x64、Linux x86_64 和 Linux AArch64 上分别从源码重建运行时和两代编译器，比较同平台两代产物，运行完整回归并核对进程和链接依赖。隔离构建将继续排除旧运行时、Rust 工具链和 C 运行库，同时保留已明确的 LLVM、LLD、系统导入库和必要启动汇编。 |
 
 每项任务通过验证后，维护者将把对应的 TODO 更新为实际进度，并链接到实现、测试和验收记录。尚未运行的平台或未满足的条件仍会保留在原任务中。
+
+## 自举之后的编译器维护
+
+### 71 我们已经将独立的 Eidos 工具包用于后续自举
+
+项目已经弃用了 [Rust 种子编译器](src/main.rs)。维护者将用 [Eidos 实现](compiler/src/main.eidos)开发新的语言功能。旧版源码将保留给历史构建和兼容性检查使用。自举编译器的[可选 Rust 源码后端](compiler/src/rust_driver.eidos)仍然可以使用。
+
+我们已经重新核对了主分支提交 `8c453c3` 对应的[三平台验收记录](scripts/bootstrap/accept.py)。Windows x64 的两代产物一致。Linux x86_64 和 Linux AArch64 各自通过了 85 项回归。三个工具包的清单各自覆盖了 319 个文件。
+
+本轮的 Windows x64 隔离构建已经从上一版独立编译器开始，连续两次从源码重建了运行时和编译器。[自举脚本](scripts/bootstrap/selfhost.py)的 `--sdk` 入口准备的 333 个输入文件、工具版本、参数和预期输出均与本次隔离构建一致。两轮构建的进程记录只包含了 `eidosc.exe`、`opt.exe`、`llc.exe`、`lld-link.exe` 和 `conhost.exe`。两代编译器已经通过了相同的 7 组行为检查，源码损坏测试和输入变更测试也都通过了。
+
+| 两代文件 | 两次构建得到的相同 SHA-256 摘要 |
+| --- | --- |
+| `eidosc.exe` | `f74ae9044724cebbe1033b9fa3b026fd20e884536c8b3a8ecc1e42443975add1` |
+| `runtime.o` | `055cf8463108847a265636674354e4db6886a26c47920883a035cc726a6bc066` |
+
+### 72 我们已经测量了源码规模并且减少了重复遍历
+
+我们在仓库根目录运行了 `python -B scripts/bootstrap/measure_source.py`。[统计程序](scripts/bootstrap/measure_source.py)会读取编译器清单列出的 Eidos 文件，另行统计标准库和 `src` 下的 Rust 文件。有效行数排除了空行、整行的 `//` 注释和两个生成的名称表。非空白字符数使用了相同的行集合。因为两个目录包含的辅助工具和内嵌测试不同，所以这些数字只能说明源码规模。
+
+| 实现 | 文件数 | 总行数 | 有效行数 | 非空白字符数 |
+| --- | --- | --- | --- | --- |
+| 合并时的 Rust 实现 | 182 | 40,227 | 38,131 | 846,517 |
+| 合并时的 Eidos 实现 | 201 | 40,305 | 37,203 | 930,196 |
+| 本轮的 Eidos 实现 | 202 | 40,478 | 37,345 | 934,958 |
+
+[数组遍历函数](stdlib/array.eidos)已经替换了 20 处丢弃 `Array.tryMap` 结果的调用。编译器有 10 处归并操作已经改用了 `Array.tryFold2`，因此 `Array.zip` 的调用从 46 处减少到了 36 处。[分配测试](tests/direct_llvm.rs)对十万个元素执行了两种遍历，程序只为输入数组分配了一次内存。[语法树查询](compiler/src/tree.eidos)已经替换了 23 处按节点类型过滤直接子节点的写法。[宏展开器](compiler/src/expand.eidos)和[声明生成器](compiler/src/generated.eidos)已经在四个位置改用了惰性错误构造。[算术操作定义](compiler/src/library.eidos)已经统一了解释器、LLVM 后端和 Rust 源码后端对七个操作名称的识别。
+
+### 73 我们已经比较了派生函数、字段更新语法和词法宏
+
+[维护回归](scripts/bootstrap/test_maintenance.py)已经通过了 28 项测试。测试覆盖了[派生更新函数](tests/fixtures/derived_updates.eidos)、[具名字段更新](tests/fixtures/record_updates.eidos)、96 层顺序绑定和[词法宏](tests/fixtures/lexer_pairs.eidos)。宏生成的双字节匹配器与现有词法分析器在全部 65,536 种输入上给出了相同的结果。
+
+我们在 Windows x64 上用[字段比较程序](scripts/bootstrap/test_fields.py)对每种源码副本执行了三次检查。下表记录了编译器报告的宏展开时间中位数。因为测量期间还有其他进程在运行，所以我们没有据此推断整个编译过程的加速比例。
+
+| 编译器源码副本 | 宏展开时间中位数 |
+| --- | --- |
+| 当前实现 | 13.55 毫秒 |
+| 使用 `with` 更新 `Typing.Scope` 和 `Ir.Body` | 12.26 毫秒 |
+| 为三个类型派生读取函数并且为 `Typing.Scope` 派生更新函数 | 1,500.97 毫秒 |
+| 用宏生成双字节运算符匹配器 | 2,116.94 毫秒 |
+
+我们在副本中合用了派生读取函数和 `with`。增加字段时，`Ir.Body` 需要调整的使用位置已经从任务 63 的 7 个文件共 16 处减少到了 4 个文件共 6 处。`Project.Loaded` 仍然需要调整 4 个文件共 19 处。测试已经核对了同类型字段互换、未修改字段、原值和更新表达式的执行顺序。因为上一版独立编译器还不能解析 `with`，所以当前编译器源码仍然使用兼容的[局部更新函数](compiler/src/ir.eidos)。
+
+### 74 后续验证还有哪些依赖
+
+| 任务 | 处理方案和依赖 |
+| --- | --- |
+| TODO 本轮源码的跨平台验收 | 维护者将使用[独立工具包入口](design/bootstrap.md)构建两个 Linux 目标的初始编译器，再用[离线虚拟机](scripts/bootstrap/linux.py)和[回归驱动](scripts/bootstrap/linux_cases.py)在各目标系统中重建两代产物。完成这一步需要两个架构的虚拟机、LLVM 工具和完整的回归输入。最后，[联合验收脚本](scripts/bootstrap/accept.py)将核对两代结果和宿主依赖。 |
+| TODO 在编译器自身使用具名更新 | 当三个平台均有支持 `with` 的独立工具包后，维护者将先替换 `Typing.Scope` 和 `Ir.Body` 的局部重建，再比较增加字段时的改动、原生分配和自举产物。对于 `Project.Loaded`，维护者将先统计仍然依赖位置的构造调用，再决定哪些调用适合迁移。 |
+| TODO 降低宏展开成本 | 维护者将用[调度器](compiler/src/schedule.eidos)分别测量标准库的分阶段检查、宏调用和生成声明的检查时间，再依据依赖关系复用已检查的定义。复测需要固定的编译器和独占的测量环境。只有缓存失效、权限、诊断和全部字节对测试通过，并且完整检查的耗时增幅不超过 5%，维护者才会考虑在编译器中批量采用这些宏。 |
+| TODO 评估带下标的遍历和其他通用接口 | 维护者将根据[带下标的错误样例](tests/fixtures/indexed_errors.eidos)寻找真实调用点，再用[分配测试](tests/direct_llvm.rs)比较直接递归和组合函数。新增协议需要多个实现共享同一组语义，并且需要验证求值顺序、提前退出和所有权。 |

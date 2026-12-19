@@ -13,7 +13,19 @@ Suggested branch prefixes are `feat/`, `fix/`, `chore/`, `docs/`, `perf/`,
 
 ## Local verification
 
-At minimum, run:
+Work on the [self-hosted compiler](compiler/src) and [native runtime](runtime/native) with the [standalone SDK](docs/en/compiler.md#rebuild-with-eidos). The Rust seed compiler is deprecated. Keep its historical build and compatibility tests separate from self-hosting verification. The optional Rust source backend is part of the Eidos compiler.
+
+From a checkout, set `$sdk` to the absolute path of the unpacked Windows SDK. Use a freshly rebuilt compiler when checking changes to language behavior.
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+$env:EIDOS_RUNTIME_ROOT = $sdk
+$compiler = Join-Path $sdk "bin/eidosc.exe"
+& $compiler check compiler --offline --locked
+python -B scripts/bootstrap/test_maintenance.py $compiler
+```
+
+For changes to the historical .NET workspace, run these checks separately.
 
 ```powershell
 dotnet build Eidosc.sln --nologo

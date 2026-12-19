@@ -3,6 +3,10 @@ name = "eidosc"
 version = "1.1.0"
 edition = "2024"
 publish = false
+description = "Deprecated Rust seed compiler for Eidos. Use the standalone Eidos SDK for new builds."
+
+[badges]
+maintenance = { status = "deprecated" }
 
 [features]
 asan-tests = []

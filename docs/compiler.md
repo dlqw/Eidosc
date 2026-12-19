@@ -1,5 +1,7 @@
 # 如何使用 eidosc 1.1.0
 
+项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
+
 ## 我们怎样使用独立工具包
 
 我们可以在解压后的工具包根目录中运行下面的命令。编译器会先检查工具包中的编译器源码，再使用清单中的本机运行时对象构建应用程序。因为工具包只包含独立运行时，所以我们在构建应用程序时需要指定 `--standalone`。我们可以把[示例源码](../examples/readings.eidos)放在工具包外面，并且将命令中的路径换成它的实际位置。
@@ -37,9 +39,9 @@ if ($LASTEXITCODE) { throw "Compiler build failed" }
 
 Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项目换成 `linux-x64`，并且会把目标设为 `x86_64-unknown-linux-gnu`。我们在 AArch64 上会选择 `linux-arm64` 和 `aarch64-unknown-linux-gnu`。[自举指南](../design/bootstrap.md)已经给出了隔离环境中的两轮重建命令和依赖检查方法。
 
-## 我们怎样构建种子编译器
+## 我们怎样复现已弃用的 Rust 种子编译器
 
-我们已经在 Windows x86_64 的 MSVC 环境中使用 Rust 1.95.0 和 Clang 22 验证了本页的示例。Cargo 将会根据 [Cargo.lock](../Cargo.lock) 构建编译器。命令行默认会使用[独立的 LLVM 后端](control-flow.md)，由 Clang 生成目标文件，再由本机链接器生成可执行文件。程序员可以通过 `--backend rust` 选择原有的源码后端。单独指定 `--emit rust` 也会选择这个后端。
+如果维护者需要复现历史行为，就可以在仓库根目录运行 `cargo build --release --locked`。Cargo 将根据 [Cargo.lock](../Cargo.lock) 构建旧版编译器。历史测试曾经使用过 Windows x86_64、MSVC、Rust 1.95.0 和 Clang 22。
 
 ## 从源文件运行程序
 
@@ -47,16 +49,17 @@ Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项
 
 在[终端坦克大战教程](game-tui.md)中，你会用 Eidos 编译一个完整的游戏，并且可以在终端里接手正在演示的对局。
 
-我们接下来会在仓库根目录打开 PowerShell，先检查[读数校准程序](../examples/readings.eidos)，再分别使用两种执行方式运行同一份文件。
+我们接下来会在仓库根目录打开 PowerShell，并且会把 `$sdk` 设为已经解压的 Windows 工具包的绝对路径。我们将先检查[读数校准程序](../examples/readings.eidos)，再分别使用解释器和原生程序运行同一份文件。
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
+$env:EIDOS_SYSROOT = $sdk
+$env:EIDOS_RUNTIME_ROOT = $sdk
 & $compiler check examples/readings.eidos
 & $compiler type examples/readings.eidos --entry calibrate
 & $compiler expand examples/readings.eidos
 & $compiler interpret examples/readings.eidos
-& $compiler run examples/readings.eidos
+& $compiler run examples/readings.eidos --standalone
 ```
 
 `type` 将会显示 `i32 -> f(i32) -> f(i32) where Functor(f)`。解释器和原生程序都会打印 `(42, [3, 7], [42, 43, 44])`。每次调用编译器时，前端会读取一份 UTF-8 源文件，并且加载内置的[标准定义](../src/prelude.eidos)。当前版本允许在同一个文件内声明多个模块。
@@ -236,7 +239,7 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 我们接下来会在 Windows x64 的开发环境中运行[同步示例](../examples/standalone.eidos)，再构建[异步数据报示例](../examples/async_datagram.eidos)。编译器会自动提供程序入口，因此应用程序只需要定义 `main`。同步示例会输出 `Ok(Ok(("ready", 1, true)))`。
 
 ```powershell
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler run examples/standalone.eidos --standalone
 & $compiler build examples/async_datagram.eidos --standalone -o target/datagram.exe
 llvm-readobj --coff-imports target/datagram.exe
@@ -245,20 +248,14 @@ llvm-readobj --coff-imports target/datagram.exe
 | 模式 | 编译器会怎样提供运行时服务 |
 | --- | --- |
 | 默认模式 | 编译器会保留原有的宿主启动方式和运行库依赖。 |
-| `--standalone` | LLVM 后端会将[独立运行时](../runtime/standalone/mod.rs)链接到可执行文件中。Windows 版本会使用 LLD 和 Windows SDK 的系统导入库。Linux 版本会使用 LLD 生成静态 ELF 文件。 |
+| `--standalone` | LLVM 后端会将[独立运行时](../runtime/native)链接到可执行文件中。Windows 版本会使用 LLD 和 Windows SDK 的系统导入库。Linux 版本会使用 LLD 生成静态 ELF 文件。 |
 | `--freestanding` | 编译器会将服务交给调用方提供，适合[裸机映像](freestanding.md)和自定义启动代码。 |
 
-独立运行时已经用不依赖标准库的 Rust 代码和少量启动汇编实现了平台操作。[编译器的构建脚本](../build.rs)会预先生成目标文件。应用程序构建时只会调用 LLVM 工具。因为独立运行时已经提供了宿主服务，所以这个模式不能与 `@host`、`--freestanding` 或检测器运行库同时使用。调用方通过 `--link` 添加的外部代码仍然可能引入额外依赖。
+独立工具包已经包含了三个目标平台的运行时对象。编译器会按目标平台从清单中选择对应的文件。因为独立运行时已经提供了宿主服务，所以这个模式不能与 `@host`、`--freestanding` 或检测器运行库同时使用。调用方通过 `--link` 添加的外部代码仍然可能引入额外依赖。
 
-默认构建会包含本机目标。如果开发者已经为 Rust 工具链安装了相应的目标库，还可以将两个 Linux 目标一起编入编译器。开发者可以通过 `EIDOS_RUNTIME_SYSROOT` 指定自定义的目标库目录。
-
-构建脚本会使用 Rust 自带的 `rust-objcopy` 清除 Linux 运行时目标文件中的调试记录。如果工具链没有提供这个工具，脚本会使用 `llvm-objcopy`。开发者可以通过 `LLVM_OBJCOPY` 指定工具路径。因为构建脚本只会处理运行时，所以 `--debug` 仍然会保留 Eidos 程序的调试信息。
-
-我们接下来会在同一个 PowerShell 会话中设置目标列表，然后会检查 AArch64 程序是否依赖动态加载器。
+我们接下来会使用工具包中的 AArch64 运行时对象，并且会检查程序是否依赖动态加载器。
 
 ```powershell
-$env:EIDOS_RUNTIME_TARGETS = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu"
-cargo build --release --locked
 & $compiler build examples/standalone.eidos --standalone --target aarch64-unknown-linux-gnu -o target/standalone-arm64
 llvm-readobj --needed-libs --program-headers target/standalone-arm64
 ```
@@ -268,9 +265,8 @@ llvm-readobj --needed-libs --program-headers target/standalone-arm64
 我们接下来会使用 Clang 的汇编器和 LLD 生成 [AArch64 串口示例](../examples/freestanding/virt/main.eidos)的映像。启动代码会设置栈指针，随后 Eidos 会向串口写入 `Eidos` 和换行符。虚拟机等待中断时，我们可以按下 `Ctrl+C` 结束模拟。
 
 ```powershell
-cargo build --release --locked
 $board = "examples/freestanding/virt"
-& .\target\release\eidosc.exe emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
+& $compiler emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
 clang --target=aarch64-none-elf -c "$board/start.S" -o target/start.o
 ld.lld --no-undefined -T "$board/virt.ld" target/start.o target/boot.o -o target/virt.elf
 llvm-nm --undefined-only target/virt.elf
@@ -293,7 +289,7 @@ cargo test --locked --test freestanding
 
 ```powershell
 $target = "x86_64-unknown-none-elf"
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
 & $compiler emit examples/freestanding/arena.eidos --emit obj --target $target -o target/arena.o
 ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
@@ -332,6 +328,17 @@ let unit = program.compile_llvm(Some("main"), None)?;
 [解析器](../src/parse/mod.rs)和[宏展开器](../src/expand.rs)会产生供[检查器](../src/check/mod.rs)使用的语法树。[解释器](../src/eval/execute.rs)和[直接生成 LLVM IR 的后端](control-flow.md)会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 `compile` 和 `Build::write` 仍然会使用 [Rust 源码后端](../src/native/mod.rs)。[任务清单](../tasklist.md)已经列出了该实现与[获批设计](../design/native.md)之间的差距。
 
 ## 如何运行测试
+
+我们将先把 `EIDOS_SYSROOT` 指向仓库，并且让 `EIDOS_RUNTIME_ROOT` 继续指向独立工具包。测试新功能时，`$compiler` 将指向本轮从源码重建的编译器。[维护回归](../scripts/bootstrap/test_maintenance.py)会直接调用这个编译器。
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+& $compiler check compiler --offline --locked
+python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_fields.py $compiler --samples 3
+```
+
+### 我们怎样复测已弃用的 Rust 实现
 
 完整测试会调用 `rustc`、Clang 和 `llvm-as`。如果 Clang 不在搜索路径中，测试人员可以将 `CLANG` 环境变量设置为可执行文件的路径。因为两个后端的运行时代码都不属于编译器的 Rust 模块，所以我们会单独检查它们的格式。
 

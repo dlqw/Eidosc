@@ -10,10 +10,36 @@ import unittest
 import accept
 import linux
 import linux_cases
-from seed import CASES, require_equal
+import selfhost
+from seed import BINARY, CASES, inventory, require_equal, save
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_sdk_seed_requires_matching_host_and_intact_files(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            compiler = root / BINARY
+            compiler.parent.mkdir()
+            compiler.write_bytes(b"compiler")
+            files = inventory(root)
+
+            def manifest(host):
+                save(root / "manifest.json", dict(format=1, host=host, files=files))
+
+            manifest("aarch64-unknown-linux-gnu")
+            with self.assertRaisesRegex(ValueError, "SDK host"):
+                selfhost.sdk_compiler(root)
+            manifest(selfhost.WINDOWS)
+            self.assertEqual(selfhost.sdk_compiler(root), (compiler, files[BINARY]))
+            compiler.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "SDK integrity"):
+                selfhost.sdk_compiler(root)
+            compiler.unlink()
+            files.clear()
+            manifest(selfhost.WINDOWS)
+            with self.assertRaisesRegex(ValueError, "SDK is missing"):
+                selfhost.sdk_compiler(root)
+
     def test_reject_untrusted_initrd_paths(self):
         fs = linux.Initramfs(io.BytesIO())
         fs.add("seed/eidosc", b"one", 0o100755)

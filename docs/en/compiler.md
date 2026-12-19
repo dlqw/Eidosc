@@ -1,5 +1,7 @@
 # The Eidos 1.1.0 compiler
 
+The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
+
 ## Use the standalone SDK
 
 From the unpacked SDK root, check the compiler sources and build [the readings example](../../examples/readings.eidos). Replace the input path with the location of your copy. Pass `--standalone` to use the runtime objects listed in `manifest.json`. Install LLVM's `opt` and `llc`, plus `ld.lld` on Linux or `lld-link` and the Windows SDK import libraries on Windows.
@@ -41,24 +43,25 @@ The [Windows](../../scripts/bootstrap/selfhost.py) and [Linux](../../scripts/boo
 
 To use the standalone SDK from a different directory, point both `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` at its root. The former locates the standard library and LLVM fragments. The latter locates `manifest.json` and the native runtime objects. The Cargo commands below build the original seed compiler.
 
-## Build the seed compiler
+## Reproduce the deprecated Rust seed compiler
 
-The commands below use PowerShell from the root of a source checkout. The reference environment is Windows x86_64 with MSVC, Rust 1.95.0 and Clang 22. Cargo uses the versions in [Cargo.lock](../../Cargo.lock). By default the seed compiler emits LLVM IR, invokes Clang to produce an object and calls the native linker. Use `--backend rust` for the Rust source backend. Emitting Rust source with `--emit rust` also selects that backend.
+For historical comparisons, run `cargo build --release --locked` at the repository root. The reference environment used Windows x86_64 with MSVC, Rust 1.95.0 and Clang 22. Cargo uses the versions in [Cargo.lock](../../Cargo.lock).
 
 ## Run a source file
 
 Start with [readings.eidos](../../examples/readings.eidos). It applies the same function to a custom type and an array. For a larger project, see [Ion Relay](game-tui.md).
 
-The first command builds the compiler. The next commands check the program, query a type, expand [macros](macros.md) and run the code with both execution paths.
+Set `$sdk` to the absolute path of the unpacked Windows SDK. From the repository root, check the program, query a type, expand [macros](macros.md) and run the code with both execution paths.
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
+$env:EIDOS_SYSROOT = $sdk
+$env:EIDOS_RUNTIME_ROOT = $sdk
 & $compiler check examples/readings.eidos
 & $compiler type examples/readings.eidos --entry calibrate
 & $compiler expand examples/readings.eidos
 & $compiler interpret examples/readings.eidos
-& $compiler run examples/readings.eidos
+& $compiler run examples/readings.eidos --standalone
 ```
 
 `type` prints `i32 -> f(i32) -> f(i32) where Functor(f)`. Both runs print `(42, [3, 7], [42, 43, 44])`. Each standalone source file uses UTF-8 and has access to the [prelude](../../src/prelude.eidos). A single file may declare several modules.
@@ -171,23 +174,17 @@ For the same targets, [fused multiply-add](../../src/llvm/fma.ll) stores the exa
 Run the [synchronization example](../../examples/standalone.eidos) on Windows x64 and inspect a [UDP program](../../examples/async_datagram.eidos). The first command prints `Ok(Ok(("ready", 1, true)))`. Define a normal Eidos `main`. The driver supplies startup and teardown.
 
 ```powershell
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler run examples/standalone.eidos --standalone
 & $compiler build examples/async_datagram.eidos --standalone -o target/datagram.exe
 llvm-readobj --coff-imports target/datagram.exe
 ```
 
-The default mode uses the normal hosted startup. Use `--standalone` for LLVM executables on Windows x64 MSVC and x86_64 or AArch64 Linux. The [build script](../../build.rs) embeds a [no_std Rust runtime](../../runtime/standalone/mod.rs) and startup assembly. Windows links SDK imports with LLD and no default libraries. Linux links a static ELF with direct system calls. Eidos application builds require LLVM tools, with no invocation of rustc. Extra objects passed with `--link` may introduce their own dependencies. Standalone mode owns the host services and excludes custom `@host` implementations, sanitizers and `--freestanding`.
+The default mode uses the normal hosted startup. Use `--standalone` for LLVM executables on Windows x64 MSVC and x86_64 or AArch64 Linux. The compiler selects the [native runtime](../../runtime/native) object for that target from the SDK manifest. Windows links SDK imports with LLD and no default libraries. Linux links a static ELF with direct system calls. Extra objects passed with `--link` may introduce their own dependencies. Standalone mode owns the host services and excludes custom `@host` implementations, sanitizers and `--freestanding`.
 
-The default compiler embeds its host target. Install the Rust libraries for additional targets or point `EIDOS_RUNTIME_SYSROOT` at a matching sysroot.
-
-The compiler build strips debug records from the Linux runtime object with the toolchain's `rust-objcopy` or a local `llvm-objcopy`. Set `LLVM_OBJCOPY` to override the tool path. This step preserves Eidos application debug information produced by `--debug`.
-
-Rebuild the compiler and inspect the Linux program.
+The standalone SDK already contains runtime objects for all three targets. Build and inspect the Linux program.
 
 ```powershell
-$env:EIDOS_RUNTIME_TARGETS = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu"
-cargo build --release --locked
 & $compiler build examples/standalone.eidos --standalone --target aarch64-unknown-linux-gnu -o target/standalone-arm64
 llvm-readobj --needed-libs --program-headers target/standalone-arm64
 ```
@@ -210,9 +207,8 @@ Use `@indirect` or `@vtable` on a private foreign declaration with a `usize` or 
 The [AArch64 example](../../examples/freestanding/virt/main.eidos) boots on QEMU's `virt` machine. A [short assembly entry](../../examples/freestanding/virt/start.S) sets up the stack and calls `ed_boot`. The Eidos board and console modules handle interrupts and serial output. The image needs no allocator, C source, or libc.
 
 ```powershell
-cargo build --release --locked
 $board = "examples/freestanding/virt"
-& .\target\release\eidosc.exe emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
+& $compiler emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
 clang --target=aarch64-none-elf -c "$board/start.S" -o target/start.o
 ld.lld --no-undefined -T "$board/virt.ld" target/start.o target/boot.o -o target/virt.elf
 llvm-nm --undefined-only target/virt.elf
@@ -241,7 +237,7 @@ The [single-threaded allocator](../../examples/freestanding/arena.eidos) supplie
 
 ```powershell
 $target = "x86_64-unknown-none-elf"
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
 & $compiler emit examples/freestanding/arena.eidos --emit obj --target $target -o target/arena.o
 ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
@@ -294,6 +290,17 @@ let unit = program.compile_llvm(Some("main"), None)?;
 The [parser](../../src/parse/mod.rs) and [expander](../../src/expand.rs) prepare the program for checking. The interpreter and LLVM backend use the resulting typed intermediate representation.
 
 ## Test the compiler
+
+Use a compiler rebuilt from the current sources. Keep `EIDOS_RUNTIME_ROOT` pointed at the standalone SDK. For an isolated rebuild from an intact Windows SDK, run `python -B scripts/bootstrap/selfhost.py --sdk $sdk $out` with a new output directory.
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+& $compiler check compiler --offline --locked
+python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_fields.py $compiler --samples 3
+```
+
+### Compatibility checks for the deprecated Rust seed
 
 The full suite invokes `rustc`, Clang and `llvm-as`. If necessary, set `CLANG` to its executable path. Runtime sources outside the compiler's Rust module tree need a separate formatting check.
 
