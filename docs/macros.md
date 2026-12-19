@@ -1,11 +1,11 @@
 # 如何编写表达式宏和局部语法
 
-编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先运行[示例程序](../examples/syntax.eidos)，再检查其中的绑定和求值顺序。
+编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先按照[编译器指南](compiler.md#从源文件运行程序)设置独立工具包的路径，再运行[示例程序](../examples/syntax.eidos)，检查其中的绑定和求值顺序。
 
 ```powershell
-cargo run --locked -- expand examples/syntax.eidos
-cargo run --locked -- interpret examples/syntax.eidos
-cargo run --locked -- run examples/syntax.eidos
+& $compiler expand examples/syntax.eidos
+& $compiler interpret examples/syntax.eidos
+& $compiler run examples/syntax.eidos --standalone
 ```
 
 解释器和原生程序都会输出两行。
@@ -20,9 +20,9 @@ cargo run --locked -- run examples/syntax.eidos
 我们接下来会先查看[分阶段求值的示例](../examples/staged.eidos)，再分别运行解释器和原生程序。
 
 ```powershell
-cargo run --locked -- expand examples/staged.eidos
-cargo run --locked -- interpret examples/staged.eidos
-cargo run --locked -- run examples/staged.eidos
+& $compiler expand examples/staged.eidos
+& $compiler interpret examples/staged.eidos
+& $compiler run examples/staged.eidos --standalone
 ```
 
 编译器会先检查 `addOne` 和 `adjust`。因为 `fixed` 的函数体调用了 `@adjust(scale(20))`，所以编译器会把这次调用展开成 `scale(20) + 1`，并且会检查展开后引用的 `scale`。接下来，编译器在展开 `@fixed(trace(1))` 时会算出偏移量 `41`。程序运行时会先记录一次 `1`，再输出 `(42, 6)`。其中的 `6` 来自运行时对 `scale(3)` 的调用。
@@ -61,7 +61,7 @@ cargo test --locked --test macros --test project
 在[反射示例](../examples/reflection.eidos)中，用户已经为 `Reading` 声明了一个名为 `Constructor` 的构造器。宏在匹配反射结果时会使用 `Reflection.Constructor`，而普通函数仍然会使用用户声明的类型和构造器。标准库的派生器也会保留自己引用的反射声明。
 
 ```powershell
-cargo run --locked -- run examples/reflection.eidos
+& $compiler run examples/reflection.eidos --standalone
 ```
 
 程序会输出 `(Constructor(42), 7, Raw(Expr(5)), Declaration)`。其中的 `42` 来自派生的 `map`。宏先通过反射取得了 `Reading` 的第一个构造器，并且生成了 `Constructor(41)`。随后，运行时程序会把构造器中的值增加一。
@@ -100,8 +100,8 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 我们接下来会先查看[数组推导式示例](../examples/comprehensions.eidos)的展开结果，再运行这个程序。
 
 ```powershell
-cargo run --locked -- expand examples/comprehensions.eidos
-cargo run --locked -- run examples/comprehensions.eidos
+& $compiler expand examples/comprehensions.eidos
+& $compiler run examples/comprehensions.eidos --standalone
 ```
 
 程序将会依次输出三个结果。
@@ -127,8 +127,8 @@ cargo run --locked -- run examples/comprehensions.eidos
 我们接下来会运行[声明宏示例](../examples/derive.eidos)。程序中的 `@derive(autoLabel, Functor)` 会为同一个类型生成两个实例。
 
 ```powershell
-cargo run --locked -- expand examples/derive.eidos
-cargo run --locked -- run examples/derive.eidos
+& $compiler expand examples/derive.eidos
+& $compiler run examples/derive.eidos --standalone
 ```
 
 程序将会打印下面的结果。
@@ -155,6 +155,34 @@ cargo run --locked -- run examples/derive.eidos
 | `Syntax.failField(site, message)` 和 `Syntax.failDeclaration(message)` | 编译器会在字段或声明的位置报告 `E501`。字段位置由构造器的语法对象和从零开始的字段序号共同指定。 |
 
 因为不透明类型只会公开类型名和种类，所以调用方在定义模块之外通过 `Syntax.reflect` 读取其构造器时，编译器会报告 `E401`。构造器模式和直接构造也会接受相同的[权限检查](../src/world.rs)。
+
+## 如何更新记录的字段
+
+当类型只有一个构造器时，程序可以用 `with` 更新一个或多个具名字段。[字段更新示例](../tests/fixtures/record_updates.eidos)已经覆盖了连续更新、泛型字段和提前返回。下面的程序会返回 `(11, 42, 21, 7, 9)`。
+
+```eidos
+@derive(Accessors, Updates)
+Point :: union { Point(x: i32, y: i32) }
+
+main :: () {
+    original := Point(11, 42);
+    moved := original with { y = 7, x = 21 };
+    last := Point.withY(moved, 9);
+    (Point.x(original), Point.y(original), Point.x(moved), Point.y(moved), Point.y(last))
+}
+```
+
+[编译器](../compiler/src/record_update.eidos)会先对原记录求值一次，再按书写顺序对各个新值求值一次，最后按声明顺序构造新记录。如果 `?` 提前返回，程序就会跳过剩余的表达式。原记录和未指定的字段会保留原值。因为 `with` 会直接使用字段声明，所以单独使用这种语法时，类型无需派生任何函数。
+
+至于[更新函数的派生器](../stdlib/derive.eidos)，`@derive(Updates)` 会为每个字段生成一个纯函数。上例中的 `Point.withY` 会依次接收原记录和新的 `y` 值。匿名字段会按位置获得 `withField0` 等函数名。对于 `opaque union`，只有声明模块内部可以直接更新字段或调用派生的更新函数。
+
+| 条件 | 编译器将报告的错误 |
+| --- | --- |
+| 更新列表为空或同一个字段出现多次 | `E001` |
+| 字段没有声明或类型具有多个构造器 | `E101` |
+| 更新改变了记录的字段类型 | `E202` |
+| 调用方无法访问类型的内部表示 | `E401` |
+| 程序对多构造器类型派生了更新函数 | `E501` |
 
 ## 如何派生记录访问器和 JSON 序列化实例
 

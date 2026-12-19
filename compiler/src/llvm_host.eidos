@@ -178,7 +178,7 @@ pub wrappers :: Dict.Map(Text, Text) -> Text -> Text {
 
 pub startup :: Targets.Target -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (target, code) => {
-        _ := Array.tryMap(
+        _ := Array.tryForEach(
             name => Shape.ensure(
                 0,
                 Text.concat(["missing runtime service ", name]),

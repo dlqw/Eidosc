@@ -152,18 +152,15 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
     ) => {
         name := key(Tree.value(n));
         found := Names.lookup(index, Names.Value, Library.moduleName(d), name);
-        (target, symbol) := Option.toResult(
-            Library.fault(d, n, "E502", Text.concat(["unknown macro ", name])),
+        (target, symbol) := Option.toResultElse(
+            fn() { Library.fault(d, n, "E502", Text.concat(["unknown macro ", name])) },
             found
         )?;
         _ := Names.access(d, n, Names.Value, false, target, symbol)?;
-        stage := Option.toResult(
-            Library.fault(
-                d,
-                n,
-                "E502",
-                Text.concat(["unresolved compile-time dependency ", target])
-            ),
+        stage := Option.toResultElse(
+            fn() {
+                Library.fault(d, n, "E502", Text.concat(["unresolved compile-time dependency ", target]))
+            },
             Dict.get(Ir.bodies(m), target)
         )?;
         args := Tree.parts(n);

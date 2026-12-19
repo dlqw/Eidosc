@@ -140,19 +140,19 @@ visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tre
     },
 }
 
-input :: Eval.Site -> Dict.Map(Text, Tree.Node) -> (Text, Value.Data) -> Result(
+input :: Eval.Site -> (Dict.Map(Text, Tree.Node), Text, Value.Data) -> Result(
     Eval.Error,
     Dict.Map(Text, Tree.Node)
 ) {
-    (_, m, (name, Value.Syntax(n))) => Ok(Dict.insert(m, name, n)),
-    (site, _, _) => Err(Eval.fail(site, "E502", "splice requires expression syntax")),
+    (_, (m, name, Value.Syntax(n))) => Ok(Dict.insert(m, name, n)),
+    (site, _) => Err(Eval.fail(site, "E502", "splice requires expression syntax")),
 }
 
 pub instantiate :: Eval.Invocation -> Eval.State -> Eval.Site -> Text -> Tree.Node -> Array(Text) -> Array(
     Value.Data
 ) -> Result(Eval.Error, (Eval.State, Tree.Node)) {
     (inv, state, site, prefix, node, names, args) => {
-        inputs := Array.tryFold(input(site), Dict.empty(), Array.zip(names, args))?;
+        inputs := Array.tryFold2(input(site), Dict.empty(), names, args)?;
         index := match {
             (Eval.Invocation(i, _, _, _, _, _)) => i,
         }(inv);

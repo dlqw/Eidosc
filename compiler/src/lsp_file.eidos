@@ -189,7 +189,7 @@ record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
                 // function. Keep its name and token from the original union.
                 projections := Names.accessors(
                     node,
-                    filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node))
+                    Tree.variants(node)
                 );
                 declared := fold(
                     match {

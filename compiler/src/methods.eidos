@@ -24,8 +24,7 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
 
 interfaces :: Library.Decl -> Result(Driver.Failure, ()) {
     (d) => {
-        _ := Array.tryMap(interface(d), Catalog.methods(d))?;
-        Ok(())
+        Array.tryForEach(interface(d), Catalog.methods(d))
     },
 }
 
@@ -137,7 +136,7 @@ implementation :: Catalog.World -> bool -> (Expand.Pass, Array((Text, Typed.Defi
         d := Instances.decl(item);
         _ := Regions.validate(world, d)?;
         proto := Instances.protocolDecl(world, Ty.className(Instances.head(item))) orelse d;
-        functions := filter(x => Tree.form(x) == Tree.Function, Tree.parts(Library.node(d)));
+        functions := Tree.childrenOf(Tree.Function, Library.node(d));
         Array.tryFold(method(world, item, proto), acc, functions)
     },
 }
@@ -150,7 +149,7 @@ pub validate :: Expand.Pass -> Catalog.World -> bool -> Result(
         methods := match {
             (Kinds.Environment(_, protos)) => Dict.values(protos),
         }(Catalog.kinds(world));
-        _ := Array.tryMap(interfaces, methods)?;
+        _ := Array.tryForEach(interfaces, methods)?;
         Array.tryFold(implementation(world, withLibrary), (pass, []), Catalog.instances(world))
     },
 }

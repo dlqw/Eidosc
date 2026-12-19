@@ -208,7 +208,7 @@ expression :: RustTypes.Context -> usize -> Ir.Callee -> Array(Ty.Type) -> Ty.Ty
                 RustData.construct(ctx, out, k, values)
             ),
             (_) if (Text.startsWith("Int.", k)) => RustNumber.operation(ctx, at, k, first, out),
-            (_) if (k == "fma" || Text.startsWith("checked", k) || Text.startsWith("saturating", k)) => Ok(
+            (_) if (Library.numeric(k)) => Ok(
                 RustNumber.arithmetic(ctx, k, first)
             ),
             (_) if (k == "Memory.rawReserve" || k == "Memory.rawRelease") => Err(

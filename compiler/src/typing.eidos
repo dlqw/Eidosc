@@ -7,7 +7,8 @@ pub Fact :: union {
     Propagated(Tree.Node, Ty.Type),
     Instance(usize, Ty.Type),
     Explicit(Ty.Type, Ty.Type),
-    Expansion(usize, Tree.Node, Expand.Budget)
+    Expansion(usize, Tree.Node, Expand.Budget),
+    Rewrite(usize, Tree.Node)
 }
 
 pub State :: union {

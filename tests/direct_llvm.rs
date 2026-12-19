@@ -2320,6 +2320,26 @@ fn indexed_fallible_traversals_account_for_the_intermediate_array() {
 }
 
 #[test]
+fn fallible_visitors_do_not_build_output_or_pair_arrays() {
+    let src = r#"
+        visit :: i32 -> Result(Text,i32) { (x) => Ok(x+1) }
+        add :: (i32,i32,i32) -> Result(Text,i32) {
+            ((s,x,y)) => Ok(s + x - y),
+        }
+        main :: () {
+            xs := range(0,100000);
+            a := Array.tryForEach(visit,xs);
+            b := Array.tryFold2(add,42,xs,xs);
+            (a,b,Array.get(xs,99999))
+        }
+    "#;
+    assert_eq!(
+        measured(src, Some(1), None),
+        "(Ok(()), Ok(42), Some(99999))\n"
+    );
+}
+
+#[test]
 fn array_try_map_uses_one_result_buffer_and_constant_stack_space() {
     let src = r#"
         inc :: i32 -> Result(Text,i32) { (x) => Ok(x+1) }

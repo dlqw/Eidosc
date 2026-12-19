@@ -30,7 +30,7 @@ domain :: Catalog.World -> Ir.Body -> Dict.Map(usize, Text) -> usize -> Ir.Test 
     (w, body, paths, _, Ir.Tag(tag), r) => match {
         (None) => Err(Ir.bad(body, "unknown variant domain")),
         (Some(d)) => {
-            vs := filter(v => Tree.form(v) == Tree.Variant, Tree.parts(Library.node(d)));
+            vs := Tree.variants(Library.node(d));
             ids := Array.mapIndexed(fn(i, _) { i }, vs);
             keys := map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), vs);
             found := Array.find(i => Array.get(keys, i) == Some(tag), ids);

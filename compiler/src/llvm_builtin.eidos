@@ -150,12 +150,7 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 Ir.Invalid(0, Text.concat([key, " requires an operating system target"]))
             ),
             (_) if (Text.startsWith("Int.", key)) => LlvmInteger.emit(f, code),
-            (_) if (
-                key == "fma" || Text.startsWith("saturating", key) || Text.startsWith(
-                    "checked",
-                    key
-                )
-            ) => LlvmNumeric.emit(f, code),
+            (_) if (Library.numeric(key)) => LlvmNumeric.emit(f, code),
             (_) if (Array.any(x => x == key, ["show", "print", "println", "trace"])) => display(
                 f,
                 code

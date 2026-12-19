@@ -43,6 +43,7 @@ qualify :: Tree.Node -> Tree.Node {
                 "Implementation",
                 "Variant",
                 "Projections",
+                "Replacements",
                 "ParameterKind"
             ]
         )

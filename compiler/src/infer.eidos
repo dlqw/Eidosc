@@ -779,6 +779,7 @@ expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
                 call(scope, next, node, callee, Array.drop(1, items), start)
             },
             (Tree.MethodCall) => method(scope, state, node),
+            (Tree.Update) => RecordUpdate.check(scope, state, node),
             (Tree.Block) => {
                 n := Array.size(items) - 1;
                 (inner, next) := Array.tryFold(binding, (scope, state), Array.take(n, items))?;

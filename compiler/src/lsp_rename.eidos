@@ -61,15 +61,15 @@ identity :: LspFile.File -> (Text, Text, usize) {
     }(LspFile.unit(file)),
 }
 
-compare :: LspSymbols.Index -> LspSymbols.Index -> () -> (LspFile.File, LspFile.File) -> Result(
+compare :: LspSymbols.Index -> LspSymbols.Index -> ((), LspFile.File, LspFile.File) -> Result(
     Text,
     ()
 ) {
-    (before, after, (), (left, right)) if (identity(left) == identity(right)) => {
+    (before, after, ((), left, right)) if (identity(left) == identity(right)) => {
         _ := Array.tryFold(token(before, after, left, right), 0, LspFile.words(left))?;
         Ok(())
     },
-    (_, _, _, _) => Err("rename would change source structure"),
+    (_, _, _) => Err("rename would change source structure"),
 }
 
 check :: LspSymbols.Index -> Editor.Snapshot -> Array(Project.Unit) ->{IO} Result(Text, ()) {
@@ -80,7 +80,7 @@ check :: LspSymbols.Index -> Editor.Snapshot -> Array(Project.Unit) ->{IO} Resul
         result := Result.mapError(Driver.describe, Editor.analyze(project))?;
         files := Array.mapIndexed(LspFile.index, units);
         after := LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result)), files)?);
-        Array.tryFold(compare(before, after), (), Array.zip(Navigation.files(before), files))
+        Array.tryFold2(compare(before, after), (), Navigation.files(before), files)
     },
 }
 

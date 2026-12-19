@@ -47,12 +47,9 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(
                 a,
                 b
             ),
-            (_) if (
-                name == "fma" || Text.startsWith("checked", name) || Text.startsWith(
-                    "saturating",
-                    name
-                )
-            ) => Ok((state, Result.mapError(Eval.fault(site), Scalar.numeric(name, out, a, b, c))?)),
+            (_) if (Library.numeric(name)) => Ok(
+                (state, Result.mapError(Eval.fault(site), Scalar.numeric(name, out, a, b, c))?)
+            ),
             ("show") => {
                 (after, text) := Eval.format(ctx, site, state, a)?;
                 Ok((after, Value.String(text)))

@@ -203,6 +203,22 @@ begin :: usize -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     },
 }
 
+assignment :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (name, op) := Tree.identifier(p)?;
+        start := Tree.expect(op, "=")?;
+        (rhs, rest) := expression(start)?;
+        Ok((Tree.make(Tree.Assignment, p, rest, Tree.value(name), [rhs]), rest))
+    },
+}
+
+distinct :: Set.Set(Text) -> Tree.Node -> Result(Tree.Fault, Set.Set(Text)) {
+    (seen, item) if (Set.contains(seen, Tree.value(item))) => Err(
+        Tree.Fault(Tree.start(item), "E001", "duplicate field in update")
+    ),
+    (seen, item) => Ok(Set.insert(seen, Tree.value(item))),
+}
+
 suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
@@ -228,6 +244,18 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
                 fold(Array.append, [lhs], args)
             );
             suffix(first, node, rest, minimum, compared)
+        },
+        ("with") => {
+            start := Tree.expect(Tree.advance(p), "{")?;
+            (edits, rest) := Tree.list(assignment, "}", start)?;
+            match {
+                (true) => Err(Tree.failure(p, "expected a field in update")),
+                (false) => {
+                    _ := Array.tryFold(distinct, Set.empty(), edits)?;
+                    node := Tree.make(Tree.Update, p, rest, "", fold(Array.append, [lhs], edits));
+                    suffix(first, node, rest, minimum, compared)
+                },
+            }(Array.isEmpty(edits))
         },
         ("?") => {
             rest := Tree.advance(p);

@@ -232,7 +232,7 @@ pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) ->
 ) {
     (layout, m, defs) => {
         names := Set.toArray(TailCalls.roots(defs, "noalloc"));
-        _ := Array.tryMap(
+        _ := Array.tryForEach(
             fn(name) {
                 d := Option.toResult(
                     TailCalls.fail(defs, name, 0, "E601", "missing allocation contract"),

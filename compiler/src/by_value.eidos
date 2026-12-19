@@ -10,8 +10,8 @@ Bindings :: union {
     )
 }
 
-bind :: usize -> Bindings -> (Tree.Node, Ty.Type) -> Result(Driver.Failure, Bindings) {
-    (id, Bindings(scope, state, lets, args, types), (arg, t)) => {
+bind :: usize -> (Bindings, Tree.Node, Ty.Type) -> Result(Driver.Failure, Bindings) {
+    (id, (Bindings(scope, state, lets, args, types), arg, t)) => {
         name := Text.concat(["#argument", show(id), ".", show(Array.size(lets))]);
         local := Tree.Node(Tree.Variable, Tree.start(arg), Tree.end(arg), name, []);
         pat := Tree.Node(Tree.Bind, Tree.start(arg), Tree.end(arg), name, []);
@@ -131,10 +131,11 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
             (Expand.Budget(id, count, bytes)) => {
                 cost := 3 * Array.size(args);
                 budget := Expand.Budget(id, count + cost, bytes);
-                bindings := Array.tryFold(
+                bindings := Array.tryFold2(
                     bind(id),
                     Bindings(scope, checked, [], [], Dict.empty()),
-                    Array.zip(args, inputs)
+                    args,
+                    inputs
                 )?;
                 run(Expand.Engine(index, m, world), n, depth, out, budget, bindings)
             },
@@ -143,7 +144,7 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
 }
 
 replace :: Dict.Map(usize, Tree.Node) -> Tree.Node -> Tree.Node {
-    (items, n) if (Tree.form(n) == Tree.TypedCall) => match {
+    (items, n) if (Tree.form(n) == Tree.TypedCall || Tree.form(n) == Tree.Update) => match {
         (Some(block)) => replace(items, block),
         (None) => n,
     }(Dict.get(items, Tree.start(n))),
@@ -167,6 +168,7 @@ pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Res
         items := fold(
             match {
                 (m, Typing.Expansion(at, x, _)) => Dict.insert(m, at, x),
+                (m, Typing.Rewrite(at, x)) => Dict.insert(m, at, x),
                 (m, _) => m,
             },
             Dict.empty(),

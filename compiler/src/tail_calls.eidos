@@ -87,16 +87,16 @@ member :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text) -> D
     Ir.Body
 ) -> Text -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
     (layout, defs, group, bs, key) => match {
-        (Some(Ir.Body(at, sig, n, t, ts, blocks, schemes, _, names))) => {
-            body := Ir.Body(at, sig, n, t, ts, blocks, schemes, Set.empty(), names);
+        (Some(original)) => {
+            body := Ir.withTails(original, Set.empty());
             tails := Array.tryFold(
                 fn(xs, b) {
                     Array.tryFold(instruction(layout, defs, group, key, body, b), xs, Ir.code(b))
                 },
                 Set.empty(),
-                blocks
+                Ir.blocks(body)
             )?;
-            Ok(Dict.insert(bs, key, Ir.Body(at, sig, n, t, ts, blocks, schemes, tails, names)))
+            Ok(Dict.insert(bs, key, Ir.withTails(body, tails)))
         },
         (None) => Err(fail(defs, key, 0, "E610", "missing recursive body")),
     }(Dict.get(bs, key)),

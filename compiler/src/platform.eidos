@@ -51,7 +51,7 @@ pub validate :: Tree.Node -> Ty.Type -> Result(Text, ()) {
     }(
         Tree.form(node) == Tree.Foreign && Library.has(Tree.Public, node) == false && Array.isEmpty(
             Boundary.args(node, "platform")
-        ) && Array.size(filter(x => Tree.form(x) == Tree.Attribute, Tree.parts(node))) == 1 && signature(
+        ) && Array.size(Tree.childrenOf(Tree.Attribute, node)) == 1 && signature(
             Tree.value(node)
         ) == Some(Ty.render(t))
     ),

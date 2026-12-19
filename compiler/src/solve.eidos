@@ -328,10 +328,11 @@ parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
             (_, _) if (a == b) => Ok(Pending(s, pairs)),
             (Ty.Var(i), _) => Ok(Pending(link(s, i, b)?, pairs)),
             (_, Ty.Var(i)) => Ok(Pending(link(s, i, a)?, pairs)),
-            (Ty.Tuple(xs), Ty.Tuple(ys)) if (Array.size(xs) == Array.size(ys)) => Array.tryFold(
-                parts,
+            (Ty.Tuple(xs), Ty.Tuple(ys)) if (Array.size(xs) == Array.size(ys)) => Array.tryFold2(
+                match { ((current, x, y)) => parts(current, (x, y)), },
                 Pending(s, pairs),
-                Array.zip(xs, ys)
+                xs,
+                ys
             ),
             (Ty.Apply(Ty.Name(head), x), Ty.Name(name)) if (width(name, head)) => parts(
                 Pending(s, pairs),

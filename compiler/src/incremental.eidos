@@ -42,7 +42,7 @@ interface :: Library.Decl -> Interface {
 }
 
 staged :: Tree.Node -> bool {
-    (node) => Tree.form(node) == Tree.MacroCall || Array.any(staged, Tree.parts(node)),
+    (node) => Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.MacroCall, node),
 }
 
 changed :: Dict.Map(Text, Entry) -> Library.Decl -> Option(Text) {

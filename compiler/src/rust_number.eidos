@@ -102,23 +102,13 @@ pub negate :: RustTypes.Context -> Ty.Type -> Text -> Text {
 // result for checked SIMD arithmetic succeeds only when every lane fits.
 pub arithmetic :: RustTypes.Context -> Text -> Ty.Type -> Text {
     (ctx, key, t) => {
-        checked := Text.startsWith("checked", key);
+        (operation, checked) := Library.operation(key);
+        (op, _) := Library.opcode(operation);
         method := match {
-            ("fma") => "mul_add",
-            (_) => Text.concat(
-                [
-                    match {
-                        (true) => "checked_",
-                        (false) => "saturating_",
-                    }(checked),
-                    match {
-                        (_) if (Text.endsWith("Add", key)) => "add",
-                        (_) if (Text.endsWith("Sub", key)) => "sub",
-                        (_) => "mul",
-                    }(key)
-                ]
-            ),
-        }(key);
+            (Library.Fused) => op,
+            (_) if (checked) => Text.concat(["checked_", op]),
+            (_) => Text.concat(["saturating_", op]),
+        }(operation);
         match {
             ("Simd") if (checked) => Text.concat(
                 [
@@ -127,9 +117,9 @@ pub arithmetic :: RustTypes.Context -> Text -> Ty.Type -> Text {
                     "(y.0[i])?;} Some(r)})()"
                 ]
             ),
-            ("Simd") if (key == "fma") => "Simd::from_fn(|i|x.0[i].mul_add(y.0[i],z.0[i]))",
+            ("Simd") if (operation == Library.Fused) => "Simd::from_fn(|i|x.0[i].mul_add(y.0[i],z.0[i]))",
             ("Simd") => Text.concat(["x.zip(y,|a,b|a.", method, "(b))"]),
-            (_) if (key == "fma") => "x.mul_add(y,z)",
+            (_) if (operation == Library.Fused) => "x.mul_add(y,z)",
             (_) => Text.concat(["x.", method, "(y)"]),
         }(Ty.root(t))
     },

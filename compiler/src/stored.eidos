@@ -84,7 +84,7 @@ visit :: Catalog.World -> Ty.Type -> Graph -> Ty.Type -> Result(Error, Graph) {
 process :: Catalog.World -> Graph -> (Ty.Type, Array(usize)) -> Result(Error, Graph) {
     (world, g, (owner, _)) => match {
         (Some(d)) => {
-            variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d)));
+            variants := Tree.variants(Library.node(d));
             items := Array.flatMap(Constraints.fields(d, owner), variants);
             Array.tryFold(visit(world, owner), g, items)
         },
@@ -148,7 +148,7 @@ walk :: Catalog.World -> Ty.Type -> List(Ty.Type) -> Array(Ty.Type) -> Result(Er
             (Ty.Tuple(items), _) => items,
             (Ty.Apply(Ty.Name("Array"), x), _) => [x],
             (_, Some(d)) => {
-                variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d)));
+                variants := Tree.variants(Library.node(d));
                 Array.flatMap(Constraints.fields(d, t), variants)
             },
             (_, None) => [],

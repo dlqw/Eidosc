@@ -56,7 +56,7 @@ store :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text
         index := Location.join(folder, "index.json")?;
         bundle := Location.join(folder, Text.concat([version, ".json"]))?;
         guard := Location.join(folder, ".lock")?;
-        _ := Array.tryMap(protect(inputs), [guard, index, bundle])?;
+        _ := Array.tryForEach(protect(inputs), [guard, index, bundle])?;
         Result.mapError(
             e => Location.error(guard, show(e)),
             File.withExclusive(guard, fn() { publish(name, version, text, index, bundle) })

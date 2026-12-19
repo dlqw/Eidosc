@@ -235,12 +235,14 @@ compute :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data -> Result(
     (name, t, a, b, _) => {
         x := Value.integer(a);
         y := Value.integer(b);
+        (operation, checked) := Library.operation(name);
         n := match {
-            (_) if (Text.endsWith("Add", name)) => BigInt.add(x, y),
-            (_) if (Text.endsWith("Sub", name)) => BigInt.subtract(x, y),
-            (_) => BigInt.multiply(x, y),
-        }(name);
-        Ok(limit(Text.startsWith("checked", name), t, n))
+            (Library.Add) => Ok(BigInt.add(x, y)),
+            (Library.Subtract) => Ok(BigInt.subtract(x, y)),
+            (Library.Multiply) => Ok(BigInt.multiply(x, y)),
+            (_) => Err("invalid integer operation"),
+        }(operation)?;
+        Ok(limit(checked, t, n))
     },
 }
 
@@ -269,10 +271,11 @@ pub numeric :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data -> Resu
             ),
             (t) => compute(name, t, a, b, c),
         }(payload(out))?;
+        (_, checked) := Library.operation(name);
         match {
             (true, _) => Ok(Value.optional(result)),
             (false, Some(x)) => Ok(x),
             (_, _) => Err("missing arithmetic result"),
-        }(Text.startsWith("checked", name), result)
+        }(checked, result)
     },
 }

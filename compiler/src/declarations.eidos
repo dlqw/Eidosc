@@ -67,10 +67,7 @@ fieldNames :: Array(Tree.Node) -> usize -> Array(Text) -> Result(Tree.Fault, ())
     (fields, i, names) => match {
         (None) => Ok(()),
         (Some(item)) => {
-            name := match {
-                ("") => Text.concat(["field", show(i)]),
-                (s) => s,
-            }(Tree.value(item));
+            name := Tree.fieldName(i, item);
             match {
                 (true) => Err(Tree.Fault(Tree.start(item), "E001", "duplicate field name")),
                 (false) => fieldNames(fields, i + 1, Array.append(names, name)),

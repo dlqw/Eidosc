@@ -67,7 +67,7 @@ variant :: Library.Decl -> Ty.Type -> Tree.Node -> Tree.Node -> Value.Data {
 
 variants :: Library.Decl -> Tree.Node -> Ty.Type -> Value.Data {
     (d, origin, t) => {
-        cases := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d)));
+        cases := Tree.variants(Library.node(d));
         SyntaxValues.list(map(variant(d, t, origin), cases))
     },
 }
@@ -150,10 +150,7 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
         (member, index) := position(inv, site, a)?;
         at := Tree.start(member);
         match {
-            ("Syntax.fieldName") => match {
-                ("") => Ok(Value.String(Text.concat(["field", show(index)]))),
-                (s) => Ok(Value.String(s)),
-            }(Tree.value(member)),
+            ("Syntax.fieldName") => Ok(Value.String(Tree.fieldName(index, member))),
             ("Syntax.failField") => Err(Eval.Error("#field", at, "E501", Value.raw(b))),
             ("Syntax.atField") => {
                 expr := SyntaxValues.expect(site, b)?;

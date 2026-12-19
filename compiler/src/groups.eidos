@@ -278,7 +278,7 @@ solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
 ) {
     (Resolve.Program(index, decls, pass), withLibrary, previous) => {
         world := Instances.validate(Catalog.build(Resolve.Program(index, decls, pass))?)?;
-        _ := Array.tryMap(Boundary.validate(world), decls)?;
+        _ := Array.tryForEach(Boundary.validate(world), decls)?;
         functions := filter(
             d => Library.executable(d, withLibrary) && Tree.form(Library.node(d)) == Tree.Function,
             decls

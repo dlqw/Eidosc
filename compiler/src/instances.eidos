@@ -79,7 +79,7 @@ insert :: Catalog.World -> Array(Catalog.Instance) -> Catalog.Instance -> Result
                 expected := map(Tree.value, Catalog.methods(p));
                 actual := map(
                     Tree.value,
-                    filter(x => Tree.form(x) == Tree.Function, Tree.parts(node))
+                    Tree.childrenOf(Tree.Function, node)
                 );
                 match {
                     (true) => Ok(Array.append(items, item)),
@@ -175,8 +175,7 @@ dependencies :: Array(Catalog.Instance) -> Dict.Map(Text, usize) -> Catalog.Inst
 ) {
     (items, groups, item) => match {
         (Catalog.Instance(_, _, bs)) => {
-            _ := Array.tryMap(require(items, groups, item), bs)?;
-            Ok(())
+            Array.tryForEach(require(items, groups, item), bs)
         },
     }(item),
 }
@@ -189,7 +188,7 @@ pub validate :: Catalog.World -> Result(Driver.Failure, Catalog.World) {
         );
         items := Array.tryFold(insert(world), [], fold(Array.append, user, base))?;
         groups := Components.index(fold(edges(items), Dict.empty(), items));
-        _ := Array.tryMap(dependencies(items, groups), items)?;
+        _ := Array.tryForEach(dependencies(items, groups), items)?;
         match {
             (Catalog.World(names, types, _, env)) => Ok(Catalog.World(names, types, items, env)),
         }(world)

@@ -59,8 +59,8 @@ constructor :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Result(
     },
 }
 
-introduce :: Env -> (Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
-    (Env(scope, initial, seen), (node, t)) => {
+introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
+    ((Env(scope, initial, seen), node, t)) => {
         name := Tree.value(node);
         state := Typing.fact(initial, node, t);
         match {
@@ -80,10 +80,11 @@ introduce :: Env -> (Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
                     (Tree.TuplePattern) => tuple(scope, node, state, t),
                     (_) => constructor(scope, node, state, t),
                 }(form)?;
-                Array.tryFold(
+                Array.tryFold2(
                     introduce,
                     Env(scope, next, seen),
-                    Array.zip(Tree.parts(node), fields)
+                    Tree.parts(node),
+                    fields
                 )
             },
         }(Tree.form(node))
@@ -98,7 +99,7 @@ pub bind :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Tree.Node) -> Arr
         Typing.fail(scope, node, "E101", "inconsistent number of patterns")
     ),
     (scope, state, _, patterns, types) => {
-        env := Array.tryFold(introduce, Env(scope, state, []), Array.zip(patterns, types))?;
+        env := Array.tryFold2(introduce, Env(scope, state, []), patterns, types)?;
         match {
             (Env(inner, next, _)) => Ok((inner, next)),
         }(env)
@@ -122,7 +123,7 @@ cases :: Catalog.World -> Ty.Type -> Tree.Node -> Array(Case) {
     ),
     (world, t, _) => match {
         (Some(decl)) => {
-            variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(decl)));
+            variants := Tree.variants(Library.node(decl));
             map(
                 v => Case(
                     Tree.Node(

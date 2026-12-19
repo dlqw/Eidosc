@@ -153,6 +153,33 @@ privateBuiltin :: Text -> bool {
     ),
 }
 
+// All three execution paths use this closed set. A new checked* primitive
+// must never silently become a multiplication because of its prefix.
+pub Numeric :: union { Add, Subtract, Multiply, Fused, Other }
+
+pub operation :: Text -> (Numeric, bool) {
+    ("checkedAdd") => (Add, true),
+    ("saturatingAdd") => (Add, false),
+    ("checkedSub") => (Subtract, true),
+    ("saturatingSub") => (Subtract, false),
+    ("checkedMul") => (Multiply, true),
+    ("saturatingMul") => (Multiply, false),
+    ("fma") => (Fused, false),
+    (_) => (Other, false),
+}
+
+pub numeric :: Text -> bool {
+    (name) => operation(name) != (Other, false),
+}
+
+pub opcode :: Numeric -> (Text, Text) {
+    (Add) => ("add", "+"),
+    (Subtract) => ("sub", "-"),
+    (Multiply) => ("mul", "*"),
+    (Fused) => ("mul_add", "fma"),
+    (Other) => ("", ""),
+}
+
 arithmetic :: () => [
     "checkedAdd: a -> a -> Option(a) where Integer(a)",
     "checkedSub: a -> a -> Option(a) where Integer(a)",

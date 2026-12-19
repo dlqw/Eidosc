@@ -1,0 +1,89 @@
+// Lower to one immediate match. Its arguments evaluate in source order,
+// but the result constructor takes its arguments in declaration order.
+variant :: Typing.Scope -> Tree.Node -> Ty.Type -> Result(Driver.Failure, (Text, Tree.Node)) {
+    (scope, node, ty) => {
+        invalid := Typing.fail(scope, node, "E101", "update requires a single constructor");
+        d := Option.toResult(invalid, Catalog.data(Typing.world(scope), Ty.root(ty)))?;
+        cases := Tree.variants(Library.node(d));
+        v := Option.toResult(invalid, Array.get(cases, 0))?;
+        tag := Project.qualify(Library.moduleName(d), Tree.value(v));
+        _ := Names.access(
+            Typing.decl(scope), node, Names.Value, false, tag, Names.Symbol(d, v, Names.exported(d))
+        )?;
+        match {
+            (1) => Ok((tag, v)),
+            (_) => Err(invalid),
+        }(Array.size(cases))
+    },
+}
+
+// Synthetic siblings share a source span. Give each its own high bits for
+// Typed.typeOf while keeping the original byte bounds for diagnostics.
+site :: Tree.Node -> usize -> Tree.Form -> Text -> Array(Tree.Node) -> Tree.Node {
+    (n, slot, form, name, xs) => Tree.Node(
+        form, Tree.start(n), Tree.end(n) + 4294967296 * slot, name, xs
+    ),
+}
+
+pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node) => {
+        base := Kind.child(node, 0);
+        (first, raw) := Infer.value(scope, state, base)?;
+        ty := Typing.resolve(first, raw);
+        (tag, v) := variant(scope, node, ty)?;
+        fields := Tree.parts(v);
+        edits := Array.drop(1, Tree.parts(node));
+        _ := Array.tryForEach(
+            fn(edit) {
+                name := Tree.value(edit);
+                match {
+                    (true) => Ok(()),
+                    (false) => Err(Typing.fail(scope, edit, "E101", Text.concat(["unknown field ", name]))),
+                }(Array.any(f => Tree.value(f) == name, fields))
+            },
+            edits
+        )?;
+        changed := fold(Set.insert, Set.empty(), map(Tree.value, edits));
+        key := fn(i, f) {
+            match {
+                (true) => Text.concat(["#new.", Tree.value(f)]),
+                (false) => Text.concat(["#old.", show(i)]),
+            }(Set.contains(changed, Tree.value(f)))
+        };
+        original := Array.mapIndexed(
+            fn(i, f) {
+                name := match {
+                    (true) => "_",
+                    (false) => key(i, f),
+                }(Set.contains(changed, Tree.value(f)));
+                site(node, i + 1, Tree.Bind, name, [])
+            },
+            fields
+        );
+        values := Array.mapIndexed(fn(i, f) { site(node, i + 1, Tree.Variable, key(i, f), []) }, fields);
+        replacements := map(
+            e => site(e, 0, Tree.Bind, Text.concat(["#new.", Tree.value(e)]), []),
+            edits
+        );
+        make := site(node, 0);
+        pattern := make(Tree.Constructor, tag, original);
+        args := make(Tree.ArgumentList, "", fold(Array.append, [pattern], replacements));
+        ctor := make(Tree.Variable, tag, []);
+        result := make(Tree.Call, "", fold(Array.append, [ctor], values));
+        body := make(Tree.Lambda, "", [make(Tree.Branch, "", [args, result])]);
+        source := "#record";
+        local := make(Tree.Bind, source, []);
+        read := site(node, Array.size(fields) + 1, Tree.Variable, source, []);
+        inputs := map(e => Kind.child(e, 0), edits);
+        call := site(node, 1, Tree.Call, "", fold(Array.append, [body, read], inputs));
+        inner := Typing.define(scope, source, Typing.Mono(ty));
+        (next, actual) := Infer.value(inner, Typing.fact(first, local, ty), call)?;
+        checked := Typing.unify(scope, node, next, ty, actual)?;
+        block := make(Tree.Block, "", [make(Tree.Let, "", [local, base]), call]);
+        rewritten := Typing.note(checked, Typing.Rewrite(Tree.start(node), block));
+        Ok((Typing.fact(rewritten, block, ty), ty))
+    },
+}

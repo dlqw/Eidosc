@@ -132,6 +132,15 @@ pub replace :: Body -> Array(Block) -> Body {
     (Body(i, t, n, out, ts, _, ss, rs, names), bs) => Body(i, t, n, out, ts, bs, ss, rs, names),
 }
 
+pub withTails :: Body -> Set.Set(usize) -> Body {
+    (Body(i, t, n, out, ts, bs, ss, _, names), tails) => Body(i, t, n, out, ts, bs, ss, tails, names),
+}
+
+// Keep register types and the rewritten blocks in the same update.
+pub withTypesAndBlocks :: Body -> Array(Ty.Type) -> Array(Block) -> Body {
+    (Body(i, t, n, out, _, _, ss, rs, names), ts, bs) => Body(i, t, n, out, ts, bs, ss, rs, names),
+}
+
 pub ty :: Body -> usize -> Ty.Type {
     (body, r) => Array.get(types(body), r) orelse Ty.Hole,
 }

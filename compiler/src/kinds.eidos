@@ -127,9 +127,8 @@ pub dynamic :: Environment -> Text -> Result(Text, ()) {
             "dynamic protocol requires a receiver of kind Type"
         ),
         (Some(decl)) => {
-            methods := filter(x => Tree.form(x) == Tree.Method, Tree.parts(Library.node(decl)));
-            _ := Array.tryMap(dynamicMethod(Tree.value(parameter(decl))), methods)?;
-            Ok(())
+            methods := Tree.childrenOf(Tree.Method, Library.node(decl));
+            Array.tryForEach(dynamicMethod(Tree.value(parameter(decl))), methods)
         },
     }(Dict.get(protos, name)),
 }
@@ -237,7 +236,7 @@ checkFields :: Environment -> Kind.Solver -> Library.Decl -> Result(Driver.Failu
         names := params(node);
         ctor := lookup(env, Library.key(decl)) orelse Kind.Type;
         (vars, _) := fold(assign, (Dict.empty(), ctor), names);
-        variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node));
+        variants := Tree.variants(node);
         fields := map(x => Kind.child(x, 0), Array.flatMap(Tree.parts, variants));
         scope := Array.tryFold(check(Context(env, decl), Kind.Type), Scope(s, vars), fields)?;
         match {
@@ -325,28 +324,25 @@ declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
         ctx := Context(env, decl);
         match {
             (Tree.Protocol) => {
-                methods := filter(x => Tree.form(x) == Tree.Method, Tree.parts(node));
+                methods := Tree.childrenOf(Tree.Method, node);
                 initial := Scope(
                     Kind.empty(),
                     Dict.insert(Dict.empty(), Tree.value(parameter(decl)), protocolKind(decl))
                 );
-                _ := Array.tryMap(signature(ctx, initial), methods)?;
-                Ok(())
+                Array.tryForEach(signature(ctx, initial), methods)
             },
             (Tree.Instance) => {
                 scope := bound(ctx, empty(), Kind.child(node, 0))?;
                 outer := signature(ctx, scope, node)?;
-                methods := filter(x => Tree.form(x) == Tree.Function, Tree.parts(node));
-                _ := Array.tryMap(signature(ctx, outer), methods)?;
-                Ok(())
+                methods := Tree.childrenOf(Tree.Function, node);
+                Array.tryForEach(signature(ctx, outer), methods)
             },
             (_) => {
                 outer := signature(ctx, empty(), node)?;
-                _ := Array.tryMap(
+                Array.tryForEach(
                     annotations(ctx, outer),
-                    filter(x => Tree.form(x) == Tree.Branch, Tree.parts(node))
-                )?;
-                Ok(())
+                    Tree.childrenOf(Tree.Branch, node)
+                )
             },
         }(Tree.form(node))
     },
@@ -355,7 +351,7 @@ declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
 pub validate :: Resolve.Program -> Result(Driver.Failure, Environment) {
     (Resolve.Program(_, decls, _)) => {
         env := infer(decls)?;
-        _ := Array.tryMap(declaration(env), decls)?;
+        _ := Array.tryForEach(declaration(env), decls)?;
         Ok(env)
     },
 }

@@ -19,7 +19,7 @@ cleanup :: Text ->{IO} Result(Driver.Failure, ()) {
             e => Driver.Failure(1, Location.error(dir, show(e))),
             Directory.list(dir)
         )?;
-        _ := Array.tryMap(
+        _ := Array.tryForEach(
             fn(name) {
                 path := Text.concat([dir, "/", name]);
                 Result.mapError(

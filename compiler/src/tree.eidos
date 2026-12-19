@@ -52,6 +52,8 @@ pub Form :: union {
     Lambda,
     Call,
     MethodCall,
+    Update,
+    Assignment,
     Infix,
     Try,
     Negate,
@@ -76,6 +78,66 @@ pub parts :: Node -> Array(Node) { (Node(_, _, _, _, children)) => children }
 pub start :: Node -> usize { (Node(_, first, _, _, _)) => first }
 
 pub end :: Node -> usize { (Node(_, _, last, _, _)) => last }
+
+pub childrenOf :: Form -> Node -> Array(Node) {
+    (kind, node) => filter(child => form(child) == kind, parts(node)),
+}
+
+pub variants :: Node -> Array(Node) { (node) => childrenOf(Variant, node) }
+
+pub fieldName :: usize -> Node -> Text {
+    (i, Node(_, _, _, "", _)) => Text.concat(["field", show(i)]),
+    (_, field) => value(field),
+}
+
+derives :: Text -> Node -> bool {
+    (name, node) => Array.any(
+        match {
+            (Node(Attribute, _, _, "derive", names)) => Array.any(x => value(x) == name, names),
+            (_) => false,
+        },
+        parts(node)
+    ),
+}
+
+pub Projection :: union { ReadField, UpdateField }
+
+pub projections :: Node -> Array(Projection) {
+    (node) => match {
+        (true, true) => [ReadField, UpdateField],
+        (true, false) => [ReadField],
+        (false, true) => [UpdateField],
+        (_, _) => [],
+    }(derives("Accessors", node), derives("Updates", node)),
+}
+
+pub memberName :: Projection -> usize -> Node -> Text {
+    (ReadField, i, field) => fieldName(i, field),
+    (UpdateField, i, field) => {
+        label := fieldName(i, field);
+        first := Text.slice(label, 0, 1) orelse "";
+        tail := Text.slice(label, 1, Text.byteLength(label)) orelse "";
+        Text.concat(["with", Unicode.toUpper(first), tail])
+    },
+}
+
+// The caller decides which subtrees are opaque. Test a node before descending
+// so a successful search never visits the remaining children.
+pub anyWhere :: (Node -> bool) -> (Node -> bool) -> Node -> bool {
+    (descend, test, node) => test(node) || (
+        descend(node) && Array.any(anyWhere(descend, test), parts(node))
+    ),
+}
+
+pub foldPost :: (Node -> bool) -> (s -> Node -> s) -> s -> Node -> s {
+    (descend, step, state, node) if (descend(node)) => step(
+        fold(foldPost(descend, step), state, parts(node)),
+        node
+    ),
+    (_, step, state, node) => step(state, node),
+}
+
+pub unquoted :: Node -> bool { (node) => form(node) != Quote }
 
 word :: Text -> Lexer.Token -> Word {
     (text, Lexer.Token(kind, first, last)) => Word(

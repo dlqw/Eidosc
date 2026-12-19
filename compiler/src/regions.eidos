@@ -121,10 +121,7 @@ capture :: Text -> Binding -> Binding {
 }
 
 children :: Context -> Array(Tree.Node) -> Result(Driver.Failure, ()) {
-    (ctx, items) => {
-        _ := Array.tryMap(visit(ctx), items)?;
-        Ok(())
-    },
+    (ctx, items) => Array.tryForEach(visit(ctx), items),
 }
 
 statement :: Context -> Tree.Node -> Result(Driver.Failure, Context) {
@@ -362,11 +359,10 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                 }(synchronous)
             },
             (None, None) => {
-                _ := Array.tryMap(
+                Array.tryForEach(
                     forward(ctx, name, Array.size(args)),
                     Array.mapIndexed(fn(i, arg) { (i, arg) }, args)
-                )?;
-                Ok(())
+                )
             },
             (_, _) => Err(fail(ctx, node)),
         }(open(name), action(name))

@@ -78,10 +78,7 @@ compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Boun
                 [Ty.Bound("StructuralEq", t)]
             ),
             (Err(Stored.UnknownHead)) => {
-                variants := filter(
-                    x => Tree.form(x) == Tree.Variant,
-                    Tree.parts(Library.node(decl))
-                );
+                variants := Tree.variants(Library.node(decl));
                 Ok(map(Ty.Bound("StructuralEq"), Array.flatMap(fields(decl, t), variants)))
             },
             (Err(Stored.Unsupported(field))) => Err(

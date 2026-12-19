@@ -195,7 +195,8 @@ change :: Plan -> Ir.Instruction -> Option(Ir.Instruction) {
 }
 
 install :: Ir.Body -> Plan -> Ir.Body {
-    (Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names), Plan(name, child, f, r, d, lit, call)) => {
+    (body, Plan(name, child, f, r, d, lit, call)) => {
+        ts := Ir.types(body);
         types := Array.replace(ts, f, Ir.signature(child)) orelse ts;
         updated := Array.replace(types, r, Ir.result(child)) orelse types;
         plan := Plan(name, child, f, r, d, lit, call);
@@ -208,9 +209,9 @@ install :: Ir.Body -> Plan -> Ir.Body {
                     end
                 ),
             },
-            bs
+            Ir.blocks(body)
         );
-        Ir.Body(at, sig, n, out, updated, blocks, schemes, tails, names)
+        Ir.withTypesAndBlocks(body, updated, blocks)
     },
 }
 

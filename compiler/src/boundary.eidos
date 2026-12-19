@@ -1,6 +1,6 @@
 // Hardware and foreign declarations are checked at the module boundary.
 attrs :: Tree.Node -> Array(Tree.Node) {
-    (node) => filter(x => Tree.form(x) == Tree.Attribute, Tree.parts(node)),
+    (node) => Tree.childrenOf(Tree.Attribute, node),
 }
 
 pub args :: Tree.Node -> Text -> Array(Text) {
@@ -32,7 +32,7 @@ record :: Catalog.World -> Array(Text) -> Ty.Type -> bool {
         ),
         (Some(d)) => {
             node := Library.node(d);
-            variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node));
+            variants := Tree.variants(node);
             fields := Array.flatMap(Tree.parts, variants);
             args(node, "repr") == ["C"] && Array.isEmpty(Kinds.params(node)) && Array.size(variants) == 1 && Array.isEmpty(
                 fields

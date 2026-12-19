@@ -143,7 +143,7 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
 
 block :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Block -> Result(Ir.Error, ()) {
     (m, body, allowed, b) => {
-        _ := Array.tryMap(operation(m, body, allowed), Ir.code(b))?;
+        _ := Array.tryForEach(operation(m, body, allowed), Ir.code(b))?;
         at := Ir.start(body);
         match {
             (Ir.Return(v)) => Shape.compatible(at, Ir.result(body), Ir.ty(body, Ir.reg(v))),
@@ -174,7 +174,7 @@ pub verify :: Ir.Module -> Ir.Body -> Result(Ir.Error, ()) {
         (params, out, _) := Ty.split(Ir.signature(body), n);
         _ := Shape.expect(at, Ty.Tuple(params), Ty.Tuple(Array.drop(Array.size(entry) - n, entry)))?;
         _ := Shape.expect(at, out, Ir.result(body))?;
-        _ := Array.tryMap(block(m, body, allowed), Ir.blocks(body))?;
+        _ := Array.tryForEach(block(m, body, allowed), Ir.blocks(body))?;
         Coverage.verify(Ir.world(m), body)
     },
 }

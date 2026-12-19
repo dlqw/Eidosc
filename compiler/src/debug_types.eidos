@@ -44,7 +44,7 @@ variant :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Text -> Libra
     (DebugMeta.State, DebugMeta.Description)
 ) {
     (ctx, stack, st, name, d, t, v) => {
-        names := map(Tree.value, filter(x => Tree.form(x) == Tree.Field, Tree.parts(v)));
+        names := map(Tree.value, Tree.childrenOf(Tree.Field, v));
         fields(
             ctx,
             stack,

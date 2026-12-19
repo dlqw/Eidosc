@@ -312,6 +312,9 @@ impl Stage {
         let projections = meta("Declaration")
             .app(syntax("Expr"))
             .arrow(Ty::pure(), meta("Projections").app(syntax("Expr")));
+        let replacements = meta("Declaration")
+            .app(syntax("Expr"))
+            .arrow(Ty::pure(), meta("Replacements").app(syntax("Expr")));
         let declaration = meta("Declaration")
             .app(syntax("Expr"))
             .arrow(Ty::pure(), meta("Implementation").app(syntax("Expr")));
@@ -326,7 +329,9 @@ impl Stage {
             *ty = self.qualify(ty, &f.head, true);
         }
         let derive = arms[0].args.len() == 1
-            && (f.sig.as_ref() == Some(&declaration) || f.sig.as_ref() == Some(&projections));
+            && [&declaration, &projections, &replacements]
+                .into_iter()
+                .any(|ty| f.sig.as_ref() == Some(ty));
         if !(f.sig.as_ref() == Some(&expected)
             || arms[0].args.len() == 1 && f.sig.as_ref() == Some(&group)
             || derive)

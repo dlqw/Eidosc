@@ -53,7 +53,7 @@ pub closure :: Ir.Body -> Text -> usize -> Array(Ir.Operand) -> Instance {
 enqueue :: Ir.Module -> usize -> Pending -> Instance -> Result(Ir.Error, Pending) {
     (m, at, Pending(symbols, todo), Instance(key, sig, env)) => {
         _ := Storage.check(at, sig)?;
-        _ := Array.tryMap(Storage.check(at), env)?;
+        _ := Array.tryForEach(Storage.check(at), env)?;
         instance := Instance(key, sig, env);
         name := id(instance);
         match {

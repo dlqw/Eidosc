@@ -79,16 +79,13 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (false) => "u",
         }(Integers.signed(t));
         name := LlvmAbi.name(f);
-        sat := Text.startsWith("saturating", name);
-        (op, sym) := match {
-            (_) if (Text.endsWith("Add", name)) => ("add", "+"),
-            (_) if (Text.endsWith("Sub", name)) => ("sub", "-"),
-            (_) => ("mul", "*"),
-        }(name);
+        (arithmetic, isChecked) := Library.operation(name);
+        sat := isChecked == false && arithmetic != Library.Fused;
+        (op, sym) := Library.opcode(arithmetic);
         args := Text.concat([repr, ", ", repr]);
         inputs := Text.join(", ", LlvmAbi.args(f));
         match {
-            ("fma") => {
+            (Library.Fused) => {
                 (next, key) := LlvmMath.floatFunction(LlvmAbi.context(f), 0, code, "fma", a)?;
                 Ok(
                     LlvmAbi.ret(
@@ -142,6 +139,6 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     (false) => checked(f, next, w, mask, repr),
                 }(sat)
             },
-        }(name)
+        }(arithmetic)
     },
 }

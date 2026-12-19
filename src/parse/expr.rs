@@ -121,6 +121,24 @@ impl Parser<'_> {
                     x = x.bind(Pat::Bind(tmp), f.call(args));
                     continue;
                 }
+                if p.eat("with") {
+                    p.expect("{")?;
+                    let mut seen = std::collections::BTreeSet::new();
+                    let edits = p.list("}", |p| {
+                        let pos = p.at();
+                        let name = p.id()?;
+                        if !seen.insert(name.clone()) {
+                            return Err(Error::new("E001", pos, "duplicate field in update"));
+                        }
+                        p.expect("=")?;
+                        Ok((name, pos, p.expr()?))
+                    })?;
+                    if edits.is_empty() {
+                        return Err(Error::new("E001", at, "expected a field in update"));
+                    }
+                    x = Expr::new(at, Node::Update(B::new(x), edits));
+                    continue;
+                }
                 if p.eat("?") {
                     x = Expr::new(at, Node::Try(B::new(x)));
                     continue;

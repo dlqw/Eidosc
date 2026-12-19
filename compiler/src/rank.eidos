@@ -223,13 +223,12 @@ pub lower :: bool -> Ir.Module -> Adapters.Table -> Ir.Body -> Result(
     (Adapters.Table, Ir.Body)
 ) {
     (_, _, table, b) if (Array.any(needed, TailCalls.code(b)) == false) => Ok((table, b)),
-    (compact, m, shared, Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names)) => {
-        b := Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names);
+    (compact, m, shared, b) => {
         needs := RankNeeds.analyze(compact, b, shared)?;
         ctx := Context(m, b, needs);
-        start := map(physical(needs), ts);
-        (types, blocks) := Array.tryFold(block(ctx), (start, []), bs)?;
-        rewritten := Ir.Body(at, sig, n, out, types, blocks, schemes, tails, names);
+        start := map(physical(needs), Ir.types(b));
+        (types, blocks) := Array.tryFold(block(ctx), (start, []), Ir.blocks(b))?;
+        rewritten := Ir.withTypesAndBlocks(b, types, blocks);
         Ok((RankNeeds.shared(needs), Ownership.schedule(rewritten)?))
     },
 }

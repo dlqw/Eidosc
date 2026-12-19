@@ -1,11 +1,11 @@
 # Macros and compile-time evaluation
 
-Eidos checks and runs pure macro functions in a separate compile-time environment. Try the [syntax example](../../examples/syntax.eidos) from the repository root. Use `expand` to inspect what the compiler generates, then compare interpreted and native execution.
+Eidos checks and runs pure macro functions in a separate compile-time environment. Set up the [standalone compiler](compiler.md#run-a-source-file) and try the [syntax example](../../examples/syntax.eidos) from the repository root. Use `expand` to inspect what the compiler generates, then compare interpreted and native execution.
 
 ```powershell
-cargo run --locked -- expand examples/syntax.eidos
-cargo run --locked -- interpret examples/syntax.eidos
-cargo run --locked -- run examples/syntax.eidos
+& $compiler expand examples/syntax.eidos
+& $compiler interpret examples/syntax.eidos
+& $compiler run examples/syntax.eidos --standalone
 ```
 
 Both runs print these two lines.
@@ -20,9 +20,9 @@ Both runs print these two lines.
 In the [staged example](../../examples/staged.eidos), one function runs at two different stages.
 
 ```powershell
-cargo run --locked -- expand examples/staged.eidos
-cargo run --locked -- interpret examples/staged.eidos
-cargo run --locked -- run examples/staged.eidos
+& $compiler expand examples/staged.eidos
+& $compiler interpret examples/staged.eidos
+& $compiler run examples/staged.eidos --standalone
 ```
 
 The compiler checks `addOne` and `adjust`, expands `@adjust(scale(20))` into `scale(20) + 1` in `fixed` and checks `scale`. Expanding `@fixed(trace(1))` computes an offset of 41. At runtime the program logs `1` once, then prints `(42, 6)`. The second value comes from `scale(3)`.
@@ -61,7 +61,7 @@ cargo test --locked --test macros --test project
 In the [reflection example](../../examples/reflection.eidos) a user constructor named `Constructor` belongs to `Reading`. A macro can still match `Reflection.Constructor`. Derivers retain their own references to reflection types.
 
 ```powershell
-cargo run --locked -- run examples/reflection.eidos
+& $compiler run examples/reflection.eidos --standalone
 ```
 
 The result is `(Constructor(42), 7, Raw(Expr(5)), Declaration)`. Reflection constructs `Constructor(41)` at compile time. The derived `map` increments its payload at runtime.
@@ -100,8 +100,8 @@ The example's `@pair` ignores separators inside `@do`. The [sequential binding m
 Inspect the expansion of the [comprehension example](../../examples/comprehensions.eidos).
 
 ```powershell
-cargo run --locked -- expand examples/comprehensions.eidos
-cargo run --locked -- run examples/comprehensions.eidos
+& $compiler expand examples/comprehensions.eidos
+& $compiler run examples/comprehensions.eidos --standalone
 ```
 
 The first two lines come from `trace`. The last line is the result.
@@ -127,8 +127,8 @@ The [native backend](../../src/llvm/update.rs) copies a shared array on append a
 Run the [declaration macro example](../../examples/derive.eidos).
 
 ```powershell
-cargo run --locked -- expand examples/derive.eidos
-cargo run --locked -- run examples/derive.eidos
+& $compiler expand examples/derive.eidos
+& $compiler run examples/derive.eidos --standalone
 ```
 
 The result shows the generated label and mapped packet.
@@ -155,6 +155,28 @@ In `Visit(a)`, the field `(a -> i32) -> i32` reverses variance twice. Given `g` 
 | `Syntax.failField(site, message)` | Report a diagnostic on a field. |
 
 Outside the defining module, an opaque type exposes its name and kind only. Reflection cannot reveal hidden constructors.
+
+## Updating records
+
+Use `with` to update named fields of a single-constructor type. It requires no derivations. The [record update tests](../../tests/fixtures/record_updates.eidos) cover generic fields, chaining and early returns. This example returns `(11, 42, 21, 7, 9)`.
+
+```eidos
+@derive(Accessors, Updates)
+Point :: union { Point(x: i32, y: i32) }
+
+main :: () {
+    original := Point(11, 42);
+    moved := original with { y = 7, x = 21 };
+    last := Point.withY(moved, 9);
+    (Point.x(original), Point.y(original), Point.x(moved), Point.y(moved), Point.y(last))
+}
+```
+
+The [compiler](../../compiler/src/record_update.eidos) evaluates the original record once, then evaluates each replacement once in source order. An early return from `?` skips later replacements. One constructor call assembles the fields in declaration order. The input and all untouched fields retain their values.
+
+For a reusable pure function, [derive](../../stdlib/derive.eidos) `Updates`. Each function takes the original record followed by the replacement. Unnamed fields get names such as `withField0`. Only the declaring module can update an opaque representation or call its derived update functions.
+
+Empty or duplicate assignments produce `E001`. An unknown field or multiple constructors produce `E101`. The result must retain the input type (`E202`). Access violations produce `E401`. Deriving `Updates` on a type with multiple constructors produces `E501`.
 
 ## Accessors and JSON
 

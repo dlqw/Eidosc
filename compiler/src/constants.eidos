@@ -1,20 +1,17 @@
 // Evaluate closed sites in postorder against the same immutable module.
 // Publishing a replacement never changes another site's evaluation.
-pub required :: Tree.Node -> bool {
-    (Tree.Node(Tree.Quote, _, _, _, _)) => false,
+site :: Tree.Node -> bool {
     (Tree.Node(Tree.MacroCall, _, _, "eval", _)) => true,
-    (n) => Array.any(required, Tree.parts(n)),
+    (_) => false,
+}
+
+pub required :: Tree.Node -> bool {
+    (node) => Tree.anyWhere(Tree.unquoted, site, node),
 }
 
 collect :: Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
-    (xs, Tree.Node(Tree.Quote, _, _, _, _)) => xs,
-    (xs, n) => {
-        next := fold(collect, xs, Tree.parts(n));
-        match {
-            (true) => Array.append(next, n),
-            (false) => next,
-        }(Tree.form(n) == Tree.MacroCall && Tree.value(n) == "eval")
-    },
+    (xs, n) if (site(n)) => Array.append(xs, n),
+    (xs, _) => xs,
 }
 
 report :: Dict.Map(Text, Typed.Definition) -> Typed.Definition -> Eval.Error -> Driver.Failure {
@@ -49,7 +46,7 @@ definition :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Dict.Map(Text, Ty
     Typed.Definition
 ) -> Result(Driver.Failure, Dict.Map(Text, Typed.Definition)) {
     (defs, m, items, (key, d)) => {
-        sites := collect([], Typed.node(d));
+        sites := Tree.foldPost(Tree.unquoted, collect, [], Typed.node(d));
         next := Array.tryFold(evaluate(defs, m), d, sites)?;
         Ok(Dict.insert(items, key, next))
     },

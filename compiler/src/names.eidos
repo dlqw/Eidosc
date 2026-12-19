@@ -88,12 +88,9 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
 
 // Reserve projected field names before resolving callers. The expansion
 // phase supplies their signatures and bodies after running the derive.
-projection :: Text -> usize -> Tree.Node -> Tree.Node {
-    (name, i, field) => {
-        member := match {
-            ("") => Text.concat(["field", show(i)]),
-            (s) => s,
-        }(Tree.value(field));
+projection :: Text -> Tree.Projection -> usize -> Tree.Node -> Tree.Node {
+    (name, kind, i, field) => {
+        member := Tree.memberName(kind, i, field);
         Tree.Node(
             Tree.Field,
             Tree.start(field),
@@ -106,19 +103,13 @@ projection :: Text -> usize -> Tree.Node -> Tree.Node {
 
 pub accessors :: Tree.Node -> Array(Tree.Node) -> Array(Tree.Node) {
     (node, variants) => {
-        derives := Array.any(
-            x => Tree.form(x) == Tree.Attribute && Tree.value(x) == "derive" && Array.any(
-                y => Tree.value(y) == "Accessors",
-                Tree.parts(x)
-            ),
-            Tree.parts(node)
-        );
         match {
-            (true, 1, Some(variant)) => {
-                Array.mapIndexed(projection(Tree.value(node)), Tree.parts(variant))
-            },
-            (_, _, _) => [],
-        }(derives, Array.size(variants), Array.get(variants, 0))
+            (1, Some(variant)) => Array.flatMap(
+                kind => Array.mapIndexed(projection(Tree.value(node), kind), Tree.parts(variant)),
+                Tree.projections(node)
+            ),
+            (_, _) => [],
+        }(Array.size(variants), Array.get(variants, 0))
     },
 }
 

@@ -14,7 +14,7 @@ pub Kind :: union {
 }
 
 pub variants :: Library.Decl -> Array(Tree.Node) {
-    (d) => filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(d))),
+    (d) => Tree.variants(Library.node(d)),
 }
 
 names :: Ty.Type -> Array(Text) {

@@ -23,18 +23,18 @@ pub compatible :: usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
     },
 }
 
-accept :: (Solve.Solver, Application.Edges) -> (Ty.Type, Ty.Type) -> Result(
+accept :: ((Solve.Solver, Application.Edges), Ty.Type, Ty.Type) -> Result(
     Solve.Error,
     (Solve.Solver, Application.Edges)
 ) {
-    ((s, edges), (Ty.Forall(names, body), t)) => Application.quantified(
+    (((s, edges), Ty.Forall(names, body), t)) => Application.quantified(
         s,
         edges,
         Ty.Forall(names, body),
         t,
         Ty.variables(t)
     ),
-    ((s, edges), (a, b)) => Application.accept(s, edges, a, b),
+    (((s, edges), a, b)) => Application.accept(s, edges, a, b),
 }
 
 pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
@@ -44,7 +44,7 @@ pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) 
         start := (Solve.isolated(types), Application.empty());
         (s, edges) := Result.mapError(
             _ => Ir.Invalid(at, "invalid argument type"),
-            Array.tryFold(accept, start, Array.zip(xs, ys))
+            Array.tryFold2(accept, start, xs, ys)
         )?;
         _ := Result.mapError(
             _ => Ir.Invalid(at, "incompatible callback effects"),
@@ -57,9 +57,9 @@ pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) 
 pub arguments :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
     (at, xs, ys) => {
         _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
-        _ := Array.tryMap(
+        Array.tryFold2(
             match {
-                ((Ty.Forall(names, body), t)) => {
+                (((), Ty.Forall(names, body), t)) => {
                     target := Ty.Forall(names, body);
                     _ := Result.mapError(
                         _ => Ir.Invalid(at, "invalid polymorphic argument"),
@@ -67,11 +67,12 @@ pub arguments :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, (
                     )?;
                     Ok(())
                 },
-                ((a, b)) => compatible(at, a, b),
+                (((), a, b)) => compatible(at, a, b),
             },
-            Array.zip(xs, ys)
-        )?;
-        Ok(())
+            (),
+            xs,
+            ys
+        )
     },
 }
 

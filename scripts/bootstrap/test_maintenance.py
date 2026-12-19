@@ -45,6 +45,58 @@ class Maintenance(unittest.TestCase):
         self.source.write_bytes(text.encode())
         return self.source
 
+    def test_fallible_visitors(self):
+        source = ROOT / "tests/fixtures/array_visits.eidos"
+        expected = '1\n-2\n4\n5\n6\n-7\n9\n11\n(Ok(()), Err(-2), Ok(()), Err("b"), Ok(19), Ok(21), Ok(10), Ok(23))\n'
+        self.assertEqual(self.invoke("interpret", source), (expected, ""))
+        self.assertEqual(self.invoke("run", source, "--offline", "--standalone", "--no-cache"),
+                         (expected, ""))
+
+    def test_lexer_pairs(self):
+        # Compare against the production matcher, including invalid UTF-8.
+        source = (ROOT / "compiler/src/lexer.eidos").read_text(encoding="utf8")
+        actual = source[source.index("pair :: u8"):source.index("single :: u8")]
+        candidate = (ROOT / "tests/fixtures/lexer_pairs.eidos").read_text(encoding="utf8")
+        program = actual.replace("pair ::", "original ::") + candidate + """
+@tailrec
+verify :: i32 -> bool {
+    (65536) => true,
+    (i) => {
+        a: u8 = Int.wrapCast(i / 256);
+        b: u8 = Int.wrapCast(i % 256);
+        match {
+            (true) => verify(i + 1),
+            (false) => false,
+        }(pair(a, b) == original(a, b))
+    },
+}
+main :: () => verify(0);
+"""
+        self.assertEqual(self.invoke("run", self.source_text(program), "--offline",
+                                     "--standalone", "--no-cache"), ("true\n", ""))
+
+    def test_deeply_nested_standard_macro(self):
+        src = "main :: () => @do{ n <- Some(0); " + "n <- Some(n+1);" * 96 + " Some(n) };"
+        path = self.source_text(src)
+        self.assertEqual(self.invoke("interpret", path), ("Some(96)\n", ""))
+        self.assertEqual(self.invoke("run", path, "--standalone", "--offline", "--no-cache"),
+                         ("Some(96)\n", ""))
+
+    def test_arithmetic_operations(self):
+        # The same input exercises all numeric descriptors and both overflow modes.
+        source = self.source_text("""
+sample :: i8 -> i8 -> (Option(i8), Option(i8), Option(i8), i8, i8, i8) {
+    (x, y) => (checkedAdd(x,y), checkedSub(x,y), checkedMul(x,y),
+               saturatingAdd(x,y), saturatingSub(x,y), saturatingMul(x,y)),
+}
+main :: () => (sample(120,10), sample(-120,10), fma(2.0,3.0,4.0) == 10.0);
+""")
+        expected = ("((None, Some(110), None, 127, 110, 127), "
+                    "(Some(-110), None, None, -110, -128, -128), true)\n")
+        self.assertEqual(self.invoke("interpret", source), (expected, ""))
+        self.assertEqual(self.invoke("run", source, "--offline", "--standalone", "--no-cache"),
+                         (expected, ""))
+
     def test_samples(self):
         # Preserve the published measurements and assert each intentional change.
         changes = {
@@ -248,6 +300,46 @@ main :: () ->{IO} Result(Text, ()) {
         self.assertIn("E401", self.invoke("check", path, status=1)[1])
         self.source_text("@derive(Accessors) Both :: union { Yes, No }\nmain :: () => Yes;")
         self.assertIn("E501", self.invoke("check", path, status=1)[1])
+
+    def test_record_updates(self):
+        source = ROOT / "tests/fixtures/record_updates.eidos"
+        sample = '(Packet(11, 42, ["kept"]), Packet(21, 7, ["kept"]), Packet(3, 7, ["new"]))'
+        expected = f'1\n3\n4\n8\n(Packet(4, 3, "kept"), {sample}, {sample}, None, Some(Packet(8, 5, "kept")))\n'
+        self.assertEqual(self.invoke("interpret", source), (expected, ""))
+        self.assertEqual(self.invoke("run", source, "--offline", "--standalone", "--no-cache"),
+                         (expected, ""))
+        record = "Box :: union(a) { Box(value: a) } main :: () => Box(true) with "
+        for edits, code in [("{}", "E001"), ("{ value = true, value = false }", "E001"),
+                            ("{ unknown = false }", "E101"), ("{ value = 2 }", "E202")]:
+            path = self.source_text(record + edits + ";")
+            self.assertIn(code, self.invoke("check", path, status=1)[1])
+        module = ("Lib :: module { pub Key :: opaque union { Key(secret: i32) }\n"
+                  "pub key :: () -> Key { () => Key(11) with { secret = 42 } } }\n")
+        self.invoke("check", self.source_text(module + "main :: () => Lib.key();"))
+        path = self.source_text(module + "main :: () => Lib.key() with { secret = 0 };")
+        self.assertIn("E401", self.invoke("check", path, status=1)[1])
+        path = self.source_text("Flag :: union { On(x: i32), Off } main :: () => On(2) with { x = 1 };")
+        self.assertIn("E101", self.invoke("check", path, status=1)[1])
+
+    def test_derived_field_updates(self):
+        source = ROOT / "tests/fixtures/derived_updates.eidos"
+        sample = '(11, 7, ["a", "b"], ["a", "b"], ["new"], Pair(3, 9))'
+        expected = f"1\n3\n(3, {sample}, {sample})\n"
+        self.assertEqual(self.invoke("interpret", source), (expected, ""))
+        self.assertEqual(self.invoke("run", source, "--offline", "--standalone", "--no-cache"),
+                         (expected, ""))
+        module = ("Lib :: module { @derive(Accessors, Updates) pub Key :: opaque union { Key(secret: i32) }\n"
+                  "pub read :: Key -> i32 { (x) => Key.secret(Key.withSecret(x, 42)) }\n"
+                  "pub key :: () -> Key { () => Key(11) }\n}\n")
+        path = self.source_text(module + "main :: () => Lib.read(Lib.key());")
+        self.assertEqual(self.invoke("interpret", path), ("42\n", ""))
+        for program, code in [
+            (module + "main :: () => Lib.Key.withSecret(Lib.key(), 0);", "E401"),
+            ("@derive(Updates) Flag :: union { On, Off }\nmain :: () => On;", "E501"),
+            ("@derive(Updates) Box :: union(a) { Box(value: a) }\n"
+             "main :: () => Box.withValue(Box(true), 2);", "E202"),
+        ]:
+            self.assertIn(code, self.invoke("check", self.source_text(program), status=1)[1])
 
     def test_native_ownership_report(self):
         sources = [

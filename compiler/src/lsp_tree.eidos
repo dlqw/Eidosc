@@ -92,6 +92,7 @@ describe :: Tree.Node -> (Text, Text, Option(usize)) {
             (Tree.TypedCall) => ("Expand", key, None),
             (Tree.Guard) => ("Guard", "if", None),
             (Tree.Try) => ("Try", "?", None),
+            (Tree.Update) => ("Update", show(n - 1), None),
             (Tree.Call) => ("Call", call(first), None),
             (Tree.MethodCall) => ("Call", key, None),
             (Tree.Tuple) => ("Tuple", show(n), None),

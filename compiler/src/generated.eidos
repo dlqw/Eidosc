@@ -69,22 +69,19 @@ method :: Eval.Site -> Tree.Node -> Value.Data -> Result(Eval.Error, Tree.Node) 
     (site, _, _) => Err(invalid(site)),
 }
 
-projection :: Eval.Site -> Library.Decl -> Array(Tree.Node) -> Value.Data -> Result(
+projection :: Tree.Projection -> Eval.Site -> Library.Decl -> Array(Tree.Node) -> Value.Data -> Result(
     Eval.Error,
     Tree.Node
 ) {
-    (site, d, fields, Value.Product(xs)) => {
+    (kind, site, d, fields, Value.Product(xs)) => {
         index := Value.index(Value.at(xs, 0));
         field := Option.toResult(invalid(site), Array.get(fields, index))?;
         body := SyntaxValues.expect(site, Value.at(xs, 1))?;
         n := Library.node(d);
-        suffix := match {
-            ("") => Text.concat(["field", show(index)]),
-            (s) => s,
-        }(Tree.value(field));
+        suffix := Tree.memberName(kind, index, field);
         key := Project.qualify(Tree.value(n), suffix);
         target := Ty.applied(Library.key(d), map(Ty.Name, Kinds.params(n)));
-        arrow := Ty.Arrow(target, Ty.pure(), Ty.fromNode(Kind.child(field, 0)));
+        arrow := Catalog.projectionType(kind, target, field);
         signature := typeNode(field, arrow);
         head := match {
             (true) => [SyntaxValues.node(field, Tree.Public, "pub", []), signature],
@@ -102,7 +99,7 @@ projection :: Eval.Site -> Library.Decl -> Array(Tree.Node) -> Value.Data -> Res
             (_) => Err(invalid(site)),
         }(Tree.form(body))
     },
-    (site, _, _, _) => Err(invalid(site)),
+    (_, site, _, _, _) => Err(invalid(site)),
 }
 
 unique :: (Set.Set(Text), Array(Tree.Node)) -> Tree.Node -> (Set.Set(Text), Array(Tree.Node)) {
@@ -119,14 +116,20 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
     Eval.Error,
     Array(Tree.Node)
 ) {
-    (_, d, site, Value.Tag("#reflection.Projections", xs)) => {
-        cases := filter(n => Tree.form(n) == Tree.Variant, Tree.parts(Library.node(d)));
+    (_, d, site, Value.Tag(tag, xs)) if (
+        tag == "#reflection.Projections" || tag == "#reflection.Replacements"
+    ) => {
+        (kind, message) := match {
+            ("#reflection.Projections") => (Tree.ReadField, "accessors require a single constructor"),
+            (_) => (Tree.UpdateField, "updates require a single constructor"),
+        }(tag);
+        cases := Tree.variants(Library.node(d));
         match {
             (1, Some(v)) => Array.tryMap(
-                projection(site, d, Tree.parts(v)),
+                projection(kind, site, d, Tree.parts(v)),
                 SyntaxValues.items(site, Value.at(xs, 0))?
             ),
-            (_, _) => Err(Eval.fail(site, "E501", "accessors require a single constructor")),
+            (_, _) => Err(Eval.fail(site, "E501", message)),
         }(Array.size(cases), Array.get(cases, 0))
     },
     (index, d, site, Value.Tag("#reflection.Implementation", xs)) => {
@@ -191,13 +194,13 @@ derive :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) 
     (Expand.Engine(index, m, world), d, (budget, items), attribute) => {
         name := Tree.value(attribute);
         origin := Library.node(d);
-        missing := Library.fault(d, origin, "E501", Text.concat(["unknown derivation ", name]));
-        (key, sym) := Option.toResult(
+        missing := fn() { Library.fault(d, origin, "E501", Text.concat(["unknown derivation ", name])) };
+        (key, sym) := Option.toResultElse(
             missing,
             Names.lookup(index, Names.Value, Library.moduleName(d), name)
         )?;
         _ := Names.access(d, attribute, Names.Value, false, key, sym)?;
-        fnBody := Option.toResult(missing, Dict.get(Ir.bodies(m), key))?;
+        fnBody := Option.toResultElse(missing, Dict.get(Ir.bodies(m), key))?;
         (params, _, _) := Ty.split(Ir.signature(fnBody), Ir.arity(fnBody));
         match {
             (true) => {
@@ -211,7 +214,7 @@ derive :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) 
                 )?;
                 Array.tryFold(publish(engine, d), (after, items), generated)
             },
-            (false) => Err(missing),
+            (false) => Err(missing()),
         }(params == [Ty.applied("#reflection.Declaration", [Quotes.expr()])])
     },
 }

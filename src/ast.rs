@@ -299,6 +299,7 @@ pub enum Node {
     Vector(Vec<Expr>),
     Op(String, Box<Expr>, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>),
+    Update(Box<Expr>, Vec<(String, usize, Expr)>),
     Lambda(Vec<Arm>),
     Let(Pat, Option<Ty>, Box<Expr>, Box<Expr>),
     Try(Box<Expr>),
@@ -364,6 +365,9 @@ impl Expr {
             Tuple(xs) | Array(xs) | Vector(xs) | Macro(_, xs) => xs.iter().collect(),
             Op(_, x, y) | Let(_, _, x, y) => vec![x, y],
             Call(f, xs) => std::iter::once(f.as_ref()).chain(xs).collect(),
+            Update(base, edits) => std::iter::once(base.as_ref())
+                .chain(edits.iter().map(|(_, _, value)| value))
+                .collect(),
             Lambda(arms) => arms
                 .iter()
                 .flat_map(|a| a.guard.iter().chain([&a.body]))
@@ -389,6 +393,12 @@ impl Expr {
                 visit(f)?;
                 for x in xs {
                     visit(x)?
+                }
+            }
+            Update(base, edits) => {
+                visit(base)?;
+                for (_, _, value) in edits {
+                    visit(value)?
                 }
             }
             Lambda(arms) => {

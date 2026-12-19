@@ -10,11 +10,12 @@ value :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Input -> Result(
     (ctx, env, s, Syntax(node)) => expression(ctx, env, s, node),
 }
 
-argument :: Emit.Context -> Dict.Map(Text, usize) -> usize -> (Emit.State, Array(usize)) -> (
+argument :: Emit.Context -> Dict.Map(Text, usize) -> usize -> (
+    (Emit.State, Array(usize)),
     Input,
     Ty.Type
 ) -> Result(Ir.Error, (Emit.State, Array(usize))) {
-    (ctx, env, at, (s, regs), (x, t)) => {
+    (ctx, env, at, ((s, regs), x, t)) => {
         (next, r) := value(ctx, env, s, x)?;
         (after, v) := Branches.argument(next, at, t, r);
         Ok((after, Array.append(regs, v)))
@@ -27,11 +28,7 @@ arguments :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> usize -> Arr
     (_, _, _, at, xs, types) if (Array.size(xs) != Array.size(types)) => Err(
         Ir.Invalid(at, "inconsistent argument count")
     ),
-    (ctx, env, s, at, xs, types) => Array.tryFold(
-        argument(ctx, env, at),
-        (s, []),
-        Array.zip(xs, types)
-    ),
+    (ctx, env, s, at, xs, types) => Array.tryFold2(argument(ctx, env, at), (s, []), xs, types),
 }
 
 apply :: Emit.Context -> Dict.Map(Text, usize) -> usize -> (Emit.State, usize) -> Input -> Result(
