@@ -116,6 +116,36 @@ check :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> 
 
 // A loop inside a search or copy helper is valid. A call path back into
 // the allocator entry itself would need its own service while providing it.
+// Report actual edges rather than the arbitrary ordering of the SCC.
+@tailrec
+cycle :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Text -> Set.Set(Text) -> List(Array(Text)) -> Text {
+    (_, _, root, _, Nil) => root,
+    (graph, group, root, seen, Cons(path, rest)) => {
+        current := Array.get(path, Array.size(path) - 1) orelse root;
+        edges := Dict.get(graph, current) orelse [];
+        match {
+            (true) => Text.join(" -> ", Array.append(path, root)),
+            (false) => {
+                (visited, todo) := fold(
+                    fn(pair, name) {
+                        (known, pending) := pair;
+                        match {
+                            (true) => (
+                                Set.insert(known, name),
+                                Cons(Array.append(path, name), pending)
+                            ),
+                            (false) => pair,
+                        }(Set.contains(known, name) == false && Array.any(x => x == name, group))
+                    },
+                    (seen, rest),
+                    edges
+                );
+                cycle(graph, group, root, visited, todo)
+            },
+        }(Array.any(x => x == root, edges))
+    },
+}
+
 provider :: Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(Text, Array(Text)) -> Array(
     Text
 ) -> Result(Driver.Failure, ()) {
@@ -124,7 +154,20 @@ provider :: Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(Text, 
             Array.size(group) > 1 || Array.any(x => x == key, Dict.get(graph, key) orelse [])
         ) => {
             at := Option.map(d => Tree.start(Typed.node(d)), Dict.get(defs, key)) orelse 0;
-            Err(fail(defs, key, at, "E601", Text.concat(["recursive host service ", key])))
+            Err(
+                fail(
+                    defs,
+                    key,
+                    at,
+                    "E601",
+                    Text.concat(
+                        [
+                            "recursive host service ",
+                            cycle(graph, group, key, Set.insert(Set.empty(), key), Cons([key], Nil))
+                        ]
+                    )
+                )
+            )
         },
         (_) => Ok(()),
     }(Array.find(Set.contains(hosts), group)),

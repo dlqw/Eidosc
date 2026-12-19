@@ -2,6 +2,9 @@ main :: () => (
     File.readAllText("/denied/input.txt"),
     Directory.list("/denied"),
     Directory.create("/denied/other"),
+    File.replace("/denied/input.txt", "/denied/target.txt"),
+    File.publish("/denied/target.txt", "/denied/new.txt"),
+    File.prepareEdit("/denied/target.txt", "/denied/input.txt"),
     Directory.list("/missing-xyz"),
     Directory.list("/invalid")
 );

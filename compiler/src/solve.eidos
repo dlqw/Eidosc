@@ -195,7 +195,9 @@ pub rows :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
             (_, _) => Err(
                 Error(
                     "E304",
-                    Text.concat(["incompatible effect rows ", Ty.render(a), " and ", Ty.render(b)])
+                    Text.concat(
+                        ["incompatible effect rows ", Ty.effectText(a), " and ", Ty.effectText(b)]
+                    )
                 )
             ),
         }(single(xs), single(ys))
@@ -256,7 +258,9 @@ pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
             (_) => Err(
                 Error(
                     "E304",
-                    Text.concat(["effects ", Ty.render(supplied), " exceed ", Ty.render(allowed)])
+                    Text.concat(
+                        ["effects ", Ty.effectText(supplied), " exceed ", Ty.effectText(allowed)]
+                    )
                 )
             ),
         }(single(tails))
@@ -356,7 +360,10 @@ parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
             ),
             (Ty.Row(_, _), Ty.Row(_, _)) => Ok(Pending(rows(s, a, b)?, pairs)),
             (_, _) => Err(
-                Error("E202", Text.concat(["expected ", Ty.render(a), ", found ", Ty.render(b)]))
+                Error(
+                    "E202",
+                    Text.concat(["expected ", Ty.diagnostic(a), ", found ", Ty.diagnostic(b)])
+                )
             ),
         }(a, b)
     },

@@ -2272,6 +2272,54 @@ fn noalloc_checks_every_path_to_a_stored_type_parameter() {
 }
 
 #[test]
+fn named_and_positional_readers_preserve_distinct_sibling_fields() {
+    let positional = r#"
+        Record :: union { Record(usize, usize, Text) }
+        readPair :: match { (Record(a,b,s)) => (a,b,s), }
+    "#;
+    let named = r#"
+        @derive(Accessors)
+        Record :: union { Record(start: usize, arity: usize, label: Text) }
+        readPair :: (r) => (Record.start(r), Record.arity(r), Record.label(r));
+    "#;
+    let program = r#"
+        update :: match { (Record(a,b,_), label) => Record(a,b,label), }
+        main :: () {
+            r := Record(11,42,"old");
+            readPair(update(r,"new")) == (11,42,"new") && readPair(r) == (11,42,"old")
+        }
+    "#;
+    for readers in [positional, named] {
+        let src = format!("{readers}{program}");
+        assert_eq!(measured(&src, Some(0), Some(0)), "true\n");
+        let swapped = src.replace("Record(a,b,label)", "Record(b,a,label)");
+        assert_eq!(measured(&swapped, Some(0), Some(0)), "false\n");
+    }
+}
+
+#[test]
+fn indexed_fallible_traversals_account_for_the_intermediate_array() {
+    // Leave out trace IO, but keep the same callbacks and error representation.
+    let (operations, _) = include_str!("fixtures/indexed_errors.eidos")
+        .split_once("at :: Array")
+        .unwrap();
+    let operations = operations.replace("_ := trace(i);", "");
+    for (call, allocations) in [
+        ("composed(xs)", 6),
+        ("mapped(xs)", 7),
+        ("indexed(checkByte, xs, 0, [])", 6),
+    ] {
+        for alias in ["", " && Array.get(xs,0) == Some(65)"] {
+            let src = format!(
+                "{operations}main :: () {{ xs: Array(u8) = [65,66,67]; result := {call}; \
+                 result == Ok([65,66,67]){alias} }}"
+            );
+            assert_eq!(measured(&src, Some(allocations), Some(0)), "true\n");
+        }
+    }
+}
+
+#[test]
 fn array_try_map_uses_one_result_buffer_and_constant_stack_space() {
     let src = r#"
         inc :: i32 -> Result(Text,i32) { (x) => Ok(x+1) }

@@ -77,6 +77,73 @@ $compiler = ".\target\release\eidosc.exe"
 
 运行入口会接收一个 `()` 参数。默认入口是 `main`。如果返回值的类型是 `()`，程序只会输出计算过程中产生的日志。否则启动代码还会按调试格式打印返回值。前端会在诊断中给出文件名、行列号和错误编号。例如，`E102` 表示分支没有覆盖所有输入，`E304` 表示效果不匹配。我们已经在[诊断测试](../tests/diagnostics.rs)中保存了对应的反例。
 
+## 如何检查执行能力和重复检查的开销
+
+这一节介绍了当前分支的[自举编译器](../compiler/src/main.eidos)。我们可以先用 `--help` 核对命令接受的参数，再用 `--capabilities` 查看编译器已经识别的宿主服务及其执行限制。`check --no-cache` 会返回状态码 `2`，因为 `--no-cache` 控制的是原生构建的对象缓存。`check` 默认会在成功时保持静默。[构建命令](../compiler/src/build.eidos)会从同一组选项定义生成帮助文本并检查参数。
+
+[解释器](../compiler/src/runtime.eidos)在执行入口函数之前，会沿直接调用和无条件跳转检查裸机操作和外部函数。因此，即使程序先写文件再通过辅助函数执行裸机指令，解释器也会在写入前报告错误。至于条件分支和间接调用，[执行器](../compiler/src/machine.eidos)会在程序实际选中操作时检查权限。编译期求值仍然会拒绝带有外部效果的调用。
+
+```sh
+eidosc --capabilities
+eidosc check examples/readings.eidos --offline --timings
+eidosc check examples/readings.eidos --offline --incremental --timings
+eidosc ir examples/readings.eidos --explain-ownership
+eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
+```
+
+单次检查会把各阶段的纳秒数和输入数量写到标准错误。`project` 会统计项目文件，`parse` 和 `library` 会分别统计用户声明和标准库声明。`resolve` 会统计两组声明，`expand` 会统计用户声明，`solve` 与 `ir` 会统计函数定义。`ir` 还包含了[完整检查](../design/language.md#编译器会在哪个阶段检查每项约束)中的分配和尾调用分析。
+
+开启 `--incremental` 后，进程会等待标准输入。工具每发送一个空行，编译器就会重新读取项目，并且会向标准输出写入一行 JSON。工具关闭输入后，编译器就会退出。每次请求的 `status` 都会单独表示成败，`diagnostics` 会列出诊断，`reusedFunctions` 会给出复用的函数数量。启用了 `--timings` 时，`elapsedNanos` 会记录这次请求的总耗时。
+
+| `cache` 的取值 | 编译器已经完成的工作 |
+| --- | --- |
+| `miss` | 编译器已经检查了输入并重新生成了原始中间表示。 |
+| `unchanged` | 编译器已经核对了项目摘要、输入路径和标准库内容，并复用了上次成功检查的结果。 |
+| `partial` | 编译器已经重新求解了受影响的函数组，复用了其他函数的类型结果和原始中间表示，并且重新检查了整个模块的分配与尾调用约束。 |
+| `error` | 本次检查已经失败了，编译器会保留上一次成功的快照。 |
+
+[增量检查](../compiler/src/incremental.eidos)的缓存只在当前进程内有效。因为进程已经固定了编译器、项目和选项，所以调用方切换这些条件时需要启动新的进程。构建命令不会读取这份缓存。函数体或签名发生变化时，编译器将沿[函数之间的引用关系](../compiler/src/components.eidos)找到所有调用方和相互递归的函数，并重新求解这些函数。编译器还会重新检查借用规则，重新处理宏和常量，并把复用的结果绑定到当前源码。因为新增名称、联合类型的布局或协议实例的变化可能影响其他函数的解析结果，所以编译器在这些情况下会放弃整组函数的缓存。
+
+至于所有权，`--explain-ownership` 会在函数的中间表示后列出基本块、寄存器和源码位置。遇到复制时，报告会指出下一次读取、闭包捕获、部分应用或者基本块出口。`--no-node-reuse` 会关闭这次报告中的节点复用。因为中间表示中的复制可能只会增加引用计数，所以我们还需要通过[分配计数测试](../tests/direct_llvm.rs)测量实际的分配与释放次数。
+
+[原生后端](../compiler/src/memory_report.eidos)在启用 `--memory-report` 后会列出源文件、行列、基本块和寄存器。我们可以先运行下面的命令，再比较两份报告。报告会说明被调用的函数是否只借用参数，以及数组的所有后续路径是否都会在读取前覆盖同一下标。如果数组在执行时仍有其他所有者，程序就可能需要复制元素。报告只描述静态判断，实际分配次数仍需由运行时测量。
+
+```sh
+eidosc build tests/fixtures/shared_read.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
+eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
+```
+
+### 我们怎样复测这些变化
+
+我们接下来先把 `EIDOS_SYSROOT` 指向当前仓库，再把 `EIDOS_RUNTIME_ROOT` 指向包含三个运行时对象和 `manifest.json` 的工具包目录。下面的命令假定 `$compiler` 已经保存了本次构建的自举编译器的绝对路径，`$results` 已经指向了一个尚未创建的测量目录。
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+python scripts/bootstrap/test_maintenance.py $compiler -v
+python scripts/bootstrap/test_native.py $compiler $env:EIDOS_RUNTIME_ROOT -v
+python scripts/bootstrap/test_runtime.py $compiler -v
+python scripts/bootstrap/test_fields.py $compiler
+python scripts/bootstrap/measure_check.py $compiler $results --samples 7
+```
+
+[字段对照程序](../scripts/bootstrap/test_fields.py)会复制编译器源码，并在临时目录里生成具名读取函数和局部更新函数。[测量程序](../scripts/bootstrap/measure_check.py)需要测量主机安装 Python 的 `psutil`。它会先记录一次分阶段计时，再交替执行独立检查和同一进程内的重复检查。`samples.jsonl` 会保存每次测量的输入摘要、耗时和内存，`summary.json` 会保存编译器摘要、中位数和第 95 百分位数。在 Windows 上，内存值会记录进程的历史工作集峰值。因为增量检查会保留已有快照，所以局部修改组的峰值也会包含先前的请求。
+
+维护者在运行[数值](../scripts/bootstrap/test_integers.py)、[浮点](../scripts/bootstrap/test_floats.py)、[压缩](../scripts/bootstrap/test_codec.py)、[Unicode](../scripts/bootstrap/test_unicode.py)、[区域](../scripts/bootstrap/test_locales.py)和[时区](../scripts/bootstrap/test_zones.py)对照程序之前，可以把 `EIDOS_TEST_CORPUS` 指向一个空目录。对照程序会在该目录中保存测试程序、原始输入、预期字节和摘要。全部检查通过后，维护者可以用[重放脚本](../scripts/bootstrap/replay_runtime.py)在 Linux 虚拟机中检查同一组输入。下面的命令使用了与[隔离构建](../scripts/bootstrap/linux.py)相同的内核和工具归档。`$runtime` 需要指向相应架构的运行时对象，`$guestResults` 需要指向一个新目录。
+
+```powershell
+python scripts/bootstrap/replay_runtime.py $compiler $runtime $env:EIDOS_TEST_CORPUS $guestResults x86_64 --qemu $qemu --kernel $kernel --tools $tools
+```
+
+我们还可以通过[并发资源测试](../scripts/bootstrap/test_lifetimes.py)检查每个存活的地址与线程句柄。测试程序将通过 Clang 编译[计数代码](../tests/fixtures/async_lifetimes.c)，并且只会替换被测程序中调用分配和线程服务的入口。原来的运行时对象将保持不变。下面的两个命令将分别使用 Windows 和 Linux 的运行时对象，并将结果写入两个新目录。
+
+```powershell
+$winRuntime = Join-Path $env:EIDOS_RUNTIME_ROOT 'objects/x86_64-pc-windows-msvc/standalone/eidos_format.o'
+python scripts/bootstrap/test_lifetimes.py $compiler $winRuntime "$results/win64" win64
+python scripts/bootstrap/test_lifetimes.py $compiler $runtime "$results/linux-x64" x86_64 --qemu $qemu --kernel $kernel --tools $tools
+```
+
+至于 AArch64，维护者将把架构参数改为 `aarch64`，并且会同时更换虚拟机程序、内核、工具归档与运行时对象。
+
 ## 如何检查生成的机器指令
 
 ```powershell

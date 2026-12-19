@@ -95,11 +95,48 @@ check :: Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.
 }
 
 numbers :: Solve.Solver -> (Definition, Typing.State) -> Result(Driver.Failure, Solve.Solver) {
-    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, _))) => Array.tryFold(
-        Numbers.finish(d),
+    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, facts))) => Array.tryFold(
+        fn(current, literal) {
+            Result.mapError(
+                propagationError(d, facts, current, literal),
+                Numbers.finish(d, current, literal)
+            )
+        },
         s,
         nums
     ),
+}
+
+propagationError :: Library.Decl -> Array(Typing.Fact) -> Solve.Solver -> Numbers.Literal -> Driver.Failure -> Driver.Failure {
+    (d, facts, s, Numbers.Literal(node, t), error) => {
+        expected := Solve.resolve(s, t);
+        origin := Array.find(
+            match {
+                (Typing.Propagated(site, container)) => Tree.start(site) <= Tree.start(node) && Tree.end(
+                    site
+                ) >= Tree.end(node) && Ty.root(Solve.resolve(s, container)) == Ty.root(expected),
+                (_) => false,
+            },
+            facts
+        );
+        match {
+            (Some(Typing.Propagated(site, _))) => Library.fault(
+                d,
+                site,
+                "E202",
+                Text.concat(
+                    [
+                        "? extracts the success value, but the enclosing function must return ",
+                        Ty.diagnostic(expected),
+                        "; numeric literal ",
+                        Tree.value(node),
+                        " cannot supply that result"
+                    ]
+                )
+            ),
+            (_) => error,
+        }(origin)
+    },
 }
 
 requirements :: (Definition, Typing.State) -> Array(Ty.Bound) {
@@ -178,12 +215,56 @@ pub checkProgram :: Resolve.Program -> bool -> Result(Driver.Failure, Checked) {
 }
 
 pub staged :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, Checked)) {
-    (Resolve.Program(index, decls, pass), withLibrary) => {
+    (input, withLibrary) => cached(input, withLibrary, Dict.empty()),
+}
+
+pub Saved :: union { Saved(Catalog.Scheme, Typed.Definition) }
+
+// Always bind the current declaration. In particular, old declarations own
+// the previous source buffer and would give stale locations on later errors.
+restore :: Dict.Map(Text, Saved) -> Checked -> Text -> Result(Driver.Failure, Checked) {
+    (previous, Checked(world, items), key) => {
+        d := Catalog.decl(
+            Option.toResult(Driver.Failure(1, "missing declaration"), Catalog.get(world, key))?
+        );
+        _ := Regions.validate(world, d)?;
+        match {
+            (Some(Saved(scheme, Typed.Definition(_, node, ty, bs, facts, values)))) => Ok(
+                Checked(
+                    Catalog.define(world, d, scheme),
+                    Dict.insert(items, key, Typed.Definition(d, node, ty, bs, facts, values))
+                )
+            ),
+            (None) => Err(Driver.Failure(1, "missing cached definition")),
+        }(Dict.get(previous, key))
+    },
+}
+
+reuseGroup :: Dict.Map(Text, Saved) -> (Expand.Pass, Checked) -> Array(Text) -> Result(
+    Driver.Failure,
+    (Expand.Pass, Checked)
+) {
+    (previous, (pass, state), keys) if (Array.all(Dict.contains(previous), keys)) => {
+        next := Array.tryFold(restore(previous), state, keys)?;
+        Ok((pass, next))
+    },
+    (_, state, keys) => component(state, keys),
+}
+
+pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
+    Driver.Failure,
+    (Expand.Pass, Checked)
+) {
+    (Resolve.Program(index, decls, pass), withLibrary, previous) => {
         needs := Array.any(
             d => Library.executable(d, withLibrary) && Constants.required(Library.node(d)),
             decls
         );
-        (after, result) := solveProgram(Resolve.Program(index, decls, pass), withLibrary || needs)?;
+        (after, result) := solveProgram(
+            Resolve.Program(index, decls, pass),
+            withLibrary || needs,
+            previous
+        )?;
         match {
             (true) => Ok((after, Constants.materialize(result, withLibrary)?)),
             (false) => Ok((after, result)),
@@ -191,8 +272,11 @@ pub staged :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, Ch
     },
 }
 
-solveProgram :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, Checked)) {
-    (Resolve.Program(index, decls, pass), withLibrary) => {
+solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
+    Driver.Failure,
+    (Expand.Pass, Checked)
+) {
+    (Resolve.Program(index, decls, pass), withLibrary, previous) => {
         world := Instances.validate(Catalog.build(Resolve.Program(index, decls, pass))?)?;
         _ := Array.tryMap(Boundary.validate(world), decls)?;
         functions := filter(
@@ -200,7 +284,7 @@ solveProgram :: Resolve.Program -> bool -> Result(Driver.Failure, (Expand.Pass, 
             decls
         );
         (after, checked) := Array.tryFold(
-            component,
+            reuseGroup(previous),
             (pass, Checked(world, Dict.empty())),
             order(functions)
         )?;

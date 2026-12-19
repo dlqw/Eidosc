@@ -106,9 +106,104 @@ function :: (Text, Ir.Body) -> Text {
     ),
 }
 
-pub ir :: Resolve.Program -> bool ->{IO} Result(Driver.Failure, Text) {
-    (program, reuse) => {
-        m := Warnings.lower(Groups.analyze(program)?)?;
+location :: Source.Buffer -> usize -> Text {
+    (Source.Buffer(path, text, bytes, lines), at) => {
+        (line, column) := Source.position(Source.Buffer(path, text, bytes, lines), at);
+        Text.concat([path, ":", show(line), ":", show(column)])
+    },
+}
+
+// Walk backwards in the same operand order as Ownership.instruction.
+// A duplicate can have its next use in this instruction, in a later
+// instruction, or on a path leaving the block.
+Uses :: union { Uses(Dict.Map(usize, Text), Array(Text)) }
+
+explainUse :: Text -> Text -> Uses -> Ir.Operand -> Uses {
+    (here, edge, Uses(next, lines), value) => {
+        r := Ir.reg(value);
+        reason := match {
+            (Ir.Take(_)) => " transferred at last use",
+            (Ir.Dup(_)) => Text.concat([" copied: ", Dict.get(next, r) orelse edge]),
+        }(value);
+        Uses(Dict.insert(next, r, here), Array.append(lines, Text.concat([register(r), reason])))
+    },
+}
+
+explainStep :: Source.Buffer -> usize -> Text -> Uses -> Ir.Instruction -> Uses {
+    (src, blockId, edge, Uses(next, lines), Ir.Instruction(at, dst, action, args, unused)) => {
+        inputs := match {
+            (Ir.Construct(_, Some(storage))) => Array.append(args, storage),
+            (_) => args,
+        }(action);
+        place := location(src, at);
+        why := match {
+            (Ir.Closure(_)) => "captured at ",
+            (Ir.Partial(_)) => "saved in partial application at ",
+            (_) => "read again at ",
+        }(action);
+        here := Text.concat([why, place, " by ", register(dst)]);
+        note := match {
+            (true) => " (unused result released)",
+            (false) => "",
+        }(unused);
+        match {
+            (Uses(before, reasons)) => {
+                line := Text.concat(
+                    [
+                        "  b",
+                        show(blockId),
+                        " ",
+                        register(dst),
+                        " ",
+                        place,
+                        " ",
+                        op(action),
+                        note,
+                        ": ",
+                        Text.join(", ", Array.reverse(reasons)),
+                        "\n"
+                    ]
+                );
+                Uses(before, Array.append(lines, line))
+            },
+        }(fold(explainUse(here, edge), Uses(next, []), Array.reverse(inputs)))
+    },
+}
+
+explainBlock :: Source.Buffer -> usize -> Ir.Block -> Text {
+    (src, id, Ir.Block(_, _, code, end)) => {
+        edge := Text.concat(["live at exit of b", show(id), " (", term(end), ")"]);
+        match {
+            (Uses(_, lines)) => Text.concat(Array.reverse(lines)),
+        }(fold(explainStep(src, id, edge), Uses(Dict.empty(), []), Array.reverse(code)))
+    },
+}
+
+describe :: Dict.Map(Text, Typed.Definition) -> bool -> Text -> Ir.Body -> Text {
+    (defs, true, key, body) => match {
+        (Some(d)) => match {
+            (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => Text.concat(
+                [
+                    function((key, body)),
+                    "ownership ",
+                    key,
+                    "\n",
+                    Text.concat(Array.mapIndexed(explainBlock(src), Ir.blocks(body)))
+                ]
+            ),
+        }(Typed.decl(d)),
+        (None) => function((key, body)),
+    }(TailCalls.owner(defs, key)),
+    (_, false, key, body) => function((key, body)),
+}
+
+pub ir :: Resolve.Program -> bool -> bool ->{IO} Result(Driver.Failure, Text) {
+    (program, reuse, explain) => {
+        checked := Groups.analyze(program)?;
+        defs := match {
+            (Groups.Checked(_, items)) => items,
+        }(checked);
+        m := Warnings.lower(checked)?;
         layout := Layout.prepare(Ir.world(m));
         items := Array.tryMap(
             match {
@@ -122,9 +217,9 @@ pub ir :: Resolve.Program -> bool ->{IO} Result(Driver.Failure, Text) {
                         },
                         NativeMoves.schedule(layout, b)
                     )?;
-                    Ok(function((name, next)))
+                    Ok(describe(defs, explain, name, next))
                 },
-                (item) => Ok(function(item)),
+                ((name, b)) => Ok(describe(defs, explain, name, b)),
             },
             Dict.entries(Ir.bodies(m))
         )?;

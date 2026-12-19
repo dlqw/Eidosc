@@ -1,7 +1,59 @@
 Options :: union { Options(Text, Dict.Map(Text, Text), Array(Text), Array(Text)) }
 
+// The parser and help share one list. An empty operand denotes a switch.
+spec :: () -> Array((Text, Text)) {
+    () => [
+        ("--backend", "llvm|rust"),
+        ("--standalone", ""),
+        ("--freestanding", ""),
+        ("--target", "TRIPLE"),
+        ("--emit", "rust|llvm|asm|obj|lib|runtime|exe"),
+        ("-o", "OUTPUT"),
+        ("--runtime-object", "FILE"),
+        ("--link", "FILE"),
+        ("--sanitize", "address|thread"),
+        ("--entry", "NAME"),
+        ("--specialization-budget", "N"),
+        ("--cache-dir", "DIRECTORY"),
+        ("--locked", ""),
+        ("--offline", ""),
+        ("--no-cache", ""),
+        ("--no-node-reuse", ""),
+        ("--vector-report", ""),
+        ("--scalar", ""),
+        ("--cache-stats", ""),
+        ("--memory-report", ""),
+        ("--native", ""),
+        ("-g", ""),
+        ("--debug", "")
+    ],
+}
+
+accepts :: Text -> bool -> bool {
+    (s, value) => Array.any(
+        match {
+            ((key, arg)) => s == key && (arg != "") == value,
+        },
+        spec()
+    ),
+}
+
 pub usage :: () -> Text {
-    () => "eidosc build|run|emit PROJECT [--backend llvm|rust] [--standalone|--freestanding] [--target TRIPLE] [--emit rust|llvm|asm|obj|lib|runtime|exe] [-o OUTPUT] [--runtime-object FILE] [--link FILE] [--sanitize address|thread] [--locked] [--offline] [--no-cache] [-- ARGS...]\n",
+    () => Text.concat(
+        [
+            "eidosc build|run|emit PROJECT",
+            Text.concat(
+                map(
+                    match {
+                        ((flag, "")) => Text.concat([" [", flag, "]"]),
+                        ((flag, arg)) => Text.concat([" [", flag, " ", arg, "]"]),
+                    },
+                    spec()
+                )
+            ),
+            " [-- ARGS...]\n"
+        ]
+    ),
 }
 
 bad :: Text -> Driver.Failure {
@@ -16,43 +68,14 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
     (xs, i, path, flags, links) => match {
         (None) if (path != "") => Ok(Options(path, flags, links, [])),
         (Some("--")) if (path != "") => Ok(Options(path, flags, links, Array.drop(i + 1, xs))),
-        (Some(s)) if (
-            Array.any(
-                k => k == s,
-                [
-                    "--locked",
-                    "--offline",
-                    "--standalone",
-                    "--freestanding",
-                    "--no-cache",
-                    "--no-node-reuse",
-                    "--vector-report",
-                    "--scalar",
-                    "--cache-stats",
-                    "--memory-report",
-                    "--native",
-                    "-g",
-                    "--debug"
-                ]
-            )
-        ) => options(xs, i + 1, path, Dict.insert(flags, s, "true"), links),
-        (Some(s)) if (
-            Array.any(
-                k => k == s,
-                [
-                    "--target",
-                    "--runtime-object",
-                    "--emit",
-                    "--link",
-                    "--backend",
-                    "--sanitize",
-                    "--entry",
-                    "--specialization-budget",
-                    "--cache-dir",
-                    "-o"
-                ]
-            )
-        ) => {
+        (Some(s)) if (accepts(s, false)) => options(
+            xs,
+            i + 1,
+            path,
+            Dict.insert(flags, s, "true"),
+            links
+        ),
+        (Some(s)) if (accepts(s, true)) => {
             value := Option.toResult(
                 bad(Text.concat(["missing argument for ", s])),
                 Array.get(xs, i + 1)

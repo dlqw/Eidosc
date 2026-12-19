@@ -177,13 +177,29 @@ pub engine :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Result(
     Driver.Failure,
     Option(Expand.Engine)
 ) {
-    (isolated, library, Resolve.Program(index, decls, _)) if (Array.any(needed, decls)) => {
-        base := Resolve.Program(
-            isolated,
-            Array.tryMap(Resolve.resolve(isolated), library)?,
-            Expand.Inactive
-        );
-        standard := bootstrap(base)?;
+    (isolated, library, program) => {
+        (machine, _) := prepare(isolated, library, program, None)?;
+        Ok(machine)
+    },
+}
+
+// Only the isolated library stage is independent of project declarations.
+// Always rebuild local macros, the merged index and expansion budgets.
+pub prepare :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Option(LibraryStage) -> Result(
+    Driver.Failure,
+    (Option(Expand.Engine), Option(LibraryStage))
+) {
+    (isolated, library, Resolve.Program(index, decls, _), cached) if (Array.any(needed, decls)) => {
+        standard := match {
+            (Some(stage)) => Ok(stage),
+            (None) => bootstrap(
+                Resolve.Program(
+                    isolated,
+                    Array.tryMap(Resolve.resolve(isolated), library)?,
+                    Expand.Inactive
+                )
+            ),
+        }(cached)?;
         user := localFunctions(decls);
         m := match {
             (LibraryStage(_, m), 0) => Ok(m),
@@ -202,22 +218,29 @@ pub engine :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Result(
             m,
             Catalog.build(Resolve.Program(index, decls, Expand.Inactive))?
         );
-        Ok(Some(engine))
+        Ok((Some(engine), Some(standard)))
     },
-    (_, _, _) => Ok(None),
+    (_, _, _, cached) => Ok((None, cached)),
 }
 
 pub project :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Result(
     Driver.Failure,
     Resolve.Program
 ) {
-    (isolated, library, program) => match {
+    (isolated, library, program) => applyEngine(engine(isolated, library, program)?, program),
+}
+
+pub applyEngine :: Option(Expand.Engine) -> Resolve.Program -> Result(
+    Driver.Failure,
+    Resolve.Program
+) {
+    (machine, program) => match {
         (None, _) => Ok(program),
         (Some(machine), Resolve.Program(index, decls, _)) => {
             (budget, result) := Array.tryFold(runtime(machine), (Expand.empty(), []), decls)?;
             Ok(Resolve.Program(index, result, Expand.Active(machine, budget, 0)))
         },
-    }(engine(isolated, library, program)?, program),
+    }(machine, program),
 }
 
 // The staged copy has erased Typed wrappers. Preserve the original public

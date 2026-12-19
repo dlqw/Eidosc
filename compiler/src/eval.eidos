@@ -6,23 +6,37 @@ pub Mode :: union { Runtime, Constant, Macro(Invocation) }
 
 pub Context :: union { Context(Ir.Module, Mode, Array(Text)) }
 
-pub State :: union { State(usize, Array(Text), Array(Array(Value.Data)), (usize, usize)) }
+// Virtual addresses belong to one evaluation. Never reinterpret an integer
+// supplied by a program as a pointer into the compiler process.
+pub Region :: union { Region(usize, usize, Dict.Map(usize, u8)) }
+
+pub Store :: union { Store(usize, Dict.Map(usize, Region)) }
+
+pub State :: union { State(usize, Array(Text), Array(Array(Value.Data)), (usize, usize), Store) }
+
+pub memory :: State -> Store {
+    (State(_, _, _, _, heap)) => heap,
+}
+
+pub updated :: State -> Store -> State {
+    (State(n, xs, slots, syntax, _), next) => State(n, xs, slots, syntax, next),
+}
 
 pub Error :: union { Error(Text, usize, Text, Text) }
 
 pub Site :: union { Site(Text, usize) }
 
 pub start :: Mode -> State {
-    (Runtime) => State(50000000, [], [], (0, 0)),
-    (_) => State(100000, [], [], (0, 0)),
+    (Runtime) => State(50000000, [], [], (0, 0), Store(4096, Dict.empty())),
+    (_) => State(100000, [], [], (0, 0), Store(4096, Dict.empty())),
 }
 
 pub syntax :: State -> (usize, usize) {
-    (State(_, _, _, used)) => used,
+    (State(_, _, _, used, _)) => used,
 }
 
 pub withSyntax :: State -> (usize, usize) -> State {
-    (State(n, xs, slots, _), used) => State(n, xs, slots, used),
+    (State(n, xs, slots, _, heap), used) => State(n, xs, slots, used, heap),
 }
 
 pub program :: Context -> Ir.Module {
@@ -48,15 +62,15 @@ pub arguments :: Context -> Array(Text) {
 }
 
 pub fuel :: State -> usize {
-    (State(n, _, _, _)) => n,
+    (State(n, _, _, _, _)) => n,
 }
 
 pub output :: State -> Text {
-    (State(_, xs, _, _)) => Text.concat(xs),
+    (State(_, xs, _, _, _)) => Text.concat(xs),
 }
 
 pub write :: State -> Text -> State {
-    (State(n, xs, slots, syntax), s) => State(n, Array.append(xs, s), slots, syntax),
+    (State(n, xs, slots, syntax, heap), s) => State(n, Array.append(xs, s), slots, syntax, heap),
 }
 
 pub fail :: Site -> Text -> Text -> Error {
@@ -69,7 +83,9 @@ pub fault :: Site -> Text -> Error {
 }
 
 pub spend :: Site -> State -> usize -> Result(Error, State) {
-    (_, State(fuel, xs, slots, syntax), n) if (fuel >= n) => Ok(State(fuel - n, xs, slots, syntax)),
+    (_, State(fuel, xs, slots, syntax, heap), n) if (fuel >= n) => Ok(
+        State(fuel - n, xs, slots, syntax, heap)
+    ),
     (site, _, _) => Err(fail(site, "E503", "evaluation budget exhausted")),
 }
 
@@ -93,7 +109,7 @@ pub binary :: Context -> Site -> State -> Text -> Ty.Type -> Value.Data -> Value
     Error,
     (State, Value.Data)
 ) {
-    (ctx, site, State(n, xs, slots, syntax), op, t, a, b) => {
+    (ctx, site, State(n, xs, slots, syntax, heap), op, t, a, b) => {
         bounded := constant(ctx);
         limit := match {
             (true) => n,
@@ -104,31 +120,31 @@ pub binary :: Context -> Site -> State -> Text -> Ty.Type -> Value.Data -> Value
             (true) => left,
             (false) => n,
         }(bounded);
-        Ok((State(next, xs, slots, syntax), v))
+        Ok((State(next, xs, slots, syntax, heap), v))
     },
 }
 
 pub builder :: State -> (State, Value.Data) {
-    (State(n, xs, slots, syntax)) => (
-        State(n, xs, Array.append(slots, []), syntax),
+    (State(n, xs, slots, syntax, heap)) => (
+        State(n, xs, Array.append(slots, []), syntax, heap),
         Value.BuilderSlot(Array.size(slots))
     ),
 }
 
 pub push :: Site -> State -> Value.Data -> Value.Data -> Result(Error, State) {
-    (site, State(n, xs, slots, syntax), Value.BuilderSlot(i), v) => {
+    (site, State(n, xs, slots, syntax, heap), Value.BuilderSlot(i), v) => {
         err := fault(site, "builder used outside its scope");
         old := Option.toResult(err, Array.get(slots, i))?;
         next := Option.toResult(err, Array.replace(slots, i, Array.append(old, v)))?;
-        Ok(State(n, xs, next, syntax))
+        Ok(State(n, xs, next, syntax, heap))
     },
     (site, _, _, _) => Err(fault(site, "expected an array builder")),
 }
 
 pub finish :: Site -> State -> Result(Error, (State, Value.Data)) {
-    (site, State(n, xs, slots, syntax)) => {
+    (site, State(n, xs, slots, syntax, heap)) => {
         last := Array.size(slots) - 1;
         values := Option.toResult(fault(site, "missing array builder"), Array.get(slots, last))?;
-        Ok((State(n, xs, Array.take(last, slots), syntax), Value.Elements(values)))
+        Ok((State(n, xs, Array.take(last, slots), syntax, heap), Value.Elements(values)))
     },
 }

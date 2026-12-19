@@ -138,7 +138,16 @@ read :: Llvm.Frame -> Llvm.Code -> usize -> Ir.Callee -> Array(Ir.Operand) -> bo
             (LlvmAbi.Extract) => "move element or retain if shared",
             (_) => "retain element",
         }(mode);
-        Llvm.record(code, d, action, Text.concat(["from ", Llvm.reg(Llvm.arg(xs, 0))]))
+        parent := Llvm.arg(xs, 0);
+        why := match {
+            (_) if (unused) => "result unused",
+            (LlvmAbi.View) => "result stays borrowed",
+            (LlvmAbi.Extract) if (Array.get(xs, 0) == Some(Ir.Take(parent))) => "last use of owner",
+            (LlvmAbi.Extract) => "same index overwritten on all live paths",
+            (_) if (Llvm.borrowed(f, parent)) => "parent is borrowed",
+            (_) => "owner remains live without a definite overwrite",
+        }(mode);
+        Llvm.record(code, d, action, Text.concat(["from ", Llvm.reg(parent), " (", why, ")"]))
     },
 }
 
@@ -155,7 +164,23 @@ closure :: Llvm.Code -> usize -> usize -> Llvm.Code {
 pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruction) -> Llvm.Code -> Ir.Instruction -> Llvm.Code {
     (_, _, _, code, _) if (Llvm.trace(code) == MemoryTrace.Off) => code,
     (f, moves, reducers, start, Ir.Instruction(at, d, op, xs, unused)) => {
-        code := Llvm.withTrace(start, MemoryTrace.location(Llvm.trace(start), at));
+        located := Llvm.withTrace(start, MemoryTrace.location(Llvm.trace(start), at));
+        // Consult the same argument mask as LlvmFlow.instruction. A duplicated
+        // operand passed under this mask does not cause a retain.
+        code := fold(
+            fn(out, i) {
+                Llvm.record(
+                    out,
+                    d,
+                    "borrow argument",
+                    Text.concat(
+                        [show(i), " ", Llvm.reg(Llvm.arg(xs, i)), " (callee does not consume)"]
+                    )
+                )
+            },
+            located,
+            NativeLoans.call(Llvm.info(f), d)
+        );
         x := Llvm.arg(xs, 0);
         t := Llvm.physical(f, d);
         count := Array.size(xs);
@@ -187,7 +212,22 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                 Text.concat(["array callback captures=", show(count)])
             ),
             (Ir.Closure(_)) => closure(code, d, count),
-            (Ir.Partial(_)) => closure(code, d, count),
+            (Ir.Partial(c)) => closure(
+                Llvm.record(
+                    code,
+                    d,
+                    "partial application",
+                    Text.concat(
+                        [
+                            Ir.key(c),
+                            " captures ",
+                            Text.join(", ", map(v => Llvm.reg(Ir.reg(v)), xs))
+                        ]
+                    )
+                ),
+                d,
+                count
+            ),
             (Ir.Elements) => Llvm.record(code, d, "heap array", Ty.render(t)),
             (Ir.Construct(_, reuse)) if (Llvm.repr(f, d) == "ptr") => match {
                 (_) if (count == 0) => Llvm.record(code, d, "static node", Ty.render(t)),
@@ -217,7 +257,12 @@ pub instruction :: Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Ir.Instruct
                         field
                     ),
                     (true) => Llvm.record(code, d, "move field", field),
-                    (false) => code,
+                    (false) => Llvm.record(
+                        code,
+                        d,
+                        "retain field",
+                        Text.concat([field, " (projection cannot consume owner)"])
+                    ),
                 }(NativeMoves.moves(moves, d))
             },
             (_) => code,

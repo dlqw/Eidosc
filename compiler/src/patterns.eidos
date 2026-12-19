@@ -253,7 +253,16 @@ pub coverage :: Typing.Scope -> Tree.Node -> Array(Tree.Node) -> Array(Ty.Type) 
                         scope,
                         node,
                         "E102",
-                        Text.concat(["missing pattern ", render(pattern)])
+                        Text.concat(
+                            [
+                                "missing pattern ",
+                                render(pattern),
+                                match {
+                                    (true) => "; guards may fail, add an unguarded branch for the remaining cases",
+                                    (false) => "",
+                                }(Array.any(Library.has(Tree.Guard), branches))
+                            ]
+                        )
                     )
                 )
             },

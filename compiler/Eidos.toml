@@ -5,6 +5,7 @@ entry = "src/main.eidos"
 
 [modules]
 Driver = "src/driver.eidos"
+Incremental = "src/incremental.eidos"
 Source = "src/source.eidos"
 Lexer = "src/lexer.eidos"
 Tree = "src/tree.eidos"

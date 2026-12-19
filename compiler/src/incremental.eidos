@@ -1,0 +1,224 @@
+// One process owns one project, compiler version, target and option set.
+// No untrusted serialized IR enters the compiler. Reload the manifest,
+// lock, transitive source and resource inputs before considering a hit.
+Entry :: union { Entry(Groups.Saved, Dict.Map(Text, Ir.Body)) }
+
+Interface :: union { Interface(Text, Library.Origin, Text, Option(Tree.Node)) }
+
+Cache :: union {
+    Cache(
+        Text,
+        Array(Text),
+        Array((Text, Text)),
+        Option(Schedule.LibraryStage),
+        Array(Interface),
+        Dict.Map(Text, Entry),
+        Array(Text)
+    )
+}
+
+empty :: () -> Cache {
+    () => Cache("", [], [], None, [], Dict.empty(), []),
+}
+
+source :: Library.Decl -> (Text, Text) {
+    (Library.Decl(_, Project.Unit(_, _, _, Source.Buffer(file, text, _, _), _), _, _)) => (
+        file,
+        text
+    ),
+}
+
+// Adding a name or changing a union, class or instance can affect lookup,
+// layout or exhaustiveness outside the ordinary function dependency graph.
+interface :: Library.Decl -> Interface {
+    (d) => {
+        node := Library.node(d);
+        other := match {
+            (Tree.Function) if (Library.executable(d, true)) => None,
+            (_) => Some(node),
+        }(Tree.form(node));
+        Interface(Library.key(d), Library.origin(d), Library.owner(d), other)
+    },
+}
+
+staged :: Tree.Node -> bool {
+    (node) => Tree.form(node) == Tree.MacroCall || Array.any(staged, Tree.parts(node)),
+}
+
+changed :: Dict.Map(Text, Entry) -> Library.Decl -> Option(Text) {
+    (old, d) => {
+        key := Library.key(d);
+        node := Library.node(d);
+        match {
+            (Some(Entry(Groups.Saved(_, def), _))) if (
+                Typed.node(def) == node && staged(node) == false && Constants.required(node) == false
+            ) => None,
+            (_) => Some(key),
+        }(Dict.get(old, key))
+    },
+}
+
+candidates :: Array(Library.Decl) -> Dict.Map(Text, Entry) -> Dict.Map(Text, Entry) {
+    (_, old) if (Dict.isEmpty(old)) => old,
+    (decls, old) => {
+        functions := filter(
+            d => Library.executable(d, true) && Tree.form(Library.node(d)) == Tree.Function,
+            decls
+        );
+        graph := fold(
+            fn(table, d) {
+                Dict.insert(table, Library.key(d), Groups.references([], [], Library.node(d)))
+            },
+            Dict.empty(),
+            functions
+        );
+        dirty := Components.dependents(graph, Array.filterMap(changed(old), functions));
+        Dict.filter(fn(k, _) { Dict.contains(graph, k) && Dict.contains(dirty, k) == false }, old)
+    },
+}
+
+Assembly :: union { Assembly(Dict.Map(Text, Entry), Dict.Map(Text, Ir.Body), usize) }
+
+lower :: Catalog.World -> Dict.Map(Text, Entry) -> Assembly -> (Text, Typed.Definition) -> Result(
+    Driver.Failure,
+    Assembly
+) {
+    (world, old, Assembly(entries, bodies, hits), (key, def)) => {
+        (code, count) := match {
+            (Some(Entry(_, raw))) => Ok((raw, hits + 1)),
+            (_) => Ok((Lower.single(world, (key, def))?, hits)),
+        }(Dict.get(old, key))?;
+        saved := match {
+            (Some(sym)) => Dict.insert(
+                entries,
+                key,
+                Entry(Groups.Saved(Catalog.scheme(sym), def), code)
+            ),
+            (None) => entries,
+        }(Catalog.get(world, key));
+        Ok(Assembly(saved, Dict.unite(bodies, code), count))
+    },
+}
+
+check :: Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {
+    (project, Cache(digest, paths, sources, stage, shapes, entries, warnings)) => {
+        inputs := Result.mapError(Driver.Failure(1), Project.protected(project))?;
+        fingerprint := Project.fingerprint(project);
+        library := Library.load()?;
+        current := map(source, library);
+        valid := current == sources;
+        match {
+            (true) => Ok(
+                (
+                    Cache(digest, paths, sources, stage, shapes, entries, warnings),
+                    warnings,
+                    "unchanged",
+                    Dict.size(entries)
+                )
+            ),
+            (false) => {
+                users := Array.tryFold(Library.parse(Library.User), [], Project.files(project))?;
+                (isolated, base, program) := Resolve.indexed(library, users)?;
+                previous := match {
+                    (true) => stage,
+                    (false) => None,
+                }(valid);
+                (machine, next) := Schedule.prepare(isolated, base, program, previous)?;
+                expanded := Schedule.applyEngine(machine, program)?;
+                decls := match {
+                    (Resolve.Program(_, items, _)) => items,
+                }(expanded);
+                keys := map(interface, decls);
+                old := match {
+                    (true) => candidates(decls, entries),
+                    (false) => Dict.empty(),
+                }(valid && inputs == paths && shapes == keys);
+                previousDefs := Dict.mapValues(
+                    match {
+                        (_, Entry(saved, _)) => saved,
+                    },
+                    old
+                );
+                (_, checked) := Groups.cached(expanded, true, previousDefs)?;
+                (world, defs) := match {
+                    (Groups.Checked(w, items)) => (w, items),
+                }(checked);
+                start := Assembly(Dict.empty(), Dict.empty(), 0);
+                result := Array.tryFold(lower(world, old), start, Dict.entries(defs))?;
+                match {
+                    (Assembly(saved, bodies, hits)) => {
+                        _ := Lower.verify(checked, Ir.Module(world, bodies))?;
+                        messages := map(Driver.describe, Warnings.collect(checked));
+                        cache := Cache(fingerprint, inputs, current, next, keys, saved, messages);
+                        mode := match {
+                            (true) => "partial",
+                            (false) => "miss",
+                        }(hits != 0);
+                        Ok((cache, messages, mode, hits))
+                    },
+                }(result)
+            },
+        }(valid && inputs == paths && fingerprint == digest)
+    },
+}
+
+request :: Text -> Array(Text) -> Cache ->{IO} Result(
+    Driver.Failure,
+    (Cache, Array(Text), Text, usize)
+) {
+    (path, flags, cache) => {
+        loaded := Project.load(
+            path,
+            Array.any(s => s == "--locked", flags),
+            false,
+            Array.any(s => s == "--offline", flags)
+        );
+        check(Result.mapError(Driver.Failure(1), loaded)?, cache)
+    },
+}
+
+// Each LF requests a new snapshot. A failure keeps the last verified one.
+// The caller can close stdin at any time, including after a failed edit.
+@tailrec
+loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
+    (path, flags, cache) => {
+        data := Option.toResult(
+            Driver.Failure(1, "cannot read check request"),
+            Console.readBytes(1)
+        )?;
+        match {
+            (None) => Ok(()),
+            (Some(13)) => loop(path, flags, cache),
+            (Some(10)) => {
+                start := Clock.monotonicNanos();
+                (next, messages, mode, hits, status) := match {
+                    (Ok((verified, warnings, kind, count))) => (
+                        verified,
+                        warnings,
+                        kind,
+                        count,
+                        "0"
+                    ),
+                    (Err(e)) => (cache, [Driver.describe(e)], "error", 0, "1"),
+                }(request(path, flags, cache));
+                fields := [
+                    ("status", status),
+                    ("cache", Text.jsonString(mode)),
+                    ("reusedFunctions", show(hits)),
+                    ("diagnostics", Rpc.array(map(Text.jsonString, messages)))
+                ];
+                report := match {
+                    (true, Some(a), Some(b)) => Array.append(fields, ("elapsedNanos", show(b - a))),
+                    (_, _, _) => fields,
+                }(Array.any(s => s == "--timings", flags), start, Clock.monotonicNanos());
+                _ := Driver.output(Text.concat([Rpc.object(report), "\n"]))?;
+                loop(path, flags, next)
+            },
+            (_) => Err(Driver.Failure(2, "incremental check expects an empty line per request")),
+        }(Array.get(data, 0))
+    },
+}
+
+pub serve :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
+    (path, flags) => loop(path, flags, empty()),
+}

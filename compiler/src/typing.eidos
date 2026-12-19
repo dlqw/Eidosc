@@ -11,7 +11,13 @@ pub Fact :: union {
 }
 
 pub State :: union {
-    State(Solve.Solver, Array(Ty.Bound), Array(Numbers.Literal), Array(Ty.Type), Array(Fact))
+    State(
+        Solve.Solver,
+        Array(Ty.Bound),
+        Array(Numbers.Literal),
+        Array((Ty.Type, Tree.Node)),
+        Array(Fact)
+    )
 }
 
 pub Local :: union { Mono(Ty.Type), Poly(Catalog.Scheme, Array(usize)) }
@@ -44,7 +50,12 @@ pub replace :: State -> Solve.Solver -> State {
     (State(_, b, n, e, f), s) => State(s, b, n, e, f),
 }
 
-pub data :: State -> (Array(Ty.Bound), Array(Numbers.Literal), Array(Ty.Type), Array(Fact)) {
+pub data :: State -> (
+    Array(Ty.Bound),
+    Array(Numbers.Literal),
+    Array((Ty.Type, Tree.Node)),
+    Array(Fact)
+) {
     (State(_, b, n, e, f)) => (b, n, e, f),
 }
 
@@ -146,8 +157,8 @@ pub note :: State -> Fact -> State {
     (State(s, b, n, e, f), item) => State(s, b, n, e, Array.append(f, item)),
 }
 
-pub effect :: State -> Ty.Type -> State {
-    (State(s, b, n, e, f), t) => State(s, b, n, Array.append(e, t), f),
+pub effect :: State -> Ty.Type -> Tree.Node -> State {
+    (State(s, b, n, e, f), t, site) => State(s, b, n, Array.append(e, (t, site)), f),
 }
 
 pub obligations :: State -> Array(Ty.Bound) -> State {

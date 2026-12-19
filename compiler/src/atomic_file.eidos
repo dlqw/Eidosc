@@ -43,12 +43,42 @@ pub mkdir :: Location.Root ->{IO} Result(Text, ()) {
 
 pub Stage :: union { Stage(Text, Text, Text) }
 
-pub discard :: Stage ->{IO} () {
+removed :: Text -> Result(System.Error, ()) -> Result(Text, ()) {
+    (_, Ok(_)) => Ok(()),
+    (_, Err(System.NotFound)) => Ok(()),
+    (path, Err(e)) => Err(Location.error(path, show(e))),
+}
+
+pub combine :: Result(Text, ()) -> Result(Text, ()) -> Result(Text, ()) {
+    (Err(first), Err(cleanup)) => Err(Text.concat([first, "; cleanup failed: ", cleanup])),
+    (Ok(_), cleanup) => cleanup,
+    (result, _) => result,
+}
+
+pub discard :: Stage ->{IO} Result(Text, ()) {
     (Stage(dir, tmp, _)) => {
-        _ := File.remove(tmp);
-        _ := Directory.removeEmpty(dir);
-        ()
+        file := removed(tmp, File.remove(tmp));
+        directory := removed(dir, Directory.removeEmpty(dir));
+        combine(file, directory)
     },
+}
+
+pub abort :: Stage -> Text ->{IO} Text {
+    (stage, first) => match {
+        (Err(reason)) => reason,
+        (Ok(_)) => first,
+    }(combine(Err(first), discard(stage))),
+}
+
+// The destination is committed even when deleting its staging directory fails.
+pub finish :: Stage -> Result(System.Error, ()) ->{IO} Result(Text, ()) {
+    (stage, Err(e)) => match {
+        (Stage(_, _, to)) => Err(abort(stage, Location.error(to, show(e)))),
+    }(stage),
+    (Stage(dir, _, to), Ok(_)) => Result.mapError(
+        e => Location.error(to, Text.concat(["already updated; cleanup failed: ", e])),
+        removed(dir, Directory.removeEmpty(dir))
+    ),
 }
 
 save :: Text -> Array(u8) ->{IO} Result(Text, ()) {
@@ -67,10 +97,7 @@ pub prepare :: Text -> Array(u8) ->{IO} Result(Text, Stage) {
         stage := Stage(dir, tmp, to);
         match {
             (Ok(_)) => Ok(stage),
-            (Err(e)) => {
-                _ := discard(stage);
-                Err(Location.error(to, e))
-            },
+            (Err(e)) => Err(abort(stage, Location.error(to, e))),
         }(save(tmp, bytes))
     },
 }
@@ -78,8 +105,7 @@ pub prepare :: Text -> Array(u8) ->{IO} Result(Text, Stage) {
 pub commit :: Stage ->{IO} Result(Text, ()) {
     (Stage(dir, tmp, to)) => {
         result := File.replace(tmp, to);
-        _ := discard(Stage(dir, tmp, to));
-        Result.mapError(e => Location.error(to, show(e)), result)
+        finish(Stage(dir, tmp, to), result)
     },
 }
 

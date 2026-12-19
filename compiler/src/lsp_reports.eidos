@@ -39,10 +39,14 @@ end :: Array(u8) -> usize -> usize {
     },
 }
 
-diagnostic :: LspText.Doc -> usize -> Text -> Text -> Text {
-    (LspText.Doc(s, bytes, lines), at, code, message) => {
+diagnostic :: LspText.Doc -> usize -> usize -> Text -> Text -> Text {
+    (LspText.Doc(s, bytes, lines), at, last, code, message) => {
         start := boundary(bytes, at);
-        span := LspText.range(LspText.Doc(s, bytes, lines), start, end(bytes, start));
+        stop := match {
+            (true) => boundary(bytes, last),
+            (false) => end(bytes, start),
+        }(last > start);
+        span := LspText.range(LspText.Doc(s, bytes, lines), start, stop);
         severity := match {
             (true) => "2",
             (false) => "1",
@@ -66,12 +70,17 @@ insert :: Dict.Map(usize, Tree.Fault) -> Tree.Fault -> Dict.Map(usize, Tree.Faul
     }(Dict.contains(seen, i)),
 }
 
+limit :: Driver.Failure -> Text -> usize -> usize {
+    (Driver.Issue(file, start, last, _, _, _), path, i) if (file == path && start == i) => last,
+    (_, _, i) => i,
+}
+
 faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
     (error, reports, unit) => {
         path := Editor.file(unit);
         doc := Editor.doc(unit);
         initial := match {
-            (Driver.Issue(file, at, code, msg, _)) if (path == file) => insert(
+            (Driver.Issue(file, at, _, code, msg, _)) if (path == file) => insert(
                 Dict.empty(),
                 Tree.Fault(at, code, msg)
             ),
@@ -80,7 +89,11 @@ faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
         recovered := LspParse.errors(LspParse.recover(Editor.source(unit)));
         fold(
             match {
-                (acc, Tree.Fault(i, code, msg)) => add(acc, path, diagnostic(doc, i, code, msg)),
+                (acc, Tree.Fault(i, code, msg)) => add(
+                    acc,
+                    path,
+                    diagnostic(doc, i, limit(error, path, i), code, msg)
+                ),
             },
             reports,
             Dict.values(fold(insert, initial, recovered))
@@ -104,8 +117,8 @@ problem :: Reports -> Text -> Text -> Reports {
 }
 
 issue :: Text -> Array(Project.Unit) -> Reports -> Driver.Failure -> Reports {
-    (_, files, items, Driver.Issue(path, at, code, msg, _)) => match {
-        (Some(unit)) => add(items, path, diagnostic(Editor.doc(unit), at, code, msg)),
+    (_, files, items, Driver.Issue(path, at, last, code, msg, _)) => match {
+        (Some(unit)) => add(items, path, diagnostic(Editor.doc(unit), at, last, code, msg)),
         (None) => problem(items, path, msg),
     }(Array.find(u => Editor.file(u) == path, files)),
     (root, _, items, error) => problem(items, root, Driver.describe(error)),
@@ -127,9 +140,9 @@ report :: Array(Text) -> Reports -> (Text, Result(Text, Editor.Snapshot)) ->{IO}
         files := Project.files(project);
         match {
             (Ok(checked)) => fold(issue(root, files), items, Warnings.collect(checked)),
-            (Err(Driver.Issue(path, i, code, msg, rendered))) if (
+            (Err(Driver.Issue(path, i, last, code, msg, rendered))) if (
                 code == "E001" || code == "E002" || code == "E003" || code == "E004"
-            ) => fold(faults(Driver.Issue(path, i, code, msg, rendered)), items, files),
+            ) => fold(faults(Driver.Issue(path, i, last, code, msg, rendered)), items, files),
             (Err(error)) => issue(root, files, items, error),
         }(result)
     },

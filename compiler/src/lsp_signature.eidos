@@ -40,8 +40,26 @@ help :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> LspCalls.Call ->
         prefix := Text.concat([LspSymbols.key(symbol), " :: "]);
         label := Text.concat([prefix, LspSymbols.detail(symbol)?]);
         parameters := arguments(Editor.offsets(docs), units(prefix), [], t);
+        remaining := match {
+            (true) => Array.size(parameters) - n,
+            (false) => 0,
+        }(n < Array.size(parameters));
+        note := Text.concat(
+            [
+                show(remaining),
+                " parameter(s) from the current position. ",
+                match {
+                    (22) => "The constructor produces a value once all fields are supplied.",
+                    (_) => "A partial application defers the body until its declared arguments are supplied.",
+                }(LspSymbols.kind(symbol))
+            ]
+        );
         signature := Rpc.object(
-            [("label", Text.jsonString(label)), ("parameters", Rpc.array(parameters))]
+            [
+                ("label", Text.jsonString(label)),
+                ("parameters", Rpc.array(parameters)),
+                ("documentation", Text.jsonString(note))
+            ]
         );
         match {
             (true) => Some(

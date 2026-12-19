@@ -165,6 +165,7 @@ fn invalid_or_truncated_packages_never_publish() {
     for (body, missing, why) in [
         (good.clone(), 5, ""),
         (good.clone() + " ", 0, "checksum"),
+        (good.replace(r"\n", r"\u000a"), 0, "checksum"),
         (package("other", "", ""), 0, "expected registry"),
         (
             package("lib", "", "[dependencies]\nBad={path='..',version='1'}"),
@@ -291,7 +292,8 @@ fn local_package_command_publishes_only_declared_inputs_and_freezes_versions() {
         "pub hello :: () -> i32 { () => 42 }",
     )
     .unwrap();
-    fs::write(root.join("label.txt"), "海").unwrap();
+    let label = "海🙂\n\r\t\u{8}\u{c}\"\\\u{1f}";
+    fs::write(root.join("label.txt"), label).unwrap();
     fs::write(root.join("ignored.txt"), "not a package input").unwrap();
     let dest = root.join("registry");
     let pack = || {
@@ -315,7 +317,16 @@ fn local_package_command_publishes_only_declared_inputs_and_freezes_versions() {
     let bytes = fs::read(&bundle).unwrap();
     let files: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(files.as_object().unwrap().len(), 3);
-    assert_eq!(files["label.txt"], "海");
+    assert_eq!(files["label.txt"], label);
+    // Insert the keys in reverse order and check all bytes against serde_json.
+    let mut expected = serde_json::Map::new();
+    for key in ["label.txt", "hello.eidos", "Eidos.toml"] {
+        expected.insert(
+            key.to_owned(),
+            json!(fs::read_to_string(root.join(key)).unwrap()),
+        );
+    }
+    assert_eq!(bytes, serde_json::to_vec(&expected).unwrap());
     let index: serde_json::Value =
         serde_json::from_slice(&fs::read(dest.join("hello/index.json")).unwrap()).unwrap();
     assert_eq!(index["1.2.0"], blake3::hash(&bytes).to_string());

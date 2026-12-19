@@ -71,41 +71,57 @@ prepare :: Edit ->{IO} Result(Text, AtomicFile.Stage) {
         stage := AtomicFile.prepare(path, Text.bytes(output))?;
         match {
             (Ok(_)) => Ok(stage),
-            (Err(e)) => {
-                _ := AtomicFile.discard(stage);
-                Err(e)
-            },
+            (Err(e)) => Err(AtomicFile.abort(stage, e)),
         }(permissions(file, stage))
     },
 }
 
 Ready :: union { Ready(Edit, AtomicFile.Stage) }
 
-cleanup :: () -> Ready ->{IO} () {
-    ((), Ready(_, stage)) => AtomicFile.discard(stage),
+cleanup :: Text -> Ready ->{IO} Text {
+    (reason, Ready(_, stage)) => AtomicFile.abort(stage, reason),
 }
 
-publish :: () -> Ready ->{IO} Result(Text, ()) {
-    ((), Ready(edit, stage)) => {
-        _ := verify(edit)?;
-        AtomicFile.commit(stage)
-    },
+name :: Ready -> Text {
+    (Ready(Edit(file, _, _, _, _), _)) => file,
+}
+
+@tailrec
+publish :: Array(Ready) -> usize ->{IO} Result(Text, ()) {
+    (stages, i) => match {
+        (None) => Ok(()),
+        (Some(Ready(edit, stage))) => {
+            result := match {
+                (Err(e)) => Err(AtomicFile.abort(stage, e)),
+                (Ok(_)) => AtomicFile.commit(stage),
+            }(verify(edit));
+            match {
+                (Ok(_)) => publish(stages, i + 1),
+                (Err(e)) => {
+                    pending := Array.drop(i + 1, stages);
+                    details := Text.concat(
+                        [
+                            e,
+                            "; previously updated: ",
+                            show(map(name, Array.take(i, stages))),
+                            "; not attempted: ",
+                            show(map(name, pending))
+                        ]
+                    );
+                    Err(fold(cleanup, details, Array.reverse(pending)))
+                },
+            }(result)
+        },
+    }(Array.get(stages, i)),
 }
 
 @tailrec
 write :: Array(Edit) -> usize -> Array(Ready) ->{IO} Result(Text, ()) {
     (edits, i, stages) => match {
-        (None) => {
-            result := Array.tryFold(publish, (), stages);
-            _ := fold(cleanup, (), stages);
-            result
-        },
+        (None) => publish(stages, 0),
         (Some(edit)) => match {
             (Ok(stage)) => write(edits, i + 1, Array.append(stages, Ready(edit, stage))),
-            (Err(e)) => {
-                _ := fold(cleanup, (), stages);
-                Err(e)
-            },
+            (Err(e)) => Err(fold(cleanup, e, Array.reverse(stages))),
         }(prepare(edit)),
     }(Array.get(edits, i)),
 }

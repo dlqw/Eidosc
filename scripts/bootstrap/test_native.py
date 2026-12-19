@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -82,6 +83,102 @@ class NativeTest(unittest.TestCase):
             with self.subTest(name=name):
                 source = ROOT / "tests/fixtures" / (name + ".eidos")
                 self.compare(source.read_text(encoding="utf-8"), expected)
+
+    def test_equivalent_quantified_programs(self):
+        from linux_cases import VARIANTS, cases, contract, module_bytes
+        corpus = cases()
+        for original in VARIANTS:
+            for name in (original, original + "_variant"):
+                with self.subTest(program=name):
+                    path = "tests/fixtures/" + name
+                    self.compare(module_bytes(path).decode(), (corpus[path] + "\n").encode())
+                    signature, types = contract(name)
+                    inferred, err = self.invoke(self.compiler, "infer", self.source, "--offline")
+                    self.assertEqual(err, b"")
+                    self.assertEqual([s for s in inferred.decode().splitlines()
+                                      if s.startswith("main ::")], [signature])
+                    ir, err = self.invoke(self.compiler, "ir", self.source, "--offline")
+                    self.assertEqual(err, b"")
+                    instances = re.findall(r"^    %\d+: (.*) = Instantiate\(", ir.decode(), re.M)
+                    self.assertEqual([t for t in instances if "?" not in t], types)
+        self.source.write_text("both :: (forall a. a -> a) -> (i32,bool) { (f) => (f(1),f(true)) }\n"
+                               "bad :: (x) => both(y => x);\nmain :: () => bad(1);", encoding="utf8")
+        _, err = self.invoke(self.compiler, "check", self.source, "--offline", expected=1)
+        self.assertIn(b"E303", err)
+
+    @unittest.skipUnless(os.name == "nt", "Windows x64 stack probe ABI")
+    def test_dynamic_stack_pages(self):
+        # Let LLVM select the dynamic probe, and force two live volatile
+        # addresses through its special calling convention. No CRT is linked.
+        src = self.dir / "stack.ll"
+        stub = (ROOT / "src/llvm/entry_windows.ll").read_text(encoding="ascii")
+        body = r"""
+@length = global i64 0
+@a = global i8 0
+@b = global i8 0
+define i32 @probe() noinline {
+  %n = load volatile i64, ptr @length
+  %a = call ptr asm sideeffect "", "={r10},0"(ptr @a)
+  %b = call ptr asm sideeffect "", "={r11},0"(ptr @b)
+  %p = alloca i8, i64 %n, align 16
+  %j = sub i64 %n, 1
+  %q = getelementptr i8, ptr %p, i64 %j
+  %k = udiv i64 %n, 2
+  %r = getelementptr i8, ptr %p, i64 %k
+  store volatile i8 41, ptr %p
+  store volatile i8 42, ptr %q
+  store volatile i8 43, ptr %r
+  call void asm sideeffect "", "{r10},{r11}"(ptr %a, ptr %b)
+  %x = load volatile i8, ptr %p
+  %y = load volatile i8, ptr %q
+  %z = load volatile i8, ptr %r
+  store volatile i8 %x, ptr %a
+  store volatile i8 %y, ptr %b
+  %l = load volatile i8, ptr @a
+  %h = load volatile i8, ptr @b
+  %u = xor i8 %l, 41
+  %v = xor i8 %h, 42
+  %w = xor i8 %z, 43
+  %s = or i8 %u, %v
+  %t = or i8 %s, %w
+  %code = zext i8 %t to i32
+  ret i32 %code
+}
+define i32 @start() {
+"""
+        previous = "0"
+        for n in (4095, 4096, 4097, 8191, 8192, 8193):
+            body += (f"  store volatile i64 {n}, ptr @length\n  %p{n} = call i32 @probe()\n"
+                     f"  %s{n} = or i32 {previous}, %p{n}\n")
+            previous = f"%s{n}"
+        src.write_text(stub + "\n" + body + f"  ret i32 {previous}\n}}\n", encoding="ascii")
+        asm = src.with_suffix(".s")
+        obj = src.with_suffix(".obj")
+        llc = os.getenv("LLC", "llc")
+        for kind, path in (("asm", asm), ("obj", obj)):
+            self.invoke(llc, "-O=2", "-mtriple=x86_64-pc-windows-msvc", "-filetype=" + kind,
+                        src, "-o", path)
+        instructions = asm.read_text().lower()
+        self.assertRegex(instructions, r"(?s)probe:.*?callq?\s+__chkstk.*?subq\s+%rax, %rsp")
+        self.assertRegex(instructions, r"(?s)__chkstk:.*?pushq?\s+%r10.*?pushq?\s+%r11"
+                                      r".*?popq?\s+%r11.*?popq?\s+%r10")
+        self.invoke("lld-link", "/entry:start", "/subsystem:console", "/nodefaultlib",
+                    "/out:" + str(self.output), obj)
+        self.assertEqual(self.invoke(self.output), (b"", b""))
+
+    def test_file_path_order_and_content(self):
+        self.compare((ROOT / "tests/fixtures/file_pair.eidos").read_text(encoding="utf8"), b"true\n")
+
+    def test_lazy_indexed_errors(self):
+        src = (ROOT / "tests/fixtures/indexed_errors.eidos").read_text(encoding="utf8")
+        self.compare(src, b'0\n1\n0\n1\n0\n1\n0\n1\n0\n1\n3\n4\n"file"\n17\ntrue\n')
+
+    def test_waiter_generations(self):
+        self.compare((ROOT / "tests/fixtures/async_generations.eidos").read_text(encoding="utf8"),
+                     b"true\n")
+        for iteration in range(8):
+            with self.subTest(iteration=iteration):
+                self.assertEqual(self.invoke(self.output), (b"true\n", b""))
 
     def test_max_integer_stack_probe(self):
         source = ROOT / "tests/fixtures/max_integer.eidos"

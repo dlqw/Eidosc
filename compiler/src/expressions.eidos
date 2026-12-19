@@ -281,6 +281,12 @@ group :: Tree.Cursor -> Tree.Cursor -> List(Text) -> Array(Tree.Node) -> Result(
 atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) if (literal(p)) => Ok((Tree.leaf(Tree.Literal, p), Tree.advance(p))),
     (p) => match {
+        ("if") => Err(
+            Tree.failure(
+                p,
+                "if is a branch guard; for a conditional expression use match { (true) => 42, (false) => 0, }(true)"
+            )
+        ),
         ("{") => block(p),
         ("(") => {
             (items, rest) := Tree.list(expression, ")", Tree.advance(p))?;

@@ -35,9 +35,10 @@ pub has :: Tree.Form -> Tree.Node -> bool {
 }
 
 pub fault :: Decl -> Tree.Node -> Text -> Text -> Driver.Failure {
-    (Decl(_, Project.Unit(_, _, _, src, _), _, _), item, code, msg) => Source.issue(
+    (Decl(_, Project.Unit(_, _, _, src, _), _, _), item, code, msg) => Source.rangeIssue(
         src,
         Tree.start(item),
+        Tree.end(item),
         code,
         msg
     ),

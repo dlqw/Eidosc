@@ -127,6 +127,13 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     }(LlvmAbi.name(f)),
 }
 
+pub requiresOs :: Text -> bool {
+    (key) => LlvmSystem.handles(key) || LlvmSystem.action(key) != None || Text.startsWith(
+        "File.",
+        key
+    ) || Text.startsWith("Console.", key) || Text.startsWith("Async.", key) || key == "Parallel.join" || key == "Memory.rawReserve" || key == "Memory.rawRelease",
+}
+
 body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         key := LlvmAbi.name(f);
@@ -139,14 +146,9 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 built := LlvmAbi.variant(f, code, "%data", LlvmAbi.result(f), key, LlvmAbi.args(f))?;
                 Ok(LlvmAbi.ret(f, built, "%data"))
             },
-            (_) if (
-                Llvm.bare(LlvmAbi.context(f)) && (
-                    LlvmSystem.handles(key) || LlvmSystem.action(key) != None || Text.startsWith(
-                        "File.",
-                        key
-                    ) || Text.startsWith("Console.", key) || Text.startsWith("Async.", key) || key == "Parallel.join" || key == "Memory.rawReserve" || key == "Memory.rawRelease"
-                )
-            ) => Err(Ir.Invalid(0, Text.concat([key, " requires an operating system target"]))),
+            (_) if (Llvm.bare(LlvmAbi.context(f)) && requiresOs(key)) => Err(
+                Ir.Invalid(0, Text.concat([key, " requires an operating system target"]))
+            ),
             (_) if (Text.startsWith("Int.", key)) => LlvmInteger.emit(f, code),
             (_) if (
                 key == "fma" || Text.startsWith("saturating", key) || Text.startsWith(

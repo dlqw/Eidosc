@@ -1,0 +1,69 @@
+// Both workers publish their generation before the owner notifies them.
+// A worker may park before or after either notification.
+main :: () {
+    exits := Async.atomic(0);
+    event := Async.condition();
+    before := Async.observe(event);
+    _ := Async.notifyAll(event);
+    early := Async.waitForChange(event, before, 0);
+    timed := Async.waitForChange(event, Async.observe(event), 0);
+    result := Async.withChannel(
+        2,
+        ready => {
+            worker := token => {
+                seen := Async.observe(event);
+                _ := Async.send(ready, seen, Async.ForTask(token, 5000));
+                answer := Async.waitForChange(event, seen, 5000);
+                _ := Async.fetchAdd(exits, 1);
+                answer
+            };
+            Async.withTask(
+                worker,
+                a => Async.withTask(
+                    worker,
+                    b => {
+                        first := Async.receive(ready, Async.ForMillis(5000));
+                        second := Async.receive(ready, Async.ForMillis(5000));
+                        current := Async.observe(event);
+                        _ := Async.notifyAll(event);
+                        _ := Async.notifyAll(event);
+                        left := Async.await(a, Async.ForMillis(5000));
+                        right := Async.await(b, Async.ForMillis(5000));
+                        complete := first == Ok(current) && second == Ok(current) && left == Ok(
+                            Ok(())
+                        ) && right == Ok(Ok(()));
+                        match {
+                            (true) => true,
+                            (false) => {
+                                _ := trace(
+                                    (first, second, current, Async.observe(event), left, right)
+                                );
+                                false
+                            },
+                        }(complete)
+                    }
+                )
+            )
+        }
+    );
+    // Wait for publication before cancelling. The first result and the
+    // captured array must remain available to both readers until scope exit.
+    payload := [40, 2];
+    failed := Async.withTask(
+        token => {
+            _ := Async.cancelled(token);
+            _ := Async.fetchAdd(exits, 1);
+            failure: Result(Array(i32), i32) = Err(payload);
+            failure
+        },
+        task => {
+            first := Async.await(task, Async.ForMillis(5000));
+            cancelled := Async.cancel(task);
+            second := Async.await(task, Async.NoWait);
+            first == Ok(Err(payload)) && cancelled == false && second == first
+        }
+    );
+    early == Ok(()) && timed == Err(Async.Timeout) && result == Ok(Ok(Ok(true))) && failed == Ok(
+        true
+    ) && payload == [40, 2] && Async.load(exits) == 3
+}

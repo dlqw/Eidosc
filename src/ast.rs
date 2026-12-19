@@ -56,6 +56,13 @@ impl Error {
             self.message,
             " ".repeat(col)
         );
+        if self.code == "E003" {
+            let width = source[prefix.len()..]
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            out.push_str(&"~".repeat(width.saturating_sub(1)));
+        }
         let mut trace = self.expansion.as_deref();
         while let Some(site) = trace {
             use std::fmt::Write;

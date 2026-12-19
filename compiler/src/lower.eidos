@@ -438,6 +438,13 @@ compile :: Catalog.World -> Dict.Map(Text, Ir.Body) -> (Text, Typed.Definition) 
     },
 }
 
+pub single :: Catalog.World -> (Text, Typed.Definition) -> Result(
+    Driver.Failure,
+    Dict.Map(Text, Ir.Body)
+) {
+    (world, item) => compile(world, Dict.empty(), item),
+}
+
 pub raw :: Groups.Checked -> Result(Driver.Failure, Ir.Module) {
     (Groups.Checked(world, defs)) => Ok(
         Ir.Module(world, Array.tryFold(compile(world), Dict.empty(), Dict.entries(defs))?)
@@ -461,8 +468,14 @@ pub constant :: Ir.Module -> Typed.Definition -> Tree.Node -> Result(Ir.Error, I
 }
 
 pub build :: Groups.Checked -> Result(Driver.Failure, Ir.Module) {
-    (Groups.Checked(world, defs)) => {
-        m := Saturate.optimize(raw(Groups.Checked(world, defs))?, defs)?;
+    (checked) => verify(checked, raw(checked)?),
+}
+
+// A local edit can change saturation and allocation proofs in another
+// caller. Recompute all module-wide passes even when raw bodies are reused.
+pub verify :: Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
+    (Groups.Checked(world, defs), input) => {
+        m := Saturate.optimize(input, defs)?;
         layout := Layout.prepare(world);
         checked := TailCalls.verify(layout, m, defs)?;
         Allocation.verify(layout, checked, defs)

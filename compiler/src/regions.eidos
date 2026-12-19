@@ -174,6 +174,146 @@ fileAdapter :: Context -> bool {
     ),
 }
 
+// Prove a synchronous read-only loan from the resolved source. A summary
+// is specific to a formal position, arity and declaration, never a name
+// guessed from the type of an arbitrary function value.
+mentions :: Text -> Tree.Node -> bool {
+    (key, node) => (Tree.form(node) == Tree.Variable && Tree.value(node) == key) || Array.any(
+        mentions(key),
+        Tree.parts(node)
+    ),
+}
+
+bound :: Text -> Tree.Node -> bool {
+    (key, node) => (Tree.form(node) == Tree.Bind && Tree.value(node) == key) || Array.any(
+        bound(key),
+        Tree.parts(node)
+    ),
+}
+
+readOnly :: Catalog.World -> Text -> usize -> usize -> Array(Text) -> bool {
+    (_, name, 0, 2, _) if (action(name) == Some((Block, 1))) => true,
+    (world, name, index, count, path) => match {
+        (Some(Catalog.Symbol(d, target, _))) if (
+            Library.origin(d) == Library.User && Tree.form(target) == Tree.Function && Catalog.arity(
+                target
+            ) == count && Array.any(x => x == name, path) == false
+        ) => {
+            branches := Catalog.branches(target);
+            proofs := map(
+                fn(branch) {
+                    param := Kind.child(Kind.child(branch, 0), index);
+                    key := Tree.value(param);
+                    bodies := Array.drop(1, Tree.parts(branch));
+                    uses := Array.any(mentions(key), bodies);
+                    valid := Tree.form(param) == Tree.Bind && Array.all(
+                        safeUse(world, branch, key, Array.append(path, name)),
+                        bodies
+                    );
+                    (uses, valid)
+                },
+                branches
+            );
+            Array.any(
+                match {
+                    ((used, _)) => used,
+                },
+                proofs
+            ) && Array.all(
+                match {
+                    ((_, valid)) => valid,
+                },
+                proofs
+            )
+        },
+        (_) => false,
+    }(Catalog.get(world, name)),
+}
+
+safeUse :: Catalog.World -> Tree.Node -> Text -> Array(Text) -> Tree.Node -> bool {
+    (world, branch, key, path, node) => match {
+        (Tree.Variable) => Tree.value(node) != key,
+        (Tree.Bind) => Tree.value(node) != key,
+        (Tree.Lambda) => mentions(key, node) == false,
+        (Tree.Call) => {
+            target := Kind.child(node, 0);
+            name := Tree.value(target);
+            args := Array.drop(1, Tree.parts(node));
+            safe := Array.mapIndexed(
+                fn(i, arg) {
+                    match {
+                        (Tree.Variable) if (Tree.value(arg) == key) => Tree.form(target) == Tree.Variable && bound(
+                            name,
+                            branch
+                        ) == false && readOnly(world, name, i, Array.size(args), path),
+                        (_) => safeUse(world, branch, key, path, arg),
+                    }(Tree.form(arg))
+                },
+                args
+            );
+            safeUse(world, branch, key, path, target) && Array.all(x => x, safe)
+        },
+        (_) => Array.all(safeUse(world, branch, key, path), Tree.parts(node)),
+    }(Tree.form(node)),
+}
+
+parameter :: Context -> Tree.Node -> bool {
+    (Context(world, d, env, _), arg) if (
+        Tree.form(arg) == Tree.Variable && Dict.get(env, Tree.value(arg)) == Some(Local) && Library.origin(
+            d
+        ) == Library.User
+    ) => {
+        node := Library.node(d);
+        Array.any(
+            fn(branch) {
+                args := Tree.parts(Kind.child(branch, 0));
+                Array.any(
+                    x => x,
+                    Array.mapIndexed(
+                        fn(i, param) {
+                            Tree.form(param) == Tree.Bind && Tree.value(param) == Tree.value(arg) && readOnly(
+                                world,
+                                Library.key(d),
+                                i,
+                                Array.size(args),
+                                []
+                            )
+                        },
+                        args
+                    )
+                )
+            },
+            Catalog.branches(node)
+        )
+    },
+    (_, _) => false,
+}
+
+forward :: Context -> Text -> usize -> (usize, Tree.Node) -> Result(Driver.Failure, ()) {
+    (Context(world, d, env, allow), name, count, (index, arg)) => {
+        ctx := Context(world, d, env, allow);
+        match {
+            (Tree.Variable, Some(Borrowed(Block))) => match {
+                (true) => Ok(()),
+                (false) => Err(
+                    Library.fault(
+                        d,
+                        arg,
+                        "E402",
+                        Text.concat(
+                            [
+                                "cannot prove a synchronous read-only use of the scoped block by ",
+                                name
+                            ]
+                        )
+                    )
+                ),
+            }(readOnly(world, name, index, count, [])),
+            (_, _) => visit(ctx, arg),
+        }(Tree.form(arg), Dict.get(env, Tree.value(arg)))
+    },
+}
+
 call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
     (ctx, node, "File.protect") if (
         fileAdapter(ctx) && Array.size(Tree.parts(node)) == 3 && Tree.form(Kind.child(node, 1)) == Tree.Lambda && Array.all(
@@ -200,7 +340,11 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                 callback(ctx, cap, Kind.child(node, n + 1))
             },
             (_, Some((cap, n))) if (Array.size(args) == n + 1) => {
-                _ := require(ctx, cap, Kind.child(node, 1))?;
+                handle := Kind.child(node, 1);
+                _ := match {
+                    (true) => Ok(()),
+                    (false) => require(ctx, cap, handle),
+                }(cap == Block && n == 1 && parameter(ctx, handle))?;
                 reducer := Kind.child(node, 3);
                 synchronous := (name == "File.foldBytes" || name == "File.tryFoldBytes") && Tree.form(
                     reducer
@@ -217,7 +361,13 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                     (false) => children(ctx, Array.drop(1, args)),
                 }(synchronous)
             },
-            (None, None) => children(ctx, args),
+            (None, None) => {
+                _ := Array.tryMap(
+                    forward(ctx, name, Array.size(args)),
+                    Array.mapIndexed(fn(i, arg) { (i, arg) }, args)
+                )?;
+                Ok(())
+            },
             (_, _) => Err(fail(ctx, node)),
         }(open(name), action(name))
     },

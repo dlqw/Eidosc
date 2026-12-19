@@ -57,6 +57,7 @@ drive :: (
                 name,
                 args
             ),
+            (_) if (Text.startsWith("Memory.raw", name)) => Services.memory(site, state, name, args),
             (_) => Ok((state, Services.call(site, name, args)?)),
         }(name)?;
         drive(invoke, session, streams, Machine.reply(Concurrent.context(session), k, next, v)?)
@@ -75,8 +76,55 @@ apply :: Concurrent.Session -> Array(Files.Service) -> Eval.Site -> Eval.State -
     ),
 }
 
+// Follow statically selected calls and unconditional jumps only. A closure
+// may never be called and the other arm of a branch may never run.
+visit :: Ir.Module -> Text -> List(Text) -> Ir.Instruction -> Result(Eval.Error, List(Text)) {
+    (m, key, pending, Ir.Instruction(at, _, Ir.Direct(Ir.Callee(name, _, _)), _, _)) => match {
+        (true) => Ok(Cons(name, pending)),
+        (false) => match {
+            (Some(Catalog.Symbol(d, _, _))) if (
+                Library.origin(d) == Library.Builtin && LlvmHardware.requiresBare(name)
+            ) => Err(Machine.unavailable(Eval.Site(key, at), name)),
+            (Some(Catalog.Symbol(d, node, _))) if (
+                Tree.form(node) == Tree.Foreign && Library.origin(d) != Library.Builtin && Library.origin(
+                    d
+                ) != Library.Arithmetic
+            ) => Err(Eval.fault(Eval.Site(key, at), "foreign calls require native compilation")),
+            (_) => Ok(pending),
+        }(Catalog.get(Ir.world(m), name)),
+    }(Dict.contains(Ir.bodies(m), name)),
+    (_, _, pending, Ir.Instruction(_, _, Ir.Invoke(local, _), _, _)) => Ok(Cons(local, pending)),
+    (_, _, pending, _) => Ok(pending),
+}
+
+@tailrec
+straight :: Ir.Module -> Text -> Ir.Body -> usize -> List(Text) -> Result(Eval.Error, List(Text)) {
+    (m, key, b, i, pending) => {
+        block := Ir.block(b, i);
+        more := Array.tryFold(visit(m, key), pending, Ir.code(block))?;
+        match {
+            (Ir.Jump(Ir.Edge(next, _, _))) => straight(m, key, b, next, more),
+            (_) => Ok(more),
+        }(Ir.end(block))
+    },
+}
+
+@tailrec
+checkHost :: Ir.Module -> Set.Set(Text) -> List(Text) -> Result(Eval.Error, ()) {
+    (_, _, Nil) => Ok(()),
+    (m, seen, Cons(key, rest)) if (Set.contains(seen, key)) => checkHost(m, seen, rest),
+    (m, seen, Cons(key, rest)) => {
+        pending := match {
+            (Some(b)) => straight(m, key, b, 0, rest),
+            (None) => Ok(rest),
+        }(Dict.get(Ir.bodies(m), key))?;
+        checkHost(m, Set.insert(seen, key), pending)
+    },
+}
+
 pub mainEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
     (ctx, key) => {
+        _ := checkHost(Eval.program(ctx), Set.empty(), Cons(key, Nil))?;
         session := Concurrent.create(ctx);
         (state, v) := drive(
             apply(session),

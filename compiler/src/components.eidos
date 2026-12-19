@@ -50,6 +50,17 @@ group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text)
     },
 }
 
+// Reverse the same graph used by the solver. This also invalidates every
+// member of a recursive component when one of its definitions changes.
+pub dependents :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Dict.Map(Text, bool) {
+    (graph, changed) => {
+        inverse := Dict.foldLeft(reverse, Dict.empty(), graph);
+        todo := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, changed);
+        (seen, _) := walk(inverse, todo, Dict.empty(), []);
+        seen
+    },
+}
+
 pub order :: Dict.Map(Text, Array(Text)) -> Array(Array(Text)) {
     (graph) => {
         inverse := Dict.foldLeft(reverse, Dict.empty(), graph);

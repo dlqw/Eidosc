@@ -175,6 +175,24 @@ pub input :: Type -> Text {
     (ty) => render(ty),
 }
 
+// Solver numbering depends on traversal order and is not source syntax.
+pub effectText :: Type -> Text {
+    (t) if (t == pure()) => "pure (no effects allowed)",
+    (t) => diagnostic(t),
+}
+
+pub diagnostic :: Type -> Text {
+    (ty) => render(
+        transform(
+            match {
+                (Var(_)) => Some(Hole),
+                (_) => None,
+            },
+            ty
+        )
+    ),
+}
+
 pub render :: Type -> Text {
     (Hole) => "_",
     (Name(n)) if (Text.startsWith("#reflection.", n)) => Text.slice(n, 12, Text.byteLength(n)) orelse n,

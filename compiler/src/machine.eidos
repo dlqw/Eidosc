@@ -217,6 +217,7 @@ dispatch :: Eval.Context -> Eval.State -> Stack -> Eval.Site -> Invoke.Destinati
     ),
     (ctx, state, stack, site, Invoke.Builtin(name, sig, args)) if (host(name)) => match {
         (true) => Err(Eval.fault(site, "effects are forbidden during constant evaluation")),
+        (false) if (LlvmHardware.requiresBare(name)) => Err(unavailable(site, name)),
         (false) => Ok(Yield(Request(state, site, name, args, Pending(stack)))),
     }(Eval.constant(ctx)),
     (ctx, state, stack, site, Invoke.Builtin(name, sig, args)) => {
@@ -312,7 +313,14 @@ pub begin :: Eval.Context -> Eval.State -> Text -> Array(Value.Data) -> Result(E
     },
 }
 
-host :: Text -> bool {
+pub unavailable :: Eval.Site -> Text -> Eval.Error {
+    (site, name) => Eval.fault(
+        site,
+        Text.concat([name, " requires a bare-metal target and is unavailable in the interpreter"])
+    ),
+}
+
+pub host :: Text -> bool {
     (name) => name == "print" || name == "println" || name == "trace" || Array.any(
         prefix => Text.startsWith(prefix, name),
         [

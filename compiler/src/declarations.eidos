@@ -163,11 +163,12 @@ untyped :: Tree.Cursor -> bool {
     (p) => Tree.peek(p) == ")" && (Tree.look(p) == "{" || Tree.look(p) == "=>"),
 }
 
-function :: Tree.Cursor -> Text -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
+function :: Tree.Cursor -> Tree.Node -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
 ) {
-    (first, label, attrs, exported, p) => {
+    (first, name, attrs, exported, p) => {
+        label := Tree.value(name);
         (form, body) := match {
             ("macro") => (Tree.Macro, Tree.advance(p)),
             (_) => (Tree.Function, p),
@@ -190,7 +191,7 @@ function :: Tree.Cursor -> Text -> Array(Tree.Node) -> bool -> Tree.Cursor -> Re
         }(Tree.peek(body))?;
         match {
             (true) => Err(
-                Tree.Fault(Tree.at(rest), "E003", "public functions require arrow signatures")
+                Tree.Fault(Tree.start(name), "E003", "public functions require arrow signatures")
             ),
             (false) => Ok(
                 (Tree.make(form, first, rest, label, fold(Array.append, attrs, items)), rest)
@@ -211,7 +212,7 @@ implementations :: Tree.Cursor -> Array(Tree.Node) -> Result(
         match {
             ("macro") => Err(Tree.failure(body, "an instance method must be a function")),
             (_) => {
-                (item, rest) := function(p, Tree.value(name), [], false, body)?;
+                (item, rest) := function(p, name, [], false, body)?;
                 implementations(rest, Array.append(items, item))
             },
         }(Tree.peek(body))
@@ -291,7 +292,7 @@ named :: Tree.Cursor -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
                     )
                 )
             },
-            (_) => function(first, label, items, exported, start),
+            (_) => function(first, id, items, exported, start),
         }(Tree.peek(start))
     },
 }

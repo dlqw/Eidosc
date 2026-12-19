@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import tempfile
 
-from test_codec import ROOT, SUFFIX, FLAGS, TARGET, run
+from test_codec import ROOT, SUFFIX, FLAGS, TARGET, record, run
 
 
 def compare(source, name, data, seed, compiler, runtime):
@@ -22,6 +22,8 @@ def compare(source, name, data, seed, compiler, runtime):
                  *extra, "-o", program], directory)
             results.append(run([program], directory))
             program.unlink()
+        if results[0] == results[1]:
+            record(path.read_bytes(), name, data, results[0])
         return results
 
 

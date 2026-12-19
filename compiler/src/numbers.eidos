@@ -133,7 +133,9 @@ pub finish :: Library.Decl -> Solve.Solver -> Literal -> Result(Driver.Failure, 
                     d,
                     node,
                     "E202",
-                    Text.concat(["literal ", text, " cannot inhabit ", Ty.render(target)])
+                    Text.concat(
+                        ["expected ", Ty.diagnostic(target), ", found numeric literal ", text]
+                    )
                 )
             ),
             (true) => Result.mapError(

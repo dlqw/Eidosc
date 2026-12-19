@@ -1,8 +1,12 @@
 usage :: () => Text.concat(
     [
-        "eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer|ir|check PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\n",
+        "eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\n",
+        projectUsage("check"),
+        "\n",
+        projectUsage("ir"),
+        "\n",
         "eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\n",
-        "eidosc lsp\n",
+        "eidosc lsp\neidosc --capabilities\n",
         "eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\n",
         Build.usage()
     ]
@@ -46,16 +50,78 @@ parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
     },
 }
 
+options :: Text -> Array(Text) {
+    ("check") => ["--locked", "--offline", "--timings", "--incremental"],
+    ("ir") => ["--locked", "--offline", "--no-node-reuse", "--explain-ownership"],
+    (_) => ["--locked", "--offline"],
+}
+
+projectUsage :: Text -> Text {
+    (cmd) => Text.concat(
+        [
+            "eidosc ",
+            cmd,
+            " PROJECT",
+            Text.concat(map(flag => Text.concat([" [", flag, "]"]), options(cmd)))
+        ]
+    ),
+}
+
+clock :: () ->{IO} Result(Driver.Failure, u64) {
+    () => Option.toResult(Driver.Failure(1, "monotonic clock unavailable"), Clock.monotonicNanos()),
+}
+
+timing :: Text -> u64 -> usize ->{IO} Result(Driver.Failure, u64) {
+    (phase, start, count) => {
+        now := clock()?;
+        _ := Console.errorText(
+            Text.concat(["check ", phase, " ", show(now - start), " ns inputs=", show(count), "\n"])
+        );
+        clock()
+    },
+}
+
+// Keep the same phase boundaries and validation order as Resolve.project.
+profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
+    (loaded, start) => {
+        units := Project.files(loaded);
+        read := timing("project", start, Array.size(units))?;
+        user := Array.tryFold(Library.parse(Library.User), [], units)?;
+        parsed := timing("parse", read, Array.size(user))?;
+        library := Library.load()?;
+        std := timing("library", parsed, Array.size(library))?;
+        (isolated, base, program) := Resolve.indexed(library, user)?;
+        names := timing("resolve", std, Array.size(user) + Array.size(library))?;
+        expanded := Schedule.project(isolated, base, program)?;
+        macros := timing("expand", names, Array.size(user))?;
+        checked := Groups.checkProgram(expanded, true)?;
+        count := match {
+            (Groups.Checked(_, defs)) => Dict.size(defs),
+        }(checked);
+        solved := timing("solve", macros, count)?;
+        _ := Warnings.lower(checked)?;
+        _ := timing("ir", solved, count)?;
+        Ok(())
+    },
+}
+
 project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (cmd, args) => {
         (flags, paths) := Array.partition(Text.startsWith("--"), args);
-        valid := Array.all(
-            s => s == "--locked" || s == "--offline" || (cmd == "ir" && s == "--no-node-reuse"),
-            flags
-        );
+        unsupported := Array.find(s => Array.any(x => s == x, options(cmd)) == false, flags);
+        valid := unsupported == None;
         match {
+            (true, 1) if (Array.any(s => s == "--incremental", flags)) => Incremental.serve(
+                Array.get(paths, 0) orelse "",
+                flags
+            ),
             (true, 1) => {
                 locked := Array.any(s => s == "--locked", flags);
+                timed := Array.any(s => s == "--timings", flags);
+                start := match {
+                    (true) => clock(),
+                    (false) => Ok(0),
+                }(timed)?;
                 loaded := Result.mapError(
                     Driver.Failure(1),
                     Project.load(
@@ -80,6 +146,7 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                         _ := Warnings.lower(checked)?;
                         Driver.output(Expanded.describe(checked))
                     },
+                    ("check") if (timed) => profile(loaded, start),
                     ("check") => {
                         _ := Warnings.lower(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
                         Ok(())
@@ -87,7 +154,8 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                     ("ir") => Driver.output(
                         Dump.ir(
                             Resolve.project(loaded)?,
-                            Array.any(s => s == "--no-node-reuse", flags) == false
+                            Array.any(s => s == "--no-node-reuse", flags) == false,
+                            Array.any(s => s == "--explain-ownership", flags)
                         )?
                     ),
                     (_) => Driver.output(Project.dependencies(loaded)),
@@ -96,10 +164,53 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
             (_, _) => Err(
                 Driver.Failure(
                     2,
-                    Text.concat(["usage: eidosc ", cmd, " PROJECT [--locked] [--offline]"])
+                    Text.concat(
+                        [
+                            Option.map(
+                                s => Text.concat(["option ", s, " is not supported by ", cmd, "\n"]),
+                                unsupported
+                            ) orelse "",
+                            "usage: ",
+                            projectUsage(cmd)
+                        ]
+                    )
                 )
             ),
         }(valid, Array.size(paths))
+    },
+}
+
+capability :: Library.Decl -> Option(Text) {
+    (d) => {
+        key := Library.key(d);
+        match {
+            (true) => {
+                mode := match {
+                    (_) if (Text.startsWith("IoPort.", key)) => "bare x86 only",
+                    (_) if (LlvmHardware.requiresBare(key)) => "bare metal only",
+                    (_) if (Text.startsWith("Memory.raw", key)) => "interpreter scoped storage, native memory",
+                    (_) if (LlvmBuiltin.requiresOs(key)) => "hosted target required",
+                    (_) => "host service",
+                }(());
+                interpreter := match {
+                    (true) => "unavailable",
+                    (false) => "available",
+                }(LlvmHardware.requiresBare(key));
+                Some(
+                    Text.concat(
+                        [
+                            key,
+                            ": ",
+                            mode,
+                            "; interpreter ",
+                            interpreter,
+                            "; forbidden during constant evaluation\n"
+                        ]
+                    )
+                )
+            },
+            (false) => None,
+        }(Library.origin(d) == Library.Builtin && Machine.host(key))
     },
 }
 
@@ -107,6 +218,14 @@ execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (arguments) => match {
         (1, "--version") => Driver.output("eidosc 1.1.0 (Eidos bootstrap)\n"),
         (1, "--help") => Driver.output(usage()),
+        (1, "--capabilities") => Driver.output(
+            Text.concat(
+                [
+                    "infer: types, effects and scoped handles\ncheck: infer plus IR, allocation and tail recursion\n",
+                    Text.concat(Array.filterMap(capability, Library.load()?))
+                ]
+            )
+        ),
         (2, "tokens") => tokens(Array.get(arguments, 1) orelse ""),
         (2, "parse") => parse(Array.get(arguments, 1) orelse "", false),
         (2, "recover") => parse(Array.get(arguments, 1) orelse "", true),

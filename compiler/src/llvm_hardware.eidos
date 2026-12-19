@@ -7,6 +7,10 @@ pub handles :: Text -> bool {
     ),
 }
 
+pub requiresBare :: Text -> bool {
+    (key) => handles(key) && Text.startsWith("Memory.raw", key) == false && key != "Cpu.spinHint" && key != "Cpu.memoryBarrier",
+}
+
 memory :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         name := LlvmAbi.name(f);
@@ -129,9 +133,9 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             )
         },
         (s) if (Text.startsWith("Memory.raw", s)) => memory(f, code),
-        (s) if (
-            s != "Cpu.spinHint" && s != "Cpu.memoryBarrier" && Llvm.bare(LlvmAbi.context(f)) == false
-        ) => Err(Llvm.failure(0, Text.concat([s, " requires a bare-metal target"]))),
+        (s) if (requiresBare(s) && Llvm.bare(LlvmAbi.context(f)) == false) => Err(
+            Llvm.failure(0, Text.concat([s, " requires a bare-metal target"]))
+        ),
         (s) if (Text.startsWith("Mmio.", s)) => memory(f, code),
         (s) if (Text.startsWith("IoPort.", s)) => port(f, code),
         (s) => {

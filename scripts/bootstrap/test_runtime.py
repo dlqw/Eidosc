@@ -58,10 +58,69 @@ STATUS = """main :: () {
 }"""
 
 
+def file_request_probe(directory, target, runtime):
+    """Call the runtime ABI directly with data which Text cannot express."""
+    cases = [(b"", 2), (b"a", 2), (b"\0b", 2), (b"a\0", 2), (b"a\0b\0c", 2),
+             (b"a\0\x80", 6), (b"\xc0\x80\0b", 6), (b"x" * 65536 + b"\0b", 2)]
+    module = ["declare i32 @eidos_rt_system(i32, i64, i64, i64, i64, i64)"]
+    calls = [("0", 1, 2), ("-2", 4, 2)]
+    for i, (data, status) in enumerate(cases):
+        encoded = "".join(f"\\{x:02x}" for x in data)
+        module.append(f'@p{i} = private constant [{len(data)} x i8] c"{encoded}"')
+        calls.append((f"ptrtoint (ptr @p{i} to i64)", len(data), status))
+    module += ["define i32 @eidos_main(i32 %argc, i64 %argv) {", "%result = alloca i64",
+               "store i64 73, ptr %result", "%out = ptrtoint ptr %result to i64"]
+    previous = "0"
+    for op in (10, 12, 13):
+        for i, (p, length, code) in enumerate(calls):
+            key = op * 10 + i
+            module += [f"%r{key} = call i32 @eidos_rt_system(i32 {op}, i64 {p}, i64 {length}, "
+                       "i64 0, i64 0, i64 %out)",
+                       f"%ok{key} = icmp eq i32 %r{key}, {code}",
+                       f"%s{key} = select i1 %ok{key}, i32 {previous}, i32 {key}"]
+            previous = f"%s{key}"
+    module += ["%v = load i64, ptr %result", "%unchanged = icmp eq i64 %v, 73",
+               f"%status = select i1 %unchanged, i32 {previous}, i32 200", "ret i32 %status", "}"]
+    src = directory / "requests.ll"
+    obj = directory / "requests.o"
+    image = directory / ("requests.exe" if target == WINDOWS else "requests")
+    src.write_text("\n".join(module) + "\n", encoding="ascii")
+    subprocess.run([os.getenv("LLC", "llc"), "-mtriple=" + target, "-filetype=obj",
+                    src, "-o", obj], check=True, timeout=120)
+    return link_probe(target, image, runtime, obj)
+
+
+def link_probe(target, image, runtime, *objects):
+    if target == WINDOWS:
+        flags = [os.getenv("LLD_LINK", "lld-link"), "/entry:eidos_start", "/subsystem:console",
+                 "/nodefaultlib", "/out:" + str(image), "kernel32.lib", "shell32.lib",
+                 "ws2_32.lib", "bcrypt.lib", "synchronization.lib"]
+    else:
+        flags = [os.getenv("LD_LLD", "ld.lld.exe" if os.name == "nt" else "ld.lld"), "-static", "-e", "_start", "-o", image]
+    subprocess.run([*flags, *objects, runtime], check=True, timeout=120)
+    return image
+
+
 def entry(target):
     if target == WINDOWS:
         return WIN_ENTRY
     return UNIX_ENTRY.replace("EXIT_GROUP", "94" if target == ARM else "231")
+
+
+def failure_runtime(target):
+    stop = ("ExitProcess(87)" if target == WINDOWS else
+            "_ := eidos_syscall(" + ("94" if target == ARM else "231") +
+            ", 87, 0, 0, 0, 0, 0); ()")
+    heap = ARENA.replace("allocate(units(bytes)) orelse 0", "0")
+    heap = heap.replace("abort :: () ->{IO} () {\n        () => (),",
+                        "abort :: () ->{FFI, IO} () {\n        () => unsafe { " + stop + " },")
+    if stop not in heap:
+        raise ValueError("arena changed")
+    startup = entry(target).replace('extern "C"', '@platform\nextern "C"')
+    if target == WINDOWS:
+        startup = startup.replace("ExitProcess: i32", "ExitProcess: u32").replace(
+            "ExitProcess(eidos_main(0,0))", "ExitProcess(Int.wrapCast(eidos_main(0,0)))")
+    return heap + START + startup
 
 
 class RuntimeOrder(unittest.TestCase):
@@ -146,6 +205,38 @@ class RuntimeOrder(unittest.TestCase):
         self.build(head + "step(n), } step :: usize ->{IO} usize {"
                    " (n) => unsafe { reserve(n) }, }", BARE[0], "indirect", error="recursive host")
 
+    def test_cross_module_host_cycle(self):
+        source = """
+A :: module {
+    @host(alloc) @noalloc reserve :: usize ->{IO} usize { (n) => B.wrap(n) }
+    pub inner :: usize ->{IO} usize { (n) => unsafe { reserve(n) } }
+}
+B :: module {
+    pub wrap :: usize ->{IO} usize { (n) => A.inner(n) }
+}
+"""
+        self.build(source, BARE[0], "module-cycle",
+                   error="A.reserve -> B.wrap -> A.inner -> A.reserve")
+
+    def test_failed_allocation_stops_before_use(self):
+        # A returning abort would make this test undefined. Give it an
+        # observable, non-crash exit distinct from the normal result (42).
+        for target in (WINDOWS, LINUX, ARM):
+            with self.subTest(target=target):
+                rt = self.build(failure_runtime(target), target, target + "-oom.o", "runtime")
+                image = self.build(STATUS, target, target + "-oom.exe", "exe",
+                                   extra=["--runtime-object", rt])
+                if target == HOST:
+                    proc = self.invoke(image, status=87)
+                    self.assertEqual((proc.stdout, proc.stderr), (b"", b""))
+
+    def test_hidden_host_allocation(self):
+        source = """@host(alloc) @noalloc reserve :: usize ->{IO} usize { (n) => wrap(n) }
+wrap :: usize -> usize { (n) => inner(n) }
+inner :: usize -> usize { (n) => Array.size([n]) }
+"""
+        self.build(source, BARE[0], "nested-allocation", error="reserve -> wrap -> inner")
+
     def test_runtime_only_annotations(self):
         allocation = ("@workspace(N) @export pub eidos_scratch :: usize -> usize ->{IO} usize "
                       "{ (n,_) => n, }")
@@ -180,6 +271,9 @@ class RuntimeOrder(unittest.TestCase):
                 self.assertEqual({s for s in exported if s.startswith("eidos_")}, REQUIRED)
                 if target != WINDOWS:
                     self.assertEqual(self.symbols(obj, True), {"eidos_main"})
+                requests = file_request_probe(self.root, target, obj)
+                if target == HOST:
+                    self.invoke(requests)
                 program = self.build(probe, target, target + ".exe", "exe",
                                      extra=["--runtime-object", obj])
                 options = ["--needed-libs"]

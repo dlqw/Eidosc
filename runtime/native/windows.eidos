@@ -120,6 +120,10 @@ wideName :: usize -> usize -> bool ->{FFI, IO} Result(u32, (usize, usize)) {
                 _ := Heap.release(buf);
                 Err(6)
             },
+            (Some(end)) if (file && end - buf >= 65534) => {
+                _ := Heap.release(buf);
+                Err(2)
+            },
             (Some(end)) => {
                 absolute := end >= buf + 6 && Ram.half(buf + 2) == 58 && (
                     Ram.half(buf + 4) == 92 || Ram.half(buf + 4) == 47
@@ -142,10 +146,25 @@ fileName :: usize -> usize ->{FFI, IO} usize {
 
 // A staged edit must not replace a read-only file. The Win32 read-only
 // bit is the only permission flag exposed by the previous formatter.
+// Validate both the original UTF-16 length and the normalized path,
+// including any extended prefix, before passing either path to Win32.
+editPath :: usize -> usize ->{FFI, IO} Result(u32, usize) {
+    (p, n) => {
+        (buf, end) := wideName(p, n, true)?;
+        match {
+            (true) => Ok(buf),
+            (false) => {
+                _ := Heap.release(buf);
+                Err(2)
+            },
+        }(end - buf < 65534)
+    },
+}
+
 editable :: usize -> usize ->{FFI, IO} Result(u32, ()) {
     (p, n) => match {
-        (0) => Err(10),
-        (path) => unsafe {
+        (Err(e)) => Err(e),
+        (Ok(path)) => unsafe {
             flags := GetFileAttributesW(path);
             code := GetLastError();
             _ := Heap.release(path);
@@ -155,7 +174,7 @@ editable :: usize -> usize ->{FFI, IO} Result(u32, ()) {
                 (_) => Ok(()),
             }(flags)
         },
-    }(fileName(p, n)),
+    }(editPath(p, n)),
 }
 
 pub prepareEdit :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
@@ -254,11 +273,11 @@ extern "C" GetFileInformationByHandle: usize -> usize ->{FFI} i32;
 
 pub rename :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64) {
     (a, n, b, m, exclusive) => match {
-        (0) => Err(10),
-        (old) => {
+        (Err(e)) => Err(e),
+        (Ok(old)) => {
             result := match {
-                (0) => Err(10),
-                (dest) => unsafe {
+                (Err(e)) => Err(e),
+                (Ok(dest)) => unsafe {
                     status := match {
                         (0) => Err(failure(GetLastError())),
                         (_) => Ok(0),
@@ -275,11 +294,11 @@ pub rename :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i
                     _ := Heap.release(dest);
                     status
                 },
-            }(fileName(b, m));
+            }(editPath(b, m));
             _ := Heap.release(old);
             result
         },
-    }(fileName(a, n)),
+    }(editPath(a, n)),
 }
 
 // Convert extended DOS and UNC names back to paths understood by Path.

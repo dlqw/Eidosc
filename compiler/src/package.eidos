@@ -11,8 +11,7 @@ existing :: Text -> usize ->{IO} Result(Text, Option(Text)) {
 immutable :: AtomicFile.Stage ->{IO} Result(Text, ()) {
     (AtomicFile.Stage(dir, temp, dest)) => {
         result := File.publish(temp, dest);
-        _ := AtomicFile.discard(AtomicFile.Stage(dir, temp, dest));
-        Result.mapError(e => Location.error(dest, show(e)), result)
+        AtomicFile.finish(AtomicFile.Stage(dir, temp, dest), result)
     },
 }
 

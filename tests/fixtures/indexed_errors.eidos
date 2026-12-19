@@ -1,0 +1,88 @@
+// Use the same error type and evaluation order in both implementations.
+checkByte :: usize -> u8 ->{IO} Result((usize, Text), u8) {
+    (i, x) => {
+        _ := trace(i);
+        match {
+            (0) => Err((i, "embedded zero")),
+            (_) => Ok(x),
+        }(x)
+    },
+}
+
+composed :: Array(u8) ->{IO} Result((usize, Text), Array(u8)) {
+    (bytes) => {
+        (_, values) := Array.tryFold(
+            match {
+                ((i, out), b) => {
+                    item := checkByte(i, b)?;
+                    Ok((i + 1, Array.append(out, item)))
+                },
+            },
+            (0, []),
+            bytes
+        )?;
+        Ok(values)
+    },
+}
+
+@tailrec
+indexed :: (usize -> a ->{e} Result(err, b)) -> Array(a) -> usize -> Array(b) ->{e} Result(
+    err,
+    Array(b)
+) {
+    (f, xs, i, out) => match {
+        (None) => Ok(out),
+        (Some(x)) => {
+            value := f(i, x)?;
+            indexed(f, xs, i + 1, Array.append(out, value))
+        },
+    }(Array.get(xs, i)),
+}
+
+mapped :: Array(u8) ->{IO} Result((usize, Text), Array(u8)) {
+    (bytes) => Array.tryMap(
+        match {
+            ((i, x)) => checkByte(i, x),
+        },
+        Array.mapIndexed(fn(i, x) { (i, x) }, bytes)
+    ),
+}
+
+at :: Array(u8) -> usize ->{IO} Result((usize, Text), u8) {
+    (bytes, i) => Option.toResultElse(fn() { (trace(i), "missing byte") }, Array.get(bytes, i)),
+}
+
+context :: Text -> Result(Text, i32) ->{IO} Result((Text, Text), i32) {
+    (path, result) => Result.mapError(reason => (trace(path), reason), result),
+}
+
+resolveName :: Dict.Map(Text, i32) -> Text -> usize ->{IO} Result((usize, Text), i32) {
+    (names, key, offset) => Option.toResultElse(
+        fn() { (trace(offset), Text.concat(["unknown name ", key])) },
+        Dict.get(names, key)
+    ),
+}
+
+main :: () {
+    bytes: Array(u8) = [65, 0, 0];
+    a := composed(bytes);
+    b := indexed(checkByte, bytes, 0, []);
+    c := indexed(checkByte, [], 0, []);
+    d := indexed(checkByte, [65, 66], 0, []);
+    e := mapped(bytes);
+    f := mapped([]);
+    g := composed([65, 66]);
+    first := at(bytes, 0);
+    end := at(bytes, 3);
+    beyond := at(bytes, 4);
+    ok := context("unused", Ok(42));
+    failure := context("file", Err("first"));
+    names := Dict.insert(Dict.empty(), "x", 42);
+    found := resolveName(names, "x", 5);
+    missing := resolveName(names, "y", 17);
+    found == Ok(42) && missing == Err((17, "unknown name y")) && e == a && f == c && g == d && a == Err(
+        (1, "embedded zero")
+    ) && b == a && c == Ok([]) && d == Ok([65, 66]) && bytes == [65, 0, 0] && first == Ok(65) && end == Err(
+        (3, "missing byte")
+    ) && beyond == Err((4, "missing byte")) && ok == Ok(42) && failure == Err(("file", "first"))
+}
