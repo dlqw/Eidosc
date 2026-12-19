@@ -1,4 +1,4 @@
-# The Eidos 1.1.0 compiler
+# The Eidos 1.2.0 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 
@@ -81,6 +81,56 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 | `emit` | Emit LLVM IR by default. Both `build` and `emit` accept `--emit`. |
 
 An entry point takes `()`. If it returns `()`, you see only output produced by the program. Otherwise the launcher also prints the return value in debug format. Diagnostics include a filename, line, column and error code. [Diagnostic tests](../../tests/diagnostics.rs) illustrate incomplete matches (`E102`) and effect mismatches (`E304`).
+
+## Measuring checks and memory use
+
+Run these commands with the standalone compiler on your PATH. Compare a cold check with a repeated incremental check using the same inputs. The ownership report identifies transfers and reuse decisions.
+
+```sh
+eidosc --capabilities
+eidosc check examples/readings.eidos --offline --timings
+eidosc check examples/readings.eidos --offline --incremental --timings
+eidosc ir examples/readings.eidos --explain-ownership
+eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
+```
+
+For field-access comparisons, set `$previous` to the baseline compiler. Use identical input files for both runs.
+
+```powershell
+python -B scripts/bootstrap/test_fields.py $compiler --baseline $previous --original-only --samples 6
+```
+
+Inspect allocation decisions on a shared read and a record update. Each build writes LLVM IR and reports the memory operations.
+
+```sh
+eidosc build tests/fixtures/shared_read.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
+eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
+```
+
+Point `EIDOS_RUNTIME_ROOT` at an unpacked SDK. Set `$compiler` to the rebuilt driver and `$results` to a fresh output path.
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+python scripts/bootstrap/test_maintenance.py $compiler -v
+python scripts/bootstrap/test_native.py $compiler $env:EIDOS_RUNTIME_ROOT -v
+python scripts/bootstrap/test_runtime.py $compiler -v
+python scripts/bootstrap/test_fields.py $compiler
+python scripts/bootstrap/measure_check.py $compiler $results --samples 7
+```
+
+To replay a saved corpus in a Linux guest, select the matching runtime object, QEMU executable, kernel and tools archive. Use a fresh directory for `$guestResults`.
+
+```powershell
+python scripts/bootstrap/replay_runtime.py $compiler $runtime $env:EIDOS_TEST_CORPUS $guestResults x86_64 --qemu $qemu --kernel $kernel --tools $tools
+```
+
+Run lifetime checks on Windows and in the Linux guest with the same input programs.
+
+```powershell
+$winRuntime = Join-Path $env:EIDOS_RUNTIME_ROOT 'objects/x86_64-pc-windows-msvc/standalone/eidos_format.o'
+python scripts/bootstrap/test_lifetimes.py $compiler $winRuntime "$results/win64" win64
+python scripts/bootstrap/test_lifetimes.py $compiler $runtime "$results/linux-x64" x86_64 --qemu $qemu --kernel $kernel --tools $tools
+```
 
 ## Inspect generated instructions
 
@@ -302,7 +352,14 @@ python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 ```
 
-For an SDK that predates selective imports, run `python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 $sdk $out` in a checkout containing that commit. The script builds the compatible compiler in a separate snapshot and uses it to compile the current sources.
+Run `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` to verify block results, effects and diagnostics. A 1.1 SDK may need two successive upgrades. Fetch the intermediate commits and build them in order. Skip the first bridge if the SDK supports selective imports. A compiler that also supports unit statements needs neither bridge.
+
+```powershell
+git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+```
+
+Each bridge uses its own compiler, runtime and library sources. The two final generations use the checkout under test.
 
 For a broad change to call spelling, format disposable copies of both revisions with the same compiler. Run `python -B scripts/bootstrap/measure_source.py <checkout> --compiler $compiler` on each. Compare `qualified_calls` and `prefix_chars` alongside `method_calls`, `import_chars` and total handwritten `nonwhite` characters. The parser excludes constructor calls and functions passed as values from the prefix count. Measure `check <project> --locked --offline --timings` separately. Alternate the order on an idle host and report median resolution, type solving and total checking times. Keep the compiler fixed to isolate source changes.
 

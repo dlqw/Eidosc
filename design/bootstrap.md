@@ -10,13 +10,14 @@ python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 
 ### 旧版工具包怎样构建使用了选择性导入的编译器
 
-如果工具包中的编译器还无法解析 `use Array.{get, size};`，我们将会先用它构建提交 `519a71cb779ad5087c3aeb1062c3b07c3d7b9555` 中的编译器。这一版已经实现了新语法，但是它的自身源码仍然使用了旧语法。我们需要在包含该提交的 Git 仓库中运行下面的命令，并且为 `$out` 指定一个尚未创建的目录。
+如果旧版工具包既不支持选择性导入，也不支持返回 `()` 的表达式语句，我们就需要按顺序构建两个过渡版本。我们将先取得[选择性导入](https://github.com/dlqw/Eidosc/commit/519a71cb779ad5087c3aeb1062c3b07c3d7b9555)和[表达式语句](https://github.com/dlqw/Eidosc/commit/1202699ebec6ef2ac8c9812b7127cdd35280c350)的提交，再用前一代编译器构建下一代。如果旧版编译器已经支持了选择性导入，我们就可以省略第一个 `--bridge` 参数和对应的提交标识。
 
 ```powershell
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 $sdk $out
+git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
 ```
 
-[验收脚本](../scripts/bootstrap/selfhost.py)会在单独的目录中准备过渡版本的编译器源码、清单和锁文件，并且会继续使用此次验收的标准库、运行时源码和工具。脚本会把过渡版本的提交标识和输入摘要写入 `bridge/inputs.json`。随后，脚本将会用生成的编译器构建当前源码，并且会继续比较后续两代编译器和运行时。已经支持新语法的工具包可以直接使用前面的命令。
+[验收脚本](../scripts/bootstrap/selfhost.py)会为每个过渡版本分别提取编译器、标准库和原生运行时的源码。因为当前运行时已经使用了新语法，所以旧版编译器需要先编译同一提交中的运行时。脚本会在各自的 `inputs.json` 中记录源码提交和输入摘要。最后两代编译器会使用当前工作区中的同一份源码。
 
 我们在[自举经验记录](bootstrap-experience.md)中整理了编写编译器和运行时时遇到的便利与困难，并且给出了维护者可以复测的程序和改进建议。
 

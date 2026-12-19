@@ -1,23 +1,38 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
+const { createHash } = require('node:crypto')
 const { createVSIX } = require('@vscode/vsce')
 const { version, name } = require('./package.json')
 
 function build() {
-    const root = path.resolve(__dirname, '../..')
+    const sdk = process.env.EIDOS_SDK
+    if (!sdk) throw Error('Set EIDOS_SDK to an unpacked standalone SDK for this platform.')
     const exe = process.platform === 'win32' ? 'eidosc.exe' : 'eidosc'
-    execFileSync('cargo', ['build', '--release', '--locked', '--bin', 'eidosc'], {
-        cwd: root,
-        stdio: 'inherit',
-    })
-    const { target_directory } = JSON.parse(
-        execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {
-            cwd: root,
-            encoding: 'utf8',
-        }),
-    )
-    fs.copyFileSync(path.join(target_directory, 'release', exe), path.join('dist', exe))
+    const manifest = fs.readFileSync(path.join(sdk, 'manifest.json'))
+    const { files, host, format } = JSON.parse(manifest)
+    const hosts = {
+        'win32-x64': 'x86_64-pc-windows-msvc',
+        'linux-x64': 'x86_64-unknown-linux-gnu',
+        'linux-arm64': 'aarch64-unknown-linux-gnu',
+    }
+    const target = process.platform + '-' + process.arch
+    if (format !== 1 || !host || hosts[target] !== host || !files['bin/' + exe])
+        throw Error('Incompatible Eidos SDK for ' + target)
+    const dest = path.join(__dirname, 'dist', 'sdk')
+    for (const [file, hash] of Object.entries(files)) {
+        if (path.isAbsolute(file) || file.includes('\\') || file.split('/').includes('..'))
+            throw Error('Invalid SDK path ' + file)
+        const bytes = fs.readFileSync(path.join(sdk, file))
+        if (createHash('sha256').update(bytes).digest('hex') !== hash)
+            throw Error('SDK checksum mismatch for ' + file)
+        const output = path.join(dest, file)
+        fs.mkdirSync(path.dirname(output), { recursive: true })
+        fs.writeFileSync(output, bytes, { mode: file === 'bin/' + exe ? 0o755 : 0o644 })
+    }
+    fs.writeFileSync(path.join(dest, 'manifest.json'), manifest)
+    const actual = execFileSync(path.join(dest, 'bin', exe), ['--version'], { encoding: 'utf8' })
+    if (actual.trim().split(' ')[1] !== version) throw Error('Expected Eidos ' + version)
     const licenses = []
     for (const [dir, pkg] of Object.entries(require('./package-lock.json').packages)) {
         if (!dir || pkg.dev) continue
@@ -28,7 +43,6 @@ function build() {
         )
     }
     fs.writeFileSync('dist/ThirdPartyNotices.txt', licenses.join('\n\n'))
-    const target = process.platform + '-' + process.arch
     return createVSIX({
         packagePath: name + '-' + target + '-' + version + '.vsix',
         target,

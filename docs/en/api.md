@@ -1,4 +1,4 @@
-# Eidos 1.1.0 standard library
+# Eidos 1.2.0 standard library
 
 The [compiler tests](../../src/expand/stage.rs) check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a specific declaration.
 

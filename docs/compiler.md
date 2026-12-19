@@ -1,4 +1,4 @@
-# 如何使用 eidosc 1.1.0
+# 如何使用 eidosc 1.2.0
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
@@ -358,9 +358,16 @@ python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 ```
 
-[名称解析测试](../scripts/bootstrap/test_short_names.py)会同时检查解释器、LLVM 和 Rust 后端，并且会向语言服务器发送跳转、补全、引用和重命名请求。如果工具包中的编译器无法识别选择性导入，我们将会先按照[旧版工具包的升级说明](../design/bootstrap.md#旧版工具包怎样构建使用了选择性导入的编译器)构建过渡版本。
+[名称解析测试](../scripts/bootstrap/test_short_names.py)会同时检查解释器、LLVM 和 Rust 后端，并且会向语言服务器发送跳转、补全、引用和重命名请求。我们还会用 `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` 核对[块中的分号](../design/language.md#块中的分号会怎样影响返回值)、错误传播、宏展开和编辑器诊断。如果工具包中的编译器无法识别选择性导入或者表达式语句，我们将会先按照[旧版工具包的升级说明](../design/bootstrap.md#旧版工具包怎样构建使用了选择性导入的编译器)构建过渡版本。
 
 当我们传入 `--compiler` 时，[源码统计脚本](../scripts/bootstrap/measure_source.py)会调用解析器。脚本会把以小写名称为直接调用目标的普通调用计入 `named_calls`，其中带模块前缀的调用会被计入 `qualified_calls`。脚本会把前缀及其末尾的点号计入 `prefix_chars`，并且会把链式调用、导入声明和导入中的非空白字符分别计入 `method_calls`、`imports` 和 `import_chars`。这些数字会反映源码中的写法，无法直接说明运行时的性能。
+
+如果我们从尚未支持这两项语法的工具包开始重建，就需要先获取包含两个过渡版本的提交。随后，我们会在新的输出目录中依次构建这两个版本。
+
+```powershell
+git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+```
 
 ### 我们怎样复测已弃用的 Rust 实现
 

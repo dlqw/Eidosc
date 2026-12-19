@@ -39,6 +39,10 @@ tests.
 
 ## Code style
 
+### Block statements
+
+Use `expr;` for an expression whose inferred type is `()`. Keep `_ := expr;` for intentional discards of other or unknown types. Check the success type before shortening `_ := operation()?;`. Preserve the last expression without a semicolon to return its value. An omitted tail yields `()`. See [block results](docs/en/language.md#block-results-and-semicolons) and run [the unit statement tests](scripts/bootstrap/test_unit_statements.py). Keep shared standard library sources readable by the historical seed where required for compatibility tests.
+
 ### Eidos calls and imports
 
 Choose the shortest spelling that makes the binding clear. These conventions apply to code checked by the self-hosted compiler. Check the target compiler and scope before migrating older examples or library implementations.
@@ -54,7 +58,7 @@ Preserve the binding, argument types, partial application and observable evaluat
 
 For compiler code, explicitly import common names such as `Tree.value`, `Tree.start` and `Ir.end` when several modules expose them. This limits the dependencies considered before inference. Avoid mechanical prefix removal or wrappers introduced only to shorten a name.
 
-Run `fmt <path> --check --offline` and check the affected program. For changes to lookup, imports or collection dispatch, run the [short-name tests](scripts/bootstrap/test_short_names.py). For broad migrations, compare formatted snapshots with the same compiler, including import costs and checking time. See the [measurement guide](docs/en/compiler.md#test-the-compiler) and [recorded comparison](tasklist.md#81-自举编译器已经减少了多少模块前缀).
+Run `fmt <path> --check --offline` and check the affected program. For changes to lookup, imports or collection dispatch, run the [short-name tests](scripts/bootstrap/test_short_names.py). For broad migrations, compare formatted snapshots with the same compiler, including import costs and checking time. See the [measurement guide](docs/en/compiler.md#test-the-compiler) and [recorded comparison](https://github.com/dlqw/Eidosc/blob/main/tasklist.md#81-自举编译器已经减少了多少模块前缀).
 
 ```powershell
 python -B scripts/bootstrap/test_short_names.py $compiler -v
