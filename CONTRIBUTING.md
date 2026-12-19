@@ -39,6 +39,10 @@ tests.
 
 ## Code style
 
+### Type aliases, interpolation and alternative patterns
+
+Use `python -B scripts/bootstrap/test_language_13.py $compiler -v` with a compiler rebuilt from this checkout. The suite executes the [accepted proposals](design/proposals/1.3/README.md) and checks the interpreter, native and Rust backends, macros, diagnostics, formatting and editor bindings. The SDK used to build the compiler can still use the 1.2 grammar.
+
 ### Block statements
 
 Use `expr;` for an expression whose inferred type is `()`. Keep `_ := expr;` for intentional discards of other or unknown types. Check the success type before shortening `_ := operation()?;`. Preserve the last expression without a semicolon to return its value. An omitted tail yields `()`. See [block results](docs/en/language.md#block-results-and-semicolons) and run [the unit statement tests](scripts/bootstrap/test_unit_statements.py). Keep shared standard library sources readable by the historical seed where required for compatibility tests.

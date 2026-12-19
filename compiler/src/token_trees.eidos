@@ -7,6 +7,18 @@ separator :: Array(Tree.Node) -> Text -> usize -> usize -> Option(usize) {
     (items, sep, i, level) => match {
         (None) => None,
         (Some(n)) => match {
+            (s) if (Text.startsWith("f", s) && Lexer.tokenKind(s) == Lexer.FStart) => separator(
+                items,
+                sep,
+                i + 1,
+                level + 1
+            ),
+            (s) if (Text.startsWith("}", s) && Lexer.tokenKind(s) == Lexer.FEnd) => separator(
+                items,
+                sep,
+                i + 1,
+                saturatingSub(level, 1)
+            ),
             (s) if (s == "(" || s == "{" || s == "[") => separator(items, sep, i + 1, level + 1),
             (s) if (s == ")" || s == "}" || s == "]") => separator(
                 items,

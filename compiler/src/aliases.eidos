@@ -1,0 +1,275 @@
+use Tree.{form, parts, start, end, value};
+use Library.{key, node, fault};
+
+// Recover the spelling at the annotation site only on a failed check.
+// Multiple aliases may denote the same type, so never invert the map.
+pub annotation :: Kinds.Environment -> Library.Decl -> Tree.Node -> Text {
+    (Kinds.Environment(_, _, aliases), _, _) if (isEmpty(aliases)) => "",
+    (_, Library.Decl(Library.User, Project.Unit(_, _, _, Source.Buffer(_, src, _, _), _), _, _), n) => {
+        declared := Array.find(
+            x => form(x) == Tree.Arrow || form(x) == Tree.Forall || form(x) == Tree.BindingType,
+            parts(n)
+        );
+        match {
+            (Some(t)) => {
+                ty := match {
+                    (Tree.BindingType) => Kind.child(t, 0),
+                    (_) => t,
+                }(form(t));
+                written := Text.slice(src, start(ty), end(ty)) orelse "";
+                match {
+                    (true) => Text.concat([" (declared as ", written, ")"]),
+                    (_) => "",
+                }(written != "" && written != Ty.render(Ty.fromNode(ty)))
+            },
+            (_) => "",
+        }(declared)
+    },
+    (_, _, _) => "",
+}
+
+// Resolve names in the defining module before substitution. Process the
+// dependency graph once, without following fields of nominal data types.
+pub body :: Tree.Node -> Tree.Node {
+    (n) => Kind.child(n, size(parts(n)) - 1),
+}
+
+references :: Dict.Map(Text, Library.Decl) -> Array(Text) -> Tree.Node -> Array(Text) {
+    (defs, xs, n) if (form(n) == Tree.TypeName && defs.contains(value(n))) => xs.append(value(n)),
+    (defs, xs, n) => fold(references(defs), xs, parts(n)),
+}
+
+rename :: Tree.Node -> Dict.Map(Text, Tree.Node) -> Tree.Node -> Dict.Map(Text, Tree.Node) {
+    (site, env, param) => {
+        name := Text.concat([value(param), "#alias", show(start(site)), ".", show(start(param))]);
+        Dict.insert(env, value(param), Tree.Node(Tree.TypeName, start(site), end(site), name, []))
+    },
+}
+
+substitute :: Tree.Node -> Dict.Map(Text, Tree.Node) -> Tree.Node -> Tree.Node {
+    (site, env, n) if (form(n) == Tree.TypeName || form(n) == Tree.Tail) => match {
+        (Some(t)) if (form(n) == Tree.Tail) => Tree.Node(
+            Tree.Tail,
+            start(site),
+            end(site),
+            value(t),
+            []
+        ),
+        (Some(t)) => t,
+        (None) => Tree.Node(form(n), start(site), end(site), value(n), []),
+    }(Dict.get(env, value(n))),
+    (site, env, n) if (form(n) == Tree.Forall) => {
+        params := Array.take(size(parts(n)) - 1, parts(n));
+        inner := fold(rename(site), env, params);
+        names := map(p => Quotes.rename(p, value(Dict.get(inner, value(p)) orelse p)), params);
+        Tree.Node(
+            Tree.Forall,
+            start(site),
+            end(site),
+            "",
+            names.append(substitute(site, inner, body(n)))
+        )
+    },
+    (site, env, n) => Tree.Node(
+        form(n),
+        start(site),
+        end(site),
+        value(n),
+        map(substitute(site, env), parts(n))
+    ),
+}
+
+argument :: Dict.Map(Text, Tree.Node) -> (Text, Tree.Node) -> Dict.Map(Text, Tree.Node) {
+    (env, (name, t)) => Dict.insert(env, name, t),
+}
+
+expandNode :: Dict.Map(Text, Library.Decl) -> Library.Decl -> Tree.Node -> Result(
+    Driver.Failure,
+    Tree.Node
+) {
+    (_, _, n) if (form(n) == Tree.Quote) => Ok(n),
+    (defs, d, n) => {
+        head := match {
+            (Tree.Applied) => Kind.child(n, 0),
+            (_) => n,
+        }(form(n));
+        target := match {
+            (Tree.TypeName) => Dict.get(defs, value(head)),
+            (_) => None,
+        }(form(head));
+        match {
+            (Some(a)) => {
+                params := Kinds.params(node(a));
+                args := Array.drop(1, parts(n));
+                instantiate(defs, d, n, a, params, args)
+            },
+            (None) if (isEmpty(parts(n))) => Ok(n),
+            (None) => {
+                children := Array.tryMap(expandNode(defs, d), parts(n))?;
+                Ok(Tree.Node(form(n), start(n), end(n), value(n), children))
+            },
+        }(target)
+    },
+}
+
+// For a free name, a nested forall can shadow the name being diagnosed.
+pub reference :: Text -> Tree.Node -> Tree.Node {
+    (name, root) => Tree.foldPost(
+        n => form(n) != Tree.Forall || Array.any(
+            p => value(p) == name,
+            Array.take(size(parts(n)) - 1, parts(n))
+        ) == false,
+        match {
+            (None, n) if ((form(n) == Tree.TypeName || form(n) == Tree.Tail) && value(n) == name) => Some(
+                n
+            ),
+            (found, _) => found,
+        },
+        None,
+        root
+    ) orelse root,
+}
+
+// Check the size of each instantiated type, including shared parameters.
+// This also bounds work on a chain of aliases that doubles at each step.
+measure :: Library.Decl -> Tree.Node -> usize -> usize -> Tree.Node -> Result(Driver.Failure, usize) {
+    (d, site, depth, count, _) if (depth > 128 || count >= 200000) => Err(
+        fault(d, site, "E503", "expanded type exceeds syntax budget")
+    ),
+    (d, site, depth, count, n) => Array.tryFold(measure(d, site, depth + 1), count + 1, parts(n)),
+}
+
+instantiate :: Dict.Map(Text, Library.Decl) -> Library.Decl -> Tree.Node -> Library.Decl -> Array(
+    Text
+) -> Array(Tree.Node) -> Result(Driver.Failure, Tree.Node) {
+    (_, d, n, a, ps, args) if (size(ps) != size(args)) => Err(
+        fault(
+            d,
+            args.at(size(ps)) orelse n,
+            "E301",
+            Text.concat(
+                [
+                    "type alias ",
+                    key(a),
+                    " expects ",
+                    show(size(ps)),
+                    match {
+                        (1) => " argument",
+                        (_) => " arguments",
+                    }(size(ps)),
+                    ", found ",
+                    show(size(args))
+                ]
+            )
+        )
+    ),
+    (defs, d, n, a, ps, args) => {
+        ts := Array.tryMap(expandNode(defs, d), args)?;
+        template := body(node(a));
+        expanded := match {
+            (true) => template,
+            (false) => substitute(n, fold(argument, Dict.empty(), Array.zip(ps, ts)), template),
+        }(isEmpty(ps));
+        result := Tree.Node(form(expanded), start(n), end(n), value(expanded), parts(expanded));
+        _ := measure(d, n, 0, 0, result)?;
+        Ok(result)
+    },
+}
+
+rewrite :: Dict.Map(Text, Library.Decl) -> Library.Decl -> Result(Driver.Failure, Library.Decl) {
+    (defs, Library.Decl(origin, unit, home, n)) => {
+        d := Library.Decl(origin, unit, home, n);
+        result := expandNode(defs, d, n)?;
+        Ok(Library.Decl(origin, unit, home, result))
+    },
+}
+
+@tailrec
+cycle :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Array(Text) -> Text -> Array(Text) {
+    (_, _, path, name) if (contains(name, path)) => path.append(name),
+    (graph, group, path, name) => {
+        next := Array.find(x => contains(x, group), Dict.get(graph, name) orelse []) orelse name;
+        cycle(graph, group, path.append(name), next)
+    },
+}
+
+edge :: Dict.Map(Text, Library.Decl) -> (Text, Text) -> Text {
+    (defs, (name, next)) => match {
+        (Some(Library.Decl(_, Project.Unit(_, _, _, src, _), _, n))) => {
+            (row, col) := Source.position(src, start(reference(next, body(n))));
+            path := match {
+                (Source.Buffer(file, _, _, _)) => file,
+            }(src);
+            Text.concat([name, " at ", path, ":", show(row), ":", show(col)])
+        },
+        (None) => name,
+    }(Dict.get(defs, name)),
+}
+
+cycleError :: Dict.Map(Text, Library.Decl) -> Library.Decl -> Array(Text) -> Driver.Failure {
+    (defs, d, path) => {
+        rest := Array.drop(1, path);
+        edges := Array.zip(Array.take(size(rest), path), rest);
+        places := map(edge(defs), edges);
+        fault(
+            d,
+            reference(rest.at(0) orelse key(d), body(node(d))),
+            "E301",
+            Text.concat(
+                ["cyclic type alias: ", Text.join(" -> ", path), " (", Text.join(", ", places), ")"]
+            )
+        )
+    },
+}
+
+prepare :: Dict.Map(Text, Library.Decl) -> Dict.Map(Text, Array(Text)) -> Dict.Map(
+    Text,
+    Library.Decl
+) -> Array(Text) -> Result(Driver.Failure, Dict.Map(Text, Library.Decl)) {
+    (defs, graph, done, group) => {
+        name := group.at(0) orelse "";
+        decl := Option.toResult(Driver.Failure(1, "missing alias definition"), Dict.get(defs, name))?;
+        match {
+            (true) => Err(cycleError(defs, decl, cycle(graph, group, [], name))),
+            (false) => Ok(Dict.insert(done, name, rewrite(done, decl)?)),
+        }(size(group) > 1 || contains(name, Dict.get(graph, name) orelse []))
+    },
+}
+
+// Quoted and typed macros create new type annotations after the first pass.
+// Keep the normalized templates in the program's own name index.
+pub generated :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (Names.Index(_, _, defs), _, n) if (isEmpty(defs)) => Ok(n),
+    (Names.Index(_, _, defs), d, n) => expandNode(defs, d, n),
+}
+
+withAliases :: Names.Index -> Dict.Map(Text, Library.Decl) -> Names.Index {
+    (Names.Index(table, paths, _), defs) => Names.Index(table, paths, defs),
+}
+
+pub expand :: Names.Index -> Array(Library.Decl) -> Result(Driver.Failure, Resolve.Program) {
+    (index, decls) => {
+        defs := fold(
+            fn(m, d) { Dict.insert(m, key(d), d) },
+            Dict.empty(),
+            filter(d => form(node(d)) == Tree.Alias, decls)
+        );
+        match {
+            (true) => Ok(Resolve.Program(index, decls, Expand.Inactive)),
+            (false) => {
+                graph := Dict.mapValues(fn(_, d) { references(defs, [], body(node(d))) }, defs);
+                ready := Array.tryFold(prepare(defs, graph), Dict.empty(), Components.order(graph))?;
+                result := Array.tryMap(
+                    d => match {
+                        (Tree.Alias) => Ok(Dict.get(ready, key(d)) orelse d),
+                        (_) => rewrite(ready, d),
+                    }(form(node(d))),
+                    decls
+                )?;
+                // Keep kind checking on the original arguments, including unused ones.
+                _ := Kinds.validate(Resolve.Program(index, decls, Expand.Inactive))?;
+                Ok(Resolve.Program(withAliases(index, ready), result, Expand.Inactive))
+            },
+        }(isEmpty(defs))
+    },
+}

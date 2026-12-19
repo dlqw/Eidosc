@@ -9,6 +9,7 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
     (ctx, no, (s, env), (p, r)) => match {
         (Tree.Bind) if (value(p) == "_") => (s, env),
         (Tree.Bind) => (Emit.bind(s, value(p), r, start(p)), Dict.insert(env, value(p), r)),
+        (Tree.Alternatives) => alternatives(ctx, no, s, env, p, r),
         (Tree.PatternLiteral) => (Emit.test(s, Ir.Equal(value(p)), r, no), env),
         (form) => {
             (next, tag) := match {
@@ -19,6 +20,50 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
             fold(project(ctx, no, r, tag), (next, env), fields)
         },
     }(Tree.form(p)),
+}
+
+// The guard is outside the choice. Success jumps to one common block
+// whose parameters carry the bindings in the first alternative's order.
+pub bindings :: Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
+    (xs, p) if (Tree.form(p) == Tree.Alternatives) => bindings(xs, Kind.child(p, 0)),
+    (xs, p) if (Tree.form(p) == Tree.Bind && value(p) != "_") => xs.append(p),
+    (xs, p) => fold(bindings, xs, Tree.parts(p)),
+}
+
+alternatives :: Emit.Context -> usize -> Emit.State -> Dict.Map(Text, usize) -> Tree.Node -> usize -> (
+    Emit.State,
+    Dict.Map(Text, usize)
+) {
+    (ctx, no, s, env, p, r) => {
+        names := bindings([], p);
+        (first, join) := Emit.reserve(s);
+        result := fold(
+            match {
+                (state, (i, alt)) => {
+                    (start, failure) := match {
+                        (true) => (state, no),
+                        (false) => Emit.reserve(state),
+                    }(i + 1 == size(Tree.parts(p)));
+                    (done, scope) := bind(ctx, failure, (start, env), (alt, r));
+                    values := map(n => Dict.get(scope, value(n)) orelse r, names);
+                    Emit.enter(Emit.jump(done, join, values), failure)
+                },
+            },
+            first,
+            Items.indexed(Tree.parts(p))
+        );
+        (after, regs) := Emit.parameters(Emit.enter(result, join), map(Emit.ty(ctx), names));
+        fold(
+            match {
+                ((state, scope), (n, reg)) => (
+                    Emit.bind(state, value(n), reg, Tree.start(n)),
+                    Dict.insert(scope, value(n), reg)
+                ),
+            },
+            (after, env),
+            Array.zip(names, regs)
+        )
+    },
 }
 
 project :: Emit.Context -> usize -> usize -> Option(Text) -> (Emit.State, Dict.Map(Text, usize)) -> (

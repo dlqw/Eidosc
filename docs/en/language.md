@@ -253,6 +253,29 @@ main :: () => Memory.withBuffer(8, b => {
 
 This [example](../../tests/fixtures/scoped_reads.eidos) returns `Some(Some(42))`. Allocation failure yields an outer `None`. An out-of-bounds read yields an inner `None`.
 
+### Type aliases, interpolation and alternative patterns
+
+Build the current [self-hosted compiler](compiler.md) before using these features. The released 1.2 SDK can build the first stage. This [tested example](../../tests/fixtures/language_13.eidos) combines all three features.
+
+```eidos
+Response :: alias(a) Result(Text, a);
+Sample :: union { Measured(i32), Estimated(i32), Absent }
+
+describe :: Sample -> Response(Text) {
+    (Measured(n) | Estimated(n)) if (n >= 0) => Ok(f"reading {{{n}}}"),
+    (Absent) => Err("no reading"),
+    (_) => Err("negative"),
+}
+
+main :: () => describe(Estimated(7));
+```
+
+The result is `Ok("reading {7}")`. An alias gives a type another spelling without creating a constructor, runtime wrapper or separate protocol instance. All arguments are required. Names resolve where the alias is declared. The compiler checks kinds, visibility and cycles before using the expanded type.
+
+Alternatives share a single argument position and must bind the same names with compatible types. The first match supplies the bindings. A failing guard moves on to the next branch. Local bindings do not accept alternatives.
+
+The `f` prefix must touch the opening quote. Double either brace to insert it literally. Each embedded expression runs once, left to right. Text passes through unchanged and other values use built-in `show`. The enclosing function remains the return target for `?`. Ordinary strings retain literal braces.
+
 ## Surface syntax
 
 Source files use UTF-8. Newlines count as whitespace and `//` begins a line comment. In the grammar, `lower` and `upper` denote identifiers that start with lowercase and uppercase letters. `path` permits a qualified name. Keywords are reserved. Dots after lowercase variables denote chained calls. Uppercase paths resolve to modules or constructors. Tokens such as `::`, `:=`, `=>` and `->` take precedence over their parts.
@@ -268,7 +291,8 @@ name        = lower | "_" ;
 matching    = "match" arms ;
 arms        = "{" arm { "," arm } [ "," ] "}" ;
 arm         = "(" [ pattern { "," pattern } [ "," ] ] ")" [ "if" "(" expr ")" ] "=>" expr ;
-pattern     = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
+pattern     = simple { "|" simple } ;
+simple      = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
             | "(" ")" | "(" pattern "," pattern { "," pattern } ")" ;
 ctor        = upper { "." upper } ;
 path        = lower | ctor [ "." lower ] ;
@@ -281,7 +305,8 @@ fallback    = infix [ "orelse" fallback ] ;
 infix       = postfix { operator postfix } ;
 postfix     = atom { args | "." lower args | "?" } ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
-atom        = path | literal | "fn" formals block | matching | block
+interpolated = 'f"' { textPart | "{{" | "}}" | "{" expr "}" } '"' ;
+atom        = path | literal | interpolated | "fn" formals block | matching | block
             | "(" ")" | "(" expr { "," expr } ")" | "[" [ expr { "," expr } [ "," ] ] "]"
             | "unsafe" block | "quote" "{" tokens "}" | "@" path ( args | "{" tokens "}" ) ;
 ```
@@ -309,8 +334,9 @@ row         = "{" ( lower | upper { "," upper } [ "," ".." lower ] ) "}" ;
 constraints = "where" constraint { "," constraint } ;
 constraint  = upper "(" type ")" ;
 module      = { declaration } ;
-declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+declaration = { attribute } ( function | datatype | alias | protocol | instance | namespace | macro | foreign ) ;
 attribute   = "@" path [ "(" tokens ")" ] ;
+alias       = [ "pub" ] upper "::" "alias" [ "(" lower { "," lower } [ "," ] ")" ] type ";" ;
 datatype    = [ "pub" ] upper "::" [ "opaque" ] "union" [ "(" lower { "," lower } ")" ]
               "{" variant { "," variant } [ "," ] "}" ;
 variant     = upper [ "(" type { "," type } ")" ] ;

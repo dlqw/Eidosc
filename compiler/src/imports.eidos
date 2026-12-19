@@ -64,8 +64,8 @@ add :: Library.Decl -> Tree.Node -> Text -> Names.Index -> Names.Space -> Result
     Driver.Failure,
     Names.Index
 ) {
-    (d, entry, target, Names.Index(table, paths), space) => {
-        index := Names.Index(table, paths);
+    (d, entry, target, Names.Index(table, paths, aliases), space) => {
+        index := Names.Index(table, paths, aliases);
         alias := value(entry);
         scope := moduleName(d);
         local := Project.qualify(scope, alias);
@@ -81,7 +81,7 @@ add :: Library.Decl -> Tree.Node -> Text -> Names.Index -> Names.Space -> Result
                     (true) => Err(
                         fault(d, entry, "E302", Text.concat(["conflicting import ", alias]))
                     ),
-                    (false) => Ok(Names.Index(Dict.insert(table, key, symbol), paths)),
+                    (false) => Ok(Names.Index(Dict.insert(table, key, symbol), paths, aliases)),
                 }(conflict || table.contains(key))
             },
             (None) => Ok(index),
@@ -152,8 +152,8 @@ search :: Dict.Map(Text, Names.Symbol) -> Names.Space -> Text -> Text -> Text ->
 }
 
 pub lookup :: Names.Index -> Names.Space -> Library.Decl -> Text -> Option((Text, Names.Symbol)) {
-    (Names.Index(table, paths), space, d, name) => {
-        result := Names.lookup(Names.Index(table, paths), space, moduleName(d), name);
+    (Names.Index(table, paths, aliases), space, d, name) => {
+        result := Names.lookup(Names.Index(table, paths, aliases), space, moduleName(d), name);
         match {
             (_) if (origin(d) != Library.User || Text.contains(".", name)) => result,
             (_) => {

@@ -29,7 +29,7 @@ owned :: Text -> Library.Decl -> bool {
 
 pub protocolDecl :: Catalog.World -> Text -> Option(Library.Decl) {
     (world, name) => match {
-        (Kinds.Environment(_, protos)) => Dict.get(protos, name),
+        (Kinds.Environment(_, protos, _)) => Dict.get(protos, name),
     }(Catalog.kinds(world)),
 }
 

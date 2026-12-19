@@ -264,6 +264,29 @@ main :: () => Memory.withBuffer(8, b => {
 
 程序会返回 `Some(Some(42))`。如果申请失败，外层结果将是 `None`。如果缓冲区已经申请成功，但是读取越界，结果将是 `Some(None)`。回调可以直接写入它自己取得的缓冲区。辅助函数不能用转借的参数写入缓冲区，也不能把它交给其他线程。
 
+### 自举编译器怎样处理别名、插值和备选模式
+
+下面的程序已经把一条测量记录转换成了文本。这个示例需要从当前分支构建的[自举编译器](../docs/compiler.md)。已发布的 1.2 工具包只能用来构建第一轮编译器。
+
+```eidos
+Response :: alias(a) Result(Text, a);
+Sample :: union { Measured(i32), Estimated(i32), Absent }
+
+describe :: Sample -> Response(Text) {
+    (Measured(n) | Estimated(n)) if (n >= 0) => Ok(f"reading {{{n}}}"),
+    (Absent) => Err("no reading"),
+    (_) => Err("negative"),
+}
+
+main :: () => describe(Estimated(7));
+```
+
+程序会返回 `Ok("reading {7}")`。[类型别名](proposals/1.3/type-aliases.md)会把 `Response(Text)` 展开成 `Result(Text, Text)`，因此原来的 `Ok` 和 `Err` 仍然可以直接使用。编译器将在别名定义处解析名称，检查参数种类和可见性，并且拒绝循环引用。别名不会创建独立的协议实例。
+
+匹配时，程序将从左向右尝试[备选模式](proposals/1.3/or-patterns.md)。同一参数位置上的备选模式必须绑定相同的名称，并且对应的类型必须兼容。首个成功的模式将决定这些绑定。如果随后守卫失败，程序将直接进入下一条分支。局部绑定不能使用备选模式。
+
+至于[字符串插值](proposals/1.3/interpolation.md)，`f` 必须紧邻引号。程序会把 `{{` 和 `}}` 分别转换为一个花括号，并且从左向右对每个插值求值一次。文本会被原样插入，其他值将按内建的 `show` 转换。插值不会增加函数边界，因此 `?` 会沿用原函数的返回位置。普通字符串仍然会保留原有的花括号。
+
 ## 5. 表层语法的解析范围
 
 编译器将会识别 UTF-8 源文件，并且把普通换行视为空白。代码中的 `//` 将会开始单行注释。下列文法中的 `lower` 和 `upper` 分别代表以小写字母和大写字母开头的标识符，`path` 将会允许模块限定名。关键字不能作为普通标识符。解析器将会把小写变量后的点号识别为链式调用，并且把大写名称开头的限定路径交给名称解析器区分模块和构造器。解析器将会优先识别 `::`、`:=`、`=>` 与 `->` 等完整符号。
@@ -279,7 +302,8 @@ name        = lower | "_" ;
 matching    = "match" arms ;
 arms        = "{" arm { "," arm } [ "," ] "}" ;
 arm         = "(" [ pattern { "," pattern } [ "," ] ] ")" [ "if" "(" expr ")" ] "=>" expr ;
-pattern     = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
+pattern     = simple { "|" simple } ;
+simple      = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
             | "(" ")" | "(" pattern "," pattern { "," pattern } ")" ;
 ctor        = upper { "." upper } ;
 path        = lower | ctor [ "." lower ] ;
@@ -292,7 +316,8 @@ fallback    = infix [ "orelse" fallback ] ;
 infix       = postfix { operator postfix } ;
 postfix     = atom { args | "." lower args | "?" } ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
-atom        = path | literal | "fn" formals block | matching | block
+interpolated = 'f"' { textPart | "{{" | "}}" | "{" expr "}" } '"' ;
+atom        = path | literal | interpolated | "fn" formals block | matching | block
             | "(" ")" | "(" expr { "," expr } ")" | "[" [ expr { "," expr } [ "," ] ] "]"
             | "unsafe" block | "quote" "{" tokens "}" | "@" path ( args | "{" tokens "}" ) ;
 ```
@@ -322,8 +347,9 @@ row         = "{" ( lower | upper { "," upper } [ "," ".." lower ] ) "}" ;
 constraints = "where" constraint { "," constraint } ;
 constraint  = upper "(" type ")" ;
 module      = { declaration } ;
-declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+declaration = { attribute } ( function | datatype | alias | protocol | instance | namespace | macro | foreign ) ;
 attribute   = "@" path [ "(" tokens ")" ] ;
+alias       = [ "pub" ] upper "::" "alias" [ "(" lower { "," lower } [ "," ] ")" ] type ";" ;
 datatype    = [ "pub" ] upper "::" [ "opaque" ] "union" [ "(" lower { "," lower } ")" ]
               "{" variant { "," variant } [ "," ] "}" ;
 variant     = upper [ "(" type { "," type } ")" ] ;

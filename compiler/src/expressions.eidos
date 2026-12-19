@@ -5,7 +5,22 @@ literal :: Tree.Cursor -> bool {
 }
 
 pattern :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
-    (p) => nested(patternBody, p),
+    (p) => {
+        (first, rest) := nested(patternBody, p)?;
+        alternatives(p, rest, [first])
+    },
+}
+
+alternatives :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, items) if (peek(p) == "|") => {
+        (item, rest) := nested(patternBody, advance(p))?;
+        alternatives(first, rest, items.append(item))
+    },
+    (first, p, items) if (size(items) > 1) => Ok((make(Tree.Alternatives, first, p, "", items), p)),
+    (_, p, items) => Ok((items.at(0) orelse leaf(Tree.Bind, p), p)),
 }
 
 patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
@@ -132,6 +147,13 @@ binding :: Tree.Cursor -> Option((Tree.Node, Tree.Cursor)) {
     (_) => None,
 }
 
+rejectLocalAlternatives :: Tree.Cursor -> Tree.Node -> Result(Tree.Fault, ()) {
+    (p, n) if (Tree.anyWhere(_ => true, x => Tree.form(x) == Tree.Alternatives, n)) => Err(
+        failure(p, "alternative patterns require a branch")
+    ),
+    (_, _) => Ok(()),
+}
+
 statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
@@ -143,6 +165,7 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     },
     (first, p, items) => match {
         (Some((pat, op))) => {
+            rejectLocalAlternatives(p, pat)?;
             (prefix, rhs) := match {
                 (":") => {
                     (ty, equal) := TypeSyntax.read(advance(op))?;
@@ -305,7 +328,69 @@ group :: Tree.Cursor -> Tree.Cursor -> List(Text) -> Array(Tree.Node) -> Result(
     }(peek(p), stack),
 }
 
+// Fragment literals retain ordinary string escapes. The generated calls
+// are definition-site references and introduce no new return boundary.
+interpolate :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, items) => {
+        raw := peek(p);
+        prefix := match {
+            (true) => 2,
+            (false) => 1,
+        }(Tree.at(first) == Tree.at(p));
+        text := Text.slice(raw, prefix, Text.byteLength(raw) - 1) orelse "";
+        plain := Text.replace("}}", "}", Text.replace("{{", "{", text));
+        after := advance(p);
+        chunk := make(Tree.Literal, p, after, Text.concat(["\"", plain, "\""]), []);
+        xs := match {
+            (true) => items,
+            (false) => items.append(chunk),
+        }(text == "" && kind(p) != Lexer.FPlain);
+        match {
+            (Lexer.FPlain) => Ok((chunk, after)),
+            (Lexer.FEnd) => {
+                concat := leaf(Tree.Variable, first);
+                parts := make(Tree.ArrayLiteral, first, after, "", xs);
+                Ok(
+                    (
+                        make(
+                            Tree.Call,
+                            first,
+                            after,
+                            "",
+                            [Quotes.rename(concat, "::Text.concat"), parts]
+                        ),
+                        after
+                    )
+                )
+            },
+            (_) if (kind(after) == Lexer.FEnd || kind(after) == Lexer.FMiddle) => Err(
+                failure(after, "expected an expression inside interpolation")
+            ),
+            (_) => {
+                (expr, rest) := expression(after)?;
+                finishInterpolation(first, rest, xs, expr, Tree.end(chunk) - 1)
+            },
+        }(kind(p))
+    },
+}
+
+finishInterpolation :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Tree.Node -> usize -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, rest, xs, expr, pos) if (kind(rest) == Lexer.FEnd || kind(rest) == Lexer.FMiddle) => {
+        render := Tree.Node(Tree.Variable, pos, pos + 1, "::#interpolate", []);
+        call := Tree.Node(Tree.Call, pos, Tree.at(rest) + 1, "", [render, expr]);
+        interpolate(first, rest, xs.append(call))
+    },
+    (_, rest, _, _, _) => Err(failure(rest, "expected '}' after interpolation expression")),
+}
+
 atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (kind(p) == Lexer.FStart || kind(p) == Lexer.FPlain) => interpolate(p, p, []),
     (p) if (literal(p)) => Ok((leaf(Tree.Literal, p), advance(p))),
     (p) => match {
         ("if") => Err(

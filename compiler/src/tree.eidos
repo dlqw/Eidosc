@@ -13,6 +13,8 @@ pub Form :: union {
     Import,
     Module,
     Union,
+    Alias,
+    Alternatives,
     Opaque,
     Variant,
     Field,

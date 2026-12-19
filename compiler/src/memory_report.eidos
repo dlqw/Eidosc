@@ -116,6 +116,7 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
                 "Text.lines",
                 "Text.split",
                 "show",
+                "#interpolate",
                 "push",
                 "File.tryReadText",
                 "File.tryReadBytes",

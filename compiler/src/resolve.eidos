@@ -271,7 +271,7 @@ pub resolve :: Names.Index -> Library.Decl -> Result(Driver.Failure, Library.Dec
         decl := Library.Decl(kind, unit, prefix, node);
         scope := Scope(index, decl, [], Names.exported(decl));
         item := visit(scope, node)?;
-        Ok(Library.Decl(kind, unit, prefix, item))
+        Ok(Library.Decl(kind, unit, prefix, Aliases.generated(index, decl, item)?))
     },
 }
 
@@ -297,7 +297,8 @@ pub indexed :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
             }(origin(d)),
             decls
         )?;
-        Ok((isolated, library, Program(index, resolved, Expand.Inactive)))
+        expanded := Aliases.expand(index, resolved)?;
+        Ok((isolated, library, expanded))
     },
 }
 
@@ -333,5 +334,5 @@ pub expression :: Names.Index -> Library.Decl -> Array(Text) -> Tree.Node -> Res
     Driver.Failure,
     Tree.Node
 ) {
-    (index, d, locals, n) => visit(Scope(index, d, locals, false), n),
+    (index, d, locals, n) => Aliases.generated(index, d, visit(Scope(index, d, locals, false), n)?),
 }

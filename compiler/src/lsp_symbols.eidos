@@ -60,18 +60,31 @@ restriction :: bool -> Text -> Text {
     (false, prefix) => prefix,
 }
 
+aliasInfo :: Kinds.Environment -> Text -> Tree.Node -> Option(Text) {
+    (Kinds.Environment(_, _, aliases), name, raw) => {
+        decl := Option.map(Library.node, Dict.get(aliases, name)) orelse raw;
+        match {
+            (true) => Some(Ty.render(Ty.fromNode(Aliases.body(decl)))),
+            (_) => None,
+        }(size(Tree.parts(decl)) >= 2)
+    },
+}
+
 declare :: LspFile.File -> Index -> LspFile.Decl -> Index {
     (file, Index(v, values, types), LspFile.Decl(name, code, at, visible, node)) => {
         w := LspAnalysis.world(v);
         pos := Some((number(file), at));
         match {
-            (k) if (k == 10 || k == 11) => {
+            (k) if (k == 10 || k == 11 || k == 26) => {
                 symbol := Symbol(
                     name,
                     code,
                     restriction(visible, moduleName(file, at)),
                     pos,
-                    typeInfo(w, name),
+                    match {
+                        (26) => aliasInfo(Catalog.kinds(w), name, node),
+                        (_) => typeInfo(w, name),
+                    }(code),
                     None
                 );
                 Index(v, values, Dict.insert(types, name, symbol))
@@ -165,7 +178,7 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
 
 pub build :: LspAnalysis.View -> Index {
     (v) => match {
-        (Catalog.World(names, types, _, Kinds.Environment(_, protocols))) => {
+        (Catalog.World(names, types, _, Kinds.Environment(_, protocols, _))) => {
             start := Index(v, Dict.empty(), Dict.empty());
             data := fold(
                 datatype,

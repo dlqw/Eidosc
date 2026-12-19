@@ -56,6 +56,19 @@ pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Js
     usize,
     LspSymbols.Symbol
 ) -> Text {
+    (docs, idx, file, "textDocument/definition", _, (_, symbol)) if (kind(symbol) == 13) => {
+        (_, first) := site(symbol) orelse (LspFile.number(file), 0);
+        defs := LspBindings.definitions(
+            LspAnalysis.locals(view(idx), file),
+            first,
+            [],
+            LspParse.root(LspFile.syntax(file))
+        );
+        match {
+            (true) => Rpc.array(map(LspFile.location(docs, file), defs)),
+            (false) => Option.andThen(locate(docs, idx), site(symbol)) orelse "null",
+        }(size(defs) > 1)
+    },
     (docs, idx, _, "textDocument/definition", _, (_, symbol)) => Option.andThen(
         locate(docs, idx),
         site(symbol)
@@ -90,6 +103,7 @@ classify :: LspFile.File -> usize -> Tree.Word -> Option(LspSymbols.Symbol) -> O
         (2) => Some(0),
         (6) => Some(2),
         (10) => Some(3),
+        (26) => Some(3),
         (22) => Some(4),
         (11) => Some(5),
         (13) => Some(6),

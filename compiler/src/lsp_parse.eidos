@@ -84,7 +84,7 @@ find :: Array(Tree.Word) -> usize -> Tree.Node -> usize {
 pub anchor :: Array(Tree.Word) -> Tree.Node -> usize {
     (words, node) => match {
         (f) if (
-            f == Tree.Function || f == Tree.Union || f == Tree.Module || f == Tree.Macro || f == Tree.Protocol
+            f == Tree.Function || f == Tree.Union || f == Tree.Alias || f == Tree.Module || f == Tree.Macro || f == Tree.Protocol
         ) => find(words, seek(words, Tree.start(node)), node),
         (Tree.Foreign) => {
             tokens := Array.takeWhile(

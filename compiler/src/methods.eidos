@@ -146,7 +146,7 @@ pub validate :: Expand.Pass -> Catalog.World -> (Library.Decl -> bool) -> Result
 ) {
     (pass, world, enabled) => {
         methods := match {
-            (Kinds.Environment(_, protos)) => Dict.values(protos),
+            (Kinds.Environment(_, protos, _)) => Dict.values(protos),
         }(Catalog.kinds(world));
         Array.tryForEach(interfaces, methods)?;
         Array.tryFold(implementation(world, enabled), (pass, []), Catalog.instances(world))

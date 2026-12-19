@@ -101,6 +101,7 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
         a := value(xs, 0);
         b := value(xs, 1);
         match {
+            (Tree.Alternatives) => join(" | ", xs),
             (Tree.Constructor) => constructor(name, xs),
             (Tree.ArgumentList) => tuple(xs),
             (Tree.TuplePattern) => tuple(xs),

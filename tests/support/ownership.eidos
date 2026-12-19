@@ -65,7 +65,7 @@ schedule :: () {
 
 verify :: Ir.Body -> Result(Ir.Error, ()) {
     (f) => {
-        kinds := Kinds.Environment(Dict.empty(), Dict.empty());
+        kinds := Kinds.Environment(Dict.empty(), Dict.empty(), Dict.empty());
         world := Catalog.World(Dict.empty(), Dict.empty(), [], kinds);
         Verify.verify(Ir.Module(world, Dict.empty()), f)
     },

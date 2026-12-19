@@ -56,13 +56,13 @@ main :: () => (pick(true, None), pick(false, None), pick(true, Some(41)));
 
 ## 编译器将怎样识别和执行条件表达式
 
-[表达式解析器](../../../compiler/src/expressions.eidos#L308)目前会在表达式开头拒绝 `if`。我们将把下面的规则加入[表达式文法](../../language.md#5-表层语法的解析范围)中的 `atom`，并且保留匹配分支中已有的 `if (条件) =>` 守卫。
+[表达式解析器](../../../compiler/src/expressions.eidos#L392)目前会在表达式开头拒绝 `if`。我们将把下面的规则加入[表达式文法](../../language.md#5-表层语法的解析范围)中的 `atom`，并且保留匹配分支中已有的 `if (条件) =>` 守卫。
 
 ```ebnf
 conditional = "if" expr block "else" ( block | conditional ) ;
 ```
 
-解析器会先读完 `if` 后面的条件，再读取紧随其后的块。因此，`if (ready) { a } else { b }` 和 `if ready { a } else { b }` 都能成立。`else` 只会在真分支结束后被识别为关键字。因为 [1.2 的标识符规则](../../../compiler/src/tree.eidos#L245)允许作者使用 `else` 作为变量名，所以其他位置将继续允许这个名字。
+解析器会先读完 `if` 后面的条件，再读取紧随其后的块。因此，`if (ready) { a } else { b }` 和 `if ready { a } else { b }` 都能成立。`else` 只会在真分支结束后被识别为关键字。因为 [1.2 的标识符规则](../../../compiler/src/tree.eidos#L247)允许作者使用 `else` 作为变量名，所以其他位置将继续允许这个名字。
 
 | 场景 | 程序或编译器将怎样处理 |
 | --- | --- |

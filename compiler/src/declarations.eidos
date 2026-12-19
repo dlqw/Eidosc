@@ -243,6 +243,34 @@ external :: Tree.Cursor -> Array(Tree.Node) -> Tree.Cursor -> Result(
     },
 }
 
+// Parentheses after alias may be the type itself, including () and
+// (a, b) -> c. Only commit to a parameter list when a body follows.
+aliasParameters :: Tree.Cursor -> (Array(Tree.Node), Tree.Cursor) {
+    (p) if (peek(p) == "(") => match {
+        (Ok((names, after))) if (
+            isEmpty(names) == false && peek(after) != ";" && peek(after) != "->" && Array.all(
+                n => TypeSyntax.generic(value(n)),
+                names
+            )
+        ) => (names, after),
+        (_) => ([], p),
+    }(list(identifier, ")", advance(p))),
+    (p) => ([], p),
+}
+
+aliasBody :: Tree.Cursor -> Text -> Array(Tree.Node) -> Tree.Cursor -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, label, attrs, p) => {
+        (params, rhs) := aliasParameters(p);
+        (ty, semi) := TypeSyntax.read(rhs)?;
+        rest := expect(semi, ";")?;
+        variables := make(Tree.Parameter, p, rhs, "", params);
+        Ok((make(Tree.Alias, first, rest, label, attrs.append(variables).append(ty)), rest))
+    },
+}
+
 named :: Tree.Cursor -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
@@ -266,6 +294,7 @@ named :: Tree.Cursor -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
             (s) if (data && upper(label) == false) => Err(
                 failure(p, Text.concat([s, " names must start with an uppercase letter"]))
             ),
+            ("alias") if (upper(label)) => aliasBody(first, label, items, advance(start)),
             ("union") => unionBody(first, label, items, advance(start)),
             ("protocol") => protocolBody(first, label, items, advance(start)),
             ("module") => {

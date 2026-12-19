@@ -283,6 +283,7 @@ pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
         graph := parse(Standard, scoped, Project.Unit("#graph", "", 0, Source.read(graphPath)?, []))?;
         defaults := Array.tryFold(intrinsic(Arithmetic), graph, arithmetic())?;
         ints := Array.tryFold(intrinsic(Builtin), defaults, map(scalarBound, scalar()))?;
-        Array.tryFold(intrinsic(Builtin), ints, Text.lines(symbols))
+        internal := intrinsic(Builtin, ints, "#interpolate: a -> Text")?;
+        Array.tryFold(intrinsic(Builtin), internal, Text.lines(symbols))
     },
 }
