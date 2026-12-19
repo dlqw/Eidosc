@@ -27,7 +27,7 @@ When a folder is open, the task working directory is the manifest directory or t
 
 ## Build from the compiler checkout
 
-Use Node.js 22 and npm. Set `EIDOS_SDK` to an unpacked [standalone SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.2.0) matching the extension version and host platform. In a clean checkout of editors/vscode, run `npm ci`, `npm test`, then `npm run package`. Packaging checks the SDK manifest, file hashes and executable version. The extension supplies the bundled standard library to the server and uses standalone runtime objects for native builds. Use **Extensions: Install from VSIX** to install the resulting file.
+Use Node.js 22 and npm. Set `EIDOS_SDK` to an unpacked [standalone SDK](https://github.com/dlqw/Eidosc/releases/tag/eidosc-v1.3.0) matching the extension version and host platform. In a clean checkout of editors/vscode, run `npm ci`, `npm test`, then `npm run package`. Packaging checks the SDK manifest, file hashes and executable version. The extension supplies the bundled standard library to the server and uses standalone runtime objects for native builds. Use **Extensions: Install from VSIX** to install the resulting file.
 
 After packaging, run the integration suite in an isolated VS Code Extension Development Host from this directory.
 

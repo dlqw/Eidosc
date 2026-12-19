@@ -74,7 +74,7 @@ pub start :: Text -> bool -> bool -> State {
         }(windows);
         cu := concat(
             [
-                "distinct !DICompileUnit(language: 32768, file: !4, producer: \"eidosc 1.2.0\", isOptimized: ",
+                "distinct !DICompileUnit(language: 32768, file: !4, producer: \"eidosc 1.3.0\", isOptimized: ",
                 show(opt),
                 ", runtimeVersion: 0, emissionKind: ",
                 emission,

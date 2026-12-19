@@ -255,7 +255,7 @@ This [example](../../tests/fixtures/scoped_reads.eidos) returns `Some(Some(42))`
 
 ### Type aliases, interpolation and alternative patterns
 
-Build the current [self-hosted compiler](compiler.md) before using these features. The released 1.2 SDK can build the first stage. This [tested example](../../tests/fixtures/language_13.eidos) combines all three features.
+Use the [1.3 SDK](compiler.md) to run the examples. This [tested example](../../tests/fixtures/language_13.eidos) combines all three features.
 
 ```eidos
 Response :: alias(a) Result(Text, a);

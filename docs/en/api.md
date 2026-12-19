@@ -1,4 +1,4 @@
-# Eidos 1.2.0 standard library
+# Eidos 1.3.0 standard library
 
 The [compiler tests](../../src/expand/stage.rs) check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a specific declaration.
 
@@ -369,6 +369,19 @@ Graph.transpose :: Graph(a) -> Graph(a)
 Graph.update :: Graph(a) -> NodeId -> a -> Graph(a)
 ```
 
+## Exact binary floating-point encoding
+
+[FloatFormat](../../stdlib/float_format.eidos) converts signed decimal or hexadecimal input directly to little-endian bytes. For example, `FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` returns `Ok` with a one followed by nine zero bytes. Use `encodeRatio` for a quotient of two signed `BigInt.BigInt` values. A zero denominator produces `Err(DivisionByZero)`. The encoder rounds once, after selecting the destination precision. The [test cases](../../tests/fixtures/float_format.eidos) include signed zero, ties, subnormal numbers and overflow.
+
+```eidos
+FloatFormat.encode :: FloatFormat.Format -> FloatFormat.Rounding -> Text -> Result(FloatFormat.Error, Array(u8))
+FloatFormat.encodeRatio :: FloatFormat.Format -> FloatFormat.Rounding -> BigInt.BigInt -> BigInt.BigInt -> Result(FloatFormat.Error, Array(u8))
+```
+
+Use `binary16()`, `binary32()`, `binary64()`, `extended80()` or `binary128()`. The 80-bit encoding includes the explicit integer bit and occupies ten bytes. The caller adds ABI padding. `Format(precision, minExponent, maxExponent, explicitInteger)` accepts 2 to 65536 significant bits including the leading bit and ordered normal exponent bounds from −65535 to 65535. Exponent code zero denotes zero and subnormals. Normal codes start at one. The next code after the last normal denotes infinity. The sign follows the exponent. Unused high bits are zero.
+
+The modes are `NearestEven`, `NearestAway`, `TowardZero`, `TowardPositive` and `TowardNegative`. The nearest modes differ only on ties. Decimal input uses an optional `e` exponent. Hexadecimal input starts with `0x` and accepts a binary `p` exponent. Uppercase letters are accepted. Whitespace, suffixes and nonfinite spellings produce `InvalidLiteral`. Invalid parameters produce `InvalidFormat`. An intermediate exponent outside the implementation's integer range can produce `OutOfRange`.
+
 ## Arbitrary-precision integers
 
 [`BigInt.BigInt`](../../stdlib/bigint.eidos) is a signed integer that grows at runtime. Use `BigInt.parse` for decimal text and `BigInt.fromInt` for an exact conversion from a fixed-width value. `BigInt.divRem` truncates the quotient toward zero. The remainder is zero or has the sign of the dividend. A zero divisor returns `Err(BigInt.DivisionByZero)`. See the [arithmetic and serialization example](../../examples/bigint.eidos).
@@ -668,6 +681,8 @@ Path.separator :: Path.Style -> Text
 
 Scoped file handles close when the callback returns. Simple reads and writes report failure as `None` and `false` respectively. The `try` variants return structured errors. `Parallel.join` returns the results of two pure callbacks in argument order. Foreign callbacks use registered handles. `withRegistered` unregisters the handle when the user callback returns.
 
+[File metadata](../../stdlib/file.eidos) comes from one open handle. `metadata` and `modifiedTime` follow symbolic links. `symlinkMetadata` inspects the final link itself, even when its target has disappeared. `File.Metadata` exposes `size` in bytes as `u64`, `modified` as `File.Timestamp` and the Boolean fields `isFile`, `isDirectory` and `isSymlink`. For other file kinds all three can be false. `seconds` is a signed `i64` count since the Unix epoch, rounded down. `nanoseconds` is a `u32` from 0 through 999999999. File system resolution can be coarser. An empty path or embedded NUL returns `System.InvalidPath`. A missing file returns `System.NotFound`.
+
 ```text
 Callback.invokeScoped :: Callback.Scoped(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
 Callback.invoke :: Callback(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
@@ -688,6 +703,9 @@ File.WriteFailed :: File.Error
 File.canonicalPath :: Text ->{IO} Result(System.Error, Text)
 File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
 File.identity :: Text ->{IO} Result(System.Error, Text)
+File.metadata :: Text ->{IO} Result(System.Error, File.Metadata)
+File.modifiedTime :: Text ->{IO} Result(System.Error, File.Timestamp)
+File.symlinkMetadata :: Text ->{IO} Result(System.Error, File.Metadata)
 File.prepareEdit :: Text -> Text ->{IO} Result(System.Error, ())
 File.publish :: Text -> Text ->{IO} Result(System.Error, ())
 File.readAllBytes :: Text ->{IO} Result(File.Error, Array(u8))
