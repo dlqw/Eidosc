@@ -155,6 +155,7 @@ reference :: Scope -> Tree.Node -> Result(Driver.Failure, Text) {
         (Tree.Variable) => lookup(scope, node, Names.Value),
         (Tree.MethodCall) => resolveName(scope, node, Names.Value, true),
         (Tree.Constructor) => lookup(scope, node, Names.Value),
+        (Tree.NamedPattern) => lookup(scope, node, Names.Value),
         (Tree.MacroCall) => lookup(scope, node, Names.Value),
         (Tree.Constraint) => lookup(scope, node, Names.Protocol),
         (Tree.Dynamic) => lookup(scope, node, Names.Protocol),
@@ -259,7 +260,17 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
             },
             (_) => tryMap(visit(scope), parts),
         }(form(node))?;
-        Ok(Tree.Node(form(node), Tree.start(node), Tree.end(node), name, children))
+        result := Tree.Node(form(node), Tree.start(node), Tree.end(node), name, children);
+        match {
+            (Tree.NamedPattern, Scope(index, d, _, _)) => RecordFields.normalize(index, d, result),
+            (Tree.Let, Scope(index, d, _, _)) if (
+                Tree.anyWhere(_ => true, x => form(x) == Tree.NamedPattern, first(node))
+            ) => {
+                RecordFields.local(index, d, first(result))?;
+                Ok(result)
+            },
+            (_, _) => Ok(result),
+        }(form(node), scope)
     },
 }
 

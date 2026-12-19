@@ -39,6 +39,10 @@ tests.
 
 ## Code style
 
+### Named fields
+
+Run `python -B scripts/bootstrap/test_named_fields.py $compiler -v` with the rebuilt compiler. The [named field fixture](tests/fixtures/named_fields.eidos) covers nested reads, branch patterns and local destructuring. The suite also exercises field renaming, completion and compatibility with method calls.
+
 ### Type aliases, interpolation and alternative patterns
 
 Use `python -B scripts/bootstrap/test_language_13.py $compiler -v` with a compiler rebuilt from this checkout. The suite executes the [accepted proposals](design/proposals/1.3/README.md) and checks the interpreter, native and Rust backends, macros, diagnostics, formatting and editor bindings. The SDK used to build the compiler can still use the 1.2 grammar.

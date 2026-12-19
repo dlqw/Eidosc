@@ -1,0 +1,41 @@
+Pilot :: union { Pilot(hull: i32, shield: i32, score: i32) }
+
+Session :: union(a) { Session(player: a, id: i32) }
+
+Game :: alias Session(Pilot);
+
+Action :: union { Award(points: i32), Bonus(points: i32), Pause }
+
+applyScore :: Game -> Action -> Pilot {
+    (Session { player, .. }, Award { points } | Bonus { points }) if (points > 0) => {
+        player with { score = player.score + points }
+    },
+    (game, _) => game.player,
+}
+
+damage :: Game -> i32 {
+    (Session { player = Pilot { shield = 0, hull = health, .. }, .. }) => health,
+    (_) => 0,
+}
+
+Operation :: union { Operation(run: i32 -> i32, extra: i32) }
+
+run :: i32 -> Operation -> i32 {
+    (n, callback) => callback.extra + n,
+}
+
+main :: () {
+    game := Session(Pilot(5, 0, 50), 7);
+    Pilot { score = total, hull, .. } := applyScore(game, Bonus(100));
+    cb := Operation(n => n * 2, 10);
+    (
+        trace(game).player.score,
+        total,
+        hull,
+        damage(game),
+        applyScore(game, Pause).score,
+        cb.run(3),
+        (cb.run)(3),
+        f"score {game.player.score}"
+    )
+}

@@ -247,6 +247,20 @@ imported :: Index -> LspFile.File -> usize -> Text -> Text -> bool -> Option(Sym
 }
 
 pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
+    (idx, file, i) => {
+        v := view(idx);
+        at := LspParse.start(Array.get(LspFile.words(file), i)?);
+        match {
+            (Some(LspFields.Field(key, d, first, t, _))) => {
+                source := Array.find(LspAnalysis.belongs(d), LspAnalysis.files(v))?;
+                Some(Symbol(key, 8, "", Some((number(source), first)), describe(t), Some(t)))
+            },
+            (_) => ordinary(idx, file, i),
+        }(LspAnalysis.field(v, file, at))
+    },
+}
+
+ordinary :: Index -> LspFile.File -> usize -> Option(Symbol) {
     (Index(v, values, types), file, i) => {
         words := LspFile.words(file);
         token := Array.get(words, i)?;

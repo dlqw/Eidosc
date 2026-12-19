@@ -115,6 +115,7 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
             (Tree.Guard) => a,
             (Tree.Infix) => concat(["(", a, " ", name, " ", b, ")"]),
             (Tree.Try) => concat([a, "?"]),
+            (Tree.FieldRead) => concat(["(", a, ".", name, ")"]),
             (Tree.Update) => concat([a, " with ", group("{ ", Array.drop(1, xs), " }")]),
             (Tree.Assignment) => concat([name, " = ", a]),
             (Tree.Negate) => concat(["(0 - ", a, ")"]),

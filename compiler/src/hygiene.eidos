@@ -48,6 +48,7 @@ pattern :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
     (ctx, env, n) => {
         key := match {
             (Tree.Constructor) => global(ctx, value(n)),
+            (Tree.NamedPattern) => global(ctx, value(n)),
             (_) => value(n),
         }(form(n));
         Quotes.update(n, key, map(pattern(ctx, env), Tree.parts(n)))

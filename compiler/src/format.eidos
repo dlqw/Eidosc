@@ -33,6 +33,7 @@ wordEnd :: Text -> bool {
 }
 
 separate :: Text -> Text -> bool {
+    ("..", "}") => true,
     (p, t) if (
         contains(p, ["(", "[", ".", "..", "@", "$"]) || contains(
             t,

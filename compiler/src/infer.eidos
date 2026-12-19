@@ -823,6 +823,13 @@ expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
                 call(scope, next, node, callee, drop(1, items), start)
             },
             (Tree.MethodCall) => method(scope, state, node),
+            (Tree.FieldRead) => RecordFields.read(scope, state, node),
+            // Only an editor query can create this hole. Infer the receiver
+            // without constraining it to the expected type of the whole read.
+            (Tree.FieldCompletion) => {
+                (next, _) := value(scope, state, Kind.child(node, 0))?;
+                Ok(Typing.fresh(next))
+            },
             (Tree.Update) => RecordUpdate.check(scope, state, node),
             (Tree.Block) => {
                 n := size(items) - 1;

@@ -21,7 +21,13 @@ find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> LspFile.File ->
             )
         )
     ) => {
-        def := resolve(idx, file, i)?;
+        def := match {
+            (13) => Option.map(
+                LspSymbols.local(file),
+                LspBindings.get(LspAnalysis.locals(view(idx), file), LspParse.start(token))
+            ),
+            (_) => resolve(idx, file, i),
+        }(kind(symbol))?;
         here := (LspFile.number(file), LspParse.start(token));
         match {
             (true) => Some(here),

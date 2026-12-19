@@ -72,15 +72,14 @@ compare :: LspSymbols.Index -> LspSymbols.Index -> ((), LspFile.File, LspFile.Fi
     (_, _, _) => Err("rename would change source structure"),
 }
 
-check :: LspSymbols.Index -> Editor.Snapshot -> Array(Project.Unit) ->{IO} Result(Text, ()) {
-    (before, Editor.Snapshot(Project.Loaded(_, pins, digest, paths, root), _), sources) => {
+analyze :: Editor.Snapshot -> Array(Project.Unit) ->{IO} Result(Text, LspSymbols.Index) {
+    (Editor.Snapshot(Project.Loaded(_, pins, digest, paths, root), _), sources) => {
         units := Project.rebase(sources);
         // This private project never enters the session or the object cache.
         project := Project.Loaded(units, pins, digest, paths, root);
         result := Result.mapError(Driver.describe, Editor.analyze(project))?;
         files := Array.mapIndexed(LspFile.index, units);
-        after := LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result)), files)?);
-        Array.tryFold2(compare(before, after), (), Navigation.files(before), files)
+        Ok(LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result)), files)?))
     },
 }
 
@@ -133,25 +132,44 @@ editable :: LspSymbols.Index -> LspSymbols.Symbol -> Option((usize, usize)) {
 
 Plan :: union { Plan(Dict.Map(Text, Text), Array(Project.Unit), Array((Text, Text))) }
 
-rewrite :: Text -> Text -> Text -> (usize, Array(Text)) -> usize -> Result(
+rewrite :: Text -> Text -> (usize -> Text) -> (usize, Array(Text)) -> usize -> Result(
     Text,
     (usize, Array(Text))
 ) {
     (s, old, name, (i, xs), at) => {
         end := at + Text.byteLength(old);
         match {
-            (true) => Ok((end, xs.append(Text.slice(s, i, at) orelse "").append(name))),
+            (true) => Ok((end, xs.append(Text.slice(s, i, at) orelse "").append(name(at)))),
             (false) => Err("rename would change source structure"),
         }(at >= i && Text.slice(s, at, end) == Some(old))
     },
 }
 
-edit :: Text -> Text -> LspText.Doc -> usize -> Text {
-    (old, name, doc, at) => LspText.edit(doc, at, at + Text.byteLength(old), name),
+edit :: Text -> (usize -> Text) -> LspText.Doc -> usize -> Text {
+    (old, name, doc, at) => LspText.edit(doc, at, at + Text.byteLength(old), name(at)),
 }
 
-plan :: Dict.Map(usize, Array(usize)) -> Text -> Text -> Plan -> LspFile.File -> Result(Text, Plan) {
-    (positions, old, name, Plan(buffers, units, edits), file) => {
+short :: LspSymbols.Index -> LspFile.File -> usize -> bool {
+    (idx, file, at) => Option.map(
+        LspFields.shorthand,
+        LspAnalysis.field(LspSymbols.view(idx), file, at)
+    ) orelse false,
+}
+
+replacement :: LspSymbols.Index -> bool -> Text -> Text -> LspFile.File -> usize -> Text {
+    (idx, local, old, name, file, at) => match {
+        (true) if (local) => Text.concat([old, " = ", name]),
+        (true) => Text.concat([name, " = ", old]),
+        (false) => name,
+    }(short(idx, file, at)),
+}
+
+plan :: Dict.Map(usize, Array(usize)) -> Text -> (LspFile.File -> usize -> Text) -> Plan -> LspFile.File -> Result(
+    Text,
+    Plan
+) {
+    (positions, old, change, Plan(buffers, units, edits), file) => {
+        name := change(file);
         path := LspFile.name(file);
         doc := LspFile.doc(file);
         s := LspText.text(doc);
@@ -251,30 +269,57 @@ aliasRefs :: LspSymbols.Index -> LspFile.File -> LspSymbols.Symbol -> Text -> (u
     },
 }
 
-rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> Array((usize, usize)) -> (
+rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> bool -> Array((usize, usize)) -> (
     usize,
     usize
 ) -> Text -> Text ->{IO} Result(Text, Text) {
-    (_, _, _, _, _, _, name) if (valid(name) == false) => Err(
+    (_, _, _, _, _, _, _, name) if (valid(name) == false) => Err(
         "expected a non-reserved Eidos identifier"
     ),
-    (_, _, _, _, _, old, name) if (old == name) => Ok("null"),
-    (docs, snapshot, idx, refs, site, old, name) => {
+    (_, _, _, _, _, _, old, name) if (old == name) => Ok("null"),
+    (docs, snapshot, idx, local, refs, site, old, name) => {
         positions := fold(group, Dict.empty(), refs);
         match {
             (false) => Err("cannot identify the declaration in the current buffer"),
             (true) => {
-                proposed := Array.tryFold(
-                    plan(positions, old, name),
-                    Plan(Dict.empty(), [], []),
-                    Navigation.files(idx)
+                files := Navigation.files(idx);
+                changes := fn(label) {
+                    Array.tryFold(
+                        plan(positions, old, replacement(idx, local, old, label)),
+                        Plan(Dict.empty(), [], []),
+                        files
+                    )
+                };
+                // Expand shorthand on BOTH sides of the capture check so
+                // token ordinals still align across every source file.
+                before := match {
+                    (true) => match {
+                        (Plan(_, baseline, _)) => analyze(snapshot, baseline),
+                    }(changes(old)?),
+                    (false) => Ok(idx),
+                }(
+                    Array.any(
+                        match {
+                            ((n, at)) => match {
+                                (Some(file)) => short(idx, file, at),
+                                (_) => false,
+                            }(Array.get(files, n)),
+                        },
+                        refs
+                    )
                 )?;
                 match {
                     (Plan(_, units, edits)) => {
-                        check(idx, snapshot, units)?;
+                        after := analyze(snapshot, units)?;
+                        Array.tryFold2(
+                            compare(before, after),
+                            (),
+                            Navigation.files(before),
+                            Navigation.files(after)
+                        )?;
                         Ok(workspace(docs, edits))
                     },
-                }(proposed)
+                }(changes(name)?)
             },
         }(contains(site, refs))
     },
@@ -304,6 +349,7 @@ pub request :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFil
                 docs,
                 snapshot,
                 idx,
+                LspSymbols.kind(symbol) == 13,
                 match {
                     (Some(local)) => aliasRefs(idx, file, symbol, old, local),
                     (None) => Navigation.occurrences(idx, symbol, true, false),

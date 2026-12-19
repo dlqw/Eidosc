@@ -276,9 +276,33 @@ Alternatives share a single argument position and must bind the same names with 
 
 The `f` prefix must touch the opening quote. Double either brace to insert it literally. Each embedded expression runs once, left to right. Text passes through unchanged and other values use built-in `show`. The enclosing function remains the return target for `?`. Ordinary strings retain literal braces.
 
+### Reading and matching named fields
+
+Direct reads evaluate the receiver once. The compiler must know its type, which must have a single accessible constructor with an explicitly named field. Generic fields use the receiver's type arguments. Opaque representations stay private.
+
+```eidos
+Pilot :: union { Pilot(hull: i32, shield: i32, score: i32) }
+
+award :: Pilot -> Pilot {
+    (p) => p with { score = p.score + 100 },
+}
+
+main :: () {
+    p := Pilot(5, 16, 50);
+    Pilot { score = total, hull, .. } := award(p);
+    (p.score, total, hull)
+}
+```
+
+This returns `(50, 150, 5)`. The pattern binds `score` to `total` and `hull` to a variable of the same name. A final `..` skips the remaining fields, including unnamed ones. Without `..`, list all fields. The original record retains its score.
+
+Branch patterns such as `Pilot { hull = hp, shield = 0, .. }` test and bind fields by name. They can also select a variant of a multi-constructor type. Local destructuring requires every nested pattern to succeed. Use a branch for literals and refutable constructor choices.
+
+`p.f(x)` keeps the existing chained call rules. Use `(p.f)(x)` to read a function-valued field and call it. The [combined example](../../tests/fixtures/named_fields.eidos) exercises both forms.
+
 ## Surface syntax
 
-Source files use UTF-8. Newlines count as whitespace and `//` begins a line comment. In the grammar, `lower` and `upper` denote identifiers that start with lowercase and uppercase letters. `path` permits a qualified name. Keywords are reserved. Dots after lowercase variables denote chained calls. Uppercase paths resolve to modules or constructors. Tokens such as `::`, `:=`, `=>` and `->` take precedence over their parts.
+Source files use UTF-8. Newlines count as whitespace and `//` begins a line comment. In the grammar, `lower` and `upper` denote identifiers that start with lowercase and uppercase letters. `path` permits a qualified name. Keywords are reserved. After a receiver, `.name` reads a field and `.name(args)` makes a chained call. Uppercase paths resolve to modules or constructors. Tokens such as `::`, `:=`, `=>` and `->` take precedence over their parts.
 
 ```ebnf
 import      = "use" upper { "." upper } "." ( item | "{" item { "," item } [ "," ] "}" ) ";" ;
@@ -292,18 +316,21 @@ matching    = "match" arms ;
 arms        = "{" arm { "," arm } [ "," ] "}" ;
 arm         = "(" [ pattern { "," pattern } [ "," ] ] ")" [ "if" "(" expr ")" ] "=>" expr ;
 pattern     = simple { "|" simple } ;
-simple      = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
+simple      = "_" | lower | literal | named | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
             | "(" ")" | "(" pattern "," pattern { "," pattern } ")" ;
+named       = ctor "{" entry { "," entry } [ "," ".." ] [ "," ] "}" ;
+entry       = lower [ "=" pattern ] ;
 ctor        = upper { "." upper } ;
 path        = lower | ctor [ "." lower ] ;
 block       = "{" { statement } [ expr ] "}" ;
 statement   = binding | expr ";" ;
-binding     = binder ":=" expr ";" | lower ":" type "=" expr ";" ;
-binder      = name | "(" binder "," binder { "," binder } ")" ;
+binding     = binder ( ":=" | ":" type "=" ) expr ";" ;
+binder      = name | named | "(" binder "," binder { "," binder } ")" ;
 expr        = lower "=>" expr | fallback ;
 fallback    = infix [ "orelse" fallback ] ;
 infix       = postfix { operator postfix } ;
-postfix     = atom { args | "." lower args | "?" } ;
+postfix     = atom { args | "." lower [ args ] | "?" | "with" "{" edit { "," edit } [ "," ] "}" } ;
+edit        = lower "=" expr ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
 interpolated = 'f"' { textPart | "{{" | "}}" | "{" expr "}" } '"' ;
 atom        = path | literal | interpolated | "fn" formals block | matching | block
@@ -339,7 +366,8 @@ attribute   = "@" path [ "(" tokens ")" ] ;
 alias       = [ "pub" ] upper "::" "alias" [ "(" lower { "," lower } [ "," ] ")" ] type ";" ;
 datatype    = [ "pub" ] upper "::" [ "opaque" ] "union" [ "(" lower { "," lower } ")" ]
               "{" variant { "," variant } [ "," ] "}" ;
-variant     = upper [ "(" type { "," type } ")" ] ;
+variant     = upper [ "(" field { "," field } [ "," ] ")" ] ;
+field       = [ lower ":" ] type ;
 protocol    = [ "pub" ] upper "::" "protocol" "(" lower ":" kind ")" "{" member { member } "}" ;
 kind        = kindAtom [ "->" kind ] ;
 kindAtom    = "Type" | "Row" | "Nat" | "(" kind ")" ;

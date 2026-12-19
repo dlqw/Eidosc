@@ -1,0 +1,174 @@
+use Tree.{form, parts, value, start, end};
+use Library.{node, fault};
+
+// Labels belong to this constructor, never to the module's value namespace.
+pub field :: Tree.Node -> Text -> Option((usize, Tree.Node)) {
+    (v, label) => Array.find(
+        match {
+            ((_, f)) => label != "" && value(f) == label,
+        },
+        Items.indexed(parts(v))
+    ),
+}
+
+entry :: Library.Decl -> Tree.Node -> Dict.Map(Text, Tree.Node) -> Tree.Node -> Result(
+    Driver.Failure,
+    Dict.Map(Text, Tree.Node)
+) {
+    (_, _, found, item) if (form(item) == Tree.RestPattern) => Ok(found),
+    (d, v, found, item) => {
+        name := value(item);
+        match {
+            (_) if (found.contains(name)) => Err(
+                fault(d, item, "E103", Text.concat(["duplicate field ", name, " in pattern"]))
+            ),
+            (None) => Err(fault(d, item, "E101", Text.concat(["unknown field ", name]))),
+            (_) => Ok(Dict.insert(found, name, Kind.child(item, 0))),
+        }(field(v, name))
+    },
+}
+
+// Resolve the constructor, including its visibility, before inspecting fields.
+// The exhaustiveness checker and the backends consume ordinary positional patterns.
+pub normalize :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (index, d, p) => match {
+        (Some(Names.Symbol(_, v, _))) if (form(v) == Tree.Variant) => {
+            labels := Array.tryFold(entry(d, v), Dict.empty(), parts(p))?;
+            rest := Kinds.head(p, Tree.RestPattern);
+            children := Array.tryMap(
+                fn(f) {
+                    match {
+                        (Some(item), _) => Ok(item),
+                        (None, Some(r)) => Ok(Tree.Node(Tree.Bind, start(r), end(r), "_", [])),
+                        (None, None) => {
+                            missing := match {
+                                ("") => "an unnamed field",
+                                (label) => Text.concat(["field ", label]),
+                            }(value(f));
+                            Err(
+                                fault(
+                                    d,
+                                    p,
+                                    "E101",
+                                    Text.concat(
+                                        [
+                                            "missing ",
+                                            missing,
+                                            "; add '..' to ignore remaining fields"
+                                        ]
+                                    )
+                                )
+                            )
+                        },
+                    }(Dict.get(labels, value(f)), rest)
+                },
+                parts(v)
+            )?;
+            Ok(Tree.Node(Tree.Constructor, start(p), end(p), value(p), children))
+        },
+        (_) => Err(fault(d, p, "E101", "named pattern requires a constructor")),
+    }(Names.find(index, Names.Value, value(p))),
+}
+
+// Local declarations have no failure continuation. Check every nested
+// constructor, even when the outer pattern is an irrefutable tuple.
+pub local :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
+    (_, _, p) if (form(p) == Tree.Bind) => Ok(()),
+    (index, d, p) => {
+        safe := match {
+            (Tree.TuplePattern) => true,
+            (Tree.Constructor) => match {
+                (Some(Names.Symbol(owner, v, _))) => form(v) == Tree.Variant && size(
+                    Tree.variants(node(owner))
+                ) == 1,
+                (_) => false,
+            }(Names.find(index, Names.Value, value(p))),
+            (_) => false,
+        }(form(p));
+        match {
+            (true) => Array.tryForEach(local(index, d), parts(p)),
+            (_) => Err(fault(d, p, "E102", "refutable local pattern; use match to handle failure")),
+        }(safe)
+    },
+}
+
+pub single :: Catalog.World -> Ty.Type -> Option((Library.Decl, Text, Tree.Node)) {
+    (w, ty) => match {
+        (Some(d)) => {
+            cases := Tree.variants(node(d));
+            match {
+                (Some(v)) if (size(cases) == 1) => Some(
+                    (d, Project.qualify(Library.moduleName(d), value(v)), v)
+                ),
+                (_) => None,
+            }(cases.at(0))
+        },
+        (_) => None,
+    }(Catalog.data(w, Ty.root(ty))),
+}
+
+pub read :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, n) => {
+        base := Kind.child(n, 0);
+        label := Kind.child(n, 1);
+        (next, raw) := Infer.value(scope, state, base)?;
+        ty := Typing.resolve(next, raw);
+        match {
+            (Some((d, tag, v))) => {
+                _ := Names.access(
+                    Typing.decl(scope),
+                    label,
+                    Names.Value,
+                    false,
+                    tag,
+                    Names.Symbol(d, v, Names.exported(d))
+                )?;
+                (i, _) := Option.toResultElse(
+                    fn() {
+                        Typing.fail(
+                            scope,
+                            label,
+                            "E101",
+                            Text.concat(["unknown field ", value(n), " on ", Library.key(d)])
+                        )
+                    },
+                    field(v, value(n))
+                )?;
+                t := Constraints.fields(d, ty, v).at(i) orelse Ty.Hole;
+                Ok((Typing.fact(next, label, t), t))
+            },
+            (None) if (Ty.root(ty) == "") => Err(
+                Typing.fail(
+                    scope,
+                    n,
+                    "E101",
+                    "cannot infer field receiver type; add a type annotation"
+                )
+            ),
+            (_) => Err(
+                Typing.fail(scope, label, "E101", "field access requires a single constructor")
+            ),
+        }(single(Typing.world(scope), ty))
+    },
+}
+
+// Keep the tag proof required by the IR verifier. The receiver has already
+// been evaluated once and only its register is used by the test and projection.
+pub project :: Emit.Context -> Emit.State -> Tree.Node -> usize -> Result(
+    Ir.Error,
+    (Emit.State, usize)
+) {
+    (ctx, s, n, r) => {
+        invalid := Emit.failure(n, "invalid field projection");
+        (_, tag, v) := Option.toResult(invalid, single(Emit.world(ctx), Emit.typeOf(s, r)))?;
+        (i, _) := Option.toResult(invalid, field(v, value(n)))?;
+        (initial, no) := Emit.reserve(s);
+        yes := Emit.test(initial, Ir.Tag(tag), r, no);
+        sealed := Emit.end(Emit.enter(yes, no), Ir.Fail);
+        ready := Emit.enter(sealed, Emit.current(yes));
+        Ok(Emit.op(ready, start(n), Emit.ty(ctx, n), Ir.Project(Some(tag), i), [r]))
+    },
+}
