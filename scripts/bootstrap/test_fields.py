@@ -125,8 +125,9 @@ def compare(compiler, base, samples):
     lexer = src / "lexer.eidos"
     original = lexer.read_text(encoding="utf8")
     trial = (ROOT / "tests/fixtures/lexer_pairs.eidos").read_text(encoding="utf8")
-    lexer.write_text(original[:original.index("pair :: u8")] + trial + "\n" +
-                     original[original.index("single :: u8"):], encoding="utf8")
+    generated = (original[:original.index("pair :: u8")] + trial + "\n" +
+                 original[original.index("single :: u8"):])
+    lexer.write_text(generated, encoding="utf8")
     verify("lexer macro")
     lexer.write_text(original, encoding="utf8")
 
@@ -149,6 +150,9 @@ def compare(compiler, base, samples):
         path.write_text(candidate, encoding="utf8")
     scope.write_text(replace_stage(original_scope), encoding="utf8")
     verify("named readers and generated setter")
+    lexer.write_text(generated, encoding="utf8")
+    verify("named readers and generated setter with lexer macro")
+    lexer.write_text(original, encoding="utf8")
     ir.write_text(update_body(ir.read_text(encoding="utf8")), encoding="utf8")
     for module, name in [("Ir", "Body"), ("Project", "Loaded")]:
         edits = evolve(src, module, name)

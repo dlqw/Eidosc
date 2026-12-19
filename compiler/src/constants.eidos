@@ -41,12 +41,25 @@ evaluate :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Typed.Definition ->
     },
 }
 
-definition :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> (
-    Text,
-    Typed.Definition
-) -> Result(Driver.Failure, Dict.Map(Text, Typed.Definition)) {
-    (defs, m, items, (key, d)) => {
+// Lower the union of the dependencies once. The definitions used for
+// evaluation stay immutable even when another site calls the same helper.
+Request :: union { Request(Text, Typed.Definition, Array(Tree.Node)) }
+
+request :: (Text, Typed.Definition) -> Option(Request) {
+    ((key, d)) => {
         sites := Tree.foldPost(Tree.unquoted, collect, [], Typed.node(d));
+        match {
+            (true) => None,
+            (false) => Some(Request(key, d, sites)),
+        }(Array.isEmpty(sites))
+    },
+}
+
+definition :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Request -> Result(
+    Driver.Failure,
+    Dict.Map(Text, Typed.Definition)
+) {
+    (defs, m, items, Request(key, d, sites)) => {
         next := Array.tryFold(evaluate(defs, m), d, sites)?;
         Ok(Dict.insert(items, key, next))
     },
@@ -54,14 +67,21 @@ definition :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Dict.Map(Text, Ty
 
 pub materialize :: Groups.Checked -> bool -> Result(Driver.Failure, Groups.Checked) {
     (Groups.Checked(world, defs), withLibrary) => {
-        visible := filter(
+        visible := match {
+            (true) => defs,
+            (false) => Dict.filter(fn(_, d) { Library.executable(Typed.decl(d), false) }, defs),
+        }(withLibrary);
+        requests := Array.filterMap(request, Dict.entries(visible));
+        roots := Array.flatMap(
             match {
-                ((_, d)) => Library.executable(Typed.decl(d), withLibrary),
+                (Request(_, _, sites)) => sites,
             },
-            Dict.entries(defs)
+            requests
         );
-        m := Lower.raw(Groups.Checked(world, defs))?;
-        folded := Array.tryFold(definition(defs, m), Dict.empty(), visible)?;
+        plan := Execution.select(world, roots);
+        needed := Dict.filter(fn(_, d) { Execution.includes(plan, Typed.decl(d)) }, defs);
+        m := Lower.raw(Groups.Checked(world, needed))?;
+        folded := Array.tryFold(definition(defs, m), visible, requests)?;
         Ok(Groups.Checked(world, folded))
     },
 }

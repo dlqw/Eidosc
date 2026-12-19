@@ -83,16 +83,16 @@ pub library :: Resolve.Program -> Result(Driver.Failure, Resolve.Program) {
 
 pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, Ir.Module) {
     (program, functions) => {
-        (m, _, _) := check(program, functions)?;
+        (m, _, _, _) := check(program, functions, Dict.empty())?;
         Ok(m)
     },
 }
 
-pub check :: Resolve.Program -> Array(Library.Decl) -> Result(
+pub check :: Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Result(
     Driver.Failure,
-    (Ir.Module, Expand.Pass, Dict.Map(Text, Typed.Definition))
+    (Ir.Module, Expand.Pass, Dict.Map(Text, Typed.Definition), Dict.Map(Text, Lower.Entry))
 ) {
-    (Resolve.Program(index, decls, pass), functions) => {
+    (Resolve.Program(index, decls, pass), functions, previous) => {
         primitives := Array.tryFold(Library.intrinsic(Library.Builtin), [], operations())?;
         rest := filter(
             d => callable(d) == false || (
@@ -102,10 +102,10 @@ pub check :: Resolve.Program -> Array(Library.Decl) -> Result(
         );
         base := fold(Array.append, rest, map(operation, primitives));
         program := Resolve.Program(index, fold(Array.append, base, map(prepare, functions)), pass);
-        (after, checked) := Groups.staged(program, true)?;
-        m := Lower.raw(checked)?;
+        (after, checked) := Groups.execution(program, Lower.saved(previous))?;
+        (m, entries, _) := Lower.cached(checked, previous)?;
         match {
-            (Groups.Checked(_, defs)) => Ok((m, after, defs)),
+            (Groups.Checked(_, defs)) => Ok((m, after, defs, entries)),
         }(checked)
     },
 }

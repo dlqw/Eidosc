@@ -35,9 +35,9 @@ class Maintenance(unittest.TestCase):
         self.root = Path(folder.name)
         self.source = self.root / "input.eidos"
 
-    def invoke(self, *args, status=0, data=None):
+    def invoke(self, *args, status=0, data=None, timeout=180):
         p = subprocess.run([self.compiler, *args], capture_output=True, cwd=self.root,
-                           input=data, timeout=180, env=dict(os.environ, EIDOS_SYSROOT=str(ROOT)))
+                           input=data, timeout=timeout, env=dict(os.environ, EIDOS_SYSROOT=str(ROOT)))
         self.assertEqual(p.returncode, status, (args, p.stdout, p.stderr))
         return p.stdout.decode(), p.stderr.decode()
 
@@ -81,6 +81,107 @@ main :: () => verify(0);
         self.assertEqual(self.invoke("interpret", path), ("Some(96)\n", ""))
         self.assertEqual(self.invoke("run", path, "--standalone", "--offline", "--no-cache"),
                          ("Some(96)\n", ""))
+
+    def test_execution_dependencies(self):
+        path = self.source_text("""
+Reading :: protocol(a: Type) { amount: a -> i32; }
+impl Reading(i32) { amount :: (n) => n + 1; }
+impl Reading(bool) { amount :: (_) => 7; }
+read :: dyn Reading -> i32 { (r) => amount(r) }
+total :: macro Syntax(Expr) -> Syntax(Expr) {
+    (_) => Syntax.integer(List.foldLeft(fn(s,x){s+x},0,List.fromArray([1,20,21])))
+}
+count :: macro Syntax(Expr) -> Syntax(Expr) {
+    (_) => Syntax.integer(read(@pack(Reading,41)))
+}
+main :: () => (
+    @total(0), @count(0), @eval(read(@pack(Reading,true))),
+    @eval(List.toArray(List.fromArray([1,2,3]).map(x=>x+1))), @eval(@eval(2) + 1)
+);
+""")
+        expected = ("(42, 42, 7, [2, 3, 4], 3)\n", "")
+        self.assertEqual(self.invoke("interpret", path), expected)
+        self.assertEqual(self.invoke("run", path, "--offline", "--standalone", "--no-cache"), expected)
+        _, log = self.invoke("check", path, "--timings")
+        detail = re.search(r"expand library=(\d+) project=(\d+) apply=(\d+) ns bodies=(\d+)", log)
+        self.assertIsNotNone(detail)
+        library, project, apply, bodies = map(int, detail.groups())
+        self.assertLessEqual(library + project + apply, int(re.search(r"check expand (\d+)", log)[1]))
+        self.assertGreater(bodies, 0)
+        self.assertLess(bodies, int(re.search(r"check solve \d+ ns inputs=(\d+)", log)[1]))
+
+    def test_standard_macro_bootstrap(self):
+        # Compare the scheduler's cached layers to a single fresh compilation
+        # of the fully expanded declarations, including every lifted body.
+        for name in ("Eidos.lock", "Eidos.toml"):
+            shutil.copyfile(ROOT / "compiler" / name, self.root / name)
+        shutil.copytree(ROOT / "compiler/src", self.root / "src")
+        shutil.copyfile(ROOT / "tests/support/macros.eidos", self.root / "src/main.eidos")
+        out, errors = self.invoke("run", self.root, "--locked", "--offline", "--standalone", "--no-cache",
+                                  timeout=600)
+        self.assertEqual(errors, "")
+        self.assertEqual(json.loads(out), [True] * 6)
+
+    def test_typed_macro_dependencies(self):
+        # The reference to List.foldLeft is invisible before the typed call expands.
+        path = self.source_text("""
+increment :: macro Typed(i32) -> Typed(i32) {
+    (x) => quote { List.foldLeft(fn(s,n){s+n},$x,List.fromArray([1])) }
+}
+number :: macro Syntax(Expr) -> Syntax(Expr) { (_) => Syntax.integer(@increment(41)) }
+main :: () => @number(0);
+""")
+        self.assertEqual(self.invoke("interpret", path), ("42\n", ""))
+
+    def test_execution_diagnostics(self):
+        cases = [
+            ("loop :: macro Syntax(Expr) -> Syntax(Expr) { (x) => loop(x) } "
+             "main :: () => @loop(0);", "E503", "evaluation budget exhausted"),
+            ("bad :: macro Syntax(Expr) -> Syntax(Expr) { (x) => trace(x) } "
+             "main :: () => 42;", "E304", "no effects allowed"),
+            ("a :: macro Syntax(Expr) -> Syntax(Expr) { (x) => @b(x) } "
+             "b :: macro Syntax(Expr) -> Syntax(Expr) { (x) => @a(x) } "
+             "main :: () => @a(0);", "E502", "cyclic compile-time dependency"),
+            ("bad :: () => 1 + true; main :: () => @eval(42);", "E202", "expected bool, found numeric literal"),
+        ]
+        for source, code, reason in cases:
+            with self.subTest(code=code):
+                _, errors = self.invoke("check", self.source_text(source), status=1)
+                self.assertIn(code, errors)
+                self.assertIn(reason, errors)
+
+    def test_incremental_standard_macro(self):
+        import threading
+        sdk = self.root / "sdk"
+        shutil.copytree(ROOT / "stdlib", sdk / "stdlib")
+        (sdk / "src").mkdir()
+        for name in ("prelude.eidos", "builtins.txt"):
+            shutil.copyfile(ROOT / "src" / name, sdk / "src" / name)
+        syntax = sdk / "stdlib/syntax.eidos"
+        original = syntax.read_bytes()
+        changed = original.replace(b"(None) => Syntax.parse(input),", b"(None) => quote { true },")
+        self.assertNotEqual(original, changed)
+        path = self.source_text("main :: () -> i32 { () => @pipe{42} }")
+        env = dict(os.environ, EIDOS_SYSROOT=str(sdk))
+        args = [self.compiler, "check", path, "--offline"]
+        with subprocess.Popen([*args, "--incremental"], cwd=self.root, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, env=env) as proc:
+            timer = threading.Timer(180, proc.kill)
+            timer.start()
+            try:
+                for contents, status in [(original, 0), (changed, 1), (original, 0)]:
+                    syntax.write_bytes(contents)
+                    proc.stdin.write(b"\n")
+                    proc.stdin.flush()
+                    reply = json.loads(proc.stdout.readline())
+                    fresh = subprocess.run(args, cwd=self.root, capture_output=True, env=env, timeout=60)
+                    self.assertEqual((reply["status"], fresh.returncode), (status, status))
+                    self.assertEqual("\n".join(reply["diagnostics"]).strip(), fresh.stderr.decode().strip())
+            finally:
+                proc.stdin.close()
+                timer.cancel()
+                proc.wait(timeout=10)
+            self.assertEqual(proc.returncode, 0)
 
     def test_arithmetic_operations(self):
         # The same input exercises all numeric descriptors and both overflow modes.

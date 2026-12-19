@@ -442,6 +442,55 @@ pub single :: Catalog.World -> (Text, Typed.Definition) -> Result(
     (world, item) => compile(world, Dict.empty(), item),
 }
 
+// Each entry owns the verified, unspecialized body and all of its lifted
+// lambdas. The caller establishes which definitions are still valid.
+pub Entry :: union { Entry(Groups.Saved, Dict.Map(Text, Ir.Body)) }
+
+pub saved :: Dict.Map(Text, Entry) -> Dict.Map(Text, Groups.Saved) {
+    (entries) => Dict.mapValues(
+        match {
+            (_, Entry(def, _)) => def,
+        },
+        entries
+    ),
+}
+
+Assembly :: union { Assembly(Dict.Map(Text, Entry), Dict.Map(Text, Ir.Body), usize) }
+
+lower :: Catalog.World -> Dict.Map(Text, Entry) -> Assembly -> (Text, Typed.Definition) -> Result(
+    Driver.Failure,
+    Assembly
+) {
+    (world, old, Assembly(entries, bodies, hits), (key, def)) => {
+        (code, count) := match {
+            (Some(Entry(_, raw))) => Ok((raw, hits + 1)),
+            (_) => Ok((single(world, (key, def))?, hits)),
+        }(Dict.get(old, key))?;
+        saved := match {
+            (Some(sym)) => Dict.insert(
+                entries,
+                key,
+                Entry(Groups.Saved(Catalog.scheme(sym), def), code)
+            ),
+            (None) => entries,
+        }(Catalog.get(world, key));
+        Ok(Assembly(saved, Dict.unite(bodies, code), count))
+    },
+}
+
+pub cached :: Groups.Checked -> Dict.Map(Text, Entry) -> Result(
+    Driver.Failure,
+    (Ir.Module, Dict.Map(Text, Entry), usize)
+) {
+    (Groups.Checked(world, defs), old) => {
+        start := Assembly(Dict.empty(), Dict.empty(), 0);
+        result := Array.tryFold(lower(world, old), start, Dict.entries(defs))?;
+        match {
+            (Assembly(entries, bodies, hits)) => Ok((Ir.Module(world, bodies), entries, hits)),
+        }(result)
+    },
+}
+
 pub raw :: Groups.Checked -> Result(Driver.Failure, Ir.Module) {
     (Groups.Checked(world, defs)) => Ok(
         Ir.Module(world, Array.tryFold(compile(world), Dict.empty(), Dict.entries(defs))?)

@@ -1,8 +1,6 @@
 // One process owns one project, compiler version, target and option set.
 // No untrusted serialized IR enters the compiler. Reload the manifest,
 // lock, transitive source and resource inputs before considering a hit.
-Entry :: union { Entry(Groups.Saved, Dict.Map(Text, Ir.Body)) }
-
 Interface :: union { Interface(Text, Library.Origin, Text, Option(Tree.Node)) }
 
 Cache :: union {
@@ -12,7 +10,7 @@ Cache :: union {
         Array((Text, Text)),
         Option(Schedule.LibraryStage),
         Array(Interface),
-        Dict.Map(Text, Entry),
+        Dict.Map(Text, Lower.Entry),
         Array(Text)
     )
 }
@@ -45,12 +43,12 @@ staged :: Tree.Node -> bool {
     (node) => Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.MacroCall, node),
 }
 
-changed :: Dict.Map(Text, Entry) -> Library.Decl -> Option(Text) {
+changed :: Dict.Map(Text, Lower.Entry) -> Library.Decl -> Option(Text) {
     (old, d) => {
         key := Library.key(d);
         node := Library.node(d);
         match {
-            (Some(Entry(Groups.Saved(_, def), _))) if (
+            (Some(Lower.Entry(Groups.Saved(_, def), _))) if (
                 Typed.node(def) == node && staged(node) == false && Constants.required(node) == false
             ) => None,
             (_) => Some(key),
@@ -58,7 +56,7 @@ changed :: Dict.Map(Text, Entry) -> Library.Decl -> Option(Text) {
     },
 }
 
-candidates :: Array(Library.Decl) -> Dict.Map(Text, Entry) -> Dict.Map(Text, Entry) {
+candidates :: Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Dict.Map(Text, Lower.Entry) {
     (_, old) if (Dict.isEmpty(old)) => old,
     (decls, old) => {
         functions := filter(
@@ -74,29 +72,6 @@ candidates :: Array(Library.Decl) -> Dict.Map(Text, Entry) -> Dict.Map(Text, Ent
         );
         dirty := Components.dependents(graph, Array.filterMap(changed(old), functions));
         Dict.filter(fn(k, _) { Dict.contains(graph, k) && Dict.contains(dirty, k) == false }, old)
-    },
-}
-
-Assembly :: union { Assembly(Dict.Map(Text, Entry), Dict.Map(Text, Ir.Body), usize) }
-
-lower :: Catalog.World -> Dict.Map(Text, Entry) -> Assembly -> (Text, Typed.Definition) -> Result(
-    Driver.Failure,
-    Assembly
-) {
-    (world, old, Assembly(entries, bodies, hits), (key, def)) => {
-        (code, count) := match {
-            (Some(Entry(_, raw))) => Ok((raw, hits + 1)),
-            (_) => Ok((Lower.single(world, (key, def))?, hits)),
-        }(Dict.get(old, key))?;
-        saved := match {
-            (Some(sym)) => Dict.insert(
-                entries,
-                key,
-                Entry(Groups.Saved(Catalog.scheme(sym), def), code)
-            ),
-            (None) => entries,
-        }(Catalog.get(world, key));
-        Ok(Assembly(saved, Dict.unite(bodies, code), count))
     },
 }
 
@@ -133,30 +108,16 @@ check :: Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Tex
                     (true) => candidates(decls, entries),
                     (false) => Dict.empty(),
                 }(valid && inputs == paths && shapes == keys);
-                previousDefs := Dict.mapValues(
-                    match {
-                        (_, Entry(saved, _)) => saved,
-                    },
-                    old
-                );
-                (_, checked) := Groups.cached(expanded, true, previousDefs)?;
-                (world, defs) := match {
-                    (Groups.Checked(w, items)) => (w, items),
-                }(checked);
-                start := Assembly(Dict.empty(), Dict.empty(), 0);
-                result := Array.tryFold(lower(world, old), start, Dict.entries(defs))?;
-                match {
-                    (Assembly(saved, bodies, hits)) => {
-                        _ := Lower.verify(checked, Ir.Module(world, bodies))?;
-                        messages := map(Driver.describe, Warnings.collect(checked));
-                        cache := Cache(fingerprint, inputs, current, next, keys, saved, messages);
-                        mode := match {
-                            (true) => "partial",
-                            (false) => "miss",
-                        }(hits != 0);
-                        Ok((cache, messages, mode, hits))
-                    },
-                }(result)
+                (_, checked) := Groups.cached(expanded, true, Lower.saved(old))?;
+                (m, saved, hits) := Lower.cached(checked, old)?;
+                _ := Lower.verify(checked, m)?;
+                messages := map(Driver.describe, Warnings.collect(checked));
+                cache := Cache(fingerprint, inputs, current, next, keys, saved, messages);
+                mode := match {
+                    (true) => "partial",
+                    (false) => "miss",
+                }(hits != 0);
+                Ok((cache, messages, mode, hits))
             },
         }(valid && inputs == paths && fingerprint == digest)
     },

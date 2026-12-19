@@ -29,11 +29,24 @@
 
 普通的纯函数可以同时供宏和运行时程序调用。上例中的 `addOne` 使用了编译期的语法对象，所以编译器只会在编译期保留这个函数。至于 `quote` 内的自由名称，编译器会在模板被展开之后检查实际生成的引用。带类型的宏如果在检查函数体时引入了新引用，编译器也会把这些依赖加入检查范围。
 
-普通函数之间可以相互递归。但是如果编译器在检查宏 `m` 时需要调用 `helper`，而检查 `helper` 又要求先展开 `@m`，那么编译器会在展开位置报告 `E502`，并且会列出 `m -> helper -> m` 这条路径。
+普通函数之间可以相互递归。但是如果编译器在检查宏 `m` 时需要调用 `helper`，而检查 `helper` 又要求先展开 `@m`，那么[调度器](../compiler/src/schedule.eidos)会报告 `E502`。
 
 ## 编译器怎样执行宏和协议方法
 
-[编译期求值器](../src/eval/execute.rs)现在会执行经过验证的中间表示。宏调用、`@eval` 和解释运行的程序会共用同一套参数传递和分派规则。编译器仍然会限制编译期的效果和计算量。
+[自举编译器的求值器](../compiler/src/machine.eidos)会执行经过验证的中间表示。宏调用、`@eval` 和解释运行的程序会共用同一套参数传递和分派规则。编译器仍然会限制编译期的效果和计算量。
+
+[依赖分析器](../compiler/src/execution.eidos)会从当前阶段的宏和辅助函数出发，沿着函数引用查找需要执行的标准库函数。因为泛型调用和动态分派可能在执行时才能确定接收者，所以分析器会保留所引用协议的全部实现。带类型的宏可能在推断时引入新的调用，因此当分析器遇到尚未展开的带类型调用时，编译器会为这一阶段准备完整的函数集合。
+
+在同一轮分层编译中，[调度器](../compiler/src/schedule.eidos)会复用前一层已经检查过的函数及其闭包。至于[常量求值](../compiler/src/constants.eidos)，编译器会先合并各处 `@eval` 的依赖，再为这些依赖生成一次中间表示。完整检查仍然会检查没有参与编译期求值的运行时函数。
+
+我们可以在仓库根目录运行下面的命令。[计时结果](compiler.md)会列出标准库准备、项目准备和宏展开各自的耗时。[标准库的自举测试](../tests/support/macros.eidos)会用已经编译好的语法宏重新展开标准库，并且会比较两轮构建的语法树、签名和中间表示。
+
+```powershell
+& $compiler check examples/readings.eidos --offline --timings
+python -B scripts/bootstrap/test_maintenance.py $compiler -v Maintenance.test_standard_macro_bootstrap Maintenance.test_execution_dependencies
+```
+
+### 旧版 Rust 编译器曾经怎样分析协议依赖
 
 [协议测试](../tests/macros.rs)为 `Measure(i32)` 和 `Measure(bool)` 分别定义了方法。假设一个宏通过泛型函数调用了 `measure(41)`，而布尔实例在自己的方法体中使用了这个宏。因为泛型函数的实参已经确定为 `i32`，所以编译器会检查整数实例，并且允许布尔实例随后使用该宏。如果整数实例也需要先展开该宏，编译器就会报告依赖环。如果同一个协议提供了多个方法，[依赖分析器](../src/expand/dependencies/methods.rs)会把调用处的类型实参代入辅助函数，并且分别追踪每个方法。假设宏对整数调用了 `first`，又对布尔值调用了 `second`，那么整数实例的 `second` 仍然可以使用该宏。[增量编译测试](../tests/project.rs)已经核对了修改不同方法后可以复用的检查结果。
 
@@ -48,13 +61,6 @@ answer :: macro Syntax(Expr) -> Syntax(Expr) {
 ```
 
 在上例中，[回调分析器](../src/expand/dependencies/methods/flow/callbacks.rs)会把 `apply` 内部的两次间接调用分别对应到 `first` 和 `second`。对于数组，分析器会区分数组字面量中各个元素的位置，并且会检查映射、筛选和折叠所调用的函数。因为筛选可能改变元素的位置，所以分析器会在筛选后考虑每个可能保留的元素。对于未知下标、无法确定的回调或持续增加嵌套层数的递归调用，分析器仍然可能引入额外的依赖。
-
-[标准库的自举测试](../src/expand/hygiene/schedule/bootstrap.rs)会先从语言内核和基础声明开始编译[语法宏](../stdlib/syntax.eidos)与[派生器](../stdlib/derive.eidos)。派生器在计算下一个字段的位置时会使用 `@when`。随后，测试会用第一轮生成的宏重新展开原始文件，并且会比较两轮生成的函数体、类型签名和中间表示。我们可以在仓库根目录运行下面的命令来复现检查。
-
-```powershell
-cargo test --locked --lib checked_library_rebuilds_its_own_sources
-cargo test --locked --test macros --test project
-```
 
 ## 用户类型和反射接口同名时会发生什么
 

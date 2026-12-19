@@ -29,11 +29,26 @@ The compiler checks `addOne` and `adjust`, expands `@adjust(scale(20))` into `sc
 
 A pure helper can run in a macro and in ordinary code. For a closed expression such as `@eval(6 * 7)`, the compiler evaluates the expression and embeds its value directly. Calls that need runtime input or effects cannot run inside `@eval`.
 
-Ordinary helpers may be mutually recursive. If checking macro `m` requires `helper` and checking `helper` requires expansion of `@m`, the compiler reports `E502` with the cycle `m -> helper -> m`.
+Ordinary helpers may be mutually recursive. If checking macro `m` requires `helper` and checking `helper` requires expansion of `@m`, the [scheduler](../../compiler/src/schedule.eidos) reports `E502`.
 
 ## Protocol dispatch at compile time
 
-The [evaluator](../../src/eval/execute.rs) runs checked intermediate code. Macros, `@eval` and interpreted programs share argument passing and dispatch semantics. The compiler restricts effects and computational cost during expansion.
+The [self-hosted evaluator](../../compiler/src/machine.eidos) runs checked intermediate code. Macros, `@eval` and interpreted programs share argument passing and dispatch semantics. The compiler restricts effects and computational cost during expansion.
+
+The [dependency analysis](../../compiler/src/execution.eidos) follows references from prepared macro functions and their helpers to the library bodies needed at this stage. Generic and dynamic calls can choose an implementation during evaluation, so the compiler retains every implementation of a referenced protocol. A pending typed macro can introduce new calls during inference. In that case the compiler includes the complete set of bodies for that stage.
+
+Within a single compilation, later layers reuse the verified functions and lifted closures from earlier layers. The [constant evaluator](../../compiler/src/constants.eidos) lowers the combined dependencies of all `@eval` sites once. The full program check still validates runtime functions outside that set.
+
+Run these commands at the repository root. The [bootstrap test](../../tests/support/macros.eidos) re-expands the standard macros and compares syntax trees, signatures and IR with a fresh compilation.
+
+```powershell
+& $compiler check examples/readings.eidos --offline --timings
+python -B scripts/bootstrap/test_maintenance.py $compiler -v Maintenance.test_standard_macro_bootstrap Maintenance.test_execution_dependencies
+```
+
+The `expand library=` line breaks down `check expand` in nanoseconds. It includes standard macro preparation, project macro preparation and reflection, and expansion of syntax macros and derived declarations. The `bodies` count includes lifted closures. Sum only the `check` lines for the total. Typed calls during program inference and constant evaluation contribute to `solve`.
+
+### Historical protocol analysis in the Rust compiler
 
 The [protocol tests](../../tests/macros.rs) define `Measure` for integers and booleans. A generic call to `measure(41)` selects the integer implementation. The boolean method can still depend on the macro. The [analyzer](../../src/expand/dependencies/methods.rs) tracks dependencies by method and type, so only a cycle through a required method blocks expansion.
 
@@ -48,13 +63,6 @@ answer :: macro Syntax(Expr) -> Syntax(Expr) {
 ```
 
 The [callback analysis](../../src/expand/dependencies/methods/flow/callbacks.rs) associates the two calls through `apply` with `first` and `second` respectively. It tracks positions in array literals and considers callbacks in maps, filters and folds. After a filter, every surviving element may move. Unknown indices, indirect calls and unbounded recursive shapes can add conservative dependencies.
-
-The [bootstrap test](../../src/expand/hygiene/schedule/bootstrap.rs) builds the [syntax macros](../../stdlib/syntax.eidos) and [derivers](../../stdlib/derive.eidos) from the core and prelude, then uses them to re-expand the originals. It compares function bodies, signatures and IR.
-
-```powershell
-cargo test --locked --lib checked_library_rebuilds_its_own_sources
-cargo test --locked --test macros --test project
-```
 
 ## Names in reflection
 

@@ -176,6 +176,17 @@ declaration :: World -> Library.Decl -> World {
     },
 }
 
+// Reflection reads data declarations and constructor symbols only. Keep
+// the same kind diagnostics before expansion without allocating schemes
+// for every runtime function a second time.
+pub reflection :: Resolve.Program -> Result(Driver.Failure, World) {
+    (Resolve.Program(index, decls, pass)) => {
+        env := Kinds.validate(Resolve.Program(index, decls, pass))?;
+        data := filter(d => Tree.form(Library.node(d)) == Tree.Union, decls);
+        Ok(fold(declaration, World(Dict.empty(), Dict.empty(), [], env), data))
+    },
+}
+
 pub build :: Resolve.Program -> Result(Driver.Failure, World) {
     (Resolve.Program(index, decls, pass)) => {
         env := Kinds.validate(Resolve.Program(index, decls, pass))?;

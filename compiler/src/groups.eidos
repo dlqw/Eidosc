@@ -255,7 +255,21 @@ pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
     Driver.Failure,
     (Expand.Pass, Checked)
 ) {
-    (Resolve.Program(index, decls, pass), withLibrary, previous) => {
+    (input, withLibrary, previous) => analyzeBodies(input, withLibrary, previous, false),
+}
+
+pub execution :: Resolve.Program -> Dict.Map(Text, Saved) -> Result(
+    Driver.Failure,
+    (Expand.Pass, Checked)
+) {
+    (program, previous) => analyzeBodies(program, true, previous, true),
+}
+
+analyzeBodies :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> bool -> Result(
+    Driver.Failure,
+    (Expand.Pass, Checked)
+) {
+    (Resolve.Program(index, decls, pass), withLibrary, previous, stage) => {
         needs := Array.any(
             d => Library.executable(d, withLibrary) && Constants.required(Library.node(d)),
             decls
@@ -263,7 +277,8 @@ pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
         (after, result) := solveProgram(
             Resolve.Program(index, decls, pass),
             withLibrary || needs,
-            previous
+            previous,
+            stage
         )?;
         match {
             (true) => Ok((after, Constants.materialize(result, withLibrary)?)),
@@ -272,17 +287,23 @@ pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
     },
 }
 
-solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
+solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> bool -> Result(
     Driver.Failure,
     (Expand.Pass, Checked)
 ) {
-    (Resolve.Program(index, decls, pass), withLibrary, previous) => {
+    (Resolve.Program(index, decls, pass), withLibrary, previous, stage) => {
         world := Instances.validate(Catalog.build(Resolve.Program(index, decls, pass))?)?;
         _ := Array.tryForEach(Boundary.validate(world), decls)?;
-        functions := filter(
-            d => Library.executable(d, withLibrary) && Tree.form(Library.node(d)) == Tree.Function,
-            decls
-        );
+        plan := match {
+            (true) => Execution.stage(world, decls),
+            (false) => Execution.All,
+        }(stage);
+        active := fn(d) {
+            Library.executable(d, false) || (
+                Library.executable(d, withLibrary) && Execution.includes(plan, d)
+            )
+        };
+        functions := filter(d => Tree.form(Library.node(d)) == Tree.Function && active(d), decls);
         (after, checked) := Array.tryFold(
             reuseGroup(previous),
             (pass, Checked(world, Dict.empty())),
@@ -290,7 +311,7 @@ solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
         )?;
         match {
             (Checked(resolved, items)) => {
-                (done, methods) := Methods.validate(after, resolved, withLibrary)?;
+                (done, methods) := Methods.validate(after, resolved, active)?;
                 Ok(
                     (
                         done,

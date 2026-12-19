@@ -81,6 +81,43 @@ timing :: Text -> u64 -> usize ->{IO} Result(Driver.Failure, u64) {
     },
 }
 
+// Subtotals use their own prefix so that summing the top-level check
+// phases still counts expansion exactly once.
+profileExpansion :: Names.Index -> Array(Library.Decl) -> Resolve.Program ->{IO} Result(
+    Driver.Failure,
+    Resolve.Program
+) {
+    (_, _, program) if (Schedule.required(program) == false) => Ok(program),
+    (isolated, base, program) => {
+        start := clock()?;
+        standard := Schedule.libraryStage(isolated, base, None)?;
+        library := clock()?;
+        engine := Schedule.connect(standard, program)?;
+        connected := clock()?;
+        expanded := Schedule.applyEngine(Some(engine), program)?;
+        end := clock()?;
+        count := match {
+            (Expand.Engine(_, m, _)) => Dict.size(Ir.bodies(m)),
+        }(engine);
+        _ := Console.errorText(
+            Text.concat(
+                [
+                    "expand library=",
+                    show(library - start),
+                    " project=",
+                    show(connected - library),
+                    " apply=",
+                    show(end - connected),
+                    " ns bodies=",
+                    show(count),
+                    "\n"
+                ]
+            )
+        );
+        Ok(expanded)
+    },
+}
+
 // Keep the same phase boundaries and validation order as Resolve.project.
 profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
     (loaded, start) => {
@@ -92,7 +129,7 @@ profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
         std := timing("library", parsed, Array.size(library))?;
         (isolated, base, program) := Resolve.indexed(library, user)?;
         names := timing("resolve", std, Array.size(user) + Array.size(library))?;
-        expanded := Schedule.project(isolated, base, program)?;
+        expanded := profileExpansion(isolated, base, program)?;
         macros := timing("expand", names, Array.size(user))?;
         checked := Groups.checkProgram(expanded, true)?;
         count := match {

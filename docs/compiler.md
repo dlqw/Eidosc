@@ -96,6 +96,15 @@ eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
 
 单次检查会把各阶段的纳秒数和输入数量写到标准错误。`project` 会统计项目文件，`parse` 和 `library` 会分别统计用户声明和标准库声明。`resolve` 会统计两组声明，`expand` 会统计用户声明，`solve` 与 `ir` 会统计函数定义。`ir` 还包含了[完整检查](../design/language.md#编译器会在哪个阶段检查每项约束)中的分配和尾调用分析。
 
+如果单次检查需要执行宏，[计时程序](../compiler/src/main.eidos)还会输出以 `expand library=` 开头的一行。下表中的前三项已经计入了 `check expand`，所以计算总时间时只需要累加以 `check` 开头的各行。`@eval` 的求值时间会计入 `solve`。
+
+| 字段 | 编译器的统计范围 |
+| --- | --- |
+| `library` | 编译器会记录解析标准库名称和分层编译标准宏所用的纳秒数。 |
+| `project` | 编译器会记录准备项目中的宏、辅助函数与反射信息所用的纳秒数。 |
+| `apply` | 编译器会记录展开语法宏和生成派生声明所用的纳秒数。类型推断期间执行的带类型宏会计入 `solve`。 |
+| `bodies` | 编译器会统计供宏调用的中间表示中的函数体数量，其中包含了从匿名函数中提取的函数体。 |
+
 开启 `--incremental` 后，进程会等待标准输入。工具每发送一个空行，编译器就会重新读取项目，并且会向标准输出写入一行 JSON。工具关闭输入后，编译器就会退出。每次请求的 `status` 都会单独表示成败，`diagnostics` 会列出诊断，`reusedFunctions` 会给出复用的函数数量。启用了 `--timings` 时，`elapsedNanos` 会记录这次请求的总耗时。
 
 | `cache` 的取值 | 编译器已经完成的工作 |

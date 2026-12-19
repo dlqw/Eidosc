@@ -23,9 +23,7 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
 }
 
 interfaces :: Library.Decl -> Result(Driver.Failure, ()) {
-    (d) => {
-        Array.tryForEach(interface(d), Catalog.methods(d))
-    },
+    (d) => { Array.tryForEach(interface(d), Catalog.methods(d)) },
 }
 
 rename :: Dict.Map(Text, Ty.Type) -> Text -> Ty.Type -> Dict.Map(Text, Ty.Type) {
@@ -125,13 +123,11 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
     },
 }
 
-implementation :: Catalog.World -> bool -> (Expand.Pass, Array((Text, Typed.Definition))) -> Catalog.Instance -> Result(
-    Driver.Failure,
-    (Expand.Pass, Array((Text, Typed.Definition)))
-) {
-    (_, enabled, acc, item) if (Library.executable(Instances.decl(item), enabled) == false) => Ok(
-        acc
-    ),
+implementation :: Catalog.World -> (Library.Decl -> bool) -> (
+    Expand.Pass,
+    Array((Text, Typed.Definition))
+) -> Catalog.Instance -> Result(Driver.Failure, (Expand.Pass, Array((Text, Typed.Definition)))) {
+    (_, enabled, acc, item) if (enabled(Instances.decl(item)) == false) => Ok(acc),
     (world, _, acc, item) => {
         d := Instances.decl(item);
         _ := Regions.validate(world, d)?;
@@ -141,15 +137,15 @@ implementation :: Catalog.World -> bool -> (Expand.Pass, Array((Text, Typed.Defi
     },
 }
 
-pub validate :: Expand.Pass -> Catalog.World -> bool -> Result(
+pub validate :: Expand.Pass -> Catalog.World -> (Library.Decl -> bool) -> Result(
     Driver.Failure,
     (Expand.Pass, Array((Text, Typed.Definition)))
 ) {
-    (pass, world, withLibrary) => {
+    (pass, world, enabled) => {
         methods := match {
             (Kinds.Environment(_, protos)) => Dict.values(protos),
         }(Catalog.kinds(world));
         _ := Array.tryForEach(interfaces, methods)?;
-        Array.tryFold(implementation(world, withLibrary), (pass, []), Catalog.instances(world))
+        Array.tryFold(implementation(world, enabled), (pass, []), Catalog.instances(world))
     },
 }

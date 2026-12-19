@@ -50,21 +50,23 @@ layer :: Expand.Engine -> Set.Set(Text) -> (Expand.Budget, Array(Library.Decl), 
     },
 }
 
+// Within one run of compile, closed guarantees that an earlier function
+// cannot depend on a newly admitted one. The index and instances stay
+// fixed. Never carry this cache into a different program or user edit.
 @tailrec
-build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budget -> Result(
-    Driver.Failure,
-    LibraryStage
-) {
-    (Resolve.Program(index, decls, pass), keys, items, budget) => {
+build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budget -> Dict.Map(
+    Text,
+    Lower.Entry
+) -> Result(Driver.Failure, LibraryStage) {
+    (Resolve.Program(index, decls, pass), keys, items, budget, previous) => {
         prepared := closed(keys, filter(d => Array.isEmpty(dependencies(d)), items));
         program := Resolve.Program(index, decls, pass);
-        (m, after, defs) := Stage.check(program, prepared)?;
+        (m, after, defs, entries) := Stage.check(program, prepared, previous)?;
         charged := match {
             (Expand.Active(_, spent, _)) => spent,
             (_) => budget,
         }(after);
-        // Keep already checked typed expansions. Later layers can recheck
-        // them without invoking the same macro or charging its nodes twice.
+        // Publish rewritten bodies without invoking a typed macro twice.
         updated := map(
             fn(d) {
                 match {
@@ -89,7 +91,8 @@ build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budge
                         Resolve.Program(index, decls, Expand.Active(engine, next, 0)),
                         keys,
                         expanded,
-                        next
+                        next,
+                        entries
                     ),
                     (_, Some(d)) => Err(
                         Library.fault(d, Library.node(d), "E502", "cyclic compile-time dependency")
@@ -106,7 +109,8 @@ pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, 
         program,
         fold(Set.insert, Set.empty(), map(Library.key, items)),
         items,
-        Expand.empty()
+        Expand.empty(),
+        Dict.empty()
     ),
 }
 
@@ -183,23 +187,26 @@ pub engine :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Result(
     },
 }
 
-// Only the isolated library stage is independent of project declarations.
-// Always rebuild local macros, the merged index and expansion budgets.
-pub prepare :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Option(LibraryStage) -> Result(
+pub required :: Resolve.Program -> bool {
+    (Resolve.Program(_, decls, _)) => Array.any(needed, decls),
+}
+
+pub libraryStage :: Names.Index -> Array(Library.Decl) -> Option(LibraryStage) -> Result(
     Driver.Failure,
-    (Option(Expand.Engine), Option(LibraryStage))
+    LibraryStage
 ) {
-    (isolated, library, Resolve.Program(index, decls, _), cached) if (Array.any(needed, decls)) => {
-        standard := match {
-            (Some(stage)) => Ok(stage),
-            (None) => bootstrap(
-                Resolve.Program(
-                    isolated,
-                    Array.tryMap(Resolve.resolve(isolated), library)?,
-                    Expand.Inactive
-                )
-            ),
-        }(cached)?;
+    (_, _, Some(stage)) => Ok(stage),
+    (isolated, library, None) => bootstrap(
+        Resolve.Program(
+            isolated,
+            Array.tryMap(Resolve.resolve(isolated), library)?,
+            Expand.Inactive
+        )
+    ),
+}
+
+pub connect :: LibraryStage -> Resolve.Program -> Result(Driver.Failure, Expand.Engine) {
+    (standard, Resolve.Program(index, decls, _)) => {
         user := localFunctions(decls);
         m := match {
             (LibraryStage(_, m), 0) => Ok(m),
@@ -213,11 +220,25 @@ pub prepare :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Option(L
                 }(local)
             },
         }(standard, Array.size(user))?;
-        engine := Expand.Engine(
-            index,
-            m,
-            Catalog.build(Resolve.Program(index, decls, Expand.Inactive))?
-        );
+        Ok(
+            Expand.Engine(
+                index,
+                m,
+                Catalog.reflection(Resolve.Program(index, decls, Expand.Inactive))?
+            )
+        )
+    },
+}
+
+// Only the isolated library stage is independent of project declarations.
+// Always rebuild local macros, the merged index and expansion budgets.
+pub prepare :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Option(LibraryStage) -> Result(
+    Driver.Failure,
+    (Option(Expand.Engine), Option(LibraryStage))
+) {
+    (isolated, library, program, cached) if (required(program)) => {
+        standard := libraryStage(isolated, library, cached)?;
+        engine := connect(standard, program)?;
         Ok((Some(engine), Some(standard)))
     },
     (_, _, _, cached) => Ok((None, cached)),
