@@ -1,0 +1,32 @@
+fields :: File.Metadata -> (u64, i64, u32, bool, bool, bool) {
+    (m) => (
+        m.size,
+        m.modified.seconds,
+        m.modified.nanoseconds,
+        m.isFile,
+        m.isDirectory,
+        m.isSymlink
+    ),
+}
+
+directory :: File.Metadata -> bool { (m) => m.isDirectory }
+
+symlink :: File.Metadata -> bool { (m) => m.isSymlink }
+
+main :: () {
+    path := "input file.c";
+    values := Result.map(fields, File.metadata(path));
+    stamp := File.modifiedTime(path);
+    dir := Result.map(directory, File.metadata("."));
+    link := Result.map(symlink, File.symlinkMetadata("link.c"));
+    (
+        values,
+        stamp,
+        dir,
+        link,
+        File.modifiedTime("link.c"),
+        File.metadata("missing"),
+        File.metadata(""),
+        File.metadata("a\0b")
+    )
+}

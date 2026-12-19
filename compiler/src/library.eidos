@@ -91,6 +91,7 @@ paths :: () => [
     "memory",
     "containers",
     "bigint",
+    "float_format",
     "decimal",
     "option_result",
     "file",

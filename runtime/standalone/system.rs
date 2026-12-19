@@ -142,7 +142,8 @@ pub(super) fn call(action: Action, input: &str, mut emit: impl FnMut(&str)) -> R
                 let next = input.find('\0').ok_or(InvalidPath)? + 1;
                 sys!(264, 38, dir, path.0, dir, path.0.add(next))
             }
-            CanonicalPath | Identity => sys!(257, 56, dir, path.0, 0x280000, 0),
+            SymlinkMetadata => sys!(257, 56, dir, path.0, 0x2a0000, 0),
+            CanonicalPath | Identity | Metadata => sys!(257, 56, dir, path.0, 0x280000, 0),
             SyncFile => sys!(257, 56, dir, path.0, 0x80800, 0),
             RemoveEmpty => sys!(263, 35, dir, path.0, 0x200),
             _ => return Err(Unavailable),
@@ -151,7 +152,10 @@ pub(super) fn call(action: Action, input: &str, mut emit: impl FnMut(&str)) -> R
     if r < 0 {
         return Err(failure(r));
     }
-    if matches!(action, List | CanonicalPath | Identity | SyncFile) {
+    if matches!(
+        action,
+        List | CanonicalPath | Identity | SyncFile | Metadata | SymlinkMetadata
+    ) {
         let result = match action {
             List => list(r as usize, &mut emit),
             CanonicalPath => canonical(
@@ -166,13 +170,13 @@ pub(super) fn call(action: Action, input: &str, mut emit: impl FnMut(&str)) -> R
                 },
                 &mut emit,
             ),
-            Identity => {
+            Identity | Metadata | SymlinkMetadata => {
                 let mut info = [0u64; 32];
                 let code = unsafe { sys!(5, 80, r, info.as_mut_ptr()) };
                 if code != 0 {
                     Err(failure(code))
                 } else {
-                    identity(info[0], info[1], &mut emit);
+                    stat_result(action, &info, &mut emit);
                     Ok(())
                 }
             }

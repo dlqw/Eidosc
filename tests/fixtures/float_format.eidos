@@ -1,0 +1,48 @@
+use FloatFormat.{binary16, binary32, binary64, extended80, binary128, encode, encodeRatio, NearestEven, NearestAway, TowardPositive, TowardNegative, TowardZero};
+
+// These values include the exact x87 mantissa and the binary32 and
+// binary64 halfway cases used by C constant-expression evaluators.
+hex :: Result(FloatFormat.Error, Array(u8)) -> Text {
+    (Ok(data)) => Encoding.encode(Encoding.Base16, data),
+    (Err(problem)) => show(problem),
+}
+
+main :: () {
+    map(
+        hex,
+        [
+            encode(binary16(), NearestEven, "-0.0"),
+            encode(binary32(), NearestEven, "0x1.000003p0"),
+            encode(binary64(), NearestEven, "0x1.00000000000008p0"),
+            encode(
+                extended80(),
+                NearestEven,
+                "1.000000000000000000108420217248550443400745280086994171142578125"
+            ),
+            encode(extended80(), NearestEven, "0X1.0000000000000001P+0"),
+            encode(binary32(), NearestEven, "0x1p-149"),
+            encode(binary64(), NearestEven, "0x1p-1074"),
+            encode(extended80(), NearestEven, "0x1p-16445"),
+            encode(binary128(), NearestEven, "0x1p-16494"),
+            encode(binary16(), NearestEven, "0x1.ffcp-15"),
+            encode(binary16(), NearestEven, "0x1.ffep0"),
+            encode(binary16(), NearestEven, "-0x1p-25"),
+            encode(binary16(), NearestAway, "-0x1p-25"),
+            encode(binary16(), TowardPositive, "1e-5000000000"),
+            encode(binary16(), TowardNegative, "-1e-5000000000"),
+            encode(binary16(), TowardZero, "65520"),
+            encode(binary16(), NearestEven, "65520"),
+            encode(extended80(), NearestEven, "-0x1p16384"),
+            encode(extended80(), TowardZero, "-0x1p16384"),
+            encode(binary32(), NearestEven, "1.00000005960464477539062500000000001"),
+            encode(FloatFormat.Format(4, -6, 7, false), NearestEven, "-1.5"),
+            encodeRatio(binary32(), NearestEven, BigInt.fromInt(1), BigInt.fromInt(-3)),
+            encodeRatio(binary64(), TowardZero, BigInt.fromInt(1), BigInt.zero()),
+            encode(FloatFormat.Format(1, -1, 2, false), NearestEven, "1"),
+            encode(binary32(), NearestEven, "0x.p1"),
+            encode(binary64(), NearestEven, "1e+"),
+            encode(binary32(), NearestEven, "1.2.3"),
+            encode(binary32(), NearestEven, "1e-9999999999999999999x")
+        ]
+    )
+}

@@ -127,6 +127,10 @@ pub(crate) fn library() -> Result<&'static Program> {
                     include_str!("../stdlib/bigint.eidos"),
                 ),
                 (
+                    "stdlib/float_format.eidos",
+                    include_str!("../stdlib/float_format.eidos"),
+                ),
+                (
                     "stdlib/decimal.eidos",
                     include_str!("../stdlib/decimal.eidos"),
                 ),
@@ -717,6 +721,8 @@ impl World {
                         "File.rawReplace"
                         | "File.rawPrepareEdit"
                         | "File.rawPublish"
+                        | "File.rawMetadata"
+                        | "File.rawSymlinkMetadata"
                         | "File.tryWithLock" => "File.".into(),
                         _ if n.starts_with("Memory.raw") => "Memory.".into(),
                         "Process.invoke" | "Process.invokeOutput" => "Process.".into(),
@@ -737,6 +743,8 @@ impl World {
                                 | "File.rawReplace"
                                 | "File.rawPrepareEdit"
                                 | "File.rawPublish"
+                                | "File.rawMetadata"
+                                | "File.rawSymlinkMetadata"
                                 | "File.tryWithLock"
                                 | "Process.invoke"
                                 | "Process.invokeOutput"
