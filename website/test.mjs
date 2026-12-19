@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { programs, digest, sourcePath } from './src/programs.mjs'
 import runEidosExample from './src/runner.cjs'
 import './src/build.mjs'
-import { demos, snapshot, recordTanks } from './src/demo-data.mjs'
+import { demos, snapshot, recordTanks, runTanksCompiler } from './src/demo-data.mjs'
 import { gunzipSync, unzipSync } from 'fflate'
 import MarkdownIt from 'markdown-it'
 const root = join(import.meta.dirname, '..')
@@ -163,7 +163,7 @@ function run(...args) {
 test('Ion Relay pages use the native demo, original game sources and locked TUI package', () => {
   const guide = read(dist + 'docs/game-tui.html')
   const recording = read('website/data/tanks.txt')
-  assert.equal(recordTanks(compiler), recording)
+  assert.equal(recordTanks(), recording)
   const frames = recording.slice(recording.indexOf('\n') + 1).trimEnd()
   for (const page of [html, english]) assert.match(page, /href="(?:\.\.\/)?docs\/game-tui\.html"/)
   for (const page of [...examples, guide, read(dist + 'en/docs/game-tui.html')]) {
@@ -189,9 +189,11 @@ test('Ion Relay pages use the native demo, original game sources and locked TUI 
   }
   const normalize = (text) => text.replace(/^ +/gm, '').trim()
   const source = normalize(read('examples/tanks/main.eidos') + '\n' + read('packages/game-tui/tui.eidos'))
-  const snippets = [...read('docs/game-tui.md').matchAll(/```eidos\n([\s\S]*?)```/g)]
-  assert.ok(snippets.length > 0)
-  for (const [, block] of snippets) assert.ok(source.includes(normalize(block)), block)
+  for (const guide of ['docs/game-tui.md', 'docs/en/game-tui.md']) {
+    const snippets = [...read(guide).matchAll(/```eidos\n([\s\S]*?)```/g)]
+    assert.ok(snippets.length > 0)
+    for (const [, block] of snippets) assert.ok(source.includes(normalize(block)), block)
+  }
 })
 test('The compiler and the website agree on the calibration type', () => {
   const type = run('type', 'examples/calibrate.eidos', '--entry', 'calibrate')
@@ -373,7 +375,7 @@ test('Playground executes edited code and reports compiler errors in a host-free
 })
 
 test('The Eidos-only replay reaches the same final screen without a terminal adapter', () => {
-  const text = JSON.parse(run('interpret', 'examples/tanks', '--locked', '--entry', 'replay'))
+  const text = JSON.parse(runTanksCompiler('interpret', 'examples/tanks', '--locked', '--offline', '--entry', 'replay'))
   assert.match(text, /RELAY SECURED/)
   assert.match(text, / 1200 /)
   assert.equal(text.split('\n').length, 24)

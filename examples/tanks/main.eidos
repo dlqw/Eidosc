@@ -1,18 +1,21 @@
+use Text.concat;
+use Tui.{Bar, Label, Rect, Screen, cell};
+
 ground :: i32 -> i32 -> i32 -> u24 {
     (1, col, _) => match {
-        (1) => Tui.cell(124, 94, 173),
-        (_) => Tui.cell(45, 222, 173),
+        (1) => cell(124, 94, 173),
+        (_) => cell(45, 222, 173),
     }(col),
     (2, col, _) => match {
-        (1) => Tui.cell(35, 109, 60),
-        (_) => Tui.cell(32, 60, 60),
+        (1) => cell(35, 109, 60),
+        (_) => cell(32, 60, 60),
     }(col),
     (3, col, t) => match {
-        (1) => Tui.cell(43, 16, 120),
-        (_) => Tui.cell(32, 16, 78 + t % 2 * 6),
+        (1) => cell(43, 16, 120),
+        (_) => cell(32, 16, 78 + t % 2 * 6),
     }(col),
-    (_, 1, _) => Tui.cell(46, 60, 234),
-    (_, _, _) => Tui.cell(32, 60, 234),
+    (_, 1, _) => cell(46, 60, 234),
+    (_, _, _) => cell(32, 60, 234),
 }
 
 background :: Array(i32) -> i32 -> i32 -> i32 -> u24 {
@@ -20,58 +23,58 @@ background :: Array(i32) -> i32 -> i32 -> i32 -> u24 {
         p := (y - 4) * 19 + (x - 2) / 3;
         ground(Arena.tile(tiles, p), (x - 2) % 3, t)
     },
-    (_, _, x, 1) if (x >= 2 && x < 78) => Tui.cell(32, 16, 80),
-    (_, _, x, y) if (x >= 61 && x < 78 && y >= 4 && y < 21) => Tui.cell(32, 252, 236),
-    (_, _, _, _) => Tui.cell(32, 252, 233),
+    (_, _, x, 1) if (x >= 2 && x < 78) => cell(32, 16, 80),
+    (_, _, x, y) if (x >= 61 && x < 78 && y >= 4 && y < 21) => cell(32, 252, 236),
+    (_, _, _, _) => cell(32, 252, 233),
 }
 
-at :: Tui.Screen -> i32 -> i32 -> i32 -> Text -> Tui.Screen {
+drawAt :: Screen -> i32 -> i32 -> i32 -> Text -> Screen {
     (s, p, fg, bg, text) => Tui.label(s, 2 + p % 19 * 3, 4 + p / 19, fg, bg, text),
 }
 
-tank :: bool -> i32 -> Tui.Screen -> Arena.Tank -> Tui.Screen {
+tank :: bool -> i32 -> Screen -> Arena.Tank -> Screen {
     (friendly, color, s, Arena.Tank(p, d, _)) => {
         shapes := match {
             (true) => ["[^]", "[O>", "[v]", "<O]"],
             (_) => ["{^}", "{O>", "{v}", "<O}"],
         }(friendly);
-        shape := get(shapes, Int.wrapCast(d)) orelse "[o]";
-        at(s, p, 16, color, shape)
+        shape := get(shapes, d) orelse "[o]";
+        drawAt(s, p, 16, color, shape)
     },
 }
 
-bolt :: Tui.Screen -> Arena.Bolt -> Tui.Screen {
-    (s, Arena.Bolt(p, _, true)) => at(s, p, 229, 234, " * "),
-    (s, Arena.Bolt(p, _, false)) => at(s, p, 203, 234, " o "),
+bolt :: Screen -> Arena.Bolt -> Screen {
+    (s, Arena.Bolt(p, _, true)) => drawAt(s, p, 229, 234, " * "),
+    (s, Arena.Bolt(p, _, false)) => drawAt(s, p, 203, 234, " o "),
 }
 
-hud :: Tui.Screen -> i32 -> usize -> Arena.Pilot -> Tui.Screen {
+hud :: Screen -> i32 -> usize -> Arena.Pilot -> Screen {
     (s, w, left, Arena.Pilot(Arena.Tank(_, _, cd), hp, shield, freeze, score)) => {
         sector := get(["", "SALT PIER", "COPPER YARD", "NIGHT GRID"], w) orelse "";
         status := match {
-            (_) if (hp == 0) => Tui.Label(63, 18, 210, 236, "OFFLINE"),
-            (true) => Tui.Label(63, 18, 123, 236, Text.concat(["STASIS  ", show(freeze)])),
-            (false) if (shield > 0) => Tui.Label(63, 18, 80, 236, "SHIELDED"),
-            (_) => Tui.Label(63, 18, 210, 236, "LIVE"),
+            (_) if (hp == 0) => Label(63, 18, 210, 236, "OFFLINE"),
+            (true) => Label(63, 18, 123, 236, concat(["STASIS  ", show(freeze)])),
+            (false) if (shield > 0) => Label(63, 18, 80, 236, "SHIELDED"),
+            (_) => Label(63, 18, 210, 236, "LIVE"),
         }(freeze > 0);
         Tui.draw(
             s,
             [
-                Tui.Label(3, 1, 16, 80, "// I O N   R E L A Y"),
-                Tui.Label(62, 1, 16, 80, Text.concat(["ARCADE    ", show(w), "/3"])),
-                Tui.Label(2, 3, 110, 233, "SECTOR"),
-                Tui.Label(10, 3, 230, 233, sector),
-                Tui.Label(46, 3, 210, 233, Text.concat(["HOSTILES   ", show(left)])),
-                Tui.Label(63, 5, 110, 236, "SCORE"),
-                Tui.Label(63, 6, 230, 236, show(score)),
-                Tui.Label(63, 8, 110, 236, Text.concat(["HULL     ", show(hp), "/5"])),
-                Tui.Bar(63, 9, 10, hp * 2, 80, 239),
-                Tui.Label(63, 11, 110, 236, "CHARGE"),
-                Tui.Bar(63, 12, 10, 10 - cd * 3, 221, 239),
-                Tui.Label(63, 14, 120, 236, "+  RELAY"),
-                Tui.Label(63, 15, 252, 236, "Heal + freeze"),
+                Label(3, 1, 16, 80, "// I O N   R E L A Y"),
+                Label(62, 1, 16, 80, concat(["ARCADE    ", show(w), "/3"])),
+                Label(2, 3, 110, 233, "SECTOR"),
+                Label(10, 3, 230, 233, sector),
+                Label(46, 3, 210, 233, concat(["HOSTILES   ", show(left)])),
+                Label(63, 5, 110, 236, "SCORE"),
+                Label(63, 6, 230, 236, show(score)),
+                Label(63, 8, 110, 236, concat(["HULL     ", show(hp), "/5"])),
+                Bar(63, 9, 10, hp * 2, 80, 239),
+                Label(63, 11, 110, 236, "CHARGE"),
+                Bar(63, 12, 10, 10 - cd * 3, 221, 239),
+                Label(63, 14, 120, 236, "+  RELAY"),
+                Label(63, 15, 252, 236, "Heal + freeze"),
                 status,
-                Tui.Label(
+                Label(
                     2,
                     22,
                     250,
@@ -83,21 +86,21 @@ hud :: Tui.Screen -> i32 -> usize -> Arena.Pilot -> Tui.Screen {
     },
 }
 
-panel :: Tui.Screen -> Text -> Text -> Text -> i32 -> Tui.Screen {
+panel :: Screen -> Text -> Text -> Text -> i32 -> Screen {
     (s, title, body, action, color) => Tui.draw(
         s,
         [
-            Tui.Rect(11, 9, 39, 7, Tui.cell(32, 16, 235)),
-            Tui.Rect(11, 9, 39, 1, Tui.cell(32, 16, color)),
-            Tui.Label(13, 9, 16, color, title),
-            Tui.Label(13, 11, 253, 235, body),
-            Tui.Label(13, 13, color, 235, action),
-            Tui.Rect(11, 15, 39, 1, Tui.cell(45, color, 235))
+            Rect(11, 9, 39, 7, cell(32, 16, 235)),
+            Rect(11, 9, 39, 1, cell(32, 16, color)),
+            Label(13, 9, 16, color, title),
+            Label(13, 11, 253, 235, body),
+            Label(13, 13, color, 235, action),
+            Rect(11, 15, 39, 1, cell(45, color, 235))
         ]
     ),
 }
 
-overlay :: Tui.Screen -> Arena.Mode -> Tui.Screen {
+overlay :: Screen -> Arena.Mode -> Screen {
     (s, Arena.Title) => panel(
         s,
         "01    /    ION RELAY",
@@ -130,12 +133,12 @@ overlay :: Tui.Screen -> Arena.Mode -> Tui.Screen {
     (s, Arena.Active) => s,
 }
 
-view :: Arena.Game -> Tui.Screen {
+view :: Arena.Game -> Screen {
     (Arena.Game(mode, w, t, pilot, Arena.Field(tiles, bots, shots, fx))) => {
-        s := Tui.canvas(80, 24, background(tiles, t));
-        a := fold(bolt, s, shots);
-        b := fold(fn(buf, p) { at(buf, p, 16, 221, "*#*") }, a, fx);
-        c := match {
+        board := Tui.canvas(80, 24, background(tiles, t));
+        pulses := fold(bolt, board, shots);
+        sparks := fold(fn(buf, p) { drawAt(buf, p, 16, 221, "*#*") }, pulses, fx);
+        scene := match {
             (Arena.Pilot(hero, _, shield, freeze, _)) => {
                 enemy := match {
                     (true) => 111,
@@ -145,10 +148,10 @@ view :: Arena.Game -> Tui.Screen {
                     (true) => 159,
                     (false) => 80,
                 }(shield > 0 && t % 2 == 0);
-                tank(true, color, fold(tank(false, enemy), b, bots), hero)
+                tank(true, color, fold(tank(false, enemy), sparks, bots), hero)
             },
         }(pilot);
-        overlay(hud(c, w, Array.size(bots), pilot), mode)
+        overlay(hud(scene, w, size(bots), pilot), mode)
     },
 }
 
@@ -165,7 +168,7 @@ frames :: Text -> Array(Array(i32)) {
 
 demo :: () -> Array(Array(i32)) {
     () => frames(
-        Text.concat(
+        concat(
             [
                 "efwwwfwwwf...fww.f...fwwwfww.faa.f.....................",
                 "ef...fdd.fwwwfww.f...fww.f...f...faa.f...faa.faa.faa.fsssfww.fww.fww.fdddfdddfwwwfww.fwwwfwwwf...faa.fdd.f..................",
@@ -188,15 +191,15 @@ update :: Session -> Array(i32) -> Session {
     (Playback(_, _, _), keys) if (Tui.key(keys, "r")) => Manual(Arena.step(Arena.initial(), keys)),
     (Playback(game, script, i), _) => match {
         (Some(input)) => Playback(Arena.step(game, input), script, i + 1),
-        (None) if (i < Array.size(script) + 40) => Playback(game, script, i + 1),
+        (None) if (i < size(script) + 40) => Playback(game, script, i + 1),
         (None) => watch(),
-    }(Array.get(script, i)),
+    }(script.at(i)),
 }
 
-render :: Session -> Tui.Screen {
+render :: Session -> Screen {
     (Manual(game)) => view(game),
     (Playback(game, _, _)) => {
-        clean := Tui.fill(view(game), 0, 22, 80, 1, Tui.cell(32, 252, 233));
+        clean := Tui.fill(view(game), 0, 22, 80, 1, cell(32, 252, 233));
         Tui.center(
             clean,
             22,
@@ -214,28 +217,26 @@ play :: Session ->{FFI, IO} () {
     }(Tui.run(75, initial, update, render)),
 }
 
-replay :: () -> Text {
-    () => {
-        final := Tui.replay(Arena.initial(), Arena.step, demo());
-        Tui.plain(view(final))
-    },
-}
-
-snapshot :: () ->{IO} Tui.Screen {
-    () => {
+snapshot :: Option(Text) -> Screen {
+    (recording) => {
         input := match {
             (Some("demo")) => demo(),
             (Some(script)) => frames(script),
             (None) => [],
-        }(get(args(), 1));
+        }(recording);
         view(Tui.replay(Arena.initial(), Arena.step, input))
     },
 }
 
+replay :: () -> Text {
+    () => Tui.plain(snapshot(Some("demo"))),
+}
+
 main :: () {
+    options := args();
     match {
-        (Some("--replay")) => Tui.dump(snapshot()),
+        (Some("--replay")) => Tui.dump(snapshot(options.at(1))),
         (Some("--demo")) => play(watch()),
         (_) => play(Manual(Arena.initial())),
-    }(get(args(), 0))
+    }(options.at(0));
 }

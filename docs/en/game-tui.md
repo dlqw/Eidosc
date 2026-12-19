@@ -2,30 +2,42 @@
 
 Press Enter during the demo to take over the cyan tank. You keep its position, score and the gaps in the brick walls.
 
-## Run the game
+## Run the game with Eidos 1.2
 
-To inspect the final frame without a terminal, call [`replay`](../../examples/tanks/main.eidos) directly. The interpreter runs only Eidos code on this path. No terminal adapter or native link is needed. PowerShell decodes the returned string into 24 lines.
+The game and its terminal package use Eidos 1.2 syntax. Unpack the Eidos SDK version 1.2.0 or later. Start PowerShell in the repository root or the extracted game source directory. Set `$sdk` to the absolute path of the SDK directory containing `manifest.json`.
+
+To inspect the final frame without building a native executable, call [`replay`](../../examples/tanks/main.eidos) directly. PowerShell decodes the returned string into 24 lines.
 
 ```powershell
-eidosc interpret examples/tanks --locked --entry replay | ConvertFrom-Json
+$env:EIDOS_SYSROOT = $sdk
+$env:EIDOS_RUNTIME_ROOT = $sdk
+& "$sdk/bin/eidosc.exe" --version
+& "$sdk/bin/eidosc.exe" interpret examples/tanks --locked --offline --entry replay | ConvertFrom-Json
 ```
 
-The interactive game uses a [C adapter](../../packages/game-tui/terminal.c) for keyboard input, frame timing and terminal mode restoration.
+The interactive game uses a [C adapter](../../packages/game-tui/terminal.c) for keyboard input, frame timing and terminal mode restoration. Use a 256-color terminal with at least 80 columns and 24 rows.
 
-On Windows, use a 256-color terminal with at least 80 columns and 24 rows. Install Rust, Clang and a native linker. Start PowerShell in the repository root and run the following command.
+On Windows, install LLVM and the Visual Studio C++ Build Tools with the Windows SDK. Make sure `clang`, `opt`, `llc`, `llvm-objcopy` and `lld-link` are on `PATH`. The [launcher](../../examples/tanks/play.ps1) compiles the adapter with Clang and passes the object to the Eidos compiler with `--link`.
 
 ```powershell
 .\examples\tanks\play.ps1 -Demo
 ```
 
-The [launcher](../../examples/tanks/play.ps1) builds the compiler, compiles the adapter and links it with the game. For the standalone source archive, put an `eidosc` build with `u24` support on `PATH` and run the same command from the extracted directory. You can also pass an absolute path to `-Compiler`.
+Omit `-Demo` to start at the title screen or use `-Replay demo` to print the final frame.
 
-On Linux, run these commands from the repository root. If you downloaded the source archive and already have `eidosc`, replace the first command with `mkdir -p target` and use `eidosc` in place of `target/release/eidosc` in the third command.
+The launcher gives `-Compiler` priority over `EIDOSC`. With neither set, it looks under `EIDOS_RUNTIME_ROOT` or, if that variable is unset, in the project's `target/eidos-sdk/bin` directory. It falls back to `PATH`. When you specify a compiler inside the SDK, the launcher can infer missing SDK paths from its location.
+
+```powershell
+.\examples\tanks\play.ps1 -Compiler "$sdk/bin/eidosc.exe" -Replay demo
+```
+
+On Linux, set `sdk` to the absolute SDK path and install LLVM, a C compiler and the system C development libraries. Build a static archive containing the game entry point and runtime. The Eidos 1.2 game object uses absolute addresses, so pass `-no-pie` when linking the adapter.
 
 ```sh
-cargo build --release --locked
-clang -std=c11 -O2 -c packages/game-tui/terminal.c -o target/tui.o
-target/release/eidosc build examples/tanks --locked --link target/tui.o -o target/tanks
+export EIDOS_SYSROOT="$sdk" EIDOS_RUNTIME_ROOT="$sdk"
+mkdir -p target
+"$sdk/bin/eidosc" build examples/tanks --locked --offline --entry main --emit lib -o target/tanks.a
+cc -std=c11 -O2 -no-pie packages/game-tui/terminal.c target/tanks.a -o target/tanks
 target/tanks --demo
 ```
 
@@ -77,22 +89,37 @@ Each character represents one frame. `e` means Enter, `f` means Space and `w` me
 
 The [manifest](../../examples/tanks/Eidos.toml) imports the local [Game TUI package](../../packages/game-tui/Eidos.toml) as `Tui`. The game calls `Tui.run(75, initial, update, render)`. The loop passes each new state from `update` to `render`.
 
+Selective imports let the entry module call frequently used functions and widget constructors such as `cell` and `Label` directly.
+
+```eidos
+use Text.concat;
+use Tui.{Bar, Label, Rect, Screen, cell};
+```
+
 `view` fixes the map and time by partial application. The canvas supplies the two remaining coordinates. A fold draws each pulse on the canvas returned by the preceding step.
 
 ```eidos
-s := Tui.canvas(80, 24, background(tiles, t));
-a := fold(bolt, s, shots);
+board := Tui.canvas(80, 24, background(tiles, t));
+pulses := fold(bolt, board, shots);
 ```
 
 `background(tiles, t)` returns a function of two coordinates. Each cell is a `u24` with a byte each for the character, foreground and background. `Tui.changes` compares consecutive frames, so the terminal repaints a cell even when only its colors change.
 
+During playback, `update` uses the collection operation `script.at(i)` to read one frame of input. Once the index passes the last frame, the result is `None`. The game uses `size(script)` to hold the final screen for 40 frames before starting over.
+
+Because `present` returns `()`, Eidos 1.2 lets the terminal loop call it as a statement. The recursive call remains the final expression of the block.
+
+```eidos
+present(prev, frame);
+loop(step, view, next, frame)
+```
+
 ## Verify all three levels
 
-Replay the complete demo and run the [game tests](../../tests/game_tui.rs) from the repository root.
+Replay the complete demo in PowerShell. The final frame displays `RELAY SECURED` with a score of `1200`.
 
 ```powershell
 .\target\tanks.exe --replay demo
-cargo test --locked --test game_tui
 ```
 
-The final frame displays `RELAY SECURED` with a score of `1200`.
+With the full checkout and Rust installed, run `cargo test --locked --test game_tui` in the same shell with the SDK variables set. The [game tests](../../tests/game_tui.rs) use the Eidos 1.2 compiler and compare every line of the interpreted and native final frames.

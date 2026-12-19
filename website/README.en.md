@@ -31,14 +31,15 @@ npm --prefix website run playground
 npm --prefix website run build
 ```
 
-The landscape and circle illustrations use saved Eidos outputs. The game recorder captures actual terminal cells. Run `npm --prefix website run demos` to refresh them. Run `npm --prefix website run programs` to refresh the tabbed examples after changing their sources. This requires a release build of `eidosc`, Clang and `wasm-ld`.
+The landscape and circle illustrations use saved outputs from the Rust seed compiler. The [Ion Relay recorder](src/demo-data.mjs) uses the Eidos 1.2 SDK to capture terminal cells. After setting up both compilers as shown below, run `npm --prefix website run demos` to refresh the recordings. Use `npm --prefix website run programs` to refresh the tabbed examples after changing their sources. This also requires `wasm-ld`.
 
 ## Verify the examples
 
-With a native linker and Clang available, run the following commands from the repository root.
+Install LLVM, Clang and a native linker. Set `sdk` to the absolute path of the unpacked Eidos 1.2 SDK containing `manifest.json`, then run these commands from the repository root.
 
 ```sh
 cargo build --release --locked
+export EIDOS_RUNTIME_ROOT="$sdk"
 npm --prefix website test
 ```
 
