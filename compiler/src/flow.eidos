@@ -3,9 +3,7 @@
 Queue :: union { Queue(Dict.Map(usize, usize), List(usize)) }
 
 count :: Ir.Body -> Dict.Map(usize, usize) -> usize -> Result(Ir.Error, Dict.Map(usize, usize)) {
-    (body, indegree, id) if (id >= Array.size(Ir.blocks(body))) => Err(
-        Ir.bad(body, "invalid branch target")
-    ),
+    (body, indegree, id) if (id >= size(blocks(body))) => Err(Ir.bad(body, "invalid branch target")),
     (_, indegree, id) => Ok(Dict.insert(indegree, id, (Dict.get(indegree, id) orelse 0) + 1)),
 }
 
@@ -22,24 +20,24 @@ child :: Queue -> usize -> Queue {
 
 @tailrec
 visit :: Ir.Body -> Queue -> Array(usize) -> Result(Ir.Error, Array(usize)) {
-    (body, Queue(_, Nil), order) if (Array.size(order) != Array.size(Ir.blocks(body))) => Err(
+    (body, Queue(_, Nil), order) if (size(order) != size(Ir.blocks(body))) => Err(
         Ir.bad(body, "unexpected intra-function cycle")
     ),
     (_, Queue(_, Nil), order) => Ok(order),
     (body, Queue(counts, Cons(id, rest)), order) => {
         adjacent := Ir.successors(Ir.end(Ir.block(body, id)));
         pending := fold(child, Queue(counts, rest), adjacent);
-        visit(body, pending, Array.append(order, id))
+        visit(body, pending, order.append(id))
     },
 }
 
 pub order :: Ir.Body -> Result(Ir.Error, Array(usize)) {
-    (body) if (Array.isEmpty(Ir.blocks(body))) => Err(Ir.bad(body, "missing entry block")),
-    (body) if (
-        Array.size(Ir.blocks(body)) == 1 && Array.isEmpty(Ir.successors(Ir.end(Ir.block(body, 0))))
-    ) => Ok([0]),
+    (body) if (isEmpty(blocks(body))) => Err(Ir.bad(body, "missing entry block")),
+    (body) if (size(blocks(body)) == 1 && isEmpty(Ir.successors(Ir.end(Ir.block(body, 0))))) => Ok(
+        [0]
+    ),
     (body) => {
-        bs := Ir.blocks(body);
+        bs := blocks(body);
         edges := Array.flatMap(b => Ir.successors(Ir.end(b)), bs);
         counts := Array.tryFold(count(body), Dict.empty(), edges)?;
         ids := Items.indices(bs);

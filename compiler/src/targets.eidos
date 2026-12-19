@@ -1,3 +1,5 @@
+use Result.{andThen, mapError};
+
 // The target decides both the object format and the startup ABI. Never
 // derive a path from a user-provided triple before checking it here.
 pub Target :: union { Windows, Linux, Arm, Bare(Text) }
@@ -38,10 +40,7 @@ pub isBare :: Target -> bool {
 
 pub setting :: Text -> Text ->{IO} Result(Driver.Failure, Text) {
     (name, defaultValue) => {
-        value := Result.mapError(
-            e => Driver.Failure(1, Location.error(name, show(e))),
-            Env.lookup(name)
-        )?;
+        value := mapError(e => Driver.Failure(1, Location.error(name, show(e))), Env.lookup(name))?;
         Ok(value orelse defaultValue)
     },
 }
@@ -65,18 +64,15 @@ jsonError :: Text -> Json.Error -> Driver.Failure {
 
 pub load :: Text ->{IO} Result(Driver.Failure, Bundle) {
     (directory) => {
-        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
-        path := Result.mapError(Driver.Failure(1), Location.join(cwd, directory))?;
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        path := mapError(Driver.Failure(1), Location.join(cwd, directory))?;
         root := match {
             (Location.Root(style, _)) => Location.Root(style, path),
         }(cwd);
-        file := Result.mapError(Driver.Failure(1), Location.join(root, "manifest.json"))?;
-        text := Result.mapError(Driver.Failure(1), Location.read(file))?;
-        data := Result.mapError(jsonError(file), Json.parse(text))?;
-        format := Result.mapError(
-            jsonError(file),
-            Result.andThen(Json.asNumber, Json.field("format", data))
-        )?;
+        file := mapError(Driver.Failure(1), Location.join(root, "manifest.json"))?;
+        text := mapError(Driver.Failure(1), Location.read(file))?;
+        data := mapError(jsonError(file), Json.parse(text))?;
+        format := mapError(jsonError(file), andThen(Json.asNumber, Json.field("format", data)))?;
         match {
             ("1") => Ok(Bundle(root, data)),
             (_) => Err(
@@ -89,7 +85,7 @@ pub load :: Text ->{IO} Result(Driver.Failure, Bundle) {
 pub host :: Bundle -> Result(Driver.Failure, Target) {
     (Compiled(target, _)) => Ok(target),
     (Bundle(_, data)) => parse(
-        Result.mapError(jsonError("host"), Result.andThen(Json.asText, Json.field("host", data)))?
+        mapError(jsonError("host"), andThen(Json.asText, Json.field("host", data)))?
     ),
 }
 
@@ -98,7 +94,7 @@ at :: Array(u8) -> usize -> u8 {
 }
 
 pub matches :: Target -> Array(u8) -> bool {
-    (Windows, xs) => Array.size(xs) >= 60 && at(xs, 0) == 100 && at(xs, 1) == 134 && (
+    (Windows, xs) => size(xs) >= 60 && at(xs, 0) == 100 && at(xs, 1) == 134 && (
         at(xs, 2) != 0 || at(xs, 3) != 0
     ) && at(xs, 16) == 0 && at(xs, 17) == 0,
     (target, xs) => {
@@ -106,7 +102,7 @@ pub matches :: Target -> Array(u8) -> bool {
             (Arm) => 183,
             (_) => 62,
         }(platform(target));
-        Array.size(xs) >= 64 && Array.take(7, xs) == [127, 69, 76, 70, 2, 1, 1] && at(xs, 16) == 1 && at(
+        size(xs) >= 64 && Array.take(7, xs) == [127, 69, 76, 70, 2, 1, 1] && at(xs, 16) == 1 && at(
             xs,
             17
         ) == 0 && at(xs, 18) == machine && at(xs, 19) == 0
@@ -124,13 +120,10 @@ pub object :: Bundle -> Target -> bool ->{IO} Result(Driver.Failure, Array(u8)) 
             (false) => "",
         }(standalone);
         name := Text.concat(["objects/", triple(target), "/", kind, "eidos_format.o"]);
-        path := Result.mapError(Driver.Failure(1), Location.join(root, name))?;
-        entries := Result.mapError(jsonError(path), Json.field("files", data))?;
-        expected := Result.mapError(
-            jsonError(path),
-            Result.andThen(Json.asText, Json.field(name, entries))
-        )?;
-        bytes := Result.mapError(
+        path := mapError(Driver.Failure(1), Location.join(root, name))?;
+        entries := mapError(jsonError(path), Json.field("files", data))?;
+        expected := mapError(jsonError(path), andThen(Json.asText, Json.field(name, entries)))?;
+        bytes := mapError(
             e => Driver.Failure(1, Location.error(path, show(e))),
             File.readAllBytes(path)
         )?;
@@ -151,7 +144,7 @@ pub object :: Bundle -> Target -> bool ->{IO} Result(Driver.Failure, Array(u8)) 
 
 pub compiled :: Target -> Text ->{IO} Result(Driver.Failure, Bundle) {
     (target, path) => {
-        bytes := Result.mapError(
+        bytes := mapError(
             e => Driver.Failure(1, Location.error(path, show(e))),
             File.readAllBytes(path)
         )?;

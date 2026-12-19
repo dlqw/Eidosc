@@ -11,14 +11,14 @@ add :: Reports -> Text -> Text -> Reports {
         old := Dict.get(items, id) orelse [];
         match {
             (true) => Reports(items),
-            (false) => Reports(Dict.insert(items, id, Array.append(old, item))),
-        }(Items.has(item, old))
+            (false) => Reports(Dict.insert(items, id, old.append(item))),
+        }(contains(item, old))
     },
 }
 
 @tailrec
 boundary :: Array(u8) -> usize -> usize {
-    (bytes, i) if (i > Array.size(bytes)) => Array.size(bytes),
+    (bytes, i) if (i > size(bytes)) => size(bytes),
     (bytes, i) => match {
         (Some(b)) if (b >= 128 && b < 192 && i != 0) => boundary(bytes, i - 1),
         (_) => i,
@@ -157,7 +157,7 @@ params :: Text -> Text -> Array(Text) -> Text {
         fields := [("uri", Text.jsonString(uri)), ("diagnostics", Rpc.array(issues))];
         match {
             ("null") => Rpc.object(fields),
-            (_) => Rpc.object(Array.append(fields, ("version", version))),
+            (_) => Rpc.object(fields.append(("version", version))),
         }(version)
     },
 }
@@ -172,7 +172,7 @@ note :: Editor.Documents -> Dict.Map(Text, Text) -> (Published, Array(Text)) -> 
         current := Published(Dict.insert(records, uri, body));
         match {
             (true) => (current, notes),
-            (false) => (current, Array.append(notes, publish(body))),
+            (false) => (current, notes.append(publish(body))),
         }(Dict.get(old, uri) == Some(body))
     },
 }
@@ -180,7 +180,7 @@ note :: Editor.Documents -> Dict.Map(Text, Text) -> (Published, Array(Text)) -> 
 clear :: Published -> Array(Text) -> Text -> Array(Text) {
     (Published(records), notes, uri) => match {
         (true) => notes,
-        (false) => Array.append(notes, publish(params(uri, "null", []))),
+        (false) => notes.append(publish(params(uri, "null", []))),
     }(Dict.contains(records, uri)),
 }
 

@@ -138,29 +138,29 @@ pub freshMany :: State -> usize -> Array(Ty.Type) -> (State, Array(Ty.Type)) {
     (state, 0, xs) => (state, xs),
     (state, n, xs) => {
         (next, v) := fresh(state);
-        freshMany(next, n - 1, Array.append(xs, v))
+        freshMany(next, n - 1, xs.append(v))
     },
 }
 
 pub fact :: State -> Tree.Node -> Ty.Type -> State {
     (State(s, b, n, e, f), node, t) if (
-        Tree.form(node) == Tree.ArrayLiteral && Array.isEmpty(Tree.parts(node))
-    ) => State(s, b, n, e, Array.append(f, EmptyArray(node, t))),
+        Tree.form(node) == Tree.ArrayLiteral && isEmpty(Tree.parts(node))
+    ) => State(s, b, n, e, f.append(EmptyArray(node, t))),
     (State(s, b, n, e, f), node, t) => State(
         s,
         b,
         n,
         e,
-        Array.append(f, Fact(Tree.start(node), Tree.end(node), Tree.form(node), t))
+        f.append(Fact(Tree.start(node), Tree.end(node), Tree.form(node), t))
     ),
 }
 
 pub note :: State -> Fact -> State {
-    (State(s, b, n, e, f), item) => State(s, b, n, e, Array.append(f, item)),
+    (State(s, b, n, e, f), item) => State(s, b, n, e, f.append(item)),
 }
 
 pub effect :: State -> Ty.Type -> Tree.Node -> State {
-    (State(s, b, n, e, f), t, site) => State(s, b, n, Array.append(e, (t, site)), f),
+    (State(s, b, n, e, f), t, site) => State(s, b, n, e.append((t, site)), f),
 }
 
 pub obligations :: State -> Array(Ty.Bound) -> State {
@@ -172,7 +172,7 @@ pub literal :: State -> Tree.Node -> (State, Ty.Type) {
         (Some(t)) => (State(s, b, n, e, f), t),
         (None) => {
             (next, v) := Solve.fresh(s);
-            (State(next, b, Array.append(n, Numbers.Literal(node, v)), e, f), v)
+            (State(next, b, n.append(Numbers.Literal(node, v)), e, f), v)
         },
     }(Numbers.fixed(Tree.value(node))),
 }

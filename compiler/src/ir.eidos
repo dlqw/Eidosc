@@ -133,7 +133,17 @@ pub replace :: Body -> Array(Block) -> Body {
 }
 
 pub withTails :: Body -> Set.Set(usize) -> Body {
-    (Body(i, t, n, out, ts, bs, ss, _, names), tails) => Body(i, t, n, out, ts, bs, ss, tails, names),
+    (Body(i, t, n, out, ts, bs, ss, _, names), tails) => Body(
+        i,
+        t,
+        n,
+        out,
+        ts,
+        bs,
+        ss,
+        tails,
+        names
+    ),
 }
 
 // Keep register types and the rewritten blocks in the same update.

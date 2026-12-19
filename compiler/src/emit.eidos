@@ -134,10 +134,10 @@ pub tail :: State -> usize -> State {
 
 pub parameter :: State -> Ty.Type -> (State, usize) {
     (State(bs, ts, m, i, n, ss, rs, names), t) => {
-        r := Array.size(ts);
+        r := size(ts);
         b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
         next := Ir.Block(Array.append(Ir.params(b), r), [], Ir.code(b), Ir.end(b));
-        (State(bs, Array.append(ts, t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
+        (State(bs, ts.append(t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
     },
 }
 
@@ -146,7 +146,7 @@ pub parameters :: State -> Array(Ty.Type) -> (State, Array(usize)) {
         match {
             ((state, regs), ty) => {
                 (next, r) := parameter(state, ty);
-                (next, Array.append(regs, r))
+                (next, regs.append(r))
             },
         },
         (s, []),
@@ -156,11 +156,11 @@ pub parameters :: State -> Array(Ty.Type) -> (State, Array(usize)) {
 
 pub op :: State -> usize -> Ty.Type -> Ir.Op -> Array(usize) -> (State, usize) {
     (State(bs, ts, m, i, n, ss, rs, names), at, t, action, args) => {
-        r := Array.size(ts);
+        r := size(ts);
         b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
         inst := Ir.Instruction(at, r, action, map(Ir.Take, args), false);
         next := Ir.Block(Ir.params(b), [], Array.append(Ir.code(b), inst), Ir.end(b));
-        (State(bs, Array.append(ts, t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
+        (State(bs, ts.append(t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
     },
 }
 
@@ -177,7 +177,7 @@ pub test :: State -> Ir.Test -> usize -> usize -> State {
 }
 
 pub failure :: Tree.Node -> Text -> Ir.Error {
-    (node, msg) => Ir.Invalid(Tree.start(node), msg),
+    (node, msg) => Ir.Invalid(start(node), msg),
 }
 
 pub bind :: State -> Text -> usize -> usize -> State {
@@ -187,9 +187,9 @@ pub bind :: State -> Text -> usize -> usize -> State {
             match {
                 (Ir.Instruction(_, d, _, _, _)) => d,
             },
-            Array.get(Ir.code(b), Array.size(Ir.code(b)) - 1)
+            Array.get(Ir.code(b), size(Ir.code(b)) - 1)
         );
         info := Ir.Binding(i, prev, r, name, at);
-        State(bs, ts, m, i, n, ss, rs, Array.append(names, info))
+        State(bs, ts, m, i, n, ss, rs, names.append(info))
     },
 }

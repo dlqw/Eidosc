@@ -8,9 +8,9 @@ lineStarts :: Array(u8) -> usize -> Array(usize) -> Array(usize) {
         (Some(13)) if (Array.get(bytes, i + 1) == Some(10)) => lineStarts(
             bytes,
             i + 2,
-            Array.append(lines, i + 2)
+            lines.append(i + 2)
         ),
-        (Some(c)) if (c == 10 || c == 13) => lineStarts(bytes, i + 1, Array.append(lines, i + 1)),
+        (Some(c)) if (c == 10 || c == 13) => lineStarts(bytes, i + 1, lines.append(i + 1)),
         (Some(_)) => lineStarts(bytes, i + 1, lines),
     }(Array.get(bytes, i)),
 }
@@ -83,7 +83,7 @@ pub lineIndex :: Array(usize) -> usize -> usize {
 @tailrec
 padding :: u8 -> usize -> Array(u8) -> Text {
     (_, 0, spaces) => Text.fromBytes(spaces) orelse "",
-    (c, n, spaces) => padding(c, n - 1, Array.append(spaces, c)),
+    (c, n, spaces) => padding(c, n - 1, spaces.append(c)),
 }
 
 pub diagnostic :: Buffer -> usize -> Text -> Text -> Text {
@@ -98,7 +98,7 @@ render :: Buffer -> usize -> usize -> Text -> Text -> Text {
         prefix := Text.slice(text, begin, offset) orelse "";
         column := Text.scalarCount(prefix);
         end := match {
-            (None) => Array.size(bytes),
+            (None) => size(bytes),
             (Some(next)) => match {
                 (true) => next - 2,
                 (false) => next - 1,

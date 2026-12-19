@@ -1,7 +1,11 @@
+use Llvm.{failure, line, require};
+
+use LlvmAbi.{close, context, create, input, open, ret};
+
 display :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         name := LlvmAbi.name(f);
-        (next, printer) := Llvm.require(code, Llvm.Display(LlvmAbi.input(f, 0)));
+        (next, printer) := require(code, Llvm.Display(input(f, 0)));
         (init, sink) := match {
             ("show") => (
                 Llvm.emit(
@@ -12,27 +16,15 @@ display :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             ),
             (_) => (next, "null"),
         }(name);
-        call := Llvm.line(
+        call := line(
             init,
             ["call void @", printer, "(ptr ", sink, ", ", LlvmAbi.repr(f, 0), " %x)"]
         );
         match {
-            ("show") => LlvmAbi.close(
-                f,
-                Llvm.line(call, ["%text = load ptr, ptr %slot"]),
-                "%text",
-                [0]
-            ),
-            ("print") => LlvmAbi.close(f, call, "zeroinitializer", [0]),
-            ("trace") => Ok(
-                LlvmAbi.ret(f, Llvm.line(call, ["call i32 @host.putchar(i32 10)"]), "%x")
-            ),
-            (_) => LlvmAbi.close(
-                f,
-                Llvm.line(call, ["call i32 @host.putchar(i32 10)"]),
-                "zeroinitializer",
-                [0]
-            ),
+            ("show") => close(f, line(call, ["%text = load ptr, ptr %slot"]), "%text", [0]),
+            ("print") => close(f, call, "zeroinitializer", [0]),
+            ("trace") => Ok(ret(f, line(call, ["call i32 @host.putchar(i32 10)"]), "%x")),
+            (_) => close(f, line(call, ["call i32 @host.putchar(i32 10)"]), "zeroinitializer", [0]),
         }(name)
     },
 }
@@ -41,22 +33,22 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => match {
         ("lanes") => LlvmArrays.lanes(f, code),
         (key) if (key == "fold" || key == "#fold.range") => LlvmLoop.reduce(f, code),
-        (key) if (Items.has(key, ["#map_array", "#map.range", "filter", "#filter.range"])) => LlvmLoop.transform(
+        (key) if (contains(key, ["#map_array", "#map.range", "filter", "#filter.range"])) => LlvmLoop.transform(
             f,
             code
         ),
         ("range") => Ok(LlvmArrays.rangeBody(code)),
         ("splat") => {
             w := Option.toResult(
-                Llvm.failure(0, "invalid vector splat"),
+                failure(0, "invalid vector splat"),
                 LlvmNumeric.width(LlvmAbi.result(f))
             )?;
             repr := LlvmAbi.out(f);
-            v := Llvm.line(
+            v := line(
                 code,
                 ["%lane = insertelement ", repr, " poison, ", LlvmAbi.repr(f, 0), " %x, i32 0"]
             );
-            result := Llvm.line(
+            result := line(
                 v,
                 [
                     "%v = shufflevector ",
@@ -68,26 +60,19 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     " x i32> zeroinitializer"
                 ]
             );
-            Ok(LlvmAbi.ret(f, result, "%v"))
+            Ok(ret(f, result, "%v"))
         },
         ("select") => Ok(
-            LlvmAbi.ret(
-                f,
-                Llvm.line(code, ["%v = select ", Text.join(", ", LlvmAbi.args(f))]),
-                "%v"
-            )
+            ret(f, line(code, ["%v = select ", Text.join(", ", LlvmAbi.args(f))]), "%v")
         ),
         ("load") => LlvmArrays.get(f, code),
         ("get") => LlvmArrays.get(f, code),
-        (s) if (Items.has(s, ["#graph.wrap", "#graph.key", "#graph.unpack", "#graph.parts"])) => Ok(
-            LlvmAbi.ret(f, code, "%x")
+        (s) if (contains(s, ["#graph.wrap", "#graph.key", "#graph.unpack", "#graph.parts"])) => Ok(
+            ret(f, code, "%x")
         ),
         ("#graph.emptyArray") => {
-            (next, alloc) := Llvm.require(
-                code,
-                Llvm.ArrayNew(LlvmArrays.element(LlvmAbi.result(f))?)
-            );
-            Ok(LlvmAbi.ret(f, Llvm.line(next, ["%xs = call ptr @", alloc, "(i64 0)"]), "%xs"))
+            (next, alloc) := require(code, Llvm.ArrayNew(LlvmArrays.element(LlvmAbi.result(f))?));
+            Ok(ret(f, line(next, ["%xs = call ptr @", alloc, "(i64 0)"]), "%xs"))
         },
         ("#graph.size") => LlvmArrays.count(f, code),
         ("#graph.append") => LlvmArrays.append(f, code),
@@ -100,18 +85,18 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         ("Array.size") => LlvmArrays.count(f, code),
         ("Text.byteLength") => LlvmArrays.count(f, code),
         ("push") => {
-            (next, push) := Llvm.require(code, Llvm.Push(LlvmAbi.input(f, 1)));
+            (next, push) := require(code, Llvm.Push(input(f, 1)));
             Ok(
-                LlvmAbi.ret(
+                ret(
                     f,
-                    Llvm.line(next, ["call {} @", push, "(", Text.join(", ", LlvmAbi.args(f)), ")"]),
+                    line(next, ["call {} @", push, "(", Text.join(", ", LlvmAbi.args(f)), ")"]),
                     "zeroinitializer"
                 )
             )
         },
         ("buildArray") => {
             t := LlvmArrays.element(LlvmAbi.result(f))?;
-            (next, alloc) := Llvm.require(code, Llvm.ArrayNew(t));
+            (next, alloc) := require(code, Llvm.ArrayNew(t));
             start := Llvm.emit(
                 next,
                 [
@@ -121,9 +106,9 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 ]
             );
             fill := LlvmCalls.apply(start, "%fill", "{}", "%x", "ptr %slot");
-            Ok(LlvmAbi.ret(f, Llvm.line(fill, ["%array = load ptr, ptr %slot"]), "%array"))
+            Ok(ret(f, line(fill, ["%array = load ptr, ptr %slot"]), "%array"))
         },
-        (key) => Err(Llvm.failure(0, Text.concat(["unknown native operation ", key]))),
+        (key) => Err(failure(0, Text.concat(["unknown native operation ", key]))),
     }(LlvmAbi.name(f)),
 }
 
@@ -137,21 +122,21 @@ pub requiresOs :: Text -> bool {
 body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         key := LlvmAbi.name(f);
-        world := Llvm.world(LlvmAbi.context(f));
+        world := Llvm.world(context(f));
         match {
             (Some(Catalog.Symbol(d, node, _))) if (
                 Tree.form(node) == Tree.Foreign && Library.origin(d) == Library.User
             ) => LlvmBoundary.imported(f, code, node),
             (Some(sym)) if (Tree.form(Catalog.node(sym)) == Tree.Variant) => {
                 built := LlvmAbi.variant(f, code, "%data", LlvmAbi.result(f), key, LlvmAbi.args(f))?;
-                Ok(LlvmAbi.ret(f, built, "%data"))
+                Ok(ret(f, built, "%data"))
             },
-            (_) if (Llvm.bare(LlvmAbi.context(f)) && requiresOs(key)) => Err(
+            (_) if (Llvm.bare(context(f)) && requiresOs(key)) => Err(
                 Ir.Invalid(0, Text.concat([key, " requires an operating system target"]))
             ),
             (_) if (Text.startsWith("Int.", key)) => LlvmInteger.emit(f, code),
             (_) if (Library.numeric(key)) => LlvmNumeric.emit(f, code),
-            (_) if (Items.has(key, ["show", "print", "println", "trace"])) => display(f, code),
+            (_) if (contains(key, ["show", "print", "println", "trace"])) => display(f, code),
             (_) if (LlvmSystem.action(key) != None) => LlvmSystem.system(
                 f,
                 code,
@@ -181,9 +166,9 @@ pub emit :: LlvmAbi.Mode -> Llvm.Context -> Llvm.Code -> Text -> Ir.Callee -> us
     (ownership, ctx, code, label, Ir.Callee(name, sig, mode), n) => {
         key := Ir.target(Ir.Callee(name, sig, mode)) orelse name;
         (args, out, _) := Ty.split(sig, n);
-        _ := Shape.ensure(0, "wrong intrinsic arity", Array.size(args) == n)?;
-        f := LlvmAbi.withMode(ownership, LlvmAbi.create(ctx, label, key, args, out)?);
-        init := LlvmAbi.open(f, code);
+        _ := Shape.ensure(0, "wrong intrinsic arity", size(args) == n)?;
+        f := LlvmAbi.withMode(ownership, create(ctx, label, key, args, out)?);
+        init := open(f, code);
         end := match {
             (Ir.Dynamic(proto)) => LlvmDynamic.dispatch(f, init, proto),
             (_) => body(f, init),

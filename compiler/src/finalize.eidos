@@ -1,3 +1,5 @@
+use Solve.resolve;
+
 // A generalized local may be used at several types. Propagate type
 // information back to the literal through each alias, without equating
 // independent instantiations.
@@ -6,13 +8,10 @@ Evidence :: union { Evidence(Array(usize), Dict.Map(usize, Array(Ty.Type))) }
 collect :: Solve.Solver -> Evidence -> Typing.Fact -> Evidence {
     (s, Evidence(known, uses), Typing.Instance(i, v)) => {
         xs := Dict.get(uses, i) orelse [];
-        Evidence(known, Dict.insert(uses, i, Array.append(xs, Solve.resolve(s, v))))
+        Evidence(known, Dict.insert(uses, i, xs.append(resolve(s, v))))
     },
     (s, Evidence(known, uses), Typing.Explicit(expected, actual)) => {
-        bound := Items.diff(
-            Ty.variables(Solve.resolve(s, actual)),
-            Ty.variables(Solve.resolve(s, expected))
-        );
+        bound := Items.diff(Ty.variables(resolve(s, actual)), Ty.variables(resolve(s, expected)));
         Evidence(Items.concat(known, bound), uses)
     },
     (_, state, _) => state,
@@ -24,16 +23,13 @@ knownVar :: (Array(usize), Dict.Map(usize, Ty.Type)) -> (usize, Array(Ty.Type)) 
 ) {
     ((known, unique), (i, uses)) => {
         first := Ty.rename(unique, Array.get(uses, 0) orelse Ty.Hole);
-        same := Array.isEmpty(Ty.variables(first)) && Array.all(
-            v => Ty.rename(unique, v) == first,
-            uses
-        );
+        same := isEmpty(Ty.variables(first)) && Array.all(v => Ty.rename(unique, v) == first, uses);
         types := match {
             (true) => Dict.insert(unique, i, first),
             (false) => unique,
         }(same);
         match {
-            (true) => (Array.append(known, i), types),
+            (true) => (known.append(i), types),
             (false) => (known, types),
         }(Items.subset(Ty.variables(Ty.Tuple(uses)), known))
     },
@@ -41,8 +37,8 @@ knownVar :: (Array(usize), Dict.Map(usize, Ty.Type)) -> (usize, Array(Ty.Type)) 
 
 // Only polymorphic uses with a unique concrete instance need substitution.
 resolved :: Solve.Solver -> Dict.Map(usize, Ty.Type) -> Ty.Type -> Ty.Type {
-    (s, unique, t) if (Dict.isEmpty(unique)) => Solve.resolve(s, t),
-    (s, unique, t) => Solve.resolve(s, Ty.rename(unique, Solve.resolve(s, t))),
+    (s, unique, t) if (Dict.isEmpty(unique)) => resolve(s, t),
+    (s, unique, t) => resolve(s, Ty.rename(unique, resolve(s, t))),
 }
 
 verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Type) -> Array(
@@ -65,20 +61,20 @@ verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Typ
     (scope, s, _, _, out, Typing.Propagated(node, t)) => match {
         (root) if (root == "Option" || root == "Result") => Ok(out),
         (_) => Err(Typing.fail(scope, node, "E305", "? requires Option or Result")),
-    }(Ty.root(Solve.resolve(s, t))),
+    }(Ty.root(resolve(s, t))),
     (scope, s, _, unique, out, Typing.Fact(start, end, kind, t)) => {
         ty := resolved(s, unique, t);
         node := Tree.Node(kind, start, end, "", []);
         match {
             (_) if (
                 (Ty.root(ty) == "Simd" || Ty.root(ty) == "Mask") && Ty.variable(
-                    Array.get(Array.reverse(Ty.arguments(ty)), 0) orelse Ty.Hole
+                    Array.get(reverse(Ty.arguments(ty)), 0) orelse Ty.Hole
                 )
             ) => Err(Typing.fail(scope, node, "E301", "vector width must be known at compile time")),
-            (_) => Ok(Array.append(out, Typing.Fact(start, end, kind, ty))),
+            (_) => Ok(out.append(Typing.Fact(start, end, kind, ty))),
         }(kind)
     },
-    (_, _, _, _, out, Typing.Unreachable(at)) => Ok(Array.append(out, Typing.Unreachable(at))),
+    (_, _, _, _, out, Typing.Unreachable(at)) => Ok(out.append(Typing.Unreachable(at))),
     (_, _, _, _, out, _) => Ok(out),
 }
 
@@ -94,11 +90,7 @@ pub check :: Typing.Scope -> Solve.Solver -> Tree.Node -> Ty.Type -> bool -> Arr
         }(declared);
         match {
             (Evidence(base, uses)) => {
-                (known, unique) := fold(
-                    knownVar,
-                    (base, Dict.empty()),
-                    Array.reverse(Dict.entries(uses))
-                );
+                (known, unique) := fold(knownVar, (base, Dict.empty()), reverse(Dict.entries(uses)));
                 Array.tryFold(verify(scope, s, known, unique), [], facts)
             },
         }(fold(collect(s), Evidence(Ty.variables(visible), Dict.empty()), facts))

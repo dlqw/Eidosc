@@ -94,7 +94,7 @@ execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Er
                     (Actions.Done(v)) => Ok(
                         Next(next, Run(Frame.write(cursor, dst, unused, v)), stack)
                     ),
-                    (_) if (i + 1 == Array.size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
+                    (_) if (i + 1 == size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
                         Next(next, Act(action), stack)
                     ),
                     (_) => Ok(Next(next, Act(action), push(stack, Store(cursor, dst, unused)))),

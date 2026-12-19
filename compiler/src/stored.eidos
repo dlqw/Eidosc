@@ -1,3 +1,5 @@
+use Array.{any, flatMap, tryFold};
+
 // Assign slots only to arguments of kind Type, including those inside
 // partially applied constructors. Iterate until every stored slot is known.
 Shape :: union { Shape(Kind.Kind, Ty.Type, Array(Ty.Type)) }
@@ -12,7 +14,7 @@ shape :: Catalog.World -> Array(Ty.Type) -> Ty.Type -> Result(Error, (Ty.Type, A
         match {
             (None) => Err(UnknownHead),
             (Some(k)) => {
-                result := Array.tryFold(add(world), Shape(k, Ty.Name(name), items), Ty.arguments(t))?;
+                result := tryFold(add(world), Shape(k, Ty.Name(name), items), arguments(t))?;
                 match {
                     (Shape(_, key, args)) => Ok((key, args)),
                 }(result)
@@ -23,13 +25,13 @@ shape :: Catalog.World -> Array(Ty.Type) -> Ty.Type -> Result(Error, (Ty.Type, A
 
 add :: Catalog.World -> Shape -> Ty.Type -> Result(Error, Shape) {
     (_, Shape(Kind.Arrow(Kind.Type, r), head, args), x) => Ok(
-        Shape(r, Ty.apply(head, Ty.Var(Array.size(args))), Array.append(args, x))
+        Shape(r, Ty.apply(head, Ty.Var(Array.size(args))), args.append(x))
     ),
     (world, Shape(Kind.Arrow(Kind.Arrow(_, _), r), head, args), x) => {
         (key, items) := shape(world, args, x)?;
         Ok(Shape(r, Ty.apply(head, key), items))
     },
-    (_, Shape(Kind.Arrow(_, r), head, args), x) if (Array.isEmpty(Ty.variables(x))) => Ok(
+    (_, Shape(Kind.Arrow(_, r), head, args), x) if (isEmpty(Ty.variables(x))) => Ok(
         Shape(r, Ty.apply(head, x), args)
     ),
     (_, _, _) => Err(UnknownHead),
@@ -52,8 +54,8 @@ useSlot :: Graph -> Ty.Type -> usize -> Graph {
         (_, slots) := Dict.get(table, name) orelse (owner, []);
         match {
             (true) => Graph(table, changed),
-            (false) => Graph(Dict.insert(table, name, (owner, Array.append(slots, i))), true),
-        }(Items.has(i, slots))
+            (false) => Graph(Dict.insert(table, name, (owner, slots.append(i))), true),
+        }(contains(i, slots))
     },
 }
 
@@ -63,10 +65,10 @@ select :: Array(Ty.Type) -> Array(usize) -> Array(Ty.Type) {
 
 visit :: Catalog.World -> Ty.Type -> Graph -> Ty.Type -> Result(Error, Graph) {
     (_, owner, g, Ty.Var(i)) => Ok(useSlot(g, owner, i)),
-    (world, owner, g, Ty.Tuple(xs)) => Array.tryFold(visit(world, owner), g, xs),
+    (world, owner, g, Ty.Tuple(xs)) => tryFold(visit(world, owner), g, xs),
     (world, owner, g, Ty.Apply(Ty.Name("Array"), x)) => visit(world, owner, g, x),
     (_, _, g, t) if (
-        Constraints.integer(t) || Constraints.floating(t) || Items.has(
+        Constraints.integer(t) || Constraints.floating(t) || contains(
             Ty.root(t),
             ["bool", "Text", "Mask", "Simd", "NodeId"]
         )
@@ -75,7 +77,7 @@ visit :: Catalog.World -> Ty.Type -> Graph -> Ty.Type -> Result(Error, Graph) {
         (Some(_)) => {
             (key, args) := shape(world, [], t)?;
             (next, indices) := register(g, key)?;
-            Array.tryFold(visit(world, owner), next, select(args, indices))
+            tryFold(visit(world, owner), next, select(args, indices))
         },
         (None) => Err(Unsupported(t)),
     }(Catalog.data(world, Ty.root(t))),
@@ -85,8 +87,8 @@ process :: Catalog.World -> Graph -> (Ty.Type, Array(usize)) -> Result(Error, Gr
     (world, g, (owner, _)) => match {
         (Some(d)) => {
             variants := Tree.variants(Library.node(d));
-            items := Array.flatMap(Constraints.fields(d, owner), variants);
-            Array.tryFold(visit(world, owner), g, items)
+            items := flatMap(Constraints.fields(d, owner), variants);
+            tryFold(visit(world, owner), g, items)
         },
         (None) => Err(UnknownHead),
     }(Catalog.data(world, Ty.root(owner))),
@@ -96,7 +98,7 @@ process :: Catalog.World -> Graph -> (Ty.Type, Array(usize)) -> Result(Error, Gr
 saturate :: Catalog.World -> Graph -> Result(Error, Graph) {
     (_, Graph(table, false)) => Ok(Graph(table, false)),
     (world, Graph(table, true)) => {
-        next := Array.tryFold(process(world), Graph(table, false), Dict.values(table))?;
+        next := tryFold(process(world), Graph(table, false), Dict.values(table))?;
         saturate(world, next)
     },
 }
@@ -123,11 +125,8 @@ pub limited :: Ty.Type -> bool {
 
 growth :: Ty.Type -> Ty.Type -> bool {
     (root, t) if (Ty.root(root) == Ty.root(t) && root != t) => {
-        args := Ty.arguments(root);
-        Array.any(
-            x => Items.has(x, args) == false && Array.any(a => Ty.contains(a, x), args),
-            Ty.arguments(t)
-        )
+        args := arguments(root);
+        any(x => contains(x, args) == false && any(a => Ty.contains(a, x), args), arguments(t))
     },
     (_, _) => false,
 }
@@ -136,7 +135,7 @@ growth :: Ty.Type -> Ty.Type -> bool {
 walk :: Catalog.World -> Ty.Type -> List(Ty.Type) -> Array(Ty.Type) -> Result(Error, bool) {
     (_, _, Nil, _) => Ok(false),
     (_, _, Cons(t, _), _) if (limited(t)) => Err(Limit),
-    (world, root, Cons(t, rest), seen) if (Items.has(t, seen)) => walk(world, root, rest, seen),
+    (world, root, Cons(t, rest), seen) if (contains(t, seen)) => walk(world, root, rest, seen),
     (_, root, Cons(t, _), _) if (growth(root, t)) => Ok(true),
     (world, root, Cons(t, rest), seen) => {
         children := match {
@@ -144,16 +143,11 @@ walk :: Catalog.World -> Ty.Type -> List(Ty.Type) -> Array(Ty.Type) -> Result(Er
             (Ty.Apply(Ty.Name("Array"), x), _) => [x],
             (_, Some(d)) => {
                 variants := Tree.variants(Library.node(d));
-                Array.flatMap(Constraints.fields(d, t), variants)
+                flatMap(Constraints.fields(d, t), variants)
             },
             (_, None) => [],
         }(t, Catalog.data(world, Ty.root(t)));
-        walk(
-            world,
-            root,
-            fold(fn(stack, x) { Cons(x, stack) }, rest, children),
-            Array.append(seen, t)
-        )
+        walk(world, root, fold(fn(stack, x) { Cons(x, stack) }, rest, children), seen.append(t))
     },
 }
 

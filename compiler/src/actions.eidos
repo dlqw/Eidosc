@@ -1,7 +1,7 @@
 pub Action :: union { Done(Value.Data), Call(Eval.Site, Value.Target, Array(Value.Data)) }
 
 pub apply :: Eval.Site -> Value.Data -> Value.Data -> Result(Eval.Error, Action) {
-    (site, Value.Function(target, held), arg) => Ok(Call(site, target, Array.append(held, arg))),
+    (site, Value.Function(target, held), arg) => Ok(Call(site, target, held.append(arg))),
     (site, _, _) => Err(Eval.fault(site, "expected a function")),
 }
 
@@ -30,7 +30,7 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
         first := Value.at(args, 0);
         second := Value.at(args, 1);
         t := Frame.ty(code, dst);
-        source := Frame.ty(code, Ir.reg(Array.get(operands, 0) orelse Ir.Take(0)));
+        source := Frame.ty(code, Ir.reg(operands.at(0) orelse Ir.Take(0)));
         match {
             (Ir.Literal(text)) => {
                 amount := match {
@@ -61,7 +61,7 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
             ),
             (Ir.Apply) => Ok((state, apply(site, first, second)?)),
             (Ir.Direct(c)) => Ok(
-                (state, Call(site, Value.Global(specialize(code, c), Array.size(args)), args))
+                (state, Call(site, Value.Global(specialize(code, c), size(args)), args))
             ),
             (Ir.Partial(c)) => {
                 callee := specialize(code, c);
@@ -84,7 +84,7 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
                     Eval.fault(site, "missing invoked body"),
                     Dict.get(Ir.bodies(Eval.program(ctx)), key)
                 )?;
-                n := Array.size(args) - Ir.arity(child);
+                n := size(args) - Ir.arity(child);
                 types := map(v => Frame.ty(code, Ir.reg(v)), Array.take(n, operands));
                 target := lifted(ctx, site, code, key, Array.take(n, args), types)?;
                 Ok((state, Call(site, target, Array.drop(n, args))))

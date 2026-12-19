@@ -2,7 +2,7 @@
 // to the last managed field. Count non-tail edges since the first visit.
 scalar :: Array(Ty.Bound) -> Ty.Type -> bool {
     (bounds, t) => Array.any(
-        b => Ty.target(b) == t && Items.has(
+        b => Ty.target(b) == t && contains(
             Ty.className(b),
             ["Ordered", "Num", "Integer", "ScalarInteger", "Floating"]
         ),
@@ -16,7 +16,7 @@ variant :: Layout.Context -> Array(Ty.Bound) -> Dict.Map(Text, usize) -> usize -
         Array.any(
             match {
                 ((i, t)) => {
-                    tail := i + 1 == Array.size(fields) && Layout.managed(layout, parent) && Layout.managed(
+                    tail := i + 1 == size(fields) && Layout.managed(layout, parent) && Layout.managed(
                         layout,
                         t
                     );
@@ -34,16 +34,17 @@ variant :: Layout.Context -> Array(Ty.Bound) -> Dict.Map(Text, usize) -> usize -
 
 walk :: Layout.Context -> Array(Ty.Bound) -> Dict.Map(Text, usize) -> usize -> Ty.Type -> bool {
     (_, _, _, _, t) if (Stored.limited(t)) => true,
-    (_, bounds, _, _, t) if (
-        Ty.root(t) == "" && t != Ty.unit() && (Ty.variable(t) || Ty.arguments(t) != [])
-    ) => scalar(bounds, t) == false,
+    (_, bounds, _, _, t) if (root(t) == "" && t != Ty.unit() && (variable(t) || arguments(t) != [])) => scalar(
+        bounds,
+        t
+    ) == false,
     (layout, bounds, seen, n, Ty.Tuple(xs)) => Array.any(walk(layout, bounds, seen, n + 1), xs),
     (layout, bounds, seen, n, Ty.Apply(Ty.Name("Array"), x)) => walk(layout, bounds, seen, n + 1, x),
     (layout, bounds, seen, n, t) => match {
         (None) => false,
         (Some(d)) => {
             key := match {
-                (true) => Ty.root(t),
+                (true) => root(t),
                 (false) => Ty.render(t),
             }(Layout.recursive(layout, t));
             match {
@@ -54,7 +55,7 @@ walk :: Layout.Context -> Array(Ty.Bound) -> Dict.Map(Text, usize) -> usize -> T
                 ),
             }(Dict.get(seen, key))
         },
-    }(Catalog.data(Layout.world(layout), Ty.root(t))),
+    }(Catalog.data(Layout.world(layout), root(t))),
 }
 
 pub required :: Layout.Context -> Array(Ty.Bound) -> Ty.Type -> bool {

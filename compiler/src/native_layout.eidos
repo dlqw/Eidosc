@@ -49,7 +49,7 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
             ("Mask") => Ty.Name("bool"),
             (_) => Array.get(xs, 0) orelse Ty.Hole,
         }(Ty.root(t));
-        number := Ty.root(Array.get(Array.reverse(xs), 0) orelse Ty.Hole);
+        number := Ty.root(Array.get(reverse(xs), 0) orelse Ty.Hole);
         width := parseInt(number) orelse 0;
         _ := Shape.ensure(at, "invalid SIMD width", width > 0 && width <= 1024)?;
         item := resolve(ctx, at, path, elem)?;
@@ -80,12 +80,12 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
 }
 
 resolve :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
-    (_, _, _, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Ok(
+    (_, _, _, t) if (isArrow(t) || root(t) == "dyn") => Ok(
         Layout.Product([Layout.Pointer, Layout.Pointer])
     ),
     (ctx, _, _, t) if (
-        Layout.managed(Storage.of(ctx), t) || Items.has(
-            Ty.root(t),
+        Layout.managed(Storage.of(ctx), t) || contains(
+            root(t),
             ["Builder", "File.Reader", "File.Writer"]
         )
     ) => Ok(Layout.Pointer),
@@ -94,7 +94,7 @@ resolve :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Err
         _ := Shape.ensure(
             at,
             "recursive native layout",
-            Set.size(path) < 128 && Set.contains(path, id) == false
+            size(path) < 128 && Set.contains(path, id) == false
         )?;
         inline(ctx, at, Set.insert(path, id), t)
     },

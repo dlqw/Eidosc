@@ -1,3 +1,7 @@
+use Array.{filterMap, take, tryFold};
+
+use Catalog.{decl, has, node};
+
 // Discover concrete functions from their uses. Register the symbol before
 // walking its body so a recursive call always finds an existing definition.
 pub Instance :: union { Instance(Text, Ty.Type, Array(Ty.Type)) }
@@ -9,9 +13,7 @@ pub Plan :: union { Plan(Ir.Module, Dict.Map(Text, Text), Array(Definition), Ada
 Pending :: union { Pending(Dict.Map(Text, Text), List((Text, Instance))) }
 
 pub id :: Instance -> Text {
-    (Instance(key, sig, env)) => Text.concat(
-        [key, "|", Adapters.key(Ty.Tuple(Array.append(env, sig)))]
-    ),
+    (Instance(key, sig, env)) => Text.concat([key, "|", Adapters.key(Ty.Tuple(env.append(sig)))]),
 }
 
 pub symbol :: Plan -> usize -> Instance -> Result(Ir.Error, Text) {
@@ -38,8 +40,8 @@ pub staticCall :: Ir.Module -> Ir.Callee -> Option(Instance) {
         target := Ir.target(Ir.Callee(name, sig, mode))?;
         key := match {
             (Some(sym)) if (
-                Text.startsWith("Graph.", target) && Library.origin(Catalog.decl(sym)) == Library.Builtin
-            ) => Text.concat(["#graph.", Tree.value(Catalog.node(sym))]),
+                Text.startsWith("Graph.", target) && Library.origin(decl(sym)) == Library.Builtin
+            ) => Text.concat(["#graph.", Tree.value(node(sym))]),
             (_) => target,
         }(Catalog.get(Ir.world(m), target));
         Some(Instance(key, sig, []))
@@ -59,7 +61,7 @@ enqueue :: Ir.Module -> usize -> Pending -> Instance -> Result(Ir.Error, Pending
         match {
             (true) => Ok(Pending(symbols, todo)),
             (false) => {
-                symbol := Text.concat(["native.", show(Dict.size(symbols))]);
+                symbol := Text.concat(["native.", show(size(symbols))]);
                 Ok(Pending(Dict.insert(symbols, name, symbol), Cons((symbol, instance), todo)))
             },
         }(Dict.contains(Ir.bodies(m), key) == false || Dict.contains(symbols, name))
@@ -81,7 +83,7 @@ discover :: Ir.Module -> Ir.Body -> Pending -> Ir.Instruction -> Result(Ir.Error
                 RankPrefix.target(Ir.world(m), at, name),
                 RankPrefix.leaves(sig)
             )?;
-            Array.tryFold(callee(m, at), queue, targets)
+            tryFold(callee(m, at), queue, targets)
         },
         (Ir.Partial(c)) => callee(m, at, queue, c),
         (Ir.Closure(key)) => enqueue(m, at, queue, closure(body, key, dst, xs)),
@@ -90,11 +92,11 @@ discover :: Ir.Module -> Ir.Body -> Pending -> Ir.Instruction -> Result(Ir.Error
                 Ir.Invalid(at, "missing local body"),
                 Dict.get(Ir.bodies(m), key)
             )?;
-            n := Array.size(xs) - Ir.arity(inner);
+            n := size(xs) - Ir.arity(inner);
             types := map(x => Ir.ty(body, Ir.reg(x)), xs);
-            enqueue(m, at, queue, Instance(key, sig, Array.take(n, types)))
+            enqueue(m, at, queue, Instance(key, sig, take(n, types)))
         },
-        (Ir.Pack(Ir.Dictionary(_, _, slots))) => Array.tryFold(
+        (Ir.Pack(Ir.Dictionary(_, _, slots))) => tryFold(
             match {
                 (q, (_, method)) => callee(m, at, q, method),
             },
@@ -124,13 +126,13 @@ walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> R
             Result.andThen(Rank.lower(compact, m, table), Specialize.body(m, raw, sig, env))
         )?;
         b := ListPipeline.lower(m, lowered);
-        next := Array.tryFold(
-            fn(q, block) { Array.tryFold(discover(m, b), q, Ir.code(block)) },
+        next := tryFold(
+            fn(q, block) { tryFold(discover(m, b), q, Ir.code(block)) },
             Pending(symbols, rest),
             Ir.blocks(b)
         )?;
         item := Definition(symbol, Instance(name, sig, env), b);
-        walk(compact, m, newTable, next, Array.append(defs, item))
+        walk(compact, m, newTable, next, defs.append(item))
     },
 }
 
@@ -141,7 +143,7 @@ plan :: bool -> Ir.Module -> Array(Instance) -> Adapters.Table -> usize -> Resul
     (_, _, _, _, 0) => Err(Ir.Invalid(0, "polymorphic adapter planning did not converge")),
     (compact, m, roots, table, left) => {
         initial := Pending(Dict.empty(), Nil);
-        queue := Array.tryFold(enqueue(m, 0), initial, roots)?;
+        queue := tryFold(enqueue(m, 0), initial, roots)?;
         result := walk(compact, m, table, queue, [])?;
         next := tables(result);
         match {
@@ -165,40 +167,32 @@ pub build :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
 }
 
 pub exports :: Ir.Module -> Array(Instance) {
-    (m) => Array.filterMap(
+    (m) => filterMap(
         match {
             ((k, b)) => match {
-                (Some(sym)) if (Catalog.has(Catalog.node(sym), "export")) => Some(
-                    Instance(k, Ir.signature(b), [])
-                ),
+                (Some(sym)) if (has(node(sym), "export")) => Some(Instance(k, Ir.signature(b), [])),
                 (_) => None,
-            }(Catalog.get(Ir.world(m), k)),
+            }(Catalog.get(world(m), k)),
         },
-        Dict.entries(Ir.bodies(m))
+        Dict.entries(bodies(m))
     ),
 }
 
 publicFunctions :: Ir.Module -> Array(Instance) {
-    (m) => Array.filterMap(
+    (m) => filterMap(
         match {
             ((k, b)) => match {
                 (Some(sym)) if (
-                    Library.origin(Catalog.decl(sym)) == Library.User && (
-                        Library.has(Tree.Public, Catalog.node(sym)) || Catalog.has(
-                            Catalog.node(sym),
-                            "requireSimd"
-                        )
-                    ) && Catalog.has(Catalog.node(sym), "export") == false && Catalog.has(
-                        Catalog.node(sym),
-                        "host"
-                    ) == false && Array.isEmpty(Ty.parameters(Ir.signature(b))) && Array.isEmpty(
-                        Ty.variables(Ir.signature(b))
-                    )
+                    Library.origin(decl(sym)) == Library.User && (
+                        Library.has(Tree.Public, node(sym)) || has(node(sym), "requireSimd")
+                    ) && has(node(sym), "export") == false && has(node(sym), "host") == false && isEmpty(
+                        Ty.parameters(Ir.signature(b))
+                    ) && isEmpty(Ty.variables(Ir.signature(b)))
                 ) => Some(Instance(k, Ir.signature(b), [])),
                 (_) => None,
-            }(Catalog.get(Ir.world(m), k)),
+            }(Catalog.get(world(m), k)),
         },
-        Dict.entries(Ir.bodies(m))
+        Dict.entries(bodies(m))
     ),
 }
 
@@ -211,7 +205,7 @@ pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
         plan := build(m, Items.concat(base, extra))?;
         match {
             (Plan(program, table, defs, adapters)) => {
-                (symbols, _) := Array.tryFold(
+                (symbols, _) := tryFold(
                     match {
                         ((map, used), Instance(k, sig, env)) => {
                             label := Text.concat(["ed_", Text.replace(".", "__", k)]);
@@ -251,7 +245,7 @@ pub mainEntry :: Ir.Module -> Text -> Result(Ir.Error, (Plan, Instance)) {
     (m, key) => {
         main := Option.toResult(
             Ir.Invalid(0, Text.concat(["missing entry function ", key])),
-            Dict.get(Ir.bodies(m), key)
+            Dict.get(bodies(m), key)
         )?;
         (args, _, _) := Ty.split(Ir.signature(main), Ir.arity(main));
         _ := Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;

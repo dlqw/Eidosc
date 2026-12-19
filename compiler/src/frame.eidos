@@ -51,7 +51,7 @@ pub take :: Eval.Site -> Slots -> Array(Ir.Operand) -> Result(
         match {
             ((prev, xs), v) => {
                 (next, item) := read(site, prev, v)?;
-                Ok((next, Array.append(xs, item)))
+                Ok((next, xs.append(item)))
             },
         },
         (s, []),
@@ -96,7 +96,7 @@ pub start :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Array(
                 _ => Eval.fault(site, Text.concat(["cannot instantiate ", key])),
                 Bindings.matchBody(b, sig, types)
             ),
-        }(Ir.signature(b) == sig && Array.isEmpty(types))?;
+        }(signature(b) == sig && isEmpty(types))?;
         Ok(enter(Code(key, b, env), 0, Slots(Dict.empty()), args))
     },
 }

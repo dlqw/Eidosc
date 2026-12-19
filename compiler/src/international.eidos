@@ -6,7 +6,7 @@ find :: Array(Text) -> usize -> Text -> usize {
         (None) => 0,
         (Some(name)) if (name == key) => i + 1,
         (_) => find(names, i + 1, key),
-    }(Array.get(names, i)),
+    }(names.at(i)),
 }
 
 zone :: Text -> usize {

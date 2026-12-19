@@ -11,7 +11,7 @@ pub world :: Context -> Catalog.World {
 }
 
 pub open :: Context -> bool {
-    (Context(_, table)) => Array.isEmpty(Adapters.entries(table)) == false,
+    (Context(_, table)) => isEmpty(Adapters.entries(table)) == false,
 }
 
 pub slots :: Context -> Ty.Type -> Array(Ty.Type) {
@@ -46,7 +46,7 @@ pub graph :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
 
 pub tag :: Context -> usize -> Ty.Type -> Text -> Result(Ir.Error, usize) {
     (ctx, at, t, key) => {
-        d := Option.toResult(Ir.Invalid(at, "unknown union"), Catalog.data(world(ctx), Ty.root(t)))?;
+        d := Option.toResult(Ir.Invalid(at, "unknown union"), Catalog.data(world(ctx), root(t)))?;
         names := map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), Layout.variants(d));
         Option.toResult(
             Ir.Invalid(at, Text.concat(["unknown variant ", key])),
@@ -69,7 +69,7 @@ pub tag :: Context -> usize -> Ty.Type -> Text -> Result(Ir.Error, usize) {
 // they share parameters with the owner. A phantom parameter does not.
 stored :: Context -> Adapters.Table -> Ty.Type -> Array((Ty.Type, Array(Ty.Type))) {
     (ctx, table, t) => {
-        vars := Ty.variables(t);
+        vars := variables(t);
         body := Ty.transform(
             match {
                 (Ty.Arrow(_, _, _)) => Some(Ty.unit()),
@@ -103,13 +103,13 @@ stored :: Context -> Adapters.Table -> Ty.Type -> Array((Ty.Type, Array(Ty.Type)
                 ),
                 (_) => candidates,
             }(Conversions.analyze(ctx, 0, None, t, t)),
-        }(Array.isEmpty(candidates))
+        }(isEmpty(candidates))
     },
 }
 
 quantified :: Context -> Ty.Type -> bool {
     (ctx, t) => match {
-        (Ok(Conversions.ShapeInfo(_, items, _, deferred))) => deferred || Array.isEmpty(items) == false,
+        (Ok(Conversions.ShapeInfo(_, items, _, deferred))) => deferred || isEmpty(items) == false,
         (_) => false,
     }(Conversions.analyze(ctx, 0, None, t, t)),
 }
@@ -128,7 +128,7 @@ pub physical :: Context -> Adapters.Table -> Ty.Type -> Ty.Type {
     (ctx, table, Ty.Apply(head, arg)) => {
         t := Ty.Apply(head, arg);
         match {
-            (Some(_)) if (open(ctx) || Array.isEmpty(Adapters.entries(table)) == false) => match {
+            (Some(_)) if (open(ctx) || isEmpty(Adapters.entries(table)) == false) => match {
                 (true) => t,
                 (false) => {
                     fields := stored(ctx, table, t);
@@ -136,9 +136,9 @@ pub physical :: Context -> Adapters.Table -> Ty.Type -> Ty.Type {
                     match {
                         (true) => Ty.Apply(repr, Adapters.seal(t, fields)),
                         (false) => repr,
-                    }(Array.isEmpty(fields) == false || (open(ctx) && quantified(ctx, t)))
+                    }(isEmpty(fields) == false || (open(ctx) && quantified(ctx, t)))
                 },
-            }(Array.isEmpty(Ty.variables(t))),
+            }(isEmpty(Ty.variables(t))),
             (_) => Ty.apply(physical(ctx, table, head), physical(ctx, table, arg)),
         }(Catalog.data(world(ctx), Ty.root(t)))
     },
@@ -176,7 +176,7 @@ pub compact :: Ty.Type -> bool {
 pub payload :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
     (ctx, at, t) => {
         missing := Ir.Invalid(at, Text.concat(["no layout for ", Ty.render(t)]));
-        d := Option.toResult(missing, Catalog.data(world(ctx), Ty.root(t)))?;
+        d := Option.toResult(missing, Catalog.data(world(ctx), root(t)))?;
         cases := map(
             fn(v) {
                 slot := Ty.Tuple(fields(ctx, d, t, v));

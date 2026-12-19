@@ -1,3 +1,7 @@
+use Array.{any, tryFold, zip};
+
+use Ir.{bad, reg, start, ty};
+
 // Independent forward verification of the ownership plan. Tag evidence
 // survives only while its operand is live and every predecessor agrees.
 State :: union { State(Set.Set(usize), Dict.Map(usize, Text), Set.Set(usize)) }
@@ -17,7 +21,7 @@ useValue :: usize -> State -> Ir.Operand -> Result(Ir.Error, State) {
     (_, State(owned, tags, reuse), Ir.Dup(r)) if (Set.contains(owned, r)) => Ok(
         State(owned, tags, reuse)
     ),
-    (at, state, value) => release(at, state, Ir.reg(value)),
+    (at, state, value) => release(at, state, reg(value)),
 }
 
 finish :: usize -> State -> Result(Ir.Error, ()) {
@@ -46,7 +50,7 @@ tagged :: State -> Ir.Test -> usize -> State {
 
 joined :: usize -> State -> State -> Result(Ir.Error, State) {
     (_, State(left, a, _), State(right, b, _)) if (
-        Set.size(left) == Set.size(right) && Set.isSubset(left, right)
+        size(left) == size(right) && Set.isSubset(left, right)
     ) => Ok(State(left, Dict.filter(fn(k, v) { Dict.get(b, k) == Some(v) }, a), Set.empty())),
     (at, _, _) => Err(Ir.Invalid(at, "inconsistent ownership at join")),
 }
@@ -56,20 +60,20 @@ send :: Ir.Body -> Dict.Map(usize, State) -> State -> Ir.Edge -> Result(
     Dict.Map(usize, State)
 ) {
     (body, pending, state, Ir.Edge(id, args, drops)) => {
-        at := Ir.start(body);
+        at := start(body);
         params := Ir.params(Ir.block(body, id));
-        removed := Array.tryFold(release(at), state, drops)?;
-        next := Array.tryFold(useValue(at), removed, args)?;
+        removed := tryFold(release(at), state, drops)?;
+        next := tryFold(useValue(at), removed, args)?;
         match {
-            (_) if (Array.size(params) != Array.size(args)) => Err(
+            (_) if (size(params) != size(args)) => Err(
                 Ir.Invalid(at, "block argument count mismatch")
             ),
             (_) if (
-                Array.any(
+                any(
                     match {
-                        ((v, p)) => Ir.ty(body, Ir.reg(v)) != Ir.ty(body, p),
+                        ((v, p)) => ty(body, reg(v)) != ty(body, p),
                     },
-                    Array.zip(args, params)
+                    zip(args, params)
                 )
             ) => Err(Ir.Invalid(at, "block argument type mismatch")),
             (None) => Ok(Dict.insert(pending, id, next)),
@@ -82,33 +86,33 @@ terminate :: Ir.Body -> Dict.Map(usize, State) -> State -> Ir.End -> Result(
     Ir.Error,
     Dict.Map(usize, State)
 ) {
-    (body, _, _, Ir.Unset) => Err(Ir.bad(body, "missing terminator")),
+    (body, _, _, Ir.Unset) => Err(bad(body, "missing terminator")),
     (body, pending, state, Ir.Fail) => {
-        _ := finish(Ir.start(body), state)?;
+        _ := finish(start(body), state)?;
         Ok(pending)
     },
     (body, pending, state, Ir.Return(value)) => {
-        _ := finish(Ir.start(body), useValue(Ir.start(body), state, value)?)?;
+        _ := finish(start(body), useValue(start(body), state, value)?)?;
         Ok(pending)
     },
     (body, pending, state, Ir.Jump(edge)) => send(body, pending, clear(state), edge),
     (body, pending, state, Ir.Branch(test, value, yes, no)) => {
-        next := useValue(Ir.start(body), state, value)?;
-        left := send(body, pending, tagged(next, test, Ir.reg(value)), yes)?;
+        next := useValue(start(body), state, value)?;
+        left := send(body, pending, tagged(next, test, reg(value)), yes)?;
         send(body, left, clear(next), no)
     },
 }
 
 inspect :: usize -> State -> Ir.Op -> Array(Ir.Operand) -> Result(Ir.Error, State) {
     (at, State(owned, tags, reuse), Ir.Project(Some(tag), _), args) => match {
-        (Some(v)) if (Dict.get(tags, Ir.reg(v)) == Some(tag)) => Ok(
-            State(owned, tags, Set.insert(reuse, Ir.reg(v)))
+        (Some(v)) if (Dict.get(tags, reg(v)) == Some(tag)) => Ok(
+            State(owned, tags, Set.insert(reuse, reg(v)))
         ),
         (_) => Err(Ir.Invalid(at, "projection without a matching constructor test")),
     }(Array.get(args, 0)),
-    (at, State(_, _, reuse), Ir.Construct(_, Some(v)), _) if (
-        Set.contains(reuse, Ir.reg(v)) == false
-    ) => Err(Ir.Invalid(at, "invalid reuse candidate")),
+    (at, State(_, _, reuse), Ir.Construct(_, Some(v)), _) if (Set.contains(reuse, reg(v)) == false) => Err(
+        Ir.Invalid(at, "invalid reuse candidate")
+    ),
     (_, state, Ir.Direct(_), _) => Ok(clear(state)),
     (_, state, Ir.Invoke(_, _), _) => Ok(clear(state)),
     (_, state, Ir.Apply, _) => Ok(clear(state)),
@@ -118,7 +122,7 @@ inspect :: usize -> State -> Ir.Op -> Array(Ir.Operand) -> Result(Ir.Error, Stat
 step :: State -> Ir.Instruction -> Result(Ir.Error, State) {
     (state, Ir.Instruction(at, dst, op, args, unused)) => {
         before := inspect(at, state, op, args)?;
-        consumed := Array.tryFold(useValue(at), before, args)?;
+        consumed := tryFold(useValue(at), before, args)?;
         next := match {
             (Ir.Construct(_, Some(v))) => useValue(at, consumed, v),
             (_) => Ok(consumed),
@@ -132,19 +136,19 @@ step :: State -> Ir.Instruction -> Result(Ir.Error, State) {
 
 visit :: Ir.Body -> Dict.Map(usize, State) -> usize -> Result(Ir.Error, Dict.Map(usize, State)) {
     (body, pending, id) => match {
-        (None, Ir.Block(_, _, code, Ir.Fail)) if (Array.isEmpty(code)) => Ok(pending),
-        (None, _) => Err(Ir.bad(body, "unreachable executable block")),
+        (None, Ir.Block(_, _, code, Ir.Fail)) if (isEmpty(code)) => Ok(pending),
+        (None, _) => Err(bad(body, "unreachable executable block")),
         (Some(state), Ir.Block(params, discard, code, term)) => {
-            first := Array.tryFold(release(Ir.start(body)), fold(add, state, params), discard)?;
-            last := Array.tryFold(step, first, code)?;
+            first := tryFold(release(start(body)), fold(add, state, params), discard)?;
+            last := tryFold(step, first, code)?;
             terminate(body, Dict.remove(pending, id), last, term)
         },
     }(Dict.get(pending, id), Ir.block(body, id)),
 }
 
 define :: Ir.Body -> Set.Set(usize) -> usize -> Result(Ir.Error, Set.Set(usize)) {
-    (body, seen, r) if (Set.contains(seen, r) || Ty.contains(Ty.Hole, Ir.ty(body, r))) => Err(
-        Ir.bad(body, "invalid SSA definition")
+    (body, seen, r) if (Set.contains(seen, r) || Ty.contains(Ty.Hole, ty(body, r))) => Err(
+        bad(body, "invalid SSA definition")
     ),
     (_, seen, r) => Ok(Set.insert(seen, r)),
 }
@@ -152,7 +156,7 @@ define :: Ir.Body -> Set.Set(usize) -> usize -> Result(Ir.Error, Set.Set(usize))
 definitions :: Ir.Block -> Array(usize) {
     (Ir.Block(params, _, code, _)) => fold(
         match {
-            (xs, Ir.Instruction(_, dst, _, _, _)) => Array.append(xs, dst),
+            (xs, Ir.Instruction(_, dst, _, _, _)) => xs.append(dst),
         },
         params,
         code
@@ -165,8 +169,8 @@ pub verify :: Ir.Body -> Result(Ir.Error, ()) {
 
 pub ordered :: Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
     (body, order) => {
-        _ := Array.tryFold(define(body), Set.empty(), Array.flatMap(definitions, Ir.blocks(body)))?;
-        _ := Array.tryFold(visit(body), Dict.insert(Dict.empty(), 0, empty()), order)?;
+        _ := tryFold(define(body), Set.empty(), Array.flatMap(definitions, blocks(body)))?;
+        _ := tryFold(visit(body), Dict.insert(Dict.empty(), 0, empty()), order)?;
         Ok(())
     },
 }

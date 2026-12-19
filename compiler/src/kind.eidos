@@ -64,7 +64,7 @@ pub unify :: Solver -> Kind -> Kind -> Result(Text, Solver) {
 
 pub builtin :: Text -> Option(Kind) {
     (n) if (
-        Items.has(
+        contains(
             n,
             [
                 "Async.Shared",
@@ -80,7 +80,7 @@ pub builtin :: Text -> Option(Kind) {
     ("Simd") => Some(Arrow(Type, Arrow(Nat, Type))),
     (n) if (n == "Mask" || n == "Int" || n == "UInt") => Some(Arrow(Nat, Type)),
     (n) if (
-        Items.has(
+        contains(
             n,
             [
                 "bool",
@@ -111,17 +111,17 @@ pub builtin :: Text -> Option(Kind) {
 }
 
 pub child :: Tree.Node -> usize -> Tree.Node {
-    (node, i) => Array.get(Tree.parts(node), i) orelse Tree.Node(
+    (node, i) => Array.get(parts(node), i) orelse Tree.Node(
         Tree.TupleType,
-        Tree.start(node),
-        Tree.end(node),
+        start(node),
+        end(node),
         "",
         []
     ),
 }
 
 pub declared :: Tree.Node -> Kind {
-    (node) if (Tree.form(node) == Tree.KindArrow) => Arrow(
+    (node) if (form(node) == Tree.KindArrow) => Arrow(
         declared(child(node, 0)),
         declared(child(node, 1))
     ),
@@ -129,25 +129,25 @@ pub declared :: Tree.Node -> Kind {
         ("Nat") => Nat,
         ("Row") => Row,
         (_) => Type,
-    }(Tree.value(node)),
+    }(value(node)),
 }
 
 pub vector :: Tree.Node -> Result(Text, ()) {
     (node) => {
         head := Tree.value(child(node, 0));
-        args := Array.drop(1, Tree.parts(node));
+        args := Array.drop(1, parts(node));
         first := Tree.value(child(node, 1));
-        valid := Items.has(
+        valid := contains(
             first,
             ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"]
         );
         match {
             ("Simd") if (valid == false) => Err("invalid SIMD element type"),
-            ("Simd") if (Array.size(args) == 1) => Ok(()),
+            ("Simd") if (size(args) == 1) => Ok(()),
             (s) if (s == "Simd" || s == "Mask") => match {
                 (Some(n)) if (n >= 1 && n <= 1024) => Ok(()),
                 (_) => Err("vector width must be a constant in 1..1024"),
-            }(parseInt(Tree.value(child(node, Array.size(args))))),
+            }(parseInt(Tree.value(child(node, size(args))))),
             (_) => Ok(()),
         }(head)
     },

@@ -1,16 +1,16 @@
+use Llvm.{context, emit, line, physical, reg};
+
 // The second pointer in a closure or dynamic dictionary owns its
 // environment. A union has zeroed inactive fields, so following all
 // pointer paths in an inline product is safe for every constructor.
 paths :: Storage.Context -> usize -> Text -> Ty.Type -> Result(Ir.Error, Array(Text)) {
-    (ctx, at, prefix, t) if (Ty.root(t) == "Graph" || Ty.root(t) == "NodeId") => paths(
+    (ctx, at, prefix, t) if (root(t) == "Graph" || root(t) == "NodeId") => paths(
         ctx,
         at,
         prefix,
         Storage.graph(ctx, at, t)?
     ),
-    (_, _, prefix, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Ok(
-        [Text.concat([prefix, ", 1"])]
-    ),
+    (_, _, prefix, t) if (isArrow(t) || root(t) == "dyn") => Ok([Text.concat([prefix, ", 1"])]),
     (ctx, _, prefix, t) if (Layout.managed(Storage.of(ctx), t)) => Ok([prefix]),
     (ctx, at, prefix, Ty.Forall(names, ty)) => paths(
         ctx,
@@ -37,7 +37,7 @@ paths :: Storage.Context -> usize -> Text -> Ty.Type -> Result(Ir.Error, Array(T
         },
         (Some(_)) => paths(ctx, at, prefix, Storage.payload(ctx, at, t)?),
         (None) => Ok([]),
-    }(Catalog.data(Storage.world(ctx), Ty.root(t))),
+    }(Catalog.data(Storage.world(ctx), root(t))),
 }
 
 pub reference :: Llvm.Context -> usize -> bool -> Ty.Type -> Text -> Llvm.Code -> Result(
@@ -58,31 +58,31 @@ pub reference :: Llvm.Context -> usize -> bool -> Ty.Type -> Text -> Llvm.Code -
                 // Each node stores its own destructor in the object header.
                 key := Text.join("\0", ["reference", show(duplicate), repr, show(items)]);
                 (next, name) := Llvm.requireAs(code, kind, key);
-                Ok(Llvm.line(next, ["call void @", name, "(", repr, " ", v, ")"]))
+                Ok(line(next, ["call void @", name, "(", repr, " ", v, ")"]))
             },
-        }(Array.isEmpty(items))
+        }(isEmpty(items))
     },
 }
 
 pub release :: Llvm.Frame -> usize -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
     (f, _, code, r) if (Llvm.borrowed(f, r)) => Ok(code),
     (f, at, code, r) => reference(
-        Llvm.context(f),
+        context(f),
         at,
         false,
-        Llvm.physical(f, r),
-        Llvm.reg(r),
+        physical(f, r),
+        reg(r),
         MemoryReport.reference(f, code, r, false)
     ),
 }
 
 pub retain :: Llvm.Frame -> usize -> Llvm.Code -> Ir.Operand -> Result(Ir.Error, Llvm.Code) {
     (f, at, code, Ir.Dup(r)) => reference(
-        Llvm.context(f),
+        context(f),
         at,
         true,
-        Llvm.physical(f, r),
-        Llvm.reg(r),
+        physical(f, r),
+        reg(r),
         MemoryReport.reference(f, code, r, true)
     ),
     (_, _, code, _) => Ok(code),
@@ -93,19 +93,13 @@ visit :: Text -> Text -> (Llvm.Code, Text) -> (usize, Text) -> (Llvm.Code, Text)
         edge := Text.concat(["%edge", show(i)]);
         (next, p) := match {
             ("") => (code, "%value"),
-            (_) => (Llvm.line(code, [edge, " = extractvalue ", repr, " %value", path]), edge),
+            (_) => (line(code, [edge, " = extractvalue ", repr, " %value", path]), edge),
         }(path);
         match {
-            ("@rc.dup") => (Llvm.line(next, ["call void @rc.dup(ptr ", p, ")"]), work),
+            ("@rc.dup") => (line(next, ["call void @rc.dup(ptr ", p, ")"]), work),
             (_) => {
                 name := Text.concat(["%work", show(i)]);
-                (
-                    Llvm.line(
-                        next,
-                        [name, " = call ptr ", visitor, "(ptr ", p, ", ptr ", work, ")"]
-                    ),
-                    name
-                )
+                (line(next, [name, " = call ptr ", visitor, "(ptr ", p, ", ptr ", work, ")"]), name)
             },
         }(visitor)
     },
@@ -124,7 +118,7 @@ pub trace :: Llvm.Context -> Text -> Text -> Text -> Llvm.Code -> Ty.Type -> Res
 pub helper :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> bool -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t, copy) => {
         repr := Llvm.ty(ctx, 0, t)?;
-        first := Llvm.emit(code, ["define internal void @", key, "(", repr, " %value) {\n"]);
+        first := emit(code, ["define internal void @", key, "(", repr, " %value) {\n"]);
         visitor := match {
             (true) => "@rc.dup",
             (false) => "@rc.release",
@@ -132,16 +126,16 @@ pub helper :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> bool -> Result(Ir.
         (next, work) := trace(ctx, repr, visitor, "null", first, t)?;
         done := match {
             (true) => next,
-            (false) => Llvm.line(next, ["call void @rc.drain(ptr ", work, ")"]),
+            (false) => line(next, ["call void @rc.drain(ptr ", work, ")"]),
         }(copy);
-        Ok(Llvm.emit(done, ["  ret void\n}\n"]))
+        Ok(emit(done, ["  ret void\n}\n"]))
     },
 }
 
 pub destroy :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
         repr := Llvm.ty(ctx, 0, t)?;
-        first := Llvm.emit(
+        first := emit(
             code,
             [
                 "define internal ptr @",
@@ -153,7 +147,7 @@ pub destroy :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, 
             ]
         );
         (next, work) := trace(ctx, repr, "%visit", "%rest", first, t)?;
-        Ok(Llvm.emit(next, ["  ret ptr ", work, "\n}\n"]))
+        Ok(emit(next, ["  ret ptr ", work, "\n}\n"]))
     },
 }
 
@@ -165,7 +159,7 @@ pub allocate :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Text ->
         repr := Llvm.ty(ctx, at, storage)?;
         (next, destroyer) := Llvm.require(code, Llvm.Destroy(storage));
         size := Text.concat(["ptrtoint (ptr getelementptr (", repr, ", ptr null, i64 1) to i64)"]);
-        alloc := Llvm.line(
+        alloc := line(
             next,
             [
                 id,
@@ -178,8 +172,8 @@ pub allocate :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Text ->
                 ")"
             ]
         );
-        addr := Llvm.line(alloc, [id, ".base = getelementptr %header, ptr ", id, ", i64 1"]);
-        Ok(Llvm.line(addr, ["store ", repr, " ", value, ", ptr ", id, ".base, align 1"]))
+        addr := line(alloc, [id, ".base = getelementptr %header, ptr ", id, ", i64 1"]);
+        Ok(line(addr, ["store ", repr, " ", value, ", ptr ", id, ".base, align 1"]))
     },
 }
 

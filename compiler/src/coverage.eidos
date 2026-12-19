@@ -1,3 +1,5 @@
+use Dict.{empty, insert};
+
 // A subject is an immutable value or a path of projections. Multiple
 // tests of the same finite subject must agree, even across a guard.
 Choice :: union { Choice(usize, usize) }
@@ -17,8 +19,8 @@ path :: Dict.Map(usize, Text) -> usize -> Text {
 
 project :: Dict.Map(usize, Text) -> Ir.Instruction -> Dict.Map(usize, Text) {
     (paths, Ir.Instruction(_, dst, Ir.Project(tag, i), args, _)) => {
-        parent := path(paths, Ir.reg(Array.get(args, 0) orelse Ir.Take(0)));
-        Dict.insert(paths, dst, Text.concat([parent, "/", tag orelse "", ".", show(i)]))
+        parent := path(paths, Ir.reg(args.at(0) orelse Ir.Take(0)));
+        insert(paths, dst, Text.concat([parent, "/", tag orelse "", ".", show(i)]))
     },
     (paths, _) => paths,
 }
@@ -33,7 +35,7 @@ domain :: Catalog.World -> Ir.Body -> Dict.Map(usize, Text) -> usize -> Ir.Test 
             vs := Tree.variants(Library.node(d));
             ids := Items.indices(vs);
             keys := map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), vs);
-            found := Array.find(i => Array.get(keys, i) == Some(tag), ids);
+            found := Array.find(i => keys.at(i) == Some(tag), ids);
             i := Option.toResult(Ir.bad(body, "unknown variant in branch"), found)?;
             Ok((path(paths, r), ids, i))
         },
@@ -55,17 +57,17 @@ index :: Catalog.World -> Ir.Body -> Index -> usize -> Result(Ir.Error, Index) {
         match {
             (Ir.Branch(test, v, _, _)) => {
                 (key, values, caseId) := domain(w, body, paths, id, test, Ir.reg(v))?;
-                n := Dict.get(subjects, key) orelse Array.size(widths);
+                n := Dict.get(subjects, key) orelse size(widths);
                 table := match {
-                    (true) => Array.append(widths, values),
+                    (true) => widths.append(values),
                     (false) => widths,
-                }(n == Array.size(widths));
+                }(n == size(widths));
                 Ok(
                     Index(
                         paths,
-                        Dict.insert(subjects, key, n),
+                        insert(subjects, key, n),
                         table,
-                        Dict.insert(tests, id, Choice(n, caseId))
+                        insert(tests, id, Choice(n, caseId))
                     )
                 )
             },
@@ -86,9 +88,9 @@ Dag :: union {
 }
 
 first :: Dag -> usize -> usize {
-    (Dag(widths, _, _, _), i) if (i < 2) => Array.size(widths),
+    (Dag(widths, _, _, _), i) if (i < 2) => size(widths),
     (Dag(widths, nodes, _, _), i) => {
-        (s, _) := Array.get(nodes, i - 2) orelse (Array.size(widths), []);
+        (s, _) := nodes.at(i - 2) orelse (size(widths), []);
         s
     },
 }
@@ -96,24 +98,24 @@ first :: Dag -> usize -> usize {
 restrict :: Dag -> usize -> usize -> usize -> usize {
     (_, id, _, _) if (id < 2) => id,
     (Dag(_, nodes, _, _), id, s, k) => match {
-        (Some((subject, children))) if (s == subject) => Array.get(children, k) orelse id,
+        (Some((subject, children))) if (s == subject) => children.at(k) orelse id,
         (_) => id,
-    }(Array.get(nodes, id - 2)),
+    }(nodes.at(id - 2)),
 }
 
 intern :: Dag -> Text -> usize -> Array(usize) -> (Dag, usize) {
     (Dag(widths, nodes, unique, cache), key, s, children) => {
-        head := Array.get(children, 0) orelse 1;
+        head := children.at(0) orelse 1;
         hash := show((s, children));
         (after, table, n) := match {
             (_) if (Array.all(i => i == head, children)) => (nodes, unique, head),
             (Some(i)) => (nodes, unique, i),
             (None) => {
-                fresh := Array.size(nodes) + 2;
-                (Array.append(nodes, (s, children)), Dict.insert(unique, hash, fresh), fresh)
+                fresh := size(nodes) + 2;
+                (nodes.append((s, children)), insert(unique, hash, fresh), fresh)
             },
         }(Dict.get(unique, hash));
-        (Dag(widths, after, table, Dict.insert(cache, key, n)), n)
+        (Dag(widths, after, table, insert(cache, key, n)), n)
     },
 }
 
@@ -131,7 +133,7 @@ caseOf :: Choice -> usize -> usize -> usize -> (Dag, Array(usize)) -> usize -> (
             (true, false) => (dag, b),
             (false, _) => select(dag, Choice(s, k), a, b),
         }(subject == s, i == k);
-        (next, Array.append(edges, v))
+        (next, edges.append(v))
     },
 }
 
@@ -144,7 +146,7 @@ select :: Dag -> Choice -> usize -> usize -> (Dag, usize) {
             (Some(i)) => (dag, i),
             (None) => {
                 subject := least(s, least(first(dag, yes), first(dag, no)));
-                values := Array.get(widths, subject) orelse [];
+                values := widths.at(subject) orelse [];
                 (after, edges) := fold(caseOf(Choice(s, k), yes, no, subject), (dag, []), values);
                 intern(after, key, subject, edges)
             },
@@ -172,18 +174,18 @@ visit :: Ir.Body -> Dict.Map(usize, Choice) -> (Dag, Dict.Map(usize, usize)) -> 
             ),
             (_) => (dag, 1),
         }(Ir.end(Ir.block(body, id)));
-        (after, Dict.insert(fails, id, p))
+        (after, insert(fails, id, p))
     },
 }
 
 pub verify :: Catalog.World -> Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
     (world, body, order) => {
-        init := Index(Dict.empty(), Dict.empty(), [], Dict.empty());
+        init := Index(empty(), empty(), [], empty());
         indexed := Array.tryFold(index(world, body), init, order)?;
         match {
             (Index(_, _, widths, tests)) => {
-                dag := Dag(widths, [], Dict.empty(), Dict.empty());
-                (_, fails) := fold(visit(body, tests), (dag, Dict.empty()), Array.reverse(order));
+                dag := Dag(widths, [], empty(), empty());
+                (_, fails) := fold(visit(body, tests), (dag, empty()), reverse(order));
                 Shape.ensure(
                     Ir.start(body),
                     "pattern failure is reachable",

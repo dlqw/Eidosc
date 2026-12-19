@@ -27,7 +27,7 @@ mix :: u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) {
 }
 
 getWord :: Array(u32) -> usize -> u32 {
-    (xs, i) => Array.get(xs, i) orelse 0,
+    (xs, i) => xs.at(i) orelse 0,
 }
 
 round :: Array(u32) -> Array(u32) -> Array(u32) {
@@ -114,7 +114,7 @@ compress :: Array(u32) -> Array(u32) -> usize -> usize -> u32 -> Array(u32) {
 }
 
 byte :: Array(u8) -> usize -> u32 {
-    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+    (xs, i) => Int.wrapCast(xs.at(i) orelse 0),
 }
 
 load :: Array(u8) -> usize -> usize -> u32 {
@@ -171,7 +171,7 @@ pub hash :: Array(u8) -> Array(u8) {
 pub hex :: Array(u8) -> Text {
     (bytes) => {
         digits := Text.bytes("0123456789abcdef");
-        digit := fn(index) { Array.get(digits, Int.wrapCast(index)) orelse 0 };
+        digit := fn(index) { digits.at(Int.wrapCast(index)) orelse 0 };
         encoded := Array.flatMap(c => [digit(c / 16), digit(c % 16)], bytes);
         Text.fromBytes(encoded) orelse ""
     },

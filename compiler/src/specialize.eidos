@@ -26,13 +26,13 @@ consume :: Set.Set(usize) -> Array(Ir.Instruction) -> usize -> usize -> Ir.Instr
     (schemes, code, i, left, Ir.Instruction(at, prev, op, args, false)) if (
         Set.contains(schemes, prev) == false
     ) => match {
-        (Some(Ir.Instruction(_, dst, Ir.Apply, xs, unused))) if (Array.size(xs) == 2) => match {
+        (Some(Ir.Instruction(_, dst, Ir.Apply, xs, unused))) if (size(xs) == 2) => match {
             (Some(Ir.Take(r)), Some(arg)) if (r == prev && Ir.reg(arg) != prev) => consume(
                 schemes,
                 code,
                 i + 1,
                 left - 1,
-                Ir.Instruction(at, dst, op, Array.append(args, arg), unused)
+                Ir.Instruction(at, dst, op, args.append(arg), unused)
             ),
             (_, _) => None,
         }(Array.get(xs, 0), Array.get(xs, 1)),
@@ -52,7 +52,7 @@ instruction :: Context -> Array(Ir.Instruction) -> usize -> Ir.Instruction -> Re
         Ir.Instruction(at, dst, Ir.Direct(Ir.Callee(key, sig, Ir.Parameter(_))), args, unused)
     ) => {
         (target, n, _) := Dispatch.resolve(w, at, key, Ty.rename(env, sig))?;
-        count := Array.size(args);
+        count := size(args);
         _ := Shape.ensure(at, "too many arguments for a method implementation", count <= n)?;
         direct := Ir.Instruction(at, dst, Ir.Direct(target), args, unused);
         partial := Ir.Instruction(at, dst, Ir.Partial(target), args, unused);
@@ -86,7 +86,7 @@ scan :: Context -> Array(Ir.Instruction) -> usize -> Array(Ir.Instruction) -> Re
         (None) => Ok(out),
         (Some(x)) => {
             (next, inst) := instruction(ctx, code, i, x)?;
-            scan(ctx, code, next, Array.append(out, inst))
+            scan(ctx, code, next, out.append(inst))
         },
     }(Array.get(code, i)),
 }
@@ -98,8 +98,8 @@ block :: Context -> Ir.Block -> Result(Ir.Error, Ir.Block) {
 }
 
 children :: Array(Text) -> Ir.Instruction -> Array(Text) {
-    (xs, Ir.Instruction(_, _, Ir.Closure(key), _, _)) => Array.append(xs, key),
-    (xs, Ir.Instruction(_, _, Ir.Invoke(key, _), _, _)) => Array.append(xs, key),
+    (xs, Ir.Instruction(_, _, Ir.Closure(key), _, _)) => xs.append(key),
+    (xs, Ir.Instruction(_, _, Ir.Invoke(key, _), _, _)) => xs.append(key),
     (xs, _) => xs,
 }
 
@@ -111,7 +111,7 @@ pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error
             },
             Bindings.matchBody(b, sig, captures)
         )?;
-        ctx := Context(Ir.world(m), env, Ir.schemes(b));
+        ctx := Context(world(m), env, Ir.schemes(b));
         blocks := Array.tryMap(block(ctx), Ir.blocks(b))?;
         result := Ir.replace(substitute(env, b), blocks);
         names := Items.sortedUnique(
@@ -121,14 +121,14 @@ pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error
             fn(table, key) {
                 child := Option.toResult(
                     Ir.bad(b, "unknown nested function"),
-                    Dict.get(Ir.bodies(m), key)
+                    Dict.get(bodies(m), key)
                 )?;
                 Ok(Dict.insert(table, key, substitute(env, child)))
             },
             Dict.empty(),
             names
         )?;
-        _ := Verify.verify(Ir.Module(Ir.world(m), lifted), result)?;
+        _ := Verify.verify(Ir.Module(world(m), lifted), result)?;
         Ok(result)
     },
 }

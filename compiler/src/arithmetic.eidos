@@ -45,7 +45,7 @@ ordered :: usize -> Array(Value.Data) -> List(Array(Value.Data)) -> Value.Data -
     (fuel, out, Nil, _) => Ok((fuel, out)),
     (fuel, out, Cons(xs, rest), _) => ordered(
         fuel,
-        Array.append(Array.append(out, Value.at(xs, 0)), Value.at(xs, 1)),
+        Array.append(out.append(Value.at(xs, 0)), Value.at(xs, 1)),
         rest,
         Value.at(xs, 3)
     ),
@@ -56,7 +56,7 @@ sequence :: usize -> Array(Value.Data) -> Value.Data -> Result(Text, (usize, Arr
     (0, _, Value.Tag("Cons", _)) => Err("evaluation budget exhausted during comparison"),
     (fuel, out, Value.Tag("Cons", xs)) => sequence(
         fuel - 1,
-        Array.append(out, Value.at(xs, 0)),
+        out.append(Value.at(xs, 0)),
         Value.at(xs, 1)
     ),
     (fuel, out, _) => Ok((fuel, out)),
@@ -66,7 +66,7 @@ entries :: usize -> Value.Data -> Result(Text, (usize, Array(Value.Data))) {
     (fuel, Value.Tag("Queue.Parts", xs)) => {
         (after, front) := sequence(fuel, [], Value.at(xs, 0))?;
         (left, back) := sequence(after, [], Value.at(xs, 1))?;
-        Ok((left, Items.concat(front, Array.reverse(back))))
+        Ok((left, Items.concat(front, reverse(back))))
     },
     (fuel, v) => ordered(fuel, [], Nil, v),
 }
@@ -76,8 +76,8 @@ Work :: union { Pair(Value.Data, Value.Data), Fields(Array(Value.Data), Array(Va
 @tailrec
 equal :: usize -> List(Work) -> Result(Text, (bool, usize)) {
     (fuel, Nil) => Ok((true, fuel)),
-    (fuel, Cons(Fields(xs, ys, i), rest)) if (i == Array.size(xs)) => equal(fuel, rest),
-    (fuel, Cons(Fields(xs, ys, i), rest)) if (i + 1 == Array.size(xs)) => equal(
+    (fuel, Cons(Fields(xs, ys, i), rest)) if (i == size(xs)) => equal(fuel, rest),
+    (fuel, Cons(Fields(xs, ys, i), rest)) if (i + 1 == size(xs)) => equal(
         fuel,
         Cons(Pair(Value.at(xs, i), Value.at(ys, i)), rest)
     ),
@@ -107,12 +107,12 @@ equal :: usize -> List(Work) -> Result(Text, (bool, usize)) {
         match {
             (true) => equal(left, Cons(Fields(xs, ys, 0), rest)),
             (false) => Ok((false, left)),
-        }(Array.size(xs) == Array.size(ys))
+        }(size(xs) == size(ys))
     },
     (fuel, Cons(Pair(a, b), rest)) => match {
         (Some(false)) => Ok((false, fuel - 1)),
         (Some(true)) => equal(fuel - 1, rest),
-        (None) if (same(a, b) && Array.size(Value.fields(a)) == Array.size(Value.fields(b))) => equal(
+        (None) if (same(a, b) && size(Value.fields(a)) == size(Value.fields(b))) => equal(
             fuel - 1,
             Cons(Fields(Value.fields(a), Value.fields(b), 0), rest)
         ),
@@ -156,7 +156,7 @@ pub binary :: Text -> Ty.Type -> Value.Data -> Value.Data -> usize -> Result(
             match {
                 ((out, remaining), (x, y)) => {
                     (v, n) := binary(op, elem, x, y, remaining)?;
-                    Ok((Array.append(out, v), n))
+                    Ok((out.append(v), n))
                 },
             },
             ([], fuel),
@@ -168,7 +168,7 @@ pub binary :: Text -> Ty.Type -> Value.Data -> Value.Data -> usize -> Result(
         (result, left) := equal(fuel, Cons(Pair(a, b), Nil))?;
         Ok((Value.Truth(result == (op == "==")), left))
     },
-    (op, _, a, b, fuel) if (Items.has(op, ["<", ">", "<=", ">="])) => {
+    (op, _, a, b, fuel) if (contains(op, ["<", ">", "<=", ">="])) => {
         result := Option.toResult("incompatible ordered operands", scalar(op, a, b))?;
         Ok((Value.Truth(result), fuel))
     },

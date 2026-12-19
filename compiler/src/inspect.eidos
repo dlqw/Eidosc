@@ -8,15 +8,17 @@ parse :: Array(Text) -> usize -> Text -> Text -> bool -> bool ->{IO} Result(Driv
         (Some("--locked")) => parse(xs, i + 1, path, key, true, offline),
         (Some("--offline")) => parse(xs, i + 1, path, key, locked, true),
         (Some("--entry")) => {
-            name := Option.toResult(
-                Driver.Failure(2, "--entry requires a name"),
-                Array.get(xs, i + 1)
-            )?;
+            name := Option.toResult(Driver.Failure(2, "--entry requires a name"), xs.at(i + 1))?;
             parse(xs, i + 2, path, name, locked, offline)
         },
-        (Some("--backend")) if (
-            Array.get(xs, i + 1) == Some("llvm") || Array.get(xs, i + 1) == Some("rust")
-        ) => parse(xs, i + 2, path, key, locked, offline),
+        (Some("--backend")) if (xs.at(i + 1) == Some("llvm") || xs.at(i + 1) == Some("rust")) => parse(
+            xs,
+            i + 2,
+            path,
+            key,
+            locked,
+            offline
+        ),
         (Some("--memory-report")) => Err(
             Driver.Failure(2, "--memory-report requires LLVM compilation")
         ),
@@ -34,7 +36,7 @@ parse :: Array(Text) -> usize -> Text -> Text -> bool -> bool ->{IO} Result(Driv
             loaded := Result.mapError(Driver.Failure(1), Project.load(path, locked, false, offline))?;
             Ok(Input(loaded, key))
         },
-    }(Array.get(xs, i)),
+    }(xs.at(i)),
 }
 
 pub input :: Array(Text) ->{IO} Result(Driver.Failure, Input) {

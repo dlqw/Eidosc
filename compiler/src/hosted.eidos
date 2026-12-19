@@ -38,7 +38,7 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
             rt
         ];
         base := match {
-            (Some(kind)) => Array.append(args, Text.concat(["-fsanitize=", kind])),
+            (Some(kind)) => args.append(Text.concat(["-fsanitize=", kind])),
             (None) => args,
         }(name);
         options := match {
@@ -48,7 +48,7 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
             (_) => [],
         }(target);
         switches := match {
-            (true) => Array.append(options, "-g"),
+            (true) => options.append("-g"),
             (_) => options,
         }(debug);
         Driver.tool(driver, Items.concat(Items.concat(base, files), switches))

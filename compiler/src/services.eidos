@@ -126,17 +126,14 @@ pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Val
                 parts := Text.split("\0", s);
                 replaced := match {
                     (2) if (name == "File.rawPublish") => File.publish(
-                        Array.get(parts, 0) orelse "",
-                        Array.get(parts, 1) orelse ""
+                        parts.at(0) orelse "",
+                        parts.at(1) orelse ""
                     ),
                     (2) if (name == "File.rawPrepareEdit") => File.prepareEdit(
-                        Array.get(parts, 0) orelse "",
-                        Array.get(parts, 1) orelse ""
+                        parts.at(0) orelse "",
+                        parts.at(1) orelse ""
                     ),
-                    (2) => File.replace(
-                        Array.get(parts, 0) orelse "",
-                        Array.get(parts, 1) orelse ""
-                    ),
+                    (2) => File.replace(parts.at(0) orelse "", parts.at(1) orelse ""),
                     (_) => Err(System.InvalidPath),
                 }(Array.size(parts));
                 Ok(system(Result.map(_ => Value.unit(), replaced)))
@@ -144,18 +141,15 @@ pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Val
             ("Process.id") => Ok(small(Process.id())),
             ("Process.invokeOutput") => {
                 parts := Text.split("\0", s);
-                program := Array.get(parts, 1) orelse "";
-                path := Array.get(parts, 0) orelse "";
+                program := parts.at(1) orelse "";
+                path := parts.at(0) orelse "";
                 Ok(system(Result.map(exit, Process.runToFile(program, Array.drop(2, parts), path))))
             },
             ("Process.invoke") => {
                 parts := Text.split("\0", s);
                 Ok(
                     system(
-                        Result.map(
-                            exit,
-                            Process.run(Array.get(parts, 0) orelse "", Array.drop(1, parts))
-                        )
+                        Result.map(exit, Process.run(parts.at(0) orelse "", Array.drop(1, parts)))
                     )
                 )
             },

@@ -92,11 +92,11 @@ xor :: u32 -> u32 -> u32 -> u32 {
 }
 
 word :: Array(u32) -> usize -> u32 {
-    (xs, i) => Array.get(xs, i) orelse 0,
+    (xs, i) => xs.at(i) orelse 0,
 }
 
 byteAt :: Array(u8) -> usize -> u32 {
-    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+    (xs, i) => Int.wrapCast(xs.at(i) orelse 0),
 }
 
 read :: Array(u8) -> usize -> u32 {
@@ -132,13 +132,13 @@ round :: Array(u8) -> usize -> Array(u32) -> Array(u32) -> usize -> u32 -> u32 -
         s0 := xor(rotate(a, 2), rotate(a, 13), rotate(a, 22));
         majority := xor(Int.bitAnd(a, b), Int.bitAnd(a, c), Int.bitAnd(b, c));
         t2 := s0 + majority;
-        round(bytes, pos, k, Array.append(xs, v), i + 1, t1 + t2, a, b, c, d + t1, e, f, g)
+        round(bytes, pos, k, xs.append(v), i + 1, t1 + t2, a, b, c, d + t1, e, f, g)
     },
 }
 
 @tailrec
 blocks :: Array(u8) -> usize -> Array(u32) -> Array(u32) -> Text {
-    (xs, pos, _, hash) if (pos >= Array.size(xs)) => Digest.hex(Array.flatMap(Int.toBytesBE, hash)),
+    (xs, pos, _, hash) if (pos >= size(xs)) => Digest.hex(Array.flatMap(Int.toBytesBE, hash)),
     (xs, pos, k, hash) => {
         result := round(
             xs,
@@ -167,10 +167,10 @@ blocks :: Array(u8) -> usize -> Array(u32) -> Array(u32) -> Text {
 
 pub hex :: Array(u8) -> Text {
     (xs) => {
-        bits: u64 = Int.wrapCast(Array.size(xs)) * 8;
-        pad := (119 - Array.size(xs) % 64) % 64;
+        bits: u64 = Int.wrapCast(size(xs)) * 8;
+        pad := (119 - size(xs) % 64) % 64;
         zeroes := map(_ => 0, range(0, Int.wrapCast(pad)));
-        padded := Items.concat(Array.append(xs, 128), zeroes);
+        padded := Items.concat(xs.append(128), zeroes);
         blocks(Items.concat(padded, Int.toBytesBE(bits)), 0, constants(), initial())
     },
 }

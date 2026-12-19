@@ -1,3 +1,5 @@
+use Dict.{empty, insert};
+
 // A component is emitted after its dependencies. Both traversals use
 // explicit stacks so large project graphs do not consume the native stack.
 Step :: union { Enter(Text), Leave(Text) }
@@ -8,12 +10,7 @@ walk :: Dict.Map(Text, Array(Text)) -> List(Step) -> Dict.Map(Text, bool) -> Arr
     Array(Text)
 ) {
     (_, Nil, seen, order) => (seen, order),
-    (edges, Cons(Leave(key), rest), seen, order) => walk(
-        edges,
-        rest,
-        seen,
-        Array.append(order, key)
-    ),
+    (edges, Cons(Leave(key), rest), seen, order) => walk(edges, rest, seen, order.append(key)),
     (edges, Cons(Enter(key), rest), seen, order) if (Dict.contains(seen, key)) => walk(
         edges,
         rest,
@@ -23,16 +20,12 @@ walk :: Dict.Map(Text, Array(Text)) -> List(Step) -> Dict.Map(Text, bool) -> Arr
     (edges, Cons(Enter(key), rest), seen, order) => {
         adjacent := Dict.get(edges, key) orelse [];
         pending := fold(fn(stack, n) { Cons(Enter(n), stack) }, Cons(Leave(key), rest), adjacent);
-        walk(edges, pending, Dict.insert(seen, key, true), order)
+        walk(edges, pending, insert(seen, key, true), order)
     },
 }
 
 reverseEdge :: Text -> Dict.Map(Text, Array(Text)) -> Text -> Dict.Map(Text, Array(Text)) {
-    (key, graph, child) => Dict.insert(
-        graph,
-        child,
-        Array.append(Dict.get(graph, child) orelse [], key)
-    ),
+    (key, graph, child) => insert(graph, child, Array.append(Dict.get(graph, child) orelse [], key)),
 }
 
 reverse :: Dict.Map(Text, Array(Text)) -> Text -> Array(Text) -> Dict.Map(Text, Array(Text)) {
@@ -46,7 +39,7 @@ group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text)
     (_, (seen, result), key) if (Dict.contains(seen, key)) => (seen, result),
     (edges, (seen, result), key) => {
         (next, items) := walk(edges, Cons(Enter(key), Nil), seen, []);
-        (next, Array.append(result, Array.sort(items)))
+        (next, result.append(Array.sort(items)))
     },
 }
 
@@ -54,19 +47,19 @@ group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text)
 // member of a recursive component when one of its definitions changes.
 pub dependents :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Dict.Map(Text, bool) {
     (graph, changed) => {
-        inverse := Dict.foldLeft(reverse, Dict.empty(), graph);
+        inverse := Dict.foldLeft(reverse, empty(), graph);
         todo := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, changed);
-        (seen, _) := walk(inverse, todo, Dict.empty(), []);
+        (seen, _) := walk(inverse, todo, empty(), []);
         seen
     },
 }
 
 pub order :: Dict.Map(Text, Array(Text)) -> Array(Array(Text)) {
     (graph) => {
-        inverse := Dict.foldLeft(reverse, Dict.empty(), graph);
+        inverse := Dict.foldLeft(reverse, empty(), graph);
         initial := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, Dict.keys(graph));
-        (_, finish) := walk(inverse, initial, Dict.empty(), []);
-        (_, groups) := fold(group(graph), (Dict.empty(), []), Array.reverse(finish));
+        (_, finish) := walk(inverse, initial, empty(), []);
+        (_, groups) := fold(group(graph), (empty(), []), Array.reverse(finish));
         groups
     },
 }
@@ -76,9 +69,9 @@ pub index :: Dict.Map(Text, Array(Text)) -> Dict.Map(Text, usize) {
         numbered := Items.indexed(order(graph));
         fold(
             match {
-                (table, (i, keys)) => fold(fn(m, k) { Dict.insert(m, k, i) }, table, keys),
+                (table, (i, keys)) => fold(fn(m, k) { insert(m, k, i) }, table, keys),
             },
-            Dict.empty(),
+            empty(),
             numbered
         )
     },

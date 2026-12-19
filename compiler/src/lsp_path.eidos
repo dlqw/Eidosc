@@ -1,3 +1,5 @@
+use Text.{byteLength, concat, join, slice, split};
+
 // Workspace keys are canonical local paths. Keep the exact URI sent by
 // the client separately, including its spelling of percent escapes.
 pub identity :: Text ->{IO} Text {
@@ -16,32 +18,34 @@ decode :: Array(u8) -> usize -> Array(u8) -> Result(Text, Text) {
     (bytes, i, out) => match {
         (None) => Option.toResult("invalid file URI", Text.fromBytes(out)),
         (Some(37)) => {
-            hi := digit(Array.get(bytes, i + 1))?;
-            lo := digit(Array.get(bytes, i + 2))?;
-            decode(bytes, i + 3, Array.append(out, hi * 16 + lo))
+            hi := digit(bytes.at(i + 1))?;
+            lo := digit(bytes.at(i + 2))?;
+            decode(bytes, i + 3, out.append(hi * 16 + lo))
         },
-        (Some(b)) => decode(bytes, i + 1, Array.append(out, b)),
-    }(Array.get(bytes, i)),
+        (Some(b)) => decode(bytes, i + 1, out.append(b)),
+    }(bytes.at(i)),
 }
 
 local :: Path.Style -> Text -> Result(Text, Text) {
     (style, s) => {
         remote := Text.startsWith("//", s);
-        rest := Text.slice(s, 2, Text.byteLength(s)) orelse "";
-        parts := Text.split("/", rest);
-        authority := Array.get(parts, 0) orelse "";
+        rest := slice(s, 2, byteLength(s)) orelse "";
+        parts := split("/", rest);
+        authority := parts.at(0) orelse "";
         path := match {
             (false, _) => s,
-            (_, host) if (host == "" || host == "localhost") => Text.concat(
-                ["/", Text.join("/", Array.drop(1, parts))]
+            (_, host) if (host == "" || host == "localhost") => concat(
+                ["/", join("/", Array.drop(1, parts))]
             ),
             (_, _) => s,
         }(remote, Unicode.toLower(authority));
         decoded := decode(Text.bytes(path), 0, [])?;
         name := match {
-            (Path.Windows) if (
-                Text.startsWith("/", decoded) && Text.slice(decoded, 2, 3) == Some(":")
-            ) => Text.slice(decoded, 1, Text.byteLength(decoded)) orelse "",
+            (Path.Windows) if (Text.startsWith("/", decoded) && slice(decoded, 2, 3) == Some(":")) => slice(
+                decoded,
+                1,
+                byteLength(decoded)
+            ) orelse "",
             (Path.Posix) if (remote && authority != "" && Unicode.toLower(authority) != "localhost") => "",
             (_) => decoded,
         }(style);
@@ -54,8 +58,8 @@ local :: Path.Style -> Text -> Result(Text, Text) {
 
 pub path :: Text ->{IO} Result(Text, Text) {
     (url) => {
-        prefix := Unicode.toLower(Text.slice(url, 0, 5) orelse "");
-        path := Text.slice(url, 5, Text.byteLength(url)) orelse "";
+        prefix := Unicode.toLower(slice(url, 0, 5) orelse "");
+        path := slice(url, 5, byteLength(url)) orelse "";
         match {
             (Location.Root(style, _)) if (
                 prefix == "file:" && Text.contains("?", path) == false && Text.contains("#", path) == false
@@ -75,8 +79,8 @@ encode :: Array(u8) -> u8 -> Array(u8) {
         (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 47 || b == 58 || b == 46 || b == 95 || b == 45 || b == 126 || b == 33 || b == 36 || (
             b >= 38 && b <= 44
         ) || b == 59 || b == 61 || b == 64
-    ) => Array.append(bs, b),
-    (bs, b) => Array.append(Array.append(Array.append(bs, 37), hex(b / 16)), hex(b % 16)),
+    ) => bs.append(b),
+    (bs, b) => Array.append(Array.append(bs.append(37), hex(b / 16)), hex(b % 16)),
 }
 
 pub uri :: Text -> Text {
@@ -90,9 +94,9 @@ pub uri :: Text -> Text {
         }(posix, unc);
         bytes := match {
             (true) => Text.bytes(path),
-            (false) => Text.bytes(Text.join("/", Text.split("\\", path))),
+            (false) => Text.bytes(join("/", split("\\", path))),
         }(posix);
-        Text.concat([prefix, Text.fromBytes(fold(encode, [], bytes)) orelse ""])
+        concat([prefix, Text.fromBytes(fold(encode, [], bytes)) orelse ""])
     },
 }
 

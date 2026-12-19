@@ -18,7 +18,7 @@ pub validDigest :: Text -> bool {
 // The package format uses JSON's short control escapes. Text.jsonString
 // normally emits a Unicode escape, which would change the published digest.
 escape :: Array(u8) -> u8 -> Array(u8) {
-    (out, c) if (c == 34 || c == 92) => Array.append(Array.append(out, 92), c),
+    (out, c) if (c == 34 || c == 92) => Array.append(out.append(92), c),
     (out, c) if (c < 32) => {
         short := match {
             (8) => Some(98),
@@ -29,16 +29,16 @@ escape :: Array(u8) -> u8 -> Array(u8) {
             (_) => None,
         }(c);
         match {
-            (Some(letter)) => Array.append(Array.append(out, 92), letter),
+            (Some(letter)) => Array.append(out.append(92), letter),
             (None) => {
                 digits := Text.bytes("0123456789abcdef");
-                hi := Array.get(digits, Int.wrapCast(c / 16)) orelse 48;
-                lo := Array.get(digits, Int.wrapCast(c % 16)) orelse 48;
+                hi := digits.at(Int.wrapCast(c / 16)) orelse 48;
+                lo := digits.at(Int.wrapCast(c % 16)) orelse 48;
                 Items.concat(out, [92, 117, 48, 48, hi, lo])
             },
         }(short)
     },
-    (out, c) => Array.append(out, c),
+    (out, c) => out.append(c),
 }
 
 quoteString :: Text -> Text {
@@ -169,6 +169,6 @@ pub read :: Text -> usize ->{IO} Result(Text, Text) {
         match {
             (true) => Err(Location.error(path, "registry input exceeds size limit")),
             (false) => Option.toResult(Location.error(path, "invalid UTF-8"), Text.fromBytes(bytes)),
-        }(Array.size(bytes) > limit)
+        }(size(bytes) > limit)
     },
 }

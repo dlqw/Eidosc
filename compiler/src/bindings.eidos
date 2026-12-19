@@ -5,10 +5,10 @@ pub matchBody :: Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
     Dict.Map(usize, Ty.Type)
 ) {
     (body, sig, captures) => {
-        formals := Array.take(Array.size(captures), Ir.params(Ir.block(body, 0)));
-        actual := Ty.Tuple(Array.append(captures, sig));
-        pattern := Ty.Tuple(Array.append(map(Ir.ty(body), formals), Ir.signature(body)));
-        all := Ty.Tuple(Array.append(Ir.types(body), pattern));
+        formals := Array.take(size(captures), Ir.params(Ir.block(body, 0)));
+        actual := Ty.Tuple(captures.append(sig));
+        pattern := Ty.Tuple(Array.append(map(ty(body), formals), signature(body)));
+        all := Ty.Tuple(Array.append(types(body), pattern));
         (s, _, _, env) := Solve.instantiate(Solve.isolated(actual), [], all, []);
         solved := Solve.unify(s, Ty.rename(env, pattern), actual)?;
         Ok(Dict.mapValues(fn(_, t) { Solve.resolve(solved, t) }, env))

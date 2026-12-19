@@ -18,7 +18,7 @@ visit :: Source.Buffer -> Typed.Definition -> Array(Driver.Failure) -> Tree.Node
     Driver.Failure
 ) {
     (src, def, items, node) => {
-        key := Tree.value(node);
+        key := value(node);
         next := match {
             (Tree.Variable) if (
                 (key == "Dict.insert" || key == "Set.insert") && ordered(Typed.typeOf(def, node))
@@ -31,11 +31,11 @@ visit :: Source.Buffer -> Typed.Definition -> Array(Driver.Failure) -> Tree.Node
                         ".tryInsert to handle invalid keys"
                     ]
                 );
-                Array.append(items, Source.issue(src, Tree.start(node), "W104", message))
+                items.append(Source.issue(src, start(node), "W104", message))
             },
             (_) => items,
-        }(Tree.form(node));
-        fold(visit(src, def), next, Tree.parts(node))
+        }(form(node));
+        fold(visit(src, def), next, parts(node))
     },
 }
 

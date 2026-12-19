@@ -1,3 +1,5 @@
+use Result.mapError;
+
 interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
     (d, node) => {
         vars := Ty.parameters(Ty.signature(node) orelse Ty.Hole);
@@ -9,7 +11,7 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
                     node,
                     "E303",
                     Text.concat(
-                        ["ambiguous method constraint ", Ty.describe(b), " on ", Tree.value(node)]
+                        ["ambiguous method constraint ", Ty.describe(b), " on ", value(node)]
                     )
                 )
             ),
@@ -35,7 +37,7 @@ mismatch :: Library.Decl -> Tree.Node -> Solve.Error -> Driver.Failure {
         d,
         node,
         "E303",
-        Text.concat(["signature of ", Tree.value(node), " does not match the protocol method"])
+        Text.concat(["signature of ", value(node), " does not match the protocol method"])
     ),
 }
 
@@ -46,10 +48,10 @@ annotation :: Catalog.World -> Library.Decl -> Tree.Node -> Solve.Solver -> Dict
         (None) => Ok((s, names)),
         (Some(sig)) => {
             (probe, vars, actual, needs) := Solve.instantiateNames(s, sig, Ty.requires(node));
-            unified := Result.mapError(mismatch(d, node), Solve.unify(probe, expected, actual))?;
-            _ := Result.mapError(mismatch(d, node), Solve.ensureGeneric(unified, vars))?;
-            _ := Result.mapError(mismatch(d, node), Solve.ensureGeneric(unified, names))?;
-            _ := Result.mapError(
+            unified := mapError(mismatch(d, node), Solve.unify(probe, expected, actual))?;
+            _ := mapError(mismatch(d, node), Solve.ensureGeneric(unified, vars))?;
+            _ := mapError(mismatch(d, node), Solve.ensureGeneric(unified, names))?;
+            _ := mapError(
                 mismatch(d, node),
                 Constraints.infer(
                     world,
@@ -94,8 +96,8 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
         state := Typing.numbers(scope, 0, checked)?;
         solver := Typing.solver(state);
         (required, _, _, facts) := Typing.data(state);
-        _ := Result.mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
-        _ := Result.mapError(
+        _ := mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
+        _ := mapError(
             Typing.report(scope, node),
             Constraints.infer(world, solver, Solve.resolve(solver, t), premises, required, true)
         )?;

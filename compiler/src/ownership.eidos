@@ -19,12 +19,12 @@ arguments :: Set.Set(usize) -> Array(Ir.Operand) -> (Set.Set(usize), Array(Ir.Op
             fn(pair, value) {
                 (before, rev) := pair;
                 (after, v) := consume(before, value);
-                (after, Array.append(rev, v))
+                (after, rev.append(v))
             },
             (live, []),
-            Array.reverse(values)
+            reverse(values)
         );
-        (next, Array.reverse(args))
+        (next, reverse(args))
     },
 }
 
@@ -72,7 +72,7 @@ instruction :: (Set.Set(usize), Array(Ir.Instruction)) -> Ir.Instruction -> (
         unused := Set.contains(live, dst) == false;
         (before, action) := storage(Set.remove(live, dst), op);
         (next, values) := arguments(before, args);
-        (next, Array.append(rev, Ir.Instruction(at, dst, action, values, unused)))
+        (next, rev.append(Ir.Instruction(at, dst, action, values, unused)))
     },
 }
 
@@ -80,11 +80,11 @@ block :: Ir.Body -> Plan -> usize -> Plan {
     (body, Plan(needs, blocks), id) => {
         current := Ir.block(body, id);
         (live, term) := outgoing(needs, Ir.end(current));
-        (entry, code) := fold(instruction, (live, []), Array.reverse(Ir.code(current)));
+        (entry, code) := fold(instruction, (live, []), reverse(Ir.code(current)));
         params := Ir.params(current);
         drops := filter(r => Set.contains(entry, r) == false, params);
         required := fold(Set.remove, entry, params);
-        next := Ir.Block(params, drops, Array.reverse(code), term);
+        next := Ir.Block(params, drops, reverse(code), term);
         Plan(Dict.insert(needs, id, required), Dict.insert(blocks, id, next))
     },
 }
@@ -95,7 +95,7 @@ pub schedule :: Ir.Body -> Result(Ir.Error, Ir.Body) {
 
 pub ordered :: Ir.Body -> Array(usize) -> Result(Ir.Error, Ir.Body) {
     (body, order) => {
-        plan := fold(block(body), Plan(Dict.empty(), Dict.empty()), Array.reverse(order));
+        plan := fold(block(body), Plan(Dict.empty(), Dict.empty()), reverse(order));
         match {
             (Plan(needs, blocks)) if (Set.isEmpty(Dict.get(needs, 0) orelse Set.empty())) => Ok(
                 Ir.replace(body, Dict.values(blocks))
@@ -114,5 +114,5 @@ pub liveOut :: Ir.Body -> Array(usize) -> Array(Set.Set(usize)) {
             },
             Ir.blocks(body)
         ),
-    }(fold(block(body), Plan(Dict.empty(), Dict.empty()), Array.reverse(order))),
+    }(fold(block(body), Plan(Dict.empty(), Dict.empty()), reverse(order))),
 }

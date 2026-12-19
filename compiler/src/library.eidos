@@ -1,3 +1,5 @@
+use Result.mapError;
+
 pub Origin :: union { User, Prelude, Standard, Builtin, Arithmetic, Meta, Prepared }
 
 pub Decl :: union { Decl(Origin, Project.Unit, Text, Tree.Node) }
@@ -54,12 +56,12 @@ collect :: Origin -> Project.Unit -> Text -> Array(Decl) -> Tree.Node -> Array(D
         match {
             (Tree.Module) => fold(
                 collect(kind, unit, key(decl)),
-                Array.append(items, decl),
+                items.append(decl),
                 Tree.parts(node)
             ),
             (Tree.Attribute) => items,
             (Tree.Public) => items,
-            (_) => Array.append(items, decl),
+            (_) => items.append(decl),
         }(Tree.form(node))
     },
 }
@@ -68,7 +70,7 @@ pub parse :: Origin -> Array(Decl) -> Project.Unit -> Result(Driver.Failure, Arr
     (kind, items, Project.Unit(name, owner, base, src, assets)) => {
         unit := Project.Unit(name, owner, base, src, assets);
         tokens := Lexer.scan(src)?;
-        file := Result.mapError(syntax(src), DeclSyntax.file(Tree.cursor(src, tokens)))?;
+        file := mapError(syntax(src), DeclSyntax.file(Tree.cursor(src, tokens)))?;
         Ok(fromTree(kind, items, unit, file))
     },
 }
@@ -78,7 +80,7 @@ pub fromTree :: Origin -> Array(Decl) -> Project.Unit -> Tree.Node -> Array(Decl
         unit := Project.Unit(name, owner, base, src, assets);
         start := match {
             ("") => items,
-            (_) => Array.append(items, Decl(kind, unit, "", Tree.Node(Tree.Module, 0, 0, name, []))),
+            (_) => items.append(Decl(kind, unit, "", Tree.Node(Tree.Module, 0, 0, name, []))),
         }(name);
         fold(collect(kind, unit, name), start, Tree.parts(file))
     },
@@ -116,14 +118,14 @@ loadFile :: Location.Root -> Origin -> Array(Decl) -> Text ->{IO} Result(
     Array(Decl)
 ) {
     (root, kind, items, path) => {
-        full := Result.mapError(Driver.Failure(1), Location.join(root, path))?;
+        full := mapError(Driver.Failure(1), Location.join(root, path))?;
         src := Source.read(full)?;
         parse(kind, items, Project.Unit("", "", 0, src, []))
     },
 }
 
 privateBuiltin :: Text -> bool {
-    (name) => Text.startsWith("Memory.raw", name) || Items.has(
+    (name) => Text.startsWith("Memory.raw", name) || contains(
         name,
         [
             "File.rawReplace",
@@ -223,10 +225,10 @@ pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(D
         text := Text.trim(Text.join(":", Array.drop(1, pieces)));
         src := Source.fromText(Text.concat(["src/builtins.txt/", path]), text);
         tokens := Lexer.scan(src)?;
-        (ty, after) := Result.mapError(syntax(src), TypeSyntax.read(Tree.cursor(src, tokens)))?;
-        (bounds, last) := Result.mapError(syntax(src), TypeSyntax.constraints(after))?;
+        (ty, after) := mapError(syntax(src), TypeSyntax.read(Tree.cursor(src, tokens)))?;
+        (bounds, last) := mapError(syntax(src), TypeSyntax.constraints(after))?;
         parts := Text.split(".", path);
-        n := Array.size(parts);
+        n := size(parts);
         prefix := Text.join(".", Array.take(n - 1, parts));
         name := Array.get(parts, n - 1) orelse "";
         children := match {
@@ -236,7 +238,7 @@ pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(D
         item := Tree.Node(Tree.Foreign, 0, Text.byteLength(text), name, children);
         decl := Decl(kind, Project.Unit("", "", 0, src, []), prefix, item);
         match {
-            (Lexer.End) => Ok(Array.append(items, decl)),
+            (Lexer.End) => Ok(items.append(decl)),
             (_) => Err(syntax(src, Tree.failure(last, "unexpected token in builtin signature"))),
         }(Tree.kind(last))
     },
@@ -244,9 +246,9 @@ pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(D
 
 pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
     () => {
-        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
-        configured := Result.mapError(e => Driver.Failure(1, show(e)), Env.lookup("EIDOS_SYSROOT"))?;
-        path := Result.mapError(Driver.Failure(1), Location.join(cwd, configured orelse "."))?;
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        configured := mapError(e => Driver.Failure(1, show(e)), Env.lookup("EIDOS_SYSROOT"))?;
+        path := mapError(Driver.Failure(1), Location.join(cwd, configured orelse "."))?;
         root := match {
             (Location.Root(style, _)) => Location.Root(style, path),
         }(cwd);
@@ -257,12 +259,9 @@ pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
             prelude,
             map(s => Text.concat(["stdlib/", s, ".eidos"]), paths())
         )?;
-        file := Result.mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
-        symbols := Result.mapError(Driver.Failure(1), Location.read(file))?;
-        reflection := Result.mapError(
-            Driver.Failure(1),
-            Location.join(root, "stdlib/reflection.eidos")
-        )?;
+        file := mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
+        symbols := mapError(Driver.Failure(1), Location.read(file))?;
+        reflection := mapError(Driver.Failure(1), Location.join(root, "stdlib/reflection.eidos"))?;
         types := parse(
             Meta,
             library,
@@ -273,17 +272,14 @@ pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
             types,
             ["stdlib/derive.eidos", "stdlib/syntax.eidos"]
         )?;
-        callbackPath := Result.mapError(
-            Driver.Failure(1),
-            Location.join(root, "stdlib/callback.eidos")
-        )?;
+        callbackPath := mapError(Driver.Failure(1), Location.join(root, "stdlib/callback.eidos"))?;
         callbacks := parse(
             Standard,
             [],
             Project.Unit("Callback", "", 0, Source.read(callbackPath)?, [])
         )?;
         scoped := Items.concat(macros, filter(d => Tree.form(node(d)) == Tree.Function, callbacks));
-        graphPath := Result.mapError(Driver.Failure(1), Location.join(root, "stdlib/graph.eidos"))?;
+        graphPath := mapError(Driver.Failure(1), Location.join(root, "stdlib/graph.eidos"))?;
         graph := parse(Standard, scoped, Project.Unit("#graph", "", 0, Source.read(graphPath)?, []))?;
         defaults := Array.tryFold(intrinsic(Arithmetic), graph, arithmetic())?;
         ints := Array.tryFold(intrinsic(Builtin), defaults, map(scalarBound, scalar()))?;

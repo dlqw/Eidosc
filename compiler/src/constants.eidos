@@ -10,7 +10,7 @@ pub required :: Tree.Node -> bool {
 }
 
 collect :: Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
-    (xs, n) if (site(n)) => Array.append(xs, n),
+    (xs, n) if (site(n)) => xs.append(n),
     (xs, _) => xs,
 }
 
@@ -35,7 +35,7 @@ evaluate :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> Typed.Definition ->
         ctx := Eval.Context(moduleIR, Eval.Constant, []);
         run := Machine.invoke(ctx, Eval.start(Eval.Constant), "#constant", [Value.unit()]);
         (_, v) := Result.mapError(report(defs, d), run)?;
-        pos := Eval.Site(Library.key(Typed.decl(d)), Tree.start(site));
+        pos := Eval.Site(Library.key(Typed.decl(d)), start(site));
         item := Reify.value(Ir.world(m), pos, Typed.typeOf(d, site), v);
         Ok(Typed.store(d, site, Result.mapError(report(defs, d), item)?))
     },
@@ -51,7 +51,7 @@ request :: (Text, Typed.Definition) -> Option(Request) {
         match {
             (true) => None,
             (false) => Some(Request(key, d, sites)),
-        }(Array.isEmpty(sites))
+        }(isEmpty(sites))
     },
 }
 

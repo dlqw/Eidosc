@@ -9,7 +9,7 @@ make :: Array(usize) -> Ty.Type -> Part {
         (labels, tails) := Ty.effects(ty);
         (vars, fixed) := Array.partition(
             match {
-                (Ty.Var(i)) => Items.has(i, flexible),
+                (Ty.Var(i)) => contains(i, flexible),
                 (_) => false,
             },
             tails
@@ -20,12 +20,12 @@ make :: Array(usize) -> Ty.Type -> Part {
 }
 
 present :: Ty.Type -> Array(usize) -> Part -> bool {
-    (atom, choices, Part(known, vars)) => Items.has(atom, known) || Items.overlap(vars, choices),
+    (atom, choices, Part(known, vars)) => contains(atom, known) || Items.overlap(vars, choices),
 }
 
 eliminate :: Ty.Type -> Array(usize) -> Rule -> Result(Text, Array(usize)) {
     (atom, possible, Rule(_, target)) if (present(atom, possible, target)) => Ok(possible),
-    (atom, _, Rule(Part(known, _), _)) if (Items.has(atom, known)) => Err(
+    (atom, _, Rule(Part(known, _), _)) if (contains(atom, known)) => Err(
         Text.concat(["effect ", Ty.render(atom), " exceeds the allowed rows"])
     ),
     (_, possible, Rule(Part(_, vars), _)) => Ok(Items.diff(possible, vars)),
@@ -38,7 +38,7 @@ prune :: Array(Rule) -> Ty.Type -> Array(usize) -> Result(Text, Array(usize)) {
         match {
             (true) => Ok(next),
             (false) => prune(rules, atom, next),
-        }(Array.size(next) == Array.size(possible))
+        }(size(next) == size(possible))
     },
 }
 
@@ -54,7 +54,7 @@ require :: Ty.Type -> Array(usize) -> Array(usize) -> (Array(usize), Array(usize
         match {
             (1) => (Items.concat(forced, candidates), others),
             (_) => (forced, Items.concat(others, candidates)),
-        }(Array.size(candidates))
+        }(size(candidates))
     },
 }
 
@@ -65,7 +65,7 @@ select :: Array(Rule) -> Ty.Type -> Array(usize) -> Array(usize) -> Array(usize)
         added := match {
             (0) => other,
             (_) => forced,
-        }(Array.size(forced));
+        }(size(forced));
         match {
             (true) => chosen,
             (false) => select(
@@ -74,7 +74,7 @@ select :: Array(Rule) -> Ty.Type -> Array(usize) -> Array(usize) -> Array(usize)
                 possible,
                 Items.sortedUnique(Items.concat(chosen, added))
             ),
-        }(Array.isEmpty(added))
+        }(isEmpty(added))
     },
 }
 
@@ -89,7 +89,7 @@ collect :: Array((Ty.Type, Array(usize))) -> usize -> (usize, Ty.Type) {
     (solutions, i) => {
         values := Array.filterMap(
             match {
-                ((atom, vars)) if (Items.has(i, vars)) => Some(atom),
+                ((atom, vars)) if (contains(i, vars)) => Some(atom),
                 (_) => None,
             },
             solutions
@@ -114,7 +114,7 @@ pub bounds :: Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Text, Array((u
         );
         atoms := map(
             match {
-                ((_, items)) => Array.get(items, 0) orelse Ty.pure(),
+                ((_, items)) => items.at(0) orelse Ty.pure(),
             },
             Array.groupBy(show, sources)
         );

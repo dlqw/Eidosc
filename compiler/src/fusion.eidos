@@ -35,7 +35,7 @@ producer :: Dict.Map(usize, usize) -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.I
     Array(Ir.Operand)
 ) {
     (counts, m, Ir.Instruction(_, r, Ir.Direct(Ir.Callee("range", _, Ir.Ordinary)), args, _)) if (
-        Dict.get(counts, r) == Some(1) && Array.size(args) == 2
+        Dict.get(counts, r) == Some(1) && size(args) == 2
     ) => Dict.insert(m, r, args),
     (_, m, _) => m,
 }
@@ -71,7 +71,7 @@ consumer :: Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Option(
     (usize, usize, Ir.Instruction)
 ) {
     (m, Ir.Instruction(at, r, Ir.Direct(Ir.Callee(name, sig, mode)), args, unused)) => {
-        n := Array.size(args);
+        n := size(args);
         key := target(Ir.Callee(name, sig, mode), n)?;
         source := Ir.reg(Array.get(args, n - 1)?);
         bounds := Dict.get(m, source)?;
@@ -116,7 +116,7 @@ pub fuse :: Ir.Body -> Option(Ir.Body) {
         match {
             (0) => None,
             (_) => {
-                counts := fold(block, Dict.empty(), Ir.blocks(body));
+                counts := fold(block, Dict.empty(), blocks(body));
                 bounds := fold(producer(counts), Dict.empty(), ranges);
                 edits := Array.filterMap(consumer(bounds), code);
                 (removed, replacements) := fold(
@@ -129,10 +129,10 @@ pub fuse :: Ir.Body -> Option(Ir.Body) {
                 match {
                     (true) => None,
                     (false) => Some(
-                        Ir.replace(body, map(rewrite(removed, replacements), Ir.blocks(body)))
+                        Ir.replace(body, map(rewrite(removed, replacements), blocks(body)))
                     ),
-                }(Array.isEmpty(edits))
+                }(isEmpty(edits))
             },
-        }(Array.size(ranges))
+        }(size(ranges))
     },
 }

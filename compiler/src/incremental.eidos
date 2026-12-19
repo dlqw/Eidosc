@@ -35,7 +35,7 @@ interface :: Library.Decl -> Interface {
             (Tree.Function) if (Library.executable(d, true)) => None,
             (_) => Some(node),
         }(Tree.form(node));
-        Interface(Library.key(d), Library.origin(d), Library.owner(d), other)
+        Interface(Library.key(d), origin(d), Library.owner(d), other)
     },
 }
 
@@ -88,7 +88,7 @@ check :: Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Tex
                     Cache(digest, paths, sources, stage, shapes, entries, warnings),
                     warnings,
                     "unchanged",
-                    Dict.size(entries)
+                    size(entries)
                 )
             ),
             (false) => {
@@ -130,9 +130,9 @@ request :: Text -> Array(Text) -> Cache ->{IO} Result(
     (path, flags, cache) => {
         loaded := Project.load(
             path,
-            Items.has("--locked", flags),
+            contains("--locked", flags),
             false,
-            Items.has("--offline", flags)
+            contains("--offline", flags)
         );
         check(Result.mapError(Driver.Failure(1), loaded)?, cache)
     },
@@ -169,14 +169,14 @@ loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
                     ("diagnostics", Rpc.array(map(Text.jsonString, messages)))
                 ];
                 report := match {
-                    (true, Some(a), Some(b)) => Array.append(fields, ("elapsedNanos", show(b - a))),
+                    (true, Some(a), Some(b)) => fields.append(("elapsedNanos", show(b - a))),
                     (_, _, _) => fields,
-                }(Items.has("--timings", flags), start, Clock.monotonicNanos());
+                }(contains("--timings", flags), start, Clock.monotonicNanos());
                 _ := Driver.output(Text.concat([Rpc.object(report), "\n"]))?;
                 loop(path, flags, next)
             },
             (_) => Err(Driver.Failure(2, "incremental check expects an empty line per request")),
-        }(Array.get(data, 0))
+        }(data.at(0))
     },
 }
 

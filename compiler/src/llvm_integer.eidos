@@ -1,3 +1,9 @@
+use Llvm.{declare, line, ty};
+
+use LlvmAbi.{context, none, out, release, result, ret, some, variant};
+
+use Text.concat;
+
 // Validate ranges using the source type before any truncation. All
 // native targets use little endian, with zero padding for wire bytes.
 resize :: Llvm.Code -> Text -> Text -> i32 -> i32 -> bool -> Llvm.Code {
@@ -8,11 +14,8 @@ resize :: Llvm.Code -> Text -> Text -> i32 -> i32 -> bool -> Llvm.Code {
             (false) => "zext",
         }(signed);
         match {
-            (true) => Llvm.line(code, [dst, " = freeze i", show(bits), " ", x]),
-            (false) => Llvm.line(
-                code,
-                [dst, " = ", op, " i", show(bits), " ", x, " to i", show(width)]
-            ),
+            (true) => line(code, [dst, " = freeze i", show(bits), " ", x]),
+            (false) => line(code, [dst, " = ", op, " i", show(bits), " ", x, " to i", show(width)]),
         }(bits == width)
     },
 }
@@ -28,7 +31,7 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
             Integers.signed(a)
         );
         match {
-            ("Int.wrapCast") => Ok(LlvmAbi.ret(f, next, "%converted")),
+            ("Int.wrapCast") => Ok(ret(f, next, "%converted")),
             (name) => {
                 (low, high) := Integers.bounds(a);
                 (min, max) := Integers.bounds(b);
@@ -37,10 +40,10 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
                     (false) => "u",
                 }(Integers.signed(a));
                 input := LlvmAbi.repr(f, 0);
-                repr := Llvm.ty(LlvmAbi.context(f), 0, b)?;
+                repr := ty(context(f), 0, b)?;
                 (lo, below) := match {
                     (true) => (
-                        Llvm.line(
+                        line(
                             next,
                             ["%below = icmp ", sign, "lt ", input, " %x, ", BigInt.toText(min)]
                         ),
@@ -50,7 +53,7 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
                 }(BigInt.compare(low, min) < 0);
                 (hi, above) := match {
                     (true) => (
-                        Llvm.line(
+                        line(
                             lo,
                             ["%above = icmp ", sign, "gt ", input, " %x, ", BigInt.toText(max)]
                         ),
@@ -60,12 +63,12 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
                 }(BigInt.compare(high, max) > 0);
                 match {
                     ("Int.checkedCast") => {
-                        bad := Llvm.line(hi, ["%bad = or i1 ", below, ", ", above]);
-                        valid := Llvm.line(bad, ["%ok = xor i1 %bad, true"]);
-                        LlvmAbi.optional(f, valid, "%ok", Text.concat([repr, " %converted"]))
+                        bad := line(hi, ["%bad = or i1 ", below, ", ", above]);
+                        valid := line(bad, ["%ok = xor i1 %bad, true"]);
+                        LlvmAbi.optional(f, valid, "%ok", concat([repr, " %converted"]))
                     },
                     (_) => {
-                        floor := Llvm.line(
+                        floor := line(
                             hi,
                             [
                                 "%floor = select i1 ",
@@ -79,7 +82,7 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
                                 " %converted"
                             ]
                         );
-                        clamp := Llvm.line(
+                        clamp := line(
                             floor,
                             [
                                 "%clamp = select i1 ",
@@ -93,7 +96,7 @@ cast :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Ty.Type -> Result(Ir.Error, 
                                 " %floor"
                             ]
                         );
-                        Ok(LlvmAbi.ret(f, clamp, "%clamp"))
+                        Ok(ret(f, clamp, "%clamp"))
                     },
                 }(name)
             },
@@ -107,9 +110,9 @@ shift :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
         repr := LlvmAbi.repr(f, 0);
         match {
             (true) => {
-                decl := Llvm.declare(code, "eidos_rt_shift", "void", "i32, i32, i64, ptr, ptr");
+                decl := declare(code, "eidos_rt_shift", "void", "i32, i32, i64, ptr, ptr");
                 bits := (n + 7) / 8 * 8;
-                abi := Text.concat(["i", show(bits)]);
+                abi := concat(["i", show(bits)]);
                 val := resize(decl, "%raw", "%x", n, bits, false);
                 flag := match {
                     (true) => "1",
@@ -136,7 +139,7 @@ shift :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
                         ", ptr %dst\n"
                     ]
                 );
-                LlvmAbi.ret(f, body, "%result")
+                ret(f, body, "%result")
             },
             (false) => {
                 op := match {
@@ -155,15 +158,12 @@ shift :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
                     ]
                 );
                 count := resize(limit, "%count", "%limit", 64, n, false);
-                next := Llvm.line(count, ["%shift = ", op, " ", repr, " %x, %count"]);
+                next := line(count, ["%shift = ", op, " ", repr, " %x, %count"]);
                 match {
-                    ("ashr") => LlvmAbi.ret(f, next, "%shift"),
-                    (_) => LlvmAbi.ret(
+                    ("ashr") => ret(f, next, "%shift"),
+                    (_) => ret(
                         f,
-                        Llvm.line(
-                            next,
-                            ["%result = select i1 %large, ", repr, " 0, ", repr, " %shift"]
-                        ),
+                        line(next, ["%result = select i1 %large, ", repr, " 0, ", repr, " %shift"]),
                         "%result"
                     ),
                 }(op)
@@ -184,9 +184,9 @@ encode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
     (f, code, t, big) => {
         bytes := (Integers.width(t) + 7) / 8;
         count := show(bytes);
-        repr := Text.concat(["i", show(bytes * 8)]);
+        repr := concat(["i", show(bytes * 8)]);
         (start, alloc) := Llvm.require(code, Llvm.ArrayNew(Ty.Name("u8")));
-        cell := Llvm.line(start, ["%buf = call ptr @", alloc, "(i64 ", count, ")"]);
+        cell := line(start, ["%buf = call ptr @", alloc, "(i64 ", count, ")"]);
         data := LlvmArrays.data(cell, "%data", "%buf");
         value := resize(data, "%raw", "%x", Integers.width(t), bytes * 8, false);
         saved := match {
@@ -202,9 +202,9 @@ encode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Llvm.Code {
                     ")\n"
                 ]
             ),
-            (false) => Llvm.line(value, ["store ", repr, " %raw, ptr %data, align 1"]),
+            (false) => line(value, ["store ", repr, " %raw, ptr %data, align 1"]),
         }(big);
-        LlvmAbi.ret(f, saved, "%buf")
+        ret(f, saved, "%buf")
     },
 }
 
@@ -213,7 +213,7 @@ decode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Result(Ir.Error, L
         n := Integers.width(t);
         bytes := (n + 7) / 8;
         count := show(bytes);
-        repr := Text.concat(["i", show(bytes * 8)]);
+        repr := concat(["i", show(bytes * 8)]);
         len := LlvmArrays.length(code, "%n", "%x");
         test := Llvm.emit(
             len,
@@ -223,7 +223,7 @@ decode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Result(Ir.Error, L
                 "\n  br i1 %size, label %read, label %error\nerror:\n"
             ]
         );
-        failure := LlvmAbi.none(f, LlvmAbi.release(f, test, 0)?)?;
+        failure := none(f, release(f, test, 0)?)?;
         data := LlvmArrays.data(Llvm.emit(failure, ["read:\n"]), "%data", "%x");
         (start, p) := match {
             (true) => (
@@ -241,7 +241,7 @@ decode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Result(Ir.Error, L
             ),
             (false) => (data, "%data"),
         }(big);
-        raw := Llvm.line(start, ["%raw = load ", repr, ", ptr ", p, ", align 1"]);
+        raw := line(start, ["%raw = load ", repr, ", ptr ", p, ", align 1"]);
         checked := match {
             (true) => raw,
             (false) => Llvm.emit(
@@ -258,7 +258,7 @@ decode :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> bool -> Result(Ir.Error, L
             ),
         }(n == bytes * 8);
         value := resize(checked, "%value", "%raw", bytes * 8, n, false);
-        LlvmAbi.some(f, LlvmAbi.release(f, value, 0)?, Text.concat(["i", show(n), " %value"]))
+        some(f, release(f, value, 0)?, concat(["i", show(n), " %value"]))
     },
 }
 
@@ -272,24 +272,17 @@ failure :: LlvmAbi.Function -> Ty.Type -> Text -> Llvm.Code -> (Text, Text, bool
             (true) => ["i64 %offset"],
             (false) => [],
         }(index);
-        reason := Text.concat(["%reason", id]);
-        dst := Text.concat(["%failure", id]);
-        kind := LlvmAbi.variant(f, start, reason, t, tag, args)?;
-        err := LlvmAbi.variant(
-            f,
-            kind,
-            dst,
-            LlvmAbi.result(f),
-            "Err",
-            [Text.concat([repr, " ", reason])]
-        )?;
-        Ok(LlvmAbi.ret(f, err, dst))
+        reason := concat(["%reason", id]);
+        dst := concat(["%failure", id]);
+        kind := variant(f, start, reason, t, tag, args)?;
+        err := variant(f, kind, dst, result(f), "Err", [concat([repr, " ", reason])])?;
+        Ok(ret(f, err, dst))
     },
 }
 
 parse :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (f, code, t) => {
-        decl := Llvm.declare(code, "eidos_rt_parse_integer", "i32", "i32, ptr, i64, ptr, ptr");
+        decl := declare(code, "eidos_rt_parse_integer", "i32", "i32, ptr, i64, ptr, ptr");
         n := Integers.width(t);
         storage := show((n + 7) / 8 * 8);
         read := LlvmArrays.data(LlvmArrays.length(decl, "%n", "%x"), "%data", "%x");
@@ -307,26 +300,19 @@ parse :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Result(Ir.Error, Llvm.Code)
             ]
         );
         dispatch := Llvm.emit(
-            LlvmAbi.release(f, call, 0)?,
+            release(f, call, 0)?,
             [
                 "  switch i32 %code, label %bad4 [i32 0, label %ok i32 1, label %bad1 i32 2, label %bad2 i32 3, label %bad3]\nok:\n  %value = load i",
                 show(n),
                 ", ptr %raw\n"
             ]
         );
-        ok := LlvmAbi.variant(
-            f,
-            dispatch,
-            "%success",
-            LlvmAbi.result(f),
-            "Ok",
-            [Text.concat(["i", show(n), " %value"])]
-        )?;
-        error := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
-        repr := Llvm.ty(LlvmAbi.context(f), 0, error)?;
+        ok := variant(f, dispatch, "%success", result(f), "Ok", [concat(["i", show(n), " %value"])])?;
+        error := Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole;
+        repr := ty(context(f), 0, error)?;
         Array.tryFold(
             failure(f, error, repr),
-            LlvmAbi.ret(f, ok, "%success"),
+            ret(f, ok, "%success"),
             [
                 ("1", "Int.EmptyInput", false),
                 ("2", "Int.InvalidDigit", true),
@@ -344,16 +330,16 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (Ty.Apply(Ty.Name("Option"), x)) => x,
             (Ty.Apply(Ty.Apply(Ty.Name("Result"), _), x)) => x,
             (x) => x,
-        }(LlvmAbi.result(f));
+        }(result(f));
         match {
-            ("Int.width") => Ok(LlvmAbi.ret(f, code, show(Integers.width(src)))),
+            ("Int.width") => Ok(ret(f, code, show(Integers.width(src)))),
             (s) if (s == "Int.minValue" || s == "Int.maxValue") => {
                 (lo, hi) := Integers.bounds(t);
                 value := match {
                     ("Int.minValue") => lo,
                     (_) => hi,
                 }(s);
-                Ok(LlvmAbi.ret(f, code, BigInt.toText(value)))
+                Ok(ret(f, code, BigInt.toText(value)))
             },
             (s) if (Text.startsWith("Int.bit", s)) => {
                 op := match {
@@ -365,13 +351,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     ("Int.bitNot") => "-1",
                     (_) => "%y",
                 }(s);
-                Ok(
-                    LlvmAbi.ret(
-                        f,
-                        Llvm.line(code, ["%result = ", op, " ", LlvmAbi.out(f), " %x, ", rhs]),
-                        "%result"
-                    )
-                )
+                Ok(ret(f, line(code, ["%result = ", op, " ", out(f), " %x, ", rhs]), "%result"))
             },
             ("Int.shiftLeft") => Ok(shift(f, code, src, false)),
             ("Int.shiftRight") => Ok(shift(f, code, src, true)),

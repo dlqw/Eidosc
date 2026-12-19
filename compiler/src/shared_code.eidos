@@ -1,3 +1,7 @@
+use Llvm.{arg, context, dispatch, emit, line, operand, reg, repr, temp};
+
+use Text.{concat, join};
+
 // A generic definition owns a budget of individually lowered instances.
 // Remaining instances may only share a worker when every emitted instruction,
 // physical parameter and return type agree. Each entry retains its own callees.
@@ -8,9 +12,9 @@ generic :: Ir.Module -> Text -> bool {
         (None) => false,
         (Some(b)) => {
             t := Ir.signature(b);
-            Array.isEmpty(Ty.variables(t)) == false || Array.isEmpty(Ty.parameters(t)) == false
+            isEmpty(Ty.variables(t)) == false || isEmpty(Ty.parameters(t)) == false
         },
-    }(Dict.get(Ir.bodies(m), key)),
+    }(Dict.get(bodies(m), key)),
 }
 
 reserve :: Ir.Module -> Storage.Context -> usize -> (Dict.Map(Text, usize), Set.Set(Text)) -> NativePlan.Definition -> (
@@ -86,28 +90,24 @@ slot :: Llvm.Frame -> (Llvm.Code, Dict.Map(usize, (usize, bool)), Array(Text)) -
             (true) => "ptr @dict.",
             (false) => "ptr @",
         }(tail);
-        entry := Text.concat([prefix, target]);
+        entry := concat([prefix, target]);
         match {
             (true) => (next, Dict.insert(slots, r, (0, true)), values),
-            (false) => (
-                next,
-                Dict.insert(slots, r, (Array.size(values) + 1, tail)),
-                Array.append(values, entry)
-            ),
+            (false) => (next, Dict.insert(slots, r, (size(values) + 1, tail)), values.append(entry)),
         }(tail && target == Llvm.name(f))
     },
 }
 
 pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> (Llvm.Frame, Llvm.Code) {
     (f, NativePlan.Definition(symbol, NativePlan.Instance(key, _, _), _), code) if (
-        Set.contains(Llvm.shared(Llvm.context(f)), symbol)
+        Set.contains(Llvm.shared(context(f)), symbol)
     ) => {
         sites := match {
             (NativeLoans.Table(entries, _)) => match {
                 (Some(NativeLoans.Info(_, calls, _))) => calls,
                 (None) => Dict.empty(),
             }(Dict.get(entries, symbol)),
-        }(Llvm.loans(Llvm.context(f)));
+        }(Llvm.loans(context(f)));
         (next, slots, values) := fold(slot(f), (code, Dict.empty(), []), Dict.entries(sites));
         (Llvm.withDispatch(f, Slots(key, slots, values)), next)
     },
@@ -118,22 +118,22 @@ pub target :: Llvm.Frame -> usize -> Option((usize, bool)) {
     (f, d) => match {
         (Direct) => None,
         (Slots(_, slots, _)) => Dict.get(slots, d),
-    }(Llvm.dispatch(f)),
+    }(dispatch(f)),
 }
 
 pub call :: Llvm.Frame -> Llvm.Code -> usize -> Array(Text) -> (usize, bool) -> Llvm.Code {
     (_, code, _, _, (0, true)) => code,
     (f, code, d, args, (index, forward)) => {
-        p := Llvm.temp(d, "slot");
-        fnPtr := Llvm.temp(d, "callee");
-        values := Text.join(", ", args);
-        start := Llvm.line(code, [p, " = getelementptr ptr, ptr %dictionary, i64 ", show(index)]);
-        loaded := Llvm.line(start, [fnPtr, " = load ptr, ptr ", p]);
+        p := temp(d, "slot");
+        fnPtr := temp(d, "callee");
+        values := join(", ", args);
+        start := line(code, [p, " = getelementptr ptr, ptr %dictionary, i64 ", show(index)]);
+        loaded := line(start, [fnPtr, " = load ptr, ptr ", p]);
         match {
             (true) => {
-                worker := Llvm.temp(d, "worker");
-                next := Llvm.line(loaded, [worker, " = load ptr, ptr ", fnPtr]);
-                Llvm.line(
+                worker := temp(d, "worker");
+                next := line(loaded, [worker, " = load ptr, ptr ", fnPtr]);
+                line(
                     next,
                     ["musttail call void ", worker, "(ptr ", fnPtr, ", ptr %output, ", values, ")"]
                 )
@@ -141,7 +141,7 @@ pub call :: Llvm.Frame -> Llvm.Code -> usize -> Array(Text) -> (usize, bool) -> 
             (false) => Llvm.assign(
                 loaded,
                 d,
-                ["call fastcc ", Llvm.repr(f, d), " ", fnPtr, "(", values, ")"]
+                ["call fastcc ", repr(f, d), " ", fnPtr, "(", values, ")"]
             ),
         }(forward)
     },
@@ -149,14 +149,14 @@ pub call :: Llvm.Frame -> Llvm.Code -> usize -> Array(Text) -> (usize, bool) -> 
 
 pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
     (f, code, v) => match {
-        (Direct) => Llvm.line(code, ["ret ", Llvm.operand(f, v)]),
+        (Direct) => line(code, ["ret ", operand(f, v)]),
         (_) if (target(f, Ir.reg(v)) == Some((0, true))) => {
-            label := Text.concat(["back.", show(Ir.reg(v))]);
-            Llvm.emit(code, ["  br label %", label, "\n", label, ":\n  br label %again\n"])
+            label := concat(["back.", show(Ir.reg(v))]);
+            emit(code, ["  br label %", label, "\n", label, ":\n  br label %again\n"])
         },
-        (_) if (Set.contains(Ir.tails(Llvm.body(f)), Ir.reg(v))) => Llvm.line(code, ["ret void"]),
-        (_) => Llvm.line(code, ["store ", Llvm.operand(f, v), ", ptr %output\n  ret void"]),
-    }(Llvm.dispatch(f)),
+        (_) if (Set.contains(Ir.tails(Llvm.body(f)), Ir.reg(v))) => line(code, ["ret void"]),
+        (_) => line(code, ["store ", operand(f, v), ", ptr %output\n  ret void"]),
+    }(dispatch(f)),
 }
 
 intern :: Text -> Text -> Text -> Llvm.Unit -> (Llvm.Unit, Text, Text) {
@@ -177,10 +177,10 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Ll
             (unit, source) := Llvm.finish(body);
             name := Llvm.name(f);
             result := Llvm.result(f);
-            wanted := Text.concat(["worker.", name]);
+            wanted := concat(["worker.", name]);
             (inputs, prefix) := loopHeader(f, params);
-            shape := Text.join("\0", ["worker", key, inputs, result, suffix, prefix, source]);
-            definition := Text.concat(
+            shape := join("\0", ["worker", key, inputs, result, suffix, prefix, source]);
+            definition := concat(
                 [
                     "define internal void @",
                     wanted,
@@ -195,17 +195,17 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Ll
                 ]
             );
             (next, worker, implText) := intern(shape, wanted, definition, unit);
-            values := Items.concat([Text.concat(["ptr @", worker])], targets);
-            Llvm.emit(
+            values := Items.concat([concat(["ptr @", worker])], targets);
+            emit(
                 Llvm.Code(next, saved),
                 [
                     implText,
                     "@dict.",
                     name,
                     " = private constant [",
-                    show(Array.size(values)),
+                    show(size(values)),
                     " x ptr] [",
-                    Text.join(", ", values),
+                    join(", ", values),
                     "]\n",
                     linkage,
                     result,
@@ -231,7 +231,7 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Ll
                 ]
             )
         },
-    }(Llvm.dispatch(f)),
+    }(dispatch(f)),
 }
 
 loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
@@ -250,27 +250,27 @@ loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
             (true) => (params, ""),
             (false) => {
                 regs := Ir.params(Ir.block(b, 0));
-                initial := map(r => Text.concat([Llvm.repr(f, r), " %initial", show(r)]), regs);
+                initial := map(r => concat([repr(f, r), " %initial", show(r)]), regs);
                 nodes := Array.mapIndexed(
                     fn(i, r) {
                         incoming := map(
                             match {
-                                ((d, xs)) => Text.concat(
-                                    [", [ ", Llvm.reg(Llvm.arg(xs, i)), ", %back.", show(d), " ]"]
+                                ((d, xs)) => concat(
+                                    [", [ ", reg(arg(xs, i)), ", %back.", show(d), " ]"]
                                 ),
                             },
                             edges
                         );
-                        Text.concat(
+                        concat(
                             [
                                 "  ",
-                                Llvm.reg(r),
+                                reg(r),
                                 " = phi ",
-                                Llvm.repr(f, r),
+                                repr(f, r),
                                 " [ %initial",
                                 show(r),
                                 ", %entry ]",
-                                Text.concat(incoming),
+                                concat(incoming),
                                 "\n"
                             ]
                         )
@@ -278,16 +278,12 @@ loopHeader :: Llvm.Frame -> Text -> (Text, Text) {
                     regs
                 );
                 (
-                    Text.join(", ", initial),
-                    Text.concat(
-                        [
-                            "entry:\n  br label %again\nagain:\n",
-                            Text.concat(nodes),
-                            "  br label %bb0\n"
-                        ]
+                    join(", ", initial),
+                    concat(
+                        ["entry:\n  br label %again\nagain:\n", concat(nodes), "  br label %bb0\n"]
                     )
                 )
             },
-        }(Array.isEmpty(edges))
+        }(isEmpty(edges))
     },
 }

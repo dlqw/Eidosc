@@ -62,7 +62,7 @@ chunks :: (
     (_, _, _, state, _, checked, 0, _, _) => Ok((state, wrap(checked, Err(File.InvalidCount)))),
     (invoke, streams, site, state, stream, checked, n, f, acc) => match {
         (Err(e)) => Ok((state, wrap(checked, Err(e)))),
-        (Ok(xs)) if (Array.size(xs) == 0) => Ok((state, wrap(checked, Ok(acc)))),
+        (Ok(xs)) if (size(xs) == 0) => Ok((state, wrap(checked, Ok(acc)))),
         (Ok(xs)) => {
             (first, step) := invoke(streams, site, state, f, acc)?;
             (next, value) := invoke(streams, site, first, step, Strings.array(xs))?;
@@ -99,8 +99,8 @@ scope :: (
         // Preserve the result of a failed callback even when close fails.
         saved := Async.mutex(None);
         enter: Service ->{IO} Result(File.Error, ()) = fn(service) {
-            slot := Value.FileSlot(Array.size(streams));
-            answer := invoke(Array.append(streams, service), site, state, body, slot);
+            slot := Value.FileSlot(size(streams));
+            answer := invoke(streams.append(service), site, state, body, slot);
             _ := Async.modify(saved, _ => (Some(answer), ()));
             Ok(())
         };
@@ -149,7 +149,7 @@ pub call :: (
             (Value.FileSlot(i)) => {
                 stream := Option.toResult(
                     Eval.fault(site, "file used outside its scope"),
-                    Array.get(streams, i)
+                    streams.at(i)
                 )?;
                 match {
                     (_) if (name == "File.foldBytes" || name == "File.tryFoldBytes") => chunks(

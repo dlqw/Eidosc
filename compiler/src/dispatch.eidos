@@ -57,9 +57,7 @@ pub resolve :: Catalog.World -> usize -> Text -> Ty.Type -> Result(
                 );
                 Ok((Ir.Callee(name, sig, mode), n, false))
             },
-            (Tree.Variant) => Ok(
-                (Ir.Callee(name, sig, Ir.Ordinary), Array.size(Tree.parts(node)), true)
-            ),
+            (Tree.Variant) => Ok((Ir.Callee(name, sig, Ir.Ordinary), size(Tree.parts(node)), true)),
             (Tree.Field) => Ok((Ir.Callee(name, sig, Ir.Ordinary), 1, false)),
             (_) => Ok((Ir.Callee(name, sig, Ir.Ordinary), Catalog.arity(node), false)),
         }(Tree.form(node)),
@@ -71,7 +69,7 @@ slot :: Catalog.World -> Library.Decl -> Dict.Map(Text, Ty.Type) -> usize -> Tre
     (Text, Ir.Callee)
 ) {
     (world, proto, env, at, node) => {
-        name := Project.qualify(Library.moduleName(proto), Tree.value(node));
+        name := Project.qualify(moduleName(proto), value(node));
         sig := Ty.substitute(env, Ty.signature(node) orelse Ty.Hole);
         (callee, _, _) := resolve(world, at, name, sig)?;
         Ok((name, callee))

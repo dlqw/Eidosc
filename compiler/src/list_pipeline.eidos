@@ -12,7 +12,7 @@ recognize :: Ir.Module -> Ir.Callee -> Option(Text) {
         match {
             ("#list.map") => Some(key),
             ("#list.fold") => {
-                sym := Catalog.get(Ir.world(m), "List.foldLeft")?;
+                sym := Catalog.get(world(m), "List.foldLeft")?;
                 match {
                     (Library.Standard) => Some(key),
                     (_) => None,
@@ -59,7 +59,7 @@ pub lower :: Ir.Module -> Ir.Body -> Ir.Body {
                         end
                     ),
                 },
-                Ir.blocks(b)
+                blocks(b)
             )
         )
     },

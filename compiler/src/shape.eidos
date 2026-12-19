@@ -45,7 +45,7 @@ outer :: Ty.Type -> bool {
 pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
     (_, xs, ys) if (xs == ys && Array.any(outer, xs) == false) => Ok(()),
     (at, xs, ys) => {
-        _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
+        _ := ensure(at, "argument count mismatch", size(xs) == size(ys))?;
         types := Ty.Tuple(Items.concat(xs, ys));
         start := (Solve.isolated(types), Application.empty());
         (s, edges) := Result.mapError(
@@ -62,7 +62,7 @@ pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) 
 
 pub arguments :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
     (at, xs, ys) => {
-        _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
+        _ := ensure(at, "argument count mismatch", size(xs) == size(ys))?;
         Array.tryFold2(
             match {
                 (((), Ty.Forall(names, body), t)) => {
@@ -86,9 +86,9 @@ pub fields :: Catalog.World -> usize -> Ty.Type -> Option(Text) -> Result(Ir.Err
     (_, _, Ty.Tuple(types), None) => Ok(types),
     (world, at, t, Some(name)) => match {
         (Some(Catalog.Symbol(d, v, _))) if (
-            Tree.form(v) == Tree.Variant && Library.key(d) == Ty.root(t) && Array.size(
-                Ty.arguments(t)
-            ) == Array.size(Kinds.params(Library.node(d)))
+            Tree.form(v) == Tree.Variant && Library.key(d) == Ty.root(t) && size(Ty.arguments(t)) == size(
+                Kinds.params(Library.node(d))
+            )
         ) => Ok(Constraints.fields(d, t, v)),
         (_) => Err(
             Ir.Invalid(at, Text.concat(["invalid constructor ", name, " for ", Ty.render(t)]))
@@ -139,7 +139,7 @@ pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error,
     (at, op, left, right, t) => {
         _ := expect(at, left, right)?;
         match {
-            (_) if (Items.has(op, ["==", "!=", "<", "<=", ">", ">="])) => match {
+            (_) if (contains(op, ["==", "!=", "<", "<=", ">", ">="])) => match {
                 (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), n)) => expect(
                     at,
                     Ty.applied("Mask", [n]),
@@ -147,13 +147,11 @@ pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error,
                 ),
                 (_) => expect(at, Ty.Name("bool"), t),
             }(left),
-            (_) if (Items.has(op, ["+", "-", "*", "/", "%"])) => {
+            (_) if (contains(op, ["+", "-", "*", "/", "%"])) => {
                 _ := ensure(
                     at,
                     "invalid arithmetic operands",
-                    Ty.variable(t) || Constraints.integer(t) || Constraints.floating(t) || Ty.root(
-                        t
-                    ) == "Simd"
+                    variable(t) || Constraints.integer(t) || Constraints.floating(t) || Ty.root(t) == "Simd"
                 )?;
                 expect(at, left, t)
             },
@@ -166,7 +164,7 @@ pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error,
 // and mismatched signatures still go through the independent solver.
 signature :: usize -> Text -> Catalog.Scheme -> Ty.Type -> Result(Ir.Error, ()) {
     (_, _, Catalog.Scheme(declared, _), sig) if (
-        declared == sig && Array.isEmpty(Ty.parameters(declared))
+        declared == sig && isEmpty(Ty.parameters(declared))
     ) => Ok(()),
     (at, key, scheme, sig) => {
         (s, raw, _) := Catalog.instantiate(Solve.isolated(sig), scheme);
@@ -193,7 +191,7 @@ pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty
         err := Ir.Invalid(at, "malformed range consumer");
         (name, dispatch, n) := Option.toResult(err, Fusion.original(key))?;
         original := Option.toResult(err, Fusion.signature(false, sig, n))?;
-        _ := ensure(at, "invalid range consumer arity", Array.size(args) == n + 1)?;
+        _ := ensure(at, "invalid range consumer arity", size(args) == n + 1)?;
         _ := inputs(at, [Ty.Name("i32"), Ty.Name("i32")], Array.drop(n - 1, args))?;
         actual := Array.append(Array.take(n - 1, args), Ty.applied("Array", [Ty.Name("i32")]));
         callee(world, at, allowed, Ir.Callee(name, original, dispatch), false, actual, t)
@@ -201,7 +199,7 @@ pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty
     (world, at, allowed, Ir.Callee(key, sig, mode), partial, args, t) => {
         (selected, arity, constructor) := Dispatch.resolve(world, at, key, sig)?;
         _ := ensure(at, "invalid protocol dispatch", selected == Ir.Callee(key, sig, mode))?;
-        n := Array.size(args);
+        n := size(args);
         _ := ensure(
             at,
             "invalid call arity",

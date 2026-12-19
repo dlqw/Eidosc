@@ -1,3 +1,5 @@
+use Set.{empty, insert};
+
 // A caller may loan a value only when the callee cannot consume it.
 // Start with the local sinks, then propagate them across every direct
 // call until the signatures of mutually recursive functions stabilize.
@@ -32,7 +34,7 @@ target :: NativePlan.Plan -> Ir.Body -> Ir.Instruction -> Option(NativePlan.Inst
     ),
     (plan, b, Ir.Instruction(_, _, Ir.Invoke(k, sig), args, _)) => {
         inner := Dict.get(Ir.bodies(NativePlan.program(plan)), k)?;
-        captures := Array.take(Array.size(args) - Ir.arity(inner), args);
+        captures := Array.take(size(args) - Ir.arity(inner), args);
         Some(NativePlan.Instance(k, sig, map(x => Ir.ty(b, Ir.reg(x)), captures)))
     },
     (_, _, _) => None,
@@ -74,7 +76,7 @@ index :: bool -> Layout.Context -> NativePlan.Plan -> Dict.Map(Text, Info) -> Na
 edge :: Ir.Body -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
     (b, used, Ir.Edge(id, vs, _)) => fold(
         match {
-            (out, (r, v)) if (Set.contains(used, r)) => Set.insert(out, Ir.reg(v)),
+            (out, (r, v)) if (Set.contains(used, r)) => insert(out, Ir.reg(v)),
             (out, _) => out,
         },
         used,
@@ -87,7 +89,7 @@ sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Set.Set(usize
 ) {
     (known, sites, used, Ir.Instruction(_, d, op, args, _)) if (LlvmFlow.borrow(op) == false) => {
         start := match {
-            (Ir.Construct(_, Some(v))) => Set.insert(used, Ir.reg(v)),
+            (Ir.Construct(_, Some(v))) => insert(used, Ir.reg(v)),
             (_) => used,
         }(op);
         match {
@@ -96,13 +98,13 @@ sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Set.Set(usize
                     (Some(n)) => Array.take(n, args),
                     (None) => args,
                 }(ListPipeline.position(op));
-                fold(Set.insert, start, map(Ir.reg, owned))
+                fold(insert, start, map(Ir.reg, owned))
             },
             (Some(name)) => {
-                positions := Dict.get(known, name) orelse Set.empty();
+                positions := Dict.get(known, name) orelse empty();
                 fold(
                     match {
-                        (out, (i, v)) if (Set.contains(positions, i)) => Set.insert(out, Ir.reg(v)),
+                        (out, (i, v)) if (Set.contains(positions, i)) => insert(out, Ir.reg(v)),
                         (out, _) => out,
                     },
                     start,
@@ -119,15 +121,15 @@ consumed :: Dict.Map(Text, Set.Set(usize)) -> Info -> Set.Set(usize) {
         fn(used, i) {
             block := Ir.block(b, i);
             needs := match {
-                (Ir.Return(v)) => Set.insert(used, Ir.reg(v)),
+                (Ir.Return(v)) => insert(used, Ir.reg(v)),
                 (Ir.Jump(e)) => edge(b, used, e),
                 (Ir.Branch(_, _, a, c)) => edge(b, edge(b, used, a), c),
                 (_) => used,
             }(Ir.end(block));
             fold(sink(known, sites), needs, Ir.code(block))
         },
-        Set.empty(),
-        Array.reverse(order)
+        empty(),
+        reverse(order)
     ),
 }
 
@@ -140,16 +142,16 @@ summary :: Dict.Map(Text, Set.Set(usize)) -> (Text, Info) -> Dict.Map(Text, Set.
         used := consumed(known, info);
         next := fold(
             match {
-                (xs, (i, r)) if (Set.contains(used, r)) => Set.insert(xs, i),
+                (xs, (i, r)) if (Set.contains(used, r)) => insert(xs, i),
                 (xs, _) => xs,
             },
-            Set.empty(),
+            empty(),
             Items.indexed(entry(info))
         );
         match {
             (true) => known,
             (false) => Dict.insert(known, name, next),
-        }(next == (Dict.get(known, name) orelse Set.empty()))
+        }(next == (Dict.get(known, name) orelse empty()))
     },
 }
 
@@ -180,7 +182,7 @@ pub analyze :: Layout.Context -> NativePlan.Plan -> bool -> Result(Ir.Error, Tab
 inherit :: Ir.Body -> Set.Set(usize) -> Set.Set(usize) -> Ir.Edge -> Set.Set(usize) {
     (b, rs, owned, Ir.Edge(id, args, _)) => fold(
         match {
-            (out, (r, v)) if (Set.contains(rs, Ir.reg(v)) == false) => Set.insert(out, r),
+            (out, (r, v)) if (Set.contains(rs, Ir.reg(v)) == false) => insert(out, r),
             (out, _) => out,
         },
         owned,
@@ -204,7 +206,7 @@ view :: Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Ir.Instruction -> Set
             repr,
             d
         )
-    ) => Set.insert(rs, d),
+    ) => insert(rs, d),
     (_, _, rs, _) => rs,
 }
 
@@ -221,7 +223,7 @@ extend :: Ir.Body -> Array(Text) -> Set.Set(usize) -> (Set.Set(usize), Set.Set(u
             ),
             Ir.params(block)
         );
-        next := fold(view(repr, used), fold(Set.insert, rs, params), Ir.code(block));
+        next := fold(view(repr, used), fold(insert, rs, params), Ir.code(block));
         marks := match {
             (Ir.Jump(e)) => inherit(b, next, owned, e),
             (Ir.Branch(_, _, a, c)) => inherit(b, next, inherit(b, next, owned, a), c),
@@ -242,7 +244,7 @@ eligible :: Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Array(Ir.Operand)
             (false) => None,
         }(
             live(repr, r) && Set.contains(used, i) == false && (
-                Set.contains(rs, r) || Items.has(Ir.Take(r), vs) == false
+                Set.contains(rs, r) || contains(Ir.Take(r), vs) == false
             )
         )
     },
@@ -263,12 +265,12 @@ loans :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Array(Text) 
     (known, sites, repr, rs, calls, Ir.Instruction(_, d, _, args, _)) => match {
         (None) => calls,
         (Some(name)) => {
-            used := Dict.get(known, name) orelse Set.empty();
+            used := Dict.get(known, name) orelse empty();
             mask := Array.filterMap(eligible(repr, rs, used, args), Items.indexed(args));
             match {
                 (true) => calls,
                 (false) => Dict.insert(calls, d, mask),
-            }(Array.isEmpty(mask))
+            }(isEmpty(mask))
         },
     }(Dict.get(sites, d)),
 }
@@ -282,9 +284,9 @@ test :: Set.Set(usize) -> Array(Ir.Instruction) -> usize -> usize -> Array(usize
         (Some(Ir.Instruction(_, d, Ir.Project(_, _), args, _))) if (d == r) => {
             v := Array.get(args, 0) orelse Ir.Take(0);
             parent := Ir.reg(v);
-            path := Array.append(chain, r);
+            path := chain.append(r);
             match {
-                (true) => fold(Set.insert, rs, path),
+                (true) => fold(insert, rs, path),
                 (false) => test(rs, ops, n - 1, parent, path),
             }(v == Ir.Dup(parent) || Set.contains(rs, parent))
         },
@@ -293,13 +295,7 @@ test :: Set.Set(usize) -> Array(Ir.Instruction) -> usize -> usize -> Array(usize
 }
 
 pattern :: Set.Set(usize) -> Ir.Block -> Set.Set(usize) {
-    (rs, Ir.Block(_, _, ops, Ir.Branch(_, Ir.Take(r), _, _))) => test(
-        rs,
-        ops,
-        Array.size(ops),
-        r,
-        []
-    ),
+    (rs, Ir.Block(_, _, ops, Ir.Branch(_, Ir.Take(r), _, _))) => test(rs, ops, size(ops), r, []),
     (rs, _) => rs,
 }
 
@@ -315,9 +311,9 @@ local :: Table -> Text -> Array(Text) -> Array(usize) -> Info -> Frame {
         params := entry(info);
         roots := Items.set(Array.filterMap(i => Array.get(params, i), mask));
         (rs, _) := match {
-            (true) => (roots, Set.empty()),
-            (false) => fold(extend(b, repr, consumed(known, info)), (roots, Set.empty()), order),
-        }(Array.isEmpty(mask));
+            (true) => (roots, empty()),
+            (false) => fold(extend(b, repr, consumed(known, info)), (roots, empty()), order),
+        }(isEmpty(mask));
         final := fold(pattern, rs, Ir.blocks(b));
         Frame(
             final,
@@ -336,7 +332,7 @@ pub frame :: Table -> Text -> Array(Text) -> Array(usize) -> Result(Ir.Error, Fr
 
 pub readOnly :: Table -> Text -> usize -> bool {
     (Table(entries, known), name, i) => Dict.contains(entries, name) && Set.contains(
-        Dict.get(known, name) orelse Set.empty(),
+        Dict.get(known, name) orelse empty(),
         i
     ) == false,
 }

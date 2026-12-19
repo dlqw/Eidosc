@@ -26,7 +26,7 @@ pub print :: Session -> Eval.Site -> Eval.State -> Text -> Value.Data ->{IO} Res
             ("print") => text,
             (_) => Text.concat([text, "\n"]),
         }(name);
-        _ := Async.modify(log, xs => (Array.append(xs, line), ()));
+        _ := Async.modify(log, xs => (xs.append(line), ()));
         value := match {
             ("trace") => v,
             (_) => Value.unit(),
@@ -58,7 +58,7 @@ update :: Eval.Context -> Eval.Site -> Eval.State -> Value.Data -> Value.Data ->
     Result(Eval.Error, (Eval.State, Value.Data))
 ) {
     (ctx, site, state, f, current) => match {
-        (Ok(Machine.Answer(next, Value.Product(pair)))) if (Array.size(pair) == 2) => (
+        (Ok(Machine.Answer(next, Value.Product(pair)))) if (size(pair) == 2) => (
             Value.at(pair, 0),
             Ok((next, Value.at(pair, 1)))
         ),

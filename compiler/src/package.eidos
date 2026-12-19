@@ -107,11 +107,11 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
         (flags, rest) := Array.partition(x => x == "--offline", args);
         match {
             (3, Some("-o")) => {
-                input := Array.get(rest, 0) orelse "";
-                output := Array.get(rest, 2) orelse "";
+                input := rest.at(0) orelse "";
+                output := rest.at(2) orelse "";
                 project := Result.mapError(
                     Driver.Failure(1),
-                    Project.load(input, false, false, Array.size(flags) > 0)
+                    Project.load(input, false, false, size(flags) > 0)
                 )?;
                 _ := Lower.build(Groups.checkProgram(Resolve.project(project)?, true)?)?;
                 path := Result.mapError(Driver.Failure(1), package(project, output))?;
@@ -120,6 +120,6 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
             (_, _) => Err(
                 Driver.Failure(2, "usage: eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]")
             ),
-        }(Array.size(rest), Array.get(rest, 1))
+        }(size(rest), rest.at(1))
     },
 }

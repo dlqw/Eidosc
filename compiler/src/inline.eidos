@@ -63,10 +63,10 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
     ) => {
         before := Ir.Invalid(pos, "missing inline block");
         old := Option.toResult(before, Array.get(bs, i))?;
-        start := Array.size(bs);
-        k := start + Array.size(Ir.blocks(child));
+        start := size(bs);
+        k := start + size(Ir.blocks(child));
         inputs := Ir.params(Ir.block(child, 0));
-        _ := Shape.ensure(pos, "wrong inline arity", Array.size(inputs) == Array.size(args))?;
+        _ := Shape.ensure(pos, "wrong inline arity", size(inputs) == size(args))?;
         env := fold(
             match {
                 (xs, (x, y)) => Dict.insert(xs, x, Ir.reg(y)),
@@ -74,7 +74,7 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
             Dict.empty(),
             Array.zip(inputs, args)
         );
-        s := Site(Array.size(ts), start, k, env);
+        s := Site(size(ts), start, k, env);
         prefix := Ir.Block(
             Ir.params(old),
             [],

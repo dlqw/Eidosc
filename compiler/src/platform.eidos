@@ -49,10 +49,10 @@ pub validate :: Tree.Node -> Ty.Type -> Result(Text, ()) {
         (true) => Ok(()),
         (false) => Err("platform services require a private runtime import with a known signature"),
     }(
-        Tree.form(node) == Tree.Foreign && Library.has(Tree.Public, node) == false && Array.isEmpty(
+        form(node) == Tree.Foreign && Library.has(Tree.Public, node) == false && isEmpty(
             Boundary.args(node, "platform")
-        ) && Array.size(Tree.childrenOf(Tree.Attribute, node)) == 1 && signature(
-            Tree.value(node)
-        ) == Some(Ty.render(t))
+        ) && size(Tree.childrenOf(Tree.Attribute, node)) == 1 && signature(value(node)) == Some(
+            Ty.render(t)
+        )
     ),
 }

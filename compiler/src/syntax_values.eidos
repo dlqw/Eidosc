@@ -9,7 +9,7 @@ unroll :: Eval.Site -> Value.Data -> Array(Value.Data) -> Result(Eval.Error, Arr
     (site, Value.Tag("Cons", pair), out) => unroll(
         site,
         Value.at(pair, 1),
-        Array.append(out, Value.at(pair, 0))
+        out.append(Value.at(pair, 0))
     ),
     (site, _, _) => Err(Eval.fail(site, "E502", "expected a list")),
 }
@@ -19,11 +19,7 @@ pub items :: Eval.Site -> Value.Data -> Result(Eval.Error, Array(Value.Data)) {
 }
 
 pub list :: Array(Value.Data) -> Value.Data {
-    (xs) => fold(
-        fn(tail, x) { Value.Tag("Cons", [x, tail]) },
-        Value.Tag("Nil", []),
-        Array.reverse(xs)
-    ),
+    (xs) => fold(fn(tail, x) { Value.Tag("Cons", [x, tail]) }, Value.Tag("Nil", []), reverse(xs)),
 }
 
 pub trees :: Eval.Site -> Value.Data -> Result(Eval.Error, Array(Tree.Node)) {
@@ -31,7 +27,7 @@ pub trees :: Eval.Site -> Value.Data -> Result(Eval.Error, Array(Tree.Node)) {
 }
 
 pub node :: Tree.Node -> Tree.Form -> Text -> Array(Tree.Node) -> Tree.Node {
-    (origin, kind, s, parts) => Tree.Node(kind, Tree.start(origin), Tree.end(origin), s, parts),
+    (origin, kind, s, parts) => Tree.Node(kind, start(origin), end(origin), s, parts),
 }
 
 pub branch :: Tree.Node -> Array(Tree.Node) -> Tree.Node -> Tree.Node {
@@ -45,7 +41,7 @@ pub branch :: Tree.Node -> Array(Tree.Node) -> Tree.Node -> Tree.Node {
 
 pub pattern :: Eval.Site -> Tree.Node -> Result(Eval.Error, Tree.Node) {
     (site, n) => {
-        name := Tree.value(n);
+        name := value(n);
         xs := Tree.parts(n);
         match {
             (Tree.Literal) => Ok(node(n, Tree.PatternLiteral, name, [])),
@@ -59,7 +55,7 @@ pub pattern :: Eval.Site -> Tree.Node -> Result(Eval.Error, Tree.Node) {
                 Ok(node(n, Tree.Constructor, tag, Array.tryMap(pattern(site), Array.drop(1, xs))?))
             },
             (_) => Err(Eval.fail(site, "E101", "invalid generated pattern")),
-        }(Tree.form(n))
+        }(form(n))
     },
 }
 
@@ -71,14 +67,12 @@ arm :: Eval.Site -> Tree.Node -> Array(Tree.Node) -> Value.Data -> Result(
         args := trees(site, Value.at(fields, 0))?;
         body := expect(site, Value.at(fields, 1))?;
         valid := match {
-            (None) => Array.size(args) > 0,
-            (Some(first)) => Array.size(Tree.parts(Kind.child(first, 0))) == Array.size(args),
-        }(Array.get(out, 0));
+            (None) => size(args) > 0,
+            (Some(first)) => size(Tree.parts(Kind.child(first, 0))) == size(args),
+        }(out.at(0));
         match {
             (false) => Err(Eval.fail(site, "E101", "invalid generated pattern arity")),
-            (true) => Ok(
-                Array.append(out, branch(origin, Array.tryMap(pattern(site), args)?, body))
-            ),
+            (true) => Ok(out.append(branch(origin, Array.tryMap(pattern(site), args)?, body))),
         }(valid)
     },
     (site, _, _, _) => Err(Eval.fail(site, "E502", "expected a generated branch")),
@@ -90,20 +84,17 @@ pub cases :: Eval.Site -> Tree.Node -> Value.Data -> Result(Eval.Error, Tree.Nod
         match {
             (true) => Err(Eval.fail(site, "E102", "empty generated match")),
             (false) => Ok(node(origin, Tree.Lambda, "", arms)),
-        }(Array.isEmpty(arms))
+        }(isEmpty(arms))
     },
 }
 
 pub call :: Tree.Node -> Tree.Node -> Array(Tree.Node) -> Tree.Node {
-    (_, f, xs) if (Array.isEmpty(xs)) => f,
+    (_, f, xs) if (isEmpty(xs)) => f,
     (origin, f, xs) => node(origin, Tree.Call, "", Items.concat([f], xs)),
 }
 
 capture :: Text -> Text -> Tree.Node -> Tree.Node {
-    (name, fresh, n) if (Tree.form(n) == Tree.Variable && Tree.value(n) == name) => Quotes.rename(
-        n,
-        fresh
-    ),
+    (name, fresh, n) if (form(n) == Tree.Variable && value(n) == name) => Quotes.rename(n, fresh),
     (name, fresh, n) => Quotes.children(n, map(capture(name, fresh), Tree.parts(n))),
 }
 
@@ -112,9 +103,9 @@ pub lambda :: Text -> Eval.Site -> Tree.Node -> Tree.Node -> Tree.Node -> Result
     Tree.Node
 ) {
     (fresh, site, origin, param, body) => {
-        name := Tree.value(param);
+        name := value(param);
         match {
-            (_) if (Tree.form(param) != Tree.Variable) => Err(
+            (_) if (form(param) != Tree.Variable) => Err(
                 Eval.fail(site, "E502", "expected binding identifier")
             ),
             (_) if (Text.startsWith("::", name)) => {

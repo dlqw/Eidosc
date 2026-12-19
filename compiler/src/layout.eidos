@@ -14,7 +14,7 @@ pub Kind :: union {
 }
 
 pub variants :: Library.Decl -> Array(Tree.Node) {
-    (d) => Tree.variants(Library.node(d)),
+    (d) => Tree.variants(node(d)),
 }
 
 names :: Ty.Type -> Array(Text) {
@@ -32,11 +32,11 @@ children :: Catalog.World -> Text -> Library.Decl -> Array(Text) {
 
 cycles :: Dict.Map(Text, Array(Text)) -> Set.Set(Text) -> Array(Text) -> Set.Set(Text) {
     (graph, seen, group) => {
-        key := Array.get(group, 0) orelse "";
+        key := group.at(0) orelse "";
         match {
             (true) => fold(Set.insert, seen, group),
             (false) => seen,
-        }(Array.size(group) > 1 || Items.has(key, Dict.get(graph, key) orelse []))
+        }(size(group) > 1 || contains(key, Dict.get(graph, key) orelse []))
     },
 }
 
@@ -57,7 +57,7 @@ pub recursive :: Context -> Ty.Type -> bool {
 }
 
 pub managed :: Context -> Ty.Type -> bool {
-    (ctx, t) => recursive(ctx, t) || Items.has(Ty.root(t), ["Text", "Array", "Async.Shared"]),
+    (ctx, t) => recursive(ctx, t) || contains(root(t), ["Text", "Array", "Async.Shared"]),
 }
 
 pub payload :: Library.Decl -> Ty.Type -> Array(Ty.Type) {
@@ -76,7 +76,7 @@ pub storage :: Catalog.World -> Ty.Type -> Option(Ty.Type) {
         name := match {
             ("Graph") => "#graph.unpack",
             (_) => "#graph.parts",
-        }(Ty.root(t));
+        }(root(t));
         match {
             (Some(symbol)) => {
                 (s, sig, _) := Catalog.instantiate(Solve.isolated(t), Catalog.scheme(symbol));
@@ -84,7 +84,7 @@ pub storage :: Catalog.World -> Ty.Type -> Option(Ty.Type) {
                 match {
                     (Ok(next)) => Some(Solve.resolve(next, out)),
                     (_) => None,
-                }(Solve.unify(s, Array.get(args, 0) orelse Ty.Hole, t))
+                }(Solve.unify(s, args.at(0) orelse Ty.Hole, t))
             },
             (_) => None,
         }(Catalog.get(w, name))
@@ -93,21 +93,19 @@ pub storage :: Catalog.World -> Ty.Type -> Option(Ty.Type) {
 
 resolve :: Context -> usize -> Ty.Type -> Kind {
     (_, n, t) if (n > 128) => Abstract(t),
-    (ctx, _, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Product([Pointer, Pointer]),
-    (ctx, _, t) if (
-        managed(ctx, t) || Items.has(Ty.root(t), ["Builder", "File.Reader", "File.Writer"])
-    ) => Pointer,
+    (ctx, _, t) if (isArrow(t) || root(t) == "dyn") => Product([Pointer, Pointer]),
+    (ctx, _, t) if (managed(ctx, t) || contains(root(t), ["Builder", "File.Reader", "File.Writer"])) => Pointer,
     (ctx, n, Ty.Tuple(fields)) => Product(map(resolve(ctx, n + 1), fields)),
     (_, _, Ty.Name("bool")) => Integer("1"),
     (_, _, Ty.Apply(Ty.Name("Callback"), _)) => Integer("64"),
     (_, _, t) if (Constraints.integer(t)) => Integer(width(t)),
-    (_, _, t) if (Constraints.floating(t)) => Real(Ty.root(t)),
+    (_, _, t) if (Constraints.floating(t)) => Real(root(t)),
     (ctx, n, Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), Ty.Name(k))) => Vector(
         resolve(ctx, n + 1, elem),
         k
     ),
     (_, _, Ty.Apply(Ty.Name("Mask"), Ty.Name(k))) => Vector(Integer("1"), k),
-    (ctx, n, t) if (Ty.root(t) == "Graph" || Ty.root(t) == "NodeId") => Option.map(
+    (ctx, n, t) if (root(t) == "Graph" || root(t) == "NodeId") => Option.map(
         resolve(ctx, n + 1),
         storage(world(ctx), t)
     ) orelse Abstract(t),
@@ -120,7 +118,7 @@ resolve :: Context -> usize -> Ty.Type -> Kind {
         (Some(d)) => Product(
             map(resolve(ctx, n + 1), Items.concat([Ty.Name("i32")], payload(d, t)))
         ),
-    }(Catalog.data(world(ctx), Ty.root(t))),
+    }(Catalog.data(world(ctx), root(t))),
 }
 
 pub of :: Context -> Ty.Type -> Kind {

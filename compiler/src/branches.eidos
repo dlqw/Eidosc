@@ -1,14 +1,14 @@
 // An open callback row is a constraint on the whole application. Widen
 // only closed callbacks here. The verifier solves open inputs together.
 pub argument :: Emit.State -> usize -> Ty.Type -> usize -> (Emit.State, usize) {
-    (s, _, t, r) if (Ty.isArrow(t) && Array.isEmpty(Ty.variables(t)) == false) => (s, r),
+    (s, _, t, r) if (isArrow(t) && isEmpty(variables(t)) == false) => (s, r),
     (s, at, t, r) => coerce(s, at, t, r),
 }
 
 pub coerce :: Emit.State -> usize -> Ty.Type -> usize -> (Emit.State, usize) {
     (s, _, t, r) if (Emit.typeOf(s, r) == t || t == Ty.Hole) => (s, r),
     (s, at, Ty.Forall(names, t), r) => Emit.op(s, at, Ty.Forall(names, t), Ir.Quantify, [r]),
-    (s, at, t, r) if (Ty.isArrow(t)) => Emit.op(s, at, t, Ir.Widen, [r]),
+    (s, at, t, r) if (isArrow(t)) => Emit.op(s, at, t, Ir.Widen, [r]),
     (s, _, _, r) => (s, r),
 }
 
@@ -20,8 +20,8 @@ pub short :: Emit.State -> Tree.Node -> Ty.Type -> usize -> (Emit.State, usize) 
             ("orelse") => {
                 yes := Emit.test(s, Ir.Tag("Some"), r, right);
                 inner := Array.get(Ty.arguments(Emit.typeOf(s, r)), 0) orelse Ty.Hole;
-                (read, v) := Emit.op(yes, Tree.start(node), inner, Ir.Project(Some("Some"), 0), [r]);
-                (after, x) := coerce(read, Tree.start(node), t, v);
+                (read, v) := Emit.op(yes, start(node), inner, Ir.Project(Some("Some"), 0), [r]);
+                (after, x) := coerce(read, start(node), t, v);
                 Emit.jump(after, join, [x])
             },
             ("&&") => Emit.end(
@@ -40,7 +40,7 @@ pub short :: Emit.State -> Tree.Node -> Ty.Type -> usize -> (Emit.State, usize) 
 pub propagate :: Emit.Context -> Emit.State -> Tree.Node -> usize -> (Emit.State, usize) {
     (ctx, state, node, r) => {
         input := Emit.typeOf(state, r);
-        at := Tree.start(node);
+        at := start(node);
         (ok, bad) := match {
             ("Option") => ("Some", "None"),
             (_) => ("Ok", "Err"),

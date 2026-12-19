@@ -1,3 +1,7 @@
+use Result.mapError;
+
+use Text.{byteLength, concat, slice};
+
 Options :: union { Options(Text, Dict.Map(Text, Text), Array(Text), Array(Text)) }
 
 // The parser and help share one list. An empty operand denotes a switch.
@@ -39,14 +43,14 @@ accepts :: Text -> bool -> bool {
 }
 
 pub usage :: () -> Text {
-    () => Text.concat(
+    () => concat(
         [
             "eidosc build|run|emit PROJECT",
-            Text.concat(
+            concat(
                 map(
                     match {
-                        ((flag, "")) => Text.concat([" [", flag, "]"]),
-                        ((flag, arg)) => Text.concat([" [", flag, " ", arg, "]"]),
+                        ((flag, "")) => concat([" [", flag, "]"]),
+                        ((flag, arg)) => concat([" [", flag, " ", arg, "]"]),
                     },
                     spec()
                 )
@@ -57,7 +61,7 @@ pub usage :: () -> Text {
 }
 
 bad :: Text -> Driver.Failure {
-    (s) => Driver.Failure(2, Text.concat([s, "\nusage: ", Text.trim(usage())])),
+    (s) => Driver.Failure(2, concat([s, "\nusage: ", Text.trim(usage())])),
 }
 
 @tailrec
@@ -76,10 +80,7 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
             links
         ),
         (Some(s)) if (accepts(s, true)) => {
-            value := Option.toResult(
-                bad(Text.concat(["missing argument for ", s])),
-                Array.get(xs, i + 1)
-            )?;
+            value := Option.toResult(bad(concat(["missing argument for ", s])), xs.at(i + 1))?;
             match {
                 ("--sanitize") if (value != "thread" && value != "address") => Err(
                     bad("--sanitize expects address or thread")
@@ -94,7 +95,7 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
                     Dict.insert(Dict.remove(flags, "--no-cache"), s, value),
                     links
                 ),
-                ("--link") => options(xs, i + 2, path, flags, Array.append(links, value)),
+                ("--link") => options(xs, i + 2, path, flags, links.append(value)),
                 (_) => options(xs, i + 2, path, Dict.insert(flags, s, value), links),
             }(s)
         },
@@ -105,9 +106,9 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
             flags,
             links
         ),
-        (Some(s)) => Err(bad(Text.concat(["unknown argument ", s]))),
+        (Some(s)) => Err(bad(concat(["unknown argument ", s]))),
         (None) => Err(bad("missing project path")),
-    }(Array.get(xs, i)),
+    }(xs.at(i)),
 }
 
 kind :: Text -> Result(Driver.Failure, Toolchain.Emit) {
@@ -117,7 +118,7 @@ kind :: Text -> Result(Driver.Failure, Toolchain.Emit) {
     ("runtime") => Ok(Toolchain.RuntimeObject),
     ("lib") => Ok(Toolchain.Library),
     ("exe") => Ok(Toolchain.Executable),
-    (s) => Err(bad(Text.concat(["unknown output format ", s]))),
+    (s) => Err(bad(concat(["unknown output format ", s]))),
 }
 
 defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
@@ -133,10 +134,10 @@ defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
             (_) => "",
         }(format);
         base := match {
-            (true) => Text.slice(path, 0, Text.byteLength(path) - 6) orelse path,
-            (false) => Text.concat([path, "/main"]),
+            (true) => slice(path, 0, byteLength(path) - 6) orelse path,
+            (false) => concat([path, "/main"]),
         }(Text.endsWith(".eidos", path));
-        Text.concat([base, ext])
+        concat([base, ext])
     },
 }
 
@@ -148,19 +149,19 @@ pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
             (false) => Ok(()),
             (true) => match {
                 (Location.Root(style, _)) => {
-                    ext := Result.mapError(show, Path.extension(style, output))?;
+                    ext := mapError(show, Path.extension(style, output))?;
                     base := match {
                         (None) => Ok(output),
                         (Some(s)) if (Unicode.toLower(s) == "pdb") => Err(
                             "executable and PDB cannot use the same path"
                         ),
                         (Some(s)) => Ok(
-                            Text.slice(output, 0, Text.byteLength(output) - Text.byteLength(s) - 1) orelse output
+                            slice(output, 0, byteLength(output) - byteLength(s) - 1) orelse output
                         ),
                     }(ext)?;
                     AtomicFile.protect(
-                        Array.append(inputs, output),
-                        Text.concat([base, ".pdb"]),
+                        inputs.append(output),
+                        concat([base, ".pdb"]),
                         "refusing to overwrite a project input with debug symbols"
                     )
                 },
@@ -171,7 +172,7 @@ pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
 
 pub load :: Text -> Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Project.Loaded, Ir.Module)) {
     (path, flags) => {
-        project := Result.mapError(
+        project := mapError(
             Driver.Failure(1),
             Project.load(
                 path,
@@ -242,10 +243,10 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                     bad("--standalone requires a supported operating system target")
                 ),
                 (_) if (backend != "llvm") => Err(bad("--backend expects llvm or rust")),
-                (_) if (format != Toolchain.Executable && (run || Array.isEmpty(links) == false)) => Err(
+                (_) if (format != Toolchain.Executable && (run || isEmpty(links) == false)) => Err(
                     bad("run and --link require --emit exe")
                 ),
-                (_) if (run == false && Array.isEmpty(args) == false) => Err(
+                (_) if (run == false && isEmpty(args) == false) => Err(
                     bad("program arguments require run")
                 ),
                 (_) => Ok(()),
@@ -293,7 +294,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
             }(format);
             _ := match {
                 (true) if (Dict.contains(Ir.bodies(m), entry) == false) => Err(
-                    Driver.Failure(1, Text.concat(["[E200] unknown function ", entry]))
+                    Driver.Failure(1, concat(["[E200] unknown function ", entry]))
                 ),
                 (_) => Ok(()),
             }(explicit && free == false)?;
@@ -305,7 +306,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (true) => DebugMeta.start(source, target == Targets.Windows, vector),
                 (false) => DebugMeta.empty(),
             }(debug || vector);
-            inputs := Result.mapError(Driver.Failure(1), Project.protected(project))?;
+            inputs := mapError(Driver.Failure(1), Project.protected(project))?;
             settings := match {
                 (Some(root)) if (
                     Dict.contains(flags, "--cache-dir") == false && Dict.contains(
@@ -313,15 +314,12 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                         "--no-cache"
                     ) == false
                 ) => {
-                    cache := Result.mapError(
-                        Driver.Failure(1),
-                        Location.join(root, "target/eidos-cache")
-                    )?;
+                    cache := mapError(Driver.Failure(1), Location.join(root, "target/eidos-cache"))?;
                     Ok(Dict.insert(flags, "--cache-dir", cache))
                 },
                 (_) => Ok(flags),
             }(Project.root(project))?;
-            budget: usize = Result.mapError(
+            budget: usize = mapError(
                 _ => bad("--specialization-budget expects a nonnegative integer"),
                 Int.parse(Dict.get(flags, "--specialization-budget") orelse "4096")
             )?;
@@ -352,7 +350,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 ),
                 (false) => {
                     output := Dict.get(flags, "-o") orelse defaultOutput(source, target, format);
-                    _ := Result.mapError(
+                    _ := mapError(
                         Driver.Failure(1),
                         protect(
                             project,
@@ -365,7 +363,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                         unit,
                         bundle
                     )?;
-                    _ := Driver.output(Text.concat([output, "\n"]))?;
+                    _ := Driver.output(concat([output, "\n"]))?;
                     Ok(0)
                 },
             }(run)

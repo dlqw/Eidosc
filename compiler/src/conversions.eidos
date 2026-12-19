@@ -1,3 +1,5 @@
+use Ty.root;
+
 // Follow only values that can be stored. A recursive type can change
 // its arguments on descent, so its name alone is not a valid visited key.
 pub Tags :: union { Tags(Set.Set(Text)) }
@@ -40,9 +42,9 @@ variants :: Layout.Context -> Option(Tags) -> Work -> Library.Decl -> List(Work)
 ) {
     (ctx, tags, Pair(a, b, path), d, rest) => {
         recursive := Layout.recursive(ctx, a);
-        nested := recursive && Set.contains(path, Ty.root(a));
+        nested := recursive && Set.contains(path, root(a));
         next := match {
-            (true) => Set.insert(path, Ty.root(a)),
+            (true) => Set.insert(path, root(a)),
             (false) => path,
         }(recursive);
         pairs := Array.mapIndexed(
@@ -71,7 +73,7 @@ descend :: Storage.Context -> usize -> Option(Tags) -> ShapeInfo -> Work -> List
                 (items, later) := variants(layout, tags, Pair(a, b, path), d, rest);
                 Ok((ShapeInfo(arrows, schemes, allocated, deferred || later), items))
             },
-            (_, _, _) if (Ty.root(a) == "Graph" || Ty.root(a) == "NodeId") => Ok(
+            (_, _, _) if (root(a) == "Graph" || root(a) == "NodeId") => Ok(
                 (
                     info,
                     Cons(Pair(Storage.graph(ctx, at, a)?, Storage.graph(ctx, at, b)?, path), rest)
@@ -79,16 +81,16 @@ descend :: Storage.Context -> usize -> Option(Tags) -> ShapeInfo -> Work -> List
             ),
             (_, Ty.Arrow(_, _, _), _) => {
                 xs := Adapters.fields(b) orelse [b];
-                entries := fold(fn(all, x) { Array.append(all, (a, x)) }, arrows, xs);
+                entries := fold(fn(all, x) { all.append((a, x)) }, arrows, xs);
                 Ok((ShapeInfo(entries, schemes, allocated, deferred), rest))
             },
             (_, Ty.Forall(_, _), Ty.Forall(_, _)) => Ok(
-                (ShapeInfo(arrows, Array.append(schemes, (a, b)), allocated, deferred), rest)
+                (ShapeInfo(arrows, schemes.append((a, b)), allocated, deferred), rest)
             ),
             (_, Ty.Tuple(xs), Ty.Tuple(ys)) => Ok((info, fold(push(path), rest, Array.zip(xs, ys)))),
             (_, Ty.Apply(_, x), Ty.Apply(_, y)) => Ok((info, Cons(Pair(x, y, path), rest))),
             (_, _, _) => Ok((info, rest)),
-        }(Catalog.data(Storage.world(ctx), Ty.root(a)), a, b)
+        }(Catalog.data(Storage.world(ctx), root(a)), a, b)
     },
 }
 
@@ -108,7 +110,7 @@ walk :: Storage.Context -> usize -> Option(Tags) -> Set.Set(Text) -> ShapeInfo -
                 (next, items) := descend(ctx, at, tags, info, Pair(a, b, path), rest)?;
                 walk(ctx, at, tags, Set.insert(visited, id), next, items)
             },
-        }(Array.isEmpty(Ty.variables(a)) || Set.contains(visited, id))
+        }(isEmpty(Ty.variables(a)) || Set.contains(visited, id))
     },
 }
 
@@ -143,7 +145,7 @@ wait :: Layout.Context -> Edge -> (Dict.Map(Text, Array(Action)), List(Action)) 
     usize,
     Tree.Node
 ) -> (Dict.Map(Text, Array(Action)), List(Action)) {
-    (_, _, pair, (_, v)) if (Array.isEmpty(Tree.parts(v))) => pair,
+    (_, _, pair, (_, v)) if (isEmpty(Tree.parts(v))) => pair,
     (layout, Edge(a, b, at), (pending, actions), (tag, _)) => {
         id := key(a, tag);
         item := Activate(Edge(a, b, at), tag);
@@ -161,7 +163,7 @@ activate :: Storage.Context -> GraphState -> Edge -> usize -> Result(Ir.Error, G
     (ctx, GraphState(tags, visited, pending, actions), Edge(a, b, at), tag) => {
         d := Option.toResult(
             Ir.Invalid(at, "missing conversion declaration"),
-            Catalog.data(Storage.world(ctx), Ty.root(a))
+            Catalog.data(Storage.world(ctx), root(a))
         )?;
         v := Option.toResult(
             Ir.Invalid(at, "missing conversion variant"),
@@ -191,7 +193,7 @@ route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
         id := show((a, b));
         next := Set.insert(visited, id);
         match {
-            (_, _, _) if (a == b || Ty.root(a) != Ty.root(b) || Set.contains(visited, id)) => Ok(
+            (_, _, _) if (a == b || root(a) != root(b) || Set.contains(visited, id)) => Ok(
                 GraphState(tags, visited, pending, actions)
             ),
             (Ty.Tuple(xs), Ty.Tuple(ys), _) => Ok(
@@ -200,7 +202,7 @@ route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
             (Ty.Apply(Ty.Name("Array"), x), Ty.Apply(_, y), _) => Ok(
                 GraphState(tags, next, pending, enqueue(at, actions, (x, y)))
             ),
-            (_, _, _) if (Ty.root(a) == "Graph" || Ty.root(a) == "NodeId") => {
+            (_, _, _) if (root(a) == "Graph" || root(a) == "NodeId") => {
                 x := Storage.graph(ctx, at, a)?;
                 y := Storage.graph(ctx, at, b)?;
                 Ok(GraphState(tags, next, pending, enqueue(at, actions, (x, y))))
@@ -218,7 +220,7 @@ route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
                                 ),
                             }(pair),
                             (false) => wait(Storage.of(ctx), Edge(a, b, at), pair, item),
-                        }(seen(tags, a, i) && Array.isEmpty(Tree.parts(v)) == false)
+                        }(seen(tags, a, i) && isEmpty(Tree.parts(v)) == false)
                     },
                     (pending, actions),
                     items
@@ -226,7 +228,7 @@ route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
                 Ok(GraphState(tags, next, waiters, ready))
             },
             (_, _, _) => Ok(GraphState(tags, next, pending, actions)),
-        }(a, b, Catalog.data(Storage.world(ctx), Ty.root(a)))
+        }(a, b, Catalog.data(Storage.world(ctx), root(a)))
     },
 }
 

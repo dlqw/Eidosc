@@ -1,3 +1,7 @@
+use Llvm.{context, debug, param, reg};
+
+use Text.{concat, split, trim};
+
 // Debug bindings do not own their registers. Keep fixed stack slots
 // for aggregates, including in tail-recursive functions.
 pub Plan :: union {
@@ -21,7 +25,7 @@ pub enabled :: Plan -> bool {
 
 pub suffix :: Plan -> Text {
     (Off) => "",
-    (On(id, _, _, _, _, _)) => Text.concat([" !dbg !", show(id)]),
+    (On(id, _, _, _, _, _)) => concat([" !dbg !", show(id)]),
 }
 
 pub entry :: Plan -> Text -> Llvm.Code -> Llvm.Code {
@@ -44,7 +48,7 @@ pub consume :: Plan -> Llvm.Code -> Ir.Operand -> Llvm.Code {
     (_, code, _) => code,
 }
 
-pub blockKey :: Text -> Text { (id) => Text.concat(["b", id]) }
+pub blockKey :: Text -> Text { (id) => concat(["b", id]) }
 
 binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
     Ir.Error,
@@ -56,7 +60,7 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
         Ir.Binding(block, prev, r, name, at)
     ) if (Set.contains(live, r)) => {
         (step, desc) := DebugTypes.describe(
-            Llvm.storage(Llvm.context(f)),
+            Llvm.storage(context(f)),
             [],
             state,
             Llvm.physical(f, r)
@@ -67,7 +71,7 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                 (line, col) := Source.position(source, at);
                 (next, var) := DebugMeta.node(
                     step,
-                    Text.concat(
+                    concat(
                         [
                             "distinct !DILocalVariable(name: \"",
                             DebugMeta.escape(name),
@@ -85,8 +89,8 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                 );
                 (done, site) := DebugMeta.location(next, scope, line, col);
                 repr := Llvm.repr(f, r);
-                local := Text.concat(["%local.", show(var)]);
-                endMark := Text.concat(
+                local := concat(["%local.", show(var)]);
+                endMark := concat(
                     [
                         "  #dbg_value(",
                         repr,
@@ -99,13 +103,13 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                 );
                 (storage, mark) := match {
                     (true) => {
-                        slot := Text.concat(
+                        slot := concat(
                             ["  ", local, " = alloca ", repr, ", !dbg !", show(site), "\n"]
                         );
-                        bind := Text.concat(
+                        bind := concat(
                             [
                                 "  store ",
-                                Llvm.param(f, r),
+                                param(f, r),
                                 ", ptr ",
                                 local,
                                 ", !dbg !",
@@ -119,14 +123,14 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                                 ")\n"
                             ]
                         );
-                        (Array.append(slots, slot), bind)
+                        (slots.append(slot), bind)
                     },
                     (false) => (
                         slots,
-                        Text.concat(
+                        concat(
                             [
                                 "  #dbg_value(",
-                                Llvm.param(f, r),
+                                param(f, r),
                                 ", !",
                                 show(var),
                                 ", !DIExpression(), !",
@@ -138,8 +142,8 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                 }(Text.startsWith("{", repr) || Text.startsWith("<", repr));
                 point := match {
                     (None) => blockKey(show(block)),
-                    (Some(v)) if (Set.contains(live, v)) => Llvm.reg(v),
-                    (_) => Llvm.reg(r),
+                    (Some(v)) if (Set.contains(live, v)) => reg(v),
+                    (_) => reg(r),
                 }(prev);
                 opened := Dict.insert(
                     starts,
@@ -156,7 +160,7 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
 
 pub sourceOf :: Catalog.World -> Text -> Option(Source.Buffer) {
     (world, key) => {
-        outer := Array.get(Text.split("$lambda", key), 0) orelse key;
+        outer := Array.get(split("$lambda", key), 0) orelse key;
         symbol := Catalog.get(world, outer)?;
         match {
             (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => Some(src),
@@ -168,16 +172,13 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
     Ir.Error,
     (Llvm.Code, Plan)
 ) {
-    (_, _, code) if (DebugMeta.enabled(Llvm.debug(code)) == false) => Ok((code, Off)),
+    (_, _, code) if (DebugMeta.enabled(debug(code)) == false) => Ok((code, Off)),
     (f, NativePlan.Definition(_, NativePlan.Instance(key, _, _), b), code) => {
-        source := sourceOf(Llvm.world(Llvm.context(f)), key) orelse Source.fromText(
-            "<generated>",
-            ""
-        );
+        source := sourceOf(Llvm.world(context(f)), key) orelse Source.fromText("<generated>", "");
         path := match {
             (Source.Buffer(label, _, _, _)) => label,
         }(source);
-        (initial, file) := DebugMeta.node(Llvm.debug(code), DebugMeta.file(path));
+        (initial, file) := DebugMeta.node(debug(code), DebugMeta.file(path));
         (line, col) := Source.position(source, Ir.start(b));
         (begin, scope) := DebugMeta.scope(initial, key, Llvm.name(f), file, line);
         (first, loc) := DebugMeta.location(begin, scope, line, col);
@@ -222,15 +223,15 @@ pub fresh :: Plan -> Llvm.Code -> Llvm.Code {
 
 pub line :: usize -> Text -> Text {
     (id, s) if (
-        Text.startsWith("  ", s) && Text.startsWith("#", Text.trim(s)) == false && Text.startsWith(
+        Text.startsWith("  ", s) && Text.startsWith("#", trim(s)) == false && Text.startsWith(
             ";",
-            Text.trim(s)
-        ) == false && Text.trim(s) != "" && Text.endsWith(":", s) == false && Text.contains(
+            trim(s)
+        ) == false && trim(s) != "" && Text.endsWith(":", s) == false && Text.contains(
             ", !dbg !",
             s
         ) == false
-    ) => Text.concat([s, ", !dbg !", show(id), "\n"]),
-    (_, s) => Text.concat([s, "\n"]),
+    ) => concat([s, ", !dbg !", show(id), "\n"]),
+    (_, s) => concat([s, "\n"]),
 }
 
 pub merge :: Plan -> Option(usize) -> Llvm.Code -> Llvm.Code -> Llvm.Code {
@@ -240,7 +241,7 @@ pub merge :: Plan -> Option(usize) -> Llvm.Code -> Llvm.Code -> Llvm.Code {
             (Some(dst)) => Dict.get(points, dst) orelse initial,
             (None) => initial,
         }(r);
-        lines := Text.lines(Text.concat(parts));
+        lines := Text.lines(concat(parts));
         Llvm.emit(Llvm.Code(unit, xs), map(line(site), lines))
     },
 }
@@ -259,7 +260,7 @@ pub site :: Llvm.Context -> Text -> usize -> Option((Text, usize, usize)) {
 
 pub origin :: Llvm.Frame -> usize -> Option((Text, usize, usize)) {
     (f, at) => {
-        ctx := Llvm.context(f);
+        ctx := context(f);
         item := NativeLoans.lookup(Llvm.loans(ctx), Llvm.name(f))?;
         match {
             (NativePlan.Definition(_, NativePlan.Instance(key, _, _), _)) => site(ctx, key, at),
@@ -275,34 +276,32 @@ attach :: usize -> usize -> usize -> (DebugMeta.State, Option(usize), Array(Text
     (file, row, col, (st, _, out), (i, s)) if (
         Text.startsWith("define ", s) && Text.endsWith(" {", s)
     ) => {
-        label := Array.get(Text.split("@", s), 1) orelse "";
-        name := Array.get(Text.split("(", label), 0) orelse "";
+        label := Array.get(split("@", s), 1) orelse "";
+        name := Array.get(split("(", label), 0) orelse "";
         start := match {
             (0) => i + 1,
             (_) => row,
         }(row);
         (next, id) := DebugMeta.scope(st, name, name, file, start);
         header := Text.slice(s, 0, Text.byteLength(s) - 2) orelse s;
-        (next, Some(id), Array.append(out, Text.concat([header, " !dbg !", show(id), " {\n"])))
+        (next, Some(id), out.append(concat([header, " !dbg !", show(id), " {\n"])))
     },
-    (_, _, _, (st, _, out), (_, "}")) => (st, None, Array.append(out, "}\n")),
+    (_, _, _, (st, _, out), (_, "}")) => (st, None, out.append("}\n")),
     (_, row, col, (st, Some(id), out), (i, s)) if (Text.startsWith("  ", s)) => {
         at := match {
             (0) => i + 1,
             (_) => row,
         }(row);
         (next, loc) := DebugMeta.location(st, id, at, col);
-        (next, Some(id), Array.append(out, line(loc, s)))
+        (next, Some(id), out.append(line(loc, s)))
     },
-    (_, _, _, (st, scope, out), (_, s)) => (st, scope, Array.append(out, Text.concat([s, "\n"]))),
+    (_, _, _, (st, scope, out), (_, s)) => (st, scope, out.append(concat([s, "\n"]))),
 }
 
 pub annotate :: DebugMeta.State -> (Text, usize, usize) -> Text -> (DebugMeta.State, Text) {
     (st, (path, row, col), source) => {
         fileNode := match {
-            (0) => Text.concat(
-                ["!DIFile(filename: \"", DebugMeta.escape(path), "\", directory: \"\")"]
-            ),
+            (0) => concat(["!DIFile(filename: \"", DebugMeta.escape(path), "\", directory: \"\")"]),
             (_) => DebugMeta.file(path),
         }(row);
         (init, id) := DebugMeta.node(st, fileNode);
@@ -311,17 +310,17 @@ pub annotate :: DebugMeta.State -> (Text, usize, usize) -> Text -> (DebugMeta.St
             (init, None, []),
             Items.indexed(Text.lines(source))
         );
-        (done, Text.concat(parts))
+        (done, concat(parts))
     },
 }
 
 pub helper :: Option((Text, usize, usize)) -> Llvm.Code -> (
     Llvm.Code -> Result(Ir.Error, Llvm.Code)
 ) -> Result(Ir.Error, Llvm.Code) {
-    (Some(pos), Llvm.Code(unit, xs), emit) if (DebugMeta.optimized(Llvm.debug(Llvm.begin(unit)))) => {
+    (Some(pos), Llvm.Code(unit, xs), emit) if (DebugMeta.optimized(debug(Llvm.begin(unit)))) => {
         (next, source) := Llvm.finish(emit(Llvm.begin(unit))?);
-        (done, text) := annotate(Llvm.debug(Llvm.begin(next)), pos, source);
-        Ok(Llvm.withDebug(Llvm.Code(next, Array.append(xs, text)), done))
+        (done, text) := annotate(debug(Llvm.begin(next)), pos, source);
+        Ok(Llvm.withDebug(Llvm.Code(next, xs.append(text)), done))
     },
     (_, code, emit) => emit(code),
 }

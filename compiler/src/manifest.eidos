@@ -1,3 +1,5 @@
+use Text.{bytes, concat, replace};
+
 pub Dependency :: union {
     Dependency(Text, Option(Text), Option(Text), Text, Array(SemVer.Constraint))
 }
@@ -17,7 +19,7 @@ pub Data :: union {
 pub Locked :: union { Locked(Text, Text, Text, Text, Option(Text)) }
 
 pub validName :: Text -> bool {
-    (s) => s != "" && Array.all(c => letter(c) || c == 45, Text.bytes(s)),
+    (s) => s != "" && Array.all(c => letter(c) || c == 45, bytes(s)),
 }
 
 letter :: u8 -> bool {
@@ -26,41 +28,41 @@ letter :: u8 -> bool {
 
 validAlias :: Text -> bool {
     (s) => {
-        xs := Text.bytes(s);
-        first := Array.get(xs, 0) orelse 0;
+        xs := bytes(s);
+        first := xs.at(0) orelse 0;
         first >= 65 && first <= 90 && Array.all(letter, xs)
     },
 }
 
 allowed :: bool -> Array(Text) -> Toml.Value -> bool {
     (lock, key, value) => {
-        table := Array.get(key, 0) orelse "";
-        field := Array.get(key, 1) orelse "";
-        sub := Array.get(key, 2) orelse "";
+        table := key.at(0) orelse "";
+        field := key.at(1) orelse "";
+        sub := key.at(2) orelse "";
         match {
             (true, "format", 1, Toml.IntegerValue(_)) => true,
             (true, "packages", 1, Toml.TableArray(_)) => true,
-            (true, "packages", 3, Toml.StringValue(_)) => Items.has(
+            (true, "packages", 3, Toml.StringValue(_)) => contains(
                 sub,
                 ["module", "package", "version", "checksum", "source"]
             ),
-            (false, _, 1, Toml.Table) => Items.has(
+            (false, _, 1, Toml.Table) => contains(
                 table,
                 ["package", "modules", "dependencies", "resources"]
             ),
-            (false, "package", 2, Toml.StringValue(_)) => Items.has(
+            (false, "package", 2, Toml.StringValue(_)) => contains(
                 field,
                 ["name", "version", "entry", "registry"]
             ),
             (false, "modules", 2, Toml.StringValue(_)) => true,
             (false, "resources", 2, Toml.StringValue(_)) => true,
             (false, "dependencies", 2, Toml.Table) => true,
-            (false, "dependencies", 3, Toml.StringValue(_)) => Items.has(
+            (false, "dependencies", 3, Toml.StringValue(_)) => contains(
                 sub,
                 ["path", "package", "version"]
             ),
             (_, _, _, _) => false,
-        }(lock, table, Array.size(key), value)
+        }(lock, table, size(key), value)
     },
 }
 
@@ -70,7 +72,7 @@ fields :: bool -> Text -> Result(Text, Array(Toml.Field)) {
         match {
             (None) => Ok(items),
             (Some(Toml.Field(path, _))) => Err(
-                Text.concat(["unknown or invalid field ", Text.join(".", path)])
+                concat(["unknown or invalid field ", Text.join(".", path)])
             ),
         }(
             Array.find(
@@ -87,7 +89,7 @@ keys :: Array(Toml.Field) -> Text -> Array(Text) {
     (items, section) => {
         names := Array.filterMap(
             match {
-                (Toml.Field(k, _)) if (Array.get(k, 0) == Some(section)) => Array.get(k, 1),
+                (Toml.Field(k, _)) if (k.at(0) == Some(section)) => k.at(1),
                 (_) => None,
             },
             items
@@ -109,10 +111,7 @@ dependency :: Array(Toml.Field) -> Text -> Result(Text, Dependency) {
         path := Toml.get(items, ["dependencies", alias, "path"]);
         package := Toml.get(items, ["dependencies", alias, "package"]);
         version := Toml.require(items, ["dependencies", alias, "version"])?;
-        rules := Result.mapError(
-            msg => Text.concat([alias, ": ", msg]),
-            SemVer.requirement(version)
-        )?;
+        rules := Result.mapError(msg => concat([alias, ": ", msg]), SemVer.requirement(version))?;
         Ok(Dependency(alias, path, package, version, rules))
     },
 }
@@ -127,12 +126,12 @@ pub parse :: Text -> Result(Text, Data) {
         modules := keys(items, "modules");
         deps := keys(items, "dependencies");
         invalid := Array.find(
-            s => validAlias(s) == false || (Items.has(s, modules) && Items.has(s, deps)),
+            s => validAlias(s) == false || (contains(s, modules) && contains(s, deps)),
             Items.concat(modules, deps)
         );
         match {
             (_) if (validName(name) == false) => Err("invalid package name"),
-            (Some(s)) => Err(Text.concat(["invalid or duplicate module ", s])),
+            (Some(s)) => Err(concat(["invalid or duplicate module ", s])),
             (None) => Ok(
                 Data(
                     name,
@@ -154,7 +153,7 @@ pub check :: Text -> Dependency -> Text -> Text -> Result(Text, ()) {
         match {
             (true) => Ok(()),
             (false) => Err(
-                Text.concat(
+                concat(
                     [
                         "dependency ",
                         alias,
@@ -184,12 +183,12 @@ records :: Array(Toml.Field) -> usize -> usize -> Array(Locked) -> Result(Text, 
         digest := Toml.require(items, ["packages", i, "checksum"])?;
         source := Toml.get(items, ["packages", i, "source"]);
         match {
-            (true) => Err(Text.concat(["duplicate lock entry for ", alias])),
+            (true) => Err(concat(["duplicate lock entry for ", alias])),
             (false) => records(
                 items,
                 n + 1,
                 nEnd,
-                Array.append(result, Locked(alias, package, version, digest, source))
+                result.append(Locked(alias, package, version, digest, source))
             ),
         }(
             Array.any(
@@ -208,16 +207,14 @@ pub lock :: Text -> Result(Text, Array(Locked)) {
         match {
             (Some(Toml.IntegerValue(1)), Some(Toml.TableArray(n))) => records(items, 0, n, []),
             (Some(Toml.IntegerValue(1)), None) => Ok([]),
-            (Some(Toml.IntegerValue(n)), _) => Err(
-                Text.concat(["unsupported lock format ", show(n)])
-            ),
+            (Some(Toml.IntegerValue(n)), _) => Err(concat(["unsupported lock format ", show(n)])),
             (_, _) => Err("missing lock format"),
         }(Toml.lookup(items, ["format"]), Toml.lookup(items, ["packages"]))
     },
 }
 
 pub describe :: Locked -> Text {
-    (Locked(alias, name, version, digest, _)) => Text.concat(
+    (Locked(alias, name, version, digest, _)) => concat(
         [alias, " = ", name, " ", version, " ", digest, "\n"]
     ),
 }
@@ -228,13 +225,9 @@ pub same :: Locked -> Locked -> bool {
 
 quotedValue :: Text -> Text {
     (v) => {
-        safe := Text.replace("\"", "\\\"", Text.replace("\\", "\\\\", v));
-        text := Text.replace(
-            "\r",
-            "\\r",
-            Text.replace("\n", "\\n", Text.replace("\t", "\\t", safe))
-        );
-        Text.concat(["\"", text, "\""])
+        safe := replace("\"", "\\\"", replace("\\", "\\\\", v));
+        text := replace("\r", "\\r", replace("\n", "\\n", replace("\t", "\\t", safe)));
+        concat(["\"", text, "\""])
     },
 }
 
@@ -242,9 +235,9 @@ recordText :: Locked -> Text {
     (Locked(alias, name, version, digest, url)) => {
         extra := match {
             (None) => "",
-            (Some(s)) => Text.concat(["source = ", quotedValue(s), "\n"]),
+            (Some(s)) => concat(["source = ", quotedValue(s), "\n"]),
         }(url);
-        Text.concat(
+        concat(
             [
                 "\n[[packages]]\nmodule = ",
                 quotedValue(alias),
@@ -262,6 +255,6 @@ recordText :: Locked -> Text {
 }
 
 pub renderLock :: Array(Locked) -> Text {
-    (items) if (Array.isEmpty(items)) => "format = 1\npackages = []\n",
-    (items) => Text.concat(Array.append(["format = 1\n"], Text.concat(map(recordText, items)))),
+    (items) if (isEmpty(items)) => "format = 1\npackages = []\n",
+    (items) => concat(Array.append(["format = 1\n"], concat(map(recordText, items)))),
 }

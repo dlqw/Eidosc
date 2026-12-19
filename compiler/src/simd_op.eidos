@@ -83,12 +83,12 @@ arm :: Text -> Text -> Option(Text) {
     (mnemonic, dest) if (Text.startsWith("v", dest)) => {
         op := Text.split(".", mnemonic);
         register := Text.split(".", drop(1, first(",", dest)));
-        number := Array.get(register, 0)?;
-        kind := Array.get(op, 0)?;
+        number := register.at(0)?;
+        kind := op.at(0)?;
         shape := match {
             (Some(s)) => Some(s),
-            (None) => Array.get(register, 1),
-        }(Array.get(op, 1))?;
+            (None) => register.at(1),
+        }(op.at(1))?;
         match {
             (true) => Some(
                 SimdSource.name(armOp(kind)?, armKind(Text.startsWith("f", kind), shape)?)
@@ -111,7 +111,7 @@ pub instruction :: Text -> Array(Text) -> Option(Text) {
         }(Text.startsWith("v", op));
         match {
             (Some(result)) => Some(result),
-            (None) => arm(op, Array.get(xs, 1)?),
+            (None) => arm(op, xs.at(1)?),
         }(x86(name))
     },
 }

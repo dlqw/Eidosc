@@ -34,7 +34,7 @@ pub value :: Catalog.World -> Value.Data -> Ty.Type -> Result(Text, Value.Data) 
     // An outer instantiation can still leave a field quantified. Its own
     // Instantiate instruction supplies the concrete type after projection.
     (_, v, Ty.Forall(_, _)) => Ok(v),
-    (_, Value.Function(f, held), t) => Ok(Value.Function(target(f, Array.size(held), t)?, held)),
+    (_, Value.Function(f, held), t) => Ok(Value.Function(target(f, size(held), t)?, held)),
     (w, Value.Tag(name, xs), t) => {
         fields := Result.mapError(
             _ => "invalid constructor instance",

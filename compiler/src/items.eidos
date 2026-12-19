@@ -13,7 +13,7 @@ pub overlap :: Array(a) -> Array(a) -> bool where Equatable(a) {
 
 // Keep the order and multiplicity of the left input.
 pub diff :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
-    (xs, ys) if (Array.isEmpty(xs) || Array.isEmpty(ys)) => xs,
+    (xs, ys) if (isEmpty(xs) || isEmpty(ys)) => xs,
     (xs, ys) => filter(x => has(x, ys) == false, xs),
 }
 
@@ -41,7 +41,7 @@ pub set :: Array(a) -> Set.Set(a) where Key(a) {
 
 // Compiler names and variable IDs must be returned in ascending order.
 pub sortedUnique :: Array(a) -> Array(a) where Key(a) {
-    (xs) if (Array.size(xs) < 2) => xs,
+    (xs) if (size(xs) < 2) => xs,
     (xs) => Set.toArray(set(xs)),
 }
 

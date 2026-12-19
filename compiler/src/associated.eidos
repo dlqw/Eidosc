@@ -37,10 +37,10 @@ pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) ->
     (Typing.State, Text)
 ) {
     (scope, state, node, args) => {
-        marker := Tree.value(node);
+        marker := value(node);
         short := Array.get(Text.split("/", marker), 1) orelse "";
         modules := Array.flatMap(t => homes(Typing.resolve(state, t)), args);
-        keys := filter(k => Items.has(Names.parent(k), modules), targets(marker));
+        keys := filter(k => contains(Names.parent(k), modules), targets(marker));
         match {
             (1, Some(key)) => {
                 symbol := Option.toResultElse(
@@ -57,7 +57,7 @@ pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) ->
                     key,
                     Names.Symbol(d, Catalog.node(symbol), visible)
                 )?;
-                Ok((Typing.note(state, Typing.Selected(Tree.end(node), key)), key))
+                Ok((Typing.note(state, Typing.Selected(end(node), key)), key))
             },
             (0, _) => Err(
                 Typing.fail(
@@ -88,6 +88,6 @@ pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) ->
                     )
                 )
             ),
-        }(Array.size(keys), Array.get(keys, 0))
+        }(size(keys), keys.at(0))
     },
 }

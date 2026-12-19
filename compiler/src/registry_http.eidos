@@ -5,16 +5,16 @@ until :: Array(u8) -> usize -> usize -> Result(Text, usize) {
     (_, i, limit) if (i >= limit) => Err("HTTP line exceeds limit"),
     (bytes, i, limit) => match {
         (None) => Err("truncated HTTP response"),
-        (Some(13)) if (Array.get(bytes, i + 1) == Some(10)) => Ok(i),
+        (Some(13)) if (bytes.at(i + 1) == Some(10)) => Ok(i),
         (Some(c)) if (c == 10 || c == 13 || c == 0) => Err("invalid HTTP line"),
         (_) => until(bytes, i + 1, limit),
-    }(Array.get(bytes, i)),
+    }(bytes.at(i)),
 }
 
 @tailrec
 copy :: Array(u8) -> usize -> usize -> Array(u8) -> Array(u8) {
     (_, i, end, out) if (i >= end) => out,
-    (bytes, i, end, out) => copy(bytes, i + 1, end, Array.append(out, Array.get(bytes, i) orelse 0)),
+    (bytes, i, end, out) => copy(bytes, i + 1, end, out.append(bytes.at(i) orelse 0)),
 }
 
 line :: Array(u8) -> usize -> Result(Text, (Text, usize)) {
@@ -31,7 +31,7 @@ headers :: Array(u8) -> usize -> Option(usize) -> bool -> Result(Text, (usize, O
     (bytes, i, length, chunked) => {
         (row, after) := line(bytes, i)?;
         fields := Text.split(":", row);
-        name := Unicode.toLower(Array.get(fields, 0) orelse "");
+        name := Unicode.toLower(fields.at(0) orelse "");
         value := Text.trim(Text.join(":", Array.drop(1, fields)));
         match {
             ("") if (row == "") => Ok((after, length, chunked)),
@@ -91,7 +91,7 @@ chunks :: Array(u8) -> usize -> usize -> Array(u8) -> Result(Text, Array(u8)) {
                 Ok(out)
             },
             (_) if (size > limit - Array.size(out)) => Err("HTTP response exceeds limit"),
-            (_) if (Array.get(bytes, end) != Some(13) || Array.get(bytes, end + 1) != Some(10)) => Err(
+            (_) if (bytes.at(end) != Some(13) || bytes.at(end + 1) != Some(10)) => Err(
                 "truncated HTTP chunk"
             ),
             (_) => chunks(bytes, end + 2, limit, copy(bytes, start, end, out)),
@@ -103,8 +103,8 @@ parse :: Array(u8) -> usize -> Result(Text, Text) {
     (bytes, limit) => {
         (status, start) := line(bytes, 0)?;
         fields := Text.split(" ", status);
-        httpVersion := Array.get(fields, 0) orelse "";
-        code := Array.get(fields, 1) orelse "";
+        httpVersion := fields.at(0) orelse "";
+        code := fields.at(1) orelse "";
         _ := match {
             (true) => Ok(()),
             (false) => Err(Text.concat(["HTTP ", code])),

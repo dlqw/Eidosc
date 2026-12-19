@@ -29,7 +29,7 @@ pub recover :: Source.Buffer -> Syntax {
         (repaired, faults) := Recovery.prepare(src, cursor);
         match {
             (Ok(node)) => Syntax(raw(cursor), node, Items.concat(faults, Recovery.errors(node))),
-            (Err(fault)) => Syntax(raw(cursor), Recovery.issue(fault), Array.append(faults, fault)),
+            (Err(fault)) => Syntax(raw(cursor), Recovery.issue(fault), faults.append(fault)),
         }(DeclSyntax.file(repaired))
     },
 }
@@ -96,5 +96,5 @@ pub anchor :: Array(Tree.Word) -> Tree.Node -> usize {
             )
         },
         (_) => Tree.start(node),
-    }(Tree.form(node)),
+    }(form(node)),
 }

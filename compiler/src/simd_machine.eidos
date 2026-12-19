@@ -1,3 +1,5 @@
+use Text.{byteLength, bytes, concat, join, slice, split, trim};
+
 // Object disassembly uses hexadecimal addresses. Assembly uses local labels.
 // Parse a single function at a time and never cross an unrelated symbol.
 Code :: union { Code(Dict.Map(Text, usize), Array(Text)) }
@@ -5,33 +7,29 @@ Code :: union { Code(Dict.Map(Text, usize), Array(Text)) }
 hex :: Text -> bool {
     (s) => s != "" && Array.all(
         c => (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70),
-        Text.bytes(s)
+        bytes(s)
     ),
 }
 
 address :: Text -> Text {
     (text) => {
-        digits := Array.dropWhile(c => c == 48, Text.bytes(Unicode.toLower(text)));
+        digits := Array.dropWhile(c => c == 48, bytes(Unicode.toLower(text)));
         match {
             (0) => "0x0",
-            (_) => Text.concat(["0x", Text.fromBytes(digits) orelse ""]),
-        }(Array.size(digits))
+            (_) => concat(["0x", Text.fromBytes(digits) orelse ""]),
+        }(size(digits))
     },
 }
 
 symbol :: Text -> Option(Text) {
     (line) => {
-        parts := Text.split(" <", line);
-        first := Array.get(parts, 0) orelse "";
+        parts := split(" <", line);
+        first := parts.at(0) orelse "";
         word := Array.get(SimdOp.words(line), 0) orelse "";
         match {
-            (Some(s)) if (hex(first) && Text.endsWith(">:", s)) => Text.slice(
-                s,
-                0,
-                Text.byteLength(s) - 2
-            ),
-            (_) if (Text.endsWith(":", word) && Text.byteLength(word) > 1) => {
-                label := Text.slice(word, 0, Text.byteLength(word) - 1)?;
+            (Some(s)) if (hex(first) && Text.endsWith(">:", s)) => slice(s, 0, byteLength(s) - 2),
+            (_) if (Text.endsWith(":", word) && byteLength(word) > 1) => {
+                label := slice(word, 0, byteLength(word) - 1)?;
                 match {
                     (true) => None,
                     (false) => Some(label),
@@ -43,13 +41,13 @@ symbol :: Text -> Option(Text) {
                 )
             },
             (_) => None,
-        }(Array.get(parts, 1))
+        }(parts.at(1))
     },
 }
 
 outside :: Text -> Text -> bool {
     (name, line) => match {
-        (Some(s)) => s != name && s != Text.concat(["_", name]),
+        (Some(s)) => s != name && s != concat(["_", name]),
         (None) => true,
     }(symbol(line)),
 }
@@ -63,45 +61,42 @@ inside :: Text -> bool {
 
 parse :: Code -> Text -> Code {
     (Code(labels, code), line) => {
-        plain := Text.trim(SimdOp.first("//", line));
+        plain := trim(SimdOp.first("//", line));
         field := SimdOp.first(":", plain);
         (next, op) := match {
-            (true) if (field != "" && Array.size(SimdOp.words(field)) == 1) => {
+            (true) if (field != "" && size(SimdOp.words(field)) == 1) => {
                 key := match {
                     (true) => address(field),
                     (false) => field,
                 }(hex(field));
                 (
-                    Dict.insert(labels, key, Array.size(code)),
-                    Text.trim(SimdOp.drop(Text.byteLength(field) + 1, plain))
+                    Dict.insert(labels, key, size(code)),
+                    trim(SimdOp.drop(byteLength(field) + 1, plain))
                 )
             },
             (_) => (labels, plain),
         }(Text.contains(":", plain));
         match {
             (true) => Code(next, code),
-            (false) => Code(next, Array.append(code, op)),
+            (false) => Code(next, code.append(op)),
         }(op == "" || Array.any(p => Text.startsWith(p, op), [".", "#", ";"]))
     },
 }
 
 target :: Dict.Map(Text, usize) -> Text -> Array(Text) -> Result(Text, usize) {
     (labels, text, xs) => {
-        parts := Text.split(",", text);
-        last := Array.get(parts, Array.size(parts) - 1) orelse "";
+        parts := split(",", text);
+        last := parts.at(size(parts) - 1) orelse "";
         label := match {
-            (1) => Array.get(xs, 1),
+            (1) => xs.at(1),
             (_) => Array.get(SimdOp.words(last), 0),
-        }(Array.size(parts));
+        }(size(parts));
         dest := Option.toResult("missing branch destination", label)?;
         key := match {
             (true) => address(SimdOp.drop(2, dest)),
             (false) => dest,
         }(Text.startsWith("0x", dest) && hex(SimdOp.drop(2, dest)));
-        Option.toResult(
-            Text.concat(["unresolved branch destination ", dest]),
-            Dict.get(labels, key)
-        )
+        Option.toResult(concat(["unresolved branch destination ", dest]), Dict.get(labels, key))
     },
 }
 
@@ -126,7 +121,7 @@ increment :: Dict.Map(Text, usize) -> SimdSource.Counts -> Option(Text) -> SimdS
 }
 
 missing :: SimdSource.Counts -> SimdSource.Counts -> Text {
-    (SimdSource.Counts(counts), SimdSource.Counts(required)) => Text.join(
+    (SimdSource.Counts(counts), SimdSource.Counts(required)) => join(
         ", ",
         Array.filterMap(
             match {
@@ -134,7 +129,7 @@ missing :: SimdSource.Counts -> SimdSource.Counts -> Text {
                     found := Dict.get(counts, k) orelse 0;
                     match {
                         (true) => None,
-                        (false) => Some(Text.concat([k, " ", show(found), "/", show(n)])),
+                        (false) => Some(concat([k, " ", show(found), "/", show(n)])),
                     }(found >= n)
                 },
             },
@@ -158,12 +153,10 @@ checkReturn :: usize -> SimdSource.Counts -> Array(SimdSource.Counts) -> Set.Set
         );
         match {
             (0) => Err(
-                Text.concat(
-                    ["return at instruction ", show(pc), " missing ", Text.join(" or ", errors)]
-                )
+                concat(["return at instruction ", show(pc), " missing ", join(" or ", errors)])
             ),
             (_) => Ok(fold(Set.insert, proven, passing)),
-        }(Array.size(passing))
+        }(size(passing))
     },
 }
 
@@ -178,7 +171,7 @@ finish :: Array(SimdSource.Counts) -> Set.Set(usize) -> Result(Text, ()) {
         match {
             (None) => Ok(()),
             (Some((_, path))) => Err(
-                Text.concat(
+                concat(
                     ["no returning path contains ", missing(SimdSource.Counts(Dict.empty()), path)]
                 )
             ),
@@ -192,20 +185,20 @@ step :: Code -> Dict.Map(Text, usize) -> Array(SimdSource.Counts) -> Frame -> Li
     usize
 ) -> Result(Text, (List(Frame), Set.Set(usize))) {
     (Code(labels, lines), caps, required, Frame(pc, counts), rest, proven) => {
-        text := Option.toResult("control flow leaves symbol without a return", Array.get(lines, pc))?;
+        text := Option.toResult("control flow leaves symbol without a return", lines.at(pc))?;
         xs := SimdOp.words(text);
-        op := Array.get(xs, 0) orelse "";
+        op := xs.at(0) orelse "";
         next := increment(caps, counts, SimdOp.instruction(op, xs));
-        jump := Items.has(op, ["jmp", "jmpq", "b", "br", "braa", "brab"]);
+        jump := contains(op, ["jmp", "jmpq", "b", "br", "braa", "brab"]);
         conditional := Text.startsWith("j", op) || Text.startsWith("b.", op) || Text.startsWith(
             "loop",
             op
-        ) || Items.has(op, ["cbz", "cbnz", "tbz", "tbnz"]);
+        ) || contains(op, ["cbz", "cbnz", "tbz", "tbnz"]);
         match {
-            (_) if (Items.has(op, ["ret", "retq", "retl", "retaa", "retab"])) => Ok(
+            (_) if (contains(op, ["ret", "retq", "retl", "retaa", "retab"])) => Ok(
                 (rest, checkReturn(pc, next, required, proven)?)
             ),
-            (_) if (Items.has(op, ["ud2", "brk", "hlt", "udf"])) => Ok((rest, proven)),
+            (_) if (contains(op, ["ud2", "brk", "hlt", "udf"])) => Ok((rest, proven)),
             (_) if (jump || conditional) => {
                 branch := Cons(Frame(target(labels, text, xs)?, next), rest);
                 match {
@@ -228,7 +221,7 @@ walk :: Code -> Dict.Map(Text, usize) -> Array(SimdSource.Counts) -> List(Frame)
         key := show((pc, Dict.entries(counts)));
         match {
             (true) => walk(code, caps, required, rest, seen, proven),
-            (_) if (Set.size(seen) >= 131072) => Err("SIMD machine path limit exceeded"),
+            (_) if (size(seen) >= 131072) => Err("SIMD machine path limit exceeded"),
             (false) => {
                 (todo, results) := step(
                     code,
@@ -263,7 +256,7 @@ verify :: Array(Text) -> Text -> Result(Text, Array(SimdSource.Counts)) -> Resul
                     Set.empty()
                 )
             },
-        }(Array.size(body))
+        }(size(body))
     },
 }
 
@@ -274,10 +267,7 @@ inspect :: Array(Text) -> bool -> () -> SimdSource.Need -> Result(Driver.Failure
             (false) => verify(listing, key, required),
         }(scalar);
         Result.mapError(
-            msg => Driver.Failure(
-                1,
-                Text.concat(["E602: SIMD verification failed in ", key, ": ", msg])
-            ),
+            msg => Driver.Failure(1, concat(["E602: SIMD verification failed in ", key, ": ", msg])),
             result
         )
     },
@@ -287,7 +277,7 @@ pub check :: Text -> Text -> bool -> bool -> Array(SimdSource.Need) ->{IO} Resul
     Driver.Failure,
     ()
 ) {
-    (_, _, _, _, needs) if (Array.isEmpty(needs)) => Ok(()),
+    (_, _, _, _, needs) if (isEmpty(needs)) => Ok(()),
     (file, dir, asm, scalar, needs) => {
         text := match {
             (true, _) => Ok(""),
@@ -297,10 +287,10 @@ pub check :: Text -> Text -> bool -> bool -> Array(SimdSource.Need) ->{IO} Resul
                 Artifact.capture(
                     tool,
                     ["-d", "--no-show-raw-insn", file],
-                    Text.concat([dir, "/disassembly"])
+                    concat([dir, "/disassembly"])
                 )
             },
         }(scalar, asm)?;
-        Array.tryFold(inspect(map(Text.trim, Text.lines(text)), scalar), (), needs)
+        Array.tryFold(inspect(map(trim, Text.lines(text)), scalar), (), needs)
     },
 }

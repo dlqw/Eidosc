@@ -1,3 +1,5 @@
+use Text.concat;
+
 // These expressions are emitted only in explicit compatibility builds.
 // The default compiler and runtime never link the optional Rust services.
 errors :: RustTypes.Context -> Ty.Type -> Text -> Array(Text) -> Text {
@@ -9,7 +11,7 @@ errors :: RustTypes.Context -> Ty.Type -> Text -> Array(Text) -> Text {
                     ("InvalidUtf8") => ("(i)", "i"),
                     (_) => ("", ""),
                 }(n);
-                Text.concat(
+                concat(
                     [
                         moduleName,
                         "::Failure::",
@@ -25,7 +27,7 @@ errors :: RustTypes.Context -> Ty.Type -> Text -> Array(Text) -> Text {
             },
             names
         );
-        Text.concat(["|e|match e{", Text.join(",", arms), "}"])
+        concat(["|e|match e{", Text.join(",", arms), "}"])
     },
 }
 
@@ -58,7 +60,7 @@ system :: RustTypes.Context -> Ty.Type -> i32 -> Text {
             (_) if (n == 6 || n == 11) => "code",
             (_) => "()",
         }(n);
-        Text.concat(
+        concat(
             [
                 "{let mut output=String::new();system::request(system::Action::by_code(",
                 show(n),
@@ -93,12 +95,12 @@ file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
                 "CloseFailed"
             ]
         );
-        wrap := fn(call) { Some(Text.concat([call, ".map_err(", mapper, ")"])) };
+        wrap := fn(call) { Some(concat([call, ".map_err(", mapper, ")"])) };
         match {
             (n) if (Text.startsWith("File.tryWith", n)) => {
                 mode := Text.slice(n, 12, Text.byteLength(n)) orelse "";
                 Some(
-                    Text.concat(
+                    concat(
                         [
                             "file_io::open(&x,file_io::Mode::",
                             mode,
@@ -116,7 +118,7 @@ file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
             ("File.tryWriteText") => wrap("file_io::try_write_bytes(&x,y.as_bytes())"),
             ("File.tryWriteBytes") => wrap("file_io::try_write_bytes(&x,&y)"),
             ("File.tryFoldBytes") => Some(
-                Text.concat(
+                concat(
                     [
                         "file_io::try_fold_bytes(&x,y,|s,bytes|z.call(s).call(Arc::new(bytes)),w,",
                         mapper,
@@ -131,7 +133,7 @@ file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
                     (_) => "create",
                 }(n);
                 Some(
-                    Text.concat(
+                    concat(
                         [
                             "std::fs::File::",
                             mode,
@@ -159,7 +161,7 @@ pub call :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
         (_, Some(n)) => Some(system(ctx, out, n)),
         (n, _) if (Text.startsWith("File.", n)) => file(ctx, n, out),
         ("Callback.register", _) => Some(
-            Text.concat(["<", RustTypes.ty(ctx, RustTypes.nth(out, 0)), ">::register(x)"])
+            concat(["<", RustTypes.ty(ctx, RustTypes.nth(out, 0)), ">::register(x)"])
         ),
         ("Callback.invoke", _) => Some("x.invoke(y)"),
         ("Callback.unregister", _) => Some("x.unregister()"),

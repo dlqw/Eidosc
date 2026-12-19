@@ -1,53 +1,55 @@
+use Text.{concat, join};
+
 register :: usize -> Text {
-    (i) => Text.concat(["%", show(i)]),
+    (i) => concat(["%", show(i)]),
 }
 
 operand :: Ir.Operand -> Text {
-    (Ir.Take(i)) => Text.concat(["take ", register(i)]),
-    (Ir.Dup(i)) => Text.concat(["dup ", register(i)]),
+    (Ir.Take(i)) => concat(["take ", register(i)]),
+    (Ir.Dup(i)) => concat(["dup ", register(i)]),
 }
 
 operands :: Array(Ir.Operand) -> Text {
-    (xs) => Text.concat(["(", Text.join(", ", map(operand, xs)), ")"]),
+    (xs) => concat(["(", join(", ", map(operand, xs)), ")"]),
 }
 
 drops :: Array(usize) -> Text {
-    (xs) if (Array.isEmpty(xs)) => "",
-    (xs) => Text.concat([" drop ", Text.join(", ", map(register, xs))]),
+    (xs) if (isEmpty(xs)) => "",
+    (xs) => concat([" drop ", join(", ", map(register, xs))]),
 }
 
 edge :: Ir.Edge -> Text {
-    (Ir.Edge(i, args, discard)) => Text.concat(["b", show(i), operands(args), drops(discard)]),
+    (Ir.Edge(i, args, discard)) => concat(["b", show(i), operands(args), drops(discard)]),
 }
 
 term :: Ir.End -> Text {
-    (Ir.Jump(e)) => Text.concat(["jump ", edge(e)]),
-    (Ir.Branch(test, x, a, b)) => Text.concat(
+    (Ir.Jump(e)) => concat(["jump ", edge(e)]),
+    (Ir.Branch(test, x, a, b)) => concat(
         ["branch ", show(test), " ", operand(x), " ? ", edge(a), " : ", edge(b)]
     ),
-    (Ir.Return(v)) => Text.concat(["return ", operand(v)]),
+    (Ir.Return(v)) => concat(["return ", operand(v)]),
     (Ir.Fail) => "fail",
     (Ir.Unset) => "unset",
 }
 
 callee :: Ir.Callee -> Text {
-    (Ir.Callee(name, _, mode)) => Text.concat([name, " ", show(mode)]),
+    (Ir.Callee(name, _, mode)) => concat([name, " ", show(mode)]),
 }
 
 op :: Ir.Op -> Text {
-    (Ir.Direct(c)) => Text.concat(["direct ", callee(c)]),
-    (Ir.Partial(c)) => Text.concat(["partial ", callee(c)]),
-    (Ir.Literal(s)) => Text.concat(["literal ", s]),
-    (Ir.Construct(tag, Some(cell))) => Text.concat(["construct ", tag, " reuse ", operand(cell)]),
-    (Ir.Construct(tag, None)) => Text.concat(["construct ", tag]),
-    (Ir.Pack(Ir.Dictionary(name, t, slots))) => Text.concat(
+    (Ir.Direct(c)) => concat(["direct ", callee(c)]),
+    (Ir.Partial(c)) => concat(["partial ", callee(c)]),
+    (Ir.Literal(s)) => concat(["literal ", s]),
+    (Ir.Construct(tag, Some(cell))) => concat(["construct ", tag, " reuse ", operand(cell)]),
+    (Ir.Construct(tag, None)) => concat(["construct ", tag]),
+    (Ir.Pack(Ir.Dictionary(name, t, slots))) => concat(
         [
             "pack ",
             name,
             "<",
             Ty.render(t),
             "> ",
-            Text.join(
+            join(
                 ", ",
                 map(
                     match {
@@ -62,7 +64,7 @@ op :: Ir.Op -> Text {
 }
 
 typed :: Ir.Body -> usize -> Text {
-    (body, r) => Text.concat([register(r), ": ", Ty.render(Ir.ty(body, r))]),
+    (body, r) => concat([register(r), ": ", Ty.render(Ir.ty(body, r))]),
 }
 
 instruction :: Ir.Body -> Ir.Instruction -> Text {
@@ -71,21 +73,21 @@ instruction :: Ir.Body -> Ir.Instruction -> Text {
             (true) => drops([dst]),
             (false) => "",
         }(unused);
-        Text.concat(["    ", typed(body, dst), " = ", op(action), operands(args), drop, "\n"])
+        concat(["    ", typed(body, dst), " = ", op(action), operands(args), drop, "\n"])
     },
 }
 
 block :: Ir.Body -> usize -> Ir.Block -> Text {
-    (body, i, Ir.Block(params, discard, code, end)) => Text.concat(
+    (body, i, Ir.Block(params, discard, code, end)) => concat(
         [
             "  b",
             show(i),
             "(",
-            Text.join(", ", map(typed(body), params)),
+            join(", ", map(typed(body), params)),
             ")",
             drops(discard),
             "\n",
-            Text.concat(map(instruction(body), code)),
+            concat(map(instruction(body), code)),
             "    ",
             term(end),
             "\n"
@@ -94,14 +96,14 @@ block :: Ir.Body -> usize -> Ir.Block -> Text {
 }
 
 function :: (Text, Ir.Body) -> Text {
-    ((name, body)) => Text.concat(
+    ((name, body)) => concat(
         [
             "fn ",
             name,
             " :: ",
             Ty.render(Ir.signature(body)),
             "\n",
-            Text.concat(Array.mapIndexed(block(body), Ir.blocks(body)))
+            concat(Array.mapIndexed(block(body), Ir.blocks(body)))
         ]
     ),
 }
@@ -109,7 +111,7 @@ function :: (Text, Ir.Body) -> Text {
 location :: Source.Buffer -> usize -> Text {
     (Source.Buffer(path, text, bytes, lines), at) => {
         (line, column) := Source.position(Source.Buffer(path, text, bytes, lines), at);
-        Text.concat([path, ":", show(line), ":", show(column)])
+        concat([path, ":", show(line), ":", show(column)])
     },
 }
 
@@ -123,16 +125,16 @@ explainUse :: Text -> Text -> Uses -> Ir.Operand -> Uses {
         r := Ir.reg(value);
         reason := match {
             (Ir.Take(_)) => " transferred at last use",
-            (Ir.Dup(_)) => Text.concat([" copied: ", Dict.get(next, r) orelse edge]),
+            (Ir.Dup(_)) => concat([" copied: ", Dict.get(next, r) orelse edge]),
         }(value);
-        Uses(Dict.insert(next, r, here), Array.append(lines, Text.concat([register(r), reason])))
+        Uses(Dict.insert(next, r, here), lines.append(concat([register(r), reason])))
     },
 }
 
 explainStep :: Source.Buffer -> usize -> Text -> Uses -> Ir.Instruction -> Uses {
     (src, blockId, edge, Uses(next, lines), Ir.Instruction(at, dst, action, args, unused)) => {
         inputs := match {
-            (Ir.Construct(_, Some(storage))) => Array.append(args, storage),
+            (Ir.Construct(_, Some(storage))) => args.append(storage),
             (_) => args,
         }(action);
         place := location(src, at);
@@ -141,14 +143,14 @@ explainStep :: Source.Buffer -> usize -> Text -> Uses -> Ir.Instruction -> Uses 
             (Ir.Partial(_)) => "saved in partial application at ",
             (_) => "read again at ",
         }(action);
-        here := Text.concat([why, place, " by ", register(dst)]);
+        here := concat([why, place, " by ", register(dst)]);
         note := match {
             (true) => " (unused result released)",
             (false) => "",
         }(unused);
         match {
             (Uses(before, reasons)) => {
-                line := Text.concat(
+                line := concat(
                     [
                         "  b",
                         show(blockId),
@@ -160,35 +162,35 @@ explainStep :: Source.Buffer -> usize -> Text -> Uses -> Ir.Instruction -> Uses 
                         op(action),
                         note,
                         ": ",
-                        Text.join(", ", Array.reverse(reasons)),
+                        join(", ", reverse(reasons)),
                         "\n"
                     ]
                 );
-                Uses(before, Array.append(lines, line))
+                Uses(before, lines.append(line))
             },
-        }(fold(explainUse(here, edge), Uses(next, []), Array.reverse(inputs)))
+        }(fold(explainUse(here, edge), Uses(next, []), reverse(inputs)))
     },
 }
 
 explainBlock :: Source.Buffer -> usize -> Ir.Block -> Text {
     (src, id, Ir.Block(_, _, code, end)) => {
-        edge := Text.concat(["live at exit of b", show(id), " (", term(end), ")"]);
+        edge := concat(["live at exit of b", show(id), " (", term(end), ")"]);
         match {
-            (Uses(_, lines)) => Text.concat(Array.reverse(lines)),
-        }(fold(explainStep(src, id, edge), Uses(Dict.empty(), []), Array.reverse(code)))
+            (Uses(_, lines)) => concat(reverse(lines)),
+        }(fold(explainStep(src, id, edge), Uses(Dict.empty(), []), reverse(code)))
     },
 }
 
 describe :: Dict.Map(Text, Typed.Definition) -> bool -> Text -> Ir.Body -> Text {
     (defs, true, key, body) => match {
         (Some(d)) => match {
-            (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => Text.concat(
+            (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => concat(
                 [
                     function((key, body)),
                     "ownership ",
                     key,
                     "\n",
-                    Text.concat(Array.mapIndexed(explainBlock(src), Ir.blocks(body)))
+                    concat(Array.mapIndexed(explainBlock(src), blocks(body)))
                 ]
             ),
         }(Typed.decl(d)),
@@ -212,7 +214,7 @@ pub ir :: Resolve.Program -> bool -> bool ->{IO} Result(Driver.Failure, Text) {
                         match {
                             (Ir.Invalid(at, msg)) => Driver.Failure(
                                 1,
-                                Text.concat(["[E610] ownership at ", show(at), ": ", msg])
+                                concat(["[E610] ownership at ", show(at), ": ", msg])
                             ),
                         },
                         NativeMoves.schedule(layout, b)
@@ -223,6 +225,6 @@ pub ir :: Resolve.Program -> bool -> bool ->{IO} Result(Driver.Failure, Text) {
             },
             Dict.entries(Ir.bodies(m))
         )?;
-        Ok(Text.concat(items))
+        Ok(concat(items))
     },
 }

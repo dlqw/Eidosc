@@ -45,9 +45,9 @@ resource :: Location.Root -> (Array((Text, Text)), Array(u8), Array(Text)) -> (T
         text := Location.read(file)?;
         Ok(
             (
-                Array.append(items, (name, text)),
+                items.append((name, text)),
                 Digest.addText(Digest.addText(input, name), text),
-                Array.append(paths, file)
+                paths.append(file)
             )
         )
     },
@@ -61,14 +61,7 @@ source :: (Text ->{IO} Result(Text, Text)) -> Location.Root -> Text -> Array((Te
         file := Location.join(here, path)?;
         text := reader(file)?;
         unit := Unit(qualify(owner, name), owner, 0, Source.fromText(file, text), resources);
-        Ok(
-            Accum(
-                Array.append(units, unit),
-                pins,
-                Digest.addText(input, text),
-                Array.append(paths, file)
-            )
-        )
+        Ok(Accum(units.append(unit), pins, Digest.addText(input, text), paths.append(file)))
     },
 }
 
@@ -201,7 +194,7 @@ package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))
                     here,
                     repo,
                     locked,
-                    Array.append(stack, (id, file)),
+                    stack.append((id, file)),
                     update,
                     offline,
                     reader
@@ -237,7 +230,7 @@ position :: (usize, Array(Unit)) -> Unit -> (usize, Array(Unit)) {
     ((base, files), Unit(name, owner, _, source, assets)) => match {
         (Source.Buffer(_, text, _, _)) => {
             next := base + (Text.byteLength(text) / 65536 + 1) * 65536;
-            (next, Array.append(files, Unit(name, owner, base, source, assets)))
+            (next, files.append(Unit(name, owner, base, source, assets)))
         },
     }(source),
 }
@@ -262,7 +255,7 @@ verify :: Location.Root -> bool -> Loaded ->{IO} Result(Text, Loaded) {
                     (true) => Ok(result),
                     (false) => Err(Location.error(path, "dependencies differ from the lock file")),
                 }(
-                    Array.size(saved) == Array.size(records) && Array.all(
+                    size(saved) == size(records) && Array.all(
                         x => x,
                         Array.zipWith(Manifest.same, saved, records)
                     )
@@ -311,9 +304,7 @@ pub root :: Loaded -> Option(Location.Root) {
 
 pub protected :: Loaded -> Result(Text, Array(Text)) {
     (Loaded(_, _, _, inputs, None)) => Ok(inputs),
-    (Loaded(_, _, _, inputs, Some(here))) => Ok(
-        Array.append(inputs, Location.join(here, "Eidos.lock")?)
-    ),
+    (Loaded(_, _, _, inputs, Some(here))) => Ok(inputs.append(Location.join(here, "Eidos.lock")?)),
 }
 
 pub writeLock :: Loaded ->{IO} Result(Text, Text) {

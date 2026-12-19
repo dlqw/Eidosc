@@ -1,3 +1,5 @@
+use Result.mapError;
+
 // Keep the object independent of all link inputs. The linker and the
 // selected runtime are checked on hits too. Never publish a failed build.
 pub Cache :: union { Disabled(Text), Entry(Location.Root, Text, Array(u8), Array(Text)) }
@@ -6,7 +8,7 @@ pub capture :: Text -> Array(Text) -> Text ->{IO} Result(Driver.Failure, Text) {
     (program, args, path) => {
         status := Process.runToFile(program, args, path);
         result := match {
-            (Ok(Process.Exited(0))) => Result.mapError(Driver.Failure(1), Location.read(path)),
+            (Ok(Process.Exited(0))) => mapError(Driver.Failure(1), Location.read(path)),
             (Ok(other)) => Err(Driver.Failure(1, Location.error(program, show(other)))),
             (Err(e)) => Err(Driver.Failure(1, Location.error(program, show(e)))),
         }(status);
@@ -26,8 +28,8 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
     (flags, work, opt, llc, options, source, inputs) => match {
         (None) => Ok(Disabled("disabled")),
         (Some(path)) => {
-            cwd := Result.mapError(Driver.Failure(1), Location.current())?;
-            dir := Result.mapError(Driver.Failure(1), Location.join(cwd, path))?;
+            cwd := mapError(Driver.Failure(1), Location.current())?;
+            dir := mapError(Driver.Failure(1), Location.join(cwd, path))?;
             // Each driver's version includes its default target and host CPU.
             probe := Text.concat([work, "/version"]);
             first := capture(opt, ["--version"], probe)?;
@@ -39,7 +41,7 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
             root := match {
                 (Location.Root(style, _)) => Location.Root(style, dir),
             }(cwd);
-            file := Result.mapError(
+            file := mapError(
                 Driver.Failure(1),
                 Location.join(root, Text.concat([Digest.hex(key), ".artifact"]))
             )?;
@@ -55,12 +57,12 @@ digest :: Array(u8) -> Array(u8) -> Array(u8) {
 pub restore :: Cache -> Text ->{IO} Result(Driver.Failure, bool) {
     (Disabled(_), _) => Ok(false),
     (Entry(_, path, key, _), out) => match {
-        (Ok(bytes)) if (Array.size(bytes) > 32) => {
+        (Ok(bytes)) if (size(bytes) > 32) => {
             payload := Array.drop(32, bytes);
             match {
                 (false) => Ok(false),
                 (true) => {
-                    _ := Result.mapError(
+                    _ := mapError(
                         e => Driver.Failure(1, Location.error(out, show(e))),
                         File.writeAllBytes(out, payload)
                     )?;
@@ -75,7 +77,7 @@ pub restore :: Cache -> Text ->{IO} Result(Driver.Failure, bool) {
 publish :: Cache -> Text ->{IO} Result(Text, ()) {
     (Disabled(_), _) => Ok(()),
     (Entry(root, path, key, inputs), object) => {
-        data := Result.mapError(e => Location.error(object, show(e)), File.readAllBytes(object))?;
+        data := mapError(e => Location.error(object, show(e)), File.readAllBytes(object))?;
         _ := AtomicFile.mkdir(root)?;
         _ := AtomicFile.protect(
             inputs,
@@ -92,7 +94,7 @@ pub finish :: Cache -> Text -> bool -> bool ->{IO} Result(Driver.Failure, ()) {
             (Disabled(reason)) => Ok(reason),
             (_) if (hit) => Ok("hit"),
             (_) => {
-                _ := Result.mapError(Driver.Failure(1), publish(cache, object))?;
+                _ := mapError(Driver.Failure(1), publish(cache, object))?;
                 Ok("miss")
             },
         }(cache)?;

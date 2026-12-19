@@ -10,7 +10,7 @@ pub target :: Ir.Instruction -> Option(Text) {
 }
 
 pub code :: Ir.Body -> Array(Ir.Instruction) {
-    (body) => Array.flatMap(Ir.code, Ir.blocks(body)),
+    (body) => Array.flatMap(Ir.code, blocks(body)),
 }
 
 edges :: Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Array(Text) {
@@ -43,10 +43,10 @@ pub roots :: Dict.Map(Text, Typed.Definition) -> Text -> Set.Set(Text) {
 
 compatible :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
     (layout, body, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, sig, _)), args, _)) => {
-        n := Array.size(args);
+        n := size(args);
         (params, result, _) := Ty.split(Ir.signature(body), n);
         (inputs, out, _) := Ty.split(sig, n);
-        Ir.arity(body) == n && Array.size(Ir.params(Ir.block(body, 0))) == n && result == out && Array.size(
+        Ir.arity(body) == n && size(Ir.params(Ir.block(body, 0))) == n && result == out && size(
             inputs
         ) == n && Array.all(
             match {
@@ -62,9 +62,9 @@ instruction :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text)
     usize
 ) -> Ir.Instruction -> Result(Driver.Failure, Set.Set(usize)) {
     (layout, defs, group, key, body, block, seen, inst) => match {
-        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (Items.has(child, group)) => {
-            last := Array.get(Ir.code(block), Array.size(Ir.code(block)) - 1);
-            tail := Ir.end(block) == Ir.Return(Ir.Take(dst)) && last == Some(inst);
+        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (contains(child, group)) => {
+            last := Array.get(Ir.code(block), size(Ir.code(block)) - 1);
+            tail := end(block) == Ir.Return(Ir.Take(dst)) && last == Some(inst);
             match {
                 (true) => Ok(Set.insert(seen, dst)),
                 (false) => Err(
@@ -121,28 +121,25 @@ check :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> 
 cycle :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Text -> Set.Set(Text) -> List(Array(Text)) -> Text {
     (_, _, root, _, Nil) => root,
     (graph, group, root, seen, Cons(path, rest)) => {
-        current := Array.get(path, Array.size(path) - 1) orelse root;
+        current := Array.get(path, size(path) - 1) orelse root;
         edges := Dict.get(graph, current) orelse [];
         match {
-            (true) => Text.join(" -> ", Array.append(path, root)),
+            (true) => Text.join(" -> ", path.append(root)),
             (false) => {
                 (visited, todo) := fold(
                     fn(pair, name) {
                         (known, pending) := pair;
                         match {
-                            (true) => (
-                                Set.insert(known, name),
-                                Cons(Array.append(path, name), pending)
-                            ),
+                            (true) => (Set.insert(known, name), Cons(path.append(name), pending)),
                             (false) => pair,
-                        }(Set.contains(known, name) == false && Items.has(name, group))
+                        }(Set.contains(known, name) == false && contains(name, group))
                     },
                     (seen, rest),
                     edges
                 );
                 cycle(graph, group, root, visited, todo)
             },
-        }(Items.has(root, edges))
+        }(contains(root, edges))
     },
 }
 
@@ -150,7 +147,7 @@ provider :: Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(Text, 
     Text
 ) -> Result(Driver.Failure, ()) {
     (defs, hosts, graph, group) => match {
-        (Some(key)) if (Array.size(group) > 1 || Items.has(key, Dict.get(graph, key) orelse [])) => {
+        (Some(key)) if (size(group) > 1 || contains(key, Dict.get(graph, key) orelse [])) => {
             at := Option.map(d => Tree.start(Typed.node(d)), Dict.get(defs, key)) orelse 0;
             Err(
                 fail(
@@ -183,7 +180,7 @@ pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) ->
         _ := match {
             (0) => Ok([]),
             (_) => Array.tryMap(provider(defs, hosts, graph), groups),
-        }(Set.size(hosts))?;
+        }(size(hosts))?;
         next := Array.tryFold(check(layout, defs, names), bs, groups)?;
         Ok(Ir.Module(world, next))
     },

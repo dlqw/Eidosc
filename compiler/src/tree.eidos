@@ -1,3 +1,5 @@
+use Text.{concat, slice};
+
 // The cursor is immutable. A failed speculative parse leaves the caller's
 // starting position available for a different production or recovery.
 pub Word :: union { Word(Lexer.Kind, Text, usize, usize) }
@@ -87,7 +89,7 @@ pub childrenOf :: Form -> Node -> Array(Node) {
 pub variants :: Node -> Array(Node) { (node) => childrenOf(Variant, node) }
 
 pub fieldName :: usize -> Node -> Text {
-    (i, Node(_, _, _, "", _)) => Text.concat(["field", show(i)]),
+    (i, Node(_, _, _, "", _)) => concat(["field", show(i)]),
     (_, field) => value(field),
 }
 
@@ -116,9 +118,9 @@ pub memberName :: Projection -> usize -> Node -> Text {
     (ReadField, i, field) => fieldName(i, field),
     (UpdateField, i, field) => {
         label := fieldName(i, field);
-        first := Text.slice(label, 0, 1) orelse "";
-        tail := Text.slice(label, 1, Text.byteLength(label)) orelse "";
-        Text.concat(["with", Unicode.toUpper(first), tail])
+        first := slice(label, 0, 1) orelse "";
+        tail := slice(label, 1, Text.byteLength(label)) orelse "";
+        concat(["with", Unicode.toUpper(first), tail])
     },
 }
 
@@ -143,7 +145,7 @@ pub unquoted :: Node -> bool { (node) => form(node) != Quote }
 word :: Text -> Lexer.Token -> Word {
     (text, Lexer.Token(kind, first, last)) => Word(
         kind,
-        Text.slice(text, first, last) orelse "",
+        slice(text, first, last) orelse "",
         first,
         last
     ),
@@ -229,13 +231,7 @@ pub expect :: Cursor -> Text -> Result(Fault, Cursor) {
             ),
             (_) => ("E001", "calls require parentheses, e.g. f(x, y)"),
         }(found);
-        Err(
-            Fault(
-                at(p),
-                code,
-                Text.concat(["expected '", s, "', found '", found, "' (", hint, ")"])
-            )
-        )
+        Err(Fault(at(p), code, concat(["expected '", s, "', found '", found, "' (", hint, ")"])))
     },
 }
 
@@ -272,7 +268,7 @@ pub identifier :: Cursor -> Result(Fault, (Node, Cursor)) {
         match {
             (true) => Err(failure(p, "reserved word cannot be an identifier")),
             (false) => Ok((leaf(Name, p), advance(p))),
-        }(Items.has(s, reserved))
+        }(contains(s, reserved))
     },
 }
 
@@ -280,7 +276,7 @@ pub identifier :: Cursor -> Result(Fault, (Node, Cursor)) {
 morePath :: Cursor -> Cursor -> Text -> bool -> Result(Fault, (Node, Cursor)) {
     (first, p, name, true) if (peek(p) == ".") => {
         (part, rest) := identifier(advance(p))?;
-        morePath(first, rest, Text.concat([name, ".", value(part)]), upper(value(part)))
+        morePath(first, rest, concat([name, ".", value(part)]), upper(value(part)))
     },
     (first, p, name, _) => Ok((make(Name, first, p, name, []), p)),
 }
@@ -308,7 +304,7 @@ more :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Array(Nod
     (_, close, p, items) if (peek(p) == close) => Ok((items, advance(p))),
     (read, close, p, items) => {
         (item, after) := read(p)?;
-        next := Array.append(items, item);
+        next := items.append(item);
         match {
             (",") => more(read, close, advance(after), next),
             (_) => {
@@ -328,12 +324,12 @@ pub list :: (Cursor -> Result(Fault, (Node, Cursor))) -> Text -> Cursor -> Resul
 
 pub dump :: Node -> Text {
     (Node(f, first, last, label, children)) => {
-        prefix := Text.concat(
+        prefix := concat(
             ["(", show(f), " ", show(first), " ", show(last), " ", Text.jsonString(label)]
         );
         match {
-            (true) => Text.concat([prefix, ")"]),
-            (false) => Text.concat([prefix, " ", Text.join(" ", map(dump, children)), ")"]),
-        }(Array.size(children) == 0)
+            (true) => concat([prefix, ")"]),
+            (false) => concat([prefix, " ", Text.join(" ", map(dump, children)), ")"]),
+        }(size(children) == 0)
     },
 }

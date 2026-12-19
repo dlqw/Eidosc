@@ -1,3 +1,5 @@
+use Dict.{empty, insert, remove};
+
 // The last projection establishes both a tag proof and a dead owner.
 // Keep the owner until a compatible constructor only if no intervening
 // call can invalidate that proof. Scheduling marks the new last use.
@@ -10,7 +12,7 @@ key :: Ir.Body -> usize -> Text {
 add :: Ir.Body -> Dict.Map(Text, Array(usize)) -> usize -> Dict.Map(Text, Array(usize)) {
     (b, pool, r) => {
         id := key(b, r);
-        Dict.insert(pool, id, Array.append(Dict.get(pool, id) orelse [], r))
+        insert(pool, id, Array.append(Dict.get(pool, id) orelse [], r))
     },
 }
 
@@ -27,7 +29,7 @@ chain :: Layout.Context -> Ir.Body -> Dict.Map(usize, usize) -> Dict.Map(usize, 
         part := Ir.block(b, id);
         match {
             (Ir.Branch(test, v, Ir.Edge(to, vs, _), _)) if (
-                Array.isEmpty(vs) && Dict.get(counts, to) == Some(1)
+                isEmpty(vs) && Dict.get(counts, to) == Some(1)
             ) => {
                 older := match {
                     (true) => Dict.get(roots, id) orelse [],
@@ -40,7 +42,7 @@ chain :: Layout.Context -> Ir.Body -> Dict.Map(usize, usize) -> Dict.Map(usize, 
                     ),
                     (_) => older,
                 }(test);
-                Dict.insert(roots, to, candidates)
+                insert(roots, to, candidates)
             },
             (_) => roots,
         }(Ir.end(part))
@@ -54,21 +56,21 @@ reuse :: Layout.Context -> Ir.Body -> Candidates -> Ir.Instruction -> Candidates
                 Layout.recursive(layout, Ir.ty(b, parent))
             ) => (add(b, pool, parent), op),
             (Ir.Construct(name, None), _) if (
-                Array.isEmpty(args) == false && Layout.recursive(layout, Ir.ty(b, d))
+                isEmpty(args) == false && Layout.recursive(layout, Ir.ty(b, d))
             ) => {
                 id := key(b, d);
                 rs := Dict.get(pool, id) orelse [];
                 (
-                    Dict.insert(pool, id, Array.drop(1, rs)),
+                    insert(pool, id, Array.drop(1, rs)),
                     Ir.Construct(name, Option.map(Ir.Take, Array.get(rs, 0)))
                 )
             },
-            (Ir.Direct(_), _) => (Dict.empty(), op),
-            (Ir.Invoke(_, _), _) => (Dict.empty(), op),
-            (Ir.Apply, _) => (Dict.empty(), op),
+            (Ir.Direct(_), _) => (empty(), op),
+            (Ir.Invoke(_, _), _) => (empty(), op),
+            (Ir.Apply, _) => (empty(), op),
             (_, _) => (pool, op),
         }(op, Array.get(args, 0));
-        Candidates(fresh, Array.append(xs, Ir.Instruction(at, d, action, args, unused)))
+        Candidates(fresh, xs.append(Ir.Instruction(at, d, action, args, unused)))
     },
 }
 
@@ -77,7 +79,7 @@ use :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
 }
 
 allocates :: Ir.Instruction -> bool {
-    (Ir.Instruction(_, _, Ir.Construct(_, None), args, _)) => Array.isEmpty(args) == false,
+    (Ir.Instruction(_, _, Ir.Construct(_, None), args, _)) => isEmpty(args) == false,
     (_) => false,
 }
 
@@ -92,7 +94,7 @@ block :: Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set
                 ),
                 (pair, _) => pair,
             },
-            (used, Dict.empty()),
+            (used, empty()),
             Dict.get(roots, id) orelse []
         );
         (_, pool) := ready;
@@ -106,15 +108,11 @@ pub schedule :: Layout.Context -> Ir.Body -> Result(Ir.Error, Ir.Body) {
     (_, b) if (Array.any(allocates, TailCalls.code(b)) == false) => Ok(b),
     (layout, b) => {
         order := Flow.order(b)?;
-        links := Array.flatMap(part => Ir.successors(Ir.end(part)), Ir.blocks(b));
-        counts := fold(
-            fn(m, k) { Dict.insert(m, k, (Dict.get(m, k) orelse 0) + 1) },
-            Dict.empty(),
-            links
-        );
-        roots := fold(chain(layout, b, counts), Dict.empty(), order);
+        links := Array.flatMap(part => Ir.successors(Ir.end(part)), blocks(b));
+        counts := fold(fn(m, k) { insert(m, k, (Dict.get(m, k) orelse 0) + 1) }, empty(), links);
+        roots := fold(chain(layout, b, counts), empty(), order);
         live := Ownership.liveOut(b, order);
-        bs := Array.mapIndexed(block(layout, b, roots, live), Ir.blocks(b));
+        bs := Array.mapIndexed(block(layout, b, roots, live), blocks(b));
         match {
             (true) => Ok(b),
             (false) => {
@@ -122,7 +120,7 @@ pub schedule :: Layout.Context -> Ir.Body -> Result(Ir.Error, Ir.Body) {
                 _ := Transfers.verify(scheduled)?;
                 Ok(scheduled)
             },
-        }(bs == Ir.blocks(b))
+        }(bs == blocks(b))
     },
 }
 
@@ -148,15 +146,15 @@ project :: Llvm.Frame -> Scan -> usize -> usize -> Option(Text) -> usize -> bool
         (None) => Scan(Plan(moved, fields), pool),
         (Some(Group(last, prev, seen))) if (Set.isEmpty(seen) == false && prev != tag) => Scan(
             Plan(moved, fields),
-            Dict.remove(pool, parent)
+            remove(pool, parent)
         ),
         (Some(Group(last, _, seen))) => {
-            next := Dict.insert(pool, parent, Group(last, tag, Set.insert(seen, i)));
+            next := insert(pool, parent, Group(last, tag, Set.insert(seen, i)));
             match {
                 (true) => Scan(Plan(moved, fields), next),
                 (false) => {
                     masks := match {
-                        (Some(end)) if (Llvm.repr(f, parent) != "ptr") => Dict.insert(
+                        (Some(end)) if (Llvm.repr(f, parent) != "ptr") => insert(
                             fields,
                             end,
                             Array.append(Dict.get(fields, end) orelse [], (i, d))
@@ -175,7 +173,7 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
         v := Array.get(args, 0) orelse Ir.Take(0);
         p := Ir.reg(v);
         start := match {
-            (Ir.Take(_)) if (Set.contains(borrowed, p) == false) => Dict.insert(
+            (Ir.Take(_)) if (Set.contains(borrowed, p) == false) => insert(
                 pool,
                 p,
                 Group(Some(d), tag, Set.empty())
@@ -186,14 +184,10 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
     },
     (_, _, Scan(plan, pool), Ir.Instruction(_, _, op, args, _)) => {
         fresh := match {
-            (Ir.Construct(_, Some(Ir.Take(r)))) => Dict.insert(
-                pool,
-                r,
-                Group(None, None, Set.empty())
-            ),
+            (Ir.Construct(_, Some(Ir.Take(r)))) => insert(pool, r, Group(None, None, Set.empty())),
             (_) => pool,
         }(op);
-        Scan(plan, fold(Dict.remove, fresh, map(Ir.reg, args)))
+        Scan(plan, fold(remove, fresh, map(Ir.reg, args)))
     },
 }
 
@@ -202,9 +196,9 @@ pub analyze :: Llvm.Frame -> Set.Set(usize) -> Plan {
         fn(plan, b) {
             match {
                 (Scan(next, _)) => next,
-            }(fold(scan(f, borrowed), Scan(plan, Dict.empty()), Array.reverse(Ir.code(b))))
+            }(fold(scan(f, borrowed), Scan(plan, empty()), reverse(Ir.code(b))))
         },
-        Plan(Set.empty(), Dict.empty()),
+        Plan(Set.empty(), empty()),
         Ir.blocks(Llvm.body(f))
     ),
 }

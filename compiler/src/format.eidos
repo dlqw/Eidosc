@@ -34,13 +34,13 @@ wordEnd :: Text -> bool {
 
 separate :: Text -> Text -> bool {
     (p, t) if (
-        Items.has(p, ["(", "[", ".", "..", "@", "$"]) || Items.has(
+        contains(p, ["(", "[", ".", "..", "@", "$"]) || contains(
             t,
             [")", "]", ",", ";", ":", ".", "?"]
         )
     ) => false,
     (p, "(") => (
-        (wordEnd(p) && Items.has(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
+        (wordEnd(p) && contains(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
     ) == false,
     ("->", "{") => false,
     ("{", "}") => false,
@@ -50,7 +50,7 @@ separate :: Text -> Text -> bool {
 spacing :: Text -> usize -> Spacing -> Spacing {
     (t, end, Spacing(p, u, b, a, _)) if (Text.startsWith("//", t)) => Spacing(p, u, b, a, end),
     (t, end, Spacing(p, _, b, _, _)) => {
-        unary := t == "-" && Items.has(
+        unary := t == "-" && contains(
             p,
             [
                 "",
@@ -130,7 +130,7 @@ finishGroup :: Array(Piece) -> List(Open) -> usize -> Result(Text, Measure) {
 
 measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
     (Measure(parts, stack, col, afterEffect), t, newline, space) => {
-        i := Array.size(parts);
+        i := size(parts);
         (inner, pad) := inside(stack, i, t, space || (afterEffect && t == "("));
         start := match {
             (true) => col + 1,
@@ -140,7 +140,7 @@ measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
         named := before(parts, i, 2) == "@";
         prev := before(parts, i, 1);
         piece := Piece(t, newline, pad && (named && t == "{") == false, None);
-        xs := Array.append(parts, piece);
+        xs := parts.append(piece);
         match {
             (_) if (closing(t)) => finishGroup(xs, inner, next),
             (_) if (t == "(" || t == "[" || t == "{") => {
@@ -175,23 +175,23 @@ Layout :: union { Layout(Array(Text), usize, usize, usize) }
 @tailrec
 indentation :: usize -> Array(u8) -> Text {
     (0, spaces) => Text.fromBytes(spaces) orelse "",
-    (n, spaces) => indentation(n - 1, Array.append(spaces, 32)),
+    (n, spaces) => indentation(n - 1, spaces.append(32)),
 }
 
 emit :: Layout -> Text -> bool -> (Array(Text), usize) {
     (Layout(out, col, indent, breaks), t, space) => {
         (padded, start) := match {
-            (n) if (n > 0 && Array.size(out) > 0) => {
+            (n) if (n > 0 && size(out) > 0) => {
                 lines := match {
                     (1) => "\n",
                     (_) => "\n\n",
                 }(n);
-                (Array.append(Array.append(out, lines), indentation(indent * 4, [])), indent * 4)
+                (Array.append(out.append(lines), indentation(indent * 4, [])), indent * 4)
             },
-            (_) if (space && col > 0) => (Array.append(out, " "), col + 1),
+            (_) if (space && col > 0) => (out.append(" "), col + 1),
             (_) => (out, col),
         }(breaks);
-        (Array.append(padded, t), start + Text.scalarCount(t))
+        (padded.append(t), start + Text.scalarCount(t))
     },
 }
 
@@ -222,7 +222,7 @@ lineEnd :: List((Group, bool)) -> Text -> Text -> bool -> bool -> bool -> bool -
             (Cons((_, b), _)) => (b, false),
         }(stack);
         end := t == ";" || (
-            t == "}" && effect == false && Items.has(
+            t == "}" && effect == false && contains(
                 next,
                 [
                     "(",
@@ -294,7 +294,7 @@ place :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
 render :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Text {
     (parts, i, layout, stack) => match {
         (None) => match {
-            (Layout(out, _, _, _)) if (Array.size(out) > 0) => Text.concat(Array.append(out, "\n")),
+            (Layout(out, _, _, _)) if (size(out) > 0) => Text.concat(out.append("\n")),
             (_) => "",
         }(layout),
         (Some(piece)) => {

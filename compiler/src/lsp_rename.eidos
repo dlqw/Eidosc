@@ -56,7 +56,7 @@ identity :: LspFile.File -> (Text, Text, usize) {
         (Project.Unit(prefix, _, _, _, _)) => (
             LspFile.name(file),
             prefix,
-            Array.size(LspFile.words(file))
+            size(LspFile.words(file))
         ),
     }(LspFile.unit(file)),
 }
@@ -118,7 +118,7 @@ editable :: LspSymbols.Index -> LspSymbols.Symbol -> Option((usize, usize)) {
         (n, at) := LspSymbols.site(symbol)?;
         files := Navigation.files(idx);
         file := Array.get(files, n)?;
-        shared := Array.size(filter(x => LspFile.name(x) == LspFile.name(file), files)) > 1;
+        shared := size(filter(x => LspFile.name(x) == LspFile.name(file), files)) > 1;
         match {
             (true) => Some((n, at)),
             (false) => None,
@@ -140,9 +140,7 @@ rewrite :: Text -> Text -> Text -> (usize, Array(Text)) -> usize -> Result(
     (s, old, name, (i, xs), at) => {
         end := at + Text.byteLength(old);
         match {
-            (true) => Ok(
-                (end, Array.append(Array.append(xs, Text.slice(s, i, at) orelse ""), name))
-            ),
+            (true) => Ok((end, Array.append(xs.append(Text.slice(s, i, at) orelse ""), name))),
             (false) => Err("rename would change source structure"),
         }(at >= i && Text.slice(s, at, end) == Some(old))
     },
@@ -159,10 +157,10 @@ plan :: Dict.Map(usize, Array(usize)) -> Text -> Text -> Plan -> LspFile.File ->
         s := LspText.text(doc);
         sites := Dict.get(positions, LspFile.number(file)) orelse [];
         (i, pieces) := Array.tryFold(rewrite(s, old, name), (0, []), sites)?;
-        value := Text.concat(Array.append(pieces, Text.slice(s, i, Text.byteLength(s)) orelse ""));
+        value := Text.concat(pieces.append(Text.slice(s, i, Text.byteLength(s)) orelse ""));
         previous := Dict.get(buffers, path);
         match {
-            (_) if (Array.isEmpty(sites) == false && LspFile.owner(file) != "") => Err(
+            (_) if (isEmpty(sites) == false && LspFile.owner(file) != "") => Err(
                 "rename would change a dependency"
             ),
             (Some(other)) if (other != value) => Err(
@@ -184,8 +182,8 @@ plan :: Dict.Map(usize, Array(usize)) -> Text -> Text -> Plan -> LspFile.File ->
                         (path, Rpc.array(map(edit(old, name, doc), sites)))
                     ),
                     (false) => edits,
-                }(previous == None && Array.isEmpty(sites) == false);
-                Ok(Plan(Dict.insert(buffers, path, value), Array.append(units, next), changes))
+                }(previous == None && isEmpty(sites) == false);
+                Ok(Plan(Dict.insert(buffers, path, value), units.append(next), changes))
             },
         }(previous)
     },
@@ -244,7 +242,7 @@ rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.
                     },
                 }(proposed)
             },
-        }(Items.has(site, refs))
+        }(contains(site, refs))
     },
 }
 

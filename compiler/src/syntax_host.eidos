@@ -69,7 +69,7 @@ pub call :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Value.Data -> Val
         match {
             ("Syntax.resource", _) => Ok((state, resource(Eval.world(ctx), site, Value.raw(a))?)),
             (_, _) if (
-                Items.has(
+                contains(
                     name,
                     [
                         "Syntax.reflect",
@@ -87,9 +87,7 @@ pub call :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Value.Data -> Val
             ("Syntax.isIdentifier", Value.Syntax(n)) => Ok(
                 (state, Value.Truth(Tree.form(n) == Tree.Variable))
             ),
-            ("Syntax.isEmpty", Value.Syntax(n)) => Ok(
-                (state, Value.Truth(Array.isEmpty(Tree.parts(n))))
-            ),
+            ("Syntax.isEmpty", Value.Syntax(n)) => Ok((state, Value.Truth(isEmpty(Tree.parts(n))))),
             ("Syntax.split", Value.Syntax(n)) => Ok(
                 (state, Value.optional(TokenTrees.split(n, Value.raw(b))))
             ),

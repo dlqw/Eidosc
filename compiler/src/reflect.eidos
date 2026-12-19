@@ -14,7 +14,7 @@ parameter :: Kind.Kind -> Value.Data {
 params :: (Kind.Kind, Array(Value.Data)) -> Text -> (Kind.Kind, Array(Value.Data)) {
     ((Kind.Arrow(arg, rest), xs), name) => (
         rest,
-        Array.append(xs, Value.Product([Value.String(name), parameter(arg)]))
+        xs.append(Value.Product([Value.String(name), parameter(arg)]))
     ),
     (pair, _) => pair,
 }
@@ -55,7 +55,7 @@ pub decode :: Eval.Site -> Value.Data -> Result(Eval.Error, Ty.Type) {
 
 variant :: Library.Decl -> Ty.Type -> Tree.Node -> Tree.Node -> Value.Data {
     (d, target, origin, v) => {
-        key := Project.qualify(Library.moduleName(d), Tree.value(v));
+        key := Project.qualify(moduleName(d), value(v));
         handle := SyntaxValues.node(origin, Tree.Variable, Text.concat(["::", key]), []);
         fields := Constraints.fields(d, target, v);
         tag(
@@ -67,7 +67,7 @@ variant :: Library.Decl -> Ty.Type -> Tree.Node -> Tree.Node -> Value.Data {
 
 variants :: Library.Decl -> Tree.Node -> Ty.Type -> Value.Data {
     (d, origin, t) => {
-        cases := Tree.variants(Library.node(d));
+        cases := Tree.variants(node(d));
         SyntaxValues.list(map(variant(d, t, origin), cases))
     },
 }
@@ -75,7 +75,7 @@ variants :: Library.Decl -> Tree.Node -> Ty.Type -> Value.Data {
 pub declaration :: Catalog.World -> Library.Decl -> Tree.Node -> Value.Data {
     (world, d, origin) => {
         key := Library.key(d);
-        names := Kinds.params(Library.node(d));
+        names := Kinds.params(node(d));
         kind := Kinds.lookup(Catalog.kinds(world), key) orelse Kind.Type;
         (_, args) := fold(params, (kind, []), names);
         t := Ty.applied(key, map(Ty.Name, names));
@@ -84,9 +84,7 @@ pub declaration :: Catalog.World -> Library.Decl -> Tree.Node -> Value.Data {
 }
 
 visible :: Library.Decl -> Library.Decl -> Eval.Site -> Result(Eval.Error, ()) {
-    (caller, d, _) if (Library.moduleName(caller) == Library.moduleName(d) || Names.exported(d)) => Ok(
-        ()
-    ),
+    (caller, d, _) if (moduleName(caller) == moduleName(d) || Names.exported(d)) => Ok(()),
     (_, d, site) => Err(
         Eval.fail(site, "E401", Text.concat(["private representation of ", Library.key(d)]))
     ),
@@ -141,7 +139,7 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
 ) {
     (inv, site, "Syntax.reflect", Value.Syntax(n), _) => inspect(inv, site, n),
     (Eval.Invocation(_, _, _, _, types, _), site, "Syntax.typeOf", Value.Syntax(n), _) => match {
-        (Some(t)) if (t != Ty.Hole && Array.isEmpty(Ty.variables(t))) => Ok(field(t)),
+        (Some(t)) if (t != Ty.Hole && isEmpty(Ty.variables(t))) => Ok(field(t)),
         (_) => Err(
             Eval.fail(site, "E502", "type information requires a determined by-value parameter")
         ),
@@ -181,7 +179,7 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
                         (false) => Err(
                             Eval.Error("#field", at, "E501", "expected fully applied type")
                         ),
-                    }(Array.size(Ty.arguments(t)) == Array.size(Kinds.params(Library.node(d))))
+                    }(size(Ty.arguments(t)) == size(Kinds.params(Library.node(d))))
                 },
             }(inv),
             (_) => Err(Eval.fail(site, "E502", "invalid reflection request")),

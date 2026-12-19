@@ -1,3 +1,5 @@
+use Llvm.{failure, info, line, moduleOf, plan, reg, require, ty};
+
 // Direct calls share a fast calling convention. An escaping function
 // uses a unary adapter with a counted environment. The adapter is shared
 // only when both the target and the full environment layout agree.
@@ -7,17 +9,17 @@ pub key :: Llvm.Context -> usize -> Llvm.Code -> Ir.Callee -> usize -> Result(
 ) {
     (ctx, at, code, c, n) => match {
         (Some(NativePlan.Instance(name, sig, env))) if (
-            Dict.contains(Ir.bodies(Llvm.moduleOf(ctx)), name)
-        ) => Ok((code, NativePlan.symbol(Llvm.plan(ctx), at, NativePlan.Instance(name, sig, env))?)),
-        (_) => Ok(Llvm.require(code, Llvm.Builtin(c, n))),
-    }(NativePlan.staticCall(Llvm.moduleOf(ctx), c)),
+            Dict.contains(Ir.bodies(moduleOf(ctx)), name)
+        ) => Ok((code, NativePlan.symbol(plan(ctx), at, NativePlan.Instance(name, sig, env))?)),
+        (_) => Ok(require(code, Llvm.Builtin(c, n))),
+    }(NativePlan.staticCall(moduleOf(ctx), c)),
 }
 
 pub apply :: Llvm.Code -> Text -> Text -> Text -> Text -> Llvm.Code {
     (code, dst, out, callee, arg) => {
-        entry := Llvm.line(code, [dst, ".entry = extractvalue {ptr, ptr} ", callee, ", 0"]);
-        env := Llvm.line(entry, [dst, ".ctx = extractvalue {ptr, ptr} ", callee, ", 1"]);
-        Llvm.line(env, [dst, " = call ", out, " ", dst, ".entry(ptr ", dst, ".ctx, ", arg, ")"])
+        entry := line(code, [dst, ".entry = extractvalue {ptr, ptr} ", callee, ", 0"]);
+        env := line(entry, [dst, ".ctx = extractvalue {ptr, ptr} ", callee, ", 1"]);
+        line(env, [dst, " = call ", out, " ", dst, ".entry(ptr ", dst, ".ctx, ", arg, ")"])
     },
 }
 
@@ -25,8 +27,8 @@ pub capture :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Ty.Type -> 
     Text
 ) -> usize -> Result(Ir.Error, Llvm.Code) {
     (ctx, at, code, dst, name, sig, held, args, n) => {
-        _ := Shape.ensure(at, "invalid partial application", n > 0 && Ty.isArrow(sig))?;
-        (init, entry) := Llvm.require(code, Llvm.Adapter(name, sig, held, n));
+        _ := Shape.ensure(at, "invalid partial application", n > 0 && isArrow(sig))?;
+        (init, entry) := require(code, Llvm.Adapter(name, sig, held, n));
         save(ctx, at, init, dst, entry, held, args)
     },
 }
@@ -36,34 +38,29 @@ pub save :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Array(Ty.Type)
     Llvm.Code
 ) {
     (ctx, at, init, dst, entry, held, args) => {
-        start := Llvm.line(
+        start := line(
             init,
             [dst, ".fn = insertvalue {ptr, ptr} zeroinitializer, ptr @", entry, ", 0"]
         );
         match {
-            (true) => Ok(Llvm.line(start, [dst, " = freeze {ptr, ptr} ", dst, ".fn"])),
+            (true) => Ok(line(start, [dst, " = freeze {ptr, ptr} ", dst, ".fn"])),
             (false) => {
                 data := Ty.Tuple(held);
-                repr := Llvm.ty(ctx, at, data)?;
+                repr := ty(ctx, at, data)?;
                 (saved, value) := LlvmData.product(start, dst, repr, None, false, args);
                 env := Text.concat([dst, ".env"]);
                 next := NativeRefs.allocate(ctx, at, saved, env, data, value, "null")?;
-                Ok(
-                    Llvm.line(
-                        next,
-                        [dst, " = insertvalue {ptr, ptr} ", dst, ".fn, ptr ", env, ", 1"]
-                    )
-                )
+                Ok(line(next, [dst, " = insertvalue {ptr, ptr} ", dst, ".fn, ptr ", env, ", 1"]))
             },
-        }(Array.isEmpty(held))
+        }(isEmpty(held))
     },
 }
 
 pub unpack :: Llvm.Context -> Llvm.Code -> Array(Ty.Type) -> Result(Ir.Error, Llvm.Code) {
-    (_, code, held) if (Array.isEmpty(held)) => Ok(code),
+    (_, code, held) if (isEmpty(held)) => Ok(code),
     (ctx, code, held) => {
         data := Ty.Tuple(held);
-        repr := Llvm.ty(ctx, 0, data)?;
+        repr := ty(ctx, 0, data)?;
         load := Llvm.emit(
             code,
             [
@@ -96,18 +93,18 @@ pub adapter :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> Array(Ty.
     Llvm.Code
 ) {
     (ctx, code, label, target, Ty.Arrow(x, _, result), held, n) => {
-        input := Llvm.ty(ctx, 0, x)?;
-        out := Llvm.ty(ctx, 0, result)?;
+        input := ty(ctx, 0, x)?;
+        out := ty(ctx, 0, result)?;
         start := Llvm.emit(
             code,
             ["define internal ", out, " @", label, "(ptr %env, ", input, " %arg) {\n"]
         );
         next := unpack(ctx, start, held)?;
-        types := Array.append(held, x);
+        types := held.append(x);
         args := Llvm.paramTypes(ctx, 0, types, Array.append(Llvm.indices("%x", held), "%arg"))?;
         end := match {
             (1) => Ok(
-                Llvm.line(
+                line(
                     next,
                     [
                         "%result = tail call fastcc ",
@@ -124,7 +121,7 @@ pub adapter :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> Array(Ty.
         }(n)?;
         Ok(Llvm.emit(end, ["  ret ", out, " %result\n}\n"]))
     },
-    (_, _, _, _, _, _, _) => Err(Llvm.failure(0, "expected unary function")),
+    (_, _, _, _, _, _, _) => Err(failure(0, "expected unary function")),
 }
 
 call :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Text) -> bool -> Llvm.Code {
@@ -143,8 +140,8 @@ call :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Text) -> bool -> Llvm.
 }
 
 pub borrowed :: Llvm.Code -> Text -> Array(usize) -> (Llvm.Code, Text) {
-    (code, symbol, mask) if (Array.isEmpty(mask)) => (code, symbol),
-    (code, symbol, mask) => Llvm.require(code, Llvm.Loaned(symbol, mask)),
+    (code, symbol, mask) if (isEmpty(mask)) => (code, symbol),
+    (code, symbol, mask) => require(code, Llvm.Loaned(symbol, mask)),
 }
 
 invoke :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Text) -> bool -> Llvm.Code {
@@ -152,7 +149,7 @@ invoke :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Text) -> bool -> Llv
         match {
             (Some(slot)) => SharedCode.call(f, code, d, args, slot),
             (None) => {
-                (next, name) := borrowed(code, target, NativeLoans.call(Llvm.info(f), d));
+                (next, name) := borrowed(code, target, NativeLoans.call(info(f), d));
                 call(f, next, d, name, args, tail)
             },
         }(SharedCode.target(f, d))
@@ -166,10 +163,7 @@ pub readMode :: Llvm.Frame -> usize -> Array(Ir.Operand) -> Ir.Callee -> LlvmAbi
             (_) if (Llvm.borrowed(f, d)) => LlvmAbi.View,
             (true) if (
                 Llvm.borrowed(f, parent) == false && (
-                    Array.get(xs, 0) == Some(Ir.Take(parent)) || NativeLoans.overwritten(
-                        Llvm.info(f),
-                        d
-                    )
+                    Array.get(xs, 0) == Some(Ir.Take(parent)) || NativeLoans.overwritten(info(f), d)
                 )
             ) => LlvmAbi.Extract,
             (_) => LlvmAbi.ReadOnly,
@@ -187,30 +181,30 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
         match {
             (Ir.Direct(c)) if (LlvmFlow.borrow(op)) => {
                 mode := readMode(f, d, xs, c);
-                (next, name) := Llvm.require(code, Llvm.Reader(c, Array.size(xs), mode));
+                (next, name) := require(code, Llvm.Reader(c, size(xs), mode));
                 Ok(call(f, next, d, name, args, false))
             },
             (Ir.Direct(c)) => {
-                (next, name) := key(ctx, at, code, c, Array.size(xs))?;
+                (next, name) := key(ctx, at, code, c, size(xs))?;
                 Ok(invoke(f, next, d, name, args, tail))
             },
             (Ir.Invoke(local, sig)) => {
                 inner := Option.toResult(
-                    Llvm.failure(at, local),
-                    Dict.get(Ir.bodies(Llvm.moduleOf(ctx)), local)
+                    failure(at, local),
+                    Dict.get(Ir.bodies(moduleOf(ctx)), local)
                 )?;
-                n := Array.size(xs) - Ir.arity(inner);
+                n := size(xs) - Ir.arity(inner);
                 types := map(v => Ir.ty(body, Ir.reg(v)), xs);
                 instance := NativePlan.Instance(local, sig, Array.take(n, types));
-                name := NativePlan.symbol(Llvm.plan(ctx), at, instance)?;
+                name := NativePlan.symbol(plan(ctx), at, instance)?;
                 Ok(invoke(f, code, d, name, args, tail))
             },
             (Ir.Apply) => Ok(
                 apply(
                     code,
-                    Llvm.reg(d),
+                    reg(d),
                     Llvm.repr(f, d),
-                    Llvm.reg(Llvm.arg(xs, 0)),
+                    reg(Llvm.arg(xs, 0)),
                     Llvm.param(f, Llvm.arg(xs, 1))
                 )
             ),
@@ -218,7 +212,7 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
                 ctx,
                 at,
                 code,
-                Llvm.reg(d),
+                reg(d),
                 k,
                 result,
                 held,
@@ -227,31 +221,17 @@ pub emit :: Llvm.Frame -> Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error
             (Ir.Partial(Ir.Callee(k, sig, mode))) => {
                 (_, arity, _) := Dispatch.resolve(Llvm.world(ctx), at, k, sig)?;
                 (next, name) := key(ctx, at, code, Ir.Callee(k, sig, mode), arity)?;
-                capture(
-                    ctx,
-                    at,
-                    next,
-                    Llvm.reg(d),
-                    name,
-                    result,
-                    held,
-                    args,
-                    arity - Array.size(xs)
-                )
+                capture(ctx, at, next, reg(d), name, result, held, args, arity - size(xs))
             },
             (Ir.Closure(local)) => {
                 inner := Option.toResult(
-                    Llvm.failure(at, local),
-                    Dict.get(Ir.bodies(Llvm.moduleOf(ctx)), local)
+                    failure(at, local),
+                    Dict.get(Ir.bodies(moduleOf(ctx)), local)
                 )?;
-                name := NativePlan.symbol(
-                    Llvm.plan(ctx),
-                    at,
-                    NativePlan.closure(body, local, d, xs)
-                )?;
-                capture(ctx, at, code, Llvm.reg(d), name, result, held, args, Ir.arity(inner))
+                name := NativePlan.symbol(plan(ctx), at, NativePlan.closure(body, local, d, xs))?;
+                capture(ctx, at, code, reg(d), name, result, held, args, Ir.arity(inner))
             },
-            (_) => Err(Llvm.failure(at, show(op))),
+            (_) => Err(failure(at, show(op))),
         }(op)
     },
 }

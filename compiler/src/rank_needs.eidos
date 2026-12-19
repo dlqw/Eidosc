@@ -22,7 +22,7 @@ pub entries :: Needs -> Ty.Type -> Array(Ty.Type) {
 }
 
 pub open :: Ty.Type -> bool {
-    (t) => Array.isEmpty(Ty.variables(t)) == false,
+    (t) => isEmpty(variables(t)) == false,
 }
 
 pub solve :: usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, Solve.Solver) {
@@ -119,7 +119,7 @@ scan :: bool -> Ir.Body -> Needs -> usize -> Result(Ir.Error, Needs) {
     (compact, b, needs, i) => Array.tryFold(
         demand(compact, b),
         needs,
-        Array.reverse(Ir.code(Ir.block(b, i)))
+        reverse(Ir.code(Ir.block(b, i)))
     ),
 }
 
@@ -127,6 +127,6 @@ pub analyze :: bool -> Ir.Body -> Adapters.Table -> Result(Ir.Error, Needs) {
     (compact, b, table) => Array.tryFold(
         scan(compact, b),
         Needs(table, Adapters.empty()),
-        Array.reverse(Flow.order(b)?)
+        reverse(Flow.order(b)?)
     ),
 }

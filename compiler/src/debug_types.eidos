@@ -24,12 +24,12 @@ fields :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Text -> Array(
                     key := match {
                         ("") => Text.concat(["_", show(i)]),
                         (label) => label,
-                    }(Array.get(names, i) orelse "");
+                    }(names.at(i) orelse "");
                     field := match {
                         (true) => DebugMeta.packed(item),
                         (false) => item,
                     }(packed);
-                    Ok((next, Array.append(out, (key, field))))
+                    Ok((next, out.append((key, field))))
                 },
             },
             (state, []),
@@ -67,12 +67,12 @@ sum :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Library.Decl -> T
         (done, parts) := Array.tryFold(
             match {
                 ((st, items), v) => {
-                    key := Project.qualify(Library.moduleName(d), Tree.value(v));
+                    key := Project.qualify(moduleName(d), Tree.value(v));
                     label := Text.concat([name, ".", key]);
                     (next, payload) := variant(ctx, stack, st, label, d, t, v)?;
                     match {
                         (0) => Ok((next, items)),
-                        (_) => Ok((next, Array.append(items, (key, payload)))),
+                        (_) => Ok((next, items.append((key, payload)))),
                     }(DebugMeta.bits(payload))
                 },
             },
@@ -95,20 +95,20 @@ managed :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Re
         match {
             (true) => Ok((saved, ptr)),
             (false) => {
-                path := Array.append(stack, t);
+                path := stack.append(t);
                 (init, word) := describe(ctx, path, saved, Ty.Name("u64"))?;
                 (after, visit) := DebugMeta.pointer(init, "null");
                 header := [("count", word), ("capacityOrLink", word), ("visit", visit)];
-                elem := Array.get(Ty.arguments(t), 0) orelse Ty.Name("u8");
+                elem := Array.get(arguments(t), 0) orelse Ty.Name("u8");
                 (done, parts) := match {
                     (kind) if (kind == "Text" || kind == "Array") => {
                         (step, item) := describe(ctx, path, after, elem)?;
-                        prefix := Array.append(header, ("length", word));
+                        prefix := header.append(("length", word));
                         match {
                             (0) => Ok((step, prefix)),
                             (_) => {
                                 (result, data) := DebugMeta.array(step, item, "-1", 0);
-                                Ok((result, Array.append(prefix, ("data", data))))
+                                Ok((result, prefix.append(("data", data))))
                             },
                         }(DebugMeta.bits(item))
                     },
@@ -132,13 +132,13 @@ managed :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Re
                                 sum(ctx, path, after, d, t)
                             },
                         }(kind)?;
-                        Ok((st, Array.append(header, ("payload", DebugMeta.packed(body)))))
+                        Ok((st, header.append(("payload", DebugMeta.packed(body)))))
                     },
-                }(Ty.root(t))?;
+                }(root(t))?;
                 (updated, _) := DebugMeta.complete(done, name, id, parts);
                 Ok((updated, ptr))
             },
-        }(Array.any(x => Ty.root(x) == Ty.root(t) && Ty.contains(t, x) == false, stack))
+        }(Array.any(x => Ty.root(x) == root(t) && Ty.contains(t, x) == false, stack))
     },
 }
 

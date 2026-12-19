@@ -1,3 +1,5 @@
+use Tree.{start, value};
+
 // Projection of a union arm is dominated by its tag test. On failure,
 // execution continues at the next arm with the original input values.
 pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tree.Node, usize) -> (
@@ -5,16 +7,13 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
     Dict.Map(Text, usize)
 ) {
     (ctx, no, (s, env), (p, r)) => match {
-        (Tree.Bind) if (Tree.value(p) == "_") => (s, env),
-        (Tree.Bind) => (
-            Emit.bind(s, Tree.value(p), r, Tree.start(p)),
-            Dict.insert(env, Tree.value(p), r)
-        ),
-        (Tree.PatternLiteral) => (Emit.test(s, Ir.Equal(Tree.value(p)), r, no), env),
+        (Tree.Bind) if (value(p) == "_") => (s, env),
+        (Tree.Bind) => (Emit.bind(s, value(p), r, start(p)), Dict.insert(env, value(p), r)),
+        (Tree.PatternLiteral) => (Emit.test(s, Ir.Equal(value(p)), r, no), env),
         (form) => {
             (next, tag) := match {
                 (Tree.TuplePattern) => (s, None),
-                (_) => (Emit.test(s, Ir.Tag(Tree.value(p)), r, no), Some(Tree.value(p))),
+                (_) => (Emit.test(s, Ir.Tag(value(p)), r, no), Some(value(p))),
             }(form);
             fields := Items.indexed(Tree.parts(p));
             fold(project(ctx, no, r, tag), (next, env), fields)
@@ -26,22 +25,16 @@ project :: Emit.Context -> usize -> usize -> Option(Text) -> (Emit.State, Dict.M
     usize,
     Tree.Node
 ) -> (Emit.State, Dict.Map(Text, usize)) {
-    (_, _, _, _, pair, (_, child)) if (Tree.form(child) == Tree.Bind && Tree.value(child) == "_") => pair,
+    (_, _, _, _, pair, (_, child)) if (Tree.form(child) == Tree.Bind && value(child) == "_") => pair,
     (ctx, no, parent, tag, (s, env), (i, child)) => {
-        (next, r) := Emit.op(
-            s,
-            Tree.start(child),
-            Emit.ty(ctx, child),
-            Ir.Project(tag, i),
-            [parent]
-        );
+        (next, r) := Emit.op(s, start(child), Emit.ty(ctx, child), Ir.Project(tag, i), [parent]);
         bind(ctx, no, (next, env), (child, r))
     },
 }
 
 irrefutable :: Tree.Node -> bool {
     (node) => Tree.form(node) == Tree.Bind || (
-        Tree.form(node) == Tree.TuplePattern && Array.all(irrefutable, Tree.parts(node))
+        Tree.form(node) == Tree.TuplePattern && Array.all(irrefutable, parts(node))
     ),
 }
 

@@ -60,7 +60,7 @@ pub define :: World -> Library.Decl -> Scheme -> World {
 pub has :: Tree.Node -> Text -> bool {
     (node, label) => Array.any(
         x => Tree.form(x) == Tree.Attribute && Tree.value(x) == label,
-        Tree.parts(node)
+        parts(node)
     ),
 }
 
@@ -70,7 +70,7 @@ pub branches :: Tree.Node -> Array(Tree.Node) {
 
 pub arity :: Tree.Node -> usize {
     (node) => match {
-        (Some(branch)) => Array.size(Tree.parts(Kind.child(branch, 0))),
+        (Some(branch)) => size(Tree.parts(Kind.child(branch, 0))),
         (None) => Ty.arity(Ty.signature(node) orelse Ty.Hole),
     }(Array.get(branches(node), 0)),
 }
@@ -125,7 +125,7 @@ projected :: Library.Decl -> Ty.Type -> Tree.Node -> World -> Tree.Projection ->
                 name := Project.qualify(Library.key(decl), label);
                 (name, Symbol(decl, field, Scheme(projectionType(kind, target, field), [])))
             },
-            Tree.parts(variant)
+            parts(variant)
         );
         fold(
             match {
@@ -157,7 +157,7 @@ declaration :: World -> Library.Decl -> World {
                 match {
                     (1, Some(v)) => fold(projected(d, target, v), tags, Tree.projections(node)),
                     (_, _) => tags,
-                }(Array.size(variants), Array.get(variants, 0))
+                }(size(variants), variants.at(0))
             },
             (Tree.Protocol) => {
                 receiver := Ty.Name(Tree.value(Kinds.head(node, Tree.Parameter) orelse node));
@@ -166,7 +166,7 @@ declaration :: World -> Library.Decl -> World {
             (Tree.Instance) => match {
                 (World(names, types, items, env)) => {
                     inst := Instance(d, Ty.bound(Kind.child(node, 0)), Ty.requires(node));
-                    World(names, types, Array.append(items, inst), env)
+                    World(names, types, items.append(inst), env)
                 },
             }(world),
             (Tree.Function) => define(world, d, declared(node)),

@@ -1,14 +1,16 @@
+use Ir.{arity, reg, result, ty};
+
 // Type and effect verification reads only the scheduled program, its
 // signature catalog, and the machine-independent types of the registers.
 child :: Ir.Module -> usize -> Text -> Result(Ir.Error, Ir.Body) {
     (m, at, key) => Option.toResult(
         Ir.Invalid(at, Text.concat(["missing lifted body ", key])),
-        Dict.get(Ir.bodies(m), key)
+        Dict.get(bodies(m), key)
     ),
 }
 
 captures :: Ir.Body -> Array(Ty.Type) {
-    (body) => map(Ir.ty(body), Ir.params(Ir.block(body, 0))),
+    (body) => map(ty(body), Ir.params(Ir.block(body, 0))),
 }
 
 instantiate :: Ir.Body -> usize -> usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
@@ -36,8 +38,8 @@ instantiate :: Ir.Body -> usize -> usize -> Ty.Type -> Ty.Type -> Result(Ir.Erro
 operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Error, ()) {
     (m, body, allowed, Ir.Instruction(at, dst, op, values, _)) => {
         world := Ir.world(m);
-        args := map(v => Ir.ty(body, Ir.reg(v)), values);
-        t := Ir.ty(body, dst);
+        args := map(v => ty(body, reg(v)), values);
+        t := ty(body, dst);
         a := Array.get(args, 0) orelse Ty.Hole;
         b := Array.get(args, 1) orelse Ty.Hole;
         match {
@@ -52,14 +54,16 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
                 (_) => Err(Ir.Invalid(at, "invalid array type")),
             }(t),
             (Ir.Vector, _) => match {
-                (Ty.Apply(Ty.Name("Mask"), Ty.Name(n))) if (show(Array.size(args)) == n) => Shape.arguments(
+                (Ty.Apply(Ty.Name("Mask"), Ty.Name(n))) if (show(size(args)) == n) => Shape.arguments(
                     at,
                     map(_ => Ty.Name("bool"), args),
                     args
                 ),
-                (Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), Ty.Name(n))) if (
-                    show(Array.size(args)) == n
-                ) => Shape.arguments(at, map(_ => elem, args), args),
+                (Ty.Apply(Ty.Apply(Ty.Name("Simd"), elem), Ty.Name(n))) if (show(size(args)) == n) => Shape.arguments(
+                    at,
+                    map(_ => elem, args),
+                    args
+                ),
                 (_) => Err(Ir.Invalid(at, "invalid vector shape")),
             }(t),
             (Ir.Binary(name), 2) => Shape.binary(at, name, a, b, t),
@@ -72,7 +76,7 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
                 fields := Shape.fields(world, at, t, Some(tag))?;
                 _ := match {
                     (None) => Ok(()),
-                    (Some(value)) => Shape.expect(at, t, Ir.ty(body, Ir.reg(value))),
+                    (Some(value)) => Shape.expect(at, t, ty(body, reg(value))),
                 }(reuse)?;
                 Shape.arguments(at, fields, args)
             },
@@ -80,25 +84,21 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
                 target := child(m, at, name)?;
                 _ := Shape.expect(at, Ir.signature(target), t)?;
                 types := captures(target);
-                _ := Shape.ensure(
-                    at,
-                    "missing closure parameters",
-                    Array.size(types) >= Ir.arity(target)
-                )?;
-                Shape.arguments(at, Array.take(Array.size(types) - Ir.arity(target), types), args)
+                _ := Shape.ensure(at, "missing closure parameters", size(types) >= arity(target))?;
+                Shape.arguments(at, Array.take(size(types) - arity(target), types), args)
             },
             (Ir.Invoke(name, sig), _) => {
                 target := child(m, at, name)?;
                 _ := Shape.expect(at, Ir.signature(target), sig)?;
                 _ := Shape.arguments(at, captures(target), args)?;
-                _ := Shape.expect(at, Ir.result(target), t)?;
+                _ := Shape.expect(at, result(target), t)?;
                 Shape.effect(at, allowed, Shape.permitted(target)?)
             },
             (Ir.Widen, 1) if (Ty.isArrow(t)) => Shape.compatible(at, t, a),
             (Ir.Instantiate, 1) => instantiate(
                 body,
                 at,
-                Ir.reg(Array.get(values, 0) orelse Ir.Take(0)),
+                reg(Array.get(values, 0) orelse Ir.Take(0)),
                 a,
                 t
             ),
@@ -137,18 +137,18 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
                 Shape.expect(at, Quotes.expr(), t)
             },
             (_, _) => Err(Ir.Invalid(at, "invalid operands")),
-        }(op, Array.size(args))
+        }(op, size(args))
     },
 }
 
 block :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Block -> Result(Ir.Error, ()) {
     (m, body, allowed, b) => {
-        _ := Array.tryForEach(operation(m, body, allowed), Ir.code(b))?;
+        _ := Array.tryForEach(operation(m, body, allowed), code(b))?;
         at := Ir.start(body);
         match {
-            (Ir.Return(v)) => Shape.compatible(at, Ir.result(body), Ir.ty(body, Ir.reg(v))),
+            (Ir.Return(v)) => Shape.compatible(at, result(body), ty(body, reg(v))),
             (Ir.Branch(test, v, _, _)) => {
-                t := Ir.ty(body, Ir.reg(v));
+                t := ty(body, reg(v));
                 match {
                     (Ir.True) => Shape.expect(at, Ty.Name("bool"), t),
                     (Ir.Tag(name)) => {
@@ -159,7 +159,7 @@ block :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Block -> Result(Ir.Error, ()) {
                 }(test)
             },
             (_) => Ok(()),
-        }(Ir.end(b))
+        }(end(b))
     },
 }
 
@@ -183,13 +183,13 @@ pub ordered :: Ir.Module -> Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
         _ := Transfers.ordered(body, order)?;
         allowed := Shape.permitted(body)?;
         at := Ir.start(body);
-        n := Ir.arity(body);
+        n := arity(body);
         entry := captures(body);
-        _ := Shape.ensure(at, "missing entry parameters", Array.size(entry) >= n)?;
-        (params, out, _) := Ty.split(Ir.signature(body), n);
-        _ := Shape.expect(at, Ty.Tuple(params), Ty.Tuple(Array.drop(Array.size(entry) - n, entry)))?;
-        _ := Shape.expect(at, out, Ir.result(body))?;
-        _ := Array.tryForEach(block(m, body, allowed), Ir.blocks(body))?;
+        _ := Shape.ensure(at, "missing entry parameters", size(entry) >= n)?;
+        (params, out, _) := Ty.split(signature(body), n);
+        _ := Shape.expect(at, Ty.Tuple(params), Ty.Tuple(Array.drop(size(entry) - n, entry)))?;
+        _ := Shape.expect(at, out, result(body))?;
+        _ := Array.tryForEach(block(m, body, allowed), blocks(body))?;
         Coverage.verify(Ir.world(m), body, order)
     },
 }

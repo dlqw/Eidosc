@@ -32,7 +32,7 @@ operation :: Library.Decl -> Library.Decl {
 
 qualify :: Tree.Node -> Tree.Node {
     (Tree.Node(Tree.TypeName, i, j, name, _)) if (
-        Items.has(
+        contains(
             name,
             [
                 "Syntax",
@@ -52,12 +52,12 @@ qualify :: Tree.Node -> Tree.Node {
 }
 
 typed :: Tree.Node -> Tree.Node {
-    (n) if (Tree.form(n) == Tree.Applied && Tree.value(Kind.child(n, 0)) == "#reflection.Typed") => {
-        ty := fn(name) { Tree.Node(Tree.TypeName, Tree.start(n), Tree.end(n), name, []) };
+    (n) if (form(n) == Tree.Applied && Tree.value(Kind.child(n, 0)) == "#reflection.Typed") => {
+        ty := fn(name) { Tree.Node(Tree.TypeName, Tree.start(n), end(n), name, []) };
         Quotes.children(n, [ty("#reflection.Syntax"), ty("#reflection.Expr")])
     },
-    (n) if (Tree.form(n) == Tree.Branch) => n,
-    (n) => Quotes.children(n, map(typed, Tree.parts(n))),
+    (n) if (form(n) == Tree.Branch) => n,
+    (n) => Quotes.children(n, map(typed, parts(n))),
 }
 
 pub prepare :: Library.Decl -> Library.Decl {

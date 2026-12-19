@@ -52,7 +52,7 @@ abi :: Ty.Type -> Text {
     (t) => key(
         Ty.transform(
             match {
-                (Ty.Row(_, tails)) if (Array.isEmpty(tails)) => Some(Ty.pure()),
+                (Ty.Row(_, tails)) if (isEmpty(tails)) => Some(Ty.pure()),
                 (_) => None,
             },
             t
@@ -68,7 +68,7 @@ pub slotKey :: Ty.Type -> Ty.Type -> Text {
 // Project the shared set of demands into the source scheme. The slot
 // supplies concrete arguments, but fixed effects belong to the declaration.
 view :: Ty.Type -> Ty.Type -> Ty.Type {
-    (Ty.Arrow(x, Ty.Row(labels, tails), y), Ty.Arrow(a, _, b)) if (Array.isEmpty(tails)) => Ty.Arrow(
+    (Ty.Arrow(x, Ty.Row(labels, tails), y), Ty.Arrow(a, _, b)) if (isEmpty(tails)) => Ty.Arrow(
         view(x, a),
         Ty.Row(labels, []),
         view(y, b)
@@ -120,7 +120,7 @@ pub add :: Table -> Ty.Type -> Ty.Type -> Table {
         slots := get(table, t) orelse [];
         match {
             (true) => table,
-            (false) => set(table, t, Array.append(slots, slot)),
+            (false) => set(table, t, slots.append(slot)),
         }(Array.any(x => slotKey(t, x) == slotKey(t, slot), slots))
     },
 }
@@ -131,8 +131,8 @@ collect :: (Dict.Map(usize, Ty.Type), Array(Ty.Type)) -> Ty.Type -> (
     Array(Ty.Type)
 ) {
     ((env, labels), Ty.Var(i)) if (Dict.contains(env, i) == false) => {
-        label := Ty.Name(Text.concat(["#layout.", show(Array.size(labels))]));
-        (Dict.insert(env, i, label), Array.append(labels, label))
+        label := Ty.Name(Text.concat(["#layout.", show(size(labels))]));
+        (Dict.insert(env, i, label), labels.append(label))
     },
     (acc, t) => fold(collect, acc, Ty.children(t)),
 }
@@ -168,7 +168,7 @@ unseal :: Array(Ty.Type) -> Ty.Type -> Array(Ty.Type) -> Option((Ty.Type, Table)
                 (Ty.Tuple(xs)) => match {
                     (Some(a), Some(Ty.Tuple(entries))) => Some((Ty.substitute(open, a), entries)),
                     (_, _) => None,
-                }(Array.get(xs, 0), Array.get(xs, 1)),
+                }(xs.at(0), xs.at(1)),
                 (_) => None,
             },
             fields
@@ -183,7 +183,7 @@ unseal :: Array(Ty.Type) -> Ty.Type -> Array(Ty.Type) -> Option((Ty.Type, Table)
         match {
             (true) => Some((Ty.substitute(open, original), entries)),
             (false) => None,
-        }(Array.size(fields) == Array.size(pairs) && Dict.size(open) == Array.size(names))
+        }(size(fields) == size(pairs) && size(open) == size(names))
     },
 }
 

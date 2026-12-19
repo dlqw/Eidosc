@@ -10,7 +10,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         _ := Shape.ensure(
             0,
             "unresolved callback signature",
-            Ty.root(handle) == "Callback" && Array.isEmpty(Ty.variables(handle))
+            Ty.root(handle) == "Callback" && isEmpty(Ty.variables(handle))
         )?;
         key := Text.concat(["callback.type.", Sha256.hex(Text.bytes(Adapters.key(handle)))]);
         init := Llvm.snippet(Llvm.define(code, "async.used", ""), "registry.ll");

@@ -6,7 +6,7 @@ sequence :: List(Part) -> Text -> Array(Value.Data) -> Text -> (Text, List(Part)
     (rest, open, xs, end) => match {
         (None) => (Text.concat([open, end]), rest),
         (Some(x)) => (open, Cons(Item(x), Cons(More(xs, 1, end), rest))),
-    }(Array.get(xs, 0)),
+    }(xs.at(0)),
 }
 
 hidden :: Catalog.World -> Text -> bool {
@@ -20,7 +20,7 @@ piece :: Catalog.World -> Part -> List(Part) -> (Text, List(Part)) {
     (_, More(xs, i, end), rest) => match {
         (Some(x)) => (", ", Cons(Item(x), Cons(More(xs, i + 1, end), rest))),
         (None) => (end, rest),
-    }(Array.get(xs, i)),
+    }(xs.at(i)),
     (_, Item(Value.Product(xs)), rest) => sequence(rest, "(", xs, ")"),
     (_, Item(Value.Elements(xs)), rest) => sequence(rest, "[", xs, "]"),
     (_, Item(Value.Vector(xs)), rest) => sequence(rest, "Simd([", xs, "])"),
@@ -30,7 +30,7 @@ piece :: Catalog.World -> Part -> List(Part) -> (Text, List(Part)) {
         match {
             (true) => (tag, rest),
             (false) => sequence(rest, Text.concat([tag, "("]), xs, ")"),
-        }(Array.isEmpty(xs))
+        }(isEmpty(xs))
     },
     (_, Item(Value.Packed(v, _)), rest) => ("", Cons(Item(v), rest)),
     (_, Item(Value.Small(n)), rest) => (show(n), rest),
@@ -60,7 +60,7 @@ render :: Catalog.World -> List(Part) -> usize -> Array(Text) -> Result(Text, Te
         size := Text.byteLength(text);
         match {
             (true) => Err("evaluation budget exhausted while formatting a value"),
-            (false) => render(world, next, remaining - size, Array.append(parts, text)),
+            (false) => render(world, next, remaining - size, parts.append(text)),
         }(size > remaining)
     },
 }

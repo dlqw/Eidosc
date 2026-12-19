@@ -1,3 +1,5 @@
+use Array.{all, any, drop, filterMap, find, tryFold};
+
 // Predeclare a whole recursive component with one set of monotypes,
 // and generalize only when all its equations and literals have settled.
 Definition :: union { Definition(Library.Decl, Ty.Type, Array(Ty.Bound), Dict.Map(Text, Ty.Type)) }
@@ -7,7 +9,7 @@ Group :: union { Group(Catalog.World, Solve.Solver, Array(Definition)) }
 pub Checked :: union { Checked(Catalog.World, Dict.Map(Text, Typed.Definition)) }
 
 pub bound :: Array(Text) -> Tree.Node -> Array(Text) {
-    (items, Tree.Node(Tree.Bind, _, _, name, _)) => Array.append(items, name),
+    (items, Tree.Node(Tree.Bind, _, _, name, _)) => items.append(name),
     (items, node) => fold(bound, items, Tree.parts(node)),
 }
 
@@ -23,7 +25,7 @@ statement :: (Array(Text), Array(Text)) -> Tree.Node -> (Array(Text), Array(Text
 
 pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
     (locals, edges, node) => {
-        name := Tree.value(node);
+        name := value(node);
         match {
             (Tree.Quote) => edges,
             (kind) if (
@@ -31,22 +33,22 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
             ) => fold(
                 references(locals),
                 Items.concat(edges, Associated.targets(name)),
-                Tree.parts(node)
+                parts(node)
             ),
             (Tree.Block) => {
-                (_, found) := fold(statement, (locals, edges), Tree.parts(node));
+                (_, found) := fold(statement, (locals, edges), parts(node));
                 found
             },
             (Tree.Branch) => fold(
                 references(bound(locals, Kind.child(node, 0))),
                 edges,
-                Array.drop(1, Tree.parts(node))
+                drop(1, parts(node))
             ),
             (kind) if (
-                (kind == Tree.Variable || kind == Tree.MethodCall) && Items.has(name, locals) == false
-            ) => fold(references(locals), Array.append(edges, name), Tree.parts(node)),
-            (_) => fold(references(locals), edges, Tree.parts(node)),
-        }(Tree.form(node))
+                (kind == Tree.Variable || kind == Tree.MethodCall) && contains(name, locals) == false
+            ) => fold(references(locals), edges.append(name), parts(node)),
+            (_) => fold(references(locals), edges, parts(node)),
+        }(form(node))
     },
 }
 
@@ -76,7 +78,7 @@ prepare :: Group -> Library.Decl -> Group {
             },
         }(Ty.signature(node));
         pending := Catalog.define(world, d, Catalog.Scheme(ty, bs));
-        Group(pending, next, Array.append(defs, Definition(d, ty, bs, env)))
+        Group(pending, next, defs.append(Definition(d, ty, bs, env)))
     },
 }
 
@@ -94,14 +96,14 @@ check :: Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.
             (
                 ByValue.advance(pass, state),
                 Typing.solver(state),
-                Array.append(items, (Definition(Expand.body(d, def), t, bs, vars), state))
+                items.append((Definition(Expand.body(d, def), t, bs, vars), state))
             )
         )
     },
 }
 
 numbers :: Solve.Solver -> (Definition, Typing.State) -> Result(Driver.Failure, Solve.Solver) {
-    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, facts))) => Array.tryFold(
+    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, facts))) => tryFold(
         fn(current, literal) {
             Result.mapError(
                 propagationError(d, facts, current, literal),
@@ -116,7 +118,7 @@ numbers :: Solve.Solver -> (Definition, Typing.State) -> Result(Driver.Failure, 
 propagationError :: Library.Decl -> Array(Typing.Fact) -> Solve.Solver -> Numbers.Literal -> Driver.Failure -> Driver.Failure {
     (d, facts, s, Numbers.Literal(node, t), error) => {
         expected := Solve.resolve(s, t);
-        origin := Array.find(
+        origin := find(
             match {
                 (Typing.Propagated(site, container)) => Tree.start(site) <= Tree.start(node) && Tree.end(
                     site
@@ -192,14 +194,14 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
 
 component :: (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Expand.Pass, Checked)) {
     ((pass, Checked(world, types)), keys) => {
-        decls := Array.filterMap(key => Option.map(Catalog.decl, Catalog.get(world, key)), keys);
+        decls := filterMap(key => Option.map(Catalog.decl, Catalog.get(world, key)), keys);
         group := fold(prepare, Group(world, Solve.empty(), []), decls);
         match {
             (Group(env, s, defs)) => {
-                (after, next, items) := Array.tryFold(check(env), (pass, s, []), defs)?;
-                solved := Array.tryFold(numbers, next, items)?;
+                (after, next, items) := tryFold(check(env), (pass, s, []), defs)?;
+                solved := tryFold(numbers, next, items)?;
                 required := Array.flatMap(requirements, items);
-                Ok((after, Array.tryFold(publish(solved, required), Checked(world, types), items)?))
+                Ok((after, tryFold(publish(solved, required), Checked(world, types), items)?))
             },
         }(group)
     },
@@ -246,8 +248,8 @@ reuseGroup :: Dict.Map(Text, Saved) -> (Expand.Pass, Checked) -> Array(Text) -> 
     Driver.Failure,
     (Expand.Pass, Checked)
 ) {
-    (previous, (pass, state), keys) if (Array.all(Dict.contains(previous), keys)) => {
-        next := Array.tryFold(restore(previous), state, keys)?;
+    (previous, (pass, state), keys) if (all(Dict.contains(previous), keys)) => {
+        next := tryFold(restore(previous), state, keys)?;
         Ok((pass, next))
     },
     (_, state, keys) => component(state, keys),
@@ -276,7 +278,7 @@ pub analyzeBodies :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool
     Saved
 ) -> Execution.Plan -> Result(Driver.Failure, (Expand.Pass, Checked)) {
     (world, decls, pass, withLibrary, previous, plan) => {
-        needs := Array.any(
+        needs := any(
             d => Library.executable(d, withLibrary) && Constants.required(Library.node(d)),
             decls
         );
@@ -287,7 +289,7 @@ pub analyzeBodies :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool
             )
         };
         functions := filter(d => Tree.form(Library.node(d)) == Tree.Function && active(d), decls);
-        (after, checked) := Array.tryFold(
+        (after, checked) := tryFold(
             reuseGroup(previous),
             (pass, Checked(world, Dict.empty())),
             order(functions)
@@ -317,7 +319,7 @@ pub describe :: Resolve.Program -> Result(Driver.Failure, Text) {
         checked := analyze(program)?;
         match {
             (Checked(world, types)) => {
-                lines := Array.filterMap(
+                lines := filterMap(
                     key => Option.map(
                         sym => Text.concat(
                             [key, " :: ", Signatures.render(Catalog.scheme(sym)), "\n"]

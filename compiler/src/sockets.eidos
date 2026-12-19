@@ -13,7 +13,7 @@ pub operationName :: Text -> Text {
 }
 
 pub handles :: Text -> bool {
-    (name) => Text.startsWith("Net.", name) && Items.has(
+    (name) => Text.startsWith("Net.", name) && contains(
         name,
         [
             "Net.withTcp",

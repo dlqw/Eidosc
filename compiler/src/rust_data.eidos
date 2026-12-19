@@ -1,8 +1,12 @@
+use RustTypes.{cases, id, methods, packed, shared, ty, wide, world};
+
+use Text.{concat, join, replace};
+
 // Rust's tuple traits stop at arity twelve. Wider tuples and products
 // of polymorphic adapters have explicit debug and field access semantics.
 pub value :: RustTypes.Context -> Ty.Type -> Array(Text) -> Text {
-    (ctx, t, values) if (RustTypes.wide(t) || Adapters.fields(t) != None) => Text.concat(
-        [RustTypes.id(ctx, t), "(", Text.join(",", values), ")"]
+    (ctx, t, values) if (wide(t) || Adapters.fields(t) != None) => concat(
+        [id(ctx, t), "(", join(",", values), ")"]
     ),
     (_, _, values) => RustTypes.tuple(values),
 }
@@ -10,17 +14,17 @@ pub value :: RustTypes.Context -> Ty.Type -> Array(Text) -> Text {
 pub construct :: RustTypes.Context -> Ty.Type -> Text -> Array(Text) -> Text {
     (_, _, "None", _) => "None",
     (ctx, t, key, xs) => {
-        call := Text.concat([RustTypes.variant(ctx, t, key), "(", Text.join(",", xs), ")"]);
+        call := concat([RustTypes.variant(ctx, t, key), "(", join(",", xs), ")"]);
         match {
-            (true) => Text.concat(["Shared::new(", call, ")"]),
+            (true) => concat(["Shared::new(", call, ")"]),
             (false) => call,
-        }(RustTypes.shared(ctx, t))
+        }(shared(ctx, t))
     },
 }
 
 pub view :: RustTypes.Context -> Ty.Type -> Text -> Text {
-    (ctx, t, v) if (RustTypes.shared(ctx, t)) => Text.concat(["&*(", v, ")"]),
-    (_, _, v) => Text.concat(["&(", v, ")"]),
+    (ctx, t, v) if (shared(ctx, t)) => concat(["&*(", v, ")"]),
+    (_, _, v) => concat(["&(", v, ")"]),
 }
 
 pub matches :: RustTypes.Context -> Ty.Type -> Text -> Text -> Text {
@@ -30,7 +34,7 @@ pub matches :: RustTypes.Context -> Ty.Type -> Text -> Text -> Text {
             ("None") => "",
             (_) => "(..)",
         }(key);
-        Text.concat(["matches!(", view(ctx, t, v), ",", tag, suffix, ")"])
+        concat(["matches!(", view(ctx, t, v), ",", tag, suffix, ")"])
     },
 }
 
@@ -38,12 +42,12 @@ pub project :: RustTypes.Context -> Ty.Type -> Text -> Option(Text) -> usize -> 
     Ir.Error,
     Text
 ) {
-    (_, _, v, None, i) => Ok(Text.concat(["(", v, ").", show(i), ".clone()"])),
+    (_, _, v, None, i) => Ok(concat(["(", v, ").", show(i), ".clone()"])),
     (ctx, t, v, Some(key), i) => {
         tag := RustTypes.variant(ctx, t, key);
         d := Option.toResult(
             Ir.Invalid(0, "missing union for projection"),
-            Catalog.data(RustTypes.world(ctx), Ty.root(t))
+            Catalog.data(world(ctx), Ty.root(t))
         )?;
         variant := Option.toResult(
             Ir.Invalid(0, "unknown projected constructor"),
@@ -59,14 +63,14 @@ pub project :: RustTypes.Context -> Ty.Type -> Text -> Option(Text) -> usize -> 
             Tree.parts(variant)
         );
         Ok(
-            Text.concat(
+            concat(
                 [
                     "match ",
                     view(ctx, t, v),
                     "{",
                     tag,
                     "(",
-                    Text.join(",", args),
+                    join(",", args),
                     ")=>item.clone(),_=>unreachable!()}"
                 ]
             )
@@ -78,20 +82,11 @@ eq :: RustTypes.Context -> Ty.Type -> bool {
     (ctx, t) => match {
         (Ok(_)) => true,
         (_) => false,
-    }(
-        Constraints.infer(
-            RustTypes.world(ctx),
-            Solve.isolated(t),
-            t,
-            [],
-            [Ty.Bound("StructuralEq", t)],
-            true
-        )
-    ),
+    }(Constraints.infer(world(ctx), Solve.isolated(t), t, [], [Ty.Bound("StructuralEq", t)], true)),
 }
 
 debug :: Text -> Text -> Text {
-    (name, body) => Text.concat(
+    (name, body) => concat(
         [
             "impl fmt::Debug for ",
             name,
@@ -108,18 +103,18 @@ dynamic :: RustTypes.Context -> Text -> Ty.Type -> Result(Ir.Error, Text) {
             match {
                 ((k, Ir.Callee(_, sig, _))) => {
                     (_, out, _) := Ty.split(sig, 1);
-                    Text.concat(["m_", Names.leaf(k), ":Fun<(),", RustTypes.ty(ctx, out), ">"])
+                    concat(["m_", Names.leaf(k), ":Fun<(),", ty(ctx, out), ">"])
                 },
             },
-            RustTypes.methods(ctx, t)?
+            methods(ctx, t)?
         );
         Ok(
-            Text.concat(
+            concat(
                 [
                     "#[derive(Clone)] struct ",
                     label,
                     "{receiver:Arc<dyn fmt::Debug+Send+Sync>,",
-                    Text.join(",", columns),
+                    join(",", columns),
                     "}\n",
                     debug(label, "self.receiver.fmt(f)")
                 ]
@@ -130,7 +125,7 @@ dynamic :: RustTypes.Context -> Text -> Ty.Type -> Result(Ir.Error, Text) {
 
 product :: RustTypes.Context -> Text -> Ty.Type -> Array(Ty.Type) -> Text {
     (ctx, label, t, items) => {
-        tuple := RustTypes.wide(t);
+        tuple := wide(t);
         compare := match {
             (true) => ",PartialEq",
             (false) => "",
@@ -138,22 +133,22 @@ product :: RustTypes.Context -> Text -> Ty.Type -> Array(Ty.Type) -> Text {
         body := match {
             (true, _) => {
                 fields := Array.mapIndexed(
-                    fn(i, _) { Text.concat([".field(&self.", show(i), ")"]) },
+                    fn(i, _) { concat([".field(&self.", show(i), ")"]) },
                     items
                 );
-                Text.concat(["f.debug_tuple(\"\")", Text.concat(fields), ".finish()"])
+                concat(["f.debug_tuple(\"\")", concat(fields), ".finish()"])
             },
             (false, Some(_)) => "fmt::Debug::fmt(&self.0,f)",
             (false, None) => "f.write_str(\"<function>\")",
-        }(tuple, Array.get(items, 0));
-        Text.concat(
+        }(tuple, items.at(0));
+        concat(
             [
                 "#[derive(Clone",
                 compare,
                 ")] struct ",
                 label,
                 "(",
-                Text.join(",", map(RustTypes.ty(ctx), items)),
+                join(",", map(ty(ctx), items)),
                 ");\n",
                 debug(label, body)
             ]
@@ -164,39 +159,37 @@ product :: RustTypes.Context -> Text -> Ty.Type -> Array(Ty.Type) -> Text {
 drain :: RustTypes.Context -> Ty.Type -> Tree.Node -> Text {
     (ctx, t, v) => {
         xs := RustTypes.fields(ctx, t, v);
-        names := Array.mapIndexed(fn(i, _) { Text.concat(["x", show(i)]) }, xs);
+        names := Array.mapIndexed(fn(i, _) { concat(["x", show(i)]) }, xs);
         edges := Array.mapIndexed(
             fn(i, x) {
                 match {
-                    (true) => Text.concat(["x", show(i), ".detach(work);"]),
+                    (true) => concat(["x", show(i), ".detach(work);"]),
                     (false) => "",
-                }(RustTypes.ty(ctx, x) == RustTypes.ty(ctx, t))
+                }(ty(ctx, x) == ty(ctx, t))
             },
             xs
         );
-        Text.concat(
-            ["Self::", Tree.value(v), "(", Text.join(",", names), ")=>{", Text.concat(edges), "}"]
-        )
+        concat(["Self::", Tree.value(v), "(", join(",", names), ")=>{", concat(edges), "}"])
     },
 }
 
 // Compare the contents in traversal order. Two persistent trees or
 // queues may have the same elements and different internal shapes.
 logical :: RustTypes.Context -> Text -> Ty.Type -> Text {
-    (ctx, name, t) if (Ty.root(t) == "Queue.Queue") => {
-        field := Array.get(Array.flatMap(RustTypes.fields(ctx, t), RustTypes.cases(ctx, t)), 0) orelse Ty.Hole;
+    (ctx, name, t) if (root(t) == "Queue.Queue") => {
+        field := Array.get(Array.flatMap(RustTypes.fields(ctx, t), cases(ctx, t)), 0) orelse Ty.Hole;
         cons := RustTypes.variant(ctx, field, "Cons");
-        Text.replace(
+        replace(
             "{cons}",
             cons,
-            Text.replace(
+            replace(
                 "{name}",
                 name,
                 "impl PartialEq for {name} {\n fn eq(&self, other: &Self) -> bool {\n let (Self::Parts(a,b,n), Self::Parts(c,d,m)) = (self, other);\n if n != m { return false }\n macro_rules! items { ($front:expr,$back:expr) => {{\n let mut items = Vec::new();\n for (side,list) in [$front, $back].into_iter().enumerate() {\n let start = items.len();\n let mut node = &**list;\n while let {cons}(v,next) = node {\n items.push(v);\n node = &**next;\n }\n if side == 1 { items[start..].reverse(); }\n }\n items\n }} }\n items!(a,b) == items!(c,d)\n }\n }"
             )
         )
     },
-    (_, name, t) if (Ty.root(t) == "Dict.Map") => Text.replace(
+    (_, name, t) if (root(t) == "Dict.Map") => replace(
         "{name}",
         name,
         "impl PartialEq for {name} {\n fn eq(&self, other: &Self) -> bool {\n macro_rules! entries { ($root:expr) => {{\n let mut items = Vec::new();\n let mut stack = Vec::new();\n let mut node = $root;\n loop {\n while let Self::Node(k,v,l,r,_,_) = node {\n stack.push((k,v,&**r));\n node = &**l;\n }\n let Some((k,v,r)) = stack.pop() else { break };\n items.push((k,v));\n node = r;\n }\n items\n }} }\n entries!(self) == entries!(other)\n }\n }"
@@ -208,16 +201,16 @@ definition :: RustTypes.Context -> Text -> Ty.Type -> Result(Ir.Error, Text) {
     (ctx, label, t) => {
         data := Option.toResult(
             Ir.Invalid(0, "missing type declaration"),
-            Catalog.data(RustTypes.world(ctx), Ty.root(t))
+            Catalog.data(world(ctx), root(t))
         )?;
         hidden := Library.has(Tree.Opaque, Library.node(data));
-        variants := RustTypes.cases(ctx, t);
+        variants := cases(ctx, t);
         compare := eq(ctx, t);
         equality := match {
             (true) => logical(ctx, label, t),
             (false) => "",
         }(compare);
-        traits := Text.concat(
+        traits := concat(
             [
                 "#[derive(Clone",
                 match {
@@ -231,9 +224,9 @@ definition :: RustTypes.Context -> Text -> Ty.Type -> Result(Ir.Error, Text) {
                 ")]"
             ]
         );
-        fields := fn(v) { Text.join(",", map(RustTypes.ty(ctx), RustTypes.fields(ctx, t, v))) };
+        fields := fn(v) { join(",", map(ty(ctx), RustTypes.fields(ctx, t, v))) };
         item := match {
-            (true, Some(v)) => Text.concat(
+            (true, Some(v)) => concat(
                 [
                     "#[repr(C)] #[derive(Copy)] ",
                     traits,
@@ -245,27 +238,27 @@ definition :: RustTypes.Context -> Text -> Ty.Type -> Result(Ir.Error, Text) {
                 ]
             ),
             (_, _) => {
-                tags := map(v => Text.concat([Tree.value(v), "(", fields(v), ")"]), variants);
-                Text.concat([traits, " pub enum ", label, "{", Text.join(",", tags), "}\n"])
+                tags := map(v => concat([Tree.value(v), "(", fields(v), ")"]), variants);
+                concat([traits, " pub enum ", label, "{", join(",", tags), "}\n"])
             },
-        }(RustTypes.packed(ctx, t), Array.get(variants, 0));
+        }(packed(ctx, t), variants.at(0));
         opaqueDebug := match {
             (true) => debug(label, "f.write_str(\"<opaque>\")"),
             (false) => "",
         }(hidden);
         release := match {
-            (true) => Text.concat(
+            (true) => concat(
                 [
                     "impl Edges for ",
                     label,
                     " {fn drain(&mut self,work:&mut Vec<Arc<Self>>){match self{",
-                    Text.concat(map(drain(ctx, t), variants)),
+                    concat(map(drain(ctx, t), variants)),
                     "_=>{}}}}\n"
                 ]
             ),
             (false) => "",
-        }(RustTypes.shared(ctx, t));
-        Ok(Text.concat([item, opaqueDebug, equality, "\n", release]))
+        }(shared(ctx, t));
+        Ok(concat([item, opaqueDebug, equality, "\n", release]))
     },
 }
 

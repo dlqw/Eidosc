@@ -135,13 +135,13 @@ kind :: Tree.Form -> usize {
 
 tail :: Array(Tree.Word) -> Tree.Node -> usize {
     (words, node) => {
-        parts := Text.split(".", Tree.value(node));
+        parts := Text.split(".", value(node));
         at := LspParse.seek(words, Tree.start(node));
         start := match {
             ("dyn") => at + 1,
             (_) => at,
         }(LspParse.get(words, at));
-        Option.map(LspParse.start, Array.get(words, start + 2 * (Array.size(parts) - 1))) orelse Tree.start(
+        Option.map(LspParse.start, Array.get(words, start + 2 * (size(parts) - 1))) orelse Tree.start(
             node
         )
     },
@@ -211,7 +211,7 @@ record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
         initial := Index(entries, scopes, names);
         match {
             (Tree.Module) => {
-                next := Index(entries, Array.append(scopes, Scope(key, at, Tree.end(node))), names);
+                next := Index(entries, scopes.append(Scope(key, at, Tree.end(node))), names);
                 start := LspParse.seek(words, at) + 4;
                 members(words, key, next, start, Tree.parts(node))
             },

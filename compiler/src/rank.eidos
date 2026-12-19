@@ -11,7 +11,7 @@ append :: State -> Ir.Instruction -> State {
 
 fresh :: State -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> (State, Ir.Operand) {
     (State(types, ops), at, t, op, args) => {
-        id := Array.size(types);
+        id := size(types);
         inst := Ir.Instruction(at, id, op, args, false);
         (State(Array.append(types, t), Array.append(ops, inst)), Ir.Take(id))
     },
@@ -80,7 +80,7 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
     (Context(m, _, _), at, _, Ir.Partial(Ir.Callee(name, sig, Ir.Ordinary)), args, state, t) if (
         RankPrefix.compact(t)
     ) => {
-        (held, _, _) := Ty.split(sig, Array.size(args));
+        (held, _, _) := Ty.split(sig, size(args));
         combined := Ty.function(held, t);
         _ := RankPrefix.check(Ir.world(m), at, name, combined)?;
         Ok(fresh(state, at, t, Ir.Partial(Ir.Callee(name, combined, Ir.Ordinary)), args))
@@ -100,7 +100,7 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
         // The operands have already been evaluated. Generalization only
         // applies to pure calls, which can be specialized per result type.
         resolved := RankNeeds.parent(at, sig, source, t)?;
-        (_, _, effects) := Ty.split(resolved, Array.size(args));
+        (_, _, effects) := Ty.split(resolved, size(args));
         _ := Shape.ensure(at, "cannot duplicate an effectful call", effects == Ty.pure())?;
         (next, values) := Array.tryFold(adaptField(ctx, at, source, t), (state, []), args)?;
         Ok(fresh(next, at, t, Ir.Direct(Ir.Callee(name, resolved, mode)), values))
@@ -150,7 +150,7 @@ table :: Context -> State -> Ir.Instruction -> Result(Ir.Error, State) {
             (Ir.Apply, Some(slots)) => {
                 src := Ir.ty(b, Llvm.arg(args, 0));
                 match {
-                    (Some(candidate)) if (Items.has(candidate, RankNeeds.entries(needs, src))) => Some(
+                    (Some(candidate)) if (contains(candidate, RankNeeds.entries(needs, src))) => Some(
                         candidate
                     ),
                     (_) => None,

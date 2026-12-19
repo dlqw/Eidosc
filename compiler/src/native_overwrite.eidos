@@ -1,3 +1,5 @@
+use Dict.{empty, insert, remove};
+
 // A slot may be cleared before an update only if every continuation
 // either drops the array or overwrites that very index before reading it.
 // Passing the array as a block argument invalidates the fact.
@@ -7,8 +9,8 @@ State :: union { State(Dict.Map(usize, Dict.Map(usize, usize)), Set.Set(usize)) 
 
 edge :: Dict.Map(usize, Dict.Map(usize, usize)) -> Ir.Edge -> Dict.Map(usize, usize) {
     (entries, Ir.Edge(id, vs, _)) => fold(
-        Dict.remove,
-        Dict.get(entries, id) orelse Dict.empty(),
+        remove,
+        Dict.get(entries, id) orelse empty(),
         map(Ir.reg, vs)
     ),
 }
@@ -23,41 +25,41 @@ exit :: Dict.Map(usize, Dict.Map(usize, usize)) -> Ir.End -> Dict.Map(usize, usi
         left := edge(entries, a);
         right := edge(entries, b);
         kept := Dict.filter(
-            fn(r, i) { Dict.get(right, r) == Some(i) || Items.has(r, drops(b)) },
+            fn(r, i) { Dict.get(right, r) == Some(i) || contains(r, drops(b)) },
             left
         );
         fresh := fold(
             fn(out, r) {
                 match {
-                    (Some(i)) => Dict.insert(out, r, i),
+                    (Some(i)) => insert(out, r, i),
                     (_) => out,
                 }(Dict.get(right, r))
             },
             kept,
             drops(a)
         );
-        Dict.remove(fresh, Ir.reg(v))
+        remove(fresh, Ir.reg(v))
     },
-    (_, _) => Dict.empty(),
+    (_, _) => empty(),
 }
 
 scan :: Facts -> Ir.Instruction -> Facts {
     (Facts(next, sites), Ir.Instruction(_, d, op, args, _)) => {
-        first := Array.get(args, 0);
+        first := args.at(0);
         index := Llvm.arg(args, 1);
-        after := Dict.remove(next, d);
+        after := remove(next, d);
         updated := match {
             (Ir.Direct(c), Some(Ir.Dup(r))) if (
                 LlvmFlow.reads(Ir.key(c)) && Dict.get(after, r) == Some(index)
             ) => Set.insert(sites, d),
             (_, _) => sites,
         }(op, first);
-        before := fold(Dict.remove, after, map(Ir.reg, args));
+        before := fold(remove, after, map(Ir.reg, args));
         match {
             (Ir.Direct(c), Some(Ir.Take(r))) if (
                 Ir.key(c) == "Array.replace" || Ir.key(c) == "#graph.replace"
-            ) => Facts(Dict.insert(before, r, index), updated),
-            (Ir.Construct(_, Some(v)), _) => Facts(Dict.remove(before, Ir.reg(v)), updated),
+            ) => Facts(insert(before, r, index), updated),
+            (Ir.Construct(_, Some(v)), _) => Facts(remove(before, Ir.reg(v)), updated),
             (_, _) => Facts(before, updated),
         }(op, first)
     },
@@ -69,15 +71,15 @@ step :: Ir.Body -> State -> usize -> State {
         start := Facts(exit(entries, Ir.end(block)), sites);
         match {
             (Facts(before, updated)) => State(
-                Dict.insert(entries, id, fold(Dict.remove, before, Ir.params(block))),
+                insert(entries, id, fold(remove, before, Ir.params(block))),
                 updated
             ),
-        }(fold(scan, start, Array.reverse(Ir.code(block))))
+        }(fold(scan, start, reverse(Ir.code(block))))
     },
 }
 
 pub analyze :: Ir.Body -> Array(usize) -> Set.Set(usize) {
     (b, order) => match {
         (State(_, sites)) => sites,
-    }(fold(step(b), State(Dict.empty(), Set.empty()), Array.reverse(order))),
+    }(fold(step(b), State(empty(), Set.empty()), reverse(order))),
 }

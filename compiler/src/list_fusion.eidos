@@ -1,12 +1,12 @@
 // Only a closed, total arithmetic mapper and reducer may be interleaved.
 // Division, user calls, captured values and effectful passes stay separate.
 scalar :: Ty.Type -> bool {
-    (t) => Constraints.integer(t) || Constraints.floating(t) || Ty.root(t) == "bool",
+    (t) => Constraints.integer(t) || Constraints.floating(t) || root(t) == "bool",
 }
 
 simple :: Ir.Instruction -> bool {
     (Ir.Instruction(_, _, Ir.Literal(_), _, _)) => true,
-    (Ir.Instruction(_, _, Ir.Binary(op), _, _)) => Items.has(
+    (Ir.Instruction(_, _, Ir.Binary(op), _, _)) => contains(
         op,
         ["+", "-", "*", "==", "!=", "<", ">", "<=", ">="]
     ),
@@ -29,14 +29,14 @@ find :: Ir.Block -> usize -> Option(Ir.Instruction) {
 
 closed :: Ir.Module -> Ir.Block -> usize -> usize -> Option((Text, Ir.Body)) {
     (m, block, r, n) => match {
-        (Ir.Instruction(_, _, Ir.Closure(key), vs, _)) if (Array.isEmpty(vs)) => {
-            b := Dict.get(Ir.bodies(m), key)?;
+        (Ir.Instruction(_, _, Ir.Closure(key), vs, _)) if (isEmpty(vs)) => {
+            b := Dict.get(bodies(m), key)?;
             first := Ir.block(b, 0);
             match {
                 (true) => Some((key, b)),
                 (false) => None,
             }(
-                Ir.arity(b) == n && Array.size(Ir.params(first)) == n && returned(first) != None && Array.all(
+                Ir.arity(b) == n && size(Ir.params(first)) == n && returned(first) != None && Array.all(
                     scalar,
                     Ir.types(b)
                 ) && Array.all(simple, Ir.code(first))
@@ -74,7 +74,7 @@ reduction :: Ir.Module -> Ir.Block -> usize -> bool -> Ir.Instruction -> Option(
         }(find(block, seed)?)
     },
     (m, _, r, false, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(key, _, Ir.Ordinary)), vs, _)) if (
-        Array.size(vs) == 1 && Llvm.arg(vs, 0) == r
+        size(vs) == 1 && Llvm.arg(vs, 0) == r
     ) => {
         b := Dict.get(Ir.bodies(m), key)?;
         only := Ir.block(b, 0);
@@ -82,9 +82,7 @@ reduction :: Ir.Module -> Ir.Block -> usize -> bool -> Ir.Instruction -> Option(
         result := returned(only)?;
         match {
             (Some(Ir.Instruction(_, d, _, _, _))) if (
-                d == result && Array.size(ops) == 3 && Array.size(Ir.params(only)) == 1 && Ir.arity(
-                    b
-                ) == 1
+                d == result && size(ops) == 3 && size(Ir.params(only)) == 1 && Ir.arity(b) == 1
             ) => reduction(m, only, Array.get(Ir.params(only), 0)?, true, Array.get(ops, 2)?),
             (_) => None,
         }(Array.get(ops, 2))
@@ -251,14 +249,14 @@ function :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
                 result := Verify.schedule(Ir.Module(Ir.world(m), next), fold(install, b, plans))?;
                 Ok(Dict.insert(next, key, result))
             },
-        }(Array.isEmpty(plans))
+        }(isEmpty(plans))
     },
     (_, bs, _) => Ok(bs),
 }
 
 pub optimize :: Ir.Module -> Result(Ir.Error, Ir.Module) {
     (m) => {
-        bs := Ir.bodies(m);
-        Ok(Ir.Module(Ir.world(m), Array.tryFold(function(m), bs, Dict.entries(bs))?))
+        bs := bodies(m);
+        Ok(Ir.Module(world(m), Array.tryFold(function(m), bs, Dict.entries(bs))?))
     },
 }

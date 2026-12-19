@@ -1,4 +1,8 @@
-usage :: () => Text.concat(
+use Array.{drop, find};
+
+use Text.concat;
+
+usage :: () => concat(
     [
         "eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\n",
         projectUsage("check"),
@@ -16,7 +20,7 @@ tokens :: Text ->{IO} Result(Driver.Failure, ()) {
     (path) => {
         source := Source.read(path)?;
         items := Lexer.scan(source)?;
-        Driver.output(Text.concat(map(Lexer.describe, items)))
+        Driver.output(concat(map(Lexer.describe, items)))
     },
 }
 
@@ -35,7 +39,7 @@ parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
         }(recover);
         match {
             (Ok(node)) => {
-                _ := Driver.output(Text.concat([Tree.dump(node), "\n"]))?;
+                _ := Driver.output(concat([Tree.dump(node), "\n"]))?;
                 errors := match {
                     (true) => Items.concat(faults, Recovery.errors(node)),
                     (false) => [],
@@ -43,7 +47,7 @@ parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
                 match {
                     (0) => Ok(()),
                     (_) => Err(Driver.Failure(1, Text.join("\n", map(render(source), errors)))),
-                }(Array.size(errors))
+                }(size(errors))
             },
             (Err(Tree.Fault(at, code, message))) => Err(Source.issue(source, at, code, message)),
         }(DeclSyntax.file(first))
@@ -57,13 +61,8 @@ options :: Text -> Array(Text) {
 }
 
 projectUsage :: Text -> Text {
-    (cmd) => Text.concat(
-        [
-            "eidosc ",
-            cmd,
-            " PROJECT",
-            Text.concat(map(flag => Text.concat([" [", flag, "]"]), options(cmd)))
-        ]
+    (cmd) => concat(
+        ["eidosc ", cmd, " PROJECT", concat(map(flag => concat([" [", flag, "]"]), options(cmd)))]
     ),
 }
 
@@ -75,7 +74,7 @@ timing :: Text -> u64 -> usize ->{IO} Result(Driver.Failure, u64) {
     (phase, start, count) => {
         now := clock()?;
         _ := Console.errorText(
-            Text.concat(["check ", phase, " ", show(now - start), " ns inputs=", show(count), "\n"])
+            concat(["check ", phase, " ", show(now - start), " ns inputs=", show(count), "\n"])
         );
         clock()
     },
@@ -97,10 +96,10 @@ profileExpansion :: Names.Index -> Array(Library.Decl) -> Resolve.Program ->{IO}
         expanded := Schedule.applyEngine(Some(engine), program)?;
         end := clock()?;
         count := match {
-            (Expand.Engine(_, m, _)) => Dict.size(Ir.bodies(m)),
+            (Expand.Engine(_, m, _)) => size(Ir.bodies(m)),
         }(engine);
         _ := Console.errorText(
-            Text.concat(
+            concat(
                 [
                     "expand library=",
                     show(library - start),
@@ -124,18 +123,18 @@ profileExpansion :: Names.Index -> Array(Library.Decl) -> Resolve.Program ->{IO}
 profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
     (loaded, start) => {
         units := Project.files(loaded);
-        read := timing("project", start, Array.size(units))?;
+        read := timing("project", start, size(units))?;
         user := Array.tryFold(Library.parse(Library.User), [], units)?;
-        parsed := timing("parse", read, Array.size(user))?;
+        parsed := timing("parse", read, size(user))?;
         library := Library.load()?;
-        std := timing("library", parsed, Array.size(library))?;
+        std := timing("library", parsed, size(library))?;
         (isolated, base, program) := Resolve.indexed(library, user)?;
-        names := timing("resolve", std, Array.size(user) + Array.size(library))?;
+        names := timing("resolve", std, size(user) + size(library))?;
         expanded := profileExpansion(isolated, base, program)?;
-        macros := timing("expand", names, Array.size(user))?;
+        macros := timing("expand", names, size(user))?;
         checked := Groups.checkProgram(expanded, true)?;
         count := match {
-            (Groups.Checked(_, defs)) => Dict.size(defs),
+            (Groups.Checked(_, defs)) => size(defs),
         }(checked);
         solved := timing("solve", macros, count)?;
         _ := Warnings.lower(checked)?;
@@ -147,16 +146,16 @@ profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
 project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (cmd, args) => {
         (flags, paths) := Array.partition(Text.startsWith("--"), args);
-        unsupported := Array.find(s => Items.has(s, options(cmd)) == false, flags);
+        unsupported := find(s => contains(s, options(cmd)) == false, flags);
         valid := unsupported == None;
         match {
-            (true, 1) if (Items.has("--incremental", flags)) => Incremental.serve(
+            (true, 1) if (contains("--incremental", flags)) => Incremental.serve(
                 Array.get(paths, 0) orelse "",
                 flags
             ),
             (true, 1) => {
-                locked := Items.has("--locked", flags);
-                timed := Items.has("--timings", flags);
+                locked := contains("--locked", flags);
+                timed := contains("--timings", flags);
                 start := match {
                     (true) => clock(),
                     (false) => Ok(0),
@@ -167,7 +166,7 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                         Array.get(paths, 0) orelse "",
                         locked,
                         cmd == "lock",
-                        Items.has("--offline", flags)
+                        contains("--offline", flags)
                     )
                 )?;
                 match {
@@ -178,7 +177,7 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                     ("lock") => {
                         _ := Lower.build(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
                         path := Result.mapError(Driver.Failure(1), Project.writeLock(loaded))?;
-                        Driver.output(Text.concat([path, "\n"]))
+                        Driver.output(concat([path, "\n"]))
                     },
                     ("expand") => {
                         checked := Groups.checkProgram(Resolve.project(loaded)?, true)?;
@@ -193,8 +192,8 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                     ("ir") => Driver.output(
                         Dump.ir(
                             Resolve.project(loaded)?,
-                            Items.has("--no-node-reuse", flags) == false,
-                            Items.has("--explain-ownership", flags)
+                            contains("--no-node-reuse", flags) == false,
+                            contains("--explain-ownership", flags)
                         )?
                     ),
                     (_) => Driver.output(Project.dependencies(loaded)),
@@ -203,10 +202,10 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
             (_, _) => Err(
                 Driver.Failure(
                     2,
-                    Text.concat(
+                    concat(
                         [
                             Option.map(
-                                s => Text.concat(["option ", s, " is not supported by ", cmd, "\n"]),
+                                s => concat(["option ", s, " is not supported by ", cmd, "\n"]),
                                 unsupported
                             ) orelse "",
                             "usage: ",
@@ -215,7 +214,7 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                     )
                 )
             ),
-        }(valid, Array.size(paths))
+        }(valid, size(paths))
     },
 }
 
@@ -236,7 +235,7 @@ capability :: Library.Decl -> Option(Text) {
                     (false) => "available",
                 }(LlvmHardware.requiresBare(key));
                 Some(
-                    Text.concat(
+                    concat(
                         [
                             key,
                             ": ",
@@ -249,7 +248,7 @@ capability :: Library.Decl -> Option(Text) {
                 )
             },
             (false) => None,
-        }(Library.origin(d) == Library.Builtin && Machine.host(key))
+        }(origin(d) == Library.Builtin && Machine.host(key))
     },
 }
 
@@ -258,51 +257,51 @@ execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
         (1, "--version") => Driver.output("eidosc 1.1.0 (Eidos bootstrap)\n"),
         (1, "--help") => Driver.output(usage()),
         (1, "--capabilities") => Driver.output(
-            Text.concat(
+            concat(
                 [
                     "infer: types, effects and scoped handles\ncheck: infer plus IR, allocation and tail recursion\n",
-                    Text.concat(Array.filterMap(capability, Library.load()?))
+                    concat(Array.filterMap(capability, Library.load()?))
                 ]
             )
         ),
         (2, "tokens") => tokens(Array.get(arguments, 1) orelse ""),
         (2, "parse") => parse(Array.get(arguments, 1) orelse "", false),
         (2, "recover") => parse(Array.get(arguments, 1) orelse "", true),
-        (_, "package") => Package.command(Array.drop(1, arguments)),
-        (_, "expand") => project("expand", Array.drop(1, arguments)),
-        (_, "lock") => project("lock", Array.drop(1, arguments)),
-        (_, "deps") => project("deps", Array.drop(1, arguments)),
-        (_, "resolve") => project("resolve", Array.drop(1, arguments)),
-        (_, "kinds") => project("kinds", Array.drop(1, arguments)),
-        (_, "instances") => project("instances", Array.drop(1, arguments)),
-        (_, "infer") => project("infer", Array.drop(1, arguments)),
-        (_, "check") => project("check", Array.drop(1, arguments)),
-        (_, "type") => Inspect.query(Array.drop(1, arguments)),
-        (_, "ir") => project("ir", Array.drop(1, arguments)),
-        (_, _) => Err(Driver.Failure(2, Text.concat(["usage: ", Text.trim(usage())]))),
-    }(Array.size(arguments), Array.get(arguments, 0) orelse ""),
+        (_, "package") => Package.command(drop(1, arguments)),
+        (_, "expand") => project("expand", drop(1, arguments)),
+        (_, "lock") => project("lock", drop(1, arguments)),
+        (_, "deps") => project("deps", drop(1, arguments)),
+        (_, "resolve") => project("resolve", drop(1, arguments)),
+        (_, "kinds") => project("kinds", drop(1, arguments)),
+        (_, "instances") => project("instances", drop(1, arguments)),
+        (_, "infer") => project("infer", drop(1, arguments)),
+        (_, "check") => project("check", drop(1, arguments)),
+        (_, "type") => Inspect.query(drop(1, arguments)),
+        (_, "ir") => project("ir", drop(1, arguments)),
+        (_, _) => Err(Driver.Failure(2, concat(["usage: ", Text.trim(usage())]))),
+    }(size(arguments), Array.get(arguments, 0) orelse ""),
 }
 
 main :: () {
     arguments := args();
     match {
-        (Some("lsp")) if (Array.size(arguments) == 1) => Lsp.serve(Lsp.Service(LspQuery.request)),
+        (Some("lsp")) if (size(arguments) == 1) => Lsp.serve(Lsp.Service(LspQuery.request)),
         (Some("emit")) => match {
             (Ok(status)) => Process.status(status),
             (Err(error)) => Driver.finish(Err(error)),
-        }(Build.command(false, Items.concat(["--emit", "llvm"], Array.drop(1, arguments)))),
+        }(Build.command(false, Items.concat(["--emit", "llvm"], drop(1, arguments)))),
         (Some(cmd)) if (cmd == "build" || cmd == "run") => match {
             (Ok(status)) => Process.status(status),
             (Err(error)) => Driver.finish(Err(error)),
-        }(Build.command(cmd == "run", Array.drop(1, arguments))),
+        }(Build.command(cmd == "run", drop(1, arguments))),
         (Some("fmt")) => match {
             (Ok(status)) => Process.status(status),
             (Err(error)) => Driver.finish(Err(error)),
-        }(FormatProject.command(Array.drop(1, arguments))),
+        }(FormatProject.command(drop(1, arguments))),
         (Some("interpret")) => match {
             (Ok(status)) => Process.status(status),
             (Err(error)) => Driver.finish(Err(error)),
-        }(Interpret.command(Array.drop(1, arguments))),
+        }(Interpret.command(drop(1, arguments))),
         (_) => Driver.finish(execute(arguments)),
     }(Array.get(arguments, 0))
 }

@@ -1,3 +1,5 @@
+use Text.{concat, join};
+
 // The source backend uses its own host layouts. The specialization plan
 // determines the exact set of concrete types before any Rust is printed.
 pub Context :: union {
@@ -29,16 +31,16 @@ pub packed :: Context -> Ty.Type -> bool {
     (ctx, t) => match {
         (Some(decl)) => Catalog.has(Library.node(decl), "repr"),
         (_) => false,
-    }(Catalog.data(world(ctx), Ty.root(t))),
+    }(Catalog.data(world(ctx), root(t))),
 }
 
 pub nth :: Ty.Type -> usize -> Ty.Type {
-    (t, i) => Array.get(Ty.arguments(t), i) orelse Ty.Hole,
+    (t, i) => Array.get(arguments(t), i) orelse Ty.Hole,
 }
 
 pub tuple :: Array(Text) -> Text {
-    (xs) if (Array.isEmpty(xs)) => "()",
-    (xs) => Text.concat(["(", Text.join(",", xs), ",)"]),
+    (xs) if (isEmpty(xs)) => "()",
+    (xs) => concat(["(", join(",", xs), ",)"]),
 }
 
 pub fixed :: Ty.Type -> bool {
@@ -57,7 +59,7 @@ pub entries :: Context -> Array((Text, Ty.Type)) {
 }
 
 pub wide :: Ty.Type -> bool {
-    (Ty.Tuple(xs)) => Array.size(xs) > 12,
+    (Ty.Tuple(xs)) => size(xs) > 12,
     (_) => false,
 }
 
@@ -72,15 +74,15 @@ pub custom :: Context -> Ty.Type -> bool {
         ("Async.Shared") => false,
         ("Builder") => false,
         (n) => Catalog.data(world(ctx), n) != None,
-    }(Ty.root(t)),
+    }(root(t)),
 }
 
 pub repr :: Context -> Ty.Type -> Text {
-    (ctx, Ty.Arrow(x, _, y)) => Text.concat(["Fun<", ty(ctx, x), ",", ty(ctx, y), ">"]),
-    (ctx, Ty.Tuple(xs)) if (Array.size(xs) <= 12) => tuple(map(ty(ctx), xs)),
+    (ctx, Ty.Arrow(x, _, y)) => concat(["Fun<", ty(ctx, x), ",", ty(ctx, y), ">"]),
+    (ctx, Ty.Tuple(xs)) if (size(xs) <= 12) => tuple(map(ty(ctx), xs)),
     (ctx, t) if (fixed(t)) => {
         n := Integers.width(t);
-        Text.concat(["Fixed<", show((n + 7) / 8), ",", show(n), ",", show(Integers.signed(t)), ">"])
+        concat(["Fixed<", show((n + 7) / 8), ",", show(n), ",", show(Integers.signed(t)), ">"])
     },
     (ctx, t) => {
         name := Ty.root(t);
@@ -89,11 +91,11 @@ pub repr :: Context -> Ty.Type -> Text {
             ("#empty") => "std::convert::Infallible",
             ("Text") => "String",
             (n) if (n == "File.Reader" || n == "File.Writer") => "Arc<std::sync::Mutex<std::fs::File>>",
-            ("Builder") => Text.concat(["Arc<std::sync::Mutex<Vec<", ty(ctx, nth(t, 0)), ">>>"]),
-            ("Async.Shared") => Text.concat(
+            ("Builder") => concat(["Arc<std::sync::Mutex<Vec<", ty(ctx, nth(t, 0)), ">>>"]),
+            ("Async.Shared") => concat(
                 ["Arc<(std::sync::Mutex<Option<", ty(ctx, nth(t, 0)), ">>,std::sync::Condvar)>"]
             ),
-            ("Callback") => Text.concat(
+            ("Callback") => concat(
                 [
                     "Callback<",
                     ty(ctx, nth(t, 0)),
@@ -102,12 +104,12 @@ pub repr :: Context -> Ty.Type -> Text {
                     ">"
                 ]
             ),
-            ("Mask") => Text.concat(["Simd<bool,", Ty.render(nth(t, 0)), ">"]),
-            ("Result") => Text.concat(["Result<", ty(ctx, nth(t, 1)), ",", ty(ctx, nth(t, 0)), ">"]),
-            (n) if (n == "Array" || n == "Option" || n == "Simd" || n == "Graph") => Text.concat(
-                [n, "<", Text.join(",", map(ty(ctx), Ty.arguments(t))), ">"]
+            ("Mask") => concat(["Simd<bool,", Ty.render(nth(t, 0)), ">"]),
+            ("Result") => concat(["Result<", ty(ctx, nth(t, 1)), ",", ty(ctx, nth(t, 0)), ">"]),
+            (n) if (n == "Array" || n == "Option" || n == "Simd" || n == "Graph") => concat(
+                [n, "<", join(",", map(ty(ctx), Ty.arguments(t))), ">"]
             ),
-            (_) if (shared(ctx, t)) => Text.concat(["Shared<", label, ">"]),
+            (_) if (shared(ctx, t)) => concat(["Shared<", label, ">"]),
             (_) if (label != "") => label,
             ("") => "()",
             (_) => name,
@@ -125,8 +127,8 @@ pub variant :: Context -> Ty.Type -> Text -> Text {
         match {
             (n) if (n == "Option" || n == "Result") => Names.leaf(key),
             (_) if (packed(ctx, t)) => label,
-            (_) => Text.concat([label, "::", Names.leaf(key)]),
-        }(Ty.root(t))
+            (_) => concat([label, "::", Names.leaf(key)]),
+        }(root(t))
     },
 }
 
@@ -134,7 +136,7 @@ pub fields :: Context -> Ty.Type -> Tree.Node -> Array(Ty.Type) {
     (ctx, t, v) => match {
         (Some(d)) => Storage.fields(storage(ctx), d, t, v),
         (_) => [],
-    }(Catalog.data(world(ctx), Ty.root(t))),
+    }(Catalog.data(world(ctx), root(t))),
 }
 
 pub cases :: Context -> Ty.Type -> Array(Tree.Node) {
@@ -144,9 +146,9 @@ pub cases :: Context -> Ty.Type -> Array(Tree.Node) {
             match {
                 (false) => variants,
                 (true) => filter(
-                    v => Array.isEmpty(Tree.parts(v)) || Set.contains(
+                    v => isEmpty(Tree.parts(v)) || Set.contains(
                         tags,
-                        Text.concat([Adapters.key(t), "|", Tree.value(v)])
+                        concat([Adapters.key(t), "|", Tree.value(v)])
                     ),
                     variants
                 ),
@@ -196,7 +198,7 @@ discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Contex
                     t
                 ) == "Callback";
                 next := match {
-                    (true) => Dict.insert(table, k, (Text.concat(["D", show(Dict.size(table))]), t)),
+                    (true) => Dict.insert(table, k, (concat(["D", show(size(table))]), t)),
                     (false) => table,
                 }(special);
                 queue := fold(fn(xs, x) { Cons(x, xs) }, rest, children(ctx, t)?);
@@ -209,15 +211,15 @@ discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Contex
 tag :: Context -> Ir.Body -> Set.Set(Text) -> Ir.Instruction -> Set.Set(Text) {
     (ctx, b, tags, Ir.Instruction(_, d, Ir.Construct(k, _), _, _)) => Set.insert(
         tags,
-        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, d))), "|", Names.leaf(k)])
+        concat([Adapters.key(physical(ctx, Ir.ty(b, d))), "|", Names.leaf(k)])
     ),
     (ctx, b, tags, Ir.Instruction(_, d, Ir.Project(Some(k), _), xs, _)) => Set.insert(
         tags,
-        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, Llvm.arg(xs, 0)))), "|", Names.leaf(k)])
+        concat([Adapters.key(physical(ctx, Ir.ty(b, Llvm.arg(xs, 0)))), "|", Names.leaf(k)])
     ),
     (ctx, b, tags, Ir.Instruction(_, _, Ir.Partial(Ir.Callee(k, sig, _)), _, _)) => {
         (_, result, _) := Ty.split(sig, Ty.arity(sig));
-        Set.insert(tags, Text.concat([Adapters.key(physical(ctx, result)), "|", Names.leaf(k)]))
+        Set.insert(tags, concat([Adapters.key(physical(ctx, result)), "|", Names.leaf(k)]))
     },
     (_, _, tags, _) => tags,
 }

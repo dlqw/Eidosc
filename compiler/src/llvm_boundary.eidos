@@ -1,9 +1,13 @@
+use Llvm.{emit, known, line};
+
+use Text.concat;
+
 // Padding bytes are initialized before register coercion, and loads
 // crossing an external ABI boundary are frozen before use.
 scratch :: Llvm.Code -> NativeAbi.Value -> Text -> Llvm.Code {
     (code, v, buf) => {
-        repr := Text.concat(["[", NativeAbi.rounded(v), " x i8]"]);
-        Llvm.emit(
+        repr := concat(["[", NativeAbi.rounded(v), " x i8]"]);
+        emit(
             code,
             [
                 "  ",
@@ -22,13 +26,13 @@ scratch :: Llvm.Code -> NativeAbi.Value -> Text -> Llvm.Code {
 
 slot :: bool -> Text -> Text -> Llvm.Code -> (usize, Text) -> Llvm.Code {
     (exported, id, buf, code, (i, part)) => {
-        suffix := Text.concat([id, ".", show(i)]);
-        ptr := Text.concat(["%slot", suffix]);
-        value := Text.concat(["%c", suffix]);
-        addr := Llvm.line(code, [ptr, " = getelementptr i8, ptr ", buf, ", i64 ", show(i * 8)]);
+        suffix := concat([id, ".", show(i)]);
+        ptr := concat(["%slot", suffix]);
+        value := concat(["%c", suffix]);
+        addr := line(code, [ptr, " = getelementptr i8, ptr ", buf, ", i64 ", show(i * 8)]);
         match {
-            (true) => Llvm.line(addr, ["store ", part, " ", value, ", ptr ", ptr, ", align 1"]),
-            (false) => Llvm.emit(
+            (true) => line(addr, ["store ", part, " ", value, ", ptr ", ptr, ", align 1"]),
+            (false) => emit(
                 addr,
                 [
                     "  %raw",
@@ -52,18 +56,18 @@ slot :: bool -> Text -> Text -> Llvm.Code -> (usize, Text) -> Llvm.Code {
 
 buffer :: bool -> Text -> NativeAbi.Value -> Array(Text) -> Llvm.Code -> Llvm.Code {
     (exported, id, v, parts, code) => {
-        buf := Text.concat(["%buf", id]);
+        buf := concat(["%buf", id]);
         start := scratch(code, v, buf);
         next := match {
             (true) => start,
-            (false) => Llvm.line(
+            (false) => line(
                 start,
                 ["store ", NativeAbi.repr(v), " %e", id, ", ptr ", buf, ", align 1"]
             ),
         }(exported);
         fields := fold(slot(exported, id, buf), next, Items.indexed(parts));
         match {
-            (true) => Llvm.line(
+            (true) => line(
                 fields,
                 ["%e", id, " = load ", NativeAbi.repr(v), ", ptr ", buf, ", align 1"]
             ),
@@ -78,18 +82,18 @@ fromExternal :: (Llvm.Code, Array(Text)) -> (usize, NativeAbi.Value) -> (Llvm.Co
         t := NativeAbi.repr(v);
         (next, name) := match {
             (NativeAbi.Empty) => (code, "zeroinitializer"),
-            (NativeAbi.Scalar(_)) => (code, Text.concat(["%c", id])),
+            (NativeAbi.Scalar(_)) => (code, concat(["%c", id])),
             (NativeAbi.Indirect(_)) => {
-                dst := Text.concat(["%e", id]);
-                read := Llvm.line(
+                dst := concat(["%e", id]);
+                read := line(
                     code,
                     [dst, " = load ", t, ", ptr %c", id, ", align ", NativeAbi.align(v)]
                 );
                 (read, dst)
             },
-            (NativeAbi.Direct(parts)) => (buffer(true, id, v, parts, code), Text.concat(["%e", id])),
+            (NativeAbi.Direct(parts)) => (buffer(true, id, v, parts, code), concat(["%e", id])),
         }(NativeAbi.mode(v));
-        (next, Array.append(args, Text.concat([t, " ", name])))
+        (next, args.append(concat([t, " ", name])))
     },
 }
 
@@ -100,8 +104,8 @@ toExternal :: usize -> Llvm.Code -> (usize, NativeAbi.Value) -> Llvm.Code {
         repr := NativeAbi.repr(v);
         match {
             (NativeAbi.Empty) => code,
-            (NativeAbi.Scalar(_)) => Llvm.line(code, ["%c", id, " = freeze ", repr, " ", src]),
-            (NativeAbi.Indirect(_)) => Llvm.emit(
+            (NativeAbi.Scalar(_)) => line(code, ["%c", id, " = freeze ", repr, " ", src]),
+            (NativeAbi.Indirect(_)) => emit(
                 code,
                 [
                     "  %c",
@@ -118,7 +122,7 @@ toExternal :: usize -> Llvm.Code -> (usize, NativeAbi.Value) -> Llvm.Code {
                 ]
             ),
             (NativeAbi.Direct(parts)) => {
-                start := Llvm.line(code, ["%e", id, " = freeze ", repr, " ", src]);
+                start := line(code, ["%e", id, " = freeze ", repr, " ", src]);
                 buffer(false, id, v, parts, start)
             },
         }(NativeAbi.mode(v))
@@ -126,7 +130,7 @@ toExternal :: usize -> Llvm.Code -> (usize, NativeAbi.Value) -> Llvm.Code {
 }
 
 convert :: Llvm.Code -> NativeAbi.Value -> Text -> Text -> Llvm.Code {
-    (code, v, src, dst) => Llvm.emit(
+    (code, v, src, dst) => emit(
         scratch(code, v, "%buffer"),
         [
             "  store ",
@@ -146,10 +150,10 @@ result :: Llvm.Code -> NativeAbi.Value -> bool -> Llvm.Code {
     (code, v, exported) => {
         repr := NativeAbi.repr(v);
         match {
-            (NativeAbi.Empty, true) => Llvm.line(code, ["ret void"]),
-            (NativeAbi.Empty, false) => Llvm.line(code, ["ret {} zeroinitializer"]),
-            (NativeAbi.Scalar(_), _) => Llvm.line(code, ["ret ", repr, " %value"]),
-            (NativeAbi.Indirect(_), true) => Llvm.emit(
+            (NativeAbi.Empty, true) => line(code, ["ret void"]),
+            (NativeAbi.Empty, false) => line(code, ["ret {} zeroinitializer"]),
+            (NativeAbi.Scalar(_), _) => line(code, ["ret ", repr, " %value"]),
+            (NativeAbi.Indirect(_), true) => emit(
                 code,
                 [
                     "  store ",
@@ -159,7 +163,7 @@ result :: Llvm.Code -> NativeAbi.Value -> bool -> Llvm.Code {
                     "\n  ret void\n"
                 ]
             ),
-            (NativeAbi.Indirect(_), false) => Llvm.emit(
+            (NativeAbi.Indirect(_), false) => emit(
                 code,
                 [
                     "  %result = load ",
@@ -184,19 +188,19 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
     (ctx, code, external, internal, sig, scratch) => {
         _ := Shape.ensure(
             0,
-            Text.concat(["duplicate C symbol ", external]),
-            Llvm.known(code, external) == false
+            concat(["duplicate C symbol ", external]),
+            known(code, external) == false
         )?;
         (types, out, _) := Ty.split(sig, Ty.arity(sig));
         publicTypes := match {
             (0) => types,
-            (_) => Array.take(Array.size(types) - 1, types),
+            (_) => Array.take(size(types) - 1, types),
         }(scratch);
         abi := NativeAbi.classifySignature(ctx, publicTypes, out, false)?;
         match {
             (NativeAbi.Signature(xs, v)) => {
                 next := Llvm.define(code, external, "");
-                start := Llvm.emit(
+                start := emit(
                     next,
                     [
                         "define ",
@@ -212,7 +216,7 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
                 (body, actual) := match {
                     (0) => (converted, args),
                     (_) => (
-                        Llvm.emit(
+                        emit(
                             converted,
                             [
                                 "  %scratch = alloca i8, i64 ",
@@ -220,10 +224,10 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
                                 ", align 16\n  %workspace = ptrtoint ptr %scratch to i64\n"
                             ]
                         ),
-                        Array.append(args, "i64 %workspace")
+                        args.append("i64 %workspace")
                     ),
                 }(scratch);
-                call := Llvm.line(
+                call := line(
                     body,
                     [
                         "%value = call fastcc ",
@@ -235,7 +239,7 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
                         ")"
                     ]
                 );
-                Ok(Llvm.emit(result(call, v, true), ["}\n"]))
+                Ok(emit(result(call, v, true), ["}\n"]))
             },
         }(abi)
     },
@@ -274,11 +278,9 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
             (NativeAbi.Signature(xs, v)) => {
                 external := Tree.value(node);
                 (next, target) := match {
-                    (_, true) => Ok(
-                        (Llvm.line(code, ["%method = inttoptr i64 %x to ptr"]), "%method")
-                    ),
+                    (_, true) => Ok((line(code, ["%method = inttoptr i64 %x to ptr"]), "%method")),
                     (Some(n), _) => {
-                        load := Llvm.emit(
+                        load := emit(
                             code,
                             [
                                 "  %object = inttoptr i64 %x to ptr\n  %table = load ptr, ptr %object, align 8\n",
@@ -292,8 +294,8 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
                     (None, _) => {
                         _ := Shape.ensure(
                             0,
-                            Text.concat(["duplicate C symbol ", external]),
-                            Llvm.known(code, external) == false && LlvmHost.reserved(external) == false
+                            concat(["duplicate C symbol ", external]),
+                            known(code, external) == false && LlvmHost.reserved(external) == false
                         )?;
                         Ok(
                             (
@@ -303,13 +305,13 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
                                     NativeAbi.returns(v),
                                     NativeAbi.parameters(abi)
                                 ),
-                                Text.concat(["@", external])
+                                concat(["@", external])
                             )
                         )
                     },
                 }(slot, indirect)?;
                 start := match {
-                    (NativeAbi.Indirect(_)) => Llvm.line(
+                    (NativeAbi.Indirect(_)) => line(
                         next,
                         ["%sret = alloca ", NativeAbi.repr(v), ", align 16"]
                     ),
@@ -320,7 +322,7 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
                     ("void") => "",
                     (_) => "%value = ",
                 }(NativeAbi.result(v));
-                call := Llvm.line(
+                call := line(
                     converted,
                     [
                         prefix,

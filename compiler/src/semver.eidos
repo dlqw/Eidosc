@@ -1,3 +1,7 @@
+use Array.{all, any, drop, find, span};
+
+use Text.{byteLength, bytes, split, trim};
+
 // Package versions use unsigned 64-bit components. Prerelease identifiers
 // have no numeric length limit, so compare their digit strings directly.
 pub Version :: union { Version(u64, u64, u64, Array(Text), Array(Text)) }
@@ -13,29 +17,26 @@ alnum :: u8 -> bool {
 }
 
 numeric :: Text -> bool {
-    (s) => s != "" && Array.all(digit, Text.bytes(s)),
+    (s) => s != "" && all(digit, bytes(s)),
 }
 
 leadingZero :: Text -> bool {
-    (s) => Text.byteLength(s) > 1 && Text.startsWith("0", s),
+    (s) => byteLength(s) > 1 && Text.startsWith("0", s),
 }
 
 validId :: bool -> Text -> bool {
-    (pre, s) => s != "" && Array.all(c => alnum(c) || c == 45, Text.bytes(s)) && (
+    (pre, s) => s != "" && all(c => alnum(c) || c == 45, bytes(s)) && (
         pre && numeric(s) && leadingZero(s)
     ) == false,
 }
 
 separate :: Text -> Text -> (Text, Array(Text)) {
     (separator, s) => {
-        parts := Text.split(separator, s);
+        parts := split(separator, s);
         match {
             (1) => (s, []),
-            (_) => (
-                Array.get(parts, 0) orelse "",
-                Text.split(".", Text.join(separator, Array.drop(1, parts)))
-            ),
-        }(Array.size(parts))
+            (_) => (parts.at(0) orelse "", split(".", Text.join(separator, drop(1, parts)))),
+        }(size(parts))
     },
 }
 
@@ -55,24 +56,24 @@ parts :: Text -> Result(Text, (Version, usize, bool)) {
     (s) => {
         (prefix, build) := separate("+", s);
         (base, pre) := separate("-", prefix);
-        pieces := Text.split(".", base);
-        (digits, suffix) := Array.span(x => wild(x) == false, pieces);
-        n := Array.size(digits);
+        pieces := split(".", base);
+        (digits, suffix) := span(x => wild(x) == false, pieces);
+        n := size(digits);
         match {
-            (_) if (n < 1 || Array.size(pieces) > 3 || Array.all(wild, suffix) == false) => Err(
+            (_) if (n < 1 || size(pieces) > 3 || all(wild, suffix) == false) => Err(
                 "invalid version components"
             ),
-            (_) if (n < 3 && (Array.size(pre) != 0 || Array.size(build) != 0)) => Err(
+            (_) if (n < 3 && (size(pre) != 0 || size(build) != 0)) => Err(
                 "incomplete version before suffix"
             ),
-            (_) if (
-                Array.all(validId(true), pre) == false || Array.all(validId(false), build) == false
-            ) => Err("invalid version suffix"),
+            (_) if (all(validId(true), pre) == false || all(validId(false), build) == false) => Err(
+                "invalid version suffix"
+            ),
             (_) => {
-                a := component(Array.get(digits, 0) orelse "0")?;
-                b := component(Array.get(digits, 1) orelse "0")?;
-                c := component(Array.get(digits, 2) orelse "0")?;
-                Ok((Version(a, b, c, pre, build), n, n < Array.size(pieces)))
+                a := component(digits.at(0) orelse "0")?;
+                b := component(digits.at(1) orelse "0")?;
+                c := component(digits.at(2) orelse "0")?;
+                Ok((Version(a, b, c, pre, build), n, n < size(pieces)))
             },
         }(())
     },
@@ -90,11 +91,9 @@ pub parse :: Text -> Result(Text, Version) {
 
 clause :: Text -> Result(Text, Constraint) {
     (raw) => {
-        s := Text.trim(raw);
-        op := Array.find(x => Text.startsWith(x, s), [">=", "<=", "=", ">", "<", "^", "~"]) orelse "";
-        (v, n, wildcard) := parts(
-            Text.trim(Text.slice(s, Text.byteLength(op), Text.byteLength(s)) orelse "")
-        )?;
+        s := trim(raw);
+        op := find(x => Text.startsWith(x, s), [">=", "<=", "=", ">", "<", "^", "~"]) orelse "";
+        (v, n, wildcard) := parts(trim(Text.slice(s, byteLength(op), byteLength(s)) orelse ""))?;
         kind := match {
             ("", true) => "=",
             ("", false) => "^",
@@ -105,8 +104,8 @@ clause :: Text -> Result(Text, Constraint) {
 }
 
 pub requirement :: Text -> Result(Text, Array(Constraint)) {
-    (s) if (wild(Text.trim(s))) => Ok([]),
-    (s) => Array.tryMap(clause, Text.split(",", s)),
+    (s) if (wild(trim(s))) => Ok([]),
+    (s) => Array.tryMap(clause, split(",", s)),
 }
 
 order :: a -> a -> i32 where Ordered(a) {
@@ -119,10 +118,7 @@ identifier :: Text -> Text -> i32 {
     (a, b) => match {
         (true, false) => -1,
         (false, true) => 1,
-        (true, true) if (Text.byteLength(a) != Text.byteLength(b)) => order(
-            Text.byteLength(a),
-            Text.byteLength(b)
-        ),
+        (true, true) if (byteLength(a) != byteLength(b)) => order(byteLength(a), byteLength(b)),
         (_, _) => order(a, b),
     }(numeric(a), numeric(b)),
 }
@@ -132,12 +128,12 @@ ids :: Array(Text) -> Array(Text) -> usize -> i32 {
     (a, b, i) => match {
         (Some(x), Some(y)) if (x == y) => ids(a, b, i + 1),
         (Some(x), Some(y)) => identifier(x, y),
-        (_, _) => order(Array.size(a), Array.size(b)),
-    }(Array.get(a, i), Array.get(b, i)),
+        (_, _) => order(size(a), size(b)),
+    }(a.at(i), b.at(i)),
 }
 
 prerelease :: Array(Text) -> Array(Text) -> i32 {
-    (a, b) if (Array.isEmpty(a) || Array.isEmpty(b)) => order(Array.size(b), Array.size(a)),
+    (a, b) if (isEmpty(a) || isEmpty(b)) => order(size(b), size(a)),
     (a, b) => ids(a, b, 0),
 }
 
@@ -175,20 +171,20 @@ test :: Version -> Constraint -> (bool, bool) {
             ),
             (_) => a == x && (x > 0 || n < 2 || b == y) && (x > 0 || y > 0 || n < 3 || c == z) && diff >= 0,
         }(op);
-        (ok, Array.isEmpty(p) || (base == 0 && n == 3 && Array.isEmpty(q) == false))
+        (ok, isEmpty(p) || (base == 0 && n == 3 && isEmpty(q) == false))
     },
 }
 
 pub accepts :: Array(Constraint) -> Version -> bool {
     (rules, v) => {
         results := map(test(v), rules);
-        Array.all(
+        all(
             match {
                 ((ok, _)) => ok,
             },
             results
         ) && (
-            stable(v) || Array.any(
+            stable(v) || any(
                 match {
                     ((_, allow)) => allow,
                 },
@@ -199,5 +195,5 @@ pub accepts :: Array(Constraint) -> Version -> bool {
 }
 
 stable :: Version -> bool {
-    (Version(_, _, _, p, _)) => Array.isEmpty(p),
+    (Version(_, _, _, p, _)) => isEmpty(p),
 }
