@@ -96,6 +96,24 @@ The result is `(true, false)`. Indexing returns `Option(bool)` here, so the `Som
 
 Both spellings keep the same return boundary. In `match (read()?) { … }`, the `?` in the subject returns a failure from the enclosing function. A `?` in a branch returns only from the anonymous function. To propagate its failure further, write `match (x) { … }?`.
 
+### Passing a matching function to `map`
+
+Put the subject first when you want to read the value before the branches. To reuse the branches, bind `match { … }` to a name and pass the resulting function to `map`.
+
+```eidos
+main :: () {
+    value := Some(7);
+    first := match (value) { (Some(n)) => n, (None) => 0, };
+    last := match { (Some(n)) => n, (None) => 0, }(value);
+    unwrap := match { (Some(n)) => n, (None) => 0, };
+    (first, last, [value, None].map(unwrap))
+}
+```
+
+The result is `(7, 7, [7, 0])`. Both `first` and `last` already hold the integer `7`. The binding `unwrap` has no argument yet, so `map` can apply it to each element.
+
+With a two-argument rule, `step := match { (x, y) => x + y, }(10);` is a partial application. It returns a function waiting for the second argument. The subject-first form requires the full branch arity, so `match (10) { (x, y) => x + y, }` produces `E101`.
+
 ### Block results and semicolons
 
 A block evaluates statements in source order. An expression statement `expr;` requires an inferred result of `()`. The semicolon supplies no type information. A final expression without a semicolon gives the block its value. An empty block or one ending in a statement or binding returns `()`.
@@ -181,9 +199,55 @@ Partial application determines which values a closure captures. Its storage depe
 
 ### Argument order in `map`
 
-The [`Functor.map` signature](../../src/prelude.eidos) takes the transformation first and the data last. With `shift := map(add(10));`, both `shift([1, 2])` and `shift([3, 4])` reuse the transformation. To reuse the same array with different transformations, write `onXs := f => xs.map(f);` and call `onXs(add(1))` or `onXs(n => n * 2)`. Write `xs.map(add(10))` to put the data first in a chain. The receiver still fills the last parameter. The compiler does not swap arguments in `map(xs, add(10))`.
+The [`Functor.map` signature](../../src/prelude.eidos) is `(a -> b) -> f(a) -> f(b)`. Partial application fixes the leftmost argument first. That makes `map(f)` a reusable transformation. In a chain, the receiver appears first in the source and still supplies the last parameter.
 
-Evaluation follows source order. `map(makeStep(), readValues())` calls `makeStep()` first, while `readValues().map(makeStep())` calls `readValues()` first. Each expression runs once.
+| What to reuse | Expression | Effect |
+| --- | --- | --- |
+| One transformation | `shift := map(add(10));` | Apply `shift` to different arrays. |
+| One array | `onXs := f => xs.map(f);` | Apply different transformations to the original `xs`. |
+| The previous result | `xs.map(add(10)).map(n => n * 2)` | Double each element of the array returned by the first call. |
+
+```eidos
+add :: i32 -> i32 -> i32 { (n, x) => n + x }
+main :: () {
+    xs := [1, 2];
+    shift := map(add(10));
+    onXs := f => xs.map(f);
+    (shift(xs), shift([3, 4]), xs.map(add(10)), onXs(add(1)), onXs(n => n * 2))
+}
+```
+
+The result is `([11, 12], [13, 14], [11, 12], [2, 3], [2, 4])`. The calls `map(add(10), xs)`, `map(add(10))(xs)` and `xs.map(add(10))` use the same protocol implementation.
+
+Reversing the signature would let `map(xs)` capture the array, but existing calls to `map(add(10))` would lose their meaning. Accepting both orders would require a rule for deciding which parameter a single argument supplies. Eidos keeps one signature. Passing an array as the first argument in `map(xs, add(10))` produces `E202`.
+
+#### Evaluation order
+
+Each expression runs once, in source order. Suppose `makeStep()` prints `"rule"` before returning a function and `readValues()` prints `"data"` before returning an array.
+
+| Call | First output | Second output |
+| --- | --- | --- |
+| `map(makeStep(), readValues())` | `"rule"` | `"data"` |
+| `readValues().map(makeStep())` | `"data"` | `"rule"` |
+
+To rewrite the chain as a plain call while preserving the log, bind `xs := readValues();` first, then call `map(makeStep(), xs)`.
+
+#### Giving a field access enough type information
+
+In the example below, Eidos 1.3.1 cannot infer the receiver of `p.score` in either `map(p => p.score, points)` or `points.map(p => p.score)`. Both report `E101`. Give the callback a signature so that the checker knows the receiver type when it resolves the field.
+
+```eidos
+Point :: union { Point(score: i32) }
+
+readScore :: Point -> i32 { (p) => p.score }
+
+main :: () {
+    points := [Point(2), Point(3)];
+    (map(readScore, points), points.map(readScore))
+}
+```
+
+Both calls return `[2, 3]`.
 
 ## Higher kinds and protocols
 

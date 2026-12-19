@@ -1,4 +1,4 @@
-# The Eidos 1.3.0 compiler
+# The Eidos 1.3.1 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 

@@ -132,17 +132,30 @@ main :: () {
 """, '"rule"\n"data"\n"data"\n"rule"\n([11, 12], [11, 12], [11, 12], [13, 14])')
 
     def test_guide_examples(self):
-        for file, marker, expected in [
-            ("design/language.md", "firstDisabled", "(true, false)"),
-            ("docs/en/language.md", "firstDisabled", "(true, false)"),
-            ("design/sugar.md", "shift := map(add(10))",
-             "([11, 12], [13, 14], [11, 12], [2, 3], [2, 4])"),
-        ]:
-            with self.subTest(file=file):
-                guide = (ROOT / file).read_text(encoding="utf8")
-                examples = re.findall(r"```eidos\n(.*?)\n```", guide, re.S)
-                [sample] = [example for example in examples if marker in example]
-                self.evaluate(sample, expected)
+        samples = {
+            "firstDisabled": "(true, false)",
+            "shift := map(add(10))": "([11, 12], [13, 14], [11, 12], [2, 3], [2, 4])",
+            "last := match": "(7, 7, [7, 0])",
+            "readScore :: Point": "([2, 3], [2, 3])",
+        }
+        for file in ("design/language.md", "docs/en/language.md"):
+            guide = (ROOT / file).read_text(encoding="utf8")
+            examples = re.findall(r"```eidos\n(.*?)\n```", guide, re.S)
+            for marker, expected in samples.items():
+                with self.subTest(file=file, example=marker):
+                    [sample] = [example for example in examples if marker in example]
+                    self.evaluate(sample, expected)
+
+    def test_map_arguments(self):
+        prelude = "add :: i32 -> i32 -> i32 { (n, x) => n + x }\n"
+        self.evaluate(prelude + "main :: () => map(add(10))([1, 2]);", "[11, 12]")
+        self.reject(prelude + "main :: () => map([1, 2], add(10));", "E202")
+        self.evaluate("""
+main :: () {
+    step := match { (x, y) => x + y, }(10);
+    step(32)
+}
+""", "42")
 
     def test_macro_and_interpolation(self):
         self.evaluate("""
