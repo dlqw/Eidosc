@@ -1,11 +1,89 @@
-use eidosc::Project;
-use std::{fs, path::Path, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
+
+fn sdk_root() -> PathBuf {
+    env::var_os("EIDOS_RUNTIME_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap().join("target/eidos-sdk"))
+}
+
+// The game and its dependency use Eidos 1.2 syntax, including unit statements.
+fn compiler() -> Command {
+    let sdk = sdk_root();
+    let bundled = sdk
+        .join("bin/eidosc")
+        .with_extension(env::consts::EXE_EXTENSION);
+    let exe = env::var_os("EIDOS_TEST_NATIVE")
+        .or_else(|| env::var_os("EIDOSC"))
+        .or_else(|| bundled.is_file().then(|| bundled.into_os_string()))
+        .unwrap_or_else(|| "eidosc".into());
+    let mut command = Command::new(exe);
+    command.env("EIDOS_RUNTIME_ROOT", sdk);
+    command
+}
+
+#[test]
+fn game_and_tui_are_formatted_by_the_bootstrap_compiler() {
+    for project in ["examples/tanks", "packages/game-tui"] {
+        let output = compiler()
+            .args(["fmt", project, "--check", "--offline"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{project}: {output:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn launcher_uses_the_sdk_even_in_a_checkout_and_rejects_the_seed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Ion Relay");
+    for (dir, files) in [
+        (
+            "examples/tanks",
+            &[
+                "play.ps1",
+                "main.eidos",
+                "arena.eidos",
+                "Eidos.toml",
+                "Eidos.lock",
+            ][..],
+        ),
+        (
+            "packages/game-tui",
+            &["terminal.c", "tui.eidos", "Eidos.toml"][..],
+        ),
+    ] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        for file in files {
+            let path = PathBuf::from(dir).join(file);
+            fs::copy(&path, root.join(&path)).unwrap();
+        }
+    }
+    // A Cargo manifest used to make play.ps1 build the old compiler.
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    let mut launch = Command::new("powershell.exe");
+    launch
+        .args(["-NoProfile", "-NonInteractive", "-File"])
+        .arg(root.join("examples/tanks/play.ps1"))
+        .args(["-Replay", "demo"])
+        .env("EIDOSC", compiler().get_program())
+        .env("EIDOS_RUNTIME_ROOT", sdk_root());
+    let result = launch.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("RELAY SECURED"));
+    let old = launch
+        .args(["-Compiler", env!("CARGO_BIN_EXE_eidosc")])
+        .output()
+        .unwrap();
+    assert!(!old.status.success());
+    assert!(String::from_utf8_lossy(&old.stderr).contains("Eidos 1.2"));
+}
 
 #[test]
 fn package_clips_composes_and_diffs_without_a_terminal() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let package = Path::new("packages/game-tui").canonicalize().unwrap();
+    let package = env::current_dir().unwrap().join("packages/game-tui");
     fs::write(
         dir.join("Eidos.toml"),
         format!(
@@ -38,14 +116,15 @@ main :: () {
 "#,
     )
     .unwrap();
-    let result = Project::open(dir)
-        .unwrap()
-        .analyze()
-        .unwrap()
-        .interpret("main")
+    let result = compiler()
+        .arg("interpret")
+        .arg(dir)
+        .arg("--offline")
+        .output()
         .unwrap();
+    assert!(result.status.success(), "{result:?}");
     assert_eq!(
-        result.trim_end(),
+        String::from_utf8(result.stdout).unwrap().trim_end(),
         r###"("##.AB\n##.DE\nYZ...", 0, [(14, 46)], 4)"###
     );
 }
@@ -57,9 +136,14 @@ fn tank_replays_exercise_the_native_game_and_terminal_adapter() {
     let exe = temp
         .path()
         .join(format!("tanks{}", std::env::consts::EXE_SUFFIX));
-    let clang = std::env::var_os("CLANG").unwrap_or_else(|| "clang".into());
+    let default_cc = if cfg!(target_os = "linux") {
+        "cc"
+    } else {
+        "clang"
+    };
+    let cc = env::var_os("CLANG").unwrap_or_else(|| default_cc.into());
     assert!(
-        Command::new(clang)
+        Command::new(&cc)
             .args([
                 "-std=c11",
                 "-Wall",
@@ -74,16 +158,33 @@ fn tank_replays_exercise_the_native_game_and_terminal_adapter() {
             .unwrap()
             .success()
     );
-    let build = Command::new(
-        std::env::var_os("EIDOS_TEST_NATIVE")
-            .unwrap_or_else(|| env!("CARGO_BIN_EXE_eidosc").into()),
-    )
-    .args(["build", "examples/tanks", "--locked", "--link"])
-    .arg(&obj)
-    .arg("-o")
-    .arg(&exe)
-    .output()
-    .unwrap();
+    let mut driver = compiler();
+    driver.args(["build", "examples/tanks", "--locked", "--offline"]);
+    let build = if cfg!(target_os = "linux") {
+        let lib = temp.path().join("tanks.a");
+        let archive = driver
+            .args(["--entry", "main", "--emit", "lib", "-o"])
+            .arg(&lib)
+            .output()
+            .unwrap();
+        assert!(archive.status.success(), "{archive:?}");
+        Command::new(cc)
+            .arg("-no-pie")
+            .arg(&obj)
+            .arg(&lib)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap()
+    } else {
+        driver
+            .arg("--link")
+            .arg(&obj)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap()
+    };
     assert!(
         build.status.success(),
         "{}",
@@ -129,5 +230,21 @@ fn tank_replays_exercise_the_native_game_and_terminal_adapter() {
     assert!(victory.contains("RELAY SECURED"));
     assert!(
         victory.contains("1200") && victory.contains("3/3") && victory.contains("HOSTILES   0")
+    );
+    let replay = compiler()
+        .args([
+            "interpret",
+            "examples/tanks",
+            "--locked",
+            "--offline",
+            "--entry",
+            "replay",
+        ])
+        .output()
+        .unwrap();
+    assert!(replay.status.success(), "{replay:?}");
+    assert_eq!(
+        serde_json::from_slice::<String>(&replay.stdout).unwrap(),
+        victory.lines().collect::<Vec<_>>().join("\n")
     );
 }

@@ -1,3 +1,5 @@
+use Tui.{key, pressed};
+
 pub Mode :: union { Title, Active, Paused, Cleared, Victory, Lost }
 
 pub Tank :: union { Tank(pos: i32, facing: i32, cooldown: i32) }
@@ -17,7 +19,7 @@ pub position :: Tank -> i32 {
 }
 
 pub tile :: Array(i32) -> i32 -> i32 {
-    (tiles, p) => get(tiles, Int.wrapCast(p)) orelse 2,
+    (tiles, p) => get(tiles, p) orelse 2,
 }
 
 terrain :: i32 -> i32 -> i32 -> i32 {
@@ -81,9 +83,9 @@ control :: Array(i32) -> Pilot -> Field -> (Pilot, Field) {
             (None) => (p, d),
         }(Tui.direction(keys));
         (gun, fired) := match {
-            (true) => (3, Array.append(shots, Bolt(dest, face, true))),
+            (true) => (3, shots.append(Bolt(dest, face, true))),
             (false) => (dec(cd), shots),
-        }(cd == 0 && Tui.key(keys, " "));
+        }(cd == 0 && key(keys, " "));
         tank := Tank(dest, face, gun);
         match {
             (3) => {
@@ -137,8 +139,8 @@ enemyTurn :: i32 -> i32 -> Pilot -> Field -> Field {
                         aligned := dx == 0 || dy == 0;
                         match {
                             (true) => (
-                                Array.append(done, Tank(p, aim, 28 - wave * 4)),
-                                Array.append(bolts, Bolt(p, aim, false))
+                                done.append(Tank(p, aim, 28 - wave * 4)),
+                                bolts.append(Bolt(p, aim, false))
                             ),
                             (false) if ((t + p % 3) % (10 - wave) == 0) => {
                                 (dest, dir) := steer(
@@ -149,9 +151,9 @@ enemyTurn :: i32 -> i32 -> Pilot -> Field -> Field {
                                     aim,
                                     t
                                 );
-                                (Array.append(done, Tank(dest, dir, dec(cd))), bolts)
+                                (done.append(Tank(dest, dir, dec(cd))), bolts)
                             },
-                            (_) => (Array.append(done, Tank(p, face, dec(cd))), bolts),
+                            (_) => (done.append(Tank(p, face, dec(cd))), bolts),
                         }(cd == 0 && aligned)
                     },
                 }(bot)
@@ -186,20 +188,20 @@ impact :: (Pilot, Field) -> Bolt -> (Pilot, Field) {
                 }(occupied(bots, p));
                 (
                     award(pilot),
-                    Field(tiles, filter(b => position(b) != hit, bots), out, Array.append(fx, hit))
+                    Field(tiles, filter(b => position(b) != hit, bots), out, fx.append(hit))
                 )
             },
             (false) if (hero == p || hero == dest) => (
                 damage(pilot),
-                Field(tiles, bots, out, Array.append(fx, hero))
+                Field(tiles, bots, out, fx.append(hero))
             ),
             (_) => match {
                 (1) => {
                     fresh := Array.replace(tiles, Int.wrapCast(dest), 0) orelse tiles;
-                    (pilot, Field(fresh, bots, out, Array.append(fx, dest)))
+                    (pilot, Field(fresh, bots, out, fx.append(dest)))
                 },
-                (2) => (pilot, Field(tiles, bots, out, Array.append(fx, dest))),
-                (_) => (pilot, Field(tiles, bots, Array.append(out, Bolt(dest, d, friendly)), fx)),
+                (2) => (pilot, Field(tiles, bots, out, fx.append(dest))),
+                (_) => (pilot, Field(tiles, bots, out.append(Bolt(dest, d, friendly)), fx)),
             }(tile(tiles, dest)),
         }(friendly)
     },
@@ -215,24 +217,24 @@ resolve :: Pilot -> Field -> (Pilot, Field) {
 
 outcome :: i32 -> Pilot -> Field -> Mode {
     (_, Pilot(_, 0, _, _, _), _) => Lost,
-    (wave, _, Field(_, bots, _, _)) if (Array.isEmpty(bots) && wave == 3) => Victory,
-    (_, _, Field(_, bots, _, _)) if (Array.isEmpty(bots)) => Cleared,
+    (wave, _, Field(_, bots, _, _)) if (isEmpty(bots) && wave == 3) => Victory,
+    (_, _, Field(_, bots, _, _)) if (isEmpty(bots)) => Cleared,
     (_, _, _) => Active,
 }
 
 pub step :: Game -> Array(i32) -> Game {
-    (_, keys) if (Tui.key(keys, "r")) => start(Active, 1, 5, 0),
-    (Game(Active, w, t, p, f), keys) if (Tui.key(keys, "p")) => Game(Paused, w, t, p, f),
-    (Game(Paused, w, t, p, f), keys) if (Tui.key(keys, "p")) => Game(Active, w, t, p, f),
+    (_, keys) if (key(keys, "r")) => start(Active, 1, 5, 0),
+    (Game(Active, w, t, p, f), keys) if (key(keys, "p")) => Game(Paused, w, t, p, f),
+    (Game(Paused, w, t, p, f), keys) if (key(keys, "p")) => Game(Active, w, t, p, f),
     (Game(Active, w, t, p, f), keys) => {
         (driver, moved) := control(keys, p, f);
         (next, field) := resolve(driver, enemyTurn(w, t, driver, moved));
         Game(outcome(w, next, field), w, t + 1, next, field)
     },
     (Game(Cleared, w, _, Pilot(_, hp, _, _, score), _), keys) if (
-        Tui.pressed(keys, 13) || Tui.key(keys, " ")
+        pressed(keys, 13) || key(keys, " ")
     ) => start(Active, w + 1, Ord.min(5, hp + 1), score),
-    (Game(Title, _, _, _, _), keys) if (Tui.pressed(keys, 13) || Tui.key(keys, " ")) => start(
+    (Game(Title, _, _, _, _), keys) if (pressed(keys, 13) || key(keys, " ")) => start(
         Active,
         1,
         5,

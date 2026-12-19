@@ -4,4 +4,4 @@ format = 1
 module = "Tui"
 package = "game-tui"
 version = "0.1.0"
-checksum = "4f698f546cfb4a86dee9e31b1c2ca03bc2bb04b81ca2d7cf28b003fd0f070620"
+checksum = "2edaf6c4f41aa27edb8effd4b46497768762b44c1ac9b21ac1e779a6c02d23b2"

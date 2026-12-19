@@ -103,17 +103,17 @@ extern "C" tui_close: () ->{FFI} ();
 readKeys :: Array(i32) ->{FFI} Array(i32) {
     (xs) => match {
         (0) => xs,
-        (key) => readKeys(Array.append(xs, key)),
+        (key) => readKeys(xs.append(key)),
     }(unsafe { tui_key() }),
 }
 
 pub pressed :: Array(i32) -> i32 -> bool {
-    (keys, code) => Array.any(k => k == code, keys),
+    (keys, code) => keys.contains(code),
 }
 
 present :: Screen -> Screen ->{FFI} () {
     (old, next) => {
-        _ := fold(
+        fold(
             fn(acc, item) {
                 (i, c) := item;
                 unsafe { tui_write(i, Int.wrapCast(c)) }
@@ -139,7 +139,7 @@ loop :: (a -> Array(i32) -> a) -> (a -> Screen) -> a -> Screen ->{FFI} () {
                     (1) => Screen(0, 0, []),
                     (_) => old,
                 }(status);
-                _ := present(prev, frame);
+                present(prev, frame);
                 loop(step, view, next, frame)
             },
         }(status < 0 || pressed(keys, 113) || pressed(keys, 3))
@@ -151,7 +151,7 @@ pub run :: i32 -> a -> (a -> Array(i32) -> a) -> (a -> Screen) ->{FFI} bool {
         (Screen(w, h, xs)) => match {
             (0) => false,
             (_) => {
-                _ := loop(step, view, initial, Screen(0, 0, []));
+                loop(step, view, initial, Screen(0, 0, []));
                 true
             },
         }(unsafe { tui_open(w, h, ms) }),
@@ -203,7 +203,7 @@ extern "C" tui_ascii: i32 ->{FFI} ();
 
 pub dump :: Screen ->{FFI} () {
     (s) => {
-        _ := fold(fn(acc, ch) { unsafe { tui_ascii(Int.wrapCast(ch)) } }, (), Text.bytes(plain(s)));
+        fold(fn(acc, ch) { unsafe { tui_ascii(Int.wrapCast(ch)) } }, (), Text.bytes(plain(s)));
         unsafe { tui_ascii(10) }
     },
 }

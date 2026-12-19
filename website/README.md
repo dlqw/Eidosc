@@ -44,11 +44,13 @@ npm --prefix website run build
 
 山景和圆周连线会在进入视野后各自播放。读者点击、拖动或用键盘调整滑块后，对应的动画会暂停 5 秒。读者也可以用滑块右侧的按钮暂停或继续播放。如果读者在系统中开启了减少动态效果的选项，两个演示都会默认暂停。
 
-如果你修改了演示程序，你需要先按照[编译器说明](../docs/compiler.md)构建发布版编译器。接下来，我们会在 `website` 目录中运行以下命令，用原生程序重新生成[演示数据](data)，再构建网站并验证输出。
+如果你修改了演示程序，我们将先在仓库根目录准备两套编译器。山景和圆周连线仍然会使用 Rust 种子编译器。因为[坦克大战](../docs/game-tui.md)已经采用了 Eidos 1.2 的语法，所以录制程序和测试会使用 1.2 的独立工具包。我们将把 `$sdk` 设为包含 `manifest.json` 的工具包目录的绝对路径，再重新生成[演示数据](data)并验证输出。
 
 ```powershell
-npm run demos
-npm test
+cargo build --release --locked
+$env:EIDOS_RUNTIME_ROOT = $sdk
+npm --prefix website run demos
+npm --prefix website test
 ```
 
 ## 更新首页的完整示例
@@ -66,10 +68,11 @@ npm test
 
 ## 验证示例
 
-你可以在仓库根目录打开 PowerShell，先按照[编译器说明](../docs/compiler.md)准备 Rust、Clang 和本机链接器，再运行以下命令。
+我们将先按照[编译器说明](../docs/compiler.md)准备 Rust、LLVM、Clang 和本机链接器，并且将 `$sdk` 设为 Eidos 1.2 工具包的绝对路径。接下来，我们会在仓库根目录打开 PowerShell 并运行以下命令。
 
 ```powershell
 cargo build --release --locked
+$env:EIDOS_RUNTIME_ROOT = $sdk
 Set-Location website
 npm ci
 npm test

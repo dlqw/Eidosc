@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const root = join(import.meta.dirname, '../..')
@@ -34,14 +34,37 @@ export function snapshot(name, result) {
   throw Error('Unknown demo ' + name)
 }
 
-export function recordTanks(compiler) {
+// Only Ion Relay needs the 1.2 SDK. Keep the other recordings on the
+// compiler used by the browser examples.
+export function runTanksCompiler(...args) {
+  const sdk = process.env.EIDOS_RUNTIME_ROOT || join(root, 'target/eidos-sdk')
+  const exe = process.platform === 'win32' ? 'eidosc.exe' : 'eidosc'
+  const bundled = join(sdk, 'bin', exe)
+  const compiler = process.env.EIDOSC || (existsSync(bundled) ? bundled : exe)
+  return execFileSync(compiler, args, {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, EIDOS_RUNTIME_ROOT: sdk },
+  })
+}
+
+export function recordTanks() {
   const dir = mkdtempSync(join(tmpdir(), 'ion-relay-'))
   const obj = join(dir, 'record.o')
   const game = join(dir, process.platform === 'win32' ? 'tanks.exe' : 'tanks')
   const exec = (bin, ...args) => execFileSync(bin, args, { cwd: root, encoding: 'utf8' })
   try {
-    exec(process.env.CLANG || 'clang', '-std=c11', '-c', 'website/src/record-tanks.c', '-o', obj)
-    exec(compiler, 'build', 'examples/tanks', '--locked', '--link', obj, '-o', game)
+    const build = ['build', 'examples/tanks', '--locked', '--offline']
+    const adapter = 'website/src/record-tanks.c'
+    if (process.platform === 'linux') {
+      // The 1.2 SDK emits absolute relocations in the game object.
+      const lib = join(dir, 'tanks.a')
+      runTanksCompiler(...build, '--entry', 'main', '--emit', 'lib', '-o', lib)
+      exec(process.env.CLANG || 'cc', '-std=c11', '-O2', '-no-pie', adapter, lib, '-o', game)
+    } else {
+      exec(process.env.CLANG || 'clang', '-std=c11', '-c', adapter, '-o', obj)
+      runTanksCompiler(...build, '--link', obj, '-o', game)
+    }
     const replay = exec(game, '--demo').replaceAll('\r\n', '\n')
     const [header, ...frames] = replay.trimEnd().split('\n')
     if (header !== '80 24 75' || frames[0]?.length !== 80 * 24 * 9 || frames.length >= 1000)
@@ -76,5 +99,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }).trim()
     writeFileSync(join(root, 'website/data/' + name + '.txt'), snapshot(name, result))
   }
-  writeFileSync(join(root, 'website/data/tanks.txt'), recordTanks(bin))
+  writeFileSync(join(root, 'website/data/tanks.txt'), recordTanks())
 }
