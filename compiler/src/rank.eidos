@@ -82,7 +82,7 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
     ) => {
         (held, _, _) := Ty.split(sig, size(args));
         combined := Ty.function(held, t);
-        _ := RankPrefix.check(Ir.world(m), at, name, combined)?;
+        RankPrefix.check(Ir.world(m), at, name, combined)?;
         Ok(fresh(state, at, t, Ir.Partial(Ir.Callee(name, combined, Ir.Ordinary)), args))
     },
     (_, at, _, _, _, _, t) if (RankPrefix.compact(t)) => Err(
@@ -101,7 +101,7 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
         // applies to pure calls, which can be specialized per result type.
         resolved := RankNeeds.parent(at, sig, source, t)?;
         (_, _, effects) := Ty.split(resolved, size(args));
-        _ := Shape.ensure(at, "cannot duplicate an effectful call", effects == Ty.pure())?;
+        Shape.ensure(at, "cannot duplicate an effectful call", effects == Ty.pure())?;
         (next, values) := Array.tryFold(adaptField(ctx, at, source, t), (state, []), args)?;
         Ok(fresh(next, at, t, Ir.Direct(Ir.Callee(name, resolved, mode)), values))
     },

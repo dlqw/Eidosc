@@ -53,8 +53,8 @@ pub closure :: Ir.Body -> Text -> usize -> Array(Ir.Operand) -> Instance {
 
 enqueue :: Ir.Module -> usize -> Pending -> Instance -> Result(Ir.Error, Pending) {
     (m, at, Pending(symbols, todo), Instance(key, sig, env)) => {
-        _ := Storage.check(at, sig)?;
-        _ := Array.tryForEach(Storage.check(at), env)?;
+        Storage.check(at, sig)?;
+        Array.tryForEach(Storage.check(at), env)?;
         instance := Instance(key, sig, env);
         name := id(instance);
         match {
@@ -208,7 +208,7 @@ pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
                     match {
                         ((map, used), Instance(k, sig, env)) => {
                             label := Text.concat(["ed_", Text.replace(".", "__", k)]);
-                            _ := Shape.ensure(
+                            Shape.ensure(
                                 0,
                                 "duplicate native symbol",
                                 used.contains(label) == false
@@ -247,7 +247,7 @@ pub mainEntry :: Ir.Module -> Text -> Result(Ir.Error, (Plan, Instance)) {
             Dict.get(bodies(m), key)
         )?;
         (args, _, _) := Ty.split(Ir.signature(main), Ir.arity(main));
-        _ := Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;
+        Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;
         entry := Instance(key, Ir.signature(main), []);
         Ok((exposed(m, exports(m).append(entry))?, entry))
     },

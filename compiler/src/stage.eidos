@@ -118,7 +118,7 @@ pub check :: Base -> Expand.Pass -> Array(Library.Decl) -> Dict.Map(Text, Lower.
 ) {
     (Base(base, catalog), pass, functions, previous) => {
         prepared := map(prepare, functions);
-        _ := Array.tryForEach(Kinds.declaration(Catalog.kinds(catalog)), prepared)?;
+        Array.tryForEach(Kinds.declaration(Catalog.kinds(catalog)), prepared)?;
         world := fold(
             fn(w, d) { Catalog.define(w, d, Catalog.declared(Library.node(d))) },
             catalog,

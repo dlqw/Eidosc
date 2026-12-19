@@ -50,8 +50,8 @@ annotation :: Catalog.World -> Library.Decl -> Tree.Node -> Solve.Solver -> Dict
         (Some(sig)) => {
             (probe, vars, actual, needs) := Solve.instantiateNames(s, sig, Ty.requires(node));
             unified := mapError(mismatch(d, node), Solve.unify(probe, expected, actual))?;
-            _ := mapError(mismatch(d, node), Solve.ensureGeneric(unified, vars))?;
-            _ := mapError(mismatch(d, node), Solve.ensureGeneric(unified, names))?;
+            mapError(mismatch(d, node), Solve.ensureGeneric(unified, vars))?;
+            mapError(mismatch(d, node), Solve.ensureGeneric(unified, names))?;
             _ := mapError(
                 mismatch(d, node),
                 Constraints.infer(
@@ -97,7 +97,7 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
         state := Typing.numbers(scope, 0, checked)?;
         solver := Typing.solver(state);
         (required, _, _, facts) := Typing.data(state);
-        _ := mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
+        mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
         _ := mapError(
             Typing.report(scope, node),
             Constraints.infer(world, solver, Solve.resolve(solver, t), premises, required, true)
@@ -133,7 +133,7 @@ implementation :: Catalog.World -> (Library.Decl -> bool) -> (
     (_, enabled, acc, item) if (enabled(Instances.decl(item)) == false) => Ok(acc),
     (world, _, acc, item) => {
         d := Instances.decl(item);
-        _ := Regions.validate(world, d)?;
+        Regions.validate(world, d)?;
         proto := Instances.protocolDecl(world, Ty.className(Instances.head(item))) orelse d;
         functions := Tree.childrenOf(Tree.Function, Library.node(d));
         Array.tryFold(method(world, item, proto), acc, functions)
@@ -148,7 +148,7 @@ pub validate :: Expand.Pass -> Catalog.World -> (Library.Decl -> bool) -> Result
         methods := match {
             (Kinds.Environment(_, protos)) => Dict.values(protos),
         }(Catalog.kinds(world));
-        _ := Array.tryForEach(interfaces, methods)?;
+        Array.tryForEach(interfaces, methods)?;
         Array.tryFold(implementation(world, enabled), (pass, []), Catalog.instances(world))
     },
 }

@@ -117,7 +117,7 @@ pub schedule :: Layout.Context -> Ir.Body -> Result(Ir.Error, Ir.Body) {
             (true) => Ok(b),
             (false) => {
                 scheduled := Ownership.schedule(Ir.replace(b, bs))?;
-                _ := Transfers.verify(scheduled)?;
+                Transfers.verify(scheduled)?;
                 Ok(scheduled)
             },
         }(bs == blocks(b))

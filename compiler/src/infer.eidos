@@ -43,7 +43,7 @@ infer :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
             (Ty.Forall(_, _)) => (next, ty),
             (_) => Typing.open(next, ty),
         }(hint);
-        _ := constructorResult(scope, node, after, hint, used)?;
+        constructorResult(scope, node, after, hint, used)?;
         Ok((fact(after, node, used), used))
     },
 }
@@ -719,7 +719,7 @@ intrinsic :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         name := Tree.value(Kind.child(node, 0));
         (next, t) := value(scope, state, Kind.child(node, 1))?;
         world := Typing.world(scope);
-        _ := mapError(fail(scope, node, "E301"), Kinds.dynamic(Catalog.kinds(world), name))?;
+        mapError(fail(scope, node, "E301"), Kinds.dynamic(Catalog.kinds(world), name))?;
         match {
             (None) => Err(fail(scope, node, "E301", "unknown dynamic protocol")),
             (Some(p)) => {

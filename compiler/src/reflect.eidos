@@ -109,7 +109,7 @@ inspect :: Eval.Invocation -> Eval.Site -> Tree.Node -> Result(Eval.Error, Value
             Names.access(caller, location, Names.Data, false, key, symbol)
         )?;
         d := Option.toResult(unknown, Catalog.data(world, key))?;
-        _ := visible(caller, d, site)?;
+        visible(caller, d, site)?;
         Ok(declaration(world, d, location))
     },
     (_, site, _) => Err(Eval.fail(site, "E502", "reflection expects a type name")),
@@ -123,7 +123,7 @@ position :: Eval.Invocation -> Eval.Site -> Value.Data -> Result(Eval.Error, (Tr
         sym := Option.toResult(invalid, Catalog.get(world, key))?;
         d := Catalog.decl(sym);
         v := Catalog.node(sym);
-        _ := visible(caller, d, site)?;
+        visible(caller, d, site)?;
         index := Value.index(Value.at(pair, 1));
         match {
             (Tree.Variant) => Ok(
@@ -175,7 +175,7 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
                         Text.concat(["no visible structure for ", Ty.render(t)])
                     );
                     d := Option.toResult(absent, Catalog.data(world, Ty.root(t)))?;
-                    _ := visible(caller, d, site)?;
+                    visible(caller, d, site)?;
                     match {
                         (true) => Ok(variants(d, member, t)),
                         (false) => Err(

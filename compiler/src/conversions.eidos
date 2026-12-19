@@ -101,8 +101,8 @@ walk :: Storage.Context -> usize -> Option(Tags) -> Set.Set(Text) -> ShapeInfo -
 ) {
     (_, _, _, _, info, Nil) => Ok(info),
     (ctx, at, tags, visited, info, Cons(Pair(a, b, path), rest)) => {
-        _ := Storage.check(at, a)?;
-        _ := Storage.check(at, b)?;
+        Storage.check(at, a)?;
+        Storage.check(at, b)?;
         id := show((a, b));
         match {
             (true) => walk(ctx, at, tags, visited, info, rest),
@@ -188,8 +188,8 @@ activate :: Storage.Context -> GraphState -> Edge -> usize -> Result(Ir.Error, G
 
 route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
     (ctx, GraphState(tags, visited, pending, actions), Edge(a, b, at)) => {
-        _ := Storage.check(at, a)?;
-        _ := Storage.check(at, b)?;
+        Storage.check(at, a)?;
+        Storage.check(at, b)?;
         id := show((a, b));
         next := Set.insert(visited, id);
         match {

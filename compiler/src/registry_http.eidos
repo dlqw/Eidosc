@@ -87,7 +87,7 @@ chunks :: Array(u8) -> usize -> usize -> Array(u8) -> Result(Text, Array(u8)) {
         match {
             (_) if (amount == "") => Err("missing HTTP chunk size"),
             (0) => {
-                _ := trailer(bytes, start)?;
+                trailer(bytes, start)?;
                 Ok(out)
             },
             (_) if (size > limit - Array.size(out)) => Err("HTTP response exceeds limit"),
@@ -105,7 +105,7 @@ parse :: Array(u8) -> usize -> Result(Text, Text) {
         fields := Text.split(" ", status);
         httpVersion := fields.at(0) orelse "";
         code := fields.at(1) orelse "";
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => Err(Text.concat(["HTTP ", code])),
         }((httpVersion == "HTTP/1.0" || httpVersion == "HTTP/1.1") && code == "200")?;
@@ -151,7 +151,7 @@ receive :: Net.Service(Net.Stream) -> u64 -> usize -> Array(u8) ->{IO} Result(Te
 exchange :: Text -> u64 -> usize -> Net.Service(Net.Stream) ->{IO} Result(Text, Text) {
     (request, end, limit, socket) => {
         left := remaining(end)?;
-        _ := Result.mapError(show, Net.serviceWriteAll(socket, Text.bytes(request), left))?;
+        Result.mapError(show, Net.serviceWriteAll(socket, Text.bytes(request), left))?;
         receive(socket, end, limit, [])
     },
 }

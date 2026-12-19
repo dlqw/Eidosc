@@ -172,7 +172,7 @@ loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
                     (true, Some(a), Some(b)) => fields.append(("elapsedNanos", show(b - a))),
                     (_, _, _) => fields,
                 }(contains("--timings", flags), start, Clock.monotonicNanos());
-                _ := Driver.output(Text.concat([Rpc.object(report), "\n"]))?;
+                Driver.output(Text.concat([Rpc.object(report), "\n"]))?;
                 loop(path, flags, next)
             },
             (_) => Err(Driver.Failure(2, "incremental check expects an empty line per request")),

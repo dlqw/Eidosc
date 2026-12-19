@@ -90,7 +90,7 @@ check :: Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.
     (world, (pass, s, items), Definition(d, t, bs, vars)) => {
         scope := Typing.staged(pass, Typing.start(world, d, vars));
         node := Library.node(d);
-        _ := Regions.validate(world, d)?;
+        Regions.validate(world, d)?;
         state := Infer.arms(scope, Typing.empty(s), node, t, Ty.signature(node) != None)?;
         def := ByValue.rewrite(world, d, state, node)?;
         Ok(
@@ -164,7 +164,7 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
     ) => {
         node := Library.node(d);
         scope := Typing.start(world, d, vars);
-        _ := Result.mapError(Typing.report(scope, node), Solve.ensureGeneric(s, vars))?;
+        Result.mapError(Typing.report(scope, node), Solve.ensureGeneric(s, vars))?;
         ty := Solve.resolve(s, t);
         (rows, needs) := Array.partition(Ty.inclusion, requirements);
         bounds := Result.mapError(
@@ -233,7 +233,7 @@ restore :: Dict.Map(Text, Saved) -> Checked -> Text -> Result(Driver.Failure, Ch
         d := Catalog.decl(
             Option.toResult(Driver.Failure(1, "missing declaration"), Catalog.get(world, key))?
         );
-        _ := Regions.validate(world, d)?;
+        Regions.validate(world, d)?;
         match {
             (Some(Saved(scheme, Typed.Definition(_, node, ty, bs, facts, values)))) => Ok(
                 Checked(
@@ -270,7 +270,7 @@ pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
 pub validate :: Catalog.World -> Array(Library.Decl) -> Result(Driver.Failure, Catalog.World) {
     (input, decls) => {
         world := Instances.validate(input)?;
-        _ := Array.tryForEach(Boundary.validate(world), decls)?;
+        Array.tryForEach(Boundary.validate(world), decls)?;
         Ok(world)
     },
 }

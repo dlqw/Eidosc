@@ -305,7 +305,7 @@ pub declare :: Code -> Text -> Text -> Text -> Code {
 
 pub paramTypes :: Context -> usize -> Array(Ty.Type) -> Array(Text) -> Result(Ir.Error, Array(Text)) {
     (ctx, at, types, names) => {
-        _ := Shape.ensure(at, "argument count does not match call", size(types) == size(names))?;
+        Shape.ensure(at, "argument count does not match call", size(types) == size(names))?;
         repr := Array.tryMap(ty(ctx, at), types)?;
         Ok(
             map(

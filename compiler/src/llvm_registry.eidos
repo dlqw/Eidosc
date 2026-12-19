@@ -7,7 +7,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             ("Callback.register") => Ty.arguments(LlvmAbi.result(f)).at(0) orelse Ty.Hole,
             (_) => LlvmAbi.input(f, 0),
         }(name);
-        _ := Shape.ensure(
+        Shape.ensure(
             0,
             "unresolved callback signature",
             Ty.root(handle) == "Callback" && isEmpty(Ty.variables(handle))

@@ -67,7 +67,7 @@ walk :: usize -> usize -> usize -> usize -> usize -> State ->{FFI, IO} () {
             (next, split) := push(state, properties(c));
             head := match {
                 (true) if (p > start) => {
-                    _ := emit(sink, put, start, p - start);
+                    emit(sink, put, start, p - start);
                     p
                 },
                 (_) => start,

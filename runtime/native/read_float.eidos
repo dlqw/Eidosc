@@ -68,7 +68,7 @@ scan :: usize -> usize -> usize -> bool -> bool -> i64 -> i64 -> bool ->{IO} Opt
                 (0) if (d == 48) => scan(w, p + 1, end, point, true, dec, 0, false),
                 (800) => scan(w, p + 1, end, point, true, dec + 1, n, sticky || d != 48),
                 (_) => {
-                    _ := Limbs.times(w, 10, Int.wrapCast(d - 48));
+                    Limbs.times(w, 10, Int.wrapCast(d - 48));
                     scan(w, p + 1, end, point, true, dec + 1, n + 1, sticky)
                 },
             }(n)
@@ -84,12 +84,12 @@ quotient :: usize -> usize -> usize -> usize -> bool ->{IO} usize {
     (a, b, unit, acc, sticky) => {
         v := match {
             (true) => {
-                _ := Limbs.subtract(a, b, a);
+                Limbs.subtract(a, b, a);
                 acc + unit
             },
             (false) => acc,
         }(Limbs.compare(a, b) >= 0);
-        _ := Limbs.times(a, 2, 0);
+        Limbs.times(a, 2, 0);
         match {
             (1) => match {
                 (0) if (sticky || v % 2 == 1) => v + 1,
@@ -107,8 +107,8 @@ convert :: usize -> i64 -> i64 -> bool -> usize -> i32 ->{IO} Option(usize) {
     (_, k, _, _, _, _) if (k > 308) => None,
     (a, k, n, sticky, unit, bias) => {
         b := a + 512;
-        _ := Limbs.init(b, 1);
-        _ := match {
+        Limbs.init(b, 1);
+        match {
             (true) => Limbs.decimal(a, Int.wrapCast(k + 1 - n)),
             (false) => Limbs.decimal(b, Int.wrapCast(n - k - 1)),
         }(k + 1 >= n);
@@ -117,13 +117,13 @@ convert :: usize -> i64 -> i64 -> bool -> usize -> i32 ->{IO} Option(usize) {
             (true) => 1 - bias,
             (false) => diff,
         }(diff < 1 - bias);
-        _ := match {
+        match {
             (true) => Limbs.binary(a, Int.wrapCast(-base)),
             (false) => Limbs.binary(b, Int.wrapCast(base)),
         }(base < 0);
         e := match {
             (true) => {
-                _ := Limbs.times(a, 2, 0);
+                Limbs.times(a, 2, 0);
                 base - 1
             },
             (false) => base,
@@ -138,7 +138,7 @@ convert :: usize -> i64 -> i64 -> bool -> usize -> i32 ->{IO} Option(usize) {
 
 parse :: usize -> usize -> usize -> usize -> i32 ->{IO} Option(usize) {
     (w, p, n, unit, bias) => {
-        _ := Limbs.init(w, 0);
+        Limbs.init(w, 0);
         (neg, q) := sign(p, p + n);
         (k, digits, sticky) := scan(w, q, p + n, false, false, -1, 0, false)?;
         v := convert(w, k, digits, sticky, unit, bias)?;

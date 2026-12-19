@@ -10,7 +10,7 @@ pub capture :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Ty.Type -> 
     },
     (ctx, at, code, dst, key, sig, held, args) => {
         (callee, n, _) := Dispatch.resolve(Llvm.world(ctx), at, key, Ty.function(held, sig))?;
-        _ := Shape.ensure(at, "saturated polymorphic prefix", n > size(held))?;
+        Shape.ensure(at, "saturated polymorphic prefix", n > size(held))?;
         (init, name) := LlvmCalls.key(ctx, at, code, callee, n)?;
         LlvmCalls.capture(ctx, at, init, dst, name, sig, held, args, n - size(held))
     },

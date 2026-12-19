@@ -7,7 +7,7 @@ Window :: union { Window(usize, usize, usize, usize) }
 copy :: usize -> usize -> usize ->{IO} () {
     (_, _, 0) => (),
     (dst, back, n) => {
-        _ := Ram.putByte(dst, Ram.byte(dst - back));
+        Ram.putByte(dst, Ram.byte(dst - back));
         copy(dst + 1, back, n - 1)
     },
 }
@@ -49,7 +49,7 @@ members :: i32 -> BitReader.Input -> usize -> usize -> usize -> usize ->{FFI, IO
         src := BitReader.Input(p, n, slot);
         window := header(format, src)?;
         size := blocks(src, table, Window(out, limit, base, window), base)?;
-        _ := trailer(format, src, out, base, size)?;
+        trailer(format, src, out, base, size)?;
         pos := BitReader.position(src);
         more := format == 2 && n - pos >= 2 && Ram.byte(p + pos) == 31 && Ram.byte(p + pos + 1) == 139;
         match {
@@ -66,7 +66,7 @@ pub decode :: i32 -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} Resul
 ) {
     (format, p, n, out, limit, table) => {
         slot := table + 4096;
-        _ := Ram.putWord(slot, 0);
+        Ram.putWord(slot, 0);
         members(format, BitReader.Input(p, n, slot), table, out, limit, 0)
     },
 }
@@ -80,7 +80,7 @@ symbols :: BitReader.Input -> usize -> Window -> usize ->{IO} Result((i32, usize
             (code) if (code < 256) => match {
                 (true) => Err((7, BitReader.last(src))),
                 (false) => {
-                    _ := match {
+                    match {
                         (0) => (),
                         (_) => Ram.putByte(out + pos, Int.wrapCast(code)),
                     }(out);
@@ -93,7 +93,7 @@ symbols :: BitReader.Input -> usize -> Window -> usize ->{IO} Result((i32, usize
                     (_) if (back > pos - base || back > window) => Err((6, BitReader.last(src))),
                     (_) if (n > limit - pos) => Err((7, BitReader.last(src))),
                     (_) => {
-                        _ := match {
+                        match {
                             (0) => (),
                             (_) => copy(out + pos, back, n),
                         }(out);
@@ -108,7 +108,7 @@ symbols :: BitReader.Input -> usize -> Window -> usize ->{IO} Result((i32, usize
 
 stored :: BitReader.Input -> Window -> usize ->{FFI, IO} Result((i32, usize), usize) {
     (src, Window(out, limit, _, _), pos) => {
-        _ := BitReader.align(src);
+        BitReader.align(src);
         n := BitReader.bits(src, 16)?;
         check := BitReader.bits(src, 16)?;
         match {
@@ -139,14 +139,14 @@ blocks :: BitReader.Input -> usize -> Window -> usize ->{FFI, IO} Result((i32, u
             (3) => Err((4, BitReader.last(src))),
             (0) => stored(src, state, pos),
             (kind) => {
-                _ := Huffman.tables(src, table, kind == 1)?;
+                Huffman.tables(src, table, kind == 1)?;
                 symbols(src, table, state, pos)
             },
         }(BitReader.bits(src, 2)?)?;
         match {
             (0) => blocks(src, table, state, next),
             (_) => {
-                _ := BitReader.align(src);
+                BitReader.align(src);
                 Ok(next)
             },
         }(last)
@@ -176,7 +176,7 @@ header :: i32 -> BitReader.Input ->{IO} Result((i32, usize), usize) {
         head := BitReader.take(src, 10)?;
         flags := Ram.byte(head + 3);
         valid := Ram.byte(head) == 31 && Ram.byte(head + 1) == 139 && Ram.byte(head + 2) == 8 && flags < 32;
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => Err((2, start)),
         }(valid)?;
@@ -184,11 +184,11 @@ header :: i32 -> BitReader.Input ->{IO} Result((i32, usize), usize) {
             (0) => Ok(0),
             (_) => BitReader.take(src, BitReader.bits(src, 16)?),
         }(Int.bitAnd(flags, 4))?;
-        _ := match {
+        match {
             (0) => Ok(()),
             (_) => terminated(src),
         }(Int.bitAnd(flags, 8))?;
-        _ := match {
+        match {
             (0) => Ok(()),
             (_) => terminated(src),
         }(Int.bitAnd(flags, 16))?;

@@ -49,7 +49,7 @@ pub fetch :: Location.Root -> RegistryUrl.Endpoint -> bool -> Text -> usize ->{I
         url := Text.concat([RegistryUrl.base(endpoint), "/", key]);
         result := match {
             (RegistryUrl.Endpoint(_, _, _, _, _, true, local)) => {
-                _ := AtomicFile.mkdir(folder)?;
+                AtomicFile.mkdir(folder)?;
                 dir := AtomicFile.reserve(folder, 8)?;
                 value := secure(dir, url, local, limit);
                 _ := File.remove(Text.concat([dir, "/response"]));

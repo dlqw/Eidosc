@@ -83,7 +83,7 @@ method :: Llvm.Context -> Ty.Type -> Text -> (Llvm.Code, Text, (Text, Ir.Callee)
 pub table :: Llvm.Context -> Llvm.Code -> Text -> Ir.Dictionary -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, Ir.Dictionary(proto, t, slots)) => {
         names := methods(ctx, proto)?;
-        _ := Shape.ensure(
+        Shape.ensure(
             0,
             "inconsistent method table",
             map(

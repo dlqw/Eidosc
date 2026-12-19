@@ -136,12 +136,12 @@ foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(
 ) {
     (ctx, node, inputs, out, values) => {
         at := start(node);
-        _ := Shape.ensure(
+        Shape.ensure(
             at,
             "native indirect bindings require LLVM",
             Array.any(Catalog.has(node), ["vtable", "indirect", "byRef"]) == false
         )?;
-        _ := Shape.ensure(
+        Shape.ensure(
             at,
             "native storage and host services require freestanding LLVM",
             Boundary.address(node) == false && Catalog.has(node, "host") == false && Catalog.has(
@@ -226,7 +226,7 @@ pub call :: RustTypes.Context -> usize -> Ir.Callee -> Array(Text) -> Result(Ir.
     (ctx, at, Ir.Callee(k, sig, mode), args) => {
         n := size(args);
         (inputs, out, _) := Ty.split(sig, n);
-        _ := Shape.ensure(at, "inconsistent Rust call arity", size(inputs) == n)?;
+        Shape.ensure(at, "inconsistent Rust call arity", size(inputs) == n)?;
         names := Array.mapIndexed(
             fn(i, _) {
                 Array.get(["x", "y", "z", "w", "a", "b", "c"], i) orelse concat(["arg", show(i)])

@@ -23,9 +23,9 @@ insert :: usize ->{IO} () {
     (page) => {
         slot := head(Ram.word(page + 32));
         old := Ram.word(slot);
-        _ := Ram.putWord(page, old);
-        _ := Ram.putWord(page + 8, 0);
-        _ := match {
+        Ram.putWord(page, old);
+        Ram.putWord(page + 8, 0);
+        match {
             (0) => (),
             (_) => Ram.putWord(old + 8, page),
         }(old);
@@ -57,7 +57,7 @@ unlink :: usize ->{IO} () {
     (page) => {
         next := Ram.word(page);
         prev := Ram.word(page + 8);
-        _ := match {
+        match {
             (0) => Ram.putWord(head(Ram.word(page + 32)), next),
             (_) => Ram.putWord(prev, next),
         }(prev);
@@ -72,7 +72,7 @@ unlink :: usize ->{IO} () {
 slots :: usize -> usize -> usize -> usize ->{IO} usize {
     (_, _, 0, last) => last,
     (p, step, count, last) => {
-        _ := Ram.putWord(p, last);
+        Ram.putWord(p, last);
         slots(p + step, step, count - 1, p)
     },
 }
@@ -83,10 +83,10 @@ create :: usize ->{FFI, IO} usize {
         (page) => {
             step := stride(class);
             free := slots(page + 48, step, (65536 - 48) / step, 0);
-            _ := Ram.putWord(page + 16, free);
-            _ := Ram.putWord(page + 24, 0);
-            _ := Ram.putWord(page + 32, class);
-            _ := insert(page);
+            Ram.putWord(page + 16, free);
+            Ram.putWord(page + 24, 0);
+            Ram.putWord(page + 32, class);
+            insert(page);
             page
         },
     }(Os.mapPages(65536)),
@@ -95,8 +95,8 @@ create :: usize ->{FFI, IO} usize {
 prepare :: usize -> usize -> usize ->{IO} usize {
     (0, _, _) => 0,
     (p, page, n) => {
-        _ := Ram.putWord(p, page);
-        _ := Ram.putWord(p + 8, n);
+        Ram.putWord(p, page);
+        Ram.putWord(p + 8, n);
         p + 16
     },
 }
@@ -112,9 +112,9 @@ small :: usize -> usize ->{FFI, IO} usize {
             (_) => {
                 b := Ram.word(p + 16);
                 next := Ram.word(b);
-                _ := Ram.putWord(p + 16, next);
-                _ := Ram.putWord(p + 24, Ram.word(p + 24) + 1);
-                _ := match {
+                Ram.putWord(p + 16, next);
+                Ram.putWord(p + 24, Ram.word(p + 24) + 1);
+                match {
                     (0) => unlink(p),
                     (_) => (),
                 }(next);
@@ -129,9 +129,9 @@ pub allocate :: usize ->{FFI, IO} usize {
     (n) if (n > 32752) => prepare(Os.mapPages(n + 16), 0, n),
     (n) => {
         lock := unsafe { index() };
-        _ := Lock.eidos_lock(lock);
+        Lock.eidos_lock(lock);
         result := small(classOf(n + 16, 32, 0), n);
-        _ := Lock.eidos_unlock(lock);
+        Lock.eidos_unlock(lock);
         result
     },
 }
@@ -139,21 +139,21 @@ pub allocate :: usize ->{FFI, IO} usize {
 recycle :: usize -> usize ->{FFI, IO} () {
     (block, page) => {
         lock := unsafe { index() };
-        _ := Lock.eidos_lock(lock);
+        Lock.eidos_lock(lock);
         free := Ram.word(page + 16);
-        _ := match {
+        match {
             (0) => insert(page),
             (_) => (),
         }(free);
-        _ := Ram.putWord(block, free);
-        _ := Ram.putWord(page + 16, block);
+        Ram.putWord(block, free);
+        Ram.putWord(page + 16, block);
         live := Ram.word(page + 24) - 1;
-        _ := Ram.putWord(page + 24, live);
-        _ := match {
+        Ram.putWord(page + 24, live);
+        match {
             (0) => unlink(page),
             (_) => (),
         }(live);
-        _ := Lock.eidos_unlock(lock);
+        Lock.eidos_unlock(lock);
         match {
             (0) => Os.unmap(page, 65536),
             (_) => (),
@@ -173,11 +173,11 @@ pub release :: usize ->{FFI, IO} () {
 copy :: usize -> usize -> usize ->{IO} () {
     (_, _, 0) => (),
     (dst, src, n) if (n >= 8) => {
-        _ := Ram.putWord(dst, Ram.word(src));
+        Ram.putWord(dst, Ram.word(src));
         copy(dst + 8, src + 8, n - 8)
     },
     (dst, src, n) => {
-        _ := Ram.putByte(dst, Ram.byte(src));
+        Ram.putByte(dst, Ram.byte(src));
         copy(dst + 1, src + 1, n - 1)
     },
 }
@@ -189,7 +189,7 @@ pub resize :: usize -> usize ->{FFI, IO} usize {
         old := Ram.word(p - 8);
         match {
             (true) => {
-                _ := Ram.putWord(p - 8, n);
+                Ram.putWord(p - 8, n);
                 p
             },
             (false) => match {
@@ -199,8 +199,8 @@ pub resize :: usize -> usize ->{FFI, IO} usize {
                         (true) => old,
                         (false) => n,
                     }(old < n);
-                    _ := copy(next, p, amount);
-                    _ := release(p);
+                    copy(next, p, amount);
+                    release(p);
                     next
                 },
             }(allocate(n)),

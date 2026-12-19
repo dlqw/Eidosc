@@ -392,20 +392,22 @@ main :: () => AtomicFile.commit(AtomicFile.Stage("stage", "stage/pending", "dest
 
     def test_prepare_failures(self):
         # Inject a failed callback, then a failed sync after a successful write.
-        for call, failure in [
-            ("File.tryWriteBytes(w, bytes)", "Err(File.NotFound)"),
-            ("File.sync(path)", "Err(System.PermissionDenied)"),
+        # Keep the real success type. A bare Err leaves it unconstrained in a statement.
+        for call, kind, failure in [
+            ("File.tryWriteBytes(w, bytes)", "File", "NotFound"),
+            ("File.sync(path)", "System", "PermissionDenied"),
         ]:
             with self.subTest(failure=failure):
                 src = self.file_modules()
                 self.assertEqual(src.count(call), 1)
-                path = self.source_text(src.replace(call, failure) +
+                injected = f"{{ failed: Result({kind}.Error, ()) = Err({kind}.{failure}); failed }}"
+                path = self.source_text(src.replace(call, injected) +
                     'main :: () => AtomicFile.write("dest", Text.bytes("changed"));')
                 dest = self.root / "dest"
                 dest.write_bytes(b"initial")
                 identity = dest.stat().st_ino
                 out, _ = self.invoke("interpret", path)
-                self.assertIn(failure.split(".")[1][:-1], out)
+                self.assertIn(failure, out)
                 self.assertEqual((dest.read_bytes(), dest.stat().st_ino), (b"initial", identity))
                 self.assertEqual(list(self.root.glob(".eidos-*")), [])
 

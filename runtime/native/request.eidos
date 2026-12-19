@@ -69,7 +69,7 @@ dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64)
 pub eidos_rt_system :: u32 -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} u32 {
     (op, p, n, sink, put, result) => match {
         (Ok(status)) => {
-            _ := Ram.putWord(result, Int.wrapCast(status));
+            Ram.putWord(result, Int.wrapCast(status));
             0
         },
         (Err(code)) => code,
@@ -85,15 +85,15 @@ hex :: usize -> usize -> usize -> usize ->{FFI} () {
             (true) => v + 48,
             (false) => v + 87,
         }(v < 10);
-        _ := Utf.send(sink, put, Int.wrapCast(d));
+        Utf.send(sink, put, Int.wrapCast(d));
         hex(sink, put, x, n - 1)
     },
 }
 
 pub token :: usize -> usize -> usize -> usize ->{FFI} Result(u32, i64) {
     (sink, put, volume, file) => {
-        _ := hex(sink, put, volume, 16);
-        _ := hex(sink, put, file, 16);
+        hex(sink, put, volume, 16);
+        hex(sink, put, file, 16);
         Ok(0)
     },
 }

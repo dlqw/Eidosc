@@ -30,10 +30,10 @@ output :: () ->{IO} usize;
 put :: i32 ->{FFI, IO} i32 {
     (byte) => {
         p := unsafe { output() };
-        _ := Lock.eidos_lock(p);
-        _ := Ram.putByte(p + 4, Int.wrapCast(byte));
+        Lock.eidos_lock(p);
+        Ram.putByte(p + 4, Int.wrapCast(byte));
         ok := Os.output(p + 4, p + 8);
-        _ := Lock.eidos_unlock(p);
+        Lock.eidos_unlock(p);
         match {
             (true) => Int.bitAnd(byte, 255),
             (false) => -1,
@@ -56,7 +56,7 @@ pub eidos_rt_clock :: u32 -> usize ->{FFI, IO} u32 {
     (kind, p) => match {
         (None) => 0,
         (Some(n)) => {
-            _ := Ram.putWord(p, n);
+            Ram.putWord(p, n);
             1
         },
     }(Os.clock(kind != 0, p)),

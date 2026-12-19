@@ -38,7 +38,7 @@ parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
         }(recover);
         match {
             (Ok(node)) => {
-                _ := Driver.output(concat([Tree.dump(node), "\n"]))?;
+                Driver.output(concat([Tree.dump(node), "\n"]))?;
                 errors := match {
                     (true) => Items.concat(faults, Recovery.errors(node)),
                     (false) => [],
@@ -253,7 +253,7 @@ capability :: Library.Decl -> Option(Text) {
 
 execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (arguments) => match {
-        (1, "--version") => Driver.output("eidosc 1.1.0 (Eidos bootstrap)\n"),
+        (1, "--version") => Driver.output("eidosc 1.2.0 (Eidos bootstrap)\n"),
         (1, "--help") => Driver.output(usage()),
         (1, "--capabilities") => Driver.output(
             concat(

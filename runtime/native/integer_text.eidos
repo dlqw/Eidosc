@@ -14,17 +14,17 @@ scale :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} Option(usize)
     (_, i, n, _, _, 0) if (i == n) => Some(i),
     (_, i, _, cap, _, _) if (i == cap) => None,
     (out, i, n, cap, f, carry) if (i >= n) => {
-        _ := Wide.put(out + i, carry);
+        Wide.put(out + i, carry);
         scale(out, i + 1, i + 1, cap, f, carry / 256)
     },
     (out, i, n, cap, f, carry) if (n - i >= 4) => {
         v := Wide.word(out + i, 4) * f + carry;
-        _ := Wide.store(out + i, 4, v);
+        Wide.store(out + i, 4, v);
         scale(out, i + 4, n, cap, f, v / 4294967296)
     },
     (out, i, n, cap, f, carry) => {
         v := Wide.byte(out + i) * f + carry;
-        _ := Wide.put(out + i, v);
+        Wide.put(out + i, v);
         scale(out, i + 1, n, cap, f, v / 256)
     },
 }
@@ -32,7 +32,7 @@ scale :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} Option(usize)
 @tailrec
 digits :: i32 -> usize -> usize -> usize -> usize -> usize -> bool ->{IO} Result((u32, usize), ()) {
     (bits, _, i, n, out, _, neg) if (i == n) => {
-        _ := match {
+        match {
             (true) => Wide.negate(bits, out),
             (false) => (),
         }(neg);
@@ -86,11 +86,11 @@ parse :: i32 -> usize -> usize -> usize ->{FFI, IO} Result((u32, usize), ()) {
 pub eidos_rt_parse_integer :: i32 -> usize -> usize -> usize -> usize ->{FFI, IO} u32 {
     (bits, p, n, out, index) => match {
         (Ok(())) => {
-            _ := Ram.putWord(index, 0);
+            Ram.putWord(index, 0);
             0
         },
         (Err((code, i))) => {
-            _ := Ram.putWord(index, i);
+            Ram.putWord(index, i);
             code
         },
     }(parse(bits, p, n, out)),
@@ -101,7 +101,7 @@ chunks :: usize -> usize -> usize -> usize ->{IO} usize {
     (_, 0, _, i) => i,
     (p, n, work, i) => {
         rem := LongDivision.small(p, n, 1000000000, 0);
-        _ := Ram.putInt(work + i * 4, Int.wrapCast(rem));
+        Ram.putInt(work + i * 4, Int.wrapCast(rem));
         chunks(p, Wide.significant(p, n), work, i + 1)
     },
 }
@@ -111,7 +111,7 @@ emit :: usize -> usize -> u32 -> u32 -> bool ->{FFI} () {
     (_, _, _, 0, _) => (),
     (sink, f, x, unit, true) if (x < unit) => emit(sink, f, x, unit / 10, true),
     (sink, f, x, unit, _) => {
-        _ := Utf.send(sink, f, 48 + x / unit % 10);
+        Utf.send(sink, f, 48 + x / unit % 10);
         emit(sink, f, x, unit / 10, false)
     },
 }
@@ -120,7 +120,7 @@ emit :: usize -> usize -> u32 -> u32 -> bool ->{FFI} () {
 print :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} () {
     (_, _, _, 0, _) => (),
     (sink, f, work, n, first) => {
-        _ := emit(sink, f, Ram.int(work + (n - 1) * 4), 100000000, first);
+        emit(sink, f, Ram.int(work + (n - 1) * 4), 100000000, first);
         print(sink, f, work, n - 1, false)
     },
 }
@@ -130,7 +130,7 @@ print :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} () {
 @export
 pub eidos_rt_wide :: usize -> usize -> usize -> i32 -> usize ->{FFI, IO} () {
     (sink, f, p, bits, work) => {
-        _ := match {
+        match {
             (true) => Utf.send(sink, f, 45),
             (false) => (),
         }(Wide.magnitude(bits, p));

@@ -55,7 +55,7 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
         match {
             (Inspect.Input(project, key)) => {
                 (text, status) := program(Resolve.project(project)?, key, Array.drop(1, rest))?;
-                _ := Driver.output(text)?;
+                Driver.output(text)?;
                 Ok(status)
             },
         }(Inspect.input(options)?)

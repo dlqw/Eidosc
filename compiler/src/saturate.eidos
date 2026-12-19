@@ -327,7 +327,7 @@ rewrite :: Input -> Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir
                             (None) => Ok(next),
                             (Some(fused)) => Ownership.ordered(fused, order),
                         }(Fusion.fuse(next))?;
-                        _ := Verify.ordered(m, final, order)?;
+                        Verify.ordered(m, final, order)?;
                         Ok(final)
                     },
                 }(plan)

@@ -12,7 +12,7 @@ count :: () ->{IO} usize;
 @export
 pub eidos_host_main :: i32 -> usize -> usize ->{FFI, IO} i32 {
     (_, _, _) => unsafe {
-        _ := Os.initialize();
+        Os.initialize();
         argv := CommandLineToArgvW(GetCommandLineW(), count());
         match {
             (0) => 127,

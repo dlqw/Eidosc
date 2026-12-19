@@ -41,7 +41,7 @@ pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         (tag, v) := variant(scope, node, ty)?;
         fields := Tree.parts(v);
         edits := Array.drop(1, parts(node));
-        _ := Array.tryForEach(
+        Array.tryForEach(
             fn(edit) {
                 name := value(edit);
                 match {

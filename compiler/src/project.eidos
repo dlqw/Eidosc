@@ -111,7 +111,7 @@ configuration :: bool -> Location.Root -> Option(Text) ->{IO} Result(
 
 validate :: Location.Root -> Text -> Manifest.Dependency -> Text -> Text -> Result(Text, ()) {
     (here, owner, dep, name, version) => {
-        _ := Manifest.check(owner, dep, name, version)?;
+        Manifest.check(owner, dep, name, version)?;
         match {
             (Location.Root(_, dir), Manifest.Dependency(_, None, _, _, _)) => {
                 leaf := Location.name(here, dir)?;
@@ -162,7 +162,7 @@ package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))
         same := match {
             ((key, _)) => key == id,
         };
-        _ := match {
+        match {
             (true) => {
                 suffix := Array.dropWhile(x => same(x) == false, stack);
                 cycle := Array.append(
@@ -185,7 +185,7 @@ package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))
             (Manifest.Data(name, version, entry, local, modules, assets, deps)) => {
                 (repo, locked) := match {
                     (Some((dep, _))) => {
-                        _ := validate(here, owner, dep, name, version)?;
+                        validate(here, owner, dep, name, version)?;
                         Ok((registry, pins))
                     },
                     (None) => configuration(update, here, local),
@@ -312,8 +312,8 @@ pub writeLock :: Loaded ->{IO} Result(Text, Text) {
     (Loaded(_, records, _, inputs, Some(here))) => {
         path := Location.join(here, "Eidos.lock")?;
         data := Text.bytes(Manifest.renderLock(records));
-        _ := AtomicFile.protect(inputs, path, "refusing to overwrite a project input")?;
-        _ := AtomicFile.write(path, data)?;
+        AtomicFile.protect(inputs, path, "refusing to overwrite a project input")?;
+        AtomicFile.write(path, data)?;
         Ok(path)
     },
 }

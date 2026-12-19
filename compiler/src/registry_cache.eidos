@@ -23,8 +23,8 @@ write :: Location.Root -> () -> (Text, Text) ->{IO} Result(Text, ()) {
     (root, (), (name, content)) => {
         file := Location.join(root, name)?;
         parent := Location.parent(root, file)?;
-        _ := AtomicFile.mkdir(parent)?;
-        _ := Result.mapError(
+        AtomicFile.mkdir(parent)?;
+        Result.mapError(
             e => Location.error(file, show(e)),
             File.tryWithCreate(file, handle => File.tryWriteText(handle, content))
         )?;
@@ -58,7 +58,7 @@ remove :: Location.Root -> () -> (Text, Text) ->{IO} () {
 install :: Location.Root -> Text -> Text -> Dict.Map(Text, Text) ->{IO} Result(Text, ()) {
     (Location.Root(style, parent), finalDir, raw, files) => {
         here := Location.Root(style, parent);
-        _ := AtomicFile.mkdir(here)?;
+        AtomicFile.mkdir(here)?;
         temp := AtomicFile.reserve(here, 8)?;
         stage := Location.Root(style, temp);
         inputs := Dict.entries(files).append((".bundle", raw));
@@ -75,7 +75,7 @@ install :: Location.Root -> Text -> Text -> Dict.Map(Text, Text) ->{IO} Result(T
         match {
             (Ok(true)) => Ok(()),
             (_) => {
-                _ := fold(remove(stage), (), inputs);
+                fold(remove(stage), (), inputs);
                 _ := Directory.removeEmpty(temp);
                 Result.map(_ => (), result)
             },
@@ -117,21 +117,17 @@ pub load :: Location.Root -> RegistryUrl.Endpoint -> bool -> Text -> Text -> Tex
             ),
         }(cached)?;
         label := Text.concat([name, " ", version]);
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => Err(Location.error(label, "registry checksum mismatch")),
         }(RegistryFiles.digest(raw) == Unicode.toLower(digest))?;
         files := RegistryFiles.validate(name, version, raw)?;
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => install(parent, path(dir), raw, files),
         }(cached)?;
         root := RegistryFiles.canonical(path(dir))?;
-        _ := Array.tryFold(
-            verify(dir, root, label),
-            (),
-            Dict.entries(files).append((".bundle", raw))
-        )?;
+        Array.tryFold(verify(dir, root, label), (), Dict.entries(files).append((".bundle", raw)))?;
         Location.join(dir, "Eidos.toml")
     },
 }

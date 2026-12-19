@@ -336,14 +336,14 @@ tokenText :: Text -> Lexer.Token -> Option(Text) {
 pub source :: Source.Buffer -> Result(Driver.Failure, Text) {
     (Source.Buffer(path, text, bytes, lines)) => {
         src := Source.Buffer(path, text, bytes, lines);
-        _ := validate(src)?;
+        validate(src)?;
         parts := Result.mapError(failure(src), pieces(text, Lexer.withComments(src)?))?;
         output := render(parts, 0, Layout([], 0, 0, 0), Nil);
         formatted := Source.fromText(path, output);
         spellings := Array.filterMap(tokenText(output), Lexer.withComments(formatted)?);
         match {
             (true) => {
-                _ := validate(formatted)?;
+                validate(formatted)?;
                 Ok(output)
             },
             (false) => Err(failure(src, "formatting changed source tokens")),

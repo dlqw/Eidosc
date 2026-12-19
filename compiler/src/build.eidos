@@ -143,7 +143,7 @@ defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
 pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
     (project, output, debug) => {
         inputs := Project.protected(project)?;
-        _ := AtomicFile.protect(inputs, output, "refusing to overwrite source")?;
+        AtomicFile.protect(inputs, output, "refusing to overwrite source")?;
         match {
             (false) => Ok(()),
             (true) => match {
@@ -199,7 +199,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (None) => Ok(false),
                 (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
             }(Dict.get(flags, "--target"))?;
-            _ := match {
+            match {
                 (_) if (flags.contains("--native") && flags.contains("--target")) => Err(
                     bad("--native and --target cannot be combined")
                 ),
@@ -268,7 +268,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                     }(run)
                 },
             }(Dict.get(flags, "--target"))?;
-            _ := match {
+            match {
                 (true) if (free == false) => Err(bad("bare-metal targets require --freestanding")),
                 (_) => Ok(()),
             }(Targets.isBare(target))?;
@@ -284,7 +284,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (Toolchain.Library) => "",
                 (_) => "main",
             }(format);
-            _ := match {
+            match {
                 (true) if (Ir.bodies(m).contains(entry) == false) => Err(
                     Driver.Failure(1, concat(["[E200] unknown function ", entry]))
                 ),
@@ -339,7 +339,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 ),
                 (false) => {
                     output := Dict.get(flags, "-o") orelse defaultOutput(source, target, format);
-                    _ := mapError(
+                    mapError(
                         Driver.Failure(1),
                         protect(
                             project,
@@ -347,12 +347,12 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                             debug && target == Targets.Windows && format == Toolchain.Executable
                         )
                     )?;
-                    _ := Toolchain.writeUnit(
+                    Toolchain.writeUnit(
                         Toolchain.Options(target, format, output, links, settings, inputs),
                         unit,
                         bundle
                     )?;
-                    _ := Driver.output(concat([output, "\n"]))?;
+                    Driver.output(concat([output, "\n"]))?;
                     Ok(0)
                 },
             }(run)

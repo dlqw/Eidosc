@@ -179,12 +179,12 @@ check :: Context -> Kind.Kind -> Scope -> Tree.Node -> Result(Driver.Failure, Sc
             env := match {
                 (Context(e, _)) => e,
             }(ctx);
-            _ := Result.mapError(fail(ctx, node), dynamic(env, value(node)))?;
+            Result.mapError(fail(ctx, node), dynamic(env, value(node)))?;
             unify(ctx, node, scope, expected, Kind.Type)
         },
         (Tree.Applied) => {
             result := apply(ctx, expected, scope, node, Array.size(parts(node)) - 1)?;
-            _ := match {
+            match {
                 (Context(_, decl)) if (origin(decl) == Library.Builtin) => Ok(()),
                 (_) => Result.mapError(fail(ctx, node), Kind.vector(node)),
             }(ctx)?;
@@ -342,7 +342,7 @@ pub declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
 pub validate :: Resolve.Program -> Result(Driver.Failure, Environment) {
     (Resolve.Program(_, decls, _)) => {
         env := infer(decls)?;
-        _ := tryForEach(declaration(env), decls)?;
+        tryForEach(declaration(env), decls)?;
         Ok(env)
     },
 }

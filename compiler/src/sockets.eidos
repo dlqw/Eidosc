@@ -104,7 +104,7 @@ pub call :: (Value.Data -> Value.Data ->{IO} Result(Eval.Error, (Eval.State, Val
         saved := Async.mutex(None);
         enter := fn(f, handle) {
             result := invoke(f, handle);
-            _ := Async.modify(saved, _ => (Some(result), ()));
+            Async.modify(saved, _ => (Some(result), ()));
             Ok(())
         };
         closed := match {

@@ -239,7 +239,7 @@ function :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
                 next := Array.tryFold(
                     match {
                         (out, Plan(name, child, _, _, _, _, _)) => {
-                            _ := Verify.verify(m, child)?;
+                            Verify.verify(m, child)?;
                             Ok(Dict.insert(out, name, child))
                         },
                     },

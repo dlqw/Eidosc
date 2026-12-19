@@ -53,7 +53,7 @@ instruction :: Context -> Array(Ir.Instruction) -> usize -> Ir.Instruction -> Re
     ) => {
         (target, n, _) := Dispatch.resolve(w, at, key, Ty.rename(env, sig))?;
         count := size(args);
-        _ := Shape.ensure(at, "too many arguments for a method implementation", count <= n)?;
+        Shape.ensure(at, "too many arguments for a method implementation", count <= n)?;
         direct := Ir.Instruction(at, dst, Ir.Direct(target), args, unused);
         partial := Ir.Instruction(at, dst, Ir.Partial(target), args, unused);
         Ok(consume(schemes, code, i + 1, n - count, direct) orelse (i + 1, partial))
@@ -128,7 +128,7 @@ pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error
             Dict.empty(),
             names
         )?;
-        _ := Verify.verify(Ir.Module(world(m), lifted), result)?;
+        Verify.verify(Ir.Module(world(m), lifted), result)?;
         Ok(result)
     },
 }

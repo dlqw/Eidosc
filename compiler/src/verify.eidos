@@ -15,7 +15,7 @@ captures :: Ir.Body -> Array(Ty.Type) {
 
 instantiate :: Ir.Body -> usize -> usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
     (body, at, r, source, t) => {
-        _ := Shape.ensure(at, "operand does not carry a scheme", Ir.schemes(body).contains(r))?;
+        Shape.ensure(at, "operand does not carry a scheme", Ir.schemes(body).contains(r))?;
         initial := Solve.isolated(Ty.Tuple([source, t]));
         (s, raw) := match {
             (Ty.Forall(_, inner)) => {
@@ -74,7 +74,7 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
             },
             (Ir.Construct(tag, reuse), _) => {
                 fields := Shape.fields(world, at, t, Some(tag))?;
-                _ := match {
+                match {
                     (None) => Ok(()),
                     (Some(value)) => Shape.expect(at, t, ty(body, reg(value))),
                 }(reuse)?;
@@ -82,16 +82,16 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
             },
             (Ir.Closure(name), _) => {
                 target := child(m, at, name)?;
-                _ := Shape.expect(at, Ir.signature(target), t)?;
+                Shape.expect(at, Ir.signature(target), t)?;
                 types := captures(target);
-                _ := Shape.ensure(at, "missing closure parameters", size(types) >= arity(target))?;
+                Shape.ensure(at, "missing closure parameters", size(types) >= arity(target))?;
                 Shape.arguments(at, Array.take(size(types) - arity(target), types), args)
             },
             (Ir.Invoke(name, sig), _) => {
                 target := child(m, at, name)?;
-                _ := Shape.expect(at, Ir.signature(target), sig)?;
-                _ := Shape.arguments(at, captures(target), args)?;
-                _ := Shape.expect(at, result(target), t)?;
+                Shape.expect(at, Ir.signature(target), sig)?;
+                Shape.arguments(at, captures(target), args)?;
+                Shape.expect(at, result(target), t)?;
                 Shape.effect(at, allowed, Shape.permitted(target)?)
             },
             (Ir.Widen, 1) if (Ty.isArrow(t)) => Shape.compatible(at, t, a),
@@ -110,15 +110,15 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
             (Ir.Partial(c), _) => Shape.callee(world, at, allowed, c, true, args, t),
             (Ir.Apply, 2) => match {
                 (Ty.Arrow(input, e, out)) => {
-                    _ := Shape.inputs(at, [input], [b])?;
-                    _ := Shape.expect(at, out, t)?;
+                    Shape.inputs(at, [input], [b])?;
+                    Shape.expect(at, out, t)?;
                     Shape.effect(at, allowed, e)
                 },
                 (_) => Err(Ir.Invalid(at, "indirect call requires an arrow")),
             }(a),
             (Ir.Pack(Ir.Dictionary(name, target, slots)), 1) => {
-                _ := Shape.expect(at, target, a)?;
-                _ := Shape.expect(at, Ty.applied("dyn", [Ty.Name(name)]), t)?;
+                Shape.expect(at, target, a)?;
+                Shape.expect(at, Ty.applied("dyn", [Ty.Name(name)]), t)?;
                 expected := Dispatch.dictionary(world, at, name, target)?;
                 Shape.ensure(
                     at,
@@ -128,12 +128,8 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
             },
             (Ir.TypeName, 1) => Shape.expect(at, Ty.Name("Text"), t),
             (Ir.Quoted(_, template, names), _) => {
-                _ := Shape.ensure(
-                    at,
-                    "invalid quotation parameters",
-                    Quotes.names(template) == names
-                )?;
-                _ := Shape.arguments(at, map(_ => Quotes.expr(), names), args)?;
+                Shape.ensure(at, "invalid quotation parameters", Quotes.names(template) == names)?;
+                Shape.arguments(at, map(_ => Quotes.expr(), names), args)?;
                 Shape.expect(at, Quotes.expr(), t)
             },
             (_, _) => Err(Ir.Invalid(at, "invalid operands")),
@@ -143,7 +139,7 @@ operation :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Instruction -> Result(Ir.Erro
 
 block :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Block -> Result(Ir.Error, ()) {
     (m, body, allowed, b) => {
-        _ := Array.tryForEach(operation(m, body, allowed), code(b))?;
+        Array.tryForEach(operation(m, body, allowed), code(b))?;
         at := Ir.start(body);
         match {
             (Ir.Return(v)) => Shape.compatible(at, result(body), ty(body, reg(v))),
@@ -173,23 +169,23 @@ pub schedule :: Ir.Module -> Ir.Body -> Result(Ir.Error, Ir.Body) {
     (m, raw) => {
         order := Flow.order(raw)?;
         body := Ownership.ordered(raw, order)?;
-        _ := ordered(m, body, order)?;
+        ordered(m, body, order)?;
         Ok(body)
     },
 }
 
 pub ordered :: Ir.Module -> Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
     (m, body, order) => {
-        _ := Transfers.ordered(body, order)?;
+        Transfers.ordered(body, order)?;
         allowed := Shape.permitted(body)?;
         at := Ir.start(body);
         n := arity(body);
         entry := captures(body);
-        _ := Shape.ensure(at, "missing entry parameters", size(entry) >= n)?;
+        Shape.ensure(at, "missing entry parameters", size(entry) >= n)?;
         (params, out, _) := Ty.split(signature(body), n);
-        _ := Shape.expect(at, Ty.Tuple(params), Ty.Tuple(Array.drop(size(entry) - n, entry)))?;
-        _ := Shape.expect(at, out, result(body))?;
-        _ := Array.tryForEach(block(m, body, allowed), blocks(body))?;
+        Shape.expect(at, Ty.Tuple(params), Ty.Tuple(Array.drop(size(entry) - n, entry)))?;
+        Shape.expect(at, out, result(body))?;
+        Array.tryForEach(block(m, body, allowed), blocks(body))?;
         Coverage.verify(Ir.world(m), body, order)
     },
 }

@@ -85,7 +85,7 @@ pub index :: Text -> Result(Text, Dict.Map(Text, Text)) {
     (text) if (Text.byteLength(text) > maxIndex()) => Err("index exceeds 1 MiB"),
     (text) => {
         values := decode(text)?;
-        _ := Array.tryFold(checkVersion, (), Dict.entries(values))?;
+        Array.tryFold(checkVersion, (), Dict.entries(values))?;
         Ok(values)
     },
 }

@@ -124,7 +124,7 @@ checkHost :: Ir.Module -> Set.Set(Text) -> List(Text) -> Result(Eval.Error, ()) 
 
 pub mainEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
     (ctx, key) => {
-        _ := checkHost(Eval.program(ctx), Set.empty(), Cons(key, Nil))?;
+        checkHost(Eval.program(ctx), Set.empty(), Cons(key, Nil))?;
         session := Concurrent.create(ctx);
         (state, v) := drive(
             apply(session),

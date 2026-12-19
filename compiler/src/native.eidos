@@ -234,7 +234,7 @@ exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(I
             (RuntimeImage) => Err(Ir.Invalid(0, Text.concat(["invalid runtime export ", k]))),
             (_) => Ok(Text.concat(["ed_", Text.replace(".", "__", k)])),
         }(mode)?;
-        _ := match {
+        match {
             (RuntimeImage) if (external == "eidos_start") => {
                 (args, out, _) := Ty.split(sig, Ty.arity(sig));
                 input := match {
@@ -253,11 +253,7 @@ exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(I
             (Some(sym)) => Boundary.workspace(Catalog.node(sym)) orelse 0,
             (None) => 0,
         }(Catalog.get(Llvm.world(ctx), k));
-        _ := Shape.ensure(
-            0,
-            "workspace requires a runtime export",
-            scratch == 0 || mode == RuntimeImage
-        )?;
+        Shape.ensure(0, "workspace requires a runtime export", scratch == 0 || mode == RuntimeImage)?;
         LlvmBoundary.exported(ctx, code, external, name, sig, scratch)
     },
 }
@@ -271,7 +267,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
         executable := mode == Program;
         optimized := ListFusion.optimize(m)?;
         services := LlvmHost.services(m);
-        _ := Shape.ensure(0, "host services require freestanding LLVM", free || isEmpty(services))?;
+        Shape.ensure(0, "host services require freestanding LLVM", free || isEmpty(services))?;
         (plan, main) := match {
             (true) => {
                 (p, root) := NativePlan.mainEntry(optimized, key)?;
@@ -282,7 +278,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             ),
             (false) => {
                 roots := Items.concat(NativePlan.exports(optimized), services);
-                _ := Shape.ensure(
+                Shape.ensure(
                     0,
                     "missing exported function or host service",
                     isEmpty(roots) == false

@@ -172,7 +172,7 @@ pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Res
             (0) => Ok(n),
             (_) => {
                 out := replace(items, names, n);
-                _ := Regions.validate(world, Expand.body(d, out))?;
+                Regions.validate(world, Expand.body(d, out))?;
                 Ok(out)
             },
         }(size(items) + size(names))

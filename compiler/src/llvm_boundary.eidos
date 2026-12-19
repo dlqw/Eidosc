@@ -185,11 +185,7 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
     Llvm.Code
 ) {
     (ctx, code, external, internal, sig, scratch) => {
-        _ := Shape.ensure(
-            0,
-            concat(["duplicate C symbol ", external]),
-            known(code, external) == false
-        )?;
+        Shape.ensure(0, concat(["duplicate C symbol ", external]), known(code, external) == false)?;
         (types, out, _) := Ty.split(sig, Ty.arity(sig));
         publicTypes := match {
             (0) => types,
@@ -291,7 +287,7 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
                         Ok((load, "%method"))
                     },
                     (None, _) => {
-                        _ := Shape.ensure(
+                        Shape.ensure(
                             0,
                             concat(["duplicate C symbol ", external]),
                             known(code, external) == false && LlvmHost.reserved(external) == false

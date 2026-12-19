@@ -32,11 +32,11 @@ publish :: Text -> Text -> Text -> Text -> Text ->{IO} Result(Text, Text) {
                 "index exceeds 1 MiB"
             ),
             (false) => {
-                _ := match {
+                match {
                     (Some(_)) => Ok(()),
                     (None) => immutable(AtomicFile.prepare(bundle, bytes)?),
                 }(saved)?;
-                _ := AtomicFile.write(index, Text.bytes(metadata))?;
+                AtomicFile.write(index, Text.bytes(metadata))?;
                 Ok(bundle)
             },
         }(conflict)
@@ -52,11 +52,11 @@ store :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text
         "package exceeds 32 MiB"
     ),
     (folder, inputs, name, version, text) => {
-        _ := AtomicFile.mkdir(folder)?;
+        AtomicFile.mkdir(folder)?;
         index := Location.join(folder, "index.json")?;
         bundle := Location.join(folder, Text.concat([version, ".json"]))?;
         guard := Location.join(folder, ".lock")?;
-        _ := Array.tryForEach(protect(inputs), [guard, index, bundle])?;
+        Array.tryForEach(protect(inputs), [guard, index, bundle])?;
         Result.mapError(
             e => Location.error(guard, show(e)),
             File.withExclusive(guard, fn() { publish(name, version, text, index, bundle) })

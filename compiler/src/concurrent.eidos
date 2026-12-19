@@ -26,7 +26,7 @@ pub print :: Session -> Eval.Site -> Eval.State -> Text -> Value.Data ->{IO} Res
             ("print") => text,
             (_) => Text.concat([text, "\n"]),
         }(name);
-        _ := Async.modify(log, xs => (xs.append(line), ()));
+        Async.modify(log, xs => (xs.append(line), ()));
         value := match {
             ("trace") => v,
             (_) => Value.unit(),
@@ -47,7 +47,7 @@ record :: Async.Mutex(Option(Eval.Error)) -> Result(Eval.Error, (Eval.State, Val
     (Eval.State, Value.Data)
 ) {
     (problem, Err(e)) => {
-        _ := Async.modify(problem, old => (Some(old orelse e), ()));
+        Async.modify(problem, old => (Some(old orelse e), ()));
         Err(e)
     },
     (_, answer) => answer,
@@ -118,20 +118,20 @@ pub action :: Session -> Eval.Site -> Eval.State -> Text -> Array(Value.Data) ->
                 x := Int.wrapCast(Value.index(c));
                 y := Int.wrapCast(Value.index(Value.at(args, 3)));
                 previous := Async.modify(slot, word(op, x, y));
-                _ := match {
+                match {
                     (4) => Async.notifyAll(event),
                     (_) => (),
                 }(op);
                 Ok((state, previous))
             },
             ("Async.park", Value.Shared(slot, event)) => {
-                _ := failed(session)?;
-                _ := park(slot, event, b, Value.index(c));
+                failed(session)?;
+                park(slot, event, b, Value.index(c));
                 Ok((state, Value.unit()))
             },
             ("Async.pause", _) => {
-                _ := failed(session)?;
-                _ := Thread.sleepMillis(1);
+                failed(session)?;
+                Thread.sleepMillis(1);
                 Ok((state, Value.unit()))
             },
             ("Callback.register", f) => Ok(
@@ -175,7 +175,7 @@ pub fork :: Session -> (
         match {
             (Err(_)) => Ok((state, Value.optional(None))),
             (Ok(answer)) => {
-                _ := match {
+                match {
                     (Some(e)) => Err(e),
                     (None) => Ok(()),
                 }(Async.modify(problem, x => (x, x)))?;

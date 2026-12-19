@@ -178,7 +178,7 @@ pub validate :: Catalog.World -> Result(Driver.Failure, Catalog.World) {
         );
         items := Array.tryFold(insert(world), [], Items.concat(user, base))?;
         groups := Components.index(fold(edges(items), Dict.empty(), items));
-        _ := Array.tryForEach(dependencies(items, groups), items)?;
+        Array.tryForEach(dependencies(items, groups), items)?;
         match {
             (Catalog.World(names, types, _, env)) => Ok(Catalog.World(names, types, items, env)),
         }(world)

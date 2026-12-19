@@ -165,7 +165,7 @@ pub emit :: LlvmAbi.Mode -> Llvm.Context -> Llvm.Code -> Text -> Ir.Callee -> us
     (ownership, ctx, code, label, Ir.Callee(name, sig, mode), n) => {
         key := Ir.target(Ir.Callee(name, sig, mode)) orelse name;
         (args, out, _) := Ty.split(sig, n);
-        _ := Shape.ensure(0, "wrong intrinsic arity", size(args) == n)?;
+        Shape.ensure(0, "wrong intrinsic arity", size(args) == n)?;
         f := LlvmAbi.withMode(ownership, create(ctx, label, key, args, out)?);
         init := open(f, code);
         end := match {

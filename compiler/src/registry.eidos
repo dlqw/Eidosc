@@ -29,7 +29,7 @@ stable :: Text -> Dict.Map(Text, Text) -> () -> (Text, Text) -> Result(Text, ())
 
 save :: Text -> Text -> Text -> Dict.Map(Text, Text) ->{IO} Result(Text, ()) {
     (name, path, raw, entries) => {
-        _ := match {
+        match {
             (Err(System.NotFound)) => Ok(()),
             (Err(e)) => Err(Location.error(path, show(e))),
             (Ok(_)) => {
@@ -61,10 +61,10 @@ index :: Location.Root -> RegistryUrl.Endpoint -> Text -> bool ->{IO} Result(
             ),
         }(offline)?;
         entries := Result.mapError(Location.error(name), RegistryFiles.index(raw))?;
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => {
-                _ := AtomicFile.mkdir(folder)?;
+                AtomicFile.mkdir(folder)?;
                 guard := Location.join(folder, ".lock")?;
                 Result.mapError(
                     e => Location.error(guard, show(e)),
@@ -99,7 +99,7 @@ lookup :: Location.Root -> RegistryUrl.Endpoint -> Async.Mutex(Dict.Map(Text, Di
             (Some(items)) => Ok(items),
             (None) => {
                 items := index(folder, endpoint, name, offline)?;
-                _ := Async.modify(saved, m => (Dict.insert(m, name, items), ()));
+                Async.modify(saved, m => (Dict.insert(m, name, items), ()));
                 Ok(items)
             },
         }(cached)?;

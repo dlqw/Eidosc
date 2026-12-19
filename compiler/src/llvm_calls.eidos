@@ -27,7 +27,7 @@ pub capture :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Ty.Type -> 
     Text
 ) -> usize -> Result(Ir.Error, Llvm.Code) {
     (ctx, at, code, dst, name, sig, held, args, n) => {
-        _ := Shape.ensure(at, "invalid partial application", n > 0 && isArrow(sig))?;
+        Shape.ensure(at, "invalid partial application", n > 0 && isArrow(sig))?;
         (init, entry) := require(code, Llvm.Adapter(name, sig, held, n));
         save(ctx, at, init, dst, entry, held, args)
     },

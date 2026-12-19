@@ -154,15 +154,15 @@ pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Val
                 )
             },
             ("Thread.sleepMillis") => {
-                _ := Thread.sleepMillis(Int.wrapCast(Value.index(a)));
+                Thread.sleepMillis(Int.wrapCast(Value.index(a)));
                 Ok(Value.unit())
             },
             ("Cpu.spinHint") => {
-                _ := Cpu.spinHint();
+                Cpu.spinHint();
                 Ok(Value.unit())
             },
             ("Cpu.memoryBarrier") => {
-                _ := Cpu.memoryBarrier();
+                Cpu.memoryBarrier();
                 Ok(Value.unit())
             },
             ("Clock.unixMillis") => Ok(Value.optional(Option.map(small, Clock.unixMillis()))),

@@ -29,7 +29,7 @@ pub store :: usize -> usize -> usize ->{IO} () {
     (_, 0, _) => (),
     (p, n, v) if (n >= 4 && p % 4 == 0) => Ram.putInt(p, Int.wrapCast(v)),
     (p, n, v) => {
-        _ := put(p, v);
+        put(p, v);
         store(p + 1, min(n, 4) - 1, v / 256)
     },
 }
@@ -72,24 +72,24 @@ invert :: usize -> usize -> usize ->{IO} () {
     (_, 0, _) => (),
     (p, n, carry) => {
         v := 255 - byte(p) + carry;
-        _ := put(p, v);
+        put(p, v);
         invert(p + 1, n - 1, v / 256)
     },
 }
 
 pub negate :: i32 -> usize ->{IO} () {
     (bits, p) => {
-        _ := invert(p, size(bits), 1);
+        invert(p, size(bits), 1);
         trim(bits, p)
     },
 }
 
 pub magnitude :: i32 -> usize ->{IO} bool {
     (bits, p) => {
-        _ := trim(bits, p);
+        trim(bits, p);
         match {
             (true) => {
-                _ := negate(bits, p);
+                negate(bits, p);
                 true
             },
             (false) => false,
@@ -127,7 +127,7 @@ shift :: i32 -> usize -> usize -> usize -> bool -> usize -> usize ->{IO} () {
                 (low + byte(p + j) * 256) * factor / 256
             },
         }(right);
-        _ := put(out + i, v);
+        put(out + i, v);
         shift(bits, p, out, i + 1, right, count, fill)
     },
 }

@@ -13,11 +13,11 @@ set :: usize -> usize -> usize ->{IO} () {
 pub init :: usize -> usize ->{IO} () {
     (p, 0) => Ram.putWord(p, 0),
     (p, v) => {
-        _ := set(p, 0, v);
+        set(p, 0, v);
         match {
             (0) => Ram.putWord(p, 1),
             (hi) => {
-                _ := set(p, 1, hi);
+                set(p, 1, hi);
                 Ram.putWord(p, 2)
             },
         }(v / 4294967296)
@@ -28,12 +28,12 @@ pub init :: usize -> usize ->{IO} () {
 multiply :: usize -> usize -> usize -> usize -> usize ->{IO} () {
     (_, i, n, _, 0) if (i == n) => (),
     (p, i, n, _, carry) if (i == n) => {
-        _ := set(p, n, carry);
+        set(p, n, carry);
         Ram.putWord(p, n + 1)
     },
     (p, i, n, f, carry) => {
         v := at(p, i) * f + carry;
-        _ := set(p, i, v);
+        set(p, i, v);
         multiply(p, i + 1, n, f, v / 4294967296)
     },
 }
@@ -46,7 +46,7 @@ pub times :: usize -> usize -> usize ->{IO} () {
 pub binary :: usize -> usize ->{IO} () {
     (_, 0) => (),
     (p, n) if (n >= 31) => {
-        _ := times(p, 2147483648, 0);
+        times(p, 2147483648, 0);
         binary(p, n - 31)
     },
     (p, n) => times(p, Int.shiftLeft(1, Int.wrapCast(n)), 0),
@@ -56,11 +56,11 @@ pub binary :: usize -> usize ->{IO} () {
 pub decimal :: usize -> usize ->{IO} () {
     (_, 0) => (),
     (p, n) if (n >= 9) => {
-        _ := times(p, 1000000000, 0);
+        times(p, 1000000000, 0);
         decimal(p, n - 9)
     },
     (p, n) => {
-        _ := times(p, 10, 0);
+        times(p, 10, 0);
         decimal(p, n - 1)
     },
 }
@@ -92,7 +92,7 @@ diff :: usize -> usize -> usize -> usize -> usize -> usize -> usize -> usize ->{
             (false) => 0,
         }(i < n);
         v := at(a, i) + 4294967296 - y - borrow;
-        _ := set(out, i, v);
+        set(out, i, v);
         next := match {
             (0) => used,
             (_) => i + 1,

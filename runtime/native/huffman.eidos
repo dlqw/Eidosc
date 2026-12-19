@@ -5,7 +5,7 @@ count :: usize -> usize -> usize ->{IO} () {
     (_, _, 0) => (),
     (tree, p, n) => {
         at := tree + 8 * Deflate.byte(p);
-        _ := Ram.putWord(at, Ram.word(at) + 1);
+        Ram.putWord(at, Ram.word(at) + 1);
         count(tree, p + 1, n - 1)
     },
 }
@@ -37,27 +37,27 @@ pub tables :: BitReader.Input -> usize -> bool ->{FFI, IO} Result((i32, usize), 
         _ := Bytes.memset(p + 144, 9, 112);
         _ := Bytes.memset(p + 256, 7, 24);
         _ := Bytes.memset(p + 288, 5, 32);
-        _ := build(p + 1024, p, 288, 0, false, false)?;
+        build(p + 1024, p, 288, 0, false, false)?;
         build(p + 2048, p + 288, 32, 0, false, false)
     },
     (src, p, false) => {
         lit := 257 + BitReader.bits(src, 5)?;
         dist := 1 + BitReader.bits(src, 5)?;
         n := 4 + BitReader.bits(src, 4)?;
-        _ := match {
+        match {
             (true) => Err((5, BitReader.last(src))),
             (false) => Ok(()),
         }(lit > 286)?;
         _ := Bytes.memset(p, 0, 19);
-        _ := lengths(src, p, n, 0)?;
-        _ := build(p + 3072, p, 19, BitReader.last(src), false, false)?;
-        _ := widths(src, p + 3072, p, lit + dist, 0)?;
-        _ := match {
+        lengths(src, p, n, 0)?;
+        build(p + 3072, p, 19, BitReader.last(src), false, false)?;
+        widths(src, p + 3072, p, lit + dist, 0)?;
+        match {
             (0) => Err((5, BitReader.last(src))),
             (_) => Ok(()),
         }(Ram.byte(p + 256))?;
         at := BitReader.last(src);
-        _ := build(p + 1024, p, lit, at, true, false)?;
+        build(p + 1024, p, lit, at, true, false)?;
         build(p + 2048, p + lit, dist, at, true, true)
     },
 }
@@ -67,7 +67,7 @@ prefix :: usize -> usize -> usize -> usize ->{IO} Option((usize, usize)) {
     (_, 16, free, total) => Some((free, total)),
     (tree, i, free, total) => {
         n := Ram.word(tree + 8 * i);
-        _ := Ram.putWord(tree + 128 + 8 * i, total);
+        Ram.putWord(tree + 128 + 8 * i, total);
         match {
             (true) => None,
             (false) => prefix(tree, i + 1, free * 2 - n, total + n),
@@ -79,12 +79,12 @@ prefix :: usize -> usize -> usize -> usize ->{IO} Option((usize, usize)) {
 write :: usize -> usize -> usize -> usize ->{IO} () {
     (_, _, n, i) if (n == i) => (),
     (tree, p, n, i) => {
-        _ := match {
+        match {
             (0) => (),
             (w) => {
                 at := tree + 128 + 8 * w;
                 slot := Ram.word(at);
-                _ := Ram.putHalf(tree + 256 + 2 * slot, Int.wrapCast(i));
+                Ram.putHalf(tree + 256 + 2 * slot, Int.wrapCast(i));
                 Ram.putWord(at, slot + 1)
             },
         }(Deflate.byte(p + i));
@@ -95,14 +95,14 @@ write :: usize -> usize -> usize -> usize ->{IO} () {
 build :: usize -> usize -> usize -> usize -> bool -> bool ->{FFI, IO} Result((i32, usize), ()) {
     (tree, p, n, at, single, empty) => {
         _ := Bytes.memset(tree, 0, 128);
-        _ := count(tree, p, n);
+        count(tree, p, n);
         (free, total) := Option.toResult((5, at), prefix(tree, 1, 1, 0))?;
         valid := free == 0 || (single && total == 1 && Ram.word(tree + 8) == 1) || (
             empty && total == 0
         );
         match {
             (true) => {
-                _ := write(tree, p, n, 0);
+                write(tree, p, n, 0);
                 Ok(())
             },
             (false) => Err((5, at)),
@@ -144,7 +144,7 @@ lengths :: BitReader.Input -> usize -> usize -> usize ->{IO} Result((i32, usize)
     (_, _, n, i) if (n == i) => Ok(()),
     (src, p, n, i) => {
         v := BitReader.bits(src, 3)?;
-        _ := Ram.putByte(p + order(i), Int.wrapCast(v));
+        Ram.putByte(p + order(i), Int.wrapCast(v));
         lengths(src, p, n, i + 1)
     },
 }

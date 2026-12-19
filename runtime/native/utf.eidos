@@ -73,7 +73,7 @@ pub eidos_rt_utf8 :: usize -> usize ->{IO} u32 {
 pub emit :: usize -> usize -> usize -> usize ->{FFI, IO} () {
     (_, _, _, 0) => (),
     (sink, put, p, n) => {
-        _ := send(sink, put, Int.wrapCast(Ram.byte(p)));
+        send(sink, put, Int.wrapCast(Ram.byte(p)));
         emit(sink, put, p + 1, n - 1)
     },
 }
@@ -81,15 +81,15 @@ pub emit :: usize -> usize -> usize -> usize ->{FFI, IO} () {
 pub emitScalar :: usize -> usize -> u32 ->{FFI} () {
     (sink, put, c) if (c < 128) => send(sink, put, c),
     (sink, put, c) => {
-        _ := match {
+        match {
             (_) if (c < 2048) => send(sink, put, 192 + c / 64),
             (_) if (c < 65536) => {
-                _ := send(sink, put, 224 + c / 4096);
+                send(sink, put, 224 + c / 4096);
                 send(sink, put, 128 + c / 64 % 64)
             },
             (_) => {
-                _ := send(sink, put, 240 + c / 262144);
-                _ := send(sink, put, 128 + c / 4096 % 64);
+                send(sink, put, 240 + c / 262144);
+                send(sink, put, 128 + c / 4096 % 64);
                 send(sink, put, 128 + c / 64 % 64)
             },
         }(c);
@@ -100,17 +100,17 @@ pub emitScalar :: usize -> usize -> u32 ->{FFI} () {
 @tailrec
 pub writeWide :: usize -> usize -> usize ->{IO} Option(usize) {
     (out, _, 0) => {
-        _ := Ram.putHalf(out, 0);
+        Ram.putHalf(out, 0);
         Some(out)
     },
     (out, p, n) => match {
         (Some((c, w))) if (c < 65536) => {
-            _ := Ram.putHalf(out, Int.wrapCast(c));
+            Ram.putHalf(out, Int.wrapCast(c));
             writeWide(out + 2, p + w, n - w)
         },
         (Some((c, w))) => {
-            _ := Ram.putHalf(out, Int.wrapCast(55296 + (c - 65536) / 1024));
-            _ := Ram.putHalf(out + 2, Int.wrapCast(56320 + (c - 65536) % 1024));
+            Ram.putHalf(out, Int.wrapCast(55296 + (c - 65536) / 1024));
+            Ram.putHalf(out + 2, Int.wrapCast(56320 + (c - 65536) % 1024));
             writeWide(out + 4, p + w, n - w)
         },
         (None) => None,
@@ -125,7 +125,7 @@ pub wide :: usize -> usize ->{FFI, IO} usize {
         (0) => 0,
         (out) => match {
             (None) => {
-                _ := Heap.release(out);
+                Heap.release(out);
                 0
             },
             (Some(_)) => out,
@@ -138,13 +138,13 @@ pub fromWide :: usize -> usize -> usize ->{FFI, IO} bool {
     (sink, put, p) => match {
         (0) => true,
         (c) if (c < 55296 || c > 57343) => {
-            _ := emitScalar(sink, put, Int.wrapCast(c));
+            emitScalar(sink, put, Int.wrapCast(c));
             fromWide(sink, put, p + 2)
         },
         (c) if (c <= 56319) => match {
             (low) if (low >= 56320 && low <= 57343) => {
                 scalarValue := 65536 + Int.wrapCast(c - 55296) * 1024 + Int.wrapCast(low - 56320);
-                _ := emitScalar(sink, put, scalarValue);
+                emitScalar(sink, put, scalarValue);
                 fromWide(sink, put, p + 4)
             },
             (_) => false,
@@ -159,7 +159,7 @@ pub terminated :: usize -> usize ->{FFI, IO} usize {
         (0) => 0,
         (out) => {
             _ := Bytes.memcpy(out, p, n);
-            _ := Ram.putByte(out + n, 0);
+            Ram.putByte(out + n, 0);
             out
         },
     }(Heap.allocate(n + 1)),
@@ -167,28 +167,28 @@ pub terminated :: usize -> usize ->{FFI, IO} usize {
 
 pub encode :: usize -> u32 ->{IO} usize {
     (p, c) if (c < 128) => {
-        _ := Ram.putByte(p, Int.wrapCast(c));
+        Ram.putByte(p, Int.wrapCast(c));
         p + 1
     },
     (p, c) => {
         q := match {
             (_) if (c < 2048) => {
-                _ := Ram.putByte(p, Int.wrapCast(192 + c / 64));
+                Ram.putByte(p, Int.wrapCast(192 + c / 64));
                 p + 1
             },
             (_) if (c < 65536) => {
-                _ := Ram.putByte(p, Int.wrapCast(224 + c / 4096));
-                _ := Ram.putByte(p + 1, Int.wrapCast(128 + c / 64 % 64));
+                Ram.putByte(p, Int.wrapCast(224 + c / 4096));
+                Ram.putByte(p + 1, Int.wrapCast(128 + c / 64 % 64));
                 p + 2
             },
             (_) => {
-                _ := Ram.putByte(p, Int.wrapCast(240 + c / 262144));
-                _ := Ram.putByte(p + 1, Int.wrapCast(128 + c / 4096 % 64));
-                _ := Ram.putByte(p + 2, Int.wrapCast(128 + c / 64 % 64));
+                Ram.putByte(p, Int.wrapCast(240 + c / 262144));
+                Ram.putByte(p + 1, Int.wrapCast(128 + c / 4096 % 64));
+                Ram.putByte(p + 2, Int.wrapCast(128 + c / 64 % 64));
                 p + 3
             },
         }(c);
-        _ := Ram.putByte(q, Int.wrapCast(128 + c % 64));
+        Ram.putByte(q, Int.wrapCast(128 + c % 64));
         q + 1
     },
 }

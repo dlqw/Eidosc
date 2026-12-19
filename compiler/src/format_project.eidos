@@ -61,7 +61,7 @@ verify :: Edit ->{IO} Result(Text, ()) {
 
 permissions :: Text -> AtomicFile.Stage ->{IO} Result(Text, ()) {
     (file, AtomicFile.Stage(_, temp, path)) => {
-        _ := Result.mapError(info(file), File.prepareEdit(path, temp))?;
+        Result.mapError(info(file), File.prepareEdit(path, temp))?;
         Result.mapError(e => Location.error(file, show(e)), File.sync(temp))
     },
 }
@@ -143,7 +143,7 @@ run :: Array(Project.Unit) -> Text ->{IO} Result(Text, (Text, u8)) {
             ("--check") if (Array.size(edits) > 0) => Ok((lines, 1)),
             ("--check") => Ok((lines, 0)),
             (_) => {
-                _ := write(edits, 0, [])?;
+                write(edits, 0, [])?;
                 Ok((lines, 0))
             },
         }(mode)
@@ -162,7 +162,7 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
                     Project.load(file, false, false, Array.size(offline) > 0)
                 )?;
                 (out, code) := Result.mapError(Driver.Failure(1), run(Project.files(project), mode))?;
-                _ := Driver.output(out)?;
+                Driver.output(out)?;
                 Ok(code)
             },
             (false) => Err(

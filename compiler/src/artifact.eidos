@@ -35,7 +35,7 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
             first := capture(opt, ["--version"], probe)?;
             second := capture(llc, ["--version"], probe)?;
             search := Targets.setting("PATH", "")?;
-            parts := ["eidos-opt-llc-v1", "1.1.0", search, opt, first, llc, second];
+            parts := ["eidos-opt-llc-v1", "1.2.0", search, opt, first, llc, second];
             input := fold(Digest.addText, [], Items.concat(parts, options));
             key := Digest.hash(Digest.addText(input, source));
             root := match {
@@ -62,7 +62,7 @@ pub restore :: Cache -> Text ->{IO} Result(Driver.Failure, bool) {
             match {
                 (false) => Ok(false),
                 (true) => {
-                    _ := mapError(
+                    mapError(
                         e => Driver.Failure(1, Location.error(out, show(e))),
                         File.writeAllBytes(out, payload)
                     )?;
@@ -78,12 +78,8 @@ publish :: Cache -> Text ->{IO} Result(Text, ()) {
     (Disabled(_), _) => Ok(()),
     (Entry(root, path, key, inputs), object) => {
         data := mapError(e => Location.error(object, show(e)), File.readAllBytes(object))?;
-        _ := AtomicFile.mkdir(root)?;
-        _ := AtomicFile.protect(
-            inputs,
-            path,
-            "refusing to overwrite a project input with a cache entry"
-        )?;
+        AtomicFile.mkdir(root)?;
+        AtomicFile.protect(inputs, path, "refusing to overwrite a project input with a cache entry")?;
         AtomicFile.write(path, Items.concat(digest(key, data), data))
     },
 }
@@ -94,7 +90,7 @@ pub finish :: Cache -> Text -> bool -> bool ->{IO} Result(Driver.Failure, ()) {
             (Disabled(reason)) => Ok(reason),
             (_) if (hit) => Ok("hit"),
             (_) => {
-                _ := mapError(Driver.Failure(1), publish(cache, object))?;
+                mapError(Driver.Failure(1), publish(cache, object))?;
                 Ok("miss")
             },
         }(cache)?;

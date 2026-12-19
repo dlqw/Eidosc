@@ -189,7 +189,7 @@ discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Contex
     (Context(p, storage, table, tags), seen, Cons(raw, rest)) => {
         ctx := Context(p, storage, table, tags);
         t := physical(ctx, raw);
-        _ := Storage.check(0, t)?;
+        Storage.check(0, t)?;
         k := Adapters.key(t);
         match {
             (true) => discover(ctx, seen, rest),

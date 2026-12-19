@@ -32,7 +32,7 @@ pub eidos_rt_matches :: usize -> usize -> usize -> usize -> u32 ->{FFI, IO} u32 
 pieces :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
     (pat, size, p, end, sink, put) => {
         at := search(pat, size, p, end);
-        _ := Grapheme.emit(sink, put, p, at - p);
+        Grapheme.emit(sink, put, p, at - p);
         match {
             (true) => (),
             (false) => pieces(pat, size, at + size, end, sink, put),
@@ -49,7 +49,7 @@ lines :: usize -> usize -> usize -> usize ->{FFI, IO} () {
             (true) => at - p - 1,
             (false) => at - p,
         }(at < end && at > p && Ram.byte(at - 1) == 13);
-        _ := Grapheme.emit(sink, put, p, len);
+        Grapheme.emit(sink, put, p, len);
         match {
             (true) => (),
             (false) => lines(at + 1, end, sink, put),
@@ -62,7 +62,7 @@ scalars :: usize -> usize -> usize -> usize ->{FFI, IO} () {
     (p, 0, sink, put) => Grapheme.emit(sink, put, p, 0),
     (p, n, sink, put) => match {
         (Some((_, w))) => {
-            _ := Grapheme.emit(sink, put, p, w);
+            Grapheme.emit(sink, put, p, w);
             scalars(p + w, n - w, sink, put)
         },
         (None) => Os.stop(134),
@@ -74,7 +74,7 @@ pub eidos_rt_split :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI,
     (0, 1, p, n, sink, put) => Grapheme.split(sink, put, p, n),
     (0, _, p, n, sink, put) => lines(p, p + n, sink, put),
     (_, 0, p, n, sink, put) => {
-        _ := Grapheme.emit(sink, put, p, 0);
+        Grapheme.emit(sink, put, p, 0);
         scalars(p, n, sink, put)
     },
     (pat, size, p, n, sink, put) => pieces(pat, size, p, p + n, sink, put),
@@ -98,7 +98,7 @@ pub eidos_rt_scalars :: usize -> usize ->{IO} usize {
 @tailrec
 trim :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
     (_, 0, start, stop, size) => {
-        _ := Ram.putWord(size, stop - start);
+        Ram.putWord(size, stop - start);
         start
     },
     (p, n, start, stop, size) => {
@@ -193,7 +193,7 @@ hex :: usize -> usize -> u32 -> u32 ->{FFI} () {
     (sink, put, c, unit) if (c < unit) => hex(sink, put, c, unit / 16),
     (sink, put, c, unit) => {
         d := c / unit % 16;
-        _ := Utf.send(
+        Utf.send(
             sink,
             put,
             match {
@@ -207,7 +207,7 @@ hex :: usize -> usize -> u32 -> u32 ->{FFI} () {
 
 escaped :: usize -> usize -> u32 ->{FFI} () {
     (sink, put, v) => {
-        _ := Utf.send(sink, put, 92);
+        Utf.send(sink, put, 92);
         Utf.send(sink, put, v)
     },
 }
@@ -222,9 +222,9 @@ writeScalar :: usize -> usize -> u32 ->{FFI, IO} () {
     (s, f, c) => match {
         (true) => Utf.emitScalar(s, f, c),
         (false) => {
-            _ := escaped(s, f, 117);
-            _ := Utf.send(s, f, 123);
-            _ := hex(s, f, c, 1048576);
+            escaped(s, f, 117);
+            Utf.send(s, f, 123);
+            hex(s, f, c, 1048576);
             Utf.send(s, f, 125)
         },
     }(Int.bitAnd(Grapheme.properties(c), 262144) == 0),
@@ -235,7 +235,7 @@ writeText :: usize -> usize -> usize -> usize ->{FFI, IO} () {
     (s, f, _, 0) => Utf.send(s, f, 34),
     (s, f, p, n) => match {
         (Some((c, w))) => {
-            _ := writeScalar(s, f, c);
+            writeScalar(s, f, c);
             writeText(s, f, p + w, n - w)
         },
         (None) => Os.stop(134),
@@ -245,7 +245,7 @@ writeText :: usize -> usize -> usize -> usize ->{FFI, IO} () {
 @export
 pub eidos_rt_text :: usize -> usize -> usize -> usize ->{FFI, IO} () {
     (s, f, p, n) => {
-        _ := Utf.send(s, f, 34);
+        Utf.send(s, f, 34);
         writeText(s, f, p, n)
     },
 }

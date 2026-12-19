@@ -178,12 +178,12 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             inputs.append(output)
         )?;
         hit := Artifact.restore(cache, obj)?;
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => {
-                _ := write(ll, source)?;
-                _ := Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
-                _ := match {
+                write(ll, source)?;
+                Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
+                match {
                     (true) => Remarks.write(report),
                     (false) => Ok(()),
                 }(vector)?;
@@ -193,8 +193,8 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
                 }(kind)
             },
         }(hit)?;
-        _ := SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
-        _ := finish(
+        SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
+        finish(
             Options(target, kind, output, links, flags, inputs),
             Files(dir, ll, bc, obj, rt),
             source,
@@ -225,7 +225,7 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
             (Library) => {
                 archive := Targets.setting("LLVM_AR", "llvm-ar")?;
                 library := concat([dir, "/module.a"]);
-                _ := match {
+                match {
                     (Some(data)) if (
                         flags.contains("--entry") && flags.contains("--freestanding") == false
                     ) => Hosted.archive(target, data, archive, library, obj, rt),
@@ -236,7 +236,7 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
             (Executable) => {
                 data := Option.toResult(Driver.Failure(1, "missing runtime manifest"), bundle)?;
                 bytes := Targets.object(data, target, true)?;
-                _ := mapError(
+                mapError(
                     e => Driver.Failure(1, Location.error(rt, show(e))),
                     File.writeAllBytes(rt, bytes)
                 )?;
@@ -270,7 +270,7 @@ pub writeUnit :: Options -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bun
     (Options(_, Llvm, path, _, flags, _), (source, needs), _) if (
         isEmpty(needs) && flags.contains("--vector-report") == false
     ) => {
-        _ := write(path, source)?;
+        write(path, source)?;
         Artifact.finish(Artifact.Disabled("disabled"), "", false, flags.contains("--cache-stats"))
     },
     (Options(target, kind, path, links, flags, inputs), source, bundle) => {
@@ -278,7 +278,7 @@ pub writeUnit :: Options -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bun
         files := temporary(dest)?;
         built := build(Options(target, kind, dest, links, flags, inputs), files, source, bundle);
         removed := cleanup(files);
-        _ := built?;
+        built?;
         removed
     },
 }
@@ -320,7 +320,7 @@ pub run :: Targets.Target -> (Text, Array(SimdSource.Need)) -> Targets.Bundle ->
         _ := File.remove(concat([dir, "/run.pdb"]));
         removed := Directory.removeEmpty(dir);
         status := result?;
-        _ := mapError(e => Driver.Failure(1, Location.error(dir, show(e))), removed)?;
+        mapError(e => Driver.Failure(1, Location.error(dir, show(e))), removed)?;
         Ok(status)
     },
 }

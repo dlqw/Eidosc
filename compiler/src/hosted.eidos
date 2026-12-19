@@ -28,7 +28,7 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
 ) {
     (target, output, obj, rt, files, name, debug) => {
         driver := Targets.setting("CLANG", "clang")?;
-        _ := adapt(target, rt)?;
+        adapt(target, rt)?;
         args := [
             Text.concat(["--target=", Targets.triple(target)]),
             "-fuse-ld=lld",
@@ -73,11 +73,11 @@ pub archive :: Targets.Target -> Targets.Bundle -> Text -> Text -> Text -> Text 
 ) {
     (target, bundle, tool, archivePath, obj, rt) => {
         bytes := Targets.object(bundle, target, true)?;
-        _ := Result.mapError(
+        Result.mapError(
             e => Driver.Failure(1, Location.error(rt, show(e))),
             File.writeAllBytes(rt, bytes)
         )?;
-        _ := adapt(target, rt)?;
+        adapt(target, rt)?;
         Driver.tool(tool, ["rcsD", archivePath, obj, rt])
     },
 }

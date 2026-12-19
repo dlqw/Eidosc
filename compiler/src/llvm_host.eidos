@@ -34,7 +34,7 @@ addressLiteral :: Tree.Node -> Text {
 
 pub address :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llvm.Code) {
     (f, code, node) => {
-        _ := Shape.ensure(
+        Shape.ensure(
             start(node),
             "native storage requires freestanding LLVM",
             Llvm.freestanding(context(f))
@@ -60,7 +60,7 @@ pub address :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Ll
             (false) => Ok(source),
         }(Llvm.runtimeImage(context(f)) && startsWith("eidos_data_", label))?;
         marker := concat(["address:", label]);
-        _ := Shape.ensure(
+        Shape.ensure(
             start(node),
             concat(["duplicate symbol ", label]),
             Llvm.known(code, label) == false || Llvm.known(code, marker)
@@ -93,10 +93,10 @@ pub provide :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Err
         sym := Option.toResult(Ir.Invalid(0, "missing service"), Catalog.get(Llvm.world(ctx), key))?;
         node := Catalog.node(sym);
         at := Tree.start(node);
-        _ := Shape.ensure(at, "host services require freestanding LLVM", Llvm.freestanding(ctx))?;
+        Shape.ensure(at, "host services require freestanding LLVM", Llvm.freestanding(ctx))?;
         service := Array.get(Boundary.args(node, "host"), 0) orelse "";
         label := concat(["eidos_host_", service]);
-        _ := Shape.ensure(
+        Shape.ensure(
             at,
             concat(["duplicate host service ", label]),
             Llvm.known(code, label) == false
@@ -179,7 +179,7 @@ pub wrappers :: Dict.Map(Text, Text) -> Text -> Text {
 
 pub startup :: Targets.Target -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (target, code) => {
-        _ := Array.tryForEach(
+        Array.tryForEach(
             name => Shape.ensure(
                 0,
                 concat(["missing runtime service ", name]),
@@ -300,7 +300,7 @@ table :: LlvmAbi.Function -> Text -> Result(Ir.Error, Text) {
         )?;
         data := bytes(Text.trim(raw));
         n := size(data);
-        _ := Shape.ensure(
+        Shape.ensure(
             0,
             "invalid runtime table",
             n > 0 && n % 2 == 0 && Array.all(

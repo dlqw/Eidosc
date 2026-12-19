@@ -271,7 +271,7 @@ rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> Array((usiz
                 )?;
                 match {
                     (Plan(_, units, edits)) => {
-                        _ := check(idx, snapshot, units)?;
+                        check(idx, snapshot, units)?;
                         Ok(workspace(docs, edits))
                     },
                 }(proposed)

@@ -132,7 +132,7 @@ prefix :: RustTypes.Context -> usize -> Text -> Array(Ty.Type) -> Array(Text) ->
         },
         (_, _) => {
             (c, n, _) := Dispatch.resolve(world(ctx), at, k, Ty.function(held, t))?;
-            _ := Shape.ensure(at, "invalid polymorphic prefix", n > size(names))?;
+            Shape.ensure(at, "invalid polymorphic prefix", n > size(names))?;
             (params, _, _) := Ty.split(t, n - size(names));
             curry(ctx, at, Function(c), names, params)
         },
@@ -147,7 +147,7 @@ pub partial :: RustTypes.Context -> usize -> Ir.Callee -> Array(Text) -> Result(
             (true) => prefix(ctx, at, k, held, names, t),
             (false) => {
                 (_, n, _) := Dispatch.resolve(world(ctx), at, k, sig)?;
-                _ := Shape.ensure(at, "invalid captured argument count", n >= size(args))?;
+                Shape.ensure(at, "invalid captured argument count", n >= size(args))?;
                 (params, _, _) := Ty.split(t, n - size(args));
                 curry(ctx, at, Function(Ir.Callee(k, sig, mode)), names, params)
             },

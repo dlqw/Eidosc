@@ -68,7 +68,7 @@ report :: () -> Driver.Failure ->{IO} () {
 pub lower :: Groups.Checked ->{IO} Result(Driver.Failure, Ir.Module) {
     (checked) => {
         ir := Lower.build(checked)?;
-        _ := Array.foldLeft(report, (), collect(checked));
+        Array.foldLeft(report, (), collect(checked));
         Ok(ir)
     },
 }

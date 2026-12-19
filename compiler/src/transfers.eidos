@@ -87,11 +87,11 @@ terminate :: Ir.Body -> Dict.Map(usize, State) -> State -> Ir.End -> Result(
 ) {
     (body, _, _, Ir.Unset) => Err(bad(body, "missing terminator")),
     (body, pending, state, Ir.Fail) => {
-        _ := finish(start(body), state)?;
+        finish(start(body), state)?;
         Ok(pending)
     },
     (body, pending, state, Ir.Return(value)) => {
-        _ := finish(start(body), useValue(start(body), state, value)?)?;
+        finish(start(body), useValue(start(body), state, value)?)?;
         Ok(pending)
     },
     (body, pending, state, Ir.Jump(edge)) => send(body, pending, clear(state), edge),

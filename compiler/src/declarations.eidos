@@ -86,7 +86,7 @@ variant :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
                     ("(") => list(field, ")", advance(after)),
                     (_) => Ok(([], after)),
                 }(peek(after))?;
-                _ := fieldNames(fields, 0, [])?;
+                fieldNames(fields, 0, [])?;
                 Ok((make(Tree.Variant, p, rest, label, fields), rest))
             },
         }(upper(label))

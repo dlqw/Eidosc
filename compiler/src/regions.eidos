@@ -128,7 +128,7 @@ children :: Context -> Array(Tree.Node) -> Result(Driver.Failure, ()) {
 
 statement :: Context -> Tree.Node -> Result(Driver.Failure, Context) {
     (ctx, node) => {
-        _ := visit(ctx, node)?;
+        visit(ctx, node)?;
         match {
             (Tree.Let) => Ok(shadow(ctx, Kind.child(node, 0))),
             (_) => Ok(ctx),
@@ -316,18 +316,18 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
             parts(Kind.child(node, 1))
         )
     ) => {
-        _ := visit(ctx, Kind.child(node, 2))?;
+        visit(ctx, Kind.child(node, 2))?;
         children(ctx, parts(Kind.child(node, 1)))
     },
     (ctx, node, name) => {
         args := drop(1, parts(node));
-        _ := permission(ctx, Kind.child(node, 0), name)?;
+        permission(ctx, Kind.child(node, 0), name)?;
         match {
             (Some((cap, n)), _) if (size(args) == n + 1) => {
                 init := take(n, args);
-                _ := match {
+                match {
                     ("Net.withAccepted") => {
-                        _ := require(ctx, Listener, Kind.child(node, 1))?;
+                        require(ctx, Listener, Kind.child(node, 1))?;
                         children(ctx, drop(1, init))
                     },
                     (_) => children(ctx, init),
@@ -336,7 +336,7 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
             },
             (_, Some((cap, n))) if (size(args) == n + 1) => {
                 handle := Kind.child(node, 1);
-                _ := match {
+                match {
                     (true) => Ok(()),
                     (false) => require(ctx, cap, handle),
                 }(cap == Block && n == 1 && parameter(ctx, handle))?;
@@ -346,8 +346,8 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                 ) == Tree.Lambda && all(x => size(parts(Kind.child(x, 0))) == 2, parts(reducer));
                 match {
                     (true) => {
-                        _ := visit(ctx, Kind.child(node, 2))?;
-                        _ := visit(ctx, Kind.child(node, 4))?;
+                        visit(ctx, Kind.child(node, 2))?;
+                        visit(ctx, Kind.child(node, 4))?;
                         children(ctx, parts(reducer))
                     },
                     (false) => children(ctx, drop(1, args)),

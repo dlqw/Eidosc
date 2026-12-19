@@ -409,7 +409,7 @@ compile :: Catalog.World -> Dict.Map(Text, Ir.Body) -> (Text, Typed.Definition) 
 ) {
     (world, bodies, (name, d)) => {
         signature := Typed.signature(d);
-        _ := match {
+        match {
             (true) if (
                 isEmpty(Ty.parameters(signature)) == false || isEmpty(Ty.variables(signature)) == false
             ) => Err(
