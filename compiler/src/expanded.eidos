@@ -107,6 +107,7 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
             (Tree.Tuple) => tuple(xs),
             (Tree.ArrayLiteral) => group("[", xs, "]"),
             (Tree.Lambda) => group("match { ", xs, " }"),
+            (Tree.Let) if (name == ";") => b,
             (Tree.Let) => concat([a, " := ", value(xs, size(xs) - 1)]),
             (Tree.Branch) if (size(xs) == 3) => concat([a, " if (", b, ") => ", value(xs, 2)]),
             (Tree.Branch) => concat([a, " => ", b]),

@@ -123,6 +123,8 @@ visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
         env := Anchors(words, items);
         parts := Tree.parts(node);
         match {
+            (Tree.Let) if (Tree.value(node) == ";") => visit(env, parent, rows, Kind.child(node, 1)),
+            (Tree.Tuple) if (Tree.start(node) == Tree.end(node)) => rows,
             (f) if (
                 f == Tree.ArgumentList || f == Tree.Public || f == Tree.Opaque || f == Tree.SyntaxError || f == Tree.BindingType || f == Tree.Bind || f == Tree.TuplePattern || f == Tree.Constructor || f == Tree.PatternLiteral
             ) => rows,

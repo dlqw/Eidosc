@@ -136,6 +136,11 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
 ) {
+    (first, p, items) if (peek(p) == "}") => {
+        rest := advance(p);
+        unit := make(Tree.Tuple, p, p, "", []);
+        Ok((make(Tree.Block, first, rest, "", items.append(unit)), rest))
+    },
     (first, p, items) => match {
         (Some((pat, op))) => {
             (prefix, rhs) := match {
@@ -153,8 +158,19 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
         },
         (None) => {
             (body, close) := expression(p)?;
-            rest := expect(close, "}")?;
-            Ok((make(Tree.Block, first, rest, "", items.append(body)), rest))
+            match {
+                (";") => {
+                    // Preserve the source distinction until inference has finished.
+                    next := advance(close);
+                    wild := make(Tree.Bind, p, p, "_", []);
+                    stmt := make(Tree.Let, p, next, ";", [wild, body]);
+                    statements(first, next, items.append(stmt))
+                },
+                (_) => {
+                    rest := expect(close, "}")?;
+                    Ok((make(Tree.Block, first, rest, "", items.append(body)), rest))
+                },
+            }(peek(close))
         },
     }(binding(p)),
 }

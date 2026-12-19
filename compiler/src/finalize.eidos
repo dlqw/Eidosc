@@ -58,6 +58,24 @@ verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Typ
             ),
         }(Items.subset(Ty.variables(value), known))
     },
+    // A semicolon checks the inferred result. It never supplies a type hint.
+    (scope, s, _, unique, out, Typing.UnitStatement(node, t)) => match {
+        (ty) if (ty == Ty.unit()) => Ok(out),
+        (ty) => Err(
+            Typing.fail(
+                scope,
+                node,
+                "E306",
+                Text.concat(
+                    [
+                        "expression statement requires (), found ",
+                        Ty.render(ty),
+                        ". Use _ := expr; to discard a value explicitly"
+                    ]
+                )
+            )
+        ),
+    }(resolved(s, unique, t)),
     (scope, s, _, _, out, Typing.Propagated(node, t)) => match {
         (root) if (root == "Option" || root == "Result") => Ok(out),
         (_) => Err(Typing.fail(scope, node, "E305", "? requires Option or Result")),

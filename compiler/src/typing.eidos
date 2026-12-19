@@ -5,6 +5,7 @@ pub Fact :: union {
     Unreachable(usize),
     EmptyArray(Tree.Node, Ty.Type),
     Propagated(Tree.Node, Ty.Type),
+    UnitStatement(Tree.Node, Ty.Type),
     Instance(usize, Ty.Type),
     Explicit(Ty.Type, Ty.Type),
     Expansion(usize, Tree.Node, Expand.Budget),

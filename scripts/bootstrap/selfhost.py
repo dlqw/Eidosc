@@ -150,26 +150,28 @@ def build(folder, metadata, compiler, target, label):
     return path, record
 
 
-def bridge(folder, metadata, compiler, revision):
+def bridge(folder, metadata, compiler, revision, index=1):
     """Use an older syntax snapshot to teach a verified SDK the current grammar."""
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
         cwd=ROOT, text=True).strip()
     archive = subprocess.check_output(
         ["git", "archive", "--format=zip", commit, "compiler/Eidos.toml",
-         "compiler/Eidos.lock", "compiler/src"], cwd=ROOT)
-    stage = folder / "bridge"
+         "compiler/Eidos.lock", "compiler/src", "runtime/native", "stdlib"], cwd=ROOT)
+    stage = folder / ("bridge" if index == 1 else f"bridge-{index}")
     target = stage / "inputs"
-    # Keep the same tools, runtime sources and library as the real build.
-    # Replace only the compiler sources, in a separate immutable snapshot.
-    shutil.copytree(folder / "inputs", target, ignore=lambda p, _: ["compiler"]
+    # The runtime and library can already use syntax absent from this seed.
+    # Keep the build tools and fixtures fixed across all snapshots.
+    shutil.copytree(folder / "inputs", target, ignore=lambda p, _: ["compiler", "runtime", "stdlib"]
                     if Path(p) == folder / "inputs" else [])
     with zipfile.ZipFile(io.BytesIO(archive)) as files:
         for entry in files.infolist():
-            if entry.filename in ("compiler/Eidos.toml", "compiler/Eidos.lock") or (
-                    entry.filename.startswith("compiler/src/") and entry.filename.endswith(".eidos")):
+            path = entry.filename
+            if (path in ("compiler/Eidos.toml", "compiler/Eidos.lock") or
+                    (path.startswith(("compiler/src/", "stdlib/")) and path.endswith(".eidos")) or
+                    (path.startswith("runtime/native/") and path.endswith((".eidos", ".toml", ".lock", ".hex")))):
                 files.extract(entry, target)
-    previous = dict(metadata["previous"], source_commit=commit)
+    previous = {BINARY: digest(compiler), "source_commit": commit}
     inputs = snapshot(stage, previous, metadata["tools"], load(folder / "expected.json"))
     seed, record = build(stage, inputs, compiler, WINDOWS, "win64")
     require_equal("bridge input integrity", inputs["inputs"], inventory(target))
@@ -194,8 +196,8 @@ def check(folder, metadata, compiler, label, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", action="store_true", help="start from a verified Windows Eidos SDK")
-    parser.add_argument("--bridge", metavar="COMMIT",
-                        help="first build this compatible compiler revision with an older SDK")
+    parser.add_argument("--bridge", metavar="COMMIT", action="append", default=[],
+                        help="build compatible compiler revisions in order (repeat for each step)")
     parser.add_argument("verified", type=Path, help="unpacked SDK with --sdk, otherwise rebuild.py output")
     parser.add_argument("output", type=Path, help="new directory for the clean-room tests")
     args = parser.parse_args()
@@ -208,8 +210,8 @@ def main():
     if args.sdk:
         metadata = prepare_sdk(previous, folder)
         verified = previous / BINARY
-        if args.bridge:
-            verified = bridge(folder, metadata, verified, args.bridge)
+        for index, revision in enumerate(args.bridge, 1):
+            verified = bridge(folder, metadata, verified, revision, index)
     else:
         metadata = prepare(previous, folder)
         verified = previous / "stage2.exe"

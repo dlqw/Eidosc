@@ -475,7 +475,11 @@ binding :: (Typing.Scope, Typing.State) -> Tree.Node -> Result(
                 Ok((mapError(report(scope, body), constrained)?, hint))
             },
         }(hint)?;
-        (inner, bound) := Patterns.bind(scope, checked, node, [pattern], [t])?;
+        pending := match {
+            (";") => note(checked, Typing.UnitStatement(body, t)),
+            (_) => checked,
+        }(Tree.value(node));
+        (inner, bound) := Patterns.bind(scope, pending, node, [pattern], [t])?;
         Ok(generalize(scope, inner, bound, pattern, start))
     },
 }
