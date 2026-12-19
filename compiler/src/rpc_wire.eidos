@@ -82,7 +82,7 @@ register :: Inbox -> Rpc.Message ->{IO} bool {
                 match {
                     (true) => (Dict.insert(m, key, true), ()),
                     (false) => (m, ()),
-                }(Dict.contains(m, key))
+                }(m.contains(key))
             }
         );
         false

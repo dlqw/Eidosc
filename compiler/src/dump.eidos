@@ -1,3 +1,4 @@
+use Ir.blocks;
 use Text.{concat, join};
 
 register :: usize -> Text {

@@ -11,7 +11,7 @@ walk :: Dict.Map(Text, Array(Text)) -> List(Step) -> Dict.Map(Text, bool) -> Arr
 ) {
     (_, Nil, seen, order) => (seen, order),
     (edges, Cons(Leave(key), rest), seen, order) => walk(edges, rest, seen, order.append(key)),
-    (edges, Cons(Enter(key), rest), seen, order) if (Dict.contains(seen, key)) => walk(
+    (edges, Cons(Enter(key), rest), seen, order) if (seen.contains(key)) => walk(
         edges,
         rest,
         seen,
@@ -36,7 +36,7 @@ group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text)
     Dict.Map(Text, bool),
     Array(Array(Text))
 ) {
-    (_, (seen, result), key) if (Dict.contains(seen, key)) => (seen, result),
+    (_, (seen, result), key) if (seen.contains(key)) => (seen, result),
     (edges, (seen, result), key) => {
         (next, items) := walk(edges, Cons(Enter(key), Nil), seen, []);
         (next, result.append(Array.sort(items)))

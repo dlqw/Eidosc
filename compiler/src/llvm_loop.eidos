@@ -1,7 +1,5 @@
 use Llvm.{emit, line, loans, physical, require, ty};
-
 use LlvmAbi.{close, context, create, open};
-
 use Text.{concat, join};
 
 // Map and fold consume each element. Filter lends a copy to the
@@ -125,7 +123,7 @@ pub direct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Ir.Callee -> Array(Ir
         name := match {
             (true) => concat([key, ".borrow"]),
             (false) => key,
-        }(Text.startsWith("#list.", key) && isEmpty(NativeLoans.call(Llvm.info(f), d)) == false);
+        }(startsWith("#list.", key) && isEmpty(NativeLoans.call(Llvm.info(f), d)) == false);
         (next, symbol) := require(
             ready,
             Llvm.Reducer(
@@ -174,7 +172,7 @@ pub specialized :: Llvm.Context -> Llvm.Code -> Text -> Text -> Text -> Array(Ty
         callback := Known(target, captures, view);
         init := open(f, code);
         end := match {
-            (_) if (Text.startsWith("#list.", k)) => LlvmList.emit(f, init, callback),
+            (_) if (startsWith("#list.", k)) => LlvmList.emit(f, init, callback),
             (true) => reduction(f, init, callback),
             (false) => transformWith(f, init, callback),
         }(k == "fold" || k == "#fold.range")?;
@@ -363,7 +361,7 @@ pub transform :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 transformWith :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.Code) {
     (f, code, target) => {
         ctx := context(f);
-        range := Text.endsWith(".range", LlvmAbi.name(f));
+        range := endsWith(".range", LlvmAbi.name(f));
         keep := Text.contains("filter", LlvmAbi.name(f));
         src := match {
             (true) => Ok(Ty.Name("i32")),

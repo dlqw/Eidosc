@@ -100,7 +100,7 @@ unique :: (Set.Set(Text), Array(Tree.Node)) -> Tree.Node -> (Set.Set(Text), Arra
         match {
             (true) => (seen, xs),
             (false) => (Set.insert(seen, key), xs.append(item)),
-        }(Set.contains(seen, key))
+        }(seen.contains(key))
     },
 }
 

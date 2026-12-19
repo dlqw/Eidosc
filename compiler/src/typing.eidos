@@ -179,7 +179,8 @@ pub literal :: State -> Tree.Node -> (State, Ty.Type) {
 
 pub numbers :: Scope -> usize -> State -> Result(Driver.Failure, State) {
     (scope, start, State(s, b, n, e, f)) => {
-        result := Array.tryFold(Numbers.finish(decl(scope)), s, Array.drop(start, n))?;
+        refined := fold(Constraints.refine(world(scope)), s, b);
+        result := Array.tryFold(Numbers.finish(decl(scope)), refined, Array.drop(start, n))?;
         Ok(State(result, b, Array.take(start, n), e, f))
     },
 }

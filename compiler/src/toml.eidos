@@ -108,7 +108,7 @@ quoted :: Array(u8) -> usize -> u8 -> bool -> Array(u8) -> Result(Text, (Text, u
         (c) if (c == q && multiline == false) => Ok((fromBytes(out) orelse "", i + 1)),
         (c) if (c == q && byte(xs, i + 1) == q && byte(xs, i + 2) == q) => match {
             (true) if (byte(xs, i + 4) == q) => Ok(
-                (fromBytes(Array.append(out.append(q), q)) orelse "", i + 5)
+                (fromBytes(out.append(q).append(q)) orelse "", i + 5)
             ),
             (true) => Ok((fromBytes(out.append(q)) orelse "", i + 4)),
             (false) => Ok((fromBytes(out) orelse "", i + 3)),

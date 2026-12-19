@@ -1,7 +1,5 @@
 use Array.{drop, tryFold, tryMap};
-
 use Library.{fault, origin};
-
 use Tree.{form, value};
 
 pub Program :: union { Program(Names.Index, Array(Library.Decl), Expand.Pass) }
@@ -68,7 +66,7 @@ meta :: Names.Index -> Library.Decl -> Names.Space -> Text -> Option((Text, Name
         suffix := match {
             (true) => Text.slice(name, 11, Text.byteLength(name)) orelse "",
             (false) => name,
-        }(Text.startsWith("Reflection.", name));
+        }(startsWith("Reflection.", name));
         key := Project.qualify("#reflection", suffix);
         ordinary := Imports.lookup(index, space, decl, name);
         match {
@@ -84,7 +82,7 @@ lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
 }
 
 resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failure, Text) {
-    (Scope(index, d, _, _), node, Names.Value, _) if (Text.startsWith("::", value(node))) => {
+    (Scope(index, d, _, _), node, Names.Value, _) if (startsWith("::", value(node))) => {
         name := Expand.key(value(node));
         match {
             (Some(symbol)) => Names.access(d, node, Names.Value, false, name, symbol),
@@ -175,7 +173,7 @@ bind :: Scope -> Tree.Node -> Scope {
 }
 
 first :: Tree.Node -> Tree.Node {
-    (node) => Array.get(Tree.parts(node), 0) orelse node,
+    (node) => Tree.parts(node).at(0) orelse node,
 }
 
 statement :: (Scope, Array(Tree.Node)) -> Tree.Node -> Result(

@@ -1,5 +1,4 @@
 use Llvm.{failure, line, require};
-
 use LlvmAbi.{close, context, create, input, open, ret};
 
 display :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
@@ -116,7 +115,7 @@ pub requiresOs :: Text -> bool {
     (key) => LlvmSystem.handles(key) || LlvmSystem.action(key) != None || Text.startsWith(
         "File.",
         key
-    ) || Text.startsWith("Console.", key) || Text.startsWith("Async.", key) || key == "Parallel.join" || key == "Memory.rawReserve" || key == "Memory.rawRelease",
+    ) || startsWith("Console.", key) || startsWith("Async.", key) || key == "Parallel.join" || key == "Memory.rawReserve" || key == "Memory.rawRelease",
 }
 
 body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
@@ -134,7 +133,7 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (_) if (Llvm.bare(context(f)) && requiresOs(key)) => Err(
                 Ir.Invalid(0, Text.concat([key, " requires an operating system target"]))
             ),
-            (_) if (Text.startsWith("Int.", key)) => LlvmInteger.emit(f, code),
+            (_) if (startsWith("Int.", key)) => LlvmInteger.emit(f, code),
             (_) if (Library.numeric(key)) => LlvmNumeric.emit(f, code),
             (_) if (contains(key, ["show", "print", "println", "trace"])) => display(f, code),
             (_) if (LlvmSystem.action(key) != None) => LlvmSystem.system(
@@ -142,14 +141,14 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 code,
                 LlvmSystem.action(key) orelse 0
             ),
-            (_) if (key == "Parallel.join" || Text.startsWith("Async.", key)) => LlvmParallel.emit(
+            (_) if (key == "Parallel.join" || startsWith("Async.", key)) => LlvmParallel.emit(
                 f,
                 code
             ),
-            (_) if (Text.startsWith("Callback.", key)) => LlvmRegistry.emit(f, code),
+            (_) if (startsWith("Callback.", key)) => LlvmRegistry.emit(f, code),
             (_) if (LlvmHardware.handles(key)) => LlvmHardware.emit(f, code),
             (_) if (LlvmSystem.handles(key)) => LlvmSystem.emit(f, code),
-            (_) if (Text.startsWith("File.", key) || Text.startsWith("Console.", key)) => LlvmFiles.emit(
+            (_) if (startsWith("File.", key) || startsWith("Console.", key)) => LlvmFiles.emit(
                 f,
                 code
             ),

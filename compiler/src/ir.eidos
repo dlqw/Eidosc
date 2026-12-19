@@ -152,11 +152,11 @@ pub withTypesAndBlocks :: Body -> Array(Ty.Type) -> Array(Block) -> Body {
 }
 
 pub ty :: Body -> usize -> Ty.Type {
-    (body, r) => Array.get(types(body), r) orelse Ty.Hole,
+    (body, r) => types(body).at(r) orelse Ty.Hole,
 }
 
 pub block :: Body -> usize -> Block {
-    (body, id) => Array.get(blocks(body), id) orelse Block([], [], [], Unset),
+    (body, id) => blocks(body).at(id) orelse Block([], [], [], Unset),
 }
 
 pub bad :: Body -> Text -> Error {

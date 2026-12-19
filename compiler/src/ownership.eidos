@@ -9,7 +9,7 @@ consume :: Set.Set(usize) -> Ir.Operand -> (Set.Set(usize), Ir.Operand) {
         match {
             (true) => (live, Ir.Dup(r)),
             (false) => (Set.insert(live, r), Ir.Take(r)),
-        }(Set.contains(live, r))
+        }(live.contains(r))
     },
 }
 
@@ -69,7 +69,7 @@ instruction :: (Set.Set(usize), Array(Ir.Instruction)) -> Ir.Instruction -> (
     Array(Ir.Instruction)
 ) {
     ((live, rev), Ir.Instruction(at, dst, op, args, _)) => {
-        unused := Set.contains(live, dst) == false;
+        unused := live.contains(dst) == false;
         (before, action) := storage(Set.remove(live, dst), op);
         (next, values) := arguments(before, args);
         (next, rev.append(Ir.Instruction(at, dst, action, values, unused)))
@@ -82,7 +82,7 @@ block :: Ir.Body -> Plan -> usize -> Plan {
         (live, term) := outgoing(needs, Ir.end(current));
         (entry, code) := fold(instruction, (live, []), reverse(Ir.code(current)));
         params := Ir.params(current);
-        drops := filter(r => Set.contains(entry, r) == false, params);
+        drops := filter(r => entry.contains(r) == false, params);
         required := fold(Set.remove, entry, params);
         next := Ir.Block(params, drops, reverse(code), term);
         Plan(Dict.insert(needs, id, required), Dict.insert(blocks, id, next))

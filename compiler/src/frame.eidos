@@ -1,3 +1,5 @@
+use Ir.signature;
+
 // No value is read through an unchecked address. Verified register
 // numbers address the current activation only, never another frame.
 pub Slots :: union { Slots(Dict.Map(usize, Value.Data)) }

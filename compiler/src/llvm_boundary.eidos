@@ -1,5 +1,4 @@
 use Llvm.{emit, known, line};
-
 use Text.concat;
 
 // Padding bytes are initialized before register coercion, and loads
@@ -262,7 +261,7 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
     (f, code, node) if (Boundary.address(node)) => LlvmHost.address(f, code, node),
     (f, code, node) => {
         indirect := Catalog.has(node, "indirect");
-        slot := Array.get(Boundary.args(node, "vtable"), 0);
+        slot := Boundary.args(node, "vtable").at(0);
         skip := match {
             (true) => 1,
             (false) => 0,

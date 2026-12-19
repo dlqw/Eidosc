@@ -1,5 +1,4 @@
 use Array.{all, any, drop, find, span};
-
 use Text.{byteLength, bytes, split, trim};
 
 // Package versions use unsigned 64-bit components. Prerelease identifiers
@@ -21,7 +20,7 @@ numeric :: Text -> bool {
 }
 
 leadingZero :: Text -> bool {
-    (s) => byteLength(s) > 1 && Text.startsWith("0", s),
+    (s) => byteLength(s) > 1 && startsWith("0", s),
 }
 
 validId :: bool -> Text -> bool {

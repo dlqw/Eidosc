@@ -1,4 +1,4 @@
-use LspFile.{imports, moduleName, number, within};
+use LspFile.{imports, moduleName, number};
 
 // Keep separate type and value namespaces: the type Packet and the
 // constructor Packet can occupy distinct positions in the same document.
@@ -34,9 +34,7 @@ pub site :: Symbol -> Option((usize, usize)) {
 
 pub integer :: Text -> Option(Text) {
     (name) if (
-        (Text.startsWith("i", name) || Text.startsWith("u", name)) && Kind.builtin(name) == Some(
-            Kind.Type
-        )
+        (startsWith("i", name) || startsWith("u", name)) && Kind.builtin(name) == Some(Kind.Type)
     ) => {
         t := Ty.Name(name);
         sign := match {
@@ -224,14 +222,7 @@ qualified :: Array(Tree.Word) -> usize -> usize -> Array(Text) -> Text {
 
 imported :: Index -> LspFile.File -> usize -> Text -> Text -> bool -> Option(Symbol) {
     (Index(_, values, types), file, at, prefix, name, isType) => {
-        entry := Array.find(
-            match {
-                (LspFile.Import(scope, _, alias, start, end)) => at == start || at == end || (
-                    alias == name && within(scope, prefix)
-                ),
-            },
-            reverse(imports(file))
-        )?;
+        entry := LspFile.binding(file, at, prefix, name)?;
         match {
             (LspFile.Import(home, key, _, _, _)) if (isType) => lookup(types, home, key),
             (LspFile.Import(home, key, _, _, _)) => Option.orElse(

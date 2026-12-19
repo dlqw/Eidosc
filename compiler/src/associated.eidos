@@ -1,7 +1,7 @@
 // During resolution, keep the possible edges for recursive groups, macro
 // scheduling and incremental checks. Only inference may select a single edge.
 pub pending :: Text -> bool {
-    (name) => Text.startsWith("#associated/", name),
+    (name) => startsWith("#associated/", name),
 }
 
 pub targets :: Text -> Array(Text) {
@@ -38,7 +38,7 @@ pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) ->
 ) {
     (scope, state, node, args) => {
         marker := value(node);
-        short := Array.get(Text.split("/", marker), 1) orelse "";
+        short := Text.split("/", marker).at(1) orelse "";
         modules := Array.flatMap(t => homes(Typing.resolve(state, t)), args);
         keys := filter(k => contains(Names.parent(k), modules), targets(marker));
         match {

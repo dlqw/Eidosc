@@ -125,7 +125,7 @@ loadFile :: Location.Root -> Origin -> Array(Decl) -> Text ->{IO} Result(
 }
 
 privateBuiltin :: Text -> bool {
-    (name) => Text.startsWith("Memory.raw", name) || contains(
+    (name) => startsWith("Memory.raw", name) || contains(
         name,
         [
             "File.rawReplace",

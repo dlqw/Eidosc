@@ -1,5 +1,4 @@
 use Llvm.{emit, line, require, snippet, ty};
-
 use Text.concat;
 
 // Compare active fields in order without using pointer identity. A

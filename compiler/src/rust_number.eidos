@@ -1,5 +1,4 @@
 use RustTypes.{nth, ty, variant};
-
 use Text.concat;
 
 // Keep nonstandard widths in little-endian arrays with zeroed padding.
@@ -230,7 +229,7 @@ pub operation :: RustTypes.Context -> usize -> Text -> Ty.Type -> Ty.Type -> Res
             },
             ("Int.bitNot") if (fixed) => Ok("x.invert()"),
             ("Int.bitNot") => Ok("!x"),
-            (n) if (Text.startsWith("Int.bit", n)) => {
+            (n) if (startsWith("Int.bit", n)) => {
                 op := match {
                     ("Int.bitAnd") => Ok("&"),
                     ("Int.bitOr") => Ok("|"),
@@ -246,19 +245,17 @@ pub operation :: RustTypes.Context -> usize -> Text -> Ty.Type -> Ty.Type -> Res
             ("Int.shiftRight") if (fixed) => Ok("x.shift(y,true)"),
             ("Int.shiftLeft") => Ok(concat(["if y>=", show(bits), "{0}else{x<<y}"])),
             ("Int.shiftRight") => Ok(concat(["x>>y.min(", show(bits - 1), ")"])),
-            (n) if (Text.endsWith("Cast", n)) => Ok(convert(ctx, n, from, t)),
-            (n) if (Text.startsWith("Int.toBytes", n)) => Ok(
+            (n) if (endsWith("Cast", n)) => Ok(convert(ctx, n, from, t)),
+            (n) if (startsWith("Int.toBytes", n)) => Ok(
                 concat(
                     [
                         "{let mut data=x.to_le_bytes();if ",
-                        show(Text.endsWith("BE", n)),
+                        show(endsWith("BE", n)),
                         "{data.reverse();} Arc::new(data.to_vec())}"
                     ]
                 )
             ),
-            (n) if (Text.startsWith("Int.fromBytes", n)) => Ok(
-                decode(ctx, t, Text.endsWith("BE", n))
-            ),
+            (n) if (startsWith("Int.fromBytes", n)) => Ok(decode(ctx, t, endsWith("BE", n))),
             (_) => Err(Ir.Invalid(at, concat(["unsupported integer operation ", key]))),
         }(key)
     },

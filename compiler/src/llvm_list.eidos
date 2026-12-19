@@ -1,5 +1,4 @@
 use Llvm.{failure, storage, ty};
-
 use LlvmAbi.{close, context, name, result};
 
 // Before the first shared cell we own the remaining suffix. From then
@@ -18,7 +17,7 @@ start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Tex
         root := match {
             (true) => input,
             (false) => "null",
-        }(Text.endsWith(".borrow", name(f)));
+        }(endsWith(".borrow", name(f)));
         (init, carry) := match {
             (true) => (
                 code,
@@ -136,7 +135,7 @@ publish :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, 
 pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
     (f, code, target) => {
         ctx := context(f);
-        reduce := Text.startsWith("#list.fold", name(f));
+        reduce := startsWith("#list.fold", name(f));
         source := LlvmAbi.input(
             f,
             match {
@@ -144,7 +143,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
                 (false) => 1,
             }(reduce)
         );
-        t := Option.toResult(failure(0, "missing item type"), Array.get(Ty.arguments(source), 0))?;
+        t := Option.toResult(failure(0, "missing item type"), Ty.arguments(source).at(0))?;
         a := ty(ctx, 0, t)?;
         src := ty(ctx, 0, Storage.payload(storage(ctx), 0, source)?)?;
         slot := show(Storage.tag(storage(ctx), 0, source, "Cons")? + 1);
@@ -162,7 +161,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
             (false) => {
                 mapped := Option.toResult(
                     failure(0, "missing list result"),
-                    Array.get(Ty.arguments(result(f)), 0)
+                    Ty.arguments(result(f)).at(0)
                 )?;
                 Ok(("%mapped", ty(ctx, 0, mapped)?, [item]))
             },
@@ -181,7 +180,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
         released := match {
             (true) => Ok(done),
             (false) => NativeRefs.reference(ctx, 0, false, source, "%held", done),
-        }(Text.endsWith(".borrow", name(f)))?;
+        }(endsWith(".borrow", name(f)))?;
         match {
             (true) => close(f, released, "%acc", [0]),
             (false) => close(

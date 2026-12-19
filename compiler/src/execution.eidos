@@ -8,7 +8,7 @@ pub includes :: Plan -> Library.Decl -> bool {
         protocols,
         Tree.value(Kind.child(Library.node(d), 0))
     ),
-    (Selected(names, _), d) => Set.contains(names, Library.key(d)),
+    (Selected(names, _), d) => names.contains(Library.key(d)),
 }
 
 // Typed macros can introduce new calls during inference. Their bodies
@@ -40,7 +40,7 @@ methods :: Catalog.World -> Text -> Work -> Work {
 visit :: Catalog.World -> Set.Set(Text) -> Set.Set(Text) -> Work -> Plan {
     (_, names, protocols, Done) => Selected(names, protocols),
     (_, _, _, Unknown) => All,
-    (world, names, protocols, Need(key, rest)) if (Set.contains(names, key)) => visit(
+    (world, names, protocols, Need(key, rest)) if (names.contains(key)) => visit(
         world,
         names,
         protocols,
@@ -56,7 +56,7 @@ visit :: Catalog.World -> Set.Set(Text) -> Set.Set(Text) -> Work -> Plan {
                 pending(rest, node)
             ),
             (Some(Catalog.Symbol(d, node, _))) if (
-                Tree.form(node) == Tree.Method && Set.contains(protocols, Library.key(d)) == false
+                Tree.form(node) == Tree.Method && protocols.contains(Library.key(d)) == false
             ) => visit(
                 world,
                 seen,

@@ -21,10 +21,10 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
     Driver.Failure,
     Cache
 ) {
-    (flags, _, _, _, _, _, _) if (Dict.contains(flags, "--vector-report")) => Ok(
+    (flags, _, _, _, _, _, _) if (flags.contains("--vector-report")) => Ok(
         Disabled("disabled for --vector-report")
     ),
-    (flags, _, _, _, _, _, _) if (Dict.contains(flags, "--no-cache")) => Ok(Disabled("disabled")),
+    (flags, _, _, _, _, _, _) if (flags.contains("--no-cache")) => Ok(Disabled("disabled")),
     (flags, work, opt, llc, options, source, inputs) => match {
         (None) => Ok(Disabled("disabled")),
         (Some(path)) => {

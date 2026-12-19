@@ -64,7 +64,7 @@ record :: Llvm.Context -> Ty.Type -> Result(Ir.Error, Record) {
             Llvm.failure(0, "missing record"),
             Catalog.data(Llvm.world(ctx), root(t))
         )?;
-        v := Option.toResult(Llvm.failure(0, "missing fields"), Array.get(Layout.variants(d), 0))?;
+        v := Option.toResult(Llvm.failure(0, "missing fields"), Layout.variants(d).at(0))?;
         ts := Storage.fields(Llvm.storage(ctx), d, t, v);
         match {
             (Record(_, 0, _)) => Err(Llvm.failure(0, "empty C record")),
@@ -186,7 +186,7 @@ classify :: Targets.Target -> bool -> bool -> Ty.Type -> Registers -> Record -> 
             (false) => [0],
         }(n > 8);
         parts := map(piece(xs, n), starts);
-        ints := Array.size(filter(Text.startsWith("i"), parts));
+        ints := Array.size(filter(startsWith("i"), parts));
         floats := Array.size(parts) - ints;
         match {
             (true) => (Registers(i, f), Direct(parts)),

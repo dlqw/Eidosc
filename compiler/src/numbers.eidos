@@ -8,7 +8,7 @@ pub floating :: Text -> bool {
 }
 
 pub fixed :: Text -> Option(Ty.Type) {
-    (s) if (Text.startsWith("\"", s)) => Some(Ty.Name("Text")),
+    (s) if (startsWith("\"", s)) => Some(Ty.Name("Text")),
     ("true") => Some(Ty.Name("bool")),
     ("false") => Some(Ty.Name("bool")),
     (_) => None,
@@ -28,7 +28,7 @@ pub power :: i32 -> BigInt.BigInt {
 
 integer :: Text -> Text -> bool {
     (s, name) => {
-        signed := Text.startsWith("i", name) || name == "Int";
+        signed := startsWith("i", name) || name == "Int";
         bits := match {
             ("Int") => 1,
             ("UInt") => 1,
@@ -37,7 +37,7 @@ integer :: Text -> Text -> bool {
             (_) => parseInt(slice(name, 1, byteLength(name)) orelse "") orelse 0,
         }(name);
         match {
-            (_) if (bits < 1 || bits > 65535 || (signed == false && Text.startsWith("-", s))) => false,
+            (_) if (bits < 1 || bits > 65535 || (signed == false && startsWith("-", s))) => false,
             (Err(_)) => false,
             (Ok(n)) => {
                 width := match {
@@ -59,7 +59,7 @@ integer :: Text -> Text -> bool {
 }
 
 magnitude :: Text -> Text {
-    (s) if (Text.startsWith("-", s) || Text.startsWith("+", s)) => slice(s, 1, byteLength(s)) orelse "",
+    (s) if (startsWith("-", s) || startsWith("+", s)) => slice(s, 1, byteLength(s)) orelse "",
     (s) => s,
 }
 
@@ -68,7 +68,7 @@ exponent :: Text -> i64 {
         sign: i64 = match {
             (true) => -1,
             (false) => 1,
-        }(Text.startsWith("-", s));
+        }(startsWith("-", s));
         amount: i64 = Result.unwrapOr(9223372036854775807, Int.parse(magnitude(s)));
         sign * amount
     },
@@ -81,7 +81,7 @@ finite :: Text -> Text -> bool {
         parts := split("e", replace("E", "e", magnitude(s)));
         scale := exponent(parts.at(1) orelse "0");
         mantissa := parts.at(0) orelse "";
-        left := Array.get(split(".", mantissa), 0) orelse "";
+        left := split(".", mantissa).at(0) orelse "";
         digits := Text.bytes(replace(".", "", mantissa));
         significant := Array.dropWhile(c => c == 48, digits);
         zeros := size(digits) - size(significant);

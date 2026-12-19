@@ -1,5 +1,4 @@
 use Library.fault;
-
 use Tree.{end, form, start, value};
 
 pub Engine :: union { Engine(Names.Index, Ir.Module, Catalog.World) }
@@ -20,7 +19,7 @@ pub ordinary :: Text -> bool {
 }
 
 pub key :: Text -> Text {
-    (s) if (Text.startsWith("::", s)) => Array.get(
+    (s) if (startsWith("::", s)) => Array.get(
         Text.split("|", Text.slice(s, 2, Text.byteLength(s)) orelse ""),
         0
     ) orelse "",

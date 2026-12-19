@@ -31,18 +31,19 @@ decode :: Array(u8) -> Value.Data {
 }
 
 access :: Service -> Text -> Value.Data ->{IO} Result(File.Error, Value.Data) {
-    (stream, name, _) if (Text.endsWith("ReadText", name) || name == "File.readText") => Result.map(
+    (stream, name, _) if (endsWith("ReadText", name) || name == "File.readText") => Result.map(
         decode,
         read(stream, None)
     ),
-    (stream, name, arg) if (Text.endsWith("ReadBytes", name) || name == "File.readBytes") => Result.map(
+    (stream, name, arg) if (endsWith("ReadBytes", name) || name == "File.readBytes") => Result.map(
         Strings.array,
         read(stream, Some(Value.index(arg)))
     ),
-    (stream, name, Value.String(text)) if (
-        Text.endsWith("WriteText", name) || name == "File.writeText"
-    ) => Result.map(_ => Value.unit(), write(stream, Text.bytes(text))),
-    (stream, name, v) if (Text.endsWith("WriteBytes", name) || name == "File.writeBytes") => Result.map(
+    (stream, name, Value.String(text)) if (endsWith("WriteText", name) || name == "File.writeText") => Result.map(
+        _ => Value.unit(),
+        write(stream, Text.bytes(text))
+    ),
+    (stream, name, v) if (endsWith("WriteBytes", name) || name == "File.writeBytes") => Result.map(
         _ => Value.unit(),
         write(stream, Strings.bytes(v))
     ),
@@ -95,7 +96,7 @@ scope :: (
     (Eval.State, Value.Data)
 ) {
     (invoke, streams, site, state, name, path, body) => {
-        checked := Text.startsWith("File.try", name);
+        checked := startsWith("File.try", name);
         // Preserve the result of a failed callback even when close fails.
         saved := Async.mutex(None);
         enter: Service ->{IO} Result(File.Error, ()) = fn(service) {
@@ -115,10 +116,10 @@ scope :: (
             (true) => File.withByteReader(path, reader => enter(Reader(reader))),
             (false) => File.withByteWriter(
                 path,
-                Text.endsWith("Create", name),
+                endsWith("Create", name),
                 writer => enter(Writer(writer))
             ),
-        }(Text.endsWith("Read", name));
+        }(endsWith("Read", name));
         match {
             (None, Err(e)) => Ok((state, wrap(checked, Err(e)))),
             (None, Ok(_)) => Err(Eval.fault(site, "file callback did not run")),
@@ -143,7 +144,7 @@ pub call :: (
 ) {
     (invoke, streams, site, state, name, args) => {
         b := Value.at(args, 1);
-        checked := Text.startsWith("File.try", name);
+        checked := startsWith("File.try", name);
         match {
             (Value.String(path)) => scope(invoke, streams, site, state, name, path, b),
             (Value.FileSlot(i)) => {

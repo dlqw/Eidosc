@@ -1,5 +1,4 @@
 use Llvm.{assign, context, define, line, param, physical, reg, temp, ty};
-
 use Text.concat;
 
 // Operands are typed before construction. A sum keeps one product per

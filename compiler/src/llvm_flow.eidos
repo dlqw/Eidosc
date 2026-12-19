@@ -1,7 +1,5 @@
 use Array.{tryFold, zip};
-
 use Llvm.{begin, borrowed, dispatch, empty, info, line, param, physical, reg, repr};
-
 use Text.{concat, join};
 
 // An edge has its own label because each arm can transfer different
@@ -324,7 +322,7 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
         linkage := match {
             (true) => "define fastcc ",
             (false) => "define internal fastcc ",
-        }(Text.startsWith("ed_", Llvm.name(f)));
+        }(startsWith("ed_", Llvm.name(f)));
         (previous, start) := match {
             (SharedCode.Direct) => (
                 begin(empty()),

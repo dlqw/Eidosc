@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // Rewrite only saturated uses of the bundled list operations. A method
 // selected from a user-defined protocol must retain its original body.
 pub position :: Ir.Op -> Option(usize) {
@@ -39,7 +41,7 @@ operation :: Ir.Module -> Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> I
 
 contains :: Ir.Instruction -> bool {
     (Ir.Instruction(_, _, Ir.Direct(c), _, _)) => match {
-        (Some((key, _))) => Text.startsWith("#list.", key),
+        (Some((key, _))) => startsWith("#list.", key),
         (_) => false,
     }(Folds.loop(c)),
     (_) => false,

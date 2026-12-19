@@ -78,7 +78,7 @@ pub fail :: Site -> Text -> Text -> Error {
 }
 
 pub fault :: Site -> Text -> Error {
-    (site, msg) if (Text.startsWith("evaluation budget", msg)) => fail(site, "E503", msg),
+    (site, msg) if (startsWith("evaluation budget", msg)) => fail(site, "E503", msg),
     (site, msg) => fail(site, "E504", msg),
 }
 

@@ -1,5 +1,4 @@
 use Samples.{Reading as Point, magnitude as measured};
-
 use Array.get as fetch;
 
 Samples :: module {

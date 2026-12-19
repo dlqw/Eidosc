@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import subprocess
 import tomllib
 
 
@@ -58,7 +59,36 @@ def compiler_sources(root):
     return sorted({compiler / entry for entry in entries})
 
 
-def report(root):
+def call_counts(paths, compiler):
+    """Count direct named calls in the surface tree, before name resolution."""
+    counts = Counter(named_calls=0, qualified_calls=0, prefix_chars=0, method_calls=0,
+                     imports=0, import_chars=0)
+    for path in sorted(set(paths)):
+        if path.name in GENERATED:
+            continue
+        tree = subprocess.check_output([compiler, "parse", path], timeout=60).decode()
+        # A printed string literal may itself contain the text of a syntax tree.
+        nodes = re.compile(r'"(?:\\.|[^"\\])*"|\(Call \d+ \d+ "" \(Variable \d+ \d+ "([^"]+)"'
+                           r'|\(MethodCall |\(Import (\d+) (\d+) ')
+        source = path.read_bytes()
+        for item in nodes.finditer(tree):
+            if item[1]:
+                prefix, _, leaf = item[1].rpartition(".")
+                if leaf[0].islower():
+                    counts["named_calls"] += 1
+                    if prefix:
+                        counts["qualified_calls"] += 1
+                        counts["prefix_chars"] += len(prefix) + 1
+            elif item[2]:
+                counts["imports"] += 1
+                text = source[int(item[2]):int(item[3])].decode()
+                counts["import_chars"] += len("".join(text.split()))
+            elif item[0].startswith("(MethodCall"):
+                counts["method_calls"] += 1
+    return dict(counts)
+
+
+def report(root, compiler=None):
     rust = measure((root / "src").rglob("*.rs"))
     result = {
         "compiler": measure(compiler_sources(root)),
@@ -66,10 +96,14 @@ def report(root):
     }
     if rust:
         result["rust_seed"] = {key: rust[key] for key in ("files", "lines", "code_lines", "nonwhite")}
+    if compiler:
+        result["compiler"].update(call_counts(compiler_sources(root), compiler))
     return result
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path, nargs="?", default=Path(__file__).resolve().parents[2])
-    print(json.dumps(report(cli.parse_args().root), indent=2, sort_keys=True))
+    cli.add_argument("--compiler", type=Path, help="also count call prefixes in the parsed source")
+    args = cli.parse_args()
+    print(json.dumps(report(args.root, args.compiler), indent=2, sort_keys=True))

@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // A local callback can bypass heap storage only when every use is the
 // callback operand of a saturated loop. A returned callback still escapes.
 contains :: usize -> Array(Ir.Operand) -> bool {

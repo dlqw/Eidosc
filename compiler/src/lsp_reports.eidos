@@ -50,7 +50,7 @@ diagnostic :: LspText.Doc -> usize -> usize -> Text -> Text -> Text {
         severity := match {
             (true) => "2",
             (false) => "1",
-        }(Text.startsWith("W", code));
+        }(startsWith("W", code));
         Rpc.object(
             [
                 ("range", span),

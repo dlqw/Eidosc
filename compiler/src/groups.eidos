@@ -199,8 +199,9 @@ component :: (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Ex
         match {
             (Group(env, s, defs)) => {
                 (after, next, items) := tryFold(check(env), (pass, s, []), defs)?;
-                solved := tryFold(numbers, next, items)?;
                 required := Array.flatMap(requirements, items);
+                refined := fold(Constraints.refine(env), next, required);
+                solved := tryFold(numbers, refined, items)?;
                 Ok((after, tryFold(publish(solved, required), Checked(world, types), items)?))
             },
         }(group)

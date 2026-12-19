@@ -42,9 +42,9 @@ body :: Array(Text) -> Text {
 }
 
 local :: Catalog.World -> Text -> Text {
-    (world, name) if (
-        Text.startsWith("#", name) == false && Option.isSome(Catalog.get(world, name))
-    ) => concat(["#local:", name]),
+    (world, name) if (startsWith("#", name) == false && Option.isSome(Catalog.get(world, name))) => concat(
+        ["#local:", name]
+    ),
     (_, name) => name,
 }
 
@@ -126,16 +126,7 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
                 temp := temporary(Typed.decl(def), lhs);
                 call := reference(world, locals, name);
                 concat(
-                    [
-                        "{ ",
-                        temp,
-                        " := ",
-                        a,
-                        "; ",
-                        call,
-                        tuple(Array.append(Array.drop(1, xs), temp)),
-                        " }"
-                    ]
+                    ["{ ", temp, " := ", a, "; ", call, tuple(Array.drop(1, xs).append(temp)), " }"]
                 )
             },
             (Tree.MacroCall) => match {
@@ -153,7 +144,7 @@ definition :: Catalog.World -> (Text, Typed.Definition) -> Option(Text) {
         name := match {
             (true) => slice(k, 6, byteLength(k)) orelse k,
             (false) => k,
-        }(Text.startsWith("#impl.", k));
+        }(startsWith("#impl.", k));
         signature := match {
             (Some(symbol)) => Catalog.scheme(symbol),
             (None) => Signatures.generalize(Typed.signature(def), Typed.bounds(def)),
@@ -177,7 +168,7 @@ order :: usize -> Catalog.Instance -> (Text, Text) {
 }
 
 sortKey :: Dict.Map(Text, Text) -> (Text, Typed.Definition) -> Text {
-    (instances, (key, def)) if (Text.startsWith("#impl.", key)) => {
+    (instances, (key, def)) if (startsWith("#impl.", key)) => {
         method := Tree.value(Typed.node(def));
         head := slice(key, 6, byteLength(key) - byteLength(method) - 1) orelse "";
         concat([Dict.get(instances, head) orelse key, method])
@@ -193,7 +184,7 @@ helpers :: (bool, bool) -> (Text, Typed.Definition) -> (bool, bool) {
     (flags, (_, def)) if (Library.origin(Typed.decl(def)) == Library.Standard) => flags,
     ((graph, cb), (_, def)) => {
         refs := Groups.references([], [], Typed.node(def));
-        (graph || Array.any(Text.startsWith("Graph."), refs), cb || Array.any(callback, refs))
+        (graph || Array.any(startsWith("Graph."), refs), cb || Array.any(callback, refs))
     },
 }
 
@@ -211,7 +202,7 @@ pub describe :: Groups.Checked -> Text {
         );
         active := filter(
             match {
-                ((k, _)) if (Text.startsWith("#graph.", k)) => graph,
+                ((k, _)) if (startsWith("#graph.", k)) => graph,
                 ((k, _)) if (callback(k)) => cb,
                 (_) => true,
             },

@@ -10,7 +10,7 @@ ordered :: Ty.Type -> bool {
         (Some(Ty.Var(_))) => true,
         (Some(Ty.Name(name))) if (name == "f32" || name == "f64") => true,
         (_) => false,
-    }(Array.get(Ty.arguments(container), 0)),
+    }(Ty.arguments(container).at(0)),
     (_) => false,
 }
 

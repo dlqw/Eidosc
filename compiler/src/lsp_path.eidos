@@ -28,7 +28,7 @@ decode :: Array(u8) -> usize -> Array(u8) -> Result(Text, Text) {
 
 local :: Path.Style -> Text -> Result(Text, Text) {
     (style, s) => {
-        remote := Text.startsWith("//", s);
+        remote := startsWith("//", s);
         rest := slice(s, 2, byteLength(s)) orelse "";
         parts := split("/", rest);
         authority := parts.at(0) orelse "";
@@ -41,7 +41,7 @@ local :: Path.Style -> Text -> Result(Text, Text) {
         }(remote, Unicode.toLower(authority));
         decoded := decode(Text.bytes(path), 0, [])?;
         name := match {
-            (Path.Windows) if (Text.startsWith("/", decoded) && slice(decoded, 2, 3) == Some(":")) => slice(
+            (Path.Windows) if (startsWith("/", decoded) && slice(decoded, 2, 3) == Some(":")) => slice(
                 decoded,
                 1,
                 byteLength(decoded)
@@ -80,13 +80,13 @@ encode :: Array(u8) -> u8 -> Array(u8) {
             b >= 38 && b <= 44
         ) || b == 59 || b == 61 || b == 64
     ) => bs.append(b),
-    (bs, b) => Array.append(Array.append(bs.append(37), hex(b / 16)), hex(b % 16)),
+    (bs, b) => Array.append(bs.append(37), hex(b / 16)).append(hex(b % 16)),
 }
 
 pub uri :: Text -> Text {
     (path) => {
-        posix := Text.startsWith("/", path);
-        unc := Text.startsWith("\\\\", path);
+        posix := startsWith("/", path);
+        unc := startsWith("\\\\", path);
         prefix := match {
             (_, true) => "file:",
             (true, _) => "file://",

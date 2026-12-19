@@ -1,5 +1,4 @@
 use Result.mapError;
-
 use Text.concat;
 
 // Rust is opt-in. Emit the source without probing a runtime manifest,
@@ -148,7 +147,7 @@ output :: Text -> bool -> Text -> Text {
         base := match {
             (true) => Text.slice(path, 0, Text.byteLength(path) - 6) orelse path,
             (false) => path,
-        }(Text.endsWith(".eidos", path));
+        }(endsWith(".eidos", path));
         extension := match {
             ("lib") if (windows) => ".lib",
             ("lib") => ".a",

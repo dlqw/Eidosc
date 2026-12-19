@@ -1,7 +1,5 @@
 use Llvm.{declare, line, ty};
-
 use LlvmAbi.{context, none, out, release, result, ret, some, variant};
-
 use Text.concat;
 
 // Validate ranges using the source type before any truncation. All
@@ -308,7 +306,7 @@ parse :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Result(Ir.Error, Llvm.Code)
             ]
         );
         ok := variant(f, dispatch, "%success", result(f), "Ok", [concat(["i", show(n), " %value"])])?;
-        error := Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole;
+        error := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
         repr := ty(context(f), 0, error)?;
         Array.tryFold(
             failure(f, error, repr),
@@ -341,7 +339,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 }(s);
                 Ok(ret(f, code, BigInt.toText(value)))
             },
-            (s) if (Text.startsWith("Int.bit", s)) => {
+            (s) if (startsWith("Int.bit", s)) => {
                 op := match {
                     ("Int.bitAnd") => "and",
                     ("Int.bitOr") => "or",
@@ -355,16 +353,9 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             },
             ("Int.shiftLeft") => Ok(shift(f, code, src, false)),
             ("Int.shiftRight") => Ok(shift(f, code, src, true)),
-            (s) if (Text.endsWith("Cast", s)) => cast(f, code, src, t),
-            (s) if (Text.startsWith("Int.toBytes", s)) => Ok(
-                encode(f, code, src, Text.endsWith("BE", s))
-            ),
-            (s) if (Text.startsWith("Int.fromBytes", s)) => decode(
-                f,
-                code,
-                t,
-                Text.endsWith("BE", s)
-            ),
+            (s) if (endsWith("Cast", s)) => cast(f, code, src, t),
+            (s) if (startsWith("Int.toBytes", s)) => Ok(encode(f, code, src, endsWith("BE", s))),
+            (s) if (startsWith("Int.fromBytes", s)) => decode(f, code, t, endsWith("BE", s)),
             ("Int.parse") => parse(f, code, t),
             (s) => Err(Llvm.failure(0, s)),
         }(LlvmAbi.name(f))

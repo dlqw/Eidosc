@@ -1,7 +1,5 @@
 use Array.{all, drop, take, tryFold2};
-
 use Tree.{parts, value};
-
 use Typing.{fact, fail, unify};
 
 Env :: union { Env(Typing.Scope, Typing.State, Array(Text)) }

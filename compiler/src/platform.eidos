@@ -32,7 +32,7 @@ pub signature :: Text -> Option(Text) {
 
 pub intrinsic :: Text -> bool {
     (s) => (
-        Text.startsWith("eidos_atomic_", s) || Text.startsWith("eidos_volatile_", s) || Text.startsWith(
+        startsWith("eidos_atomic_", s) || startsWith("eidos_volatile_", s) || Text.startsWith(
             "eidos_bits_",
             s
         )

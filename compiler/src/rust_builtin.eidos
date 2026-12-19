@@ -1,5 +1,4 @@
 use RustTypes.{tuple, ty, variant, world};
-
 use Text.{concat, join};
 
 // Every intrinsic receives evaluated operands. Bind them together before
@@ -80,7 +79,7 @@ standard :: RustTypes.Context -> Text -> Array(Ty.Type) -> Ty.Type -> Option(Tex
             ("Graph.empty") => Some("Graph::empty()"),
             ("Graph.nodes") => Some("Arc::new(x.nodes())"),
             ("Graph.neighbors") => Some("Arc::new(x.neighbors(y))"),
-            (name) if (Text.startsWith("Graph.", name)) => Some(
+            (name) if (startsWith("Graph.", name)) => Some(
                 concat(
                     [
                         "x.",
@@ -209,7 +208,7 @@ expression :: RustTypes.Context -> usize -> Ir.Callee -> Array(Ty.Type) -> Ty.Ty
             (Some(sym)) if (Tree.form(Catalog.node(sym)) == Tree.Variant) => Ok(
                 RustData.construct(ctx, out, k, values)
             ),
-            (_) if (Text.startsWith("Int.", k)) => RustNumber.operation(ctx, at, k, first, out),
+            (_) if (startsWith("Int.", k)) => RustNumber.operation(ctx, at, k, first, out),
             (_) if (Library.numeric(k)) => Ok(RustNumber.arithmetic(ctx, k, first)),
             (_) if (k == "Memory.rawReserve" || k == "Memory.rawRelease") => Err(
                 Ir.Invalid(at, "owned memory blocks require --standalone")

@@ -28,7 +28,7 @@ pub parse :: Text -> Result(Driver.Failure, Target) {
 }
 
 pub platform :: Target -> Target {
-    (Bare(s)) if (Text.startsWith("aarch64-", s)) => Arm,
+    (Bare(s)) if (startsWith("aarch64-", s)) => Arm,
     (Bare(_)) => Linux,
     (t) => t,
 }

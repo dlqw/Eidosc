@@ -19,7 +19,7 @@ at :: Ir.Instruction -> usize {
 }
 
 intrinsic :: Text -> bool {
-    (name) if (Text.startsWith("Int.", name)) => name != "Int.toBytesLE" && name != "Int.toBytesBE",
+    (name) if (startsWith("Int.", name)) => name != "Int.toBytesLE" && name != "Int.toBytesBE",
     (n) => Array.any(
         prefix => Text.startsWith(prefix, n),
         ["Cpu.", "IoPort.", "Mmio.", "Memory.rawRead", "Memory.rawWrite"]

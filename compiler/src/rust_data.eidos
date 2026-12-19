@@ -1,5 +1,4 @@
 use RustTypes.{cases, id, methods, packed, shared, ty, wide, world};
-
 use Text.{concat, join, replace};
 
 // Rust's tuple traits stop at arity twelve. Wider tuples and products
@@ -177,7 +176,7 @@ drain :: RustTypes.Context -> Ty.Type -> Tree.Node -> Text {
 // queues may have the same elements and different internal shapes.
 logical :: RustTypes.Context -> Text -> Ty.Type -> Text {
     (ctx, name, t) if (root(t) == "Queue.Queue") => {
-        field := Array.get(Array.flatMap(RustTypes.fields(ctx, t), cases(ctx, t)), 0) orelse Ty.Hole;
+        field := Array.flatMap(RustTypes.fields(ctx, t), cases(ctx, t)).at(0) orelse Ty.Hole;
         cons := RustTypes.variant(ctx, field, "Cons");
         replace(
             "{cons}",

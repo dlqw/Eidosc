@@ -1,5 +1,4 @@
 use Llvm.{arg, borrowed, context, physical, record, reg, repr, withTrace};
-
 use Text.concat;
 
 // Use the same physical registers, read modes, and move plan as emission.

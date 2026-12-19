@@ -1,5 +1,4 @@
 use Llvm.{declare, line, target};
-
 use LlvmAbi.{context, input, out, result, ret};
 
 // Hardware instructions and operand constraints come only from this
@@ -12,17 +11,17 @@ pub handles :: Text -> bool {
 }
 
 pub requiresBare :: Text -> bool {
-    (key) => handles(key) && Text.startsWith("Memory.raw", key) == false && key != "Cpu.spinHint" && key != "Cpu.memoryBarrier",
+    (key) => handles(key) && startsWith("Memory.raw", key) == false && key != "Cpu.spinHint" && key != "Cpu.memoryBarrier",
 }
 
 memory :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         name := LlvmAbi.name(f);
-        read := Text.startsWith("Memory.rawRead", name) || Text.startsWith("Mmio.read", name);
+        read := startsWith("Memory.rawRead", name) || startsWith("Mmio.read", name);
         mode := match {
             (true) => "volatile ",
             (false) => "",
-        }(Text.startsWith("Mmio.", name));
+        }(startsWith("Mmio.", name));
         t := match {
             (true) => result(f),
             (false) => input(f, 1),
@@ -54,7 +53,7 @@ memory :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 port :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         _ := Shape.ensure(0, "I/O ports require x86_64", target(context(f)) != Targets.Arm)?;
-        read := Text.startsWith("IoPort.read", LlvmAbi.name(f));
+        read := startsWith("IoPort.read", LlvmAbi.name(f));
         repr := match {
             (true) => out(f),
             (false) => LlvmAbi.repr(f, 1),
@@ -126,12 +125,12 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 )
             )
         },
-        (s) if (Text.startsWith("Memory.raw", s)) => memory(f, code),
+        (s) if (startsWith("Memory.raw", s)) => memory(f, code),
         (s) if (requiresBare(s) && Llvm.bare(context(f)) == false) => Err(
             Llvm.failure(0, Text.concat([s, " requires a bare-metal target"]))
         ),
-        (s) if (Text.startsWith("Mmio.", s)) => memory(f, code),
-        (s) if (Text.startsWith("IoPort.", s)) => port(f, code),
+        (s) if (startsWith("Mmio.", s)) => memory(f, code),
+        (s) if (startsWith("IoPort.", s)) => port(f, code),
         (s) => {
             (intel, arm) := match {
                 ("Cpu.spinHint") => ("pause", "yield"),

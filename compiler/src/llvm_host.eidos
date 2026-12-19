@@ -1,5 +1,4 @@
 use LlvmAbi.{context, ret};
-
 use Text.{bytes, concat, join};
 
 // The address and host annotations have already passed Boundary.native.
@@ -58,7 +57,7 @@ pub address :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Ll
         contents := match {
             (true) => table(f, label),
             (false) => Ok(source),
-        }(Llvm.runtimeImage(context(f)) && Text.startsWith("eidos_data_", label))?;
+        }(Llvm.runtimeImage(context(f)) && startsWith("eidos_data_", label))?;
         marker := concat(["address:", label]);
         _ := Shape.ensure(
             start(node),
@@ -169,7 +168,7 @@ pub reserved :: Text -> bool {
 pub wrappers :: Dict.Map(Text, Text) -> Text -> Text {
     (defs, source) => {
         lines := Text.split("\n", source);
-        keep := line => Text.startsWith("declare ", line) == false || Array.all(
+        keep := line => startsWith("declare ", line) == false || Array.all(
             key => Dict.contains(defs, key) == false || Text.contains(concat(["@", key, "("]), line) == false,
             servicesNames()
         );
@@ -185,7 +184,7 @@ pub startup :: Targets.Target -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 concat(["missing runtime service ", name]),
                 Llvm.known(code, name)
             ),
-            Array.append(servicesNames(), "eidos_start")
+            servicesNames().append("eidos_start")
         )?;
         file := match {
             (Targets.Windows) => Ok("entry_windows.ll"),
@@ -311,7 +310,7 @@ table :: LlvmAbi.Function -> Text -> Result(Ir.Error, Text) {
         escaped := fold(
             fn(xs, item) {
                 match {
-                    ((i, b)) if (i % 2 == 0) => Array.append(xs.append(92), b),
+                    ((i, b)) if (i % 2 == 0) => xs.append(92).append(b),
                     ((_, b)) => xs.append(b),
                 }(item)
             },

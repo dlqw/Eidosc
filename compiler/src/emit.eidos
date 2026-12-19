@@ -136,7 +136,7 @@ pub parameter :: State -> Ty.Type -> (State, usize) {
     (State(bs, ts, m, i, n, ss, rs, names), t) => {
         r := size(ts);
         b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
-        next := Ir.Block(Array.append(Ir.params(b), r), [], Ir.code(b), Ir.end(b));
+        next := Ir.Block(Ir.params(b).append(r), [], Ir.code(b), Ir.end(b));
         (State(bs, ts.append(t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
     },
 }
@@ -159,7 +159,7 @@ pub op :: State -> usize -> Ty.Type -> Ir.Op -> Array(usize) -> (State, usize) {
         r := size(ts);
         b := Dict.get(m, i) orelse Ir.Block([], [], [], Ir.Unset);
         inst := Ir.Instruction(at, r, action, map(Ir.Take, args), false);
-        next := Ir.Block(Ir.params(b), [], Array.append(Ir.code(b), inst), Ir.end(b));
+        next := Ir.Block(Ir.params(b), [], Ir.code(b).append(inst), Ir.end(b));
         (State(bs, ts.append(t), Dict.insert(m, i, next), i, n, ss, rs, names), r)
     },
 }

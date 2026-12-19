@@ -22,23 +22,16 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(
             ("args") => Ok((state, Strings.strings(Eval.arguments(ctx)))),
             ("Compression.run") => compress(ctx, site, state, Value.index(a), Value.index(b), c),
             (_) if (
-                Text.startsWith("Unicode.", name) || Text.startsWith("Locale.", name) || Text.startsWith(
+                startsWith("Unicode.", name) || startsWith("Locale.", name) || Text.startsWith(
                     "TimeZone.",
                     name
                 )
             ) => International.call(ctx, site, state, name, a, b, c),
-            (_) if (Text.startsWith("Syntax.", name)) => SyntaxHost.call(
-                ctx,
-                state,
-                site,
-                name,
-                a,
-                b
-            ),
-            (_) if (Text.startsWith("Graph.", name)) => Ok(
+            (_) if (startsWith("Syntax.", name)) => SyntaxHost.call(ctx, state, site, name, a, b),
+            (_) if (startsWith("Graph.", name)) => Ok(
                 (state, Result.mapError(Eval.fault(site), graph(name, a, b, c))?)
             ),
-            (_) if (Text.startsWith("Int.", name)) => Scalar.call(
+            (_) if (startsWith("Int.", name)) => Scalar.call(
                 site,
                 state,
                 name,
@@ -60,7 +53,7 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(
             (_) if (name == "Array.get" || name == "get") => Ok(
                 (state, Value.optional(Array.get(Value.fields(a), Value.index(b))))
             ),
-            ("Array.append") => Ok((state, Value.Elements(Array.append(Value.fields(a), b)))),
+            ("Array.append") => Ok((state, Value.Elements(Value.fields(a).append(b)))),
             ("lanes") => Ok((state, Value.Elements(Value.fields(a)))),
             ("splat") => Ok((state, Value.Vector(map(_ => a, range(0, Int.wrapCast(width(out))))))),
             ("load") => {
@@ -99,7 +92,7 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(
                 },
                 (_, _) => Ok((state, Value.Elements([]))),
             }(a, b),
-            (_) if (Text.startsWith("Text.", name) || name == "parseInt") => {
+            (_) if (startsWith("Text.", name) || name == "parseInt") => {
                 Strings.evaluate(site, state, name, a, b, c)
             },
             ("Json.parseF32") => {

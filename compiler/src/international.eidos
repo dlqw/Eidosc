@@ -31,7 +31,7 @@ category :: Locale.Category -> Value.Data {
 
 profile :: Eval.Site -> Text -> usize -> usize -> Text -> Result(Eval.Error, Value.Data) {
     (site, name, mode, id, s) => {
-        tag := Array.get(LocaleNames.all(), id - 1) orelse "";
+        tag := LocaleNames.all().at(id - 1) orelse "";
         p := Option.toResult(Eval.fault(site, "unknown locale"), Locale.named(tag))?;
         match {
             ("Locale.render", 2) => Ok(Value.String(Locale.name(p))),
@@ -78,7 +78,7 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Value.Data -> Val
     (_, _, state, "Locale.resolve", Value.String(s), _, _) => Ok((state, Value.size(locale(s)))),
     (_, _, state, "TimeZone.resolve", Value.String(s), _, _) => Ok((state, Value.size(zone(s)))),
     (_, site, state, "TimeZone.namedOffset", a, Value.Small(stamp), _) => {
-        name := Array.get(ZoneNames.all(), Value.index(a) - 1) orelse "";
+        name := ZoneNames.all().at(Value.index(a) - 1) orelse "";
         z := Option.toResult(Eval.fault(site, "unknown time zone"), TimeZone.named(name))?;
         Ok((state, Value.Small(Int.wrapCast(TimeZone.offsetAt(z, Int.wrapCast(stamp))))))
     },

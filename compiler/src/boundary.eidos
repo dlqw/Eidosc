@@ -182,7 +182,7 @@ foreign :: Catalog.World -> Tree.Node -> Ty.Type -> Result(Text, ()) {
 
 pub workspace :: Tree.Node -> Option(usize) {
     (node) => {
-        s := Array.get(args(node, "workspace"), 0)?;
+        s := args(node, "workspace").at(0)?;
         match {
             (Ok(n)) if (n > 0 && n <= 65536 && Array.size(args(node, "workspace")) == 1) => Some(
                 Int.wrapCast(n)

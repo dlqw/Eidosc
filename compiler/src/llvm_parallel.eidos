@@ -1,5 +1,4 @@
 use Llvm.{declare, define, snippet, ty};
-
 use LlvmAbi.{close, context, input, none, result, ret, some, symbol};
 
 // Publish reachable edges before starting a worker and before a state
@@ -78,7 +77,7 @@ join :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.C
 fork :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
     (f, code, status, zero) => {
         name := symbol(f);
-        t := Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole;
+        t := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
         answer := ty(context(f), 0, t)?;
         worker := Text.concat(
             [
@@ -124,7 +123,7 @@ shared :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
     (f, code, create) => {
         item := match {
             (true) => input(f, 0),
-            (false) => Array.get(Ty.arguments(input(f, 0)), 0) orelse Ty.Hole,
+            (false) => Ty.arguments(input(f, 0)).at(0) orelse Ty.Hole,
         }(create);
         storage := Ty.Tuple([Ty.Name("usize"), item]);
         repr := ty(context(f), 0, storage)?;

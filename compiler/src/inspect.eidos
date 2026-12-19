@@ -22,7 +22,7 @@ parse :: Array(Text) -> usize -> Text -> Text -> bool -> bool ->{IO} Result(Driv
         (Some("--memory-report")) => Err(
             Driver.Failure(2, "--memory-report requires LLVM compilation")
         ),
-        (Some(s)) if (path == "" && Text.startsWith("-", s) == false) => parse(
+        (Some(s)) if (path == "" && startsWith("-", s) == false) => parse(
             xs,
             i + 1,
             s,

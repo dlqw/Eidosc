@@ -24,10 +24,7 @@ closed :: Set.Set(Text) -> Array(Library.Decl) -> Array(Library.Decl) {
         next := filter(
             fn(d) {
                 deps := Groups.references([], [], node(d));
-                Array.all(
-                    name => Set.contains(keys, name) == false || Set.contains(active, name),
-                    deps
-                )
+                Array.all(name => keys.contains(name) == false || active.contains(name), deps)
             },
             items
         );
@@ -100,7 +97,7 @@ build :: Stage.Base -> Names.Index -> Expand.Pass -> Set.Set(Text) -> Array(Libr
                     ),
                     (_, Some(d)) => Err(fault(d, node(d), "E502", "cyclic compile-time dependency")),
                     (_, _) => Err(Driver.Failure(1, "[E502] missing compile-time dependency")),
-                }(changed, Array.find(d => Set.contains(ready, Library.key(d)) == false, items))
+                }(changed, Array.find(d => ready.contains(Library.key(d)) == false, items))
             },
         }(size(prepared) == size(items))
     },
@@ -132,8 +129,8 @@ pub bootstrap :: Resolve.Program -> Result(Driver.Failure, LibraryStage) {
 stageOnly :: Tree.Node -> bool {
     (Tree.Node(Tree.Macro, _, _, _, _)) => true,
     (Tree.Node(Tree.Quote, _, _, _, _)) => true,
-    (Tree.Node(Tree.TypeName, _, _, name, _)) => Text.startsWith("#reflection.", name),
-    (Tree.Node(Tree.Variable, _, _, name, _)) => Text.startsWith("Syntax.", name),
+    (Tree.Node(Tree.TypeName, _, _, name, _)) => startsWith("#reflection.", name),
+    (Tree.Node(Tree.Variable, _, _, name, _)) => startsWith("Syntax.", name),
     (Tree.Node(Tree.MacroCall, _, _, name, _)) if (Expand.ordinary(name) == false) => false,
     (n) => Array.any(stageOnly, Tree.parts(n)),
 }
@@ -147,7 +144,7 @@ needed :: Library.Decl -> bool {
 @tailrec
 reachable :: Dict.Map(Text, Library.Decl) -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
     (_, seen, Nil) => seen,
-    (all, seen, Cons(name, rest)) if (Set.contains(seen, name)) => reachable(all, seen, rest),
+    (all, seen, Cons(name, rest)) if (seen.contains(name)) => reachable(all, seen, rest),
     (all, seen, Cons(name, rest)) => match {
         (None) => reachable(all, seen, rest),
         (Some(d)) => {
@@ -168,7 +165,7 @@ localFunctions :: Array(Library.Decl) -> Array(Library.Decl) {
                 table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), user);
                 pending := fold(fn(todo, d) { Cons(Library.key(d), todo) }, Nil, roots);
                 keys := reachable(table, Set.empty(), pending);
-                filter(d => Set.contains(keys, Library.key(d)), user)
+                filter(d => keys.contains(Library.key(d)), user)
             },
         }(isEmpty(roots))
     },

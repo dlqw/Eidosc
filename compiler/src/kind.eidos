@@ -98,10 +98,10 @@ pub builtin :: Text -> Option(Kind) {
             ]
         )
     ) => Some(Type),
-    (n) if ((Text.startsWith("i", n) || Text.startsWith("u", n)) && TypeSyntax.generic(n) == false) => {
+    (n) if ((startsWith("i", n) || startsWith("u", n)) && TypeSyntax.generic(n) == false) => {
         width := Text.slice(n, 1, Text.byteLength(n)) orelse "";
         match {
-            (Some(bits)) if (bits >= 1 && bits <= 65535 && Text.startsWith("0", width) == false) => Some(
+            (Some(bits)) if (bits >= 1 && bits <= 65535 && startsWith("0", width) == false) => Some(
                 Type
             ),
             (_) => None,
@@ -111,13 +111,7 @@ pub builtin :: Text -> Option(Kind) {
 }
 
 pub child :: Tree.Node -> usize -> Tree.Node {
-    (node, i) => Array.get(parts(node), i) orelse Tree.Node(
-        Tree.TupleType,
-        start(node),
-        end(node),
-        "",
-        []
-    ),
+    (node, i) => parts(node).at(i) orelse Tree.Node(Tree.TupleType, start(node), end(node), "", []),
 }
 
 pub declared :: Tree.Node -> Kind {

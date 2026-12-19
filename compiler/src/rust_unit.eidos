@@ -1,7 +1,5 @@
 use Array.{any, tryMap, zip};
-
 use RustTypes.{entries, index, ty, world};
-
 use Text.{concat, join};
 
 // Strongly connected tail calls share a typed dispatch loop. Only the
@@ -18,7 +16,7 @@ signature :: RustTypes.Context -> NativePlan.Definition -> Text {
                     ")] pub extern \"C\" "
                 ]
             ),
-            (_) if (Text.startsWith("ed_", label)) => "#[unsafe(no_mangle)] pub ",
+            (_) if (startsWith("ed_", label)) => "#[unsafe(no_mangle)] pub ",
             (_) => "#[inline] ",
         }(Catalog.get(world(ctx), k));
         concat(
@@ -179,7 +177,7 @@ pub generate :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Text, Array(SimdS
     (Ir.Module(w, bs), key, required) => {
         // Rust's persistent graph uses the hosted Graph<T> representation.
         // Suppress only the private implementation injected for LLVM.
-        m := Ir.Module(w, Dict.filter(fn(k, _) { Text.startsWith("#graph.", k) == false }, bs));
+        m := Ir.Module(w, Dict.filter(fn(k, _) { startsWith("#graph.", k) == false }, bs));
         _ := Shape.ensure(
             0,
             "host services require freestanding LLVM",

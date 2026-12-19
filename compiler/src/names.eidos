@@ -1,9 +1,6 @@
 use Array.{any, take, tryFold};
-
 use Library.{fault, has, moduleName, origin};
-
 use Text.{concat, split};
-
 use Tree.{form, value};
 
 // The same spelling can denote a type, constructor, protocol and module.
@@ -26,7 +23,7 @@ pub find :: Index -> Space -> Text -> Option(Symbol) {
 }
 
 pub leaf :: Text -> Text {
-    (name) => Array.get(reverse(split(".", name)), 0) orelse name,
+    (name) => reverse(split(".", name)).at(0) orelse name,
 }
 
 pub parent :: Text -> Text {
@@ -68,15 +65,19 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
             (None, _) => {
                 next := match {
                     (Value) if (
-                        visible && moduleName(decl) != "" && (
-                            form(node) == Tree.Function || form(node) == Tree.Foreign || form(node) == Tree.Field
+                        visible && (
+                            form(node) == Tree.Field || (
+                                moduleName(decl) != "" && (
+                                    form(node) == Tree.Function || form(node) == Tree.Foreign
+                                )
+                            )
                         )
                     ) => {
-                        leaf := value(node);
+                        label := leaf(name);
                         Dict.insert(
                             paths,
-                            leaf,
-                            Array.append(Dict.get(paths, leaf) orelse [], name)
+                            label,
+                            Array.append(Dict.get(paths, label) orelse [], name)
                         )
                     },
                     (_) => paths,

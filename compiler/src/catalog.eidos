@@ -72,7 +72,7 @@ pub arity :: Tree.Node -> usize {
     (node) => match {
         (Some(branch)) => size(Tree.parts(Kind.child(branch, 0))),
         (None) => Ty.arity(Ty.signature(node) orelse Ty.Hole),
-    }(Array.get(branches(node), 0)),
+    }(branches(node).at(0)),
 }
 
 pub declared :: Tree.Node -> Scheme {

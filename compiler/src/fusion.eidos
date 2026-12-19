@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // Preserve the original evaluation order of both bounds. A range can
 // disappear only if the consumer is its sole use across the entire DAG.
 edge :: Ir.Edge -> Array(Ir.Operand) {
@@ -7,7 +9,7 @@ edge :: Ir.Edge -> Array(Ir.Operand) {
 uses :: Ir.End -> Array(Ir.Operand) {
     (Ir.Return(x)) => [x],
     (Ir.Jump(e)) => edge(e),
-    (Ir.Branch(_, v, a, b)) => Items.concat(Array.append(edge(a), v), edge(b)),
+    (Ir.Branch(_, v, a, b)) => Items.concat(edge(a).append(v), edge(b)),
     (_) => [],
 }
 
@@ -86,7 +88,7 @@ rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.B
     (removed, edits, Ir.Block(inputs, drops, code, end)) => {
         next := Array.filterMap(
             match {
-                (Ir.Instruction(_, r, _, _, _)) if (Set.contains(removed, r)) => None,
+                (Ir.Instruction(_, r, _, _, _)) if (removed.contains(r)) => None,
                 (Ir.Instruction(at, r, op, args, unused)) => Some(
                     Dict.get(edits, r) orelse Ir.Instruction(at, r, op, args, unused)
                 ),

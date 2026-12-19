@@ -58,14 +58,14 @@ pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
             match {
                 (true) => Text.concat(["#new.", value(f)]),
                 (false) => Text.concat(["#old.", show(i)]),
-            }(Set.contains(changed, value(f)))
+            }(changed.contains(value(f)))
         };
         original := Array.mapIndexed(
             fn(i, f) {
                 name := match {
                     (true) => "_",
                     (false) => key(i, f),
-                }(Set.contains(changed, value(f)));
+                }(changed.contains(value(f)));
                 site(node, i + 1, Tree.Bind, name, [])
             },
             fields

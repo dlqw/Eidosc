@@ -45,7 +45,7 @@ ordered :: usize -> Array(Value.Data) -> List(Array(Value.Data)) -> Value.Data -
     (fuel, out, Nil, _) => Ok((fuel, out)),
     (fuel, out, Cons(xs, rest), _) => ordered(
         fuel,
-        Array.append(out.append(Value.at(xs, 0)), Value.at(xs, 1)),
+        out.append(Value.at(xs, 0)).append(Value.at(xs, 1)),
         rest,
         Value.at(xs, 3)
     ),

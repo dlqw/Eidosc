@@ -145,7 +145,7 @@ walk :: Catalog.World -> Ir.Body -> List((usize, State)) -> Set.Set(Text) -> Dic
                 (todo, results) := next(b, updated, Ir.end(block), rest, exits)?;
                 walk(w, b, todo, Set.insert(seen, id), results)
             },
-        }(Set.contains(seen, id))
+        }(seen.contains(id))
     },
 }
 

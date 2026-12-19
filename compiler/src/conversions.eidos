@@ -19,7 +19,7 @@ key :: Ty.Type -> usize -> Text {
 }
 
 pub seen :: Tags -> Ty.Type -> usize -> bool {
-    (Tags(xs), t, i) => Set.contains(xs, key(t, i)),
+    (Tags(xs), t, i) => xs.contains(key(t, i)),
 }
 
 pub add :: Tags -> Ty.Type -> usize -> Tags {
@@ -42,7 +42,7 @@ variants :: Layout.Context -> Option(Tags) -> Work -> Library.Decl -> List(Work)
 ) {
     (ctx, tags, Pair(a, b, path), d, rest) => {
         recursive := Layout.recursive(ctx, a);
-        nested := recursive && Set.contains(path, root(a));
+        nested := recursive && path.contains(root(a));
         next := match {
             (true) => Set.insert(path, root(a)),
             (false) => path,
@@ -110,7 +110,7 @@ walk :: Storage.Context -> usize -> Option(Tags) -> Set.Set(Text) -> ShapeInfo -
                 (next, items) := descend(ctx, at, tags, info, Pair(a, b, path), rest)?;
                 walk(ctx, at, tags, Set.insert(visited, id), next, items)
             },
-        }(isEmpty(Ty.variables(a)) || Set.contains(visited, id))
+        }(isEmpty(Ty.variables(a)) || visited.contains(id))
     },
 }
 
@@ -193,7 +193,7 @@ route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
         id := show((a, b));
         next := Set.insert(visited, id);
         match {
-            (_, _, _) if (a == b || root(a) != root(b) || Set.contains(visited, id)) => Ok(
+            (_, _, _) if (a == b || root(a) != root(b) || visited.contains(id)) => Ok(
                 GraphState(tags, visited, pending, actions)
             ),
             (Ty.Tuple(xs), Ty.Tuple(ys), _) => Ok(

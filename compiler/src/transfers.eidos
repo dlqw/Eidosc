@@ -1,6 +1,5 @@
 use Array.{any, tryFold, zip};
-
-use Ir.{bad, reg, start, ty};
+use Ir.{bad, blocks, reg, start, ty};
 
 // Independent forward verification of the ownership plan. Tag evidence
 // survives only while its operand is live and every predecessor agrees.
@@ -9,7 +8,7 @@ State :: union { State(Set.Set(usize), Dict.Map(usize, Text), Set.Set(usize)) }
 empty :: () => State(Set.empty(), Dict.empty(), Set.empty());
 
 release :: usize -> State -> usize -> Result(Ir.Error, State) {
-    (at, State(owned, _, _), r) if (Set.contains(owned, r) == false) => Err(
+    (at, State(owned, _, _), r) if (owned.contains(r) == false) => Err(
         Ir.Invalid(at, Text.concat(["use of unavailable register %", show(r)]))
     ),
     (_, State(owned, tags, reuse), r) => Ok(
@@ -18,7 +17,7 @@ release :: usize -> State -> usize -> Result(Ir.Error, State) {
 }
 
 useValue :: usize -> State -> Ir.Operand -> Result(Ir.Error, State) {
-    (_, State(owned, tags, reuse), Ir.Dup(r)) if (Set.contains(owned, r)) => Ok(
+    (_, State(owned, tags, reuse), Ir.Dup(r)) if (owned.contains(r)) => Ok(
         State(owned, tags, reuse)
     ),
     (at, state, value) => release(at, state, reg(value)),
@@ -40,7 +39,7 @@ add :: State -> usize -> State {
 }
 
 tagged :: State -> Ir.Test -> usize -> State {
-    (State(owned, tags, reuse), Ir.Tag(tag), r) if (Set.contains(owned, r)) => State(
+    (State(owned, tags, reuse), Ir.Tag(tag), r) if (owned.contains(r)) => State(
         owned,
         Dict.insert(tags, r, tag),
         Set.insert(reuse, r)
@@ -110,7 +109,7 @@ inspect :: usize -> State -> Ir.Op -> Array(Ir.Operand) -> Result(Ir.Error, Stat
         ),
         (_) => Err(Ir.Invalid(at, "projection without a matching constructor test")),
     }(Array.get(args, 0)),
-    (at, State(_, _, reuse), Ir.Construct(_, Some(v)), _) if (Set.contains(reuse, reg(v)) == false) => Err(
+    (at, State(_, _, reuse), Ir.Construct(_, Some(v)), _) if (reuse.contains(reg(v)) == false) => Err(
         Ir.Invalid(at, "invalid reuse candidate")
     ),
     (_, state, Ir.Direct(_), _) => Ok(clear(state)),
@@ -147,7 +146,7 @@ visit :: Ir.Body -> Dict.Map(usize, State) -> usize -> Result(Ir.Error, Dict.Map
 }
 
 define :: Ir.Body -> Set.Set(usize) -> usize -> Result(Ir.Error, Set.Set(usize)) {
-    (body, seen, r) if (Set.contains(seen, r) || Ty.contains(Ty.Hole, ty(body, r))) => Err(
+    (body, seen, r) if (seen.contains(r) || Ty.contains(Ty.Hole, ty(body, r))) => Err(
         bad(body, "invalid SSA definition")
     ),
     (_, seen, r) => Ok(Set.insert(seen, r)),

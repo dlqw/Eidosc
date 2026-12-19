@@ -1,5 +1,4 @@
 use Array.{filterMap, take, tryFold};
-
 use Catalog.{decl, has, node};
 
 // Discover concrete functions from their uses. Register the symbol before
@@ -40,7 +39,7 @@ pub staticCall :: Ir.Module -> Ir.Callee -> Option(Instance) {
         target := Ir.target(Ir.Callee(name, sig, mode))?;
         key := match {
             (Some(sym)) if (
-                Text.startsWith("Graph.", target) && Library.origin(decl(sym)) == Library.Builtin
+                startsWith("Graph.", target) && Library.origin(decl(sym)) == Library.Builtin
             ) => Text.concat(["#graph.", Tree.value(node(sym))]),
             (_) => target,
         }(Catalog.get(Ir.world(m), target));
@@ -64,7 +63,7 @@ enqueue :: Ir.Module -> usize -> Pending -> Instance -> Result(Ir.Error, Pending
                 symbol := Text.concat(["native.", show(size(symbols))]);
                 Ok(Pending(Dict.insert(symbols, name, symbol), Cons((symbol, instance), todo)))
             },
-        }(Dict.contains(Ir.bodies(m), key) == false || Dict.contains(symbols, name))
+        }(Ir.bodies(m).contains(key) == false || symbols.contains(name))
     },
 }
 
@@ -212,7 +211,7 @@ pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
                             _ := Shape.ensure(
                                 0,
                                 "duplicate native symbol",
-                                Set.contains(used, label) == false
+                                used.contains(label) == false
                             )?;
                             Ok(
                                 (
@@ -250,6 +249,6 @@ pub mainEntry :: Ir.Module -> Text -> Result(Ir.Error, (Plan, Instance)) {
         (args, _, _) := Ty.split(Ir.signature(main), Ir.arity(main));
         _ := Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;
         entry := Instance(key, Ir.signature(main), []);
-        Ok((exposed(m, Array.append(exports(m), entry))?, entry))
+        Ok((exposed(m, exports(m).append(entry))?, entry))
     },
 }

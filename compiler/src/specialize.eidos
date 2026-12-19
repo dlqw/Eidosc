@@ -24,7 +24,7 @@ consume :: Set.Set(usize) -> Array(Ir.Instruction) -> usize -> usize -> Ir.Instr
 ) {
     (_, _, i, 0, call) => Some((i, call)),
     (schemes, code, i, left, Ir.Instruction(at, prev, op, args, false)) if (
-        Set.contains(schemes, prev) == false
+        schemes.contains(prev) == false
     ) => match {
         (Some(Ir.Instruction(_, dst, Ir.Apply, xs, unused))) if (size(xs) == 2) => match {
             (Some(Ir.Take(r)), Some(arg)) if (r == prev && Ir.reg(arg) != prev) => consume(

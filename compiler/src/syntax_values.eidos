@@ -45,9 +45,7 @@ pub pattern :: Eval.Site -> Tree.Node -> Result(Eval.Error, Tree.Node) {
         xs := Tree.parts(n);
         match {
             (Tree.Literal) => Ok(node(n, Tree.PatternLiteral, name, [])),
-            (Tree.Variable) if (Text.startsWith("::", name)) => Ok(
-                node(n, Tree.Constructor, name, [])
-            ),
+            (Tree.Variable) if (startsWith("::", name)) => Ok(node(n, Tree.Constructor, name, [])),
             (Tree.Variable) => Ok(node(n, Tree.Bind, name, [])),
             (Tree.Tuple) => Ok(node(n, Tree.TuplePattern, "", Array.tryMap(pattern(site), xs)?)),
             (Tree.Call) if (Tree.form(Kind.child(n, 0)) == Tree.Variable) => {
@@ -108,7 +106,7 @@ pub lambda :: Text -> Eval.Site -> Tree.Node -> Tree.Node -> Tree.Node -> Result
             (_) if (form(param) != Tree.Variable) => Err(
                 Eval.fail(site, "E502", "expected binding identifier")
             ),
-            (_) if (Text.startsWith("::", name)) => {
+            (_) if (startsWith("::", name)) => {
                 item := node(param, Tree.Bind, fresh, []);
                 Ok(
                     node(

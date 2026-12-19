@@ -79,7 +79,7 @@ arm :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 }
 
 arity :: Tree.Node -> usize {
-    (item) => size(Tree.parts(Array.get(parts(item), 0) orelse item)),
+    (item) => size(Tree.parts(parts(item).at(0) orelse item)),
 }
 
 pub arms :: Tree.Cursor -> Result(Tree.Fault, (Array(Tree.Node), Tree.Cursor)) {
@@ -202,7 +202,7 @@ assignment :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 }
 
 distinct :: Set.Set(Text) -> Tree.Node -> Result(Tree.Fault, Set.Set(Text)) {
-    (seen, item) if (Set.contains(seen, value(item))) => Err(
+    (seen, item) if (seen.contains(value(item))) => Err(
         Tree.Fault(Tree.start(item), "E001", "duplicate field in update")
     ),
     (seen, item) => Ok(Set.insert(seen, value(item))),

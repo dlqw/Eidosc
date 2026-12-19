@@ -1,5 +1,4 @@
 use Llvm.{declare, line, ty};
-
 use LlvmAbi.{close, context, input, mapped, none, ret, some, tag, variable};
 
 // Raw file handles never leave these scoped adapters. Failure to open
@@ -147,8 +146,8 @@ scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
     (f, code, checked) => {
         name := LlvmAbi.name(f);
         mode := match {
-            (_) if (Text.endsWith("Read", name)) => "0",
-            (_) if (Text.endsWith("Write", name)) => "1",
+            (_) if (endsWith("Read", name)) => "0",
+            (_) if (endsWith("Write", name)) => "1",
             ("File.tryWithLock") => "3",
             (_) => "2",
         }(name);
@@ -192,7 +191,7 @@ scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
         match {
             (true) => tryClose(f, use),
             (false) => {
-                result := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
+                result := Ty.arguments(LlvmAbi.result(f)).at(0) orelse Ty.Hole;
                 repr := ty(context(f), 0, result)?;
                 call := LlvmCalls.apply(use, "%value", repr, "%y", "ptr %file");
                 end := line(
@@ -208,9 +207,9 @@ scope :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
 pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         name := LlvmAbi.name(f);
-        checked := Text.startsWith("File.try", name);
+        checked := startsWith("File.try", name);
         match {
-            (_) if (Text.startsWith("Console.", name)) => {
+            (_) if (startsWith("Console.", name)) => {
                 index := match {
                     ("Console.readBytes") => "0",
                     ("Console.writeBytes") => "1",
@@ -243,7 +242,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 "%x",
                 1,
                 checked,
-                Text.endsWith("Text", name)
+                endsWith("Text", name)
             ),
             (_) => Err(Llvm.failure(0, name)),
         }(name)

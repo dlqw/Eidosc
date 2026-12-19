@@ -1,7 +1,5 @@
 use Array.{drop, find, take, tryFold, tryForEach};
-
 use Library.{fault, key, origin};
-
 use Tree.{childrenOf, parts, value};
 
 pub Environment :: union { Environment(Dict.Map(Text, Kind.Kind), Dict.Map(Text, Library.Decl)) }
@@ -251,7 +249,7 @@ checkFields :: Environment -> Kind.Solver -> Library.Decl -> Result(Driver.Failu
                     fault(decl, node, "E301", Text.concat(["undeclared type parameter ", name]))
                 ),
                 (None) => Ok(next),
-            }(find(x => Dict.contains(vars, x) == false, Dict.keys(all))),
+            }(find(x => vars.contains(x) == false, Dict.keys(all))),
         }(scope)
     },
 }

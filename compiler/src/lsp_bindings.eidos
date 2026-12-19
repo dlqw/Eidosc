@@ -57,7 +57,7 @@ spell :: Context -> Tree.Node -> Option(Text) {
         match {
             (Some(Tree.Word(Lexer.Id, key, i, _))) if (
                 at == i && key != "_" && (
-                    value(node) == key || Text.startsWith("#", value(node)) && Text.endsWith(
+                    value(node) == key || startsWith("#", value(node)) && Text.endsWith(
                         Text.concat(["_", key]),
                         value(node)
                     )
@@ -120,7 +120,6 @@ resolved :: Context -> Dict.Map(usize, Text) -> Tree.Node -> Dict.Map(usize, Tex
     },
     (_, keys, _) => keys,
 }
-
 use :: Context -> Scope -> Bindings -> Tree.Node -> Bindings {
     (ctx, Scope(names), Bindings(sites, visible, ranges, keys), node) => {
         at := offset(node);

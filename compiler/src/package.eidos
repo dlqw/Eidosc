@@ -75,7 +75,7 @@ collect :: Location.Root -> Text -> Set.Set(Text) -> Dict.Map(Text, Text) -> Tex
             (true) => Ok(
                 Dict.insert(files, key, RegistryFiles.read(actual, RegistryFiles.maxBundle())?)
             ),
-        }(RegistryFiles.inside(base, actual) && Set.contains(allowed, actual))
+        }(RegistryFiles.inside(base, actual) && allowed.contains(actual))
     },
 }
 

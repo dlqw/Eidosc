@@ -25,7 +25,7 @@ pub keys :: Function -> Array(Ty.Type) {
 }
 
 pub input :: Function -> usize -> Ty.Type {
-    (f, i) => Array.get(keys(f), i) orelse Ty.Hole,
+    (f, i) => keys(f).at(i) orelse Ty.Hole,
 }
 
 pub result :: Function -> Ty.Type {
@@ -155,7 +155,7 @@ pub ok :: Function -> Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
 }
 
 pub error :: Function -> Ty.Type {
-    (f) => Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole,
+    (f) => Ty.arguments(result(f)).at(0) orelse Ty.Hole,
 }
 
 pub fail :: Function -> Llvm.Code -> Text -> Text -> Array(Text) -> Result(Ir.Error, Llvm.Code) {

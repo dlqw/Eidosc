@@ -1,5 +1,4 @@
 use Result.mapError;
-
 use Text.concat;
 
 // No shell participates in compilation or linking. Tool names and user
@@ -126,8 +125,8 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
         (source, needs),
         bundle
     ) => {
-        debug := Dict.contains(flags, "--debug") || Dict.contains(flags, "-g");
-        vector := Dict.contains(flags, "--vector-report");
+        debug := flags.contains("--debug") || flags.contains("-g");
+        vector := flags.contains("--vector-report");
         opt := Targets.setting("OPT", "opt")?;
         llc := Targets.setting("LLC", "llc")?;
         triple := concat(["-mtriple=", Targets.triple(target)]);
@@ -138,15 +137,15 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
         cpu := match {
             (true) => ["-mcpu=native"],
             (false) => [],
-        }(Dict.contains(flags, "--native"));
-        stats := Dict.contains(flags, "--cache-stats");
+        }(flags.contains("--native"));
+        stats := flags.contains("--cache-stats");
         report := concat([bc, ".yaml"]);
         tune := match {
             (true) => [
                 concat(["-pass-remarks-output=", report]),
                 "-pass-remarks-filter=loop-vectorize"
             ],
-            (_) if (Dict.contains(flags, "--scalar")) => [
+            (_) if (flags.contains("--scalar")) => [
                 "-vectorize-loops=false",
                 "-vectorize-slp=false"
             ],
@@ -168,11 +167,7 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
         args := match {
             (true) => base.append("-relocation-model=pic"),
             (false) => base,
-        }(
-            target != Targets.Windows && (
-                kind == RuntimeObject || Dict.contains(flags, "--sanitize")
-            )
-        );
+        }(target != Targets.Windows && (kind == RuntimeObject || flags.contains("--sanitize")));
         cache := Artifact.select(
             flags,
             dir,
@@ -198,7 +193,7 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
                 }(kind)
             },
         }(hit)?;
-        _ := SimdMachine.check(obj, dir, kind == Assembly, Dict.contains(flags, "--scalar"), needs)?;
+        _ := SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
         _ := finish(
             Options(target, kind, output, links, flags, inputs),
             Files(dir, ll, bc, obj, rt),
@@ -232,7 +227,7 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
                 library := concat([dir, "/module.a"]);
                 _ := match {
                     (Some(data)) if (
-                        Dict.contains(flags, "--entry") && Dict.contains(flags, "--freestanding") == false
+                        flags.contains("--entry") && flags.contains("--freestanding") == false
                     ) => Hosted.archive(target, data, archive, library, obj, rt),
                     (_) => Driver.tool(archive, ["rcsD", library, obj]),
                 }(bundle)?;
@@ -247,7 +242,7 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
                 )?;
                 match {
                     (None) if (
-                        isEmpty(links) || Dict.contains(flags, "--standalone") || Dict.contains(
+                        isEmpty(links) || flags.contains("--standalone") || Dict.contains(
                             flags,
                             "--runtime-object"
                         )
@@ -273,15 +268,10 @@ pub writeUnit :: Options -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bun
     ()
 ) {
     (Options(_, Llvm, path, _, flags, _), (source, needs), _) if (
-        isEmpty(needs) && Dict.contains(flags, "--vector-report") == false
+        isEmpty(needs) && flags.contains("--vector-report") == false
     ) => {
         _ := write(path, source)?;
-        Artifact.finish(
-            Artifact.Disabled("disabled"),
-            "",
-            false,
-            Dict.contains(flags, "--cache-stats")
-        )
+        Artifact.finish(Artifact.Disabled("disabled"), "", false, flags.contains("--cache-stats"))
     },
     (Options(target, kind, path, links, flags, inputs), source, bundle) => {
         dest := absolute(path)?;

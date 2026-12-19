@@ -1,5 +1,4 @@
 use Array.{all, any, drop, take, zip};
-
 use Ir.{bodies, end, params, reg, ty};
 
 // Recover a target only when every incoming edge agrees on both the
@@ -233,7 +232,7 @@ block :: Context -> Pass -> usize -> Pass {
 }
 
 keep :: Set.Set(usize) -> Ir.Instruction -> bool {
-    (erasable, Ir.Instruction(_, d, _, _, true)) => Set.contains(erasable, d) == false,
+    (erasable, Ir.Instruction(_, d, _, _, true)) => erasable.contains(d) == false,
     (_, _) => true,
 }
 
@@ -248,7 +247,7 @@ trim :: Ir.Body -> Set.Set(usize) -> Ir.Edge -> Ir.Edge {
         pairs := zip(params(Ir.block(body, id)), vs);
         live := Array.filterMap(
             match {
-                ((r, v)) if (Set.contains(drops, r) == false) => Some(v),
+                ((r, v)) if (drops.contains(r) == false) => Some(v),
                 (_) => None,
             },
             pairs
@@ -273,7 +272,7 @@ remove :: Array(usize) -> Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body)
             (false) => {
                 parts := map(
                     fn(b) {
-                        ps := filter(p => Set.contains(dropped, p) == false, params(b));
+                        ps := filter(p => dropped.contains(p) == false, params(b));
                         Ir.Block(
                             ps,
                             [],

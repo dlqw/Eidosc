@@ -61,7 +61,7 @@ install :: Location.Root -> Text -> Text -> Dict.Map(Text, Text) ->{IO} Result(T
         _ := AtomicFile.mkdir(here)?;
         temp := AtomicFile.reserve(here, 8)?;
         stage := Location.Root(style, temp);
-        inputs := Array.append(Dict.entries(files), (".bundle", raw));
+        inputs := Dict.entries(files).append((".bundle", raw));
         result := match {
             (Ok(_)) => match {
                 (Ok(_)) => Ok(true),
@@ -130,7 +130,7 @@ pub load :: Location.Root -> RegistryUrl.Endpoint -> bool -> Text -> Text -> Tex
         _ := Array.tryFold(
             verify(dir, root, label),
             (),
-            Array.append(Dict.entries(files), (".bundle", raw))
+            Dict.entries(files).append((".bundle", raw))
         )?;
         Location.join(dir, "Eidos.toml")
     },

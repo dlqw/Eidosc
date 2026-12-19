@@ -1,7 +1,5 @@
 use Array.{all, any, drop, take, tryForEach};
-
 use Library.{fault, origin};
-
 use Tree.{form, parts, value};
 
 // Handles are lexical capabilities. A nested synchronous operation can
@@ -69,10 +67,10 @@ action :: Text -> Option((Capability, usize)) {
 privileged :: Text -> bool {
     ("Cpu.spinHint") => false,
     ("Cpu.memoryBarrier") => false,
-    (name) => Text.startsWith("Cpu.", name) || Text.startsWith("IoPort.", name) || Text.startsWith(
+    (name) => startsWith("Cpu.", name) || startsWith("IoPort.", name) || Text.startsWith(
         "Mmio.",
         name
-    ) || Text.startsWith("Memory.raw", name),
+    ) || startsWith("Memory.raw", name),
 }
 
 fail :: Context -> Tree.Node -> Driver.Failure {

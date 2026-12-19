@@ -226,7 +226,7 @@ exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(I
         leaf := Names.leaf(k);
         external := match {
             (RuntimeImage) if (
-                Text.startsWith("eidos_", leaf) || contains(
+                startsWith("eidos_", leaf) || contains(
                     leaf,
                     ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"]
                 )
@@ -333,7 +333,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
 }
 
 resource :: Text -> Dict.Map(Text, Text) -> (Text, Text) ->{IO} Result(Driver.Failure, Text) {
-    (root, defs, (key, _)) if (Text.startsWith("include:", key)) => {
+    (root, defs, (key, _)) if (startsWith("include:", key)) => {
         file := Text.slice(key, 8, Text.byteLength(key)) orelse "";
         path := Text.concat([root, "/src/llvm/", file]);
         source := Result.mapError(Driver.Failure(1), Location.read(path))?;
@@ -387,7 +387,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
                             Ok((next, out.append(marked)))
                         },
                         (false) => Ok((st, out.append(text))),
-                    }(DebugMeta.optimized(st) && Text.startsWith("include:", name))
+                    }(DebugMeta.optimized(st) && startsWith("include:", name))
                 },
             },
             (Llvm.debug(begin(unit)), []),

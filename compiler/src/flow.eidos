@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // Kahn's algorithm provides the two traversal orders. A back edge
 // within a body is invalid because recursion uses calls.
 Queue :: union { Queue(Dict.Map(usize, usize), List(usize)) }
@@ -43,7 +45,7 @@ pub order :: Ir.Body -> Result(Ir.Error, Array(usize)) {
         ids := Items.indices(bs);
         ready := fold(
             match {
-                (xs, id) if (Dict.contains(counts, id)) => xs,
+                (xs, id) if (counts.contains(id)) => xs,
                 (xs, id) => Cons(id, xs),
             },
             Nil,

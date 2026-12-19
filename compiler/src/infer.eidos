@@ -1,9 +1,6 @@
 use Array.{drop, find, flatMap, take, tryFold};
-
 use Result.mapError;
-
 use Tree.{end, form, parts};
-
 use Typing.{decl, fact, fail, lookup, note, output, replace, report, resolve, solver, unify};
 
 // Every expression returns the updated group state and the type at that
@@ -370,7 +367,7 @@ method :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         }(Associated.pending(Tree.value(node)))?;
         (next, callee) := lookup(scope, node, selected, name)?;
         recorded := fact(next, Typed.methodSite(node), callee);
-        call(local, recorded, node, callee, Array.append(drop(1, parts(node)), temp), start)
+        call(local, recorded, node, callee, drop(1, parts(node)).append(temp), start)
     },
 }
 

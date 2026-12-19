@@ -1,7 +1,5 @@
 use Llvm.{declare, line, ty};
-
 use LlvmAbi.{context, input, ret};
-
 use Text.concat;
 
 // There is one overflow decision for a checked vector. Saturation,

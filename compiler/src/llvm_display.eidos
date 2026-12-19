@@ -1,5 +1,4 @@
 use Llvm.{declare, emit, failure, line, require, snippet, ty};
-
 use Text.concat;
 
 // The work stack borrows the root. Descending through cyclic layouts
@@ -236,7 +235,7 @@ scalar :: Llvm.Context -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, Llvm.
             },
             (root) if (root == "Simd" || root == "Mask") => {
                 item := LlvmNumber.element(t);
-                width := parseInt(Ty.root(Array.get(reverse(arguments(t)), 0) orelse Ty.Hole)) orelse 0;
+                width := parseInt(Ty.root(reverse(arguments(t)).at(0) orelse Ty.Hole)) orelse 0;
                 (begin, printer) := require(next, Llvm.Display(item));
                 lanes := fold(
                     lane(repr, ty(ctx, 0, item)?, printer),

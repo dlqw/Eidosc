@@ -1,10 +1,12 @@
 """Rebuild in clean roots from a standalone Eidos SDK or a historical stage 2."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import zipfile
 
 from rebuild import (FLAGS, ROOT, behavior, copy, damaged, digest, inventory, isolated, mutation,
                      require_equal, save, sources, tools)
@@ -148,6 +150,33 @@ def build(folder, metadata, compiler, target, label):
     return path, record
 
 
+def bridge(folder, metadata, compiler, revision):
+    """Use an older syntax snapshot to teach a verified SDK the current grammar."""
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
+        cwd=ROOT, text=True).strip()
+    archive = subprocess.check_output(
+        ["git", "archive", "--format=zip", commit, "compiler/Eidos.toml",
+         "compiler/Eidos.lock", "compiler/src"], cwd=ROOT)
+    stage = folder / "bridge"
+    target = stage / "inputs"
+    # Keep the same tools, runtime sources and library as the real build.
+    # Replace only the compiler sources, in a separate immutable snapshot.
+    shutil.copytree(folder / "inputs", target, ignore=lambda p, _: ["compiler"]
+                    if Path(p) == folder / "inputs" else [])
+    with zipfile.ZipFile(io.BytesIO(archive)) as files:
+        for entry in files.infolist():
+            if entry.filename in ("compiler/Eidos.toml", "compiler/Eidos.lock") or (
+                    entry.filename.startswith("compiler/src/") and entry.filename.endswith(".eidos")):
+                files.extract(entry, target)
+    previous = dict(metadata["previous"], source_commit=commit)
+    inputs = snapshot(stage, previous, metadata["tools"], load(folder / "expected.json"))
+    seed, record = build(stage, inputs, compiler, WINDOWS, "win64")
+    require_equal("bridge input integrity", inputs["inputs"], inventory(target))
+    require_equal("bridge compiler", record["sha256"], digest(seed))
+    return seed
+
+
 def check(folder, metadata, compiler, label, expected):
     def exercise(run):
         runtime = run.runtime(PACKAGES[WINDOWS], WINDOWS)
@@ -165,9 +194,13 @@ def check(folder, metadata, compiler, label, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", action="store_true", help="start from a verified Windows Eidos SDK")
+    parser.add_argument("--bridge", metavar="COMMIT",
+                        help="first build this compatible compiler revision with an older SDK")
     parser.add_argument("verified", type=Path, help="unpacked SDK with --sdk, otherwise rebuild.py output")
     parser.add_argument("output", type=Path, help="new directory for the clean-room tests")
     args = parser.parse_args()
+    if args.bridge and not args.sdk:
+        parser.error("--bridge requires --sdk")
     if os.name != "nt":
         parser.error("the switching compiler must run on Windows x64")
     previous = args.verified.resolve(strict=True)
@@ -175,6 +208,8 @@ def main():
     if args.sdk:
         metadata = prepare_sdk(previous, folder)
         verified = previous / BINARY
+        if args.bridge:
+            verified = bridge(folder, metadata, verified, args.bridge)
     else:
         metadata = prepare(previous, folder)
         verified = previous / "stage2.exe"

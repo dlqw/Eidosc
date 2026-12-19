@@ -88,7 +88,7 @@ pub memory :: Eval.Site -> Eval.State -> Text -> Array(Value.Data) -> Result(
                             store := Eval.Store(next, Dict.insert(live, base, region));
                             Ok((Eval.updated(state, store), Value.unit()))
                         },
-                    }(Text.startsWith("Memory.rawRead", name)),
+                    }(startsWith("Memory.rawRead", name)),
                 }(block)
             },
         }(name)

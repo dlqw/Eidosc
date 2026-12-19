@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // Propagate a tail-recursion contract to every member of its recursive
 // component. A closure or partial application is an edge too, but cannot
 // prove constant stack usage for the recursive call.

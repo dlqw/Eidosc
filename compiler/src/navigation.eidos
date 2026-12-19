@@ -49,7 +49,7 @@ unique :: (Set.Set(Text), Array(Text)) -> Text -> (Set.Set(Text), Array(Text)) {
     ((seen, out), value) => match {
         (true) => (seen, out),
         (false) => (Set.insert(seen, value), out.append(value)),
-    }(Set.contains(seen, value)),
+    }(seen.contains(value)),
 }
 
 pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Json.Value -> (

@@ -1,5 +1,4 @@
 use Array.{drop, take, tryFold, zip};
-
 use Dict.{empty, insert, unite};
 
 // Evaluate each argument once. In particular, the receiver of a
@@ -199,7 +198,7 @@ closure :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> R
         marked := match {
             (Some(child)) => fold(
                 match {
-                    (state, (r, i)) if (Set.contains(Ir.schemes(child), i)) => Emit.scheme(state, r),
+                    (state, (r, i)) if (Ir.schemes(child).contains(i)) => Emit.scheme(state, r),
                     (state, _) => state,
                 },
                 next,

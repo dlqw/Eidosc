@@ -1,5 +1,4 @@
 use Array.{all, any, drop};
-
 use Text.{bytes, concat, slice, split};
 
 // Only the root manifest selects the origin. Never let a dependency or a
@@ -35,7 +34,7 @@ hostChar :: u8 -> bool {
 }
 
 host :: Text -> Result(Text, (Text, Text)) {
-    (authority) if (Text.startsWith("[", authority)) => {
+    (authority) if (startsWith("[", authority)) => {
         parts := split("]", authority);
         ip := parts.at(0) orelse "";
         suffix := parts.at(1) orelse "";
@@ -48,7 +47,7 @@ host :: Text -> Result(Text, (Text, Text)) {
             (false) => Err(error()),
         }(
             size(parts) == 2 && valid && Text.contains(":", ip) && (
-                suffix == "" || Text.startsWith(":", suffix)
+                suffix == "" || startsWith(":", suffix)
             )
         )
     },
@@ -64,7 +63,7 @@ host :: Text -> Result(Text, (Text, Text)) {
 
 @tailrec
 trimEnd :: Text -> Text {
-    (s) if (Text.endsWith("/", s)) => trimEnd(slice(s, 0, Text.byteLength(s) - 1) orelse ""),
+    (s) if (endsWith("/", s)) => trimEnd(slice(s, 0, Text.byteLength(s) - 1) orelse ""),
     (s) => s,
 }
 

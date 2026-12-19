@@ -30,7 +30,7 @@ canonical :: Dict.Map(Text, Ty.Type) -> usize -> Ty.Type -> Ty.Type {
                 );
                 Some(Ty.Forall(binders, canonical(inner, depth + 1, body)))
             },
-            (Ty.Name(n)) if (Text.startsWith("!", n)) => Dict.get(
+            (Ty.Name(n)) if (startsWith("!", n)) => Dict.get(
                 env,
                 Text.slice(n, 1, Text.byteLength(n)) orelse ""
             ),
@@ -130,7 +130,7 @@ collect :: (Dict.Map(usize, Ty.Type), Array(Ty.Type)) -> Ty.Type -> (
     Dict.Map(usize, Ty.Type),
     Array(Ty.Type)
 ) {
-    ((env, labels), Ty.Var(i)) if (Dict.contains(env, i) == false) => {
+    ((env, labels), Ty.Var(i)) if (env.contains(i) == false) => {
         label := Ty.Name(Text.concat(["#layout.", show(size(labels))]));
         (Dict.insert(env, i, label), labels.append(label))
     },

@@ -35,7 +35,7 @@ pub packed :: Context -> Ty.Type -> bool {
 }
 
 pub nth :: Ty.Type -> usize -> Ty.Type {
-    (t, i) => Array.get(arguments(t), i) orelse Ty.Hole,
+    (t, i) => arguments(t).at(i) orelse Ty.Hole,
 }
 
 pub tuple :: Array(Text) -> Text {
@@ -204,7 +204,7 @@ discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Contex
                 queue := fold(fn(xs, x) { Cons(x, xs) }, rest, children(ctx, t)?);
                 discover(Context(p, storage, next, tags), Set.insert(seen, k), queue)
             },
-        }(Set.contains(seen, k))
+        }(seen.contains(k))
     },
 }
 

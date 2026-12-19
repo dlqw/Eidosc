@@ -1,9 +1,6 @@
 use Array.{all, any, drop, filterMap, flatMap, tryFold, zip};
-
 use Items.diff;
-
 use Text.{byteLength, concat, slice};
-
 use Ty.{effectText, pure, row, substitute, variable, variables};
 
 pub Solver :: opaque union { Solver(usize, Dict.Map(usize, Ty.Type)) }
@@ -305,9 +302,7 @@ multiple :: Ty.Type -> bool {
 
 width :: Text -> Text -> bool {
     (name, ctor) => byteLength(name) > 1 && (
-        (Text.startsWith("i", name) && ctor == "Int") || (
-            Text.startsWith("u", name) && ctor == "UInt"
-        )
+        (startsWith("i", name) && ctor == "Int") || (startsWith("u", name) && ctor == "UInt")
     ) && all(c => c >= 48 && c <= 57, drop(1, Text.bytes(name))),
 }
 

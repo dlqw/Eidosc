@@ -25,16 +25,16 @@ symbol :: Text -> Option(Text) {
     (line) => {
         parts := split(" <", line);
         first := parts.at(0) orelse "";
-        word := Array.get(SimdOp.words(line), 0) orelse "";
+        word := SimdOp.words(line).at(0) orelse "";
         match {
-            (Some(s)) if (hex(first) && Text.endsWith(">:", s)) => slice(s, 0, byteLength(s) - 2),
-            (_) if (Text.endsWith(":", word) && byteLength(word) > 1) => {
+            (Some(s)) if (hex(first) && endsWith(">:", s)) => slice(s, 0, byteLength(s) - 2),
+            (_) if (endsWith(":", word) && byteLength(word) > 1) => {
                 label := slice(word, 0, byteLength(word) - 1)?;
                 match {
                     (true) => None,
                     (false) => Some(label),
                 }(
-                    hex(label) || Text.startsWith(".", label) || Text.startsWith("LBB", label) || Text.startsWith(
+                    hex(label) || startsWith(".", label) || startsWith("LBB", label) || Text.startsWith(
                         "Ltmp",
                         label
                     )
@@ -89,13 +89,13 @@ target :: Dict.Map(Text, usize) -> Text -> Array(Text) -> Result(Text, usize) {
         last := parts.at(size(parts) - 1) orelse "";
         label := match {
             (1) => xs.at(1),
-            (_) => Array.get(SimdOp.words(last), 0),
+            (_) => SimdOp.words(last).at(0),
         }(size(parts));
         dest := Option.toResult("missing branch destination", label)?;
         key := match {
             (true) => address(SimdOp.drop(2, dest)),
             (false) => dest,
-        }(Text.startsWith("0x", dest) && hex(SimdOp.drop(2, dest)));
+        }(startsWith("0x", dest) && hex(SimdOp.drop(2, dest)));
         Option.toResult(concat(["unresolved branch destination ", dest]), Dict.get(labels, key))
     },
 }
@@ -190,10 +190,10 @@ step :: Code -> Dict.Map(Text, usize) -> Array(SimdSource.Counts) -> Frame -> Li
         op := xs.at(0) orelse "";
         next := increment(caps, counts, SimdOp.instruction(op, xs));
         jump := contains(op, ["jmp", "jmpq", "b", "br", "braa", "brab"]);
-        conditional := Text.startsWith("j", op) || Text.startsWith("b.", op) || Text.startsWith(
-            "loop",
-            op
-        ) || contains(op, ["cbz", "cbnz", "tbz", "tbnz"]);
+        conditional := startsWith("j", op) || startsWith("b.", op) || Text.startsWith("loop", op) || contains(
+            op,
+            ["cbz", "cbnz", "tbz", "tbnz"]
+        );
         match {
             (_) if (contains(op, ["ret", "retq", "retl", "retaa", "retab"])) => Ok(
                 (rest, checkReturn(pc, next, required, proven)?)

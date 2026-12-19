@@ -139,9 +139,9 @@ resume :: Eval.State -> Stack -> Value.Data -> Result(Eval.Error, Step) {
                     ("fold") => v,
                     ("filter") if (Value.flag(v) == false) => acc,
                     ("filter") => Value.Elements(
-                        Array.append(Value.fields(acc), item(xs, i) orelse Value.unit())
+                        Value.fields(acc).append(item(xs, i) orelse Value.unit())
                     ),
-                    (_) => Value.Elements(Array.append(Value.fields(acc), v)),
+                    (_) => Value.Elements(Value.fields(acc).append(v)),
                 }(kind);
                 iterate(state, stack, site, kind, f, xs, i + 1, next)
             },

@@ -23,7 +23,7 @@ word :: LspText.Doc -> usize -> (Text, Text) {
 
 add :: Text -> Dict.Map(Text, Text) -> Text -> usize -> Option(Text) -> Dict.Map(Text, Text) {
     (prefix, out, label, code, info) if (
-        Text.startsWith(prefix, label) && label != "" && Text.startsWith("#", label) == false
+        Text.startsWith(prefix, label) && label != "" && startsWith("#", label) == false
     ) => {
         item := [("label", Text.jsonString(label)), ("kind", show(code))];
         fields := match {
@@ -110,7 +110,7 @@ global :: Context -> Dict.Map(Text, Text) -> LspSymbols.Symbol -> Dict.Map(Text,
         kind := LspSymbols.kind(symbol);
         match {
             (_) if (
-                (receiver || qualifier == "") && Text.startsWith("Collections.", name) && contains(
+                (receiver || qualifier == "") && startsWith("Collections.", name) && contains(
                     Names.leaf(name),
                     Imports.defaults()
                 )
@@ -196,7 +196,7 @@ pub items :: LspSymbols.Index -> LspFile.File -> usize -> Text {
                     (false) => symbols,
                 }(
                     LspFile.isType(file, start) && (
-                        Text.startsWith("i", prefix) || Text.startsWith("u", prefix)
+                        startsWith("i", prefix) || startsWith("u", prefix)
                     )
                 );
                 visible := LspBindings.visible(LspAnalysis.locals(v, file), at, start);

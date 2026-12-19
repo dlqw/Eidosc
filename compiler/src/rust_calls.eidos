@@ -1,5 +1,4 @@
 use RustTypes.{plan, tuple, ty, world};
-
 use Text.{concat, join};
 
 pub name :: Text -> Text {
@@ -11,7 +10,7 @@ pub target :: RustTypes.Context -> usize -> Ir.Callee -> Result(Ir.Error, Option
         p := plan(ctx);
         m := NativePlan.program(p);
         match {
-            (Some(NativePlan.Instance(k, sig, env))) if (Dict.contains(Ir.bodies(m), k)) => Ok(
+            (Some(NativePlan.Instance(k, sig, env))) if (Ir.bodies(m).contains(k)) => Ok(
                 Some(NativePlan.symbol(p, at, NativePlan.Instance(k, sig, env))?)
             ),
             (_) => Ok(None),

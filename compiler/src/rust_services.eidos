@@ -97,7 +97,7 @@ file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
         );
         wrap := fn(call) { Some(concat([call, ".map_err(", mapper, ")"])) };
         match {
-            (n) if (Text.startsWith("File.tryWith", n)) => {
+            (n) if (startsWith("File.tryWith", n)) => {
                 mode := Text.slice(n, 12, Text.byteLength(n)) orelse "";
                 Some(
                     concat(
@@ -126,7 +126,7 @@ file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
                     ]
                 )
             ),
-            (n) if (Text.startsWith("File.with", n)) => {
+            (n) if (startsWith("File.with", n)) => {
                 mode := match {
                     ("File.withRead") => "open",
                     ("File.withCreate") => "create_new",
@@ -159,7 +159,7 @@ file :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
 pub call :: RustTypes.Context -> Text -> Ty.Type -> Option(Text) {
     (ctx, k, out) => match {
         (_, Some(n)) => Some(system(ctx, out, n)),
-        (n, _) if (Text.startsWith("File.", n)) => file(ctx, n, out),
+        (n, _) if (startsWith("File.", n)) => file(ctx, n, out),
         ("Callback.register", _) => Some(
             concat(["<", RustTypes.ty(ctx, RustTypes.nth(out, 0)), ">::register(x)"])
         ),

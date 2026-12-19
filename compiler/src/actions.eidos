@@ -48,7 +48,7 @@ pub execute :: Eval.Context -> Eval.Site -> Eval.State -> Frame.Code -> Ir.Instr
             (Ir.Project(_, i)) => {
                 value := Option.toResult(
                     Eval.fault(site, "invalid field projection"),
-                    Array.get(Value.fields(first), i)
+                    Value.fields(first).at(i)
                 )?;
                 Ok((state, Done(value)))
             },

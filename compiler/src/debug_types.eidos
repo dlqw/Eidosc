@@ -99,7 +99,7 @@ managed :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Re
                 (init, word) := describe(ctx, path, saved, Ty.Name("u64"))?;
                 (after, visit) := DebugMeta.pointer(init, "null");
                 header := [("count", word), ("capacityOrLink", word), ("visit", visit)];
-                elem := Array.get(arguments(t), 0) orelse Ty.Name("u8");
+                elem := arguments(t).at(0) orelse Ty.Name("u8");
                 (done, parts) := match {
                     (kind) if (kind == "Text" || kind == "Array") => {
                         (step, item) := describe(ctx, path, after, elem)?;
@@ -208,7 +208,7 @@ resolve :: Storage.Context -> Array(Ty.Type) -> DebugMeta.State -> Ty.Type -> Re
     (ctx, path, s, t) => match {
         (None) => Ok(DebugMeta.pointer(s, "null")),
         (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
-            v := Option.toResult(Ir.Invalid(0, "missing record"), Array.get(Layout.variants(d), 0))?;
+            v := Option.toResult(Ir.Invalid(0, "missing record"), Layout.variants(d).at(0))?;
             variant(ctx, path, s, Ty.render(t), d, t, v)
         },
         (Some(d)) => sum(ctx, path, s, d, t),

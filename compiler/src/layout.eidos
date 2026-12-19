@@ -112,7 +112,7 @@ resolve :: Context -> usize -> Ty.Type -> Kind {
     (ctx, n, t) => match {
         (None) => Abstract(t),
         (Some(d)) if (Catalog.has(Library.node(d), "repr")) => {
-            v := Array.get(variants(d), 0) orelse Library.node(d);
+            v := variants(d).at(0) orelse Library.node(d);
             Product(map(resolve(ctx, n + 1), Constraints.fields(d, t, v)))
         },
         (Some(d)) => Product(

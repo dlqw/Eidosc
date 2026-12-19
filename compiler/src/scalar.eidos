@@ -168,8 +168,8 @@ integer :: Text -> Ty.Type -> Ty.Type -> Value.Data -> Value.Data -> Result(Text
     ("Int.wrapCast", _, t, a, _) => Ok(Integers.narrow(t, Value.integer(a))),
     ("Int.checkedCast", _, t, a, _) => Ok(Value.optional(limit(true, t, Value.integer(a)))),
     ("Int.saturatingCast", _, t, a, _) => Ok(limit(false, t, Value.integer(a)) orelse Value.unit()),
-    (name, _, t, a, b) if (Text.startsWith("Int.bit", name)) => Ok(bitwise(name, t, a, b)),
-    (name, _, t, a, b) if (Text.startsWith("Int.shift", name)) => {
+    (name, _, t, a, b) if (startsWith("Int.bit", name)) => Ok(bitwise(name, t, a, b)),
+    (name, _, t, a, b) if (startsWith("Int.shift", name)) => {
         w := Int.wrapCast(Integers.width(t));
         count := match {
             (true) => w,
@@ -200,13 +200,13 @@ pub call :: Eval.Site -> Eval.State -> Text -> Ty.Type -> Ty.Type -> Value.Data 
                 )?;
                 Ok((Eval.spend(site, state, Eval.fuel(state) - left)?, result))
             },
-            (_) if (Text.startsWith("Int.toBytes", name)) => {
+            (_) if (startsWith("Int.toBytes", name)) => {
                 n := byteCount(input);
                 next := Eval.spend(site, state, n)?;
                 bytes := unpack(unsigned(input, Value.integer(a)), n, []);
                 Ok((next, Strings.array(order(name == "Int.toBytesBE", bytes))))
             },
-            (_) if (Text.startsWith("Int.fromBytes", name)) => match {
+            (_) if (startsWith("Int.fromBytes", name)) => match {
                 (n) if (n != byteCount(t)) => Ok((state, Value.optional(None))),
                 (n) => {
                     next := Eval.spend(site, state, n)?;

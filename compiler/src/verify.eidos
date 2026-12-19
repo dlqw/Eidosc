@@ -1,4 +1,4 @@
-use Ir.{arity, reg, result, ty};
+use Ir.{arity, blocks, code, reg, result, signature, ty};
 
 // Type and effect verification reads only the scheduled program, its
 // signature catalog, and the machine-independent types of the registers.
@@ -15,7 +15,7 @@ captures :: Ir.Body -> Array(Ty.Type) {
 
 instantiate :: Ir.Body -> usize -> usize -> Ty.Type -> Ty.Type -> Result(Ir.Error, ()) {
     (body, at, r, source, t) => {
-        _ := Shape.ensure(at, "operand does not carry a scheme", Set.contains(Ir.schemes(body), r))?;
+        _ := Shape.ensure(at, "operand does not carry a scheme", Ir.schemes(body).contains(r))?;
         initial := Solve.isolated(Ty.Tuple([source, t]));
         (s, raw) := match {
             (Ty.Forall(_, inner)) => {

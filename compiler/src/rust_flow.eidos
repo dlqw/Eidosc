@@ -1,5 +1,5 @@
+use Ir.blocks;
 use RustTypes.{physical, shared, tuple, ty, variant};
-
 use Text.{concat, join};
 
 // One Rust match arm per basic block. Slots are populated only on the
@@ -151,7 +151,7 @@ pub Group :: union { Group(Text, Set.Set(Text)) }
 block :: RustTypes.Context -> Group -> Ir.Body -> (usize, Ir.Block) -> Result(Ir.Error, Text) {
     (ctx, Group(label, names), b, (i, Ir.Block(params, drops, ops, end))) => {
         (code, done) := match {
-            (Some((k, args))) if (Set.contains(names, k)) => {
+            (Some((k, args))) if (names.contains(k)) => {
                 next := concat(
                     [
                         "state=",
@@ -188,7 +188,7 @@ pub body :: RustTypes.Context -> Group -> Ir.Body -> Result(Ir.Error, Text) {
                 init := match {
                     (true) => concat(["Some(", arg(i), ")"]),
                     (false) => "None",
-                }(Set.contains(arguments, i));
+                }(arguments.contains(i));
                 concat(["let mut ", reg(i), ":Option<", ty(ctx, t), ">=", init, ";\n"])
             },
             Ir.types(b)

@@ -1,5 +1,4 @@
 use Llvm.{declare, define, line, require, snippet, ty};
-
 use LlvmAbi.{close, keys, none, optional, out, release, result, ret, some};
 
 // Text and Array(u8) share one counted buffer. Only the conversion to
@@ -201,7 +200,7 @@ parse :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             optional(f, release(f, body, 0)?, "%valid", "i32 %value")
         },
         (name) => {
-            t := Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole;
+            t := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
             repr := ty(LlvmAbi.context(f), 0, t)?;
             rt := Text.concat(["eidos_rt_parse_", Ty.root(t)]);
             decl := declare(code, rt, repr, "ptr, i64");
@@ -240,7 +239,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             decl := declare(code, "eidos_rt_zone_offset", "i32", "i64, i64");
             Ok(ret(f, line(decl, ["%r = call i32 @eidos_rt_zone_offset(i64 %x, i64 %y)"]), "%r"))
         },
-        (name) if (name == "parseInt" || Text.startsWith("Json.parseF", name)) => parse(
+        (name) if (name == "parseInt" || startsWith("Json.parseF", name)) => parse(
             f,
             snippet(code, "text/view.ll")
         ),

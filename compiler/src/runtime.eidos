@@ -35,14 +35,14 @@ drive :: (
                 a,
                 b
             ),
-            (_) if (Text.startsWith("Async.", name) || Text.startsWith("Callback.", name)) => Concurrent.action(
+            (_) if (startsWith("Async.", name) || startsWith("Callback.", name)) => Concurrent.action(
                 session,
                 site,
                 state,
                 name,
                 args
             ),
-            (_) if (Text.startsWith("File.", name) && LlvmSystem.action(name) == None) => Files.call(
+            (_) if (startsWith("File.", name) && LlvmSystem.action(name) == None) => Files.call(
                 invoke,
                 streams,
                 site,
@@ -57,7 +57,7 @@ drive :: (
                 name,
                 args
             ),
-            (_) if (Text.startsWith("Memory.raw", name)) => Services.memory(site, state, name, args),
+            (_) if (startsWith("Memory.raw", name)) => Services.memory(site, state, name, args),
             (_) => Ok((state, Services.call(site, name, args)?)),
         }(name)?;
         drive(invoke, session, streams, Machine.reply(Concurrent.context(session), k, next, v)?)
@@ -92,7 +92,7 @@ visit :: Ir.Module -> Text -> List(Text) -> Ir.Instruction -> Result(Eval.Error,
             ) => Err(Eval.fault(Eval.Site(key, at), "foreign calls require native compilation")),
             (_) => Ok(pending),
         }(Catalog.get(Ir.world(m), name)),
-    }(Dict.contains(Ir.bodies(m), name)),
+    }(Ir.bodies(m).contains(name)),
     (_, _, pending, Ir.Instruction(_, _, Ir.Invoke(local, _), _, _)) => Ok(Cons(local, pending)),
     (_, _, pending, _) => Ok(pending),
 }
@@ -112,7 +112,7 @@ straight :: Ir.Module -> Text -> Ir.Body -> usize -> List(Text) -> Result(Eval.E
 @tailrec
 checkHost :: Ir.Module -> Set.Set(Text) -> List(Text) -> Result(Eval.Error, ()) {
     (_, _, Nil) => Ok(()),
-    (m, seen, Cons(key, rest)) if (Set.contains(seen, key)) => checkHost(m, seen, rest),
+    (m, seen, Cons(key, rest)) if (seen.contains(key)) => checkHost(m, seen, rest),
     (m, seen, Cons(key, rest)) => {
         pending := match {
             (Some(b)) => straight(m, key, b, 0, rest),

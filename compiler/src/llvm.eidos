@@ -121,7 +121,7 @@ pub info :: Frame -> NativeLoans.Frame {
 }
 
 pub borrowed :: Frame -> usize -> bool {
-    (f, r) => Set.contains(NativeLoans.registers(info(f)), r),
+    (f, r) => NativeLoans.registers(info(f)).contains(r),
 }
 
 pub ty :: Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
@@ -222,7 +222,7 @@ pub define :: Code -> Text -> Text -> Code {
 }
 
 pub known :: Code -> Text -> bool {
-    (Code(Unit(defs, _, _, _, _), _), name) => Dict.contains(defs, name),
+    (Code(Unit(defs, _, _, _, _), _), name) => defs.contains(name),
 }
 
 pub require :: Code -> Request -> (Code, Text) {

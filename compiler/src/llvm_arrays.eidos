@@ -1,7 +1,5 @@
 use Llvm.{emit, failure, line, reg, require, ty};
-
 use LlvmAbi.{close, context, input, mode, none, out, release, result, ret, some};
-
 use Text.concat;
 
 // The destructor sees the initialized length, independent of capacity.
@@ -170,7 +168,7 @@ pub lanes :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 pub get :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         ctx := context(f);
-        t := Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole;
+        t := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
         repr := ty(ctx, 0, t)?;
         item := element(input(f, 0))?;
         scalar := ty(ctx, 0, item)?;

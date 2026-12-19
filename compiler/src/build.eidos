@@ -1,5 +1,4 @@
 use Result.mapError;
-
 use Text.{byteLength, concat, slice};
 
 Options :: union { Options(Text, Dict.Map(Text, Text), Array(Text), Array(Text)) }
@@ -99,7 +98,7 @@ options :: Array(Text) -> usize -> Text -> Dict.Map(Text, Text) -> Array(Text) -
                 (_) => options(xs, i + 2, path, Dict.insert(flags, s, value), links),
             }(s)
         },
-        (Some(s)) if (path == "" && Text.startsWith("-", s) == false) => options(
+        (Some(s)) if (path == "" && startsWith("-", s) == false) => options(
             xs,
             i + 1,
             s,
@@ -136,7 +135,7 @@ defaultOutput :: Text -> Targets.Target -> Toolchain.Emit -> Text {
         base := match {
             (true) => slice(path, 0, byteLength(path) - 6) orelse path,
             (false) => concat([path, "/main"]),
-        }(Text.endsWith(".eidos", path));
+        }(endsWith(".eidos", path));
         concat([base, ext])
     },
 }
@@ -174,12 +173,7 @@ pub load :: Text -> Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Project.
     (path, flags) => {
         project := mapError(
             Driver.Failure(1),
-            Project.load(
-                path,
-                Dict.contains(flags, "--locked"),
-                false,
-                Dict.contains(flags, "--offline")
-            )
+            Project.load(path, flags.contains("--locked"), false, flags.contains("--offline"))
         )?;
         m := Warnings.lower(Groups.checkProgram(Resolve.project(project)?, true)?)?;
         Ok((project, m))
@@ -194,52 +188,50 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
             )
         ) => RustDriver.command(run, path, flags, links, args),
         (Options(path, flags, links, args)) => {
-            free := Dict.contains(flags, "--freestanding");
+            free := flags.contains("--freestanding");
             format := kind(Dict.get(flags, "--emit") orelse "exe")?;
             backend := Dict.get(flags, "--backend") orelse "llvm";
-            debug := Dict.contains(flags, "--debug") || Dict.contains(flags, "-g");
-            vector := Dict.contains(flags, "--vector-report");
-            sanitized := Dict.contains(flags, "--sanitize");
+            debug := flags.contains("--debug") || flags.contains("-g");
+            vector := flags.contains("--vector-report");
+            sanitized := flags.contains("--sanitize");
             rt := Dict.get(flags, "--runtime-object");
             bare := match {
                 (None) => Ok(false),
                 (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
             }(Dict.get(flags, "--target"))?;
             _ := match {
-                (_) if (Dict.contains(flags, "--native") && Dict.contains(flags, "--target")) => Err(
+                (_) if (flags.contains("--native") && flags.contains("--target")) => Err(
                     bad("--native and --target cannot be combined")
                 ),
                 (_) if (sanitized && backend != "llvm") => Err(
                     bad("--sanitize requires --backend llvm")
                 ),
-                (_) if (sanitized && Dict.contains(flags, "--standalone")) => Err(
+                (_) if (sanitized && flags.contains("--standalone")) => Err(
                     bad("--standalone cannot link sanitizer runtimes")
                 ),
                 (_) if (sanitized && format == Toolchain.RuntimeObject) => Err(
                     bad("runtime objects cannot depend on sanitizer runtimes")
                 ),
-                (_) if (vector && (debug || Dict.contains(flags, "--scalar") || backend != "llvm")) => Err(
+                (_) if (vector && (debug || flags.contains("--scalar") || backend != "llvm")) => Err(
                     bad("--vector-report requires optimized LLVM without --debug or --scalar")
                 ),
                 (_) if (
                     rt != None && (
-                        format != Toolchain.Executable || Dict.contains(flags, "--target") == false
+                        format != Toolchain.Executable || flags.contains("--target") == false
                     )
                 ) => Err(bad("--runtime-object requires --target and executable output")),
                 (_) if (
                     format == Toolchain.RuntimeObject && (
-                        free == false || Dict.contains(flags, "--target") == false
+                        free == false || flags.contains("--target") == false
                     )
                 ) => Err(bad("--emit runtime requires --freestanding and --target")),
-                (_) if (
-                    free && (format == Toolchain.Executable || Dict.contains(flags, "--standalone"))
-                ) => Err(
+                (_) if (free && (format == Toolchain.Executable || flags.contains("--standalone"))) => Err(
                     bad("--freestanding requires a non-executable output without --standalone")
                 ),
-                (_) if (Dict.contains(flags, "--standalone") && format != Toolchain.Executable) => Err(
+                (_) if (flags.contains("--standalone") && format != Toolchain.Executable) => Err(
                     bad("--standalone requires --emit exe")
                 ),
-                (_) if (Dict.contains(flags, "--standalone") && bare) => Err(
+                (_) if (flags.contains("--standalone") && bare) => Err(
                     bad("--standalone requires a supported operating system target")
                 ),
                 (_) if (backend != "llvm") => Err(bad("--backend expects llvm or rust")),
@@ -252,7 +244,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (_) => Ok(()),
             }(run)?;
             (project, m) := load(path, flags)?;
-            explicit := Dict.contains(flags, "--entry");
+            explicit := flags.contains("--entry");
             packed := format == Toolchain.Library && explicit && free == false;
             (target, bundle) := match {
                 (Some(s)) if (format != Toolchain.Executable && packed == false) => Ok(
@@ -293,7 +285,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (_) => "main",
             }(format);
             _ := match {
-                (true) if (Dict.contains(Ir.bodies(m), entry) == false) => Err(
+                (true) if (Ir.bodies(m).contains(entry) == false) => Err(
                     Driver.Failure(1, concat(["[E200] unknown function ", entry]))
                 ),
                 (_) => Ok(()),
@@ -301,7 +293,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
             source := match {
                 (Some(Project.Unit(_, _, _, Source.Buffer(file, _, _, _), _))) => file,
                 (_) => path,
-            }(Array.get(Project.files(project), 0));
+            }(Project.files(project).at(0));
             info := match {
                 (true) => DebugMeta.start(source, target == Targets.Windows, vector),
                 (false) => DebugMeta.empty(),
@@ -309,10 +301,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
             inputs := mapError(Driver.Failure(1), Project.protected(project))?;
             settings := match {
                 (Some(root)) if (
-                    Dict.contains(flags, "--cache-dir") == false && Dict.contains(
-                        flags,
-                        "--no-cache"
-                    ) == false
+                    flags.contains("--cache-dir") == false && Dict.contains(flags, "--no-cache") == false
                 ) => {
                     cache := mapError(Driver.Failure(1), Location.join(root, "target/eidos-cache"))?;
                     Ok(Dict.insert(flags, "--cache-dir", cache))
@@ -329,8 +318,8 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 mode,
                 entry,
                 info,
-                Dict.contains(flags, "--memory-report"),
-                Dict.contains(flags, "--no-node-reuse") == false,
+                flags.contains("--memory-report"),
+                flags.contains("--no-node-reuse") == false,
                 budget
             )?;
             sourceText := match {

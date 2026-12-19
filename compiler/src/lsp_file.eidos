@@ -50,7 +50,7 @@ pub declarations :: File -> Array(Decl) {
 }
 
 pub isType :: File -> usize -> bool {
-    (File(_, _, _, _, _, _, types, _), i) => Set.contains(types, i),
+    (File(_, _, _, _, _, _, types, _), i) => types.contains(i),
 }
 
 pub imports :: File -> Array(Import) {
@@ -59,6 +59,26 @@ pub imports :: File -> Array(Import) {
 
 pub within :: Text -> Text -> bool {
     (home, scope) => home == "" || scope == home || Text.startsWith(Text.concat([home, "."]), scope),
+}
+
+// Declaration order cannot decide between a parent import and a nested one.
+pub binding :: File -> usize -> Text -> Text -> Option(Import) {
+    (file, at, prefix, name) => fold(
+        match {
+            (_, Import(scope, key, alias, a, b)) if (at == a || at == b) => Some(
+                Import(scope, key, alias, a, b)
+            ),
+            (Some(Import(home, key, alias, a, b)), Import(scope, _, _, _, _)) if (
+                at == a || at == b || within(home, scope) == false
+            ) => Some(Import(home, key, alias, a, b)),
+            (_, Import(scope, key, alias, a, b)) if (alias == name && within(scope, prefix)) => Some(
+                Import(scope, key, alias, a, b)
+            ),
+            (current, _) => current,
+        },
+        None,
+        imports(file)
+    ),
 }
 
 collect :: Text -> Tree.Node -> Array(Import) {

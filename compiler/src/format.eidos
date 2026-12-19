@@ -48,7 +48,7 @@ separate :: Text -> Text -> bool {
 }
 
 spacing :: Text -> usize -> Spacing -> Spacing {
-    (t, end, Spacing(p, u, b, a, _)) if (Text.startsWith("//", t)) => Spacing(p, u, b, a, end),
+    (t, end, Spacing(p, u, b, a, _)) if (startsWith("//", t)) => Spacing(p, u, b, a, end),
     (t, end, Spacing(p, _, b, _, _)) => {
         unary := t == "-" && contains(
             p,
@@ -99,9 +99,7 @@ inside :: List(Open) -> usize -> Text -> bool -> (List(Open), bool) {
     (Nil, _, _, space) => (Nil, space),
     (Cons(Open(o, col, brace, force, effect, attr, arms), tail), i, t, space) => {
         arm := arms || t == "=>";
-        hard := Text.startsWith("//", t) || t == ";" || (
-            t == "," && brace && effect == false && arm
-        );
+        hard := startsWith("//", t) || t == ";" || (t == "," && brace && effect == false && arm);
         pad := space && (effect && (i == o + 1 || t == "}")) == false;
         (Cons(Open(o, col, brace, force || hard, effect, attr, arm), tail), pad)
     },
@@ -186,7 +184,7 @@ emit :: Layout -> Text -> bool -> (Array(Text), usize) {
                     (1) => "\n",
                     (_) => "\n\n",
                 }(n);
-                (Array.append(out.append(lines), indentation(indent * 4, [])), indent * 4)
+                (out.append(lines).append(indentation(indent * 4, [])), indent * 4)
             },
             (_) if (space && col > 0) => (out.append(" "), col + 1),
             (_) => (out, col),
@@ -246,6 +244,7 @@ lineEnd :: List((Group, bool)) -> Text -> Text -> bool -> bool -> bool -> bool -
             ) == false
         );
         match {
+            (true) if (end && next == "use") => 1,
             (true) if (end) => 2,
             (_) if (wasAt && directive) => 1,
             (_) if (outer && (t == "," || t == ";" || (attr && decl) || (end && directive))) => 1,
@@ -258,7 +257,7 @@ place :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
     Layout,
     List((Group, bool))
 ) {
-    (_, _, layout, stack, Piece(t, n, _, _)) if (Text.startsWith("//", t)) => (
+    (_, _, layout, stack, Piece(t, n, _, _)) if (startsWith("//", t)) => (
         comment(layout, t, n),
         stack
     ),

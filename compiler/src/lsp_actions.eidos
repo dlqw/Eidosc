@@ -38,12 +38,12 @@ suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
                 Some(Fix(i, i + 1, replacement, "Use comma-separated branches", false))
             },
             (_) if (
-                Text.endsWith("names must start with an uppercase letter", message) && c >= "a" && c <= "z"
+                endsWith("names must start with an uppercase letter", message) && c >= "a" && c <= "z"
             ) => Some(Fix(i, i + 1, Unicode.toUpper(c), "Capitalize declaration name", false)),
-            (_) if (Text.startsWith("unexpected", message) && closing(c)) => Some(
+            (_) if (startsWith("unexpected", message) && closing(c)) => Some(
                 Fix(i, i + 1, "", "Remove unexpected delimiter", false)
             ),
-            (_) if (Text.startsWith("expected '", message) || Text.startsWith("missing '", message)) => {
+            (_) if (startsWith("expected '", message) || startsWith("missing '", message)) => {
                 want := Array.get(Text.split("'", message), 1)?;
                 pairs := [
                     ("::", ":="),

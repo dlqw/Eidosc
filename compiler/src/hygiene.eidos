@@ -1,9 +1,6 @@
 use Array.{drop, take, tryMap};
-
 use Dict.{empty, insert};
-
 use Text.{concat, split};
-
 use Tree.{form, value};
 
 // Identifiers introduced by a quotation belong to its definition.
@@ -249,7 +246,7 @@ splices :: Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
             match {
                 ((true, xs), x) => (
                     false,
-                    Array.append(xs, Quotes.rename(x, Dict.get(env, value(x)) orelse value(x)))
+                    xs.append(Quotes.rename(x, Dict.get(env, value(x)) orelse value(x)))
                 ),
                 ((_, xs), x) => (value(x) == "$", xs.append(x)),
             },

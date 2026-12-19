@@ -51,7 +51,7 @@ pub adapter :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> Array(Ty.
         );
         init := LlvmCalls.unpack(ctx, start, held)?;
         types := held.append(x);
-        names := Array.append(Llvm.indices("%x", held), "%arg");
+        names := Llvm.indices("%x", held).append("%arg");
         entries := Option.toResult(Llvm.failure(0, "missing prefix slots"), Adapters.fields(out))?;
         (next, items) := Array.tryFold(slot(ctx, key, types, names), (init, []), entries)?;
         (done, value) := LlvmData.product(next, "%out", repr, None, false, items);

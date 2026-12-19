@@ -1,5 +1,4 @@
 use Array.{drop, find};
-
 use Text.concat;
 
 usage :: () => concat(
@@ -145,7 +144,7 @@ profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
 
 project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (cmd, args) => {
-        (flags, paths) := Array.partition(Text.startsWith("--"), args);
+        (flags, paths) := Array.partition(startsWith("--"), args);
         unsupported := find(s => contains(s, options(cmd)) == false, flags);
         valid := unsupported == None;
         match {
@@ -224,9 +223,9 @@ capability :: Library.Decl -> Option(Text) {
         match {
             (true) => {
                 mode := match {
-                    (_) if (Text.startsWith("IoPort.", key)) => "bare x86 only",
+                    (_) if (startsWith("IoPort.", key)) => "bare x86 only",
                     (_) if (LlvmHardware.requiresBare(key)) => "bare metal only",
-                    (_) if (Text.startsWith("Memory.raw", key)) => "interpreter scoped storage, native memory",
+                    (_) if (startsWith("Memory.raw", key)) => "interpreter scoped storage, native memory",
                     (_) if (LlvmBuiltin.requiresOs(key)) => "hosted target required",
                     (_) => "host service",
                 }(());

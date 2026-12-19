@@ -1,3 +1,4 @@
+use Ir.blocks;
 use Dict.{empty, insert, remove};
 
 // The last projection establishes both a tag proof and a dead owner.
@@ -73,7 +74,6 @@ reuse :: Layout.Context -> Ir.Body -> Candidates -> Ir.Instruction -> Candidates
         Candidates(fresh, xs.append(Ir.Instruction(at, d, action, args, unused)))
     },
 }
-
 use :: Set.Set(usize) -> Ir.Instruction -> Set.Set(usize) {
     (seen, Ir.Instruction(_, _, _, args, _)) => fold(Set.insert, seen, map(Ir.reg, args)),
 }
@@ -88,7 +88,7 @@ block :: Layout.Context -> Ir.Body -> Dict.Map(usize, Array(usize)) -> Array(Set
         used := fold(use, Array.get(live, id) orelse Set.empty(), ops);
         ready := fold(
             match {
-                ((seen, pool), r) if (Set.contains(seen, r) == false) => (
+                ((seen, pool), r) if (seen.contains(r) == false) => (
                     Set.insert(seen, r),
                     add(b, pool, r)
                 ),
@@ -134,7 +134,7 @@ Group :: union { Group(Option(usize), Option(Text), Set.Set(usize)) }
 Scan :: union { Scan(Plan, Dict.Map(usize, Group)) }
 
 pub moves :: Plan -> usize -> bool {
-    (Plan(moved, _), r) => Set.contains(moved, r),
+    (Plan(moved, _), r) => moved.contains(r),
 }
 
 pub clear :: Plan -> usize -> Array((usize, usize)) {
@@ -163,7 +163,7 @@ project :: Llvm.Frame -> Scan -> usize -> usize -> Option(Text) -> usize -> bool
                     }(last);
                     Scan(Plan(Set.insert(moved, d), masks), next)
                 },
-            }(unused || Set.contains(seen, i) || Text.contains("ptr", Llvm.repr(f, d)) == false)
+            }(unused || seen.contains(i) || Text.contains("ptr", Llvm.repr(f, d)) == false)
         },
     }(Dict.get(pool, parent)),
 }
@@ -173,7 +173,7 @@ scan :: Llvm.Frame -> Set.Set(usize) -> Scan -> Ir.Instruction -> Scan {
         v := Array.get(args, 0) orelse Ir.Take(0);
         p := Ir.reg(v);
         start := match {
-            (Ir.Take(_)) if (Set.contains(borrowed, p) == false) => insert(
+            (Ir.Take(_)) if (borrowed.contains(p) == false) => insert(
                 pool,
                 p,
                 Group(Some(d), tag, Set.empty())

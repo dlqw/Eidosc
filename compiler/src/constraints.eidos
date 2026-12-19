@@ -1,5 +1,4 @@
 use Array.{any, tryFold, zip};
-
 use Text.concat;
 
 // Resolve prerequisites against fresh instance parameters. Only constraints
@@ -8,9 +7,7 @@ pub integer :: Ty.Type -> bool {
     (t) => {
         n := root(t);
         n == "Int" || n == "UInt" || n == "usize" || n == "isize" || (
-            (Text.startsWith("u", n) || Text.startsWith("i", n)) && Kind.builtin(n) == Some(
-                Kind.Type
-            )
+            (startsWith("u", n) || startsWith("i", n)) && Kind.builtin(n) == Some(Kind.Type)
         )
     },
 }
@@ -96,6 +93,40 @@ compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Boun
         }(Stored.fields(world, t)),
         (None) => Err(Solve.Error("E202", concat(["cannot compare ", Ty.render(t)]))),
     }(Catalog.data(world, root(t))),
+}
+
+// The tuple instances of the prelude membership protocol relate the key
+// and element types. Once the container is known, propagate this equality
+// before literal defaulting. A partial application must remain polymorphic.
+pub refine :: Catalog.World -> Solve.Solver -> Ty.Bound -> Solve.Solver {
+    (world, s, Ty.Bound("Collections.Contains", t)) => {
+        target := Solve.resolve(s, t);
+        match {
+            (Ty.Tuple(args)) if (
+                Ty.hasVariables(target) && Ty.root(args.at(1) orelse Ty.Hole) != ""
+            ) => {
+                choices := Array.filterMap(
+                    match {
+                        (Catalog.Instance(_, Ty.Bound("Collections.Contains", head), _)) => {
+                            (next, _, pattern) := Solve.named(s, Dict.empty(), head);
+                            match {
+                                (Ok(solution)) => Some(solution),
+                                (_) => None,
+                            }(Solve.unify(next, pattern, target))
+                        },
+                        (_) => None,
+                    },
+                    Catalog.instances(world)
+                );
+                match {
+                    (1) => choices.at(0) orelse s,
+                    (_) => s,
+                }(size(choices))
+            },
+            (_) => s,
+        }(target)
+    },
+    (_, s, _) => s,
 }
 
 // A composite constraint may still be determined by the caller. Matching

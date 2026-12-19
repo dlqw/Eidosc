@@ -1,5 +1,4 @@
 use Llvm.{context, debug, param, reg};
-
 use Text.{concat, split, trim};
 
 // Debug bindings do not own their registers. Keep fixed stack slots
@@ -58,7 +57,7 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
         Scope(f, source, scope, file, live),
         (state, On(id, loc, points, starts, ends, slots)),
         Ir.Binding(block, prev, r, name, at)
-    ) if (Set.contains(live, r)) => {
+    ) if (live.contains(r)) => {
         (step, desc) := DebugTypes.describe(
             Llvm.storage(context(f)),
             [],
@@ -139,10 +138,10 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
                             ]
                         )
                     ),
-                }(Text.startsWith("{", repr) || Text.startsWith("<", repr));
+                }(startsWith("{", repr) || startsWith("<", repr));
                 point := match {
                     (None) => blockKey(show(block)),
-                    (Some(v)) if (Set.contains(live, v)) => reg(v),
+                    (Some(v)) if (live.contains(v)) => reg(v),
                     (_) => reg(r),
                 }(prev);
                 opened := Dict.insert(
@@ -223,13 +222,9 @@ pub fresh :: Plan -> Llvm.Code -> Llvm.Code {
 
 pub line :: usize -> Text -> Text {
     (id, s) if (
-        Text.startsWith("  ", s) && Text.startsWith("#", trim(s)) == false && Text.startsWith(
-            ";",
-            trim(s)
-        ) == false && trim(s) != "" && Text.endsWith(":", s) == false && Text.contains(
-            ", !dbg !",
+        startsWith("  ", s) && startsWith("#", trim(s)) == false && Text.startsWith(";", trim(s)) == false && trim(
             s
-        ) == false
+        ) != "" && endsWith(":", s) == false && Text.contains(", !dbg !", s) == false
     ) => concat([s, ", !dbg !", show(id), "\n"]),
     (_, s) => concat([s, "\n"]),
 }
@@ -273,9 +268,7 @@ attach :: usize -> usize -> usize -> (DebugMeta.State, Option(usize), Array(Text
     Option(usize),
     Array(Text)
 ) {
-    (file, row, col, (st, _, out), (i, s)) if (
-        Text.startsWith("define ", s) && Text.endsWith(" {", s)
-    ) => {
+    (file, row, col, (st, _, out), (i, s)) if (startsWith("define ", s) && endsWith(" {", s)) => {
         label := Array.get(split("@", s), 1) orelse "";
         name := Array.get(split("(", label), 0) orelse "";
         start := match {
@@ -287,7 +280,7 @@ attach :: usize -> usize -> usize -> (DebugMeta.State, Option(usize), Array(Text
         (next, Some(id), out.append(concat([header, " !dbg !", show(id), " {\n"])))
     },
     (_, _, _, (st, _, out), (_, "}")) => (st, None, out.append("}\n")),
-    (_, row, col, (st, Some(id), out), (i, s)) if (Text.startsWith("  ", s)) => {
+    (_, row, col, (st, Some(id), out), (i, s)) if (startsWith("  ", s)) => {
         at := match {
             (0) => i + 1,
             (_) => row,

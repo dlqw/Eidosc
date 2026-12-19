@@ -81,7 +81,7 @@ trailer :: Array(u8) -> usize -> Result(Text, ()) {
 chunks :: Array(u8) -> usize -> usize -> Array(u8) -> Result(Text, Array(u8)) {
     (bytes, i, limit, out) => {
         (row, start) := line(bytes, i)?;
-        amount := Text.trim(Array.get(Text.split(";", row), 0) orelse "");
+        amount := Text.trim(Text.split(";", row).at(0) orelse "");
         size := Array.tryFold(digit, 0, Text.bytes(amount))?;
         end := start + size;
         match {

@@ -193,7 +193,7 @@ pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty
         original := Option.toResult(err, Fusion.signature(false, sig, n))?;
         _ := ensure(at, "invalid range consumer arity", size(args) == n + 1)?;
         _ := inputs(at, [Ty.Name("i32"), Ty.Name("i32")], Array.drop(n - 1, args))?;
-        actual := Array.append(Array.take(n - 1, args), Ty.applied("Array", [Ty.Name("i32")]));
+        actual := Array.take(n - 1, args).append(Ty.applied("Array", [Ty.Name("i32")]));
         callee(world, at, allowed, Ir.Callee(name, original, dispatch), false, actual, t)
     },
     (world, at, allowed, Ir.Callee(key, sig, mode), partial, args, t) => {

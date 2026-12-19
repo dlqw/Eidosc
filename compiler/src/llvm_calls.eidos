@@ -8,9 +8,9 @@ pub key :: Llvm.Context -> usize -> Llvm.Code -> Ir.Callee -> usize -> Result(
     (Llvm.Code, Text)
 ) {
     (ctx, at, code, c, n) => match {
-        (Some(NativePlan.Instance(name, sig, env))) if (
-            Dict.contains(Ir.bodies(moduleOf(ctx)), name)
-        ) => Ok((code, NativePlan.symbol(plan(ctx), at, NativePlan.Instance(name, sig, env))?)),
+        (Some(NativePlan.Instance(name, sig, env))) if (Ir.bodies(moduleOf(ctx)).contains(name)) => Ok(
+            (code, NativePlan.symbol(plan(ctx), at, NativePlan.Instance(name, sig, env))?)
+        ),
         (_) => Ok(require(code, Llvm.Builtin(c, n))),
     }(NativePlan.staticCall(moduleOf(ctx), c)),
 }
@@ -101,7 +101,7 @@ pub adapter :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> Array(Ty.
         );
         next := unpack(ctx, start, held)?;
         types := held.append(x);
-        args := Llvm.paramTypes(ctx, 0, types, Array.append(Llvm.indices("%x", held), "%arg"))?;
+        args := Llvm.paramTypes(ctx, 0, types, Llvm.indices("%x", held).append("%arg"))?;
         end := match {
             (1) => Ok(
                 line(
@@ -127,7 +127,7 @@ pub adapter :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> Array(Ty.
 call :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Text) -> bool -> Llvm.Code {
     (f, code, d, name, args, tail) => {
         prefix := match {
-            (true) if (Set.contains(Ir.tails(Llvm.body(f)), d)) => "musttail ",
+            (true) if (Ir.tails(Llvm.body(f)).contains(d)) => "musttail ",
             (true) => "tail ",
             (false) => "",
         }(tail);

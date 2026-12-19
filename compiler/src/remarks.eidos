@@ -7,16 +7,16 @@ after :: Text -> Text -> Text {
 }
 
 before :: Text -> Text -> Text {
-    (sep, s) => Array.get(split(sep, s), 0) orelse "",
+    (sep, s) => split(sep, s).at(0) orelse "",
 }
 
 unquote :: Text -> Text {
-    (s) if (Text.startsWith("'", s) && Text.endsWith("'", s)) => Text.replace(
+    (s) if (startsWith("'", s) && endsWith("'", s)) => Text.replace(
         "''",
         "'",
         Text.slice(s, 1, Text.byteLength(s) - 1) orelse ""
     ),
-    (s) if (Text.startsWith("\"", s) && Text.endsWith("\"", s)) => Value.unquote(s),
+    (s) if (startsWith("\"", s) && endsWith("\"", s)) => Value.unquote(s),
     (s) => s,
 }
 
@@ -34,7 +34,7 @@ position :: Text -> Text {
 
 reason :: Array(Text) -> Text {
     (xs) => {
-        parts := map(s => unquote(trim(after(":", s))), filter(Text.startsWith("  - "), xs));
+        parts := map(s => unquote(trim(after(":", s))), filter(startsWith("  - "), xs));
         trim(before("; allow reordering", concat(parts)))
     },
 }
@@ -62,7 +62,7 @@ pub write :: Text ->{IO} Result(Driver.Failure, ()) {
         items := Array.filterMap(document, split("--- !", content));
         (_, lines) := fold(
             match {
-                ((seen, out), msg) if (Set.contains(seen, msg)) => (seen, out),
+                ((seen, out), msg) if (seen.contains(msg)) => (seen, out),
                 ((seen, out), msg) => (Set.insert(seen, msg), out.append(msg)),
             },
             (Set.empty(), []),

@@ -57,7 +57,7 @@ pub root :: Type -> Text {
 }
 
 pub arguments :: Type -> Array(Type) {
-    (Apply(head, tail)) => Array.append(arguments(head), tail),
+    (Apply(head, tail)) => arguments(head).append(tail),
     (_) => [],
 }
 
@@ -185,7 +185,7 @@ pub diagnostic :: Type -> Text {
 
 pub render :: Type -> Text {
     (Hole) => "_",
-    (Name(n)) if (Text.startsWith("#reflection.", n)) => Text.slice(n, 12, Text.byteLength(n)) orelse n,
+    (Name(n)) if (startsWith("#reflection.", n)) => Text.slice(n, 12, Text.byteLength(n)) orelse n,
     (Name(n)) => n,
     (Var(i)) => concat(["?", show(i)]),
     (Tuple(items)) => concat(["(", Text.join(", ", map(render, items)), ")"]),

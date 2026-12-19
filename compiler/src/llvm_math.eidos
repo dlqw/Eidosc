@@ -1,5 +1,4 @@
 use Llvm.{assign, declare, define, emit, failure, line, param, reg, snippet, temp, ty};
-
 use Text.{concat, join};
 
 // AArch64 has native fused multiply-add. Other targets may lower llvm.fma
@@ -290,7 +289,7 @@ pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usiz
                 );
                 Ok(assign(next, d, [pred, " i32 ", cmp, ", 0"]))
             },
-            (_) if (Text.startsWith("{", repr) || repr == "ptr" || Ty.root(t) == "Mask") => {
+            (_) if (startsWith("{", repr) || repr == "ptr" || Ty.root(t) == "Mask") => {
                 _ := Shape.ensure(at, "invalid composite comparison", op == "==" || op == "!=")?;
                 (next, key) := Llvm.require(code, Llvm.Equal(t));
                 cmp := temp(d, "equal");

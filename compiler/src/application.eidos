@@ -1,9 +1,6 @@
 use Array.{any, drop, flatMap, take, tryFold};
-
 use Items.{concat, diff};
-
 use Solve.{fresh, include, resolve, subset, unify};
-
 use Ty.{effects, join, pure, variables};
 
 // Collect callback row inequalities before solving a whole application.

@@ -146,7 +146,7 @@ pub signature :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
         (t, rest) := read(p)?;
         result := match {
-            (Tree.Forall) => Array.get(parts(t), size(parts(t)) - 1) orelse t,
+            (Tree.Forall) => parts(t).at(size(parts(t)) - 1) orelse t,
             (_) => t,
         }(form(t));
         match {

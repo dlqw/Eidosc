@@ -18,7 +18,7 @@ pub validDigest :: Text -> bool {
 // The package format uses JSON's short control escapes. Text.jsonString
 // normally emits a Unicode escape, which would change the published digest.
 escape :: Array(u8) -> u8 -> Array(u8) {
-    (out, c) if (c == 34 || c == 92) => Array.append(out.append(92), c),
+    (out, c) if (c == 34 || c == 92) => out.append(92).append(c),
     (out, c) if (c < 32) => {
         short := match {
             (8) => Some(98),
@@ -29,7 +29,7 @@ escape :: Array(u8) -> u8 -> Array(u8) {
             (_) => None,
         }(c);
         match {
-            (Some(letter)) => Array.append(out.append(92), letter),
+            (Some(letter)) => out.append(92).append(letter),
             (None) => {
                 digits := Text.bytes("0123456789abcdef");
                 hi := digits.at(Int.wrapCast(c / 16)) orelse 48;
@@ -42,9 +42,7 @@ escape :: Array(u8) -> u8 -> Array(u8) {
 }
 
 quoteString :: Text -> Text {
-    (s) => Text.fromBytes(Array.append(fold(escape, [34], Text.bytes(s)), 34)) orelse Text.jsonString(
-        s
-    ),
+    (s) => Text.fromBytes(fold(escape, [34], Text.bytes(s)).append(34)) orelse Text.jsonString(s),
 }
 
 pair :: (Text, Text) -> Text {
@@ -96,7 +94,7 @@ invalidPart :: Text -> bool {
     (part) => part == "" || part == "." || part == ".." || part == ".bundle" || Text.endsWith(
         ".",
         part
-    ) || Text.endsWith(" ", part) || Text.contains("\\", part) || Text.contains(":", part) || Text.contains(
+    ) || endsWith(" ", part) || Text.contains("\\", part) || Text.contains(":", part) || Text.contains(
         "\0",
         part
     ),
@@ -151,7 +149,7 @@ pub inside :: Text -> Text -> bool {
         separator := match {
             (true) => "/",
             (false) => "\\",
-        }(Text.startsWith("/", root));
+        }(startsWith("/", root));
         prefix := match {
             (true) => root,
             (_) => Text.concat([root, separator]),
