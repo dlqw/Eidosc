@@ -1,3 +1,4 @@
+use Tree.value;
 use Text.concat;
 
 // Names in a signature are lexical binders. Inference variables are

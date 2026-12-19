@@ -1,4 +1,4 @@
-use Ir.{arity, blocks, code, reg, result, signature, ty};
+use Ir.{arity, blocks, code, end, reg, result, signature, ty};
 
 // Type and effect verification reads only the scheduled program, its
 // signature catalog, and the machine-independent types of the registers.

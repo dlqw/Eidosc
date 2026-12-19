@@ -1,3 +1,5 @@
+use Tree.start;
+
 // An open callback row is a constraint on the whole application. Widen
 // only closed callbacks here. The verifier solves open inputs together.
 pub argument :: Emit.State -> usize -> Ty.Type -> usize -> (Emit.State, usize) {

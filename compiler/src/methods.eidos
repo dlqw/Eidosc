@@ -1,3 +1,4 @@
+use Tree.value;
 use Result.mapError;
 
 interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {

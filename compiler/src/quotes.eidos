@@ -1,3 +1,5 @@
+use Tree.value;
+
 pub expr :: () -> Ty.Type {
     () => Ty.applied("#reflection.Syntax", [Ty.Name("#reflection.Expr")]),
 }

@@ -1,3 +1,5 @@
+use Tree.{end, value};
+
 // During resolution, keep the possible edges for recursive groups, macro
 // scheduling and incremental checks. Only inference may select a single edge.
 pub pending :: Text -> bool {

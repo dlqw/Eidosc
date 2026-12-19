@@ -1,3 +1,5 @@
+use Tree.start;
+
 // The builder has exactly one insertion point. Reserve labels before
 // lowering branches, then start each block once with its incoming values.
 pub Context :: union { Context(Catalog.World, Typed.Definition, Text, Ty.Type) }

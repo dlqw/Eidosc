@@ -1,3 +1,5 @@
+use Tree.start;
+
 // Evaluate closed sites in postorder against the same immutable module.
 // Publishing a replacement never changes another site's evaluation.
 site :: Tree.Node -> bool {

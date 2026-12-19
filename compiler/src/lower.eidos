@@ -1,3 +1,4 @@
+use Tree.end;
 use Array.{drop, take, tryFold, zip};
 use Dict.{empty, insert, unite};
 

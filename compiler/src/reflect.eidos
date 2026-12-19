@@ -1,3 +1,5 @@
+use Tree.value;
+
 // Constructor authority stays in a syntax value. Its displayed name is
 // never parsed as a constructor to grant access to an opaque type.
 tag :: Text -> Array(Value.Data) -> Value.Data {

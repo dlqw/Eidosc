@@ -1,3 +1,5 @@
+use Tree.value;
+
 // A flat array of nodes and parent indices avoids the client JSON depth
 // limit for long blocks. Token anchors use absolute UTF-16 offsets.
 Anchors :: union { Anchors(Array(Tree.Word), Dict.Map(usize, (usize, usize, usize))) }

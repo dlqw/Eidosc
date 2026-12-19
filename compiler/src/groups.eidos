@@ -1,3 +1,4 @@
+use Tree.value;
 use Array.{all, any, drop, filterMap, find, tryFold};
 
 // Predeclare a whole recursive component with one set of monotypes,

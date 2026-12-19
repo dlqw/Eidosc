@@ -1,4 +1,4 @@
-use Ir.blocks;
+use Ir.{blocks, end};
 
 // Propagate a tail-recursion contract to every member of its recursive
 // component. A closure or partial application is an edge too, but cannot

@@ -1,3 +1,5 @@
+use Tree.end;
+
 // Keep compile-time type names in their own namespace. Only the staged
 // copy of a macro has the ordinary callable ABI of a function.
 operations :: () => [

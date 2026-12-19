@@ -1,3 +1,5 @@
+use Tree.{start, value};
+
 // Keep the original source offset from coverage checking. Ordered insertion
 // is checked after inference, including uses passed as higher-order values.
 unreachable :: Source.Buffer -> Typing.Fact -> Option(Driver.Failure) {

@@ -1,3 +1,5 @@
+use Tree.value;
+
 // Preserve the selected implementation or the exact dictionary slot.
 // A non-static method consumes one argument before the next application.
 select :: Catalog.World -> Text -> Ty.Type -> Ty.Bound -> (Ir.Dispatch, usize) {

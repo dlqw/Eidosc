@@ -1,3 +1,5 @@
+use Tree.value;
+
 // Keep source ordinals so the meaning of a token can be compared after a
 // rename even when the UTF-8 lengths of every subsequent line have changed.
 pub Decl :: union { Decl(Text, usize, usize, bool, Tree.Node) }

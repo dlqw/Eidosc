@@ -1,3 +1,5 @@
+use Tree.{end, start, value};
+
 // Kind variables are shared while checking mutually recursive types.
 // Unknowns default to Type only after every field has been checked.
 pub Kind :: union { Type, Row, Nat, Arrow(Kind, Kind), Var(usize) }

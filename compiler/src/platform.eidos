@@ -1,3 +1,5 @@
+use Tree.value;
+
 // A closed list of platform primitives that never allocate through the
 // Eidos heap. A user annotation alone cannot exempt a foreign call from
 // @noalloc. Signatures include the unsafe FFI effect even inside a host.

@@ -1,7 +1,7 @@
 use Array.{any, take, tryFold};
 use Library.{fault, has, moduleName, origin};
 use Text.{concat, split};
-use Tree.{form, value};
+use Tree.{end, form, start, value};
 
 // The same spelling can denote a type, constructor, protocol and module.
 // Keep one index with a distinct prefix for each namespace.
