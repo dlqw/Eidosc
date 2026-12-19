@@ -1,15 +1,15 @@
 # Projects and dependencies
 
-The [weather project](../../examples/weather/Eidos.toml) has an entry file, a separate module and a local dependency. Run the following commands in PowerShell from the repository root.
+The [weather project](../../examples/weather/Eidos.toml) has an entry file, a separate module and a local dependency. From the repository root, set `$sdk` to the unpacked SDK directory and `$compiler` to the executable [rebuilt from this checkout](compiler.md#rebuild-with-eidos).
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
-& $compiler deps examples/weather
-& $compiler check examples/weather --locked
-& $compiler interpret examples/weather --locked
-& $compiler run examples/weather --locked --cache-stats
-& $compiler run examples/weather --locked --cache-stats
+$env:EIDOS_SYSROOT = (Get-Location).Path
+$env:EIDOS_RUNTIME_ROOT = $sdk
+& $compiler deps examples/weather --locked --offline
+& $compiler check examples/weather --locked --offline
+& $compiler interpret examples/weather --locked --offline
+& $compiler run examples/weather --locked --offline --standalone --cache-stats
+& $compiler run examples/weather --locked --offline --standalone --cache-stats
 ```
 
 Both execution paths print the same result. Cache statistics go to standard error.
@@ -20,7 +20,7 @@ Both execution paths print the same result. Cache statistics go to standard erro
 
 ## Module lookup
 
-The [loader](../../src/project/mod.rs) accepts a source file, a project directory or a path to `Eidos.toml`. A source file is a standalone program. For a project, paths are relative to the manifest directory.
+The [loader](../../compiler/src/project.eidos) accepts a source file, a project directory or a path to `Eidos.toml`. A source file is a standalone program. For a project, paths are relative to the manifest directory.
 
 ```toml
 [package]
@@ -56,6 +56,8 @@ The result is `(2, Some("a"), "ab", 2)`. The explicit import binds `size` to `Ar
 Imports apply to the enclosing scope and nested modules in the same file. They do not re-export names or grant access to private representations. A local binding takes priority, and an inner declaration or import can shadow an outer name. Conflicting imports in the same namespace and scope produce `E302`. A type mismatch never triggers a second lookup.
 
 If ordinary lookup fails at a call, the compiler can select a public function from the known nominal type's companion module or the module declaring that type. A plain call considers supplied arguments. A chained call considers only its receiver. Type arguments do not contribute modules. An unresolved call produces `E200`, and an ambiguous call lists candidates in `E303`. Use a qualified name or an explicit import when passing the function itself. The [runnable fixture](../../tests/fixtures/short_names.eidos) combines all three mechanisms.
+
+When choosing among these forms, follow the [project conventions](../../CONTRIBUTING.md#eidos-calls-and-imports). Explicitly importing frequent names shared across modules reduces the candidate dependencies considered during inference. Keep a qualifier when it explains the contract, such as the constant-time emptiness check in `List.isEmpty(xs)`.
 
 ## Versions and resources
 

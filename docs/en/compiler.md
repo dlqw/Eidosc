@@ -304,6 +304,8 @@ python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 
 For an SDK that predates selective imports, run `python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 $sdk $out` in a checkout containing that commit. The script builds the compatible compiler in a separate snapshot and uses it to compile the current sources.
 
+For a broad change to call spelling, format disposable copies of both revisions with the same compiler. Run `python -B scripts/bootstrap/measure_source.py <checkout> --compiler $compiler` on each. Compare `qualified_calls` and `prefix_chars` alongside `method_calls`, `import_chars` and total handwritten `nonwhite` characters. The parser excludes constructor calls and functions passed as values from the prefix count. Measure `check <project> --locked --offline --timings` separately. Alternate the order on an idle host and report median resolution, type solving and total checking times. Keep the compiler fixed to isolate source changes.
+
 ### Compatibility checks for the deprecated Rust seed
 
 The full suite invokes `rustc`, Clang and `llvm-as`. If necessary, set `CLANG` to its executable path. Runtime sources outside the compiler's Rust module tree need a separate formatting check.

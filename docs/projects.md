@@ -1,15 +1,15 @@
 # 如何构建多文件项目
 
-我们接下来会在仓库根目录运行[温度换算项目](../examples/weather/Eidos.toml)。这个项目已经包含了一个入口文件、一个独立的模块和一个本地依赖包。
+我们接下来会在仓库根目录运行[温度换算项目](../examples/weather/Eidos.toml)。这个项目已经包含了一个入口文件、一个独立的模块和一个本地依赖包。我们会先把 `$sdk` 设为独立工具包的根目录，再把 `$compiler` 设为[从当前源码重建的编译器](compiler.md#我们怎样用-eidos-重建编译器)的路径。
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
-& $compiler deps examples/weather
-& $compiler check examples/weather --locked
-& $compiler interpret examples/weather --locked
-& $compiler run examples/weather --locked --cache-stats
-& $compiler run examples/weather --locked --cache-stats
+$env:EIDOS_SYSROOT = (Get-Location).Path
+$env:EIDOS_RUNTIME_ROOT = $sdk
+& $compiler deps examples/weather --locked --offline
+& $compiler check examples/weather --locked --offline
+& $compiler interpret examples/weather --locked --offline
+& $compiler run examples/weather --locked --offline --standalone --cache-stats
+& $compiler run examples/weather --locked --offline --standalone --cache-stats
 ```
 
 解释器和原生程序都会输出以下结果。编译器会把缓存统计写入标准错误流，所以程序的标准输出会保持不变。
@@ -20,7 +20,7 @@ $compiler = ".\target\release\eidosc.exe"
 
 ## 编译器如何找到模块
 
-[项目加载器](../src/project/mod.rs)会接受源文件、项目目录或者 `Eidos.toml` 的路径。传入单个源文件时，编译器会按原有方式处理该文件。传入项目目录时，编译器会读取目录中的清单，并且会相对于清单所在的目录解析文件路径。
+[项目加载器](../compiler/src/project.eidos)会接受源文件、项目目录或者 `Eidos.toml` 的路径。传入单个源文件时，编译器会按原有方式处理该文件。传入项目目录时，编译器会读取目录中的清单，并且会相对于清单所在的目录解析文件路径。
 
 ```toml
 [package]
@@ -62,6 +62,21 @@ main :: () {
 | 导入的模块或名称不存在，或者调用方没有权限 | [名称解析器](../compiler/src/imports.eidos)会分别报告 `E200` 或 `E401`。导入不会改变包的访问权限。 |
 
 别名的首字母会沿用原名称的大小写类别。编译器只会在声明开头把 `use` 识别为导入标记，所以已有的 `use :: (x) => x;` 仍然会定义一个函数。至于宏，引用定义处名称的引用表达式会使用宏定义文件中的导入。
+
+## 我们怎样选择函数的调用写法
+
+我们在修改 Eidos 代码时，会先确认调用目标、参数类型和求值顺序，再按照[项目规范](../CONTRIBUTING.md#eidos-calls-and-imports)选择写法。下表中的几种写法可以在同一个文件中配合使用。
+
+| 我们在什么情况下选择这种写法 | 我们将会怎样写 |
+| --- | --- |
+| 多种集合已经提供了语义一致的操作 | 我们会优先使用 `size(xs)` 或者 `xs.reverse().at(0)`。如果我们需要保存取首项的函数，就会使用 `first := at(0);`。 |
+| 同一个模块的函数被多次调用，或者多个模块提供了同名函数 | 我们会在使用这些名称的文件或模块里声明 `use Tree.{end, start, value};`。两个同名函数都要使用时，我们会用 `as` 区分它们。 |
+| 已知的实参类型能够确定唯一的公开函数 | 我们可以使用 `magnitude(sample)` 或者 `sample.magnitude()`。因为单独传递函数值时没有实参可供查找，所以我们会先导入该函数，或者直接传递 `Samples.magnitude`。 |
+| 模块名能够说明操作的含义，或者具体实现的开销更小 | 我们会保留限定名。例如，`List.isEmpty(xs)` 只会检查首个构造器，而通用的 `isEmpty(xs)` 会遍历整个链表。 |
+
+因为[链式调用](../design/sugar.md#2-链式调用将会把数据放在哪里)会先求值接收者，再把它作为最后一个参数传入，所以 `Array.append(read(), next())` 改写为 `read().append(next())` 后仍然会先调用 `read`。如果我们写成 `append(next(), read())`，程序就会先调用 `next`。
+
+至于编译器自身的代码，因为多个模块都提供了 `value`、`start` 和 `end`，所以我们会优先显式导入这些名称。[实测记录](../tasklist.md#81-自举编译器已经减少了多少模块前缀)已经分别列出了导入声明的字符开销和类型求解的耗时。
 
 ## 如何管理依赖版本和资源
 

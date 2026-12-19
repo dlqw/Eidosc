@@ -15,12 +15,11 @@ Suggested branch prefixes are `feat/`, `fix/`, `chore/`, `docs/`, `perf/`,
 
 Work on the [self-hosted compiler](compiler/src) and [native runtime](runtime/native) with the [standalone SDK](docs/en/compiler.md#rebuild-with-eidos). The Rust seed compiler is deprecated. Keep its historical build and compatibility tests separate from self-hosting verification. The optional Rust source backend is part of the Eidos compiler.
 
-From a checkout, set `$sdk` to the absolute path of the unpacked Windows SDK. Use a freshly rebuilt compiler when checking changes to language behavior.
+From the checkout root, set `$sdk` to the unpacked Windows SDK and `$compiler` to the executable [rebuilt from this checkout](docs/en/compiler.md#rebuild-with-eidos). If the seed cannot parse selective imports, follow the [SDK upgrade instructions](docs/en/compiler.md#test-the-compiler).
 
 ```powershell
 $env:EIDOS_SYSROOT = (Get-Location).Path
 $env:EIDOS_RUNTIME_ROOT = $sdk
-$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
 ```
@@ -39,6 +38,31 @@ services should include the corresponding compiler, CLI/LSP, and editor-facing
 tests.
 
 ## Code style
+
+### Eidos calls and imports
+
+Choose the shortest spelling that makes the binding clear. These conventions apply to code checked by the self-hosted compiler. Check the target compiler and scope before migrating older examples or library implementations.
+
+| Situation | Preferred form |
+| --- | --- |
+| Collections share an operation and its semantics | Use the [collection protocols](stdlib/collections.eidos). Write `size(xs)`, save `at(0)` for partial application, or chain `xs.reverse().at(0)`. |
+| A file repeatedly calls a module, or several modules define the same name | Import the names in the narrowest useful file or module scope. Group them as `use Tree.{end, start, value};`. Give a conflicting name a meaningful alias, as in `use Array.get as fetch;`. |
+| A known argument or receiver identifies one public function | Use an [associated call](docs/en/projects.md#selecting-names-from-a-module) such as `magnitude(sample)` or `sample.magnitude()`. Import or qualify a standalone function value. |
+| The module explains a one-off operation, resolves ambiguity or preserves a specific contract | Keep the qualifier. For example, `List.isEmpty(xs)` can inspect the first constructor while generic `isEmpty(xs)` counts the list. |
+
+Preserve the binding, argument types, partial application and observable evaluation order. A chain evaluates the receiver once, before its explicit arguments, and passes it last. For example, `Array.append(read(), next())` can become `read().append(next())`. Writing `append(next(), read())` reverses the two calls. A local binding wins even if its type later fails to match.
+
+For compiler code, explicitly import common names such as `Tree.value`, `Tree.start` and `Ir.end` when several modules expose them. This limits the dependencies considered before inference. Avoid mechanical prefix removal or wrappers introduced only to shorten a name.
+
+Run `fmt <path> --check --offline` and check the affected program. For changes to lookup, imports or collection dispatch, run the [short-name tests](scripts/bootstrap/test_short_names.py). For broad migrations, compare formatted snapshots with the same compiler, including import costs and checking time. See the [measurement guide](docs/en/compiler.md#test-the-compiler) and [recorded comparison](tasklist.md#81-自举编译器已经减少了多少模块前缀).
+
+```powershell
+python -B scripts/bootstrap/test_short_names.py $compiler -v
+python -B scripts/bootstrap/measure_source.py --compiler $compiler
+& $compiler check compiler --locked --offline --timings
+```
+
+### C# and repository hygiene
 
 - Use four spaces in C# files.
 - Keep nullable reference types enabled.
