@@ -15,6 +15,8 @@ pub action :: Text -> Option(i32) {
     ("File.rawReplace") => Some(10),
     ("File.rawPrepareEdit") => Some(12),
     ("File.rawPublish") => Some(13),
+    ("File.rawMetadata") => Some(14),
+    ("File.rawSymlinkMetadata") => Some(15),
     (_) => None,
 }
 
@@ -29,7 +31,7 @@ pub system :: LlvmAbi.Function -> Llvm.Code -> i32 -> Result(Ir.Error, Llvm.Code
                 ["  %len = call i64 @text.length(ptr %x)\n  %data = call ptr @text.data(ptr %x)\n"]
             ),
         }(n);
-        text := n < 3 || n == 7 || n == 8;
+        text := n < 3 || n == 7 || n == 8 || n == 14 || n == 15;
         sink := match {
             (true) => Llvm.emit(
                 start,

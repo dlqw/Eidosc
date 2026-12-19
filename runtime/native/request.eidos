@@ -33,7 +33,7 @@ fileAction :: FileOperation -> PathPair ->{FFI, IO} Result(u32, i64) {
 }
 
 dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
-    (op, _, _, _, _) if (op > 13) => Err(9),
+    (op, _, _, _, _) if (op > 15) => Err(9),
     (_, p, n, _, _) if ((p == 0 && n != 0) || n > Int.maxValue() - p) => Err(2),
     (op, p, n, sink, put) => match {
         (false) => Err(6),
@@ -94,6 +94,29 @@ pub token :: usize -> usize -> usize -> usize ->{FFI} Result(u32, i64) {
     (sink, put, volume, file) => {
         hex(sink, put, volume, 16);
         hex(sink, put, file, 16);
+        Ok(0)
+    },
+}
+
+// The system text channel carries size, two's-complement Unix seconds,
+// nanoseconds and file kind. No locale or native structure crosses the ABI.
+decimal :: usize -> usize -> usize ->{FFI} () {
+    (sink, put, x) if (x < 10) => Utf.send(sink, put, Int.wrapCast(x + 48)),
+    (sink, put, x) => {
+        decimal(sink, put, x / 10);
+        Utf.send(sink, put, Int.wrapCast(x % 10 + 48))
+    },
+}
+
+pub metadata :: usize -> usize -> usize -> usize -> usize -> usize ->{FFI} Result(u32, i64) {
+    (sink, put, size, seconds, nanos, kind) => {
+        decimal(sink, put, size);
+        Utf.send(sink, put, 58);
+        decimal(sink, put, seconds);
+        Utf.send(sink, put, 58);
+        decimal(sink, put, nanos);
+        Utf.send(sink, put, 58);
+        decimal(sink, put, kind);
         Ok(0)
     },
 }

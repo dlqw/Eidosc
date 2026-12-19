@@ -131,6 +131,8 @@ privateBuiltin :: Text -> bool {
             "File.rawReplace",
             "File.rawPrepareEdit",
             "File.rawPublish",
+            "File.rawMetadata",
+            "File.rawSymlinkMetadata",
             "File.tryWithLock",
             "Directory.readNames",
             "Process.invoke",

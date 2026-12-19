@@ -772,6 +772,26 @@ inspectOpen :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i
         (0) => Request.token(sink, put, Ram.word(work), Ram.word(work + 8)),
         (e) => Err(failure(e)),
     }(sys(5, 80, fd, work, 0, 0, 0, 0)),
+    // st_size and st_mtim have the same offsets on both LP64 targets.
+    (op, fd, work, sink, put) if (op == 14 || op == 15) => match {
+        (0) => {
+            kind := match {
+                (32768) => 1,
+                (16384) => 2,
+                (40960) => 3,
+                (_) => 0,
+            }(Int.bitAnd(Ram.int(work + Abi.number(24, 16)), 61440));
+            Request.metadata(
+                sink,
+                put,
+                Ram.word(work + 48),
+                Ram.word(work + 88),
+                Ram.word(work + 96),
+                kind
+            )
+        },
+        (e) => Err(failure(e)),
+    }(sys(5, 80, fd, work, 0, 0, 0, 0)),
     (_, fd, _, _, _) => match {
         (0) => Ok(0),
         (e) => Err(failure(e)),
@@ -793,6 +813,7 @@ inspect :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) 
         (name) => {
             flags := match {
                 (9) => 526336,
+                (15) => 524288 + 2097152 + 131072, // O_CLOEXEC | O_PATH | O_NOFOLLOW
                 (_) => 524288 + 2097152,
             }(op);
             fd := sys(257, 56, 18446744073709551516, name, flags, 0, 0, 0);
