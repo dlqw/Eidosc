@@ -54,6 +54,20 @@ add :: Anchors -> usize -> Array(Text) -> usize -> Text -> Text -> Option(usize)
 }
 
 pattern :: Tree.Node -> Text {
+    (node) if (Tree.form(node) == Tree.NamedPattern) => Text.concat(
+        [value(node), " { ", Text.join(", ", map(pattern, Tree.parts(node))), " }"]
+    ),
+    (node) if (Tree.form(node) == Tree.FieldPattern) => {
+        child := Kind.child(node, 0);
+        match {
+            (true) => value(node),
+            (_) => Text.concat([value(node), " = ", pattern(child)]),
+        }(Tree.start(child) == Tree.start(node))
+    },
+    (node) if (Tree.form(node) == Tree.Alternatives) => Text.join(
+        " | ",
+        map(pattern, Tree.parts(node))
+    ),
     (node) => match {
         (true) => Text.concat(
             [value(node), "(", Text.join(", ", map(pattern, Tree.parts(node))), ")"]
@@ -123,10 +137,22 @@ visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
         env := Anchors(words, items);
         parts := Tree.parts(node);
         match {
+            (Tree.FieldRead) => {
+                next := add(
+                    env,
+                    parent,
+                    rows,
+                    Tree.start(Kind.child(node, 1)),
+                    "FieldRead",
+                    Tree.value(node),
+                    None
+                );
+                visit(env, size(next) - 1, next, Kind.child(node, 0))
+            },
             (Tree.Let) if (Tree.value(node) == ";") => visit(env, parent, rows, Kind.child(node, 1)),
             (Tree.Tuple) if (Tree.start(node) == Tree.end(node)) => rows,
             (f) if (
-                f == Tree.ArgumentList || f == Tree.Public || f == Tree.Opaque || f == Tree.SyntaxError || f == Tree.BindingType || f == Tree.Bind || f == Tree.TuplePattern || f == Tree.Constructor || f == Tree.PatternLiteral
+                f == Tree.ArgumentList || f == Tree.Public || f == Tree.Opaque || f == Tree.SyntaxError || f == Tree.BindingType || f == Tree.Bind || f == Tree.TuplePattern || f == Tree.NamedPattern || f == Tree.Alternatives || f == Tree.Constructor || f == Tree.PatternLiteral
             ) => rows,
             (f) if (f == Tree.Block || f == Tree.Requires || f == Tree.Parameter) => fold(
                 visit(env, parent),

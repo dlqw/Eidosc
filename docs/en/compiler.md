@@ -1,4 +1,4 @@
-# The Eidos 1.2.0 compiler
+# The Eidos 1.3.0 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 
@@ -21,6 +21,14 @@ From the unpacked SDK root, check the compiler sources and build [the readings e
 The program prints `(42, [3, 7], [42, 43, 44])`.
 
 ## Rebuild with Eidos
+
+Use the 1.3 SDK for the direct rebuild below. When starting with a 1.2 SDK, run the following commands instead. The [intermediate compiler](https://github.com/dlqw/Eidosc/commit/4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330) adds the two file metadata actions before the interpreter begins using them. Set `$sdk` to the unpacked SDK root and `$out` to a fresh output path. Run from the source checkout on Windows x64.
+
+```powershell
+git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+```
+
 
 The commands below use a standalone Eidos compiler on a Windows x64 host. Run them from the repository root, set `$seed` to the compiler path and choose a new directory for `$out`. Put LLVM's `opt`, `llc` and `lld-link` on the search path and make the Windows SDK import libraries available through `LIB`.
 
@@ -352,11 +360,12 @@ python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 ```
 
-Run `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` to verify block results, effects and diagnostics. A 1.1 SDK may need two successive upgrades. Fetch the intermediate commits and build them in order. Skip the first bridge if the SDK supports selective imports. A compiler that also supports unit statements needs neither bridge.
+Run `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` to verify block results, effects and diagnostics. A 1.1 SDK may need two successive upgrades. Fetch the intermediate commits and build them in order. Skip the first bridge if the SDK supports selective imports. With a 1.2 SDK skip both syntax bridges and retain the final metadata bridge. A 1.3 SDK needs no bridge.
 
 ```powershell
 git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
 ```
 
 Each bridge uses its own compiler, runtime and library sources. The two final generations use the checkout under test.

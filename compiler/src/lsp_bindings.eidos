@@ -68,7 +68,32 @@ spell :: Context -> Tree.Node -> Option(Text) {
     },
 }
 
+// Every occurrence in an alternative has the identity of its binding in
+// the first pattern. Shadowing outside this one choice remains lexical.
+otherSites :: Scope -> Bindings -> Tree.Node -> Bindings {
+    (Scope(names), Bindings(sites, visible, ranges, keys), p) if (form(p) == Tree.Bind) => {
+        next := match {
+            (Some(local)) => Dict.insert(sites, offset(p), local),
+            (None) => sites,
+        }(Dict.get(names, value(p)));
+        Bindings(next, visible, ranges, keys)
+    },
+    (scope, bindings, p) => fold(otherSites(scope), bindings, Tree.parts(p)),
+}
+
+pub definitions :: Bindings -> usize -> Array(usize) -> Tree.Node -> Array(usize) {
+    (bindings, first, found, p) if (form(p) == Tree.Bind) => match {
+        (Some(Local(_, id, _))) if (id == first) => found.append(offset(p)),
+        (_) => found,
+    }(get(bindings, offset(p))),
+    (bindings, first, found, p) => fold(definitions(bindings, first), found, Tree.parts(p)),
+}
+
 introduce :: Context -> usize -> usize -> (Scope, Bindings) -> Tree.Node -> (Scope, Bindings) {
+    (ctx, a, b, state, node) if (form(node) == Tree.Alternatives) => {
+        (scope, first) := introduce(ctx, a, b, state, Kind.child(node, 0));
+        (scope, fold(otherSites(scope), first, Array.drop(1, Tree.parts(node))))
+    },
     (ctx, a, b, (Scope(names), Bindings(sites, visible, ranges, keys)), node) if (
         form(node) == Tree.Bind
     ) => {

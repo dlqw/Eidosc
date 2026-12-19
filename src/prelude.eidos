@@ -157,6 +157,10 @@ Parser :: module {
 }
 
 File :: module {
+    pub Timestamp :: union { Timestamp(seconds: i64, nanoseconds: u32) }
+    pub Metadata :: union {
+        Metadata(size: u64, modified: Timestamp, isFile: bool, isDirectory: bool, isSymlink: bool)
+    }
     pub Error :: union {
         InvalidPath, NotFound, AlreadyExists, PermissionDenied, OpenFailed,
         InvalidCount, ReadFailed, InvalidUtf8(usize), WriteFailed, CloseFailed,
@@ -172,6 +176,14 @@ Int :: module {
 BigInt :: module {
     pub BigInt :: opaque union { Parts(bool, Array(u64)) }
     pub DivisionError :: union { DivisionByZero }
+}
+
+FloatFormat :: module {
+    pub Format :: union {
+        Format(precision: i32, minExponent: i32, maxExponent: i32, explicitInteger: bool)
+    }
+    pub Rounding :: union { NearestEven, NearestAway, TowardZero, TowardPositive, TowardNegative }
+    pub Error :: union { InvalidFormat, InvalidLiteral, DivisionByZero, OutOfRange }
 }
 
 Decimal :: module {

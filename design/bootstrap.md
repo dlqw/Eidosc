@@ -10,11 +10,12 @@ python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 
 ### 旧版工具包怎样构建使用了选择性导入的编译器
 
-如果旧版工具包既不支持选择性导入，也不支持返回 `()` 的表达式语句，我们就需要按顺序构建两个过渡版本。我们将先取得[选择性导入](https://github.com/dlqw/Eidosc/commit/519a71cb779ad5087c3aeb1062c3b07c3d7b9555)和[表达式语句](https://github.com/dlqw/Eidosc/commit/1202699ebec6ef2ac8c9812b7127cdd35280c350)的提交，再用前一代编译器构建下一代。如果旧版编译器已经支持了选择性导入，我们就可以省略第一个 `--bridge` 参数和对应的提交标识。
+如果旧版工具包既不支持选择性导入，也不支持返回 `()` 的表达式语句，我们就需要按顺序构建两个过渡版本。我们将先取得[选择性导入](https://github.com/dlqw/Eidosc/commit/519a71cb779ad5087c3aeb1062c3b07c3d7b9555)和[表达式语句](https://github.com/dlqw/Eidosc/commit/1202699ebec6ef2ac8c9812b7127cdd35280c350)的提交，再用前一代编译器构建下一代。如果旧版编译器已经支持了选择性导入，我们就可以省略第一个 `--bridge` 参数和对应的提交标识。因为 1.2 工具包已经支持了这两项语法，所以使用该版本时，我们只需保留最后一个用于文件元数据的 `--bridge` 参数。
 
 ```powershell
 git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
 ```
 
 [验收脚本](../scripts/bootstrap/selfhost.py)会为每个过渡版本分别提取编译器、标准库和原生运行时的源码。因为当前运行时已经使用了新语法，所以旧版编译器需要先编译同一提交中的运行时。脚本会在各自的 `inputs.json` 中记录源码提交和输入摘要。最后两代编译器会使用当前工作区中的同一份源码。

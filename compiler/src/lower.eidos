@@ -284,6 +284,10 @@ rawExpression :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Nod
             (Tree.Infix) => operator(ctx, env, s, node),
             (Tree.Call) => call(ctx, env, s, node),
             (Tree.MethodCall) => call(ctx, env, s, node),
+            (Tree.FieldRead) => {
+                (next, r) := expression(ctx, env, s, Kind.child(node, 0))?;
+                RecordFields.project(ctx, next, node, r)
+            },
             (Tree.Block) => {
                 (next, inner, last) := statements(ctx, env, s, node)?;
                 expression(ctx, inner, next, last)

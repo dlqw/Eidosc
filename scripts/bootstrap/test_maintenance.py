@@ -274,6 +274,7 @@ main :: () => (sample(120,10), sample(-120,10), fma(2.0,3.0,4.0) == 10.0);
             "exposed": ("check", 1, "E003 1:5"),
             "pure": ("check", 1, "E304 1:30"),
             "nested": ("check", 1, "E202 1:15"),
+            "dot": ("interpret", 0, "40"),
             "directRead": ("interpret", 0, "Some(Some(42))"),
             "helper": ("interpret", 0, "Some(Some(0))"),
         }

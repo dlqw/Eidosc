@@ -1,21 +1,33 @@
 // A recovered program is used only to answer read-only queries. Never
 // replace the checked snapshot or authorize a workspace edit with it.
-pub View :: union { View(Array(LspFile.File), bool, Groups.Checked, Array(LspBindings.Bindings)) }
+pub View :: union {
+    View(
+        Array(LspFile.File),
+        bool,
+        Groups.Checked,
+        Array(LspBindings.Bindings),
+        Array(Dict.Map(usize, LspFields.Field))
+    )
+}
 
 pub files :: View -> Array(LspFile.File) {
-    (View(all, _, _, _)) => all,
+    (View(all, _, _, _, _)) => all,
 }
 
 pub checked :: View -> bool {
-    (View(_, ok, _, _)) => ok,
+    (View(_, ok, _, _, _)) => ok,
 }
 
 pub world :: View -> Catalog.World {
-    (View(_, _, Groups.Checked(w, _), _)) => w,
+    (View(_, _, Groups.Checked(w, _), _, _)) => w,
 }
 
 pub locals :: View -> LspFile.File -> LspBindings.Bindings {
-    (View(_, _, _, bindings), file) => bindings.at(LspFile.number(file)) orelse LspBindings.empty(),
+    (View(_, _, _, bindings, _), file) => bindings.at(LspFile.number(file)) orelse LspBindings.empty(),
+}
+
+pub field :: View -> LspFile.File -> usize -> Option(LspFields.Field) {
+    (View(_, _, _, _, maps), file, at) => Dict.get(Array.get(maps, LspFile.number(file))?, at),
 }
 
 clean :: Tree.Node -> Tree.Node {
@@ -110,7 +122,65 @@ bindings :: Array(Typed.Definition) -> LspFile.File -> LspBindings.Bindings {
 view :: Array(LspFile.File) -> bool -> Groups.Checked -> View {
     (files, ok, Groups.Checked(w, definitions)) => {
         defs := filter(d => Library.origin(Typed.decl(d)) == Library.User, Dict.values(definitions));
-        View(files, ok, Groups.Checked(w, definitions), map(bindings(defs), files))
+        View(
+            files,
+            ok,
+            Groups.Checked(w, definitions),
+            map(bindings(defs), files),
+            map(LspFields.index(w, defs), files)
+        )
+    },
+}
+
+// A trailing dot or an incomplete field spelling can invalidate the
+// surrounding declaration. Type-check a private, read-only copy at this
+// cursor only. No placeholder is lowered, cached or used to approve edits.
+hole :: usize -> Tree.Node -> Tree.Node {
+    (at, n) if (Tree.form(n) == Tree.FieldRead && Tree.start(Kind.child(n, 1)) == at) => Tree.Node(
+        Tree.FieldCompletion,
+        Tree.start(n),
+        Tree.end(n),
+        "",
+        [Kind.child(n, 0)]
+    ),
+    (at, n) if (Tree.start(n) <= at && at < Tree.end(n)) => Quotes.children(
+        n,
+        map(hole(at), Tree.parts(n))
+    ),
+    (_, n) => n,
+}
+
+probeFile :: usize -> usize -> Array(Library.Decl) -> LspFile.File -> Array(Library.Decl) {
+    (id, at, items, file) if (id == LspFile.number(file)) => Library.fromTree(
+        Library.User,
+        items,
+        LspFile.unit(file),
+        hole(at, clean(LspParse.root(LspFile.syntax(file))))
+    ),
+    (_, _, items, file) => partial(items, file),
+}
+
+pub completion :: View -> LspFile.File -> usize ->{IO} Result(Driver.Failure, View) {
+    (v, file, at) => {
+        id := LspFile.number(file);
+        doc := LspFile.doc(file);
+        s := LspText.text(doc);
+        left := Text.slice(s, 0, at) orelse "";
+        right := Text.slice(s, Source.wordEnd(Text.bytes(s), at), Text.byteLength(s)) orelse "";
+        src := Source.fromText(LspFile.name(file), Text.concat([left, "fieldCompletion", right]));
+        unit := match {
+            (Project.Unit(prefix, pkg, base, _, assets)) => Project.Unit(
+                prefix,
+                pkg,
+                base,
+                src,
+                assets
+            ),
+        }(LspFile.unit(file));
+        inputs := Array.replace(files(v), id, LspFile.index(id, unit)) orelse files(v);
+        (isolated, base, p) := Resolve.indexed(Library.load()?, fold(probeFile(id, at), [], inputs))?;
+        program := Schedule.project(isolated, base, p)?;
+        Ok(view(inputs, false, Groups.checkProgram(program, true)?))
     },
 }
 
@@ -124,7 +194,7 @@ pub load :: Editor.Snapshot -> Array(LspFile.File) ->{IO} Result(Text, View) {
                 (Err(_)) => {
                     libraryOnly := Result.mapError(Driver.describe, prelude(library))?;
                     expanded := Result.unwrapOr([], unresolved(library, files));
-                    Ok(View(files, false, libraryOnly, map(lexical(expanded), files)))
+                    Ok(View(files, false, libraryOnly, map(lexical(expanded), files), []))
                 },
             }(recover(library, files))
         },

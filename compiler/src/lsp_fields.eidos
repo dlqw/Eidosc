@@ -1,0 +1,123 @@
+use Tree.{form, parts, start, value};
+
+// Keep the declaration identity separate from a shorthand's local variable.
+// Both may occupy the same source token, but only the field moves on field rename.
+pub Field :: union { Field(Text, Library.Decl, usize, Ty.Type, bool) }
+
+pub shorthand :: Field -> bool {
+    (Field(_, _, _, _, short)) => short,
+}
+
+make :: Library.Decl -> Tree.Node -> Tree.Node -> Ty.Type -> bool -> Field {
+    (d, v, field, ty, short) => {
+        home := match {
+            (1) => Library.key(d),
+            (_) => Project.qualify(Library.moduleName(d), value(v)),
+        }(size(Tree.variants(Library.node(d))));
+        Field(Project.qualify(home, value(field)), d, start(field), ty, short)
+    },
+}
+
+declare :: LspFile.File -> Dict.Map(usize, Field) -> Library.Decl -> Dict.Map(usize, Field) {
+    (file, out, d) if (LspAnalysis.belongs(d, file)) => fold(
+        fn(m, v) {
+            fold(
+                match {
+                    (found, field) if (value(field) != "") => Dict.insert(
+                        found,
+                        start(field),
+                        make(d, v, field, Ty.fromNode(Kind.child(field, 0)), false)
+                    ),
+                    (found, _) => found,
+                },
+                m,
+                parts(v)
+            )
+        },
+        out,
+        Tree.variants(Library.node(d))
+    ),
+    (_, out, _) => out,
+}
+
+labels :: Library.Decl -> Tree.Node -> Ty.Type -> Dict.Map(usize, Field) -> Tree.Node -> Dict.Map(
+    usize,
+    Field
+) {
+    (d, v, ty, out, label) => match {
+        (Some((i, field))) => {
+            short := form(label) == Tree.FieldPattern && start(Kind.child(label, 0)) == start(label);
+            t := Constraints.fields(d, ty, v).at(i) orelse Ty.Hole;
+            Dict.insert(out, start(label), make(d, v, field, t, short))
+        },
+        (_) => out,
+    }(RecordFields.field(v, value(label))),
+}
+
+raw :: Dict.Map(usize, Tree.Node) -> Tree.Node -> Dict.Map(usize, Tree.Node) {
+    (m, n) if (form(n) == Tree.NamedPattern || form(n) == Tree.Update) => Dict.insert(
+        m,
+        start(n),
+        n
+    ),
+    (m, _) => m,
+}
+
+// Resolution has already turned named patterns into positional ones and
+// updates into blocks. Recover the source labels from their original spans.
+collect :: Catalog.World -> Dict.Map(usize, Tree.Node) -> Typed.Definition -> Dict.Map(usize, Field) -> Tree.Node -> Dict.Map(
+    usize,
+    Field
+) {
+    (_, _, _, out, n) if (start(n) >= 4294967296) => out,
+    (w, _, def, out, n) if (form(n) == Tree.FieldRead) => {
+        ty := Typed.typeOf(def, Kind.child(n, 0));
+        match {
+            (Some((d, _, v))) => labels(d, v, ty, out, Kind.child(n, 1)),
+            (_) => out,
+        }(RecordFields.single(w, ty))
+    },
+    (w, originals, def, out, n) if (
+        form(n) == Tree.Constructor || form(n) == Tree.Block || form(n) == Tree.Update
+    ) => match {
+        (Some(source)) if (form(source) == Tree.NamedPattern && form(n) == Tree.Constructor) => match {
+            (Some(Catalog.Symbol(d, v, _))) => fold(
+                labels(d, v, Typed.typeOf(def, n)),
+                out,
+                parts(source)
+            ),
+            (_) => out,
+        }(Catalog.get(w, value(n))),
+        (Some(source)) if (form(source) == Tree.Update && form(n) != Tree.Constructor) => {
+            ty := Typed.typeOf(def, n);
+            match {
+                (Some((d, _, v))) => fold(labels(d, v, ty), out, Array.drop(1, parts(source))),
+                (_) => out,
+            }(RecordFields.single(w, ty))
+        },
+        (_) => out,
+    }(Dict.get(originals, start(n))),
+    (_, _, _, out, _) => out,
+}
+
+pub index :: Catalog.World -> Array(Typed.Definition) -> LspFile.File -> Dict.Map(usize, Field) {
+    (Catalog.World(names, types, instances, kinds), defs, file) => {
+        w := Catalog.World(names, types, instances, kinds);
+        declarations := fold(declare(file), Dict.empty(), Dict.values(types));
+        source := LspParse.root(LspFile.syntax(file));
+        anchors := Tree.foldPost(Tree.unquoted, raw, Dict.empty(), source);
+        fold(
+            match {
+                (out, def) if (LspAnalysis.belongs(Typed.decl(def), file)) => Tree.foldPost(
+                    Tree.unquoted,
+                    collect(w, anchors, def),
+                    out,
+                    Typed.node(def)
+                ),
+                (out, _) => out,
+            },
+            declarations,
+            defs
+        )
+    },
+}

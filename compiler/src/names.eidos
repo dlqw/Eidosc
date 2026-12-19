@@ -9,7 +9,9 @@ pub Space :: union { Module, Data, Protocol, Value }
 
 pub Symbol :: union { Symbol(Library.Decl, Tree.Node, bool) }
 
-pub Index :: union { Index(Dict.Map(Text, Symbol), Dict.Map(Text, Array(Text))) }
+pub Index :: union {
+    Index(Dict.Map(Text, Symbol), Dict.Map(Text, Array(Text)), Dict.Map(Text, Library.Decl))
+}
 
 tag :: Space -> Text {
     (Module) => "module ",
@@ -19,7 +21,7 @@ tag :: Space -> Text {
 }
 
 pub find :: Index -> Space -> Text -> Option(Symbol) {
-    (Index(table, _), space, name) => Dict.get(table, concat([tag(space), name])),
+    (Index(table, _, _), space, name) => Dict.get(table, concat([tag(space), name])),
 }
 
 pub leaf :: Text -> Text {
@@ -50,7 +52,7 @@ pub exported :: Library.Decl -> bool {
 }
 
 insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, Index) {
-    (decl, space, Index(table, paths), node) => {
+    (decl, space, Index(table, paths, aliases), node) => {
         name := Project.qualify(moduleName(decl), value(node));
         key := concat([tag(space), name]);
         visible := has(Tree.Public, Library.node(decl)) && (
@@ -82,11 +84,11 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
                     },
                     (_) => paths,
                 }(space);
-                Ok(Index(Dict.insert(table, key, symbol), next))
+                Ok(Index(Dict.insert(table, key, symbol), next, aliases))
             },
             (Some(Symbol(prev, _, _)), Module) if (
                 origin(prev) != Library.User && kind != Library.User
-            ) => Ok(Index(table, paths)),
+            ) => Ok(Index(table, paths, aliases)),
             (Some(Symbol(prev, _, _)), Module) if (origin(prev) != Library.User) => Err(
                 fault(
                     decl,
@@ -105,7 +107,7 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
             ),
             (Some(Symbol(prev, _, _)), Value) if (
                 origin(prev) == Library.Arithmetic && moduleName(decl) == ""
-            ) => Ok(Index(Dict.insert(table, key, symbol), paths)),
+            ) => Ok(Index(Dict.insert(table, key, symbol), paths, aliases)),
             (_, _) => Err(fault(decl, node, "E302", concat(["duplicate declaration ", name]))),
         }(Dict.get(table, key), space)
     },
@@ -153,6 +155,7 @@ register :: Index -> Library.Decl -> Result(Driver.Failure, Index) {
         match {
             (Tree.Import) => Ok(index),
             (Tree.Module) => insert(decl, Module, index, node),
+            (Tree.Alias) => insert(decl, Data, index, node),
             (Tree.Union) => {
                 tags := tryFold(insert(decl, Value), insert(decl, Data, index, node)?, members)?;
                 projections(decl, tags, members)
@@ -186,7 +189,7 @@ pub build :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
     (library, user) => {
         defaults := filter(d => shadowed(user, d) == false, library);
         declarations := Items.concat(defaults, user);
-        index := tryFold(register, Index(Dict.empty(), Dict.empty()), declarations)?;
+        index := tryFold(register, Index(Dict.empty(), Dict.empty(), Dict.empty()), declarations)?;
         Imports.bind(index, declarations)
     },
 }

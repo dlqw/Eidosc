@@ -53,6 +53,8 @@ pub enum Action {
     RunOutput,
     PrepareEdit,
     Publish,
+    Metadata,
+    SymlinkMetadata,
 }
 use Action::*;
 
@@ -74,6 +76,8 @@ impl Action {
             RunOutput,
             PrepareEdit,
             Publish,
+            Metadata,
+            SymlinkMetadata,
         ]
         .get(code as usize)
         .copied()
@@ -84,7 +88,7 @@ impl Action {
     pub fn has_text(self) -> bool {
         matches!(
             self,
-            Environment | Current | List | CanonicalPath | Identity
+            Environment | Current | List | CanonicalPath | Identity | Metadata | SymlinkMetadata
         )
     }
     pub fn named(n: &str) -> Option<Self> {
@@ -99,6 +103,8 @@ impl Action {
             "Process.invokeOutput" => RunOutput,
             "File.canonicalPath" => CanonicalPath,
             "File.identity" => Identity,
+            "File.rawMetadata" => Metadata,
+            "File.rawSymlinkMetadata" => SymlinkMetadata,
             "File.sync" => SyncFile,
             "File.rawReplace" => Replace,
             "File.rawPrepareEdit" => PrepareEdit,
@@ -196,6 +202,26 @@ fn identity(volume: u64, file: u64, emit: &mut impl FnMut(&str)) {
     emit(core::str::from_utf8(&key).unwrap());
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+fn metadata(size: u64, seconds: u64, nanos: u64, kind: u64, emit: &mut impl FnMut(&str)) {
+    for (i, mut value) in [size, seconds, nanos, kind].into_iter().enumerate() {
+        if i != 0 {
+            emit(":");
+        }
+        let mut buf = [0u8; 20];
+        let mut pos = buf.len();
+        loop {
+            pos -= 1;
+            buf[pos] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        emit(core::str::from_utf8(&buf[pos..]).unwrap());
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -225,6 +251,7 @@ mod platform {
             template: usize,
         ) -> usize;
         fn GetFileInformationByHandle(h: usize, info: *mut u32) -> i32;
+        fn GetFileInformationByHandleEx(h: usize, class: u32, info: *mut u32, n: u32) -> i32;
         fn GetFinalPathNameByHandleW(h: usize, buf: *mut u16, n: u32, flags: u32) -> u32;
         fn FlushFileBuffers(h: usize) -> i32;
         fn FindFirstFileW(path: *const u16, data: *mut FindData) -> *mut c_void;
@@ -511,10 +538,35 @@ mod platform {
                     Ok(())
                 };
             }
-            if action == Identity {
+            if matches!(action, Identity | Metadata | SymlinkMetadata) {
                 let mut info = [0u32; 13];
                 if GetFileInformationByHandle(h, info.as_mut_ptr()) == 0 {
                     return Err(failure(GetLastError()));
+                }
+                if action != Identity {
+                    let ticks = (u64::from(info[6]) << 32) | u64::from(info[5]);
+                    let size = (u64::from(info[8]) << 32) | u64::from(info[9]);
+                    let mut tag = [0u32; 2];
+                    if info[0] & 1024 != 0
+                        && GetFileInformationByHandleEx(h, 9, tag.as_mut_ptr(), 8) == 0
+                    {
+                        return Err(failure(GetLastError()));
+                    }
+                    let kind = if tag[1] == 0xa000000c {
+                        3
+                    } else if info[0] & 16 != 0 {
+                        2
+                    } else {
+                        1
+                    };
+                    metadata(
+                        size,
+                        (ticks / 10000000).wrapping_sub(11644473600),
+                        ticks % 10000000 * 100,
+                        kind,
+                        emit,
+                    );
+                    return Ok(());
                 }
                 identity(
                     info[7].into(),
@@ -624,11 +676,19 @@ mod platform {
         if action == List {
             return list(&mut path, n, &mut emit);
         }
-        if matches!(action, Identity | CanonicalPath | SyncFile) {
+        if matches!(
+            action,
+            Identity | CanonicalPath | SyncFile | Metadata | SymlinkMetadata
+        ) {
             let access = if action == SyncFile { 1 << 30 } else { 0 };
             // SAFETY: the wide name is terminated. OPEN_EXISTING cannot
             // create or truncate a file. BACKUP_SEMANTICS permits directories.
-            let h = unsafe { CreateFileW(path.0, access, 7, core::ptr::null(), 3, 0x02000000, 0) };
+            let flags = if action == SymlinkMetadata {
+                0x02200000
+            } else {
+                0x02000000
+            };
+            let h = unsafe { CreateFileW(path.0, access, 7, core::ptr::null(), 3, flags, 0) };
             if h == usize::MAX {
                 return Err(failure(unsafe { GetLastError() }));
             }
@@ -707,6 +767,29 @@ mod platform {
 #[cfg(all(eidos_standalone, target_os = "linux"))]
 #[path = "standalone/system.rs"]
 mod platform;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const NOFOLLOW: i32 = if cfg!(any(target_arch = "aarch64", target_arch = "arm")) {
+    1 << 15
+} else {
+    1 << 17
+};
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn stat_result(action: Action, info: &[u64; 32], emit: &mut impl FnMut(&str)) {
+    if action == Identity {
+        identity(info[0], info[1], emit);
+        return;
+    }
+    let mode = info[if cfg!(target_arch = "aarch64") { 2 } else { 3 }] as u32;
+    let kind = match mode & 0o170000 {
+        0o100000 => 1,
+        0o040000 => 2,
+        0o120000 => 3,
+        _ => 0,
+    };
+    metadata(info[6], info[11], info[12], kind, emit);
+}
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn edit_mode(info: &[u64; 32]) -> Result<u32, Failure> {
@@ -1002,9 +1085,11 @@ mod platform {
                 }
                 Ok(())
             }
-            CanonicalPath | Identity | SyncFile => {
+            CanonicalPath | Identity | SyncFile | Metadata | SymlinkMetadata => {
                 let flags = if action == SyncFile {
                     0x80800
+                } else if action == SymlinkMetadata {
+                    0x280000 | NOFOLLOW
                 } else {
                     0x280000
                 };
@@ -1027,14 +1112,14 @@ mod platform {
                         },
                         &mut emit,
                     ),
-                    Identity => {
+                    Identity | Metadata | SymlinkMetadata => {
                         // The two supported Linux LP64 layouts have these
                         // two 64-bit fields at the start of struct stat.
                         let mut info = [0u64; 32];
                         if unsafe { fstat(fd, info.as_mut_ptr()) } != 0 {
                             Err(failure(errno()))
                         } else {
-                            identity(info[0], info[1], &mut emit);
+                            stat_result(action, &info, &mut emit);
                             Ok(())
                         }
                     }

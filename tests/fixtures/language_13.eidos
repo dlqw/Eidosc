@@ -1,0 +1,38 @@
+Response :: alias(a) Result(Text, a);
+
+Sample :: union { Measured(i32), Estimated(i32), Absent }
+
+describe :: Sample -> Response(Text) {
+    (Measured(n) | Estimated(n)) if (n >= 0) => Ok(f"reading {{{n}}}"),
+    (Absent) => Err("no reading"),
+    (_) => Err("negative"),
+}
+
+Pair :: union { Pair(i32, i32) }
+
+selectPair :: Pair -> i32 {
+    (Pair(0, x) | Pair(x, 1)) if (x == 0) => 1,
+    (_) => 2,
+}
+
+display :: (x) => f"{x}";
+
+read :: Response(i32) ->{IO} Response(Text) {
+    (input) => Ok(f"{trace(1)} {input?} {trace(3)}"),
+}
+
+main :: () {
+    good := read(Ok(2));
+    bad := read(Err("missing"));
+    (
+        describe(Measured(42)),
+        describe(Estimated(7)),
+        describe(Estimated(-1)),
+        describe(Absent),
+        display("Ion"),
+        display(42),
+        selectPair(Pair(0, 1)),
+        good,
+        bad
+    )
+}

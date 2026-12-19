@@ -11,7 +11,7 @@ pub targets :: Text -> Array(Text) {
 }
 
 pub defer :: Names.Index -> Library.Decl -> Text -> Option(Text) {
-    (Names.Index(_, paths), d, name) if (
+    (Names.Index(_, paths, _), d, name) if (
         Library.origin(d) == Library.User && Tree.upper(name) == false && Text.contains(".", name) == false
     ) => Option.map(
         keys => Text.concat(["#associated/", name, "/", Text.join("/", keys)]),

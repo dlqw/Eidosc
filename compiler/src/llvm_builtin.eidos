@@ -3,7 +3,10 @@ use LlvmAbi.{close, context, create, input, open, ret};
 
 display :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
-        name := LlvmAbi.name(f);
+        name := match {
+            ("#interpolate") => "show",
+            (n) => n,
+        }(LlvmAbi.name(f));
         (next, printer) := require(code, Llvm.Display(input(f, 0)));
         (init, sink) := match {
             ("show") => (
@@ -135,7 +138,13 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             ),
             (_) if (startsWith("Int.", key)) => LlvmInteger.emit(f, code),
             (_) if (Library.numeric(key)) => LlvmNumeric.emit(f, code),
-            (_) if (contains(key, ["show", "print", "println", "trace"])) => display(f, code),
+            (_) if (key == "#interpolate" && input(f, 0) == Ty.Name("Text")) => Ok(
+                ret(f, code, "%x")
+            ),
+            (_) if (contains(key, ["show", "#interpolate", "print", "println", "trace"])) => display(
+                f,
+                code
+            ),
             (_) if (LlvmSystem.action(key) != None) => LlvmSystem.system(
                 f,
                 code,

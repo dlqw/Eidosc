@@ -1,4 +1,40 @@
 File :: module {
+    field :: Array(Text) -> usize -> Result(System.Error, u64) {
+        (parts, i) => Result.mapError(_ => System.Other, Int.parse(Array.get(parts, i) orelse "")),
+    }
+    decodeMetadata :: Text -> Result(System.Error, Metadata) {
+        (raw) => {
+            parts := Text.split(":", raw);
+            size := field(parts, 0)?;
+            seconds := field(parts, 1)?;
+            nanos := field(parts, 2)?;
+            kind := field(parts, 3)?;
+            match {
+                (true) => Err(System.Other),
+                (false) => Ok(
+                    Metadata(
+                        size,
+                        Timestamp(Int.wrapCast(seconds), Int.wrapCast(nanos)),
+                        kind == 1,
+                        kind == 2,
+                        kind == 3
+                    )
+                ),
+            }(Array.size(parts) != 4 || nanos >= 1000000000 || kind > 3)
+        },
+    }
+    // Both queries inspect one handle. Only the final path component
+    // differs, including when a symbolic link has lost its target.
+    pub metadata :: Text ->{IO} Result(System.Error, Metadata) {
+        (path) => decodeMetadata(rawMetadata(path)?),
+    }
+    pub symlinkMetadata :: Text ->{IO} Result(System.Error, Metadata) {
+        (path) => decodeMetadata(rawSymlinkMetadata(path)?),
+    }
+    pub modifiedTime :: Text ->{IO} Result(System.Error, Timestamp) {
+        (path) => Result.map(match { (Metadata(_, stamp, _, _, _)) => stamp }, metadata(path)),
+    }
+
     // Keep the two paths separate until validation. The private ABI uses
     // one NUL separator and never falls back to copying across volumes.
     pub replace :: Text -> Text ->{IO} Result(System.Error, ()) {

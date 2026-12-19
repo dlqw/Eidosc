@@ -39,6 +39,7 @@ code :: usize -> usize {
     (2) => 9,
     (6) => 2,
     (10) => 13,
+    (26) => 25,
     (11) => 8,
     (22) => 20,
     (_) => 3,
@@ -175,11 +176,65 @@ local :: Text -> Dict.Map(Text, Text) -> LspBindings.Local -> Dict.Map(Text, Tex
     ),
 }
 
-pub items :: LspSymbols.Index -> LspFile.File -> usize -> Text {
+fields :: LspAnalysis.View -> Context -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) {
+    (v, Context(file, home, _, prefix, true, ty), out) => match {
+        (Some((d, _, variant))) if (
+            Library.moduleName(d) == home || (
+                Library.has(Tree.Opaque, Library.node(d)) == false && (
+                    Library.moduleName(d) == "" || Names.exported(d)
+                )
+            )
+        ) => {
+            ts := Constraints.fields(d, ty, variant);
+            fold(
+                match {
+                    (items, (i, field)) => add(
+                        prefix,
+                        items,
+                        Tree.value(field),
+                        5,
+                        LspSymbols.describe(ts.at(i) orelse Ty.Hole)
+                    ),
+                },
+                out,
+                Items.indexed(Tree.parts(variant))
+            )
+        },
+        (_) => out,
+    }(RecordFields.single(LspAnalysis.world(v), ty)),
+    (_, _, out) => out,
+}
+
+pub items :: LspSymbols.Index -> LspFile.File -> usize ->{IO} Text {
+    (idx, file, at) => {
+        (qualifier, prefix) := word(LspFile.doc(file), at);
+        v := LspSymbols.view(idx);
+        match {
+            (true) => match {
+                (Ok(recovered)) => complete(LspSymbols.build(recovered), file, at),
+                (_) => complete(idx, file, at),
+            }(LspAnalysis.completion(v, file, at - byteLength(prefix))),
+            (_) => complete(idx, file, at),
+        }(LspAnalysis.checked(v) == false && qualifier != "" && Tree.upper(qualifier) == false)
+    },
+}
+
+complete :: LspSymbols.Index -> LspFile.File -> usize -> Text {
     (LspSymbols.Index(v, values, types), file, at) => {
         (qualifier, prefix) := word(LspFile.doc(file), at);
         mode := qualifier != "" && Tree.upper(qualifier) == false;
-        receiver := receiverType(LspAnalysis.locals(v, file), qualifier, at - byteLength(prefix));
+        dot := at - byteLength(prefix);
+        previous := match {
+            (true) => Names.leaf(slice(qualifier, 0, byteLength(qualifier) - 1) orelse ""),
+            (false) => "",
+        }(mode);
+        receiver := match {
+            (true) => match {
+                (Some(LspFields.Field(_, _, _, ty, _))) => ty,
+                (_) => receiverType(LspAnalysis.locals(v, file), qualifier, dot),
+            }(LspAnalysis.field(v, file, dot - 1 - byteLength(previous))),
+            (false) => Ty.Hole,
+        }(mode);
         ctx := Context(file, LspFile.moduleName(file, at), qualifier, prefix, mode, receiver);
         first := fold(global(ctx), Dict.empty(), Dict.values(types));
         globals := fold(global(ctx), first, Dict.values(values));
@@ -202,7 +257,7 @@ pub items :: LspSymbols.Index -> LspFile.File -> usize -> Text {
                 visible := LspBindings.visible(LspAnalysis.locals(v, file), at, start);
                 fold(local(prefix), more, visible)
             },
-            (_) => symbols,
+            (_) => fields(v, ctx, symbols),
         }(qualifier);
         Rpc.array(Dict.values(all))
     },

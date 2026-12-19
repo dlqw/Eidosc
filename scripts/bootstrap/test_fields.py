@@ -207,9 +207,9 @@ def compare(compiler, work, samples, baseline=None, macro_overhead=False, origin
     probe = """
 fieldProbe :: () {
     unit := Project.Unit("unit", "sample", 3, Source.fromText("file", "text"), []);
-    world := Catalog.World(Dict.empty(), Dict.empty(), [], Kinds.Environment(Dict.empty(), Dict.empty()));
+    world := Catalog.World(Dict.empty(), Dict.empty(), [], Kinds.Environment(Dict.empty(), Dict.empty(), Dict.empty()));
     decl := Library.Decl(Library.User, unit, "", Tree.Node(Tree.Function, 0, 4, "item", []));
-    pass := Expand.Active(Expand.Engine(Names.Index(Dict.empty(), Dict.empty()), Ir.Module(world, Dict.empty()), world), Expand.empty(), 3);
+    pass := Expand.Active(Expand.Engine(Names.Index(Dict.empty(), Dict.empty(), Dict.empty()), Ir.Module(world, Dict.empty()), world), Expand.empty(), 3);
     env := Dict.insert(Dict.empty(), "local", Typing.Mono(Ty.Name("bool")));
     vars := Dict.insert(Dict.empty(), "t", Ty.Name("i32"));
     scope := Typing.Scope(world, decl, env, vars, Ty.Name("bool"), true, Expand.Inactive);

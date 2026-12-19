@@ -264,9 +264,61 @@ main :: () => Memory.withBuffer(8, b => {
 
 程序会返回 `Some(Some(42))`。如果申请失败，外层结果将是 `None`。如果缓冲区已经申请成功，但是读取越界，结果将是 `Some(None)`。回调可以直接写入它自己取得的缓冲区。辅助函数不能用转借的参数写入缓冲区，也不能把它交给其他线程。
 
+### 自举编译器怎样处理别名、插值和备选模式
+
+下面的程序已经把一条测量记录转换成了文本。这个示例已经可以在 [1.3 工具包](../docs/compiler.md)中直接运行了。
+
+```eidos
+Response :: alias(a) Result(Text, a);
+Sample :: union { Measured(i32), Estimated(i32), Absent }
+
+describe :: Sample -> Response(Text) {
+    (Measured(n) | Estimated(n)) if (n >= 0) => Ok(f"reading {{{n}}}"),
+    (Absent) => Err("no reading"),
+    (_) => Err("negative"),
+}
+
+main :: () => describe(Estimated(7));
+```
+
+程序会返回 `Ok("reading {7}")`。[类型别名](proposals/1.3/type-aliases.md)会把 `Response(Text)` 展开成 `Result(Text, Text)`，因此原来的 `Ok` 和 `Err` 仍然可以直接使用。编译器将在别名定义处解析名称，检查参数种类和可见性，并且拒绝循环引用。别名不会创建独立的协议实例。
+
+匹配时，程序将从左向右尝试[备选模式](proposals/1.3/or-patterns.md)。同一参数位置上的备选模式必须绑定相同的名称，并且对应的类型必须兼容。首个成功的模式将决定这些绑定。如果随后守卫失败，程序将直接进入下一条分支。局部绑定不能使用备选模式。
+
+至于[字符串插值](proposals/1.3/interpolation.md)，`f` 必须紧邻引号。程序会把 `{{` 和 `}}` 分别转换为一个花括号，并且从左向右对每个插值求值一次。文本会被原样插入，其他值将按内建的 `show` 转换。插值不会增加函数边界，因此 `?` 会沿用原函数的返回位置。普通字符串仍然会保留原有的花括号。
+
+### 怎样读取和匹配具名字段
+
+[自举编译器](../compiler/src/record_fields.eidos)已经支持了按名称读取字段。下面的函数会保留玩家的原始记录，并且返回一个分数增加了 100 的新记录。
+
+```eidos
+Pilot :: union { Pilot(hull: i32, shield: i32, score: i32) }
+
+award :: Pilot -> Pilot {
+    (p) => p with { score = p.score + 100 },
+}
+
+main :: () {
+    p := Pilot(5, 16, 50);
+    Pilot { score = total, hull, .. } := award(p);
+    (p.score, total, hull)
+}
+```
+
+程序会返回 `(50, 150, 5)`。其中，`score = total` 会把分数绑定到 `total`，而 `hull` 会绑定同名的局部变量。因为作者已经写出了 `..`，所以编译器会忽略其余字段。省略 `..` 时，模式必须列出全部字段。匿名字段只能通过位置模式匹配，或者由 `..` 忽略。
+
+| 使用位置 | 编译器会检查的条件 |
+| --- | --- |
+| 作者读取 `p.score` | 编译器必须能够确定接收者的类型，并且该类型只能有一个可见的构造器。程序只会计算一次接收者。泛型字段会使用接收者的实际类型参数。 |
+| 作者写出 `p.f(x)` | 编译器会按原有规则查找链式调用的目标。如果作者需要调用存储在字段里的函数，就要写成 `(p.f)(x)`。 |
+| 作者在分支里使用 `Pilot { hull = hp, shield = 0, .. }` | 程序只会在护盾为零时绑定 `hp` 并进入这个分支。具有多个构造器的类型也能使用具名模式，编译器会继续检查分支是否覆盖了所有情况。 |
+| 作者在局部绑定里使用具名模式 | 编译器会递归检查模式是否必定成功。因为字面量匹配和多构造器选择都可能失败，所以作者必须在分支中处理这些情况。 |
+
+至于字段的可见性，模块外的作者仍然不能读取或解构不透明类型的内部字段。[具名字段提案](proposals/1.3/fields.md#tradeoffs)还记录了交换两个同类型字段的位置后，位置模式和具名模式各自会产生什么结果。
+
 ## 5. 表层语法的解析范围
 
-编译器将会识别 UTF-8 源文件，并且把普通换行视为空白。代码中的 `//` 将会开始单行注释。下列文法中的 `lower` 和 `upper` 分别代表以小写字母和大写字母开头的标识符，`path` 将会允许模块限定名。关键字不能作为普通标识符。解析器将会把小写变量后的点号识别为链式调用，并且把大写名称开头的限定路径交给名称解析器区分模块和构造器。解析器将会优先识别 `::`、`:=`、`=>` 与 `->` 等完整符号。
+编译器将会识别 UTF-8 源文件，并且把普通换行视为空白。代码中的 `//` 将会开始单行注释。下列文法中的 `lower` 和 `upper` 分别代表以小写字母和大写字母开头的标识符，`path` 将会允许模块限定名。关键字不能作为普通标识符。解析器会根据点号后的名称是否紧跟参数列表来区分链式调用与字段读取。名称解析器会继续区分大写名称开头的模块路径和构造器路径。解析器将会优先识别 `::`、`:=`、`=>` 与 `->` 等完整符号。
 
 ```ebnf
 import      = "use" upper { "." upper } "." ( item | "{" item { "," item } [ "," ] "}" ) ";" ;
@@ -279,20 +331,25 @@ name        = lower | "_" ;
 matching    = "match" arms ;
 arms        = "{" arm { "," arm } [ "," ] "}" ;
 arm         = "(" [ pattern { "," pattern } [ "," ] ] ")" [ "if" "(" expr ")" ] "=>" expr ;
-pattern     = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
+pattern     = simple { "|" simple } ;
+simple      = "_" | lower | literal | named | ctor [ "(" pattern { "," pattern } [ "," ] ")" ]
             | "(" ")" | "(" pattern "," pattern { "," pattern } ")" ;
+named       = ctor "{" entry { "," entry } [ "," ".." ] [ "," ] "}" ;
+entry       = lower [ "=" pattern ] ;
 ctor        = upper { "." upper } ;
 path        = lower | ctor [ "." lower ] ;
 block       = "{" { statement } [ expr ] "}" ;
 statement   = binding | expr ";" ;
-binding     = binder ":=" expr ";" | lower ":" type "=" expr ";" ;
-binder      = name | "(" binder "," binder { "," binder } ")" ;
+binding     = binder ( ":=" | ":" type "=" ) expr ";" ;
+binder      = name | named | "(" binder "," binder { "," binder } ")" ;
 expr        = lower "=>" expr | fallback ;
 fallback    = infix [ "orelse" fallback ] ;
 infix       = postfix { operator postfix } ;
-postfix     = atom { args | "." lower args | "?" } ;
+postfix     = atom { args | "." lower [ args ] | "?" | "with" "{" edit { "," edit } [ "," ] "}" } ;
+edit        = lower "=" expr ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
-atom        = path | literal | "fn" formals block | matching | block
+interpolated = 'f"' { textPart | "{{" | "}}" | "{" expr "}" } '"' ;
+atom        = path | literal | interpolated | "fn" formals block | matching | block
             | "(" ")" | "(" expr { "," expr } ")" | "[" [ expr { "," expr } [ "," ] ] "]"
             | "unsafe" block | "quote" "{" tokens "}" | "@" path ( args | "{" tokens "}" ) ;
 ```
@@ -322,11 +379,13 @@ row         = "{" ( lower | upper { "," upper } [ "," ".." lower ] ) "}" ;
 constraints = "where" constraint { "," constraint } ;
 constraint  = upper "(" type ")" ;
 module      = { declaration } ;
-declaration = { attribute } ( function | datatype | protocol | instance | namespace | macro | foreign ) ;
+declaration = { attribute } ( function | datatype | alias | protocol | instance | namespace | macro | foreign ) ;
 attribute   = "@" path [ "(" tokens ")" ] ;
+alias       = [ "pub" ] upper "::" "alias" [ "(" lower { "," lower } [ "," ] ")" ] type ";" ;
 datatype    = [ "pub" ] upper "::" [ "opaque" ] "union" [ "(" lower { "," lower } ")" ]
               "{" variant { "," variant } [ "," ] "}" ;
-variant     = upper [ "(" type { "," type } ")" ] ;
+variant     = upper [ "(" field { "," field } [ "," ] ")" ] ;
+field       = [ lower ":" ] type ;
 protocol    = [ "pub" ] upper "::" "protocol" "(" lower ":" kind ")" "{" member { member } "}" ;
 kind        = kindAtom [ "->" kind ] ;
 kindAtom    = "Type" | "Row" | "Nat" | "(" kind ")" ;

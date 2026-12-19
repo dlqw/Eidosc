@@ -2,7 +2,13 @@ use Array.{drop, find, take, tryFold, tryForEach};
 use Library.{fault, key, origin};
 use Tree.{childrenOf, parts, value};
 
-pub Environment :: union { Environment(Dict.Map(Text, Kind.Kind), Dict.Map(Text, Library.Decl)) }
+pub Environment :: union {
+    Environment(
+        Dict.Map(Text, Kind.Kind),
+        Dict.Map(Text, Library.Decl),
+        Dict.Map(Text, Library.Decl)
+    )
+}
 
 Scope :: union { Scope(Kind.Solver, Dict.Map(Text, Kind.Kind)) }
 
@@ -67,7 +73,7 @@ variable :: Context -> Tree.Node -> Kind.Kind -> Scope -> Result(Driver.Failure,
 }
 
 pub lookup :: Environment -> Text -> Option(Kind.Kind) {
-    (Environment(types, _), name) => match {
+    (Environment(types, _, _), name) => match {
         (Some(k)) => Some(k),
         (None) => Dict.get(types, name),
     }(Kind.builtin(name)),
@@ -125,7 +131,7 @@ dynamicMethod :: Text -> Tree.Node -> Result(Text, ()) {
 }
 
 pub dynamic :: Environment -> Text -> Result(Text, ()) {
-    (Environment(_, protos), name) => match {
+    (Environment(_, protos, _), name) => match {
         (None) => Err("unknown dynamic protocol"),
         (Some(decl)) if (protocolKind(decl) != Kind.Type) => Err(
             "dynamic protocol requires a receiver of kind Type"
@@ -205,12 +211,14 @@ constructor :: (Kind.Solver, Kind.Kind) -> Text -> (Kind.Solver, Kind.Kind) {
 }
 
 declare :: Headers -> Library.Decl -> Result(Driver.Failure, Headers) {
-    (Headers(s, Environment(types, protos)), decl) => {
+    (Headers(s, Environment(types, protos, aliases)), decl) => {
         name := key(decl);
         node := Library.node(decl);
         names := params(node);
         match {
-            (Tree.Protocol) => Ok(Headers(s, Environment(types, Dict.insert(protos, name, decl)))),
+            (Tree.Protocol) => Ok(
+                Headers(s, Environment(types, Dict.insert(protos, name, decl), aliases))
+            ),
             (Tree.Union) if (Kind.builtin(name) != None) => Err(
                 fault(decl, node, "E302", "duplicate builtin type")
             ),
@@ -222,11 +230,16 @@ declare :: Headers -> Library.Decl -> Result(Driver.Failure, Headers) {
             ),
             (Tree.Union) => {
                 (next, k) := fold(constructor, (s, Kind.Type), names);
-                Ok(Headers(next, Environment(Dict.insert(types, name, k), protos)))
+                Ok(Headers(next, Environment(Dict.insert(types, name, k), protos, aliases)))
             },
-            (_) => Ok(Headers(s, Environment(types, protos))),
-        }(Tree.form(node))
+            (_) => Ok(Headers(s, Environment(types, protos, aliases))),
+        }(dataForm(node))
     },
+}
+
+dataForm :: Tree.Node -> Tree.Form {
+    (Tree.Node(Tree.Alias, _, _, _, _)) => Tree.Union,
+    (n) => Tree.form(n),
 }
 
 assign :: (Dict.Map(Text, Kind.Kind), Kind.Kind) -> Text -> (Dict.Map(Text, Kind.Kind), Kind.Kind) {
@@ -241,12 +254,23 @@ checkFields :: Environment -> Kind.Solver -> Library.Decl -> Result(Driver.Failu
         ctor := lookup(env, key(decl)) orelse Kind.Type;
         (vars, _) := fold(assign, (Dict.empty(), ctor), names);
         variants := Tree.variants(node);
-        fields := map(x => Kind.child(x, 0), Array.flatMap(parts, variants));
+        fields := match {
+            (Tree.Alias) => [Aliases.body(node)],
+            (_) => map(x => Kind.child(x, 0), Array.flatMap(parts, variants)),
+        }(Tree.form(node));
         scope := tryFold(check(Context(env, decl), Kind.Type), Scope(s, vars), fields)?;
         match {
             (Scope(next, all)) => match {
                 (Some(name)) => Err(
-                    fault(decl, node, "E301", Text.concat(["undeclared type parameter ", name]))
+                    fault(
+                        decl,
+                        match {
+                            (Tree.Alias) => Aliases.reference(name, Aliases.body(node)),
+                            (_) => node,
+                        }(Tree.form(node)),
+                        "E301",
+                        Text.concat(["undeclared type parameter ", name])
+                    )
                 ),
                 (None) => Ok(next),
             }(find(x => vars.contains(x) == false, Dict.keys(all))),
@@ -256,19 +280,20 @@ checkFields :: Environment -> Kind.Solver -> Library.Decl -> Result(Driver.Failu
 
 pub infer :: Array(Library.Decl) -> Result(Driver.Failure, Environment) {
     (decls) => {
-        data := filter(d => Tree.form(Library.node(d)) == Tree.Union, decls);
+        data := filter(d => dataForm(Library.node(d)) == Tree.Union, decls);
         headers := tryFold(
             declare,
-            Headers(Kind.empty(), Environment(Dict.empty(), Dict.empty())),
+            Headers(Kind.empty(), Environment(Dict.empty(), Dict.empty(), Dict.empty())),
             decls
         )?;
         match {
-            (Headers(s, Environment(types, protos))) => {
-                solved := tryFold(checkFields(Environment(types, protos)), s, data)?;
+            (Headers(s, Environment(types, protos, aliases))) => {
+                solved := tryFold(checkFields(Environment(types, protos, aliases)), s, data)?;
                 Ok(
                     Environment(
                         Dict.mapValues(fn(_, k) { Kind.finalKind(solved, k) }, types),
-                        protos
+                        protos,
+                        aliases
                     )
                 )
             },
@@ -277,14 +302,14 @@ pub infer :: Array(Library.Decl) -> Result(Driver.Failure, Environment) {
 }
 
 bound :: Context -> Scope -> Tree.Node -> Result(Driver.Failure, Scope) {
-    (Context(Environment(types, protos), decl), scope, node) => {
+    (Context(Environment(types, protos, aliases), decl), scope, node) => {
         target := Kind.child(node, 0);
         name := value(node);
         kind := match {
             (Some(p)) => protocolKind(p),
             (None) => Kind.Type,
         }(Dict.get(protos, name));
-        check(Context(Environment(types, protos), decl), kind, scope, target)
+        check(Context(Environment(types, protos, aliases), decl), kind, scope, target)
     },
 }
 
@@ -317,6 +342,7 @@ pub declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
         node := Library.node(decl);
         ctx := Context(env, decl);
         match {
+            (Tree.Alias) => Ok(()),
             (Tree.Protocol) => {
                 methods := childrenOf(Tree.Method, node);
                 initial := Scope(
@@ -340,10 +366,14 @@ pub declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
 }
 
 pub validate :: Resolve.Program -> Result(Driver.Failure, Environment) {
-    (Resolve.Program(_, decls, _)) => {
+    (Resolve.Program(Names.Index(_, _, aliases), decls, _)) => {
         env := infer(decls)?;
         tryForEach(declaration(env), decls)?;
-        Ok(env)
+        // Preserve normalized aliases for diagnostics and hover, separate
+        // from nominal data declarations used by reflection and codegen.
+        match {
+            (Environment(types, protos, _)) => Ok(Environment(types, protos, aliases)),
+        }(env)
     },
 }
 
@@ -351,7 +381,7 @@ pub describe :: Resolve.Program -> Result(Driver.Failure, Text) {
     (Resolve.Program(index, decls, pass)) => {
         env := validate(Resolve.Program(index, decls, pass))?;
         data := filter(
-            d => origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Union,
+            d => origin(d) == Library.User && dataForm(Library.node(d)) == Tree.Union,
             decls
         );
         Ok(

@@ -68,6 +68,10 @@ introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
         name := value(node);
         state := fact(initial, node, t);
         match {
+            (Tree.Alternatives) => {
+                first := introduce((Env(scope, state, seen), Kind.child(node, 0), t))?;
+                Array.tryFold(another(scope, seen, t), first, drop(1, parts(node)))
+            },
             (Tree.Bind) if (name == "_") => Ok(Env(scope, state, seen)),
             (Tree.Bind) if (contains(name, seen)) => Err(
                 fail(scope, node, "E103", Text.concat(["duplicate binding ", name]))
@@ -90,6 +94,46 @@ introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
     },
 }
 
+// Check each alternative with the original lexical scope but thread all
+// solver constraints through it. Only the first binding set escapes.
+another :: Typing.Scope -> Array(Text) -> Ty.Type -> Env -> Tree.Node -> Result(Driver.Failure, Env) {
+    (base, seen, t, Env(left, state, names), p) => {
+        result := introduce((Env(base, state, seen), p, t))?;
+        compareBindings(Env(left, state, names), size(seen), p, result)
+    },
+}
+
+compareBindings :: Env -> usize -> Tree.Node -> Env -> Result(Driver.Failure, Env) {
+    (Env(left, _, names), count, p, Env(right, next, actual)) => {
+        expected := drop(count, names);
+        got := drop(count, actual);
+        match {
+            (false) => Err(
+                fail(
+                    left,
+                    p,
+                    "E103",
+                    Text.concat(["alternative must bind ", show(expected), ", found ", show(got)])
+                )
+            ),
+            (true) => {
+                checked := Array.tryFold(sameType(left, right, p), next, expected)?;
+                Ok(Env(left, checked, names))
+            },
+        }(Array.sort(expected) == Array.sort(got))
+    },
+}
+
+sameType :: Typing.Scope -> Typing.Scope -> Tree.Node -> Typing.State -> Text -> Result(
+    Driver.Failure,
+    Typing.State
+) {
+    (left, right, p, state, name) => match {
+        (Some(Typing.Mono(a)), Some(Typing.Mono(b))) => unify(left, p, state, a, b),
+        (_, _) => Err(fail(left, p, "E103", Text.concat(["missing binding ", name]))),
+    }(Typing.local(left, name), Typing.local(right, name)),
+}
+
 pub bind :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Tree.Node) -> Array(Ty.Type) -> Result(
     Driver.Failure,
     (Typing.Scope, Typing.State)
@@ -110,6 +154,15 @@ Case :: union { Case(Tree.Node, Array(Ty.Type)) }
 wild :: () => Tree.Node(Tree.Bind, 0, 0, "_", []);
 
 any :: Tree.Node -> bool {
+    (p) if (Tree.form(p) == Tree.Alternatives) => {
+        alts := parts(p);
+        Array.any(any, alts) || (
+            Array.any(x => Tree.form(x) == Tree.PatternLiteral && value(x) == "true", alts) && Array.any(
+                x => Tree.form(x) == Tree.PatternLiteral && value(x) == "false",
+                alts
+            )
+        )
+    },
     (p) => Tree.form(p) == Tree.Bind,
 }
 
@@ -179,11 +232,36 @@ probe :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(T
     },
 }
 
+// Split only the active column. Other positions stay compact as the
+// coverage algorithm specializes constructors and tuple fields.
+splitColumn :: Array(Tree.Node) -> Array(Array(Tree.Node)) {
+    (xs) => {
+        head := xs.at(0) orelse wild();
+        match {
+            (Tree.Alternatives) => map(p => Items.concat([p], drop(1, xs)), parts(head)),
+            (_) => [xs],
+        }(Tree.form(head))
+    },
+}
+
+hasChoice :: Array(Tree.Node) -> bool {
+    (xs) => Tree.form(xs.at(0) orelse wild()) == Tree.Alternatives,
+}
+
+search :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Ty.Type) -> Option(Array(Tree.Node)) -> Array(
+    Tree.Node
+) -> Option(Array(Tree.Node)) {
+    (_, _, _, Some(hit), _) => Some(hit),
+    (w, m, ts, None, q) => uncovered(w, m, q, ts),
+}
+
 uncovered :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(Ty.Type) -> Option(
     Array(Tree.Node)
 ) {
     (_, matrix, query, _) if (isEmpty(matrix)) => Some(query),
     (_, matrix, _, _) if (Array.any(all(any), matrix)) => None,
+    (w, m, q, ts) if (hasChoice(q)) => fold(search(w, m, ts), None, splitColumn(q)),
+    (w, m, q, ts) if (Array.any(hasChoice, m)) => uncovered(w, Array.flatMap(splitColumn, m), q, ts),
     (world, matrix, query, types) => {
         first := query.at(0) orelse wild();
         match {
@@ -220,13 +298,65 @@ render :: Tree.Node -> Text {
     (node) => Text.concat([value(node), "(", Text.join(", ", map(render, parts(node))), ")"]),
 }
 
+// Keep diagnostics attached to the source alternative. A redundant child
+// never makes the whole branch disappear during lowering.
+redundant :: Catalog.World -> Array(Ty.Type) -> Array(Array(Tree.Node)) -> (
+    Tree.Node -> Array(Tree.Node)
+) -> Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
+    (w, ts, prior, rebuild, dead, n) if (Tree.form(n) == Tree.Alternatives) => {
+        (_, result) := fold(
+            fn(pair, alt) {
+                (matrix, found) := pair;
+                q := rebuild(alt);
+                match {
+                    (None) => (matrix, found.append(alt)),
+                    (Some(_)) => (matrix.append(q), redundant(w, ts, matrix, rebuild, found, alt)),
+                }(uncovered(w, matrix, q, ts))
+            },
+            (prior, dead),
+            parts(n)
+        );
+        result
+    },
+    (w, ts, prior, rebuild, dead, n) => fold(
+        match {
+            (found, (i, child)) => {
+                update := x => rebuild(
+                    Quotes.children(n, Array.replace(parts(n), i, x) orelse parts(n))
+                );
+                redundant(w, ts, prior, update, found, child)
+            },
+        },
+        dead,
+        Items.indexed(parts(n))
+    ),
+}
+
+diagnose :: Catalog.World -> Array(Ty.Type) -> (Array(Array(Tree.Node)), Array(Tree.Node)) -> Tree.Node -> (
+    Array(Array(Tree.Node)),
+    Array(Tree.Node)
+) {
+    (w, ts, (m, dead), b) => {
+        (next, skipped) := row(w, ts, (m, []), b);
+        args := Kind.child(b, 0);
+        match {
+            (false) => (next, dead.append(b)),
+            (true) if (Tree.anyWhere(_ => true, x => Tree.form(x) == Tree.Alternatives, args)) => (
+                next,
+                redundant(w, ts, m, parts, dead, args)
+            ),
+            (_) => (next, dead),
+        }(isEmpty(skipped))
+    },
+}
+
 pub coverage :: Typing.Scope -> Tree.Node -> Array(Tree.Node) -> Array(Ty.Type) -> Result(
     Driver.Failure,
     Array(Tree.Node)
 ) {
     (scope, node, branches, types) => {
         world := Typing.world(scope);
-        (matrix, dead) := fold(row(world, types), ([], []), branches);
+        (matrix, dead) := fold(diagnose(world, types), ([], []), branches);
         match {
             (Some(missing)) => {
                 pattern := match {

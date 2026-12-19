@@ -1,0 +1,276 @@
+FloatFormat :: module {
+    pub binary16 :: () -> Format { () => Format(11, -14, 15, false) }
+    pub binary32 :: () -> Format { () => Format(24, -126, 127, false) }
+    pub binary64 :: () -> Format { () => Format(53, -1022, 1023, false) }
+    pub extended80 :: () -> Format { () => Format(64, -16382, 16383, true) }
+    pub binary128 :: () -> Format { () => Format(113, -16382, 16383, false) }
+    // No host floating-point operation is used, even for the exponent.
+    power :: i32 -> BigInt.BigInt {
+        (0) => BigInt.fromInt(1),
+        (n) if (n < 63) => {
+            v: u64 = Int.shiftLeft(1, Int.wrapCast(n));
+            BigInt.fromInt(v)
+        },
+        (n) => {
+            half := power(n / 2);
+            square := BigInt.multiply(half, half);
+            match {
+                (0) => square,
+                (_) => BigInt.add(square, square),
+            }(n % 2)
+        },
+    }
+    scale :: BigInt.BigInt -> BigInt.BigInt -> i32 -> (BigInt.BigInt, BigInt.BigInt) {
+        (x, y, 0) => (x, y),
+        (x, y, n) if (n < 0) => (x, BigInt.multiply(y, power(0 - n))),
+        (x, y, n) => (BigInt.multiply(x, power(n)), y),
+    }
+    // The digit count is only an estimate. Both boundaries are checked
+    // against the original fraction before we use the exponent.
+    @tailrec
+    exponent :: BigInt.BigInt -> BigInt.BigInt -> i32 -> i32 {
+        (x, y, guess) => {
+            (a, b) := scale(x, y, 0 - guess);
+            match {
+                (_) if (BigInt.compare(a, b) < 0) => exponent(x, y, guess - 1),
+                (_) if (BigInt.compare(a, BigInt.add(b, b)) >= 0) => exponent(x, y, guess + 1),
+                (_) => guess,
+            }(())
+        },
+    }
+    increment :: Rounding -> bool -> BigInt.BigInt -> BigInt.BigInt -> BigInt.BigInt -> bool {
+        (_, _, _, r, _) if (BigInt.isZero(r)) => false,
+        (TowardZero, _, _, _, _) => false,
+        (TowardPositive, neg, _, _, _) => neg == false,
+        (TowardNegative, neg, _, _, _) => neg,
+        (mode, _, q, r, y) => {
+            cmp := BigInt.compare(BigInt.add(r, r), y);
+            low: u8 = BigInt.wrapCast(q);
+            cmp > 0 || (cmp == 0 && (mode == NearestAway || low % 2 == 1))
+        },
+    }
+    @tailrec
+    bitCount :: i32 -> i32 -> i32 {
+        (0, bits) => bits,
+        (n, bits) => bitCount(n / 2, bits + 1),
+    }
+    @tailrec
+    bytes :: BigInt.BigInt -> i32 -> Array(u8) -> Result(Error, Array(u8)) {
+        (_, 0, out) => Ok(out),
+        (n, count, out) => {
+            (q, r) := Result.mapError(_ => DivisionByZero, BigInt.divRem(n, BigInt.fromInt(256)))?;
+            bytes(q, count - 1, Array.append(out, BigInt.wrapCast(r)))
+        },
+    }
+    pack :: Format -> bool -> i32 -> BigInt.BigInt -> Result(Error, Array(u8)) {
+        (Format(p, lo, hi, explicit), neg, code, significand) => {
+            width := bitCount(hi - lo + 2, 0);
+            stored := match {
+                (true) => p,
+                (false) => p - 1,
+            }(explicit);
+            mantissa := match {
+                (true) => BigInt.subtract(significand, power(p - 1)),
+                (false) => significand,
+            }(code != 0 && explicit == false);
+            header := match {
+                (true) => BigInt.add(power(width), BigInt.fromInt(code)),
+                (false) => BigInt.fromInt(code),
+            }(neg);
+            word := BigInt.add(BigInt.multiply(header, power(stored)), mantissa);
+            bytes(word, (stored + width + 8) / 8, [])
+        },
+    }
+    overflow :: Format -> Rounding -> bool -> Result(Error, Array(u8)) {
+        (Format(p, lo, hi, explicit), mode, neg) => {
+            f := Format(p, lo, hi, explicit);
+            finite := mode == TowardZero || (mode == TowardPositive && neg) || (
+                mode == TowardNegative && neg == false
+            );
+            match {
+                (true) => pack(f, neg, hi - lo + 1, BigInt.subtract(power(p), BigInt.fromInt(1))),
+                (false) => pack(f, neg, hi - lo + 2, power(p - 1)),
+            }(finite)
+        },
+    }
+    tiny :: Format -> Rounding -> bool -> Result(Error, Array(u8)) {
+        (f, mode, neg) => match {
+            (true) => pack(f, neg, 0, BigInt.fromInt(1)),
+            (false) => pack(f, neg, 0, BigInt.zero()),
+        }((mode == TowardPositive && neg == false) || (mode == TowardNegative && neg)),
+    }
+    // Keep a hexadecimal exponent separate. For example, 0x1p-16445
+    // needs only a one-bit numerator, even on the interpreter.
+    convert :: Format -> Rounding -> bool -> BigInt.BigInt -> BigInt.BigInt -> i64 -> Result(
+        Error,
+        Array(u8)
+    ) {
+        (f, _, neg, x, _, _) if (BigInt.isZero(x)) => pack(f, neg, 0, BigInt.zero()),
+        (Format(p, lo, hi, explicit), mode, neg, x, y, shift) => {
+            f := Format(p, lo, hi, explicit);
+            nx: i64 = Int.wrapCast(Text.byteLength(BigInt.toText(x)));
+            ny: i64 = Int.wrapCast(Text.byteLength(BigInt.toText(y)));
+            guess := (nx - ny) * 3321928 / 1000000;
+            // A conservative bound on the error of the digit estimate.
+            slack := 6 + (nx + ny) / 1000000;
+            match {
+                (_) if (guess + shift - slack > Int.wrapCast(hi)) => overflow(f, mode, neg),
+                (_) if (guess + shift + slack < Int.wrapCast(lo - p)) => tiny(f, mode, neg),
+                (_) if (guess < -2147483600 || guess > 2147483600) => Err(OutOfRange),
+                (_) => {
+                    e: i64 = Int.wrapCast(exponent(x, y, Int.wrapCast(guess)));
+                    actual := e + shift;
+                    match {
+                        (_) if (actual > Int.wrapCast(hi)) => overflow(f, mode, neg),
+                        (_) if (actual < Int.wrapCast(lo - p)) => tiny(f, mode, neg),
+                        (_) => {
+                            binade := match {
+                                (true) => lo,
+                                (false) => Int.wrapCast(actual),
+                            }(actual < Int.wrapCast(lo));
+                            steps := shift + Int.wrapCast(p - 1 - binade);
+                            (a, b) := scale(x, y, Int.wrapCast(steps));
+                            (q, r) := Result.mapError(_ => DivisionByZero, BigInt.divRem(a, b))?;
+                            rounded := match {
+                                (true) => BigInt.add(q, BigInt.fromInt(1)),
+                                (false) => q,
+                            }(increment(mode, neg, q, r, b));
+                            leading := power(p - 1);
+                            match {
+                                (_) if (BigInt.compare(rounded, leading) < 0) => pack(
+                                    f,
+                                    neg,
+                                    0,
+                                    rounded
+                                ),
+                                (_) if (BigInt.compare(rounded, BigInt.add(leading, leading)) < 0) => pack(
+                                    f,
+                                    neg,
+                                    binade - lo + 1,
+                                    rounded
+                                ),
+                                (_) if (binade == hi) => overflow(f, mode, neg),
+                                (_) => pack(f, neg, binade - lo + 2, leading),
+                            }(())
+                        },
+                    }(())
+                },
+            }(())
+        },
+    }
+    validate :: Format -> Result(Error, ()) {
+        (Format(p, lo, hi, _)) if (p >= 2 && p <= 65536 && lo >= -65535 && lo <= hi && hi <= 65535) => Ok(
+            ()
+        ),
+        (_) => Err(InvalidFormat),
+    }
+    pub encodeRatio :: Format -> Rounding -> BigInt.BigInt -> BigInt.BigInt -> Result(
+        Error,
+        Array(u8)
+    ) {
+        (f, mode, x, y) => {
+            _ := validate(f)?;
+            match {
+                (true) => Err(DivisionByZero),
+                (false) => convert(
+                    f,
+                    mode,
+                    BigInt.isNegative(x) != BigInt.isNegative(y),
+                    BigInt.abs(x),
+                    BigInt.abs(y),
+                    0
+                ),
+            }(BigInt.isZero(y))
+        },
+    }
+    hexDigit :: BigInt.BigInt -> u8 -> Result(Error, BigInt.BigInt) {
+        (acc, c) => {
+            digit := match {
+                (_) if (c >= 48 && c <= 57) => Ok(c - 48),
+                (_) if (c >= 97 && c <= 102) => Ok(c - 87),
+                (_) => Err(InvalidLiteral),
+            }(c)?;
+            Ok(BigInt.add(BigInt.multiply(acc, BigInt.fromInt(16)), BigInt.fromInt(digit)))
+        },
+    }
+    splitSign :: Text -> (bool, Text) {
+        (s) if (Text.startsWith("-", s) || Text.startsWith("+", s)) => (
+            Text.startsWith("-", s),
+            Text.slice(s, 1, Text.byteLength(s)) orelse ""
+        ),
+        (s) => (false, s),
+    }
+    // Once every representable exponent is exceeded, retain only the
+    // direction. Continue validating the remaining digits.
+    exponentDigit :: i64 -> u8 -> Result(Error, i64) {
+        (_, c) if (c < 48 || c > 57) => Err(InvalidLiteral),
+        (v, _) if (v >= 1000000000000) => Ok(v),
+        (v, c) => Ok(v * 10 + Int.wrapCast(c - 48)),
+    }
+    readExponent :: Text -> Result(Error, i64) {
+        (s) => {
+            (neg, digits) := splitSign(s);
+            n := Array.tryFold(exponentDigit, 0, Text.bytes(digits))?;
+            match {
+                ("", _) => Err(InvalidLiteral),
+                (_, true) => Ok(0 - n),
+                (_, false) => Ok(n),
+            }(digits, neg)
+        },
+    }
+    decimal :: Format -> Rounding -> bool -> Text -> i64 -> Result(Error, Array(u8)) {
+        (Format(p, lo, hi, explicit), mode, neg, digits, exp) => {
+            f := Format(p, lo, hi, explicit);
+            x := Result.mapError(_ => InvalidLiteral, BigInt.parse(digits))?;
+            one := BigInt.fromInt(1);
+            length: i64 = Int.wrapCast(Text.byteLength(digits));
+            match {
+                (_) if (BigInt.isZero(x)) => pack(f, neg, 0, BigInt.zero()),
+                (_) if (exp > 0 && exp > Int.wrapCast(hi)) => overflow(f, mode, neg),
+                (_) if (exp + length < 0 && exp + length < Int.wrapCast(lo - p)) => tiny(
+                    f,
+                    mode,
+                    neg
+                ),
+                (_) if (exp < 0) => convert(
+                    f,
+                    mode,
+                    neg,
+                    x,
+                    BigInt.timesPowerOfTen(one, Int.wrapCast(0 - exp)),
+                    0
+                ),
+                (_) => convert(f, mode, neg, BigInt.timesPowerOfTen(x, Int.wrapCast(exp)), one, 0),
+            }(())
+        },
+    }
+    pub encode :: Format -> Rounding -> Text -> Result(Error, Array(u8)) {
+        (f, mode, literal) => {
+            _ := validate(f)?;
+            (neg, s) := splitSign(Unicode.toLower(literal));
+            hex := Text.startsWith("0x", s);
+            parts := match {
+                (true) => Text.split("p", Text.slice(s, 2, Text.byteLength(s)) orelse ""),
+                (false) => Text.split("e", s),
+            }(hex);
+            chunks := Text.split(".", Array.get(parts, 0) orelse "");
+            tail := Array.get(chunks, 1) orelse "";
+            digits := Text.concat(chunks);
+            exp := readExponent(Array.get(parts, 1) orelse "0")?;
+            places: i64 = Int.wrapCast(Text.byteLength(tail));
+            match {
+                (_) if (
+                    Array.size(parts) > 2 || Array.size(chunks) > 2 || digits == "" || Text.startsWith(
+                        "+",
+                        digits
+                    ) || Text.startsWith("-", digits)
+                ) => Err(InvalidLiteral),
+                (true) => {
+                    x := Array.tryFold(hexDigit, BigInt.zero(), Text.bytes(digits))?;
+                    convert(f, mode, neg, x, BigInt.fromInt(1), exp - 4 * places)
+                },
+                (false) => decimal(f, mode, neg, digits, exp - places),
+            }(hex)
+        },
+    }
+}

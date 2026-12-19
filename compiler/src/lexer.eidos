@@ -1,4 +1,4 @@
-pub Kind :: union { Id, Number, Quoted, Symbol, Invalid, End }
+pub Kind :: union { Id, Number, Quoted, Symbol, Invalid, End, FStart, FMiddle, FEnd, FPlain }
 
 pub Token :: union { Token(kind: Kind, start: usize, end: usize) }
 
@@ -84,6 +84,14 @@ single :: u8 -> bool {
 }
 
 pub tokenKind :: Text -> Kind {
+    (s) if (Text.startsWith("f\"", s)) => match {
+        (true) => FPlain,
+        (false) => FStart,
+    }(Text.endsWith("\"", s)),
+    (s) if (Text.startsWith("}", s) && Text.byteLength(s) > 1) => match {
+        (true) => FEnd,
+        (false) => FMiddle,
+    }(Text.endsWith("\"", s)),
     (text) => {
         bytes := Text.bytes(text);
         match {
@@ -134,13 +142,111 @@ pub following :: Array(u8) -> usize -> usize {
     }(byte(bytes, i)),
 }
 
+// A fragment includes the surrounding delimiters. Only expressions between
+// fragments are tokenized as code, retaining the original byte offsets.
 @tailrec
-collect :: Array(u8) -> usize -> Array(Token) -> bool -> bool -> Result(usize, Array(Token)) {
+fragment :: Array(u8) -> usize -> Result(usize, usize) {
+    (xs, i) if (i >= size(xs)) => Err(i),
+    (xs, i) => match {
+        (34) => Ok(i),
+        (123) if (byte(xs, i + 1) == 123) => fragment(xs, i + 2),
+        (123) => Ok(i),
+        (125) if (byte(xs, i + 1) == 125) => fragment(xs, i + 2),
+        (92) if (escape(byte(xs, i + 1))) => fragment(xs, i + 2),
+        (c) if (c == 125 || c == 10 || c == 13 || c == 92) => Err(i),
+        (_) => fragment(xs, i + 1),
+    }(byte(xs, i)),
+}
+
+formatted :: Array(u8) -> usize -> bool -> usize -> Array(Token) -> Result(
+    usize,
+    (usize, Array(Token))
+) {
+    (_, first, _, depth, _) if (depth >= 128) => Err(first),
+    (xs, first, initial, depth, items) => {
+        offset := match {
+            (true) => 2,
+            (false) => 1,
+        }(initial);
+        last := fragment(xs, first + offset)?;
+        match {
+            (34) => {
+                kind := match {
+                    (true) => FPlain,
+                    (false) => FEnd,
+                }(initial);
+                Ok((last + 1, items.append(Token(kind, first, last + 1))))
+            },
+            (_) => {
+                kind := match {
+                    (true) => FStart,
+                    (false) => FMiddle,
+                }(initial);
+                embedded(xs, last + 1, 0, depth, items.append(Token(kind, first, last + 1)))
+            },
+        }(byte(xs, last))
+    },
+}
+
+embedded :: Array(u8) -> usize -> usize -> usize -> Array(Token) -> Result(
+    usize,
+    (usize, Array(Token))
+) {
+    (xs, pos, level, depth, items) => {
+        i := following(xs, pos);
+        c := byte(xs, i);
+        match {
+            (125) if (level == 0) => formatted(xs, i, false, depth, items),
+            (102) if (byte(xs, i + 1) == 34) => {
+                (after, next) := formatted(xs, i, true, depth + 1, items)?;
+                embedded(xs, after, level, depth, next)
+            },
+            (_) => {
+                token := Option.toResult(i, nextToken(xs, i, c))?;
+                next := match {
+                    (123) => level + 1,
+                    (125) => level - 1,
+                    (_) => level,
+                }(c);
+                embedded(xs, tokenEnd(token), next, depth, items.append(token))
+            },
+        }(c)
+    },
+}
+
+tokenEnd :: Token -> usize {
+    (Token(_, _, i)) => i,
+}
+
+@tailrec
+collect :: Array(u8) -> usize -> Array(Token) -> bool -> bool -> Result((usize, Text), Array(Token)) {
     (bytes, i, items, _, _) if (i == Array.size(bytes)) => Ok(Array.append(items, Token(End, i, i))),
     (bytes, i, items, recover, comments) => {
         c := byte(bytes, i);
         match {
             (true) => collect(bytes, i + 1, items, recover, comments),
+            (false) if (c == 102 && byte(bytes, i + 1) == 34) => match {
+                (Ok((after, next))) => {
+                    tokens := match {
+                        (true) => items.append(Token(Quoted, i, after)),
+                        (false) => Items.concat(items, next),
+                    }(comments);
+                    collect(bytes, after, tokens, recover, comments)
+                },
+                (Err(_)) if (recover) => {
+                    after := commentEnd(bytes, i + 2);
+                    collect(bytes, after, items.append(Token(Invalid, i, after)), recover, comments)
+                },
+                (Err(at)) => {
+                    message := match {
+                        (125) => "unmatched '}' in interpolation; write '}}' for a literal brace",
+                        (92) => "invalid string escape in interpolation",
+                        (34) => "missing '}' before end of interpolation",
+                        (_) => "invalid or unclosed interpolation",
+                    }(byte(bytes, at));
+                    Err((at, message))
+                },
+            }(formatted(bytes, i, true, 0, [])),
             (false) if (c == 47 && byte(bytes, i + 1) == 47) => {
                 end := commentEnd(bytes, i + 2);
                 kept := match {
@@ -170,7 +276,7 @@ collect :: Array(u8) -> usize -> Array(Token) -> bool -> bool -> Result(usize, A
                         comments
                     )
                 },
-                (None) => Err(i),
+                (None) => Err((i, "invalid character or string escape")),
             }(nextToken(bytes, i, c)),
         }(c == 32 || c == 9 || c == 10 || c == 13)
     },
@@ -191,11 +297,11 @@ pub withComments :: Source.Buffer -> Result(Driver.Failure, Array(Token)) {
 lex :: Source.Buffer -> bool -> bool -> Result(Driver.Failure, Array(Token)) {
     (source, recover, comments) => match {
         (Ok(items)) => Ok(items),
-        (Err(i)) => Err(Source.issue(source, i, "E001", "invalid character or string escape")),
+        (Err((at, message))) => Err(Source.issue(source, at, "E001", message)),
     }(scanBytes(source, recover, comments)),
 }
 
-scanBytes :: Source.Buffer -> bool -> bool -> Result(usize, Array(Token)) {
+scanBytes :: Source.Buffer -> bool -> bool -> Result((usize, Text), Array(Token)) {
     (Source.Buffer(_, _, bytes, _), recover, comments) => collect(bytes, 0, [], recover, comments),
 }
 

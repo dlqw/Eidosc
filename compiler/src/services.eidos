@@ -4,6 +4,19 @@ system :: Result(System.Error, Value.Data) -> Value.Data {
     (Err(e)) => Value.result(Err(Value.Tag(Text.concat(["System.", show(e)]), []))),
 }
 
+metadata :: File.Metadata -> Value.Data {
+    (File.Metadata(size, File.Timestamp(seconds, nanos), file, dir, link)) => {
+        bits: u64 = Int.wrapCast(seconds);
+        kind := match {
+            (true, _, _) => "1",
+            (_, true, _) => "2",
+            (_, _, true) => "3",
+            (_, _, _) => "0",
+        }(file, dir, link);
+        Value.String(Text.join(":", [show(size), show(bits), show(nanos), kind]))
+    },
+}
+
 exit :: Process.Exit -> Value.Data {
     (Process.Exited(code)) => Value.Small(Int.wrapCast(code)),
     (Process.Signaled(code)) => Value.Small(0 - Int.wrapCast(code)),
@@ -119,6 +132,8 @@ pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Val
             ("File.remove") => Ok(system(Result.map(_ => Value.unit(), File.remove(s)))),
             ("File.canonicalPath") => Ok(system(Result.map(Value.String, File.canonicalPath(s)))),
             ("File.identity") => Ok(system(Result.map(Value.String, File.identity(s)))),
+            ("File.rawMetadata") => Ok(system(Result.map(metadata, File.metadata(s)))),
+            ("File.rawSymlinkMetadata") => Ok(system(Result.map(metadata, File.symlinkMetadata(s)))),
             ("File.sync") => Ok(system(Result.map(_ => Value.unit(), File.sync(s)))),
             (_) if (
                 name == "File.rawReplace" || name == "File.rawPrepareEdit" || name == "File.rawPublish"

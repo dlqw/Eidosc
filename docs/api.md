@@ -1,4 +1,4 @@
-# Eidos 1.2.0 的标准库接口
+# Eidos 1.3.0 的标准库接口
 
 [编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
 
@@ -369,6 +369,19 @@ Graph.transpose :: Graph(a) -> Graph(a)
 Graph.update :: Graph(a) -> NodeId -> a -> Graph(a)
 ```
 
+## 如何把精确数值编码成二进制浮点数
+
+[FloatFormat 模块](../stdlib/float_format.eidos)会把带符号的十进制或十六进制文本直接编码成小端字节数组。例如，`FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` 会返回 `Ok`，其中第一个字节是 `1`，其余九个字节都是 `0`。调用者已经持有两个有符号大整数时，可以将它们传给 `encodeRatio`。如果分母为零，函数就会返回 `Err(DivisionByZero)`。编码器会在确定目标精度后只舍入一次。[测试程序](../tests/fixtures/float_format.eidos)已经覆盖了有符号零、中点、非正规数和溢出。
+
+```eidos
+FloatFormat.encode :: FloatFormat.Format -> FloatFormat.Rounding -> Text -> Result(FloatFormat.Error, Array(u8))
+FloatFormat.encodeRatio :: FloatFormat.Format -> FloatFormat.Rounding -> BigInt.BigInt -> BigInt.BigInt -> Result(FloatFormat.Error, Array(u8))
+```
+
+调用者可以选择 `binary16()`、`binary32()`、`binary64()`、`extended80()` 或 `binary128()`。其中 `extended80()` 会显式保存整数位，并且只占十个字节。调用者需要按照目标平台的要求补齐存储空间。调用者也可以使用 `Format(precision, minExponent, maxExponent, explicitInteger)`。有效位数会包含首位，取值范围为 2 至 65536。正规数的最小指数和最大指数必须依次落在 −65535 至 65535 之间。指数编码零会表示零或非正规数，正规数的编码将从一开始递增，随后一个编码会表示无穷大。符号位会位于指数字段的高位一侧，剩余的高位将被填零。
+
+`NearestEven` 和 `NearestAway` 都会选择最近的可表示值。遇到中点时，前者会选择最低位为零的结果，后者会选择绝对值较大的结果。`TowardZero`、`TowardPositive` 和 `TowardNegative` 将分别向零、正无穷和负无穷舍入。十进制文本可以带 `e` 指数，以 `0x` 开头的十六进制文本可以带 `p` 二进制指数。编码器会接受大写字母，但是会对空白、类型后缀和非有限值的拼写返回 `InvalidLiteral`。格式参数无效时，编码器会返回 `InvalidFormat`。如果中间指数超出了实现所用的整数范围，编码器可能会返回 `OutOfRange`。
+
 ## 运行时任意精度整数
 
 [BigInt 模块](../stdlib/bigint.eidos)已经提供了可以随数值增长的有符号整数类型 `BigInt.BigInt`。调用者可以使用 `BigInt.parse` 读取十进制文本，也可以使用 `BigInt.fromInt` 从定宽整数精确转换。`BigInt.divRem` 会返回向零取整的商和与被除数同号或为零的余数。除数等于零时，函数会返回 `Err(BigInt.DivisionByZero)`。[任意精度示例](../examples/bigint.eidos)已经展示了乘法、除余和序列化。
@@ -668,6 +681,10 @@ Path.separator :: Path.Style -> Text
 
 [文件接口](files.md)会在回调结束后关闭句柄。读取失败时程序会得到 `None`，写入失败时程序会得到 `false`。[并行接口](parallel.md)会按参数顺序返回两个纯回调的结果。[外部回调](callbacks.md)会通过句柄登记和注销，`withRegistered` 会在用户回调返回后注销句柄。
 
+[文件模块](../stdlib/file.eidos)会通过同一个句柄读取一份元数据。`metadata` 和 `modifiedTime` 会跟随符号链接。`symlinkMetadata` 会读取路径末尾的链接本身，即使目标已经被删除，程序仍能查询这个链接。`File.Metadata` 的 `size` 会用 `u64` 表示字节数，`modified` 会保存 `File.Timestamp`，`isFile`、`isDirectory` 和 `isSymlink` 会分别标明普通文件、目录和符号链接。其他类型的文件可能会让这三个字段都为假。
+
+`File.Timestamp` 的 `seconds` 会用 `i64` 表示从 Unix 纪元起向下取整的秒数，`nanoseconds` 会用 `u32` 表示 0 至 999999999 之间的纳秒余数。文件系统的实际精度可能会更低。如果路径为空或包含空字符，查询就会返回 `System.InvalidPath`。如果文件已经被删除，查询就会返回 `System.NotFound`。
+
 ```text
 Callback.invokeScoped :: Callback.Scoped(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
 Callback.invoke :: Callback(a ->{e0} b) -> a ->{FFI, ..e0} Option(b)
@@ -688,6 +705,9 @@ File.WriteFailed :: File.Error
 File.canonicalPath :: Text ->{IO} Result(System.Error, Text)
 File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
 File.identity :: Text ->{IO} Result(System.Error, Text)
+File.metadata :: Text ->{IO} Result(System.Error, File.Metadata)
+File.modifiedTime :: Text ->{IO} Result(System.Error, File.Timestamp)
+File.symlinkMetadata :: Text ->{IO} Result(System.Error, File.Metadata)
 File.prepareEdit :: Text -> Text ->{IO} Result(System.Error, ())
 File.publish :: Text -> Text ->{IO} Result(System.Error, ())
 File.readAllBytes :: Text ->{IO} Result(File.Error, Array(u8))

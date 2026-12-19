@@ -1,4 +1,4 @@
-# 如何使用 eidosc 1.2.0
+# 如何使用 eidosc 1.3.0
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
@@ -21,6 +21,14 @@
 这个示例会输出 `(42, [3, 7], [42, 43, 44])`。构建程序时，系统需要提供 LLVM 的 `opt` 和 `llc`。Linux 需要提供 `ld.lld`，Windows 需要提供 `lld-link` 和 Windows SDK 的系统导入库。
 
 ## 我们怎样用 Eidos 重建编译器
+
+下文的直接重建命令会使用 1.3 工具包。如果我们正在使用 1.2 工具包，就需要在 Windows x64 上从源码仓库运行下面的命令。我们会把 `$sdk` 设为旧工具包的根目录，并且把 `$out` 设为尚未创建的输出目录。因为 1.2 的编译器还不能生成文件元数据查询，所以脚本会先构建[支持这两项操作的过渡版本](https://github.com/dlqw/Eidosc/commit/4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330)，再编译使用这些接口的解释器。
+
+```powershell
+git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+```
+
 
 如果我们已经取得了独立的 Eidos 编译器，就可以从源码构建对应目标的运行时，再用新对象链接[下一代编译器](../compiler/Eidos.toml)。我们可以在工具包的根目录中运行 `bin/eidosc`。如果我们要在其他目录中使用编译器，就要把 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT` 都设为工具包根目录的绝对路径。
 
@@ -362,11 +370,12 @@ python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 
 当我们传入 `--compiler` 时，[源码统计脚本](../scripts/bootstrap/measure_source.py)会调用解析器。脚本会把以小写名称为直接调用目标的普通调用计入 `named_calls`，其中带模块前缀的调用会被计入 `qualified_calls`。脚本会把前缀及其末尾的点号计入 `prefix_chars`，并且会把链式调用、导入声明和导入中的非空白字符分别计入 `method_calls`、`imports` 和 `import_chars`。这些数字会反映源码中的写法，无法直接说明运行时的性能。
 
-如果我们从尚未支持这两项语法的工具包开始重建，就需要先获取包含两个过渡版本的提交。随后，我们会在新的输出目录中依次构建这两个版本。
+如果我们从尚未支持这两项语法的工具包开始重建，就需要先获取包含两个过渡版本的提交。随后，我们会在新的输出目录中先依次构建这两个版本，再构建支持文件元数据的过渡版本。
 
 ```powershell
 git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
 ```
 
 ### 我们怎样复测已弃用的 Rust 实现

@@ -271,6 +271,8 @@ extern "C" GetFinalPathNameByHandleW: usize -> usize -> u32 -> u32 ->{FFI} u32;
 
 extern "C" GetFileInformationByHandle: usize -> usize ->{FFI} i32;
 
+extern "C" GetFileInformationByHandleEx: usize -> u32 -> usize -> u32 ->{FFI} i32;
+
 pub rename :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64) {
     (a, n, b, m, exclusive) => match {
         (Err(e)) => Err(e),
@@ -343,13 +345,56 @@ finalPath :: usize -> usize -> usize -> u32 ->{FFI, IO} Result(u32, i64) {
     }(Heap.allocate(Int.wrapCast(capacity) * 2)),
 }
 
+// Query FileAttributeTagInfo on reparse points only. A junction or a
+// cloud placeholder is not necessarily a symbolic link.
+fileKind :: usize -> usize ->{FFI, IO} Result(u32, usize) {
+    (h, buf) => {
+        flags := Ram.int(buf);
+        ordinary := match {
+            (true) => 2,
+            (false) => 1,
+        }(Int.bitAnd(flags, 16) != 0);
+        match {
+            (0) => Ok(ordinary),
+            (_) => unsafe {
+                match {
+                    (0) => Err(failure(GetLastError())),
+                    (_) => match {
+                        (2684354572) => Ok(3),
+                        (_) => Ok(ordinary),
+                    }(Ram.int(buf + 56)),
+                }(GetFileInformationByHandleEx(h, 9, buf + 52, 8))
+            },
+        }(Int.bitAnd(flags, 1024))
+    },
+}
+
+fileInfo :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
+    (h, buf, sink, put) => {
+        ticks: usize = Int.wrapCast(Ram.int(buf + 24)) * 4294967296 + Int.wrapCast(
+            Ram.int(buf + 20)
+        );
+        size: usize = Int.wrapCast(Ram.int(buf + 32)) * 4294967296 + Int.wrapCast(Ram.int(buf + 36));
+        seconds: i64 = Int.wrapCast(ticks / 10000000);
+        Request.metadata(
+            sink,
+            put,
+            size,
+            Int.wrapCast(seconds - 11644473600),
+            ticks % 10000000 * 100,
+            fileKind(h, buf)?
+        )
+    },
+}
+
 inspectOpen :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
     (7, h, sink, put) => finalPath(h, sink, put, 256),
-    (8, h, sink, put) => match {
+    (op, h, sink, put) if (op == 8 || op == 14 || op == 15) => match {
         (0) => Err(10),
         (buf) => unsafe {
             result := match {
                 (0) => Err(failure(GetLastError())),
+                (_) if (op != 8) => fileInfo(h, buf, sink, put),
                 (_) => Request.token(
                     sink,
                     put,
@@ -360,7 +405,7 @@ inspectOpen :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
             Heap.release(buf);
             result
         },
-    }(Heap.allocate(52)),
+    }(Heap.allocate(60)),
     (_, h, _, _) => unsafe {
         match {
             (0) => Err(failure(GetLastError())),
@@ -371,6 +416,10 @@ inspectOpen :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
 
 inspect :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
     (op, path, sink, put) => unsafe {
+        flags := match {
+            (15) => 33554432 + 2097152, // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+            (_) => 33554432,
+        }(op);
         access := match {
             (9) => 1073741824,
             (_) => 0,
@@ -385,7 +434,7 @@ inspect :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
                     (_, _) => result,
                 }(result, closed)
             },
-        }(CreateFileW(path, access, 7, 0, 3, 33554432, 0))
+        }(CreateFileW(path, access, 7, 0, 3, flags, 0))
     },
 }
 

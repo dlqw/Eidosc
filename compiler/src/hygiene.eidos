@@ -8,6 +8,7 @@ use Tree.{form, value};
 Template :: union { Template(Names.Index, Text, Text, Dict.Map(Text, Tree.Node), Eval.Site) }
 
 global :: Template -> Text -> Text {
+    (_, name) if (Text.startsWith("::", name)) => name,
     (Template(index, prefix, _, _, Eval.Site(body, _)), name) => {
         owner := Array.get(split("$lambda", body), 0) orelse body;
         found := match {
@@ -47,6 +48,7 @@ pattern :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Tree.Node {
     (ctx, env, n) => {
         key := match {
             (Tree.Constructor) => global(ctx, value(n)),
+            (Tree.NamedPattern) => global(ctx, value(n)),
             (_) => value(n),
         }(form(n));
         Quotes.update(n, key, map(pattern(ctx, env), Tree.parts(n)))

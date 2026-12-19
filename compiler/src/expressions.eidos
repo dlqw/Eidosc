@@ -5,7 +5,63 @@ literal :: Tree.Cursor -> bool {
 }
 
 pattern :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
-    (p) => nested(patternBody, p),
+    (p) => {
+        (first, rest) := nested(patternBody, p)?;
+        alternatives(p, rest, [first])
+    },
+}
+
+alternatives :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, items) if (peek(p) == "|") => {
+        (item, rest) := nested(patternBody, advance(p))?;
+        alternatives(first, rest, items.append(item))
+    },
+    (first, p, items) if (size(items) > 1) => Ok((make(Tree.Alternatives, first, p, "", items), p)),
+    (_, p, items) => Ok((items.at(0) orelse leaf(Tree.Bind, p), p)),
+}
+
+fieldLabel :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (name, after) := Tree.identifier(p)?;
+        label := value(name);
+        match {
+            (true) => Err(failure(p, "expected a lowercase field name")),
+            (_) => Ok((name, after)),
+        }(Tree.upper(label) || label == "_" || label == "true" || label == "false")
+    },
+}
+
+patternEntry :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (peek(p) == "..") => Ok((leaf(Tree.RestPattern, p), advance(p))),
+    (p) => {
+        (name, op) := fieldLabel(p)?;
+        (pat, rest) := match {
+            ("=") => pattern(advance(op)),
+            (_) => Ok((leaf(Tree.Bind, p), op)),
+        }(peek(op))?;
+        Ok((make(Tree.FieldPattern, p, op, value(name), [pat]), rest))
+    },
+}
+
+namedPattern :: Tree.Cursor -> Text -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p, label, open) => {
+        (items, rest) := list(patternEntry, "}", advance(open))?;
+        match {
+            (None) => Err(failure(open, "expected a named field in pattern")),
+            (Some(first)) if (Tree.form(first) == Tree.RestPattern) => Err(
+                failure(advance(open), "expected a named field before '..'")
+            ),
+            (_) => match {
+                (Some(n)) => Err(
+                    Tree.Fault(Tree.start(n), "E001", "'..' must appear once at the end")
+                ),
+                (_) => Ok((make(Tree.NamedPattern, p, rest, label, items), rest)),
+            }(Array.find(x => Tree.form(x) == Tree.RestPattern, Array.take(size(items) - 1, items))),
+        }(items.at(0))
+    },
 }
 
 patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
@@ -28,6 +84,7 @@ patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         (name, after) := path(p)?;
         label := value(name);
         match {
+            (true) if (peek(after) == "{") => namedPattern(p, label, after),
             (true) if (peek(after) == "(") => {
                 (fields, rest) := list(pattern, ")", advance(after))?;
                 Ok((make(Tree.Constructor, p, rest, label, fields), rest))
@@ -124,12 +181,36 @@ block :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 
 // A parenthesized tail can start with the same tokens as a destructuring
 // assignment. Commit only when the delimiter follows a complete pattern.
-binding :: Tree.Cursor -> Option((Tree.Node, Tree.Cursor)) {
+namedStart :: Tree.Cursor -> bool {
+    (p) if (Tree.upper(peek(p)) && (look(p) == "{" || look(p) == ".")) => match {
+        (Ok((_, rest))) => peek(rest) == "{",
+        (_) => false,
+    }(path(p)),
+    (_) => false,
+}
+
+binding :: Tree.Cursor -> Result(Tree.Fault, Option((Tree.Node, Tree.Cursor))) {
+    // A constructor followed by '{' cannot start a value expression.
+    // Preserve errors in its fields rather than retrying it as a call.
+    (p) if (namedStart(p)) => {
+        (pat, op) := pattern(p)?;
+        match {
+            (true) => Ok(Some((pat, op))),
+            (_) => Err(failure(op, "expected ':=' after named pattern")),
+        }(peek(op) == ":" || peek(op) == ":=")
+    },
     (p) if (peek(p) == "(" || look(p) == ":" || look(p) == ":=") => match {
-        (Ok((pat, op))) if (peek(op) == ":" || peek(op) == ":=") => Some((pat, op)),
-        (_) => None,
+        (Ok((pat, op))) if (peek(op) == ":" || peek(op) == ":=") => Ok(Some((pat, op))),
+        (_) => Ok(None),
     }(pattern(p)),
-    (_) => None,
+    (_) => Ok(None),
+}
+
+rejectLocalAlternatives :: Tree.Cursor -> Tree.Node -> Result(Tree.Fault, ()) {
+    (p, n) if (Tree.anyWhere(_ => true, x => Tree.form(x) == Tree.Alternatives, n)) => Err(
+        failure(p, "alternative patterns require a branch")
+    ),
+    (_, _) => Ok(()),
 }
 
 statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
@@ -143,6 +224,7 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
     },
     (first, p, items) => match {
         (Some((pat, op))) => {
+            rejectLocalAlternatives(p, pat)?;
             (prefix, rhs) := match {
                 (":") => {
                     (ty, equal) := TypeSyntax.read(advance(op))?;
@@ -172,7 +254,7 @@ statements :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
                 },
             }(peek(close))
         },
-    }(binding(p)),
+    }(binding(p)?),
 }
 
 priority :: Text -> usize {
@@ -239,9 +321,23 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
         },
         (".") => {
             (name, open) := Tree.identifier(advance(p))?;
-            start := expect(open, "(")?;
-            (args, rest) := list(expression, ")", start)?;
-            node := make(Tree.MethodCall, first, rest, value(name), Items.concat([lhs], args));
+            (node, rest) := match {
+                ("(") => {
+                    (args, after) := list(expression, ")", advance(open))?;
+                    call := make(
+                        Tree.MethodCall,
+                        first,
+                        after,
+                        value(name),
+                        Items.concat([lhs], args)
+                    );
+                    Ok((call, after))
+                },
+                (_) => {
+                    _ := fieldLabel(advance(p))?;
+                    Ok((make(Tree.FieldRead, first, open, value(name), [lhs, name]), open))
+                },
+            }(peek(open))?;
             suffix(first, node, rest, minimum, compared)
         },
         ("with") => {
@@ -305,7 +401,69 @@ group :: Tree.Cursor -> Tree.Cursor -> List(Text) -> Array(Tree.Node) -> Result(
     }(peek(p), stack),
 }
 
+// Fragment literals retain ordinary string escapes. The generated calls
+// are definition-site references and introduce no new return boundary.
+interpolate :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, p, items) => {
+        raw := peek(p);
+        prefix := match {
+            (true) => 2,
+            (false) => 1,
+        }(Tree.at(first) == Tree.at(p));
+        text := Text.slice(raw, prefix, Text.byteLength(raw) - 1) orelse "";
+        plain := Text.replace("}}", "}", Text.replace("{{", "{", text));
+        after := advance(p);
+        chunk := make(Tree.Literal, p, after, Text.concat(["\"", plain, "\""]), []);
+        xs := match {
+            (true) => items,
+            (false) => items.append(chunk),
+        }(text == "" && kind(p) != Lexer.FPlain);
+        match {
+            (Lexer.FPlain) => Ok((chunk, after)),
+            (Lexer.FEnd) => {
+                concat := leaf(Tree.Variable, first);
+                parts := make(Tree.ArrayLiteral, first, after, "", xs);
+                Ok(
+                    (
+                        make(
+                            Tree.Call,
+                            first,
+                            after,
+                            "",
+                            [Quotes.rename(concat, "::Text.concat"), parts]
+                        ),
+                        after
+                    )
+                )
+            },
+            (_) if (kind(after) == Lexer.FEnd || kind(after) == Lexer.FMiddle) => Err(
+                failure(after, "expected an expression inside interpolation")
+            ),
+            (_) => {
+                (expr, rest) := expression(after)?;
+                finishInterpolation(first, rest, xs, expr, Tree.end(chunk) - 1)
+            },
+        }(kind(p))
+    },
+}
+
+finishInterpolation :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> Tree.Node -> usize -> Result(
+    Tree.Fault,
+    (Tree.Node, Tree.Cursor)
+) {
+    (first, rest, xs, expr, pos) if (kind(rest) == Lexer.FEnd || kind(rest) == Lexer.FMiddle) => {
+        render := Tree.Node(Tree.Variable, pos, pos + 1, "::#interpolate", []);
+        call := Tree.Node(Tree.Call, pos, Tree.at(rest) + 1, "", [render, expr]);
+        interpolate(first, rest, xs.append(call))
+    },
+    (_, rest, _, _, _) => Err(failure(rest, "expected '}' after interpolation expression")),
+}
+
 atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (kind(p) == Lexer.FStart || kind(p) == Lexer.FPlain) => interpolate(p, p, []),
     (p) if (literal(p)) => Ok((leaf(Tree.Literal, p), advance(p))),
     (p) => match {
         ("if") => Err(

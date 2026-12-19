@@ -39,6 +39,18 @@ tests.
 
 ## Code style
 
+### Named fields
+
+Run `python -B scripts/bootstrap/test_named_fields.py $compiler -v` with the rebuilt compiler. The [named field fixture](tests/fixtures/named_fields.eidos) covers nested reads, branch patterns and local destructuring. The suite also exercises field renaming, completion and compatibility with method calls.
+
+### Type aliases, interpolation and alternative patterns
+
+Use `python -B scripts/bootstrap/test_language_13.py $compiler -v` with a compiler rebuilt from this checkout. The suite executes the [language examples](docs/en/language.md#type-aliases-interpolation-and-alternative-patterns) and checks the interpreter, native and Rust backends, macros, diagnostics, formatting and editor bindings. Follow the [upgrade instructions](docs/en/compiler.md) when starting from a 1.2 SDK.
+
+### File metadata and exact binary encoding
+
+Run `python -B scripts/bootstrap/test_metadata_float.py $compiler -v` with the matching runtime. On Linux, run the test on both x86_64 and AArch64. Their file opening flags differ. The tests check the interpreter, LLVM and Rust backends against timestamps, link behavior and binary rounding cases.
+
 ### Block statements
 
 Use `expr;` for an expression whose inferred type is `()`. Keep `_ := expr;` for intentional discards of other or unknown types. Check the success type before shortening `_ := operation()?;`. Preserve the last expression without a semicolon to return its value. An omitted tail yields `()`. See [block results](docs/en/language.md#block-results-and-semicolons) and run [the unit statement tests](scripts/bootstrap/test_unit_statements.py). Keep shared standard library sources readable by the historical seed where required for compatibility tests.

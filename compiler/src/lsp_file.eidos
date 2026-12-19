@@ -147,6 +147,7 @@ pub symbols :: Editor.Documents -> File -> Text {
 
 kind :: Tree.Form -> usize {
     (Tree.Module) => 2,
+    (Tree.Alias) => 26,
     (Tree.Union) => 10,
     (Tree.Protocol) => 11,
     (Tree.Variant) => 22,
@@ -193,6 +194,7 @@ partial :: Array(Tree.Word) -> usize -> usize -> Option(Tree.Node) {
             cursor := Tree.Cursor(words, i + 2, 0, false);
             next := Tree.peek(cursor);
             form := match {
+                ("alias") => Tree.Alias,
                 ("union") => Tree.Union,
                 ("module") => Tree.Module,
                 ("protocol") => Tree.Protocol,
@@ -229,7 +231,7 @@ record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
         names := match {
             (true) => Set.insert(marked, at),
             (false) => marked,
-        }(code == 10 || code == 11);
+        }(code == 10 || code == 11 || code == 26);
         initial := Index(entries, scopes, names);
         match {
             (Tree.Module) => {
@@ -237,7 +239,7 @@ record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
                 start := LspParse.seek(words, at) + 4;
                 members(words, key, next, start, Tree.parts(node))
             },
-            (form) if (form == Tree.Union || form == Tree.Protocol) => {
+            (form) if (form == Tree.Union || form == Tree.Alias || form == Tree.Protocol) => {
                 visible := Library.has(Tree.Public, node) && Library.has(Tree.Opaque, node) == false;
                 // Derivation replaces the indexed field with a generated
                 // function. Keep its name and token from the original union.

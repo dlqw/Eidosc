@@ -157,17 +157,20 @@ def bridge(folder, metadata, compiler, revision, index=1):
         cwd=ROOT, text=True).strip()
     archive = subprocess.check_output(
         ["git", "archive", "--format=zip", commit, "compiler/Eidos.toml",
-         "compiler/Eidos.lock", "compiler/src", "runtime/native", "stdlib"], cwd=ROOT)
+         "compiler/Eidos.lock", "compiler/src", "runtime/native", "stdlib",
+         "src/builtins.txt", "src/prelude.eidos"], cwd=ROOT)
     stage = folder / ("bridge" if index == 1 else f"bridge-{index}")
     target = stage / "inputs"
     # The runtime and library can already use syntax absent from this seed.
+    # The prelude and action table also belong to that compiler generation.
     # Keep the build tools and fixtures fixed across all snapshots.
     shutil.copytree(folder / "inputs", target, ignore=lambda p, _: ["compiler", "runtime", "stdlib"]
                     if Path(p) == folder / "inputs" else [])
     with zipfile.ZipFile(io.BytesIO(archive)) as files:
         for entry in files.infolist():
             path = entry.filename
-            if (path in ("compiler/Eidos.toml", "compiler/Eidos.lock") or
+            if (path in ("compiler/Eidos.toml", "compiler/Eidos.lock",
+                         "src/builtins.txt", "src/prelude.eidos") or
                     (path.startswith(("compiler/src/", "stdlib/")) and path.endswith(".eidos")) or
                     (path.startswith("runtime/native/") and path.endswith((".eidos", ".toml", ".lock", ".hex")))):
                 files.extract(entry, target)

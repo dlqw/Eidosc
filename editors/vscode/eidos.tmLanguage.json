@@ -1,11 +1,32 @@
 {
   "name": "Eidos",
   "scopeName": "source.eidos",
+  "repository": {
+    "interpolation": {
+      "begin": "\\{",
+      "end": "\\}",
+      "contentName": "meta.embedded.expression.eidos",
+      "patterns": [
+        { "include": "#interpolation" },
+        { "include": "$self" }
+      ]
+    }
+  },
   "patterns": [
     {
       "name": "comment.line.double-slash.eidos",
       "begin": "//",
       "end": "$"
+    },
+    {
+      "name": "string.interpolated.eidos",
+      "begin": "\\bf\\\"",
+      "end": "\\\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.eidos", "match": "\\\\[\\\"\\\\nrt0]|\\{\\{|\\}\\}" },
+        { "include": "#interpolation" },
+        { "name": "invalid.illegal.eidos", "match": "\\}|\\\\." }
+      ]
     },
     {
       "name": "string.quoted.double.eidos",
@@ -33,6 +54,10 @@
     {
       "name": "keyword.control.eidos",
       "match": "\\b(?:fn|match|if|orelse|unsafe|quote)\\b"
+    },
+    {
+      "name": "storage.type.alias.eidos",
+      "match": "(?<=::)\\s*\\balias\\b(?!\\s*::)"
     },
     {
       "name": "storage.modifier.eidos",

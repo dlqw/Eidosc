@@ -26,6 +26,18 @@ test('TextMate handles macro names, escapes, operators and comments inside strin
     assert.match(scope('\\n'), /escape/)
     assert.match(scope('1e-3'), /numeric/)
     assert.match(scope('// end'), /comment/)
+
+    function highlight(text, word) {
+        const offset = text.indexOf(word)
+        return grammar.tokenizeLine(text, INITIAL).tokens
+            .find(t => t.startIndex <= offset && offset < t.endIndex).scopes
+    }
+    assert.match(highlight('Item :: alias(a) Option(a);', 'alias').at(-1), /storage.type.alias/)
+    assert.match(highlight('alias :: (x) => x;', 'alias').at(-1), /entity.name.function/)
+    assert.match(highlight('f"温度 {{室内}} {42}"', '{{').at(-1), /escape/)
+    assert.match(highlight('f"温度 {{室内}} {42}"', '42').at(-1), /numeric/)
+    assert.match(highlight('f"nested {f"inner {7}"}"', '7').at(-1), /numeric/)
+    assert.match(highlight('(0 | 3) => true', '|').at(-1), /keyword.operator/)
     registry.dispose()
 })
 

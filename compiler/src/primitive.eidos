@@ -43,7 +43,8 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Ty.Type -> Array(
             (_) if (Library.numeric(name)) => Ok(
                 (state, Result.mapError(Eval.fault(site), Scalar.numeric(name, out, a, b, c))?)
             ),
-            ("show") => {
+            ("#interpolate") if (inputs.at(0) == Some(Ty.Name("Text"))) => Ok((state, a)),
+            (k) if (k == "show" || k == "#interpolate") => {
                 (after, text) := Eval.format(ctx, site, state, a)?;
                 Ok((after, Value.String(text)))
             },
