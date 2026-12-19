@@ -1,4 +1,4 @@
-"""Compare named fields and positional patterns in a disposable compiler tree."""
+"""Compare field access and lexer macros in disposable compiler trees."""
 import argparse
 import json
 import os
@@ -96,29 +96,56 @@ def update_body(source):
     return source
 
 
-def compare(compiler, base, samples):
+def measure(compiler, project):
+    result = subprocess.run([compiler, "check", project, "--locked", "--offline", "--timings"],
+                            env=dict(os.environ, EIDOS_SYSROOT=str(ROOT)), capture_output=True,
+                            timeout=300)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode())
+    timings = result.stderr.decode()
+    phases = {k: int(v) for k, v in re.findall(r"^check (\w+) (\d+) ns", timings, re.M)}
+    values = {"total": sum(phases.values()), "expand": phases["expand"]}
+    detail = re.search(r"^expand library=(\d+) project=(\d+) apply=(\d+) ns", timings, re.M)
+    if detail:
+        values.update(zip(("library", "project", "apply"), map(int, detail.groups())))
+    return values, timings
+
+
+def trials(cases, compiler, baseline, samples):
+    # Rotate the projects between rounds. Alternate the order of the two
+    # executables on identical input to reduce bias from host load changes.
+    drivers = [("current", compiler)]
+    if baseline:
+        drivers.append(("baseline", baseline))
+    results = {}
+    for index in range(samples):
+        start = index % len(cases)
+        for label, project in cases[start:] + cases[:start]:
+            for role, driver in (drivers if index % 2 == 0 else drivers[::-1]):
+                values, log = measure(driver, project)
+                print(role, index + 1, label, log, flush=True)
+                results.setdefault((role, label), []).append(values)
+    for (role, label), rows in results.items():
+        medians = {key: statistics.median(row[key] for row in rows) for key in rows[0]}
+        print(role, label, "median ns", json.dumps(medians), flush=True)
+    return results
+
+
+def compare(compiler, work, samples, baseline=None, macro_overhead=False):
+    base = work / "compiler"
+    base.mkdir()
     for name in ("Eidos.toml", "Eidos.lock"):
         shutil.copyfile(ROOT / "compiler" / name, base / name)
     src = base / "src"
     shutil.copytree(ROOT / "compiler/src", src)
+    cases = []
 
-    def verify(label):
-        totals, expansion = [], []
-        for _ in range(samples):
-            result = subprocess.run([compiler, "check", base, "--locked", "--offline", "--timings"],
-                                    env=dict(os.environ, EIDOS_SYSROOT=str(ROOT)), capture_output=True,
-                                    timeout=300)
-            if result.returncode:
-                raise RuntimeError(result.stderr.decode())
-            timings = result.stderr.decode()
-            print(label, timings, flush=True)
-            phases = dict(re.findall(r"check (\w+) (\d+) ns", timings))
-            expansion.append(int(phases["expand"]))
-            totals.append(sum(map(int, phases.values())))
-        print(label, "median ns", json.dumps({"total": statistics.median(totals),
-                                               "expand": statistics.median(expansion)}), flush=True)
+    def snapshot(label):
+        project = work / f"case{len(cases)}"
+        shutil.copytree(base, project)
+        cases.append((label, project))
 
-    verify("original")
+    snapshot("original")
     frame = ["context", "name", "body", "physical", "abi", "result", "info", "dispatch"]
     body = ["start", "signature", "arity", "result", "types", "blocks", "schemes", "tails", "bindings"]
     loaded = ["files", "locks", "digest", "paths", "root"]
@@ -128,7 +155,7 @@ def compare(compiler, base, samples):
     generated = (original[:original.index("pair :: u8")] + trial + "\n" +
                  original[original.index("single :: u8"):])
     lexer.write_text(generated, encoding="utf8")
-    verify("lexer macro")
+    snapshot("lexer macro")
     lexer.write_text(original, encoding="utf8")
 
     scope = src / "typing.eidos"
@@ -137,7 +164,7 @@ def compare(compiler, base, samples):
     original_ir = ir.read_text(encoding="utf8")
     scope.write_text(replace_stage(original_scope, derive=False), encoding="utf8")
     ir.write_text(update_body(named(original_ir, "Body", body)), encoding="utf8")
-    verify("with expressions")
+    snapshot("with expressions")
     ir.write_text(original_ir, encoding="utf8")
     for file, name, fields, readers in [
         ("llvm", "Frame", frame, ["context", "name", "body", "result", "info"]),
@@ -149,15 +176,29 @@ def compare(compiler, base, samples):
         candidate = accessors(text, name, fields, {key: key for key in readers})
         path.write_text(candidate, encoding="utf8")
     scope.write_text(replace_stage(original_scope), encoding="utf8")
-    verify("named readers and generated setter")
+    snapshot("named readers and generated setter")
     lexer.write_text(generated, encoding="utf8")
-    verify("named readers and generated setter with lexer macro")
+    snapshot("named readers and generated setter with lexer macro")
+    if macro_overhead:
+        original_case, combined = cases[0], cases[-1]
+        results = trials([original_case, combined], compiler, baseline, samples)
+        # Compare inside each round so the two times reflect similar host load.
+        for (role, label), rows in results.items():
+            if label == original_case[0]:
+                pairs = zip(rows, results[role, combined[0]])
+                changes = [100 * (b["total"] / a["total"] - 1) for a, b in pairs]
+                print(role, "macro overhead %", json.dumps({
+                    "rounds": [round(x, 2) for x in changes],
+                    "median": round(statistics.median(changes), 2),
+                }), flush=True)
+        return
     lexer.write_text(original, encoding="utf8")
     ir.write_text(update_body(ir.read_text(encoding="utf8")), encoding="utf8")
     for module, name in [("Ir", "Body"), ("Project", "Loaded")]:
         edits = evolve(src, module, name)
         print(name, json.dumps(edits, sort_keys=True), flush=True)
-    verify("extra field")
+    cases.append(("extra field", base))
+    trials(cases, compiler, baseline, samples)
     # Exercise real readers and the generated setter. Both swapped values
     # are well typed; a check-only run would miss the two logic errors.
     probe = """
@@ -199,9 +240,13 @@ fieldProbe :: () {
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--baseline", type=Path, help="run another compiler against the same snapshots")
+    parser.add_argument("--macro-overhead", action="store_true",
+                        help="alternate only the original compiler and the combined macro version")
     parser.add_argument("--samples", type=int, default=1)
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
     with tempfile.TemporaryDirectory(prefix="eidos fields ") as work:
-        compare(args.compiler.resolve(strict=True), Path(work), args.samples)
+        compare(args.compiler.resolve(strict=True), Path(work), args.samples,
+                args.baseline.resolve(strict=True) if args.baseline else None, args.macro_overhead)

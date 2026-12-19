@@ -255,52 +255,33 @@ pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
     Driver.Failure,
     (Expand.Pass, Checked)
 ) {
-    (input, withLibrary, previous) => analyzeBodies(input, withLibrary, previous, false),
+    (Resolve.Program(index, decls, pass), withLibrary, previous) => {
+        world := validate(Catalog.build(Resolve.Program(index, decls, pass))?, decls)?;
+        analyzeBodies(world, decls, pass, withLibrary, previous, Execution.All)
+    },
 }
 
-pub execution :: Resolve.Program -> Dict.Map(Text, Saved) -> Result(
-    Driver.Failure,
-    (Expand.Pass, Checked)
-) {
-    (program, previous) => analyzeBodies(program, true, previous, true),
+pub validate :: Catalog.World -> Array(Library.Decl) -> Result(Driver.Failure, Catalog.World) {
+    (input, decls) => {
+        world := Instances.validate(input)?;
+        _ := Array.tryForEach(Boundary.validate(world), decls)?;
+        Ok(world)
+    },
 }
 
-analyzeBodies :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> bool -> Result(
-    Driver.Failure,
-    (Expand.Pass, Checked)
-) {
-    (Resolve.Program(index, decls, pass), withLibrary, previous, stage) => {
+pub analyzeBodies :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool -> Dict.Map(
+    Text,
+    Saved
+) -> Execution.Plan -> Result(Driver.Failure, (Expand.Pass, Checked)) {
+    (world, decls, pass, withLibrary, previous, plan) => {
         needs := Array.any(
             d => Library.executable(d, withLibrary) && Constants.required(Library.node(d)),
             decls
         );
-        (after, result) := solveProgram(
-            Resolve.Program(index, decls, pass),
-            withLibrary || needs,
-            previous,
-            stage
-        )?;
-        match {
-            (true) => Ok((after, Constants.materialize(result, withLibrary)?)),
-            (false) => Ok((after, result)),
-        }(needs)
-    },
-}
-
-solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> bool -> Result(
-    Driver.Failure,
-    (Expand.Pass, Checked)
-) {
-    (Resolve.Program(index, decls, pass), withLibrary, previous, stage) => {
-        world := Instances.validate(Catalog.build(Resolve.Program(index, decls, pass))?)?;
-        _ := Array.tryForEach(Boundary.validate(world), decls)?;
-        plan := match {
-            (true) => Execution.stage(world, decls),
-            (false) => Execution.All,
-        }(stage);
+        includeLibrary := withLibrary || needs;
         active := fn(d) {
             Library.executable(d, false) || (
-                Library.executable(d, withLibrary) && Execution.includes(plan, d)
+                Library.executable(d, includeLibrary) && Execution.includes(plan, d)
             )
         };
         functions := filter(d => Tree.form(Library.node(d)) == Tree.Function && active(d), decls);
@@ -312,21 +293,18 @@ solveProgram :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> bool -> Resu
         match {
             (Checked(resolved, items)) => {
                 (done, methods) := Methods.validate(after, resolved, active)?;
-                Ok(
-                    (
-                        done,
-                        Checked(
-                            resolved,
-                            fold(
-                                match {
-                                    (m, (key, d)) => Dict.insert(m, key, d),
-                                },
-                                items,
-                                methods
-                            )
-                        )
-                    )
-                )
+                defs := fold(
+                    match {
+                        (m, (key, d)) => Dict.insert(m, key, d),
+                    },
+                    items,
+                    methods
+                );
+                result := Checked(resolved, defs);
+                match {
+                    (true) => Ok((done, Constants.materialize(result, withLibrary)?)),
+                    (false) => Ok((done, result)),
+                }(needs)
             },
         }(checked)
     },

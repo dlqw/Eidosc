@@ -172,6 +172,18 @@ pub build :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
     },
 }
 
+// A project normally only extends the isolated index. When it replaces
+// a prelude declaration, rebuild so its old members disappear as well.
+pub extend :: Index -> Array(Library.Decl) -> Array(Library.Decl) -> Result(
+    Driver.Failure,
+    (Index, Array(Library.Decl))
+) {
+    (_, library, user) if (Array.any(shadowed(user), library)) => build(library, user),
+    (index, library, user) => Ok(
+        (Array.tryFold(register, index, user)?, fold(Array.append, library, user))
+    ),
+}
+
 allowed :: Space -> Text -> bool {
     (Data, n) => n == "Option" || n == "List" || n == "Result",
     (Protocol, n) => n == "Bind" || n == "Functor",

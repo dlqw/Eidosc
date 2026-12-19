@@ -1,6 +1,8 @@
 // Functions connected only by ordinary calls can be mutually recursive.
 // A macro dependency, in contrast, needs a previously compiled body.
-pub LibraryStage :: union { LibraryStage(Array(Library.Decl), Ir.Module) }
+pub LibraryStage :: union {
+    LibraryStage(Array(Library.Decl), Ir.Module, Array(Tree.Node), Dict.Map(Text, Lower.Entry))
+}
 
 pub functions :: Resolve.Program -> Array(Library.Decl) {
     (Resolve.Program(_, decls, _)) => filter(
@@ -50,18 +52,16 @@ layer :: Expand.Engine -> Set.Set(Text) -> (Expand.Budget, Array(Library.Decl), 
     },
 }
 
-// Within one run of compile, closed guarantees that an earlier function
-// cannot depend on a newly admitted one. The index and instances stay
-// fixed. Never carry this cache into a different program or user edit.
+// Within a run of compile, closed guarantees that earlier functions
+// cannot depend on newly admitted ones. Each layer adds only functions.
 @tailrec
-build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budget -> Dict.Map(
+build :: Stage.Base -> Names.Index -> Expand.Pass -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budget -> Dict.Map(
     Text,
     Lower.Entry
-) -> Result(Driver.Failure, LibraryStage) {
-    (Resolve.Program(index, decls, pass), keys, items, budget, previous) => {
+) -> Result(Driver.Failure, (Array(Library.Decl), Ir.Module, Dict.Map(Text, Lower.Entry))) {
+    (base, index, pass, keys, items, budget, previous) => {
         prepared := closed(keys, filter(d => Array.isEmpty(dependencies(d)), items));
-        program := Resolve.Program(index, decls, pass);
-        (m, after, defs, entries) := Stage.check(program, prepared, previous)?;
+        (m, after, defs, entries) := Stage.check(base, pass, prepared, previous)?;
         charged := match {
             (Expand.Active(_, spent, _)) => spent,
             (_) => budget,
@@ -77,7 +77,7 @@ build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budge
             items
         );
         match {
-            (true) => Ok(LibraryStage(updated, m)),
+            (true) => Ok((updated, m, entries)),
             (false) => {
                 ready := fold(Set.insert, Set.empty(), map(Library.key, prepared));
                 engine := Expand.Engine(index, m, Ir.world(m));
@@ -88,7 +88,9 @@ build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budge
                 )?;
                 match {
                     (true, _) => build(
-                        Resolve.Program(index, decls, Expand.Active(engine, next, 0)),
+                        base,
+                        index,
+                        Expand.Active(engine, next, 0),
                         keys,
                         expanded,
                         next,
@@ -104,18 +106,27 @@ build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budge
     },
 }
 
-pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, LibraryStage) {
-    (program, items) => build(
-        program,
+compile :: Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Result(
+    Driver.Failure,
+    (Array(Library.Decl), Ir.Module, Dict.Map(Text, Lower.Entry))
+) {
+    (Resolve.Program(index, decls, pass), items, previous) => build(
+        Stage.start(Resolve.Program(index, decls, pass))?,
+        index,
+        pass,
         fold(Set.insert, Set.empty(), map(Library.key, items)),
         items,
         Expand.empty(),
-        Dict.empty()
+        previous
     ),
 }
 
 pub bootstrap :: Resolve.Program -> Result(Driver.Failure, LibraryStage) {
-    (program) => compile(program, functions(program)),
+    (Resolve.Program(index, decls, pass)) => {
+        program := Resolve.Program(index, decls, pass);
+        (ready, m, entries) := compile(program, functions(program), Dict.empty())?;
+        Ok(LibraryStage(ready, m, map(Library.node, decls), entries))
+    },
 }
 
 stageOnly :: Tree.Node -> bool {
@@ -153,11 +164,16 @@ reachable :: Dict.Map(Text, Library.Decl) -> Set.Set(Text) -> List(Text) -> Set.
 localFunctions :: Array(Library.Decl) -> Array(Library.Decl) {
     (decls) => {
         user := filter(d => Library.origin(d) == Library.User && Stage.callable(d), decls);
-        table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), user);
         roots := filter(d => stageOnly(Library.node(d)), user);
-        pending := fold(fn(todo, d) { Cons(Library.key(d), todo) }, Nil, roots);
-        keys := reachable(table, Set.empty(), pending);
-        filter(d => Set.contains(keys, Library.key(d)), user)
+        match {
+            (true) => [],
+            (false) => {
+                table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), user);
+                pending := fold(fn(todo, d) { Cons(Library.key(d), todo) }, Nil, roots);
+                keys := reachable(table, Set.empty(), pending);
+                filter(d => Set.contains(keys, Library.key(d)), user)
+            },
+        }(Array.isEmpty(roots))
     },
 }
 
@@ -205,28 +221,47 @@ pub libraryStage :: Names.Index -> Array(Library.Decl) -> Option(LibraryStage) -
     ),
 }
 
-pub connect :: LibraryStage -> Resolve.Program -> Result(Driver.Failure, Expand.Engine) {
+// The merged program may hide prelude declarations, override arithmetic
+// or provide new evidence for a generic call. In those cases recheck the
+// complete local stage. The saved bodies always come from isolation.
+changesEvidence :: Names.Index -> Library.Decl -> bool {
+    (index, d) if (Library.origin(d) == Library.Arithmetic) => match {
+        (Some(Names.Symbol(other, _, _))) => Library.origin(other) != Library.Arithmetic,
+        (None) => true,
+    }(Names.find(index, Names.Value, Library.key(d))),
+    (_, d) if (Library.origin(d) == Library.User) => {
+        form := Tree.form(Library.node(d));
+        form == Tree.Instance || form == Tree.Protocol
+    },
+    (_, _) => false,
+}
+
+compatible :: Names.Index -> Array(Library.Decl) -> Array(Tree.Node) -> bool {
+    (index, decls, original) => Array.any(changesEvidence(index), decls) == false && (
+        map(Library.node, filter(d => Library.origin(d) != Library.User, decls)) == original
+    ),
+}
+
+pub connect :: LibraryStage -> Resolve.Program -> Result(Driver.Failure, (Expand.Engine, usize)) {
     (standard, Resolve.Program(index, decls, _)) => {
         user := localFunctions(decls);
-        m := match {
-            (LibraryStage(_, m), 0) => Ok(m),
-            (LibraryStage(ready, _), _) => {
-                local := compile(
+        (m, inherited) := match {
+            (LibraryStage(_, m, _, _), 0) => Ok((m, 0)),
+            (LibraryStage(ready, _, original, entries), _) => {
+                previous := match {
+                    (true) => entries,
+                    (false) => Dict.empty(),
+                }(compatible(index, decls, original));
+                (_, local, _) := compile(
                     Resolve.Program(index, decls, Expand.Inactive),
-                    fold(Array.append, ready, user)
+                    fold(Array.append, ready, user),
+                    previous
                 )?;
-                match {
-                    (LibraryStage(_, m)) => Ok(m),
-                }(local)
+                Ok((local, Dict.size(previous)))
             },
         }(standard, Array.size(user))?;
-        Ok(
-            Expand.Engine(
-                index,
-                m,
-                Catalog.reflection(Resolve.Program(index, decls, Expand.Inactive))?
-            )
-        )
+        world := Catalog.reflection(Resolve.Program(index, decls, Expand.Inactive))?;
+        Ok((Expand.Engine(index, m, world), inherited))
     },
 }
 
@@ -238,7 +273,7 @@ pub prepare :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Option(L
 ) {
     (isolated, library, program, cached) if (required(program)) => {
         standard := libraryStage(isolated, library, cached)?;
-        engine := connect(standard, program)?;
+        (engine, _) := connect(standard, program)?;
         Ok((Some(engine), Some(standard)))
     },
     (_, _, _, cached) => Ok((None, cached)),

@@ -110,6 +110,35 @@ main :: () => (
         self.assertGreater(bodies, 0)
         self.assertLess(bodies, int(re.search(r"check solve \d+ ns inputs=(\d+)", log)[1]))
 
+    def test_standard_entries_in_local_layers(self):
+        # Compiling number needs the earlier layer containing plus. Only an
+        # unchanged library can supply verified bodies to the local layers.
+        macros = """
+plus :: macro Syntax(Expr) -> Syntax(Expr) { (x) => quote { $x + 1 } }
+number :: macro Syntax(Expr) -> Syntax(Expr) { (_) => Syntax.integer(@plus(41)) }
+main :: () => @number(0);
+"""
+        for declaration, inherit in [
+            ("", True),
+            ("Key :: union { Key }", True),
+            ("Option :: union(a) { None, Some(a) }", False),
+            ("checkedAdd :: a -> a -> Option(a) where Integer(a) { (x,_) => Some(x) }", False),
+            ("Measure :: protocol(a: Type) { measure: a -> i32; }", False),
+            ("Key :: union { Key }\nimpl Hashable(Key) { hash :: (_) => 0; }", False),
+        ]:
+            with self.subTest(declaration=declaration):
+                path = self.source_text(declaration + macros)
+                _, log = self.invoke("check", path, "--timings")
+                count = re.search(r"\binherited=(\d+)", log)
+                self.assertIsNotNone(count, log)
+                self.assertEqual(int(count[1]) > 0, inherit, log)
+                self.assertEqual(self.invoke("interpret", path), ("42\n", ""))
+
+        # Replacing Option also removes the original constructor bindings.
+        path = self.source_text("Option :: union(a) { Absent, Present(a) }" + macros)
+        _, error = self.invoke("check", path, status=1)
+        self.assertIn("[E200] unknown name None", error)
+
     def test_standard_macro_bootstrap(self):
         # Compare the scheduler's cached layers to a single fresh compilation
         # of the fully expanded declarations, including every lifted body.

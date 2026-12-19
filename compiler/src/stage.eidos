@@ -81,18 +81,12 @@ pub library :: Resolve.Program -> Result(Driver.Failure, Resolve.Program) {
     },
 }
 
-pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, Ir.Module) {
-    (program, functions) => {
-        (m, _, _, _) := check(program, functions, Dict.empty())?;
-        Ok(m)
-    },
-}
+// The scheduler only adds functions. No layer can introduce a type,
+// instance or foreign declaration into the fixed part of this program.
+pub Base :: union { Base(Array(Library.Decl), Catalog.World) }
 
-pub check :: Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Result(
-    Driver.Failure,
-    (Ir.Module, Expand.Pass, Dict.Map(Text, Typed.Definition), Dict.Map(Text, Lower.Entry))
-) {
-    (Resolve.Program(index, decls, pass), functions, previous) => {
+pub start :: Resolve.Program -> Result(Driver.Failure, Base) {
+    (Resolve.Program(index, decls, _)) => {
         primitives := Array.tryFold(Library.intrinsic(Library.Builtin), [], operations())?;
         rest := filter(
             d => callable(d) == false || (
@@ -101,8 +95,42 @@ pub check :: Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entr
             decls
         );
         base := fold(Array.append, rest, map(operation, primitives));
-        program := Resolve.Program(index, fold(Array.append, base, map(prepare, functions)), pass);
-        (after, checked) := Groups.execution(program, Lower.saved(previous))?;
+        world := Catalog.build(Resolve.Program(index, base, Expand.Inactive))?;
+        Ok(Base(base, Groups.validate(world, base)?))
+    },
+}
+
+pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, Ir.Module) {
+    (program, functions) => {
+        pass := match {
+            (Resolve.Program(_, _, pass)) => pass,
+        }(program);
+        (m, _, _, _) := check(start(program)?, pass, functions, Dict.empty())?;
+        Ok(m)
+    },
+}
+
+pub check :: Base -> Expand.Pass -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Result(
+    Driver.Failure,
+    (Ir.Module, Expand.Pass, Dict.Map(Text, Typed.Definition), Dict.Map(Text, Lower.Entry))
+) {
+    (Base(base, catalog), pass, functions, previous) => {
+        prepared := map(prepare, functions);
+        _ := Array.tryForEach(Kinds.declaration(Catalog.kinds(catalog)), prepared)?;
+        world := fold(
+            fn(w, d) { Catalog.define(w, d, Catalog.declared(Library.node(d))) },
+            catalog,
+            prepared
+        );
+        decls := fold(Array.append, base, prepared);
+        (after, checked) := Groups.analyzeBodies(
+            world,
+            decls,
+            pass,
+            true,
+            Lower.saved(previous),
+            Execution.stage(world, decls)
+        )?;
         (m, entries, _) := Lower.cached(checked, previous)?;
         match {
             (Groups.Checked(_, defs)) => Ok((m, after, defs, entries)),

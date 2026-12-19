@@ -318,7 +318,7 @@ annotations :: Context -> Scope -> Tree.Node -> Result(Driver.Failure, Scope) {
     (ctx, scope, node) => Array.tryFold(annotations(ctx), scope, Tree.parts(node)),
 }
 
-declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
+pub declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
     (env, decl) => {
         node := Library.node(decl);
         ctx := Context(env, decl);
@@ -339,10 +339,7 @@ declaration :: Environment -> Library.Decl -> Result(Driver.Failure, ()) {
             },
             (_) => {
                 outer := signature(ctx, empty(), node)?;
-                Array.tryForEach(
-                    annotations(ctx, outer),
-                    Tree.childrenOf(Tree.Branch, node)
-                )
+                Array.tryForEach(annotations(ctx, outer), Tree.childrenOf(Tree.Branch, node))
             },
         }(Tree.form(node))
     },

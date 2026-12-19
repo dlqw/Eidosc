@@ -14,7 +14,7 @@ test :: () ->{IO} Result(Driver.Failure, Array(bool)) {
         program := Resolve.Program(index, all, Expand.Inactive);
         result := Schedule.bootstrap(program)?;
         match {
-            (Schedule.LibraryStage(expanded, m)) => {
+            (Schedule.LibraryStage(expanded, m, _, _)) => {
                 raw := Schedule.functions(program);
                 (_, again) := Array.tryFold(
                     Expand.declaration(Expand.Engine(index, m, Ir.world(m))),

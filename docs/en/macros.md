@@ -37,7 +37,7 @@ The [self-hosted evaluator](../../compiler/src/machine.eidos) runs checked inter
 
 The [dependency analysis](../../compiler/src/execution.eidos) follows references from prepared macro functions and their helpers to the library bodies needed at this stage. Generic and dynamic calls can choose an implementation during evaluation, so the compiler retains every implementation of a referenced protocol. A pending typed macro can introduce new calls during inference. In that case the compiler includes the complete set of bodies for that stage.
 
-Within a single compilation, later layers reuse the verified functions and lifted closures from earlier layers. The [constant evaluator](../../compiler/src/constants.eidos) lowers the combined dependencies of all `@eval` sites once. The full program check still validates runtime functions outside that set.
+Within a single compilation, later layers share the type and instance environment and reuse verified functions and lifted closures. The [scheduler](../../compiler/src/schedule.eidos) can also pass verified standard library functions to the local macro stage. It rechecks them if library resolution changes, the project overrides arithmetic, or the project declares protocols or instances. The [constant evaluator](../../compiler/src/constants.eidos) lowers the combined dependencies of all `@eval` sites once. The full program check still validates runtime functions outside that set.
 
 Run these commands at the repository root. The [bootstrap test](../../tests/support/macros.eidos) re-expands the standard macros and compares syntax trees, signatures and IR with a fresh compilation.
 
@@ -46,7 +46,7 @@ Run these commands at the repository root. The [bootstrap test](../../tests/supp
 python -B scripts/bootstrap/test_maintenance.py $compiler -v Maintenance.test_standard_macro_bootstrap Maintenance.test_execution_dependencies
 ```
 
-The `expand library=` line breaks down `check expand` in nanoseconds. It includes standard macro preparation, project macro preparation and reflection, and expansion of syntax macros and derived declarations. The `bodies` count includes lifted closures. Sum only the `check` lines for the total. Typed calls during program inference and constant evaluation contribute to `solve`.
+The `expand library=` line breaks down `check expand` in nanoseconds. It includes standard macro preparation, project macro preparation and reflection, and expansion of syntax macros and derived declarations. The `bodies` count includes lifted closures. The `inherited` count includes each verified function passed to the local stage once, together with its closures. It is zero when no local stage is needed or the compiler must recheck the library. Sum only the `check` lines for the total. Typed calls during program inference and constant evaluation contribute to `solve`.
 
 ### Historical protocol analysis in the Rust compiler
 

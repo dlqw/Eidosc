@@ -259,7 +259,7 @@ pub indexed :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
     (library, user) => {
         // Standard macros cannot capture declarations from the importing program.
         (isolated, _) := Names.build(library, [])?;
-        (index, decls) := Names.build(library, user)?;
+        (index, decls) := Names.extend(isolated, library, user)?;
         resolved := Array.tryMap(
             d => match {
                 (Library.Meta) => resolve(isolated, d),

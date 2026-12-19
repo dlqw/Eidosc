@@ -92,7 +92,7 @@ profileExpansion :: Names.Index -> Array(Library.Decl) -> Resolve.Program ->{IO}
         start := clock()?;
         standard := Schedule.libraryStage(isolated, base, None)?;
         library := clock()?;
-        engine := Schedule.connect(standard, program)?;
+        (engine, inherited) := Schedule.connect(standard, program)?;
         connected := clock()?;
         expanded := Schedule.applyEngine(Some(engine), program)?;
         end := clock()?;
@@ -110,6 +110,8 @@ profileExpansion :: Names.Index -> Array(Library.Decl) -> Resolve.Program ->{IO}
                     show(end - connected),
                     " ns bodies=",
                     show(count),
+                    " inherited=",
+                    show(inherited),
                     "\n"
                 ]
             )
