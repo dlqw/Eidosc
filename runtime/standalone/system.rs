@@ -142,7 +142,7 @@ pub(super) fn call(action: Action, input: &str, mut emit: impl FnMut(&str)) -> R
                 let next = input.find('\0').ok_or(InvalidPath)? + 1;
                 sys!(264, 38, dir, path.0, dir, path.0.add(next))
             }
-            SymlinkMetadata => sys!(257, 56, dir, path.0, 0x2a0000, 0),
+            SymlinkMetadata => sys!(257, 56, dir, path.0, 0x280000 | NOFOLLOW, 0),
             CanonicalPath | Identity | Metadata => sys!(257, 56, dir, path.0, 0x280000, 0),
             SyncFile => sys!(257, 56, dir, path.0, 0x80800, 0),
             RemoveEmpty => sys!(263, 35, dir, path.0, 0x200),

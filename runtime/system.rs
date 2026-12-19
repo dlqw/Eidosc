@@ -769,6 +769,13 @@ mod platform {
 mod platform;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
+const NOFOLLOW: i32 = if cfg!(any(target_arch = "aarch64", target_arch = "arm")) {
+    1 << 15
+} else {
+    1 << 17
+};
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn stat_result(action: Action, info: &[u64; 32], emit: &mut impl FnMut(&str)) {
     if action == Identity {
         identity(info[0], info[1], emit);
@@ -1082,7 +1089,7 @@ mod platform {
                 let flags = if action == SyncFile {
                     0x80800
                 } else if action == SymlinkMetadata {
-                    0x2a0000
+                    0x280000 | NOFOLLOW
                 } else {
                     0x280000
                 };

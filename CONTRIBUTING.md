@@ -45,7 +45,11 @@ Run `python -B scripts/bootstrap/test_named_fields.py $compiler -v` with the reb
 
 ### Type aliases, interpolation and alternative patterns
 
-Use `python -B scripts/bootstrap/test_language_13.py $compiler -v` with a compiler rebuilt from this checkout. The suite executes the [accepted proposals](design/proposals/1.3/README.md) and checks the interpreter, native and Rust backends, macros, diagnostics, formatting and editor bindings. The SDK used to build the compiler can still use the 1.2 grammar.
+Use `python -B scripts/bootstrap/test_language_13.py $compiler -v` with a compiler rebuilt from this checkout. The suite executes the [language examples](docs/en/language.md#type-aliases-interpolation-and-alternative-patterns) and checks the interpreter, native and Rust backends, macros, diagnostics, formatting and editor bindings. Follow the [upgrade instructions](docs/en/compiler.md) when starting from a 1.2 SDK.
+
+### File metadata and exact binary encoding
+
+Run `python -B scripts/bootstrap/test_metadata_float.py $compiler -v` with the matching runtime. On Linux, run the test on both x86_64 and AArch64. Their file opening flags differ. The tests check the interpreter, LLVM and Rust backends against timestamps, link behavior and binary rounding cases.
 
 ### Block statements
 
