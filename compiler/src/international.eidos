@@ -10,14 +10,7 @@ find :: Array(Text) -> usize -> Text -> usize {
 }
 
 zone :: Text -> usize {
-    (name) => {
-        names := ZoneNames.all();
-        i := Array.partitionPoint(x => x < name, names);
-        match {
-            (true) => i + 1,
-            (false) => 0,
-        }(Array.get(names, i) == Some(name))
-    },
+    (name) => Option.map(i => i + 1, Array.binarySearch(name, ZoneNames.all())) orelse 0,
 }
 
 locale :: Text -> usize {

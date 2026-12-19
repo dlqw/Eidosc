@@ -196,11 +196,7 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> Result(
                     )
                 },
             },
-            (
-                first,
-                Dict.empty(),
-                fold(Set.insert, Set.empty(), Array.flatMap(Ir.params, Ir.blocks(b)))
-            ),
+            (first, Dict.empty(), Items.set(Array.flatMap(Ir.params, Ir.blocks(b)))),
             TailCalls.code(b)
         );
         plan := On(scope, loc, points, Dict.empty(), Dict.empty(), []);
@@ -313,7 +309,7 @@ pub annotate :: DebugMeta.State -> (Text, usize, usize) -> Text -> (DebugMeta.St
         (done, _, parts) := fold(
             attach(id, row, col),
             (init, None, []),
-            Array.mapIndexed(fn(i, s) { (i, s) }, Text.lines(source))
+            Items.indexed(Text.lines(source))
         );
         (done, Text.concat(parts))
     },

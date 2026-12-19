@@ -80,7 +80,7 @@ standard :: RustTypes.Context -> Text -> Array(Ty.Type) -> Ty.Type -> Option(Tex
                 Text.concat(
                     [
                         "x.",
-                        RustTypes.last(name),
+                        Names.leaf(name),
                         "(",
                         match {
                             (3) => "y,z",
@@ -195,7 +195,7 @@ expression :: RustTypes.Context -> usize -> Ir.Callee -> Array(Ty.Type) -> Ty.Ty
     Text
 ) {
     (_, _, Ir.Callee(k, _, Ir.Dynamic(_)), _, _, _) => Ok(
-        Text.concat(["x.m_", RustTypes.last(k), ".call(())"])
+        Text.concat(["x.m_", Names.leaf(k), ".call(())"])
     ),
     (ctx, at, c, inputs, out, values) => {
         k := Ir.target(c) orelse Ir.key(c);

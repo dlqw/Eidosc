@@ -16,7 +16,7 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
                 (Tree.TuplePattern) => (s, None),
                 (_) => (Emit.test(s, Ir.Tag(Tree.value(p)), r, no), Some(Tree.value(p))),
             }(form);
-            fields := Array.mapIndexed(fn(i, child) { (i, child) }, Tree.parts(p));
+            fields := Items.indexed(Tree.parts(p));
             fold(project(ctx, no, r, tag), (next, env), fields)
         },
     }(Tree.form(p)),

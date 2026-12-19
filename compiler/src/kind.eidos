@@ -64,8 +64,8 @@ pub unify :: Solver -> Kind -> Kind -> Result(Text, Solver) {
 
 pub builtin :: Text -> Option(Kind) {
     (n) if (
-        Array.any(
-            x => x == n,
+        Items.has(
+            n,
             [
                 "Async.Shared",
                 "Callback",
@@ -80,8 +80,8 @@ pub builtin :: Text -> Option(Kind) {
     ("Simd") => Some(Arrow(Type, Arrow(Nat, Type))),
     (n) if (n == "Mask" || n == "Int" || n == "UInt") => Some(Arrow(Nat, Type)),
     (n) if (
-        Array.any(
-            x => x == n,
+        Items.has(
+            n,
             [
                 "bool",
                 "f32",
@@ -137,8 +137,8 @@ pub vector :: Tree.Node -> Result(Text, ()) {
         head := Tree.value(child(node, 0));
         args := Array.drop(1, Tree.parts(node));
         first := Tree.value(child(node, 1));
-        valid := Array.any(
-            x => first == x,
+        valid := Items.has(
+            first,
             ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"]
         );
         match {

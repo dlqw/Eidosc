@@ -81,35 +81,19 @@ pub quantified :: Type -> bool {
     (ty) => Array.any(quantified, children(ty)),
 }
 
-pub unique :: Array(Text) -> Array(Text) {
-    (items) if (Array.size(items) < 2) => items,
-    (items) => Array.sort(
-        map(
-            match {
-                ((name, _)) => name,
-            },
-            Array.groupBy(x => x, items)
-        )
-    ),
-}
-
 addTail :: (Array(Text), Array(Type)) -> Type -> (Array(Text), Array(Type)) {
-    ((keys, tails), Row(labels, other)) => fold(
-        addTail,
-        (fold(Array.append, keys, labels), tails),
-        other
-    ),
-    ((keys, tails), v) if (Array.any(x => x == v, tails)) => (keys, tails),
+    ((keys, tails), Row(labels, other)) => fold(addTail, (Items.concat(keys, labels), tails), other),
+    ((keys, tails), v) if (Items.has(v, tails)) => (keys, tails),
     ((keys, tails), v) => (keys, Array.append(tails, v)),
 }
 
 pub row :: Array(Text) -> Array(Type) -> Type {
-    (labels, variables) if (Array.isEmpty(variables)) => Row(unique(labels), []),
+    (labels, variables) if (Array.isEmpty(variables)) => Row(Items.sortedUnique(labels), []),
     (labels, variables) => {
         (keys, items) := fold(addTail, (labels, []), variables);
         match {
             (0, 1) => Array.get(items, 0) orelse pure(),
-            (_, _) => Row(unique(keys), Array.sortBy(show, items)),
+            (_, _) => Row(Items.sortedUnique(keys), Array.sortBy(show, items)),
         }(Array.size(keys), Array.size(items))
     },
 }
@@ -228,7 +212,7 @@ pub render :: Type -> Text {
     },
     (Row(labels, tails)) => Text.join(
         ", ",
-        fold(Array.append, labels, map(t => Text.concat(["..", render(t)]), tails))
+        Items.concat(labels, map(t => Text.concat(["..", render(t)]), tails))
     ),
 }
 
@@ -246,7 +230,7 @@ pub transform :: (Type -> Option(Type)) -> Type -> Type {
             (Row(labels, tails)) => row(labels, map(transform(replace), tails)),
             (Forall(names, body)) => {
                 inner := match {
-                    (Name(n)) if (Array.any(x => x == n, names)) => None,
+                    (Name(n)) if (Items.has(n, names)) => None,
                     (other) => replace(other),
                 };
                 Forall(names, transform(inner, body))
@@ -307,11 +291,11 @@ pub variables :: Type -> Array(usize) {
 }
 
 collectNames :: Array(Text) -> Set.Set(Text) -> Type -> Set.Set(Text) {
-    (bound, names, Name(n)) if (TypeSyntax.generic(n) && Array.any(x => x == n, bound) == false) => Set.insert(
+    (bound, names, Name(n)) if (TypeSyntax.generic(n) && Items.has(n, bound) == false) => Set.insert(
         names,
         n
     ),
-    (bound, names, Forall(xs, body)) => collectNames(fold(Array.append, bound, xs), names, body),
+    (bound, names, Forall(xs, body)) => collectNames(Items.concat(bound, xs), names, body),
     (bound, names, ty) => fold(collectNames(bound), names, children(ty)),
 }
 

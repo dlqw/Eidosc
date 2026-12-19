@@ -229,11 +229,11 @@ pub Mode :: union { Program, Module, Free, RuntimeImage }
 exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
     (mode, ctx, code, NativePlan.Instance(k, sig, env)) => {
         name := NativePlan.symbol(Llvm.plan(ctx), 0, NativePlan.Instance(k, sig, env))?;
-        leaf := Array.get(Array.reverse(Text.split(".", k)), 0) orelse k;
+        leaf := Names.leaf(k);
         external := match {
             (RuntimeImage) if (
-                Text.startsWith("eidos_", leaf) || Array.any(
-                    s => s == leaf,
+                Text.startsWith("eidos_", leaf) || Items.has(
+                    leaf,
                     ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"]
                 )
             ) => Ok(leaf),
@@ -291,7 +291,7 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
                 (NativePlan.exposed(optimized, NativePlan.exports(optimized))?, None)
             ),
             (false) => {
-                roots := fold(Array.append, NativePlan.exports(optimized), services);
+                roots := Items.concat(NativePlan.exports(optimized), services);
                 _ := Shape.ensure(
                     0,
                     "missing exported function or host service",
@@ -404,7 +404,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
                 },
             },
             (Llvm.debug(Llvm.begin(unit)), []),
-            fold(Array.append, types, others)
+            Items.concat(types, others)
         )?;
         Ok(
             (

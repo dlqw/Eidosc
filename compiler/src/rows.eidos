@@ -4,49 +4,31 @@ Part :: union { Part(Array(Ty.Type), Array(usize)) }
 
 Rule :: union { Rule(Part, Part) }
 
-member :: Array(usize) -> usize -> bool {
-    (items, v) => Array.any(i => i == v, items),
-}
-
-unique :: Array(usize) -> Array(usize) {
-    (items) => Array.sort(
-        map(
-            match {
-                ((i, _)) => i,
-            },
-            Array.groupBy(x => x, items)
-        )
-    ),
-}
-
 make :: Array(usize) -> Ty.Type -> Part {
     (flexible, ty) => {
         (labels, tails) := Ty.effects(ty);
         (vars, fixed) := Array.partition(
             match {
-                (Ty.Var(i)) => member(flexible, i),
+                (Ty.Var(i)) => Items.has(i, flexible),
                 (_) => false,
             },
             tails
         );
-        atoms := fold(Array.append, fixed, map(s => Ty.Row([s], []), labels));
+        atoms := Items.concat(fixed, map(s => Ty.Row([s], []), labels));
         Part(atoms, Array.flatMap(Ty.variables, vars))
     },
 }
 
 present :: Ty.Type -> Array(usize) -> Part -> bool {
-    (atom, choices, Part(known, vars)) => Array.any(x => x == atom, known) || Array.any(
-        member(choices),
-        vars
-    ),
+    (atom, choices, Part(known, vars)) => Items.has(atom, known) || Items.overlap(vars, choices),
 }
 
 eliminate :: Ty.Type -> Array(usize) -> Rule -> Result(Text, Array(usize)) {
     (atom, possible, Rule(_, target)) if (present(atom, possible, target)) => Ok(possible),
-    (atom, _, Rule(Part(known, _), _)) if (Array.any(x => x == atom, known)) => Err(
+    (atom, _, Rule(Part(known, _), _)) if (Items.has(atom, known)) => Err(
         Text.concat(["effect ", Ty.render(atom), " exceeds the allowed rows"])
     ),
-    (_, possible, Rule(Part(_, vars), _)) => Ok(filter(i => member(vars, i) == false, possible)),
+    (_, possible, Rule(Part(_, vars), _)) => Ok(Items.diff(possible, vars)),
 }
 
 @tailrec
@@ -68,10 +50,10 @@ require :: Ty.Type -> Array(usize) -> Array(usize) -> (Array(usize), Array(usize
         present(atom, chosen, source) == false || present(atom, chosen, target)
     ) => pair,
     (_, possible, _, (forced, others), Rule(_, Part(_, vars))) => {
-        candidates := filter(member(possible), vars);
+        candidates := Items.intersect(vars, possible);
         match {
-            (1) => (fold(Array.append, forced, candidates), others),
-            (_) => (forced, fold(Array.append, others, candidates)),
+            (1) => (Items.concat(forced, candidates), others),
+            (_) => (forced, Items.concat(others, candidates)),
         }(Array.size(candidates))
     },
 }
@@ -80,11 +62,19 @@ require :: Ty.Type -> Array(usize) -> Array(usize) -> (Array(usize), Array(usize
 select :: Array(Rule) -> Ty.Type -> Array(usize) -> Array(usize) -> Array(usize) {
     (rules, atom, possible, chosen) => {
         (forced, other) := fold(require(atom, possible, chosen), ([], []), rules);
+        added := match {
+            (0) => other,
+            (_) => forced,
+        }(Array.size(forced));
         match {
-            (0, 0) => chosen,
-            (0, _) => select(rules, atom, possible, unique(fold(Array.append, chosen, other))),
-            (_, _) => select(rules, atom, possible, unique(fold(Array.append, chosen, forced))),
-        }(Array.size(forced), Array.size(other))
+            (true) => chosen,
+            (false) => select(
+                rules,
+                atom,
+                possible,
+                Items.sortedUnique(Items.concat(chosen, added))
+            ),
+        }(Array.isEmpty(added))
     },
 }
 
@@ -99,7 +89,7 @@ collect :: Array((Ty.Type, Array(usize))) -> usize -> (usize, Ty.Type) {
     (solutions, i) => {
         values := Array.filterMap(
             match {
-                ((atom, vars)) if (member(vars, i)) => Some(atom),
+                ((atom, vars)) if (Items.has(i, vars)) => Some(atom),
                 (_) => None,
             },
             solutions
@@ -128,10 +118,10 @@ pub bounds :: Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Text, Array((u
             },
             Array.groupBy(show, sources)
         );
-        vars := unique(
+        vars := Items.sortedUnique(
             Array.flatMap(
                 match {
-                    (Rule(Part(_, a), Part(_, b))) => fold(Array.append, a, b),
+                    (Rule(Part(_, a), Part(_, b))) => Items.concat(a, b),
                 },
                 rules
             )

@@ -194,7 +194,7 @@ readOnly :: Catalog.World -> Text -> usize -> usize -> Array(Text) -> bool {
         (Some(Catalog.Symbol(d, target, _))) if (
             Library.origin(d) == Library.User && Tree.form(target) == Tree.Function && Catalog.arity(
                 target
-            ) == count && Array.any(x => x == name, path) == false
+            ) == count && Items.has(name, path) == false
         ) => {
             branches := Catalog.branches(target);
             proofs := map(
@@ -359,10 +359,7 @@ call :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
                 }(synchronous)
             },
             (None, None) => {
-                Array.tryForEach(
-                    forward(ctx, name, Array.size(args)),
-                    Array.mapIndexed(fn(i, arg) { (i, arg) }, args)
-                )
+                Array.tryForEach(forward(ctx, name, Array.size(args)), Items.indexed(args))
             },
             (_, _) => Err(fail(ctx, node)),
         }(open(name), action(name))

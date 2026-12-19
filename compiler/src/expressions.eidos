@@ -228,7 +228,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
             (args, rest) := Tree.list(expression, ")", Tree.advance(p))?;
             children := match {
                 (0) => [lhs, Tree.make(Tree.Tuple, p, rest, "", [])],
-                (_) => fold(Array.append, [lhs], args),
+                (_) => Items.concat([lhs], args),
             }(Array.size(args));
             suffix(first, Tree.make(Tree.Call, first, rest, "", children), rest, minimum, compared)
         },
@@ -241,7 +241,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
                 first,
                 rest,
                 Tree.value(name),
-                fold(Array.append, [lhs], args)
+                Items.concat([lhs], args)
             );
             suffix(first, node, rest, minimum, compared)
         },
@@ -252,7 +252,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
                 (true) => Err(Tree.failure(p, "expected a field in update")),
                 (false) => {
                     _ := Array.tryFold(distinct, Set.empty(), edits)?;
-                    node := Tree.make(Tree.Update, p, rest, "", fold(Array.append, [lhs], edits));
+                    node := Tree.make(Tree.Update, p, rest, "", Items.concat([lhs], edits));
                     suffix(first, node, rest, minimum, compared)
                 },
             }(Array.isEmpty(edits))

@@ -41,8 +41,8 @@ unmatched :: Tree.Cursor -> Array(List(usize)) -> Array(List(usize)) {
 }
 
 frame :: Text -> bool {
-    (name) => Array.any(
-        x => x == name,
+    (name) => Items.has(
+        name,
         [
             "derive",
             "repr",

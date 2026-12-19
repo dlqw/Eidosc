@@ -6,8 +6,8 @@ pub generic :: Text -> bool {
             d => d >= 48 && d <= 57,
             Array.drop(1, bytes)
         );
-        c >= 97 && c <= 122 && integer == false && Array.any(
-            x => x == name,
+        c >= 97 && c <= 122 && integer == false && Items.has(
+            name,
             ["usize", "isize", "bool", "f32", "f64", "dyn"]
         ) == false
     },
@@ -96,7 +96,7 @@ applications :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> Result(
         (args, rest) := Tree.list(read, ")", Tree.advance(p))?;
         applications(
             first,
-            Tree.make(Tree.Applied, first, rest, "", fold(Array.append, [lhs], args)),
+            Tree.make(Tree.Applied, first, rest, "", Items.concat([lhs], args)),
             rest
         )
     },

@@ -31,7 +31,7 @@ domain :: Catalog.World -> Ir.Body -> Dict.Map(usize, Text) -> usize -> Ir.Test 
         (None) => Err(Ir.bad(body, "unknown variant domain")),
         (Some(d)) => {
             vs := Tree.variants(Library.node(d));
-            ids := Array.mapIndexed(fn(i, _) { i }, vs);
+            ids := Items.indices(vs);
             keys := map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), vs);
             found := Array.find(i => Array.get(keys, i) == Some(tag), ids);
             i := Option.toResult(Ir.bad(body, "unknown variant in branch"), found)?;

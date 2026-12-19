@@ -15,7 +15,7 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
             ),
         }(
             Array.find(
-                b => Array.isEmpty(Solve.diff(Ty.parameters(Ty.target(b)), vars)) == false,
+                b => Items.subset(Ty.parameters(Ty.target(b)), vars) == false,
                 Ty.requires(node)
             )
         )
@@ -86,7 +86,7 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
             raw
         );
         needs := map(Ty.mapBound(Ty.substitute(methodNames)), Ty.requires(declaration));
-        premises := fold(Array.append, needs, prerequisites);
+        premises := Items.concat(needs, prerequisites);
         vars := Dict.foldLeft(rename, Dict.remove(methodNames, parameter), outer);
         (start, labels) := annotation(world, d, node, s, vars, t, premises)?;
         scope := Typing.staged(pass, Typing.start(world, d, labels));

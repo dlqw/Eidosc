@@ -3,8 +3,8 @@ pub Program :: union { Program(Names.Index, Array(Library.Decl), Expand.Pass) }
 Scope :: union { Scope(Names.Index, Library.Decl, Array(Text), bool) }
 
 builtin :: Names.Space -> Text -> bool {
-    (Names.Data, n) => Array.any(
-        s => s == n,
+    (Names.Data, n) => Items.has(
+        n,
         [
             "Async.Shared",
             "Callback",
@@ -22,12 +22,12 @@ builtin :: Names.Space -> Text -> bool {
             "File.Writer"
         ]
     ),
-    (Names.Protocol, n) => Array.any(
-        s => s == n,
+    (Names.Protocol, n) => Items.has(
+        n,
         ["Num", "Integer", "ScalarInteger", "Floating", "Ordered", "Equatable", "StructuralEq"]
     ),
-    (Names.Value, n) => Array.any(
-        s => s == n,
+    (Names.Value, n) => Items.has(
+        n,
         [
             "Syntax.apply",
             "Syntax.atField",
@@ -85,12 +85,12 @@ lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
     (Scope(index, decl, locals, api), node, space) => {
         name := Tree.value(node);
         match {
-            (Names.Value) if (Array.any(x => x == name, locals)) => Ok(name),
+            (Names.Value) if (Items.has(name, locals)) => Ok(name),
             (Names.Data) if (Tree.upper(name) == false) => Ok(name),
             (Names.Data) if (
                 (
                     Library.origin(decl) == Library.Meta || Tree.form(Library.node(decl)) == Tree.Macro
-                ) && Array.any(x => x == name, ["Syntax", "Expr", "Tokens", "Typed"])
+                ) && Items.has(name, ["Syntax", "Expr", "Tokens", "Typed"])
             ) => Ok(Project.qualify("#reflection", name)),
             (Names.Value) if (
                 Tree.form(node) == Tree.MacroCall && (
@@ -168,7 +168,7 @@ macroArgs :: Scope -> Text -> Array(Tree.Node) -> Result(Driver.Failure, Array(T
         target := Array.get(items, 0) orelse Tree.Node(Tree.Variable, 0, 0, "", []);
         resolved := lookup(scope, target, Names.Protocol)?;
         arg := Tree.Node(Tree.Variable, Tree.start(target), Tree.end(target), resolved, []);
-        Ok(fold(Array.append, [arg], Array.tryMap(visit(scope), Array.drop(1, items))?))
+        Ok(Items.concat([arg], Array.tryMap(visit(scope), Array.drop(1, items))?))
     },
     (scope, name, items) if (name == "eval" || name == "typeName") => Array.tryMap(
         visit(scope),
@@ -225,7 +225,7 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
             (Tree.Branch) => {
                 args := visit(scope, first(node))?;
                 body := Array.tryMap(visit(bind(scope, args)), Array.drop(1, parts))?;
-                Ok(fold(Array.append, [args], body))
+                Ok(Items.concat([args], body))
             },
             (_) => Array.tryMap(visit(scope), parts),
         }(Tree.form(node))?;

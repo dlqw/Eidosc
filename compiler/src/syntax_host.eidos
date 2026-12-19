@@ -69,8 +69,8 @@ pub call :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Value.Data -> Val
         match {
             ("Syntax.resource", _) => Ok((state, resource(Eval.world(ctx), site, Value.raw(a))?)),
             (_, _) if (
-                Array.any(
-                    s => s == name,
+                Items.has(
+                    name,
                     [
                         "Syntax.reflect",
                         "Syntax.fieldName",

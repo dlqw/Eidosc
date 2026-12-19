@@ -20,10 +20,6 @@ Spacing :: union { Spacing(Text, bool, bool, bool, usize) }
 
 Measure :: union { Measure(Array(Piece), List(Open), usize, bool) }
 
-has :: Text -> Array(Text) -> bool {
-    (s, xs) => Array.any(x => x == s, xs),
-}
-
 closing :: Text -> bool {
     (s) => s == ")" || s == "]" || s == "}",
 }
@@ -38,10 +34,13 @@ wordEnd :: Text -> bool {
 
 separate :: Text -> Text -> bool {
     (p, t) if (
-        has(p, ["(", "[", ".", "..", "@", "$"]) || has(t, [")", "]", ",", ";", ":", ".", "?"])
+        Items.has(p, ["(", "[", ".", "..", "@", "$"]) || Items.has(
+            t,
+            [")", "]", ",", ";", ":", ".", "?"]
+        )
     ) => false,
     (p, "(") => (
-        (wordEnd(p) && has(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
+        (wordEnd(p) && Items.has(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
     ) == false,
     ("->", "{") => false,
     ("{", "}") => false,
@@ -51,7 +50,7 @@ separate :: Text -> Text -> bool {
 spacing :: Text -> usize -> Spacing -> Spacing {
     (t, end, Spacing(p, u, b, a, _)) if (Text.startsWith("//", t)) => Spacing(p, u, b, a, end),
     (t, end, Spacing(p, _, b, _, _)) => {
-        unary := t == "-" && has(
+        unary := t == "-" && Items.has(
             p,
             [
                 "",
@@ -223,7 +222,7 @@ lineEnd :: List((Group, bool)) -> Text -> Text -> bool -> bool -> bool -> bool -
             (Cons((_, b), _)) => (b, false),
         }(stack);
         end := t == ";" || (
-            t == "}" && effect == false && has(
+            t == "}" && effect == false && Items.has(
                 next,
                 [
                     "(",

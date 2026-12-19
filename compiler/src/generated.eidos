@@ -18,7 +18,7 @@ typeNode :: Tree.Node -> Ty.Type -> Tree.Node {
     (site, Ty.Row(labels, tails)) => {
         keys := map(x => SyntaxValues.node(site, Tree.Name, x, []), labels);
         more := map(x => SyntaxValues.node(site, Tree.Tail, Ty.render(x), []), tails);
-        SyntaxValues.node(site, Tree.Effects, "", fold(Array.append, keys, more))
+        SyntaxValues.node(site, Tree.Effects, "", Items.concat(keys, more))
     },
     (site, Ty.Forall(names, t)) => {
         vars := map(name => SyntaxValues.node(site, Tree.Name, name, []), names);
@@ -89,12 +89,7 @@ projection :: Tree.Projection -> Eval.Site -> Library.Decl -> Array(Tree.Node) -
         }(Names.exported(d));
         match {
             (Tree.Lambda) => Ok(
-                SyntaxValues.node(
-                    field,
-                    Tree.Function,
-                    key,
-                    fold(Array.append, head, Tree.parts(body))
-                )
+                SyntaxValues.node(field, Tree.Function, key, Items.concat(head, Tree.parts(body)))
             ),
             (_) => Err(invalid(site)),
         }(Tree.form(body))
@@ -167,7 +162,7 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
                             origin,
                             Tree.Instance,
                             key,
-                            fold(Array.append, [head, requires], methods)
+                            Items.concat([head, requires], methods)
                         )
                     ]
                 )

@@ -96,7 +96,7 @@ nodes :: Ty.Type -> usize {
 
 count :: Text -> Ty.Type -> usize {
     (name, Ty.Name(n)) if (name == n) => 1,
-    (name, Ty.Forall(names, _)) if (Array.any(x => name == x, names)) => 0,
+    (name, Ty.Forall(names, _)) if (Items.has(name, names)) => 0,
     (name, t) => fold(fn(n, x) { n + count(name, x) }, 0, Ty.children(t)),
 }
 
@@ -186,7 +186,7 @@ pub validate :: Catalog.World -> Result(Driver.Failure, Catalog.World) {
             i => Library.origin(decl(i)) == Library.User,
             Catalog.instances(world)
         );
-        items := Array.tryFold(insert(world), [], fold(Array.append, user, base))?;
+        items := Array.tryFold(insert(world), [], Items.concat(user, base))?;
         groups := Components.index(fold(edges(items), Dict.empty(), items));
         _ := Array.tryForEach(dependencies(items, groups), items)?;
         match {

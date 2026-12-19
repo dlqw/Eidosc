@@ -104,7 +104,7 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
                 )
             },
         }(target)?;
-        Driver.tool(program, fold(Array.append, fold(Array.append, flags, [obj, rt]), files))
+        Driver.tool(program, Items.concat(Items.concat(flags, [obj, rt]), files))
     },
 }
 
@@ -151,9 +151,8 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             ],
             (_) => [],
         }(vector);
-        switches := fold(
-            Array.append,
-            fold(Array.append, [triple, Sanitizer.pipeline(passes, flags)], cpu),
+        switches := Items.concat(
+            Items.concat([triple, Sanitizer.pipeline(passes, flags)], cpu),
             tune
         );
         mode := match {
@@ -164,7 +163,7 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             (Targets.Arm) => ["-mattr=-outline-atomics"],
             (_) => [],
         }(Targets.platform(target));
-        base := fold(Array.append, fold(Array.append, [triple, level, mode], cpu), features);
+        base := Items.concat(Items.concat([triple, level, mode], cpu), features);
         args := match {
             (true) => Array.append(base, "-relocation-model=pic"),
             (false) => base,
@@ -178,7 +177,7 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             dir,
             opt,
             llc,
-            fold(Array.append, switches, args),
+            Items.concat(switches, args),
             source,
             Array.append(inputs, output)
         )?;
@@ -187,14 +186,14 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             (true) => Ok(()),
             (false) => {
                 _ := write(ll, source)?;
-                _ := Driver.tool(opt, fold(Array.append, switches, [ll, "-o", bc]))?;
+                _ := Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
                 _ := match {
                     (true) => Remarks.write(report),
                     (false) => Ok(()),
                 }(vector)?;
                 match {
                     (Llvm) if (Array.isEmpty(needs)) => Ok(()),
-                    (_) => Driver.tool(llc, fold(Array.append, args, [bc, "-o", obj])),
+                    (_) => Driver.tool(llc, Items.concat(args, [bc, "-o", obj])),
                 }(kind)
             },
         }(hit)?;

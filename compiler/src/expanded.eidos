@@ -51,7 +51,7 @@ local :: Catalog.World -> Text -> Text {
 }
 
 reference :: Catalog.World -> Array(Text) -> Text -> Text {
-    (world, locals, name) if (Array.any(n => n == name, locals)) => local(world, name),
+    (world, locals, name) if (Items.has(name, locals)) => local(world, name),
     (_, _, name) => name,
 }
 

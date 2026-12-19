@@ -65,7 +65,7 @@ introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
         state := Typing.fact(initial, node, t);
         match {
             (Tree.Bind) if (name == "_") => Ok(Env(scope, state, seen)),
-            (Tree.Bind) if (Array.any(n => n == name, seen)) => Err(
+            (Tree.Bind) if (Items.has(name, seen)) => Err(
                 Typing.fail(scope, node, "E103", Text.concat(["duplicate binding ", name]))
             ),
             (Tree.Bind) => Ok(
@@ -147,9 +147,9 @@ specialize :: Case -> Array(Tree.Node) -> Option(Array(Tree.Node)) {
         first := Array.get(row, 0) orelse wild();
         tail := Array.drop(1, row);
         match {
-            (_) if (any(first)) => Some(fold(Array.append, map(_ => wild(), fields), tail)),
+            (_) if (any(first)) => Some(Items.concat(map(_ => wild(), fields), tail)),
             (_) if (Tree.form(first) == Tree.form(head) && Tree.value(first) == Tree.value(head)) => Some(
-                fold(Array.append, Tree.parts(first), tail)
+                Items.concat(Tree.parts(first), tail)
             ),
             (_) => None,
         }(())
@@ -166,7 +166,7 @@ probe :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(T
             (None) => None,
             (Some(candidate)) => {
                 rows := Array.filterMap(specialize(item), matrix);
-                next := fold(Array.append, fields, Array.drop(1, types));
+                next := Items.concat(fields, Array.drop(1, types));
                 match {
                     (None) => None,
                     (Some(witness)) => {
@@ -178,7 +178,7 @@ probe :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(T
                             Tree.value(head),
                             Array.take(n, witness)
                         );
-                        Some(fold(Array.append, [here], Array.drop(n, witness)))
+                        Some(Items.concat([here], Array.drop(n, witness)))
                     },
                 }(uncovered(world, rows, candidate, next))
             },
@@ -201,7 +201,7 @@ uncovered :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Arr
                     Array.drop(1, query),
                     Array.drop(1, types)
                 );
-                Option.map(xs => fold(Array.append, [first], xs), tail)
+                Option.map(xs => Items.concat([first], xs), tail)
             },
             (false) => fold(
                 probe(world, matrix, query, types),

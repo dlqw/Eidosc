@@ -17,6 +17,10 @@ pub find :: Index -> Space -> Text -> Option(Symbol) {
     (Index(table), space, name) => Dict.get(table, Text.concat([tag(space), name])),
 }
 
+pub leaf :: Text -> Text {
+    (name) => Array.get(Array.reverse(Text.split(".", name)), 0) orelse name,
+}
+
 pub parent :: Text -> Text {
     (name) => {
         parts := Text.split(".", name);
@@ -166,7 +170,7 @@ pub build :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
 ) {
     (library, user) => {
         defaults := filter(d => shadowed(user, d) == false, library);
-        declarations := fold(Array.append, defaults, user);
+        declarations := Items.concat(defaults, user);
         index := Array.tryFold(register, Index(Dict.empty()), declarations)?;
         Ok((index, declarations))
     },
@@ -180,7 +184,7 @@ pub extend :: Index -> Array(Library.Decl) -> Array(Library.Decl) -> Result(
 ) {
     (_, library, user) if (Array.any(shadowed(user), library)) => build(library, user),
     (index, library, user) => Ok(
-        (Array.tryFold(register, index, user)?, fold(Array.append, library, user))
+        (Array.tryFold(register, index, user)?, Items.concat(library, user))
     ),
 }
 

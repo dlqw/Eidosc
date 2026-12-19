@@ -114,7 +114,9 @@ pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error
         ctx := Context(Ir.world(m), env, Ir.schemes(b));
         blocks := Array.tryMap(block(ctx), Ir.blocks(b))?;
         result := Ir.replace(substitute(env, b), blocks);
-        names := Ty.unique(fold(fn(xs, part) { fold(children, xs, Ir.code(part)) }, [], blocks));
+        names := Items.sortedUnique(
+            fold(fn(xs, part) { fold(children, xs, Ir.code(part)) }, [], blocks)
+        );
         lifted := Array.tryFold(
             fn(table, key) {
                 child := Option.toResult(

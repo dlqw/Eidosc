@@ -206,7 +206,7 @@ route :: Storage.Context -> GraphState -> Edge -> Result(Ir.Error, GraphState) {
                 Ok(GraphState(tags, next, pending, enqueue(at, actions, (x, y))))
             },
             (_, _, Some(d)) => {
-                items := Array.mapIndexed(fn(i, v) { (i, v) }, Layout.variants(d));
+                items := Items.indexed(Layout.variants(d));
                 (waiters, ready) := fold(
                     fn(pair, item) {
                         (i, v) := item;

@@ -32,10 +32,6 @@ pub packed :: Context -> Ty.Type -> bool {
     }(Catalog.data(world(ctx), Ty.root(t))),
 }
 
-pub last :: Text -> Text {
-    (s) => Array.get(Array.reverse(Text.split(".", s)), 0) orelse s,
-}
-
 pub nth :: Ty.Type -> usize -> Ty.Type {
     (t, i) => Array.get(Ty.arguments(t), i) orelse Ty.Hole,
 }
@@ -46,7 +42,7 @@ pub tuple :: Array(Text) -> Text {
 }
 
 pub fixed :: Ty.Type -> bool {
-    (t) => Constraints.integer(t) && Array.any(x => x == Integers.width(t), [8, 16, 32, 64, 128]) == false,
+    (t) => Constraints.integer(t) && Items.has(Integers.width(t), [8, 16, 32, 64, 128]) == false,
 }
 
 pub id :: Context -> Ty.Type -> Text {
@@ -127,9 +123,9 @@ pub variant :: Context -> Ty.Type -> Text -> Text {
     (ctx, t, key) => {
         label := id(ctx, physical(ctx, t));
         match {
-            (n) if (n == "Option" || n == "Result") => last(key),
+            (n) if (n == "Option" || n == "Result") => Names.leaf(key),
             (_) if (packed(ctx, t)) => label,
-            (_) => Text.concat([label, "::", last(key)]),
+            (_) => Text.concat([label, "::", Names.leaf(key)]),
         }(Ty.root(t))
     },
 }
@@ -213,15 +209,15 @@ discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Contex
 tag :: Context -> Ir.Body -> Set.Set(Text) -> Ir.Instruction -> Set.Set(Text) {
     (ctx, b, tags, Ir.Instruction(_, d, Ir.Construct(k, _), _, _)) => Set.insert(
         tags,
-        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, d))), "|", last(k)])
+        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, d))), "|", Names.leaf(k)])
     ),
     (ctx, b, tags, Ir.Instruction(_, d, Ir.Project(Some(k), _), xs, _)) => Set.insert(
         tags,
-        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, Llvm.arg(xs, 0)))), "|", last(k)])
+        Text.concat([Adapters.key(physical(ctx, Ir.ty(b, Llvm.arg(xs, 0)))), "|", Names.leaf(k)])
     ),
     (ctx, b, tags, Ir.Instruction(_, _, Ir.Partial(Ir.Callee(k, sig, _)), _, _)) => {
         (_, result, _) := Ty.split(sig, Ty.arity(sig));
-        Set.insert(tags, Text.concat([Adapters.key(physical(ctx, result)), "|", last(k)]))
+        Set.insert(tags, Text.concat([Adapters.key(physical(ctx, result)), "|", Names.leaf(k)]))
     },
     (_, _, tags, _) => tags,
 }

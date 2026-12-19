@@ -47,7 +47,7 @@ pub project :: RustTypes.Context -> Ty.Type -> Text -> Option(Text) -> usize -> 
         )?;
         variant := Option.toResult(
             Ir.Invalid(0, "unknown projected constructor"),
-            Array.find(x => Tree.value(x) == RustTypes.last(key), Layout.variants(d))
+            Array.find(x => Tree.value(x) == Names.leaf(key), Layout.variants(d))
         )?;
         args := Array.mapIndexed(
             fn(j, _) {
@@ -108,7 +108,7 @@ dynamic :: RustTypes.Context -> Text -> Ty.Type -> Result(Ir.Error, Text) {
             match {
                 ((k, Ir.Callee(_, sig, _))) => {
                     (_, out, _) := Ty.split(sig, 1);
-                    Text.concat(["m_", RustTypes.last(k), ":Fun<(),", RustTypes.ty(ctx, out), ">"])
+                    Text.concat(["m_", Names.leaf(k), ":Fun<(),", RustTypes.ty(ctx, out), ">"])
                 },
             },
             RustTypes.methods(ctx, t)?

@@ -9,11 +9,11 @@ collect :: Solve.Solver -> Evidence -> Typing.Fact -> Evidence {
         Evidence(known, Dict.insert(uses, i, Array.append(xs, Solve.resolve(s, v))))
     },
     (s, Evidence(known, uses), Typing.Explicit(expected, actual)) => {
-        bound := Solve.diff(
+        bound := Items.diff(
             Ty.variables(Solve.resolve(s, actual)),
             Ty.variables(Solve.resolve(s, expected))
         );
-        Evidence(fold(Array.append, known, bound), uses)
+        Evidence(Items.concat(known, bound), uses)
     },
     (_, state, _) => state,
 }
@@ -35,7 +35,7 @@ knownVar :: (Array(usize), Dict.Map(usize, Ty.Type)) -> (usize, Array(Ty.Type)) 
         match {
             (true) => (Array.append(known, i), types),
             (false) => (known, types),
-        }(Array.isEmpty(Solve.diff(Ty.variables(Ty.Tuple(uses)), known)))
+        }(Items.subset(Ty.variables(Ty.Tuple(uses)), known))
     },
 }
 
@@ -60,7 +60,7 @@ verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Typ
                     Typing.Fact(Tree.start(node), Tree.end(node), Tree.form(node), value)
                 )
             ),
-        }(Array.isEmpty(Solve.diff(Ty.variables(value), known)))
+        }(Items.subset(Ty.variables(value), known))
     },
     (scope, s, _, _, out, Typing.Propagated(node, t)) => match {
         (root) if (root == "Option" || root == "Result") => Ok(out),

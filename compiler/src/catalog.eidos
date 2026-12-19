@@ -100,7 +100,7 @@ member :: Library.Decl -> Scheme -> World -> Tree.Node -> World {
             },
             (_) => {
                 conditional := map(Ty.condition(Library.key(decl), target), Ty.requires(node));
-                Scheme(Ty.signature(node) orelse Ty.Hole, fold(Array.append, bs, conditional))
+                Scheme(Ty.signature(node) orelse Ty.Hole, Items.concat(bs, conditional))
             },
         }(Tree.form(node));
         set(world, key, Symbol(decl, node, sig))

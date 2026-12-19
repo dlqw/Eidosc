@@ -34,7 +34,7 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
             second := capture(llc, ["--version"], probe)?;
             search := Targets.setting("PATH", "")?;
             parts := ["eidos-opt-llc-v1", "1.1.0", search, opt, first, llc, second];
-            input := fold(Digest.addText, [], fold(Array.append, parts, options));
+            input := fold(Digest.addText, [], Items.concat(parts, options));
             key := Digest.hash(Digest.addText(input, source));
             root := match {
                 (Location.Root(style, _)) => Location.Root(style, dir),
@@ -49,7 +49,7 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
 }
 
 digest :: Array(u8) -> Array(u8) -> Array(u8) {
-    (key, data) => Digest.hash(fold(Array.append, key, data)),
+    (key, data) => Digest.hash(Items.concat(key, data)),
 }
 
 pub restore :: Cache -> Text ->{IO} Result(Driver.Failure, bool) {
@@ -82,7 +82,7 @@ publish :: Cache -> Text ->{IO} Result(Text, ()) {
             path,
             "refusing to overwrite a project input with a cache entry"
         )?;
-        AtomicFile.write(path, fold(Array.append, digest(key, data), data))
+        AtomicFile.write(path, Items.concat(digest(key, data), data))
     },
 }
 

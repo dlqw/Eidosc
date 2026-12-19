@@ -74,10 +74,10 @@ source :: (Text ->{IO} Result(Text, Text)) -> Location.Root -> Text -> Array((Te
 
 extend :: Text -> Accum -> Loaded -> Accum {
     (alias, Accum(files, locks, input, paths), Loaded(children, records, digest, inputs, _)) => Accum(
-        fold(Array.append, files, children),
-        fold(Array.append, locks, records),
-        fold(Array.append, Digest.addText(input, alias), digest),
-        fold(Array.append, paths, inputs)
+        Items.concat(files, children),
+        Items.concat(locks, records),
+        Items.concat(Digest.addText(input, alias), digest),
+        Items.concat(paths, inputs)
     ),
 }
 

@@ -2,8 +2,8 @@
 // to the last managed field. Count non-tail edges since the first visit.
 scalar :: Array(Ty.Bound) -> Ty.Type -> bool {
     (bounds, t) => Array.any(
-        b => Ty.target(b) == t && Array.any(
-            n => n == Ty.className(b),
+        b => Ty.target(b) == t && Items.has(
+            Ty.className(b),
             ["Ordered", "Num", "Integer", "ScalarInteger", "Floating"]
         ),
         bounds
@@ -27,7 +27,7 @@ variant :: Layout.Context -> Array(Ty.Bound) -> Dict.Map(Text, usize) -> usize -
                     walk(layout, bounds, seen, depth, t)
                 },
             },
-            Array.mapIndexed(fn(i, t) { (i, t) }, fields)
+            Items.indexed(fields)
         )
     },
 }

@@ -107,7 +107,7 @@ pub direct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Ir.Callee -> Array(Ir
             },
             (_) => Err(Ir.Invalid(at, "unexpected reducer")),
         }(op)?;
-        indexed := Array.mapIndexed(fn(i, v) { i }, fields);
+        indexed := Items.indices(fields);
         captures := filter(
             i => intrinsic || NativeLoans.readOnly(Llvm.loans(ctx), target, i),
             indexed
@@ -188,7 +188,7 @@ capture :: Llvm.Context -> Array(usize) -> Text -> Llvm.Code -> (usize, Ty.Type)
     Ir.Error,
     Llvm.Code
 ) {
-    (_, mask, _, code, (i, _)) if (Array.any(x => x == i, mask)) => Ok(code),
+    (_, mask, _, code, (i, _)) if (Items.has(i, mask)) => Ok(code),
     (ctx, _, prefix, code, (i, t)) => NativeRefs.reference(
         ctx,
         0,
@@ -219,10 +219,10 @@ pub invoke :: LlvmAbi.Function -> Llvm.Code -> Callback -> Text -> Text -> Array
             saved := Array.tryFold(
                 capture(ctx, mask, prefix),
                 Llvm.emit(code, unpack),
-                Array.mapIndexed(fn(i, t) { (i, t) }, fields)
+                Items.indexed(fields)
             )?;
             captured := Llvm.paramTypes(ctx, 0, fields, names)?;
-            values := fold(Array.append, captured, args);
+            values := Items.concat(captured, args);
             Ok(
                 Llvm.line(
                     saved,

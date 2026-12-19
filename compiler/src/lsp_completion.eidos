@@ -6,7 +6,7 @@ Context :: union { Context(LspFile.File, Text, Text, Text, bool) }
 begin :: Array(u8) -> usize -> usize {
     (_, 0) => 0,
     (bytes, i) => match {
-        (Some(b)) if (b == 46 || LspParse.name(b)) => begin(bytes, i - 1),
+        (Some(b)) if (b == 46 || Source.wordByte(b)) => begin(bytes, i - 1),
         (_) => i,
     }(Array.get(bytes, i - 1)),
 }
@@ -14,7 +14,7 @@ begin :: Array(u8) -> usize -> usize {
 word :: LspText.Doc -> usize -> (Text, Text) {
     (LspText.Doc(s, bytes, _), i) => {
         text := Text.slice(s, begin(bytes, i), i) orelse "";
-        prefix := LspSymbols.short(text);
+        prefix := Names.leaf(text);
         (Text.slice(text, 0, Text.byteLength(text) - Text.byteLength(prefix)) orelse "", prefix)
     },
 }

@@ -165,7 +165,7 @@ pub pack :: RustTypes.Context -> usize -> Ty.Type -> Ir.Dictionary -> Text -> Re
                         Text.concat(
                             [
                                 "m_",
-                                RustTypes.last(k),
+                                Names.leaf(k),
                                 ":{let receiver=item.clone();Fun::new(move |()|",
                                 invoke,
                                 ")}"

@@ -208,7 +208,7 @@ publicFunctions :: Ir.Module -> Array(Instance) {
 pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
     (m, base) => {
         extra := publicFunctions(m);
-        plan := build(m, fold(Array.append, base, extra))?;
+        plan := build(m, Items.concat(base, extra))?;
         match {
             (Plan(program, table, defs, adapters)) => {
                 (symbols, _) := Array.tryFold(

@@ -36,10 +36,6 @@ update :: Llvm.Code -> usize -> Text -> usize -> Llvm.Code {
     ),
 }
 
-oneOf :: Text -> Array(Text) -> bool {
-    (s, keys) => Array.any(k => k == s, keys),
-}
-
 builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm.Code {
     (f, code, d, k, xs) if (k == "map" || k == "filter") => {
         r := Llvm.arg(xs, 1);
@@ -49,9 +45,9 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
         }(Llvm.physical(f, r) == Llvm.physical(f, d))
     },
     (_, code, d, k, xs) if (
-        oneOf(k, ["Array.append", "Array.replace", "#graph.append", "#graph.replace"])
+        Items.has(k, ["Array.append", "Array.replace", "#graph.append", "#graph.replace"])
     ) => update(code, d, k, Llvm.arg(xs, 0)),
-    (_, code, d, k, _) if (oneOf(k, ["#map.range", "#filter.range", "#fold.range"])) => {
+    (_, code, d, k, _) if (Items.has(k, ["#map.range", "#filter.range", "#fold.range"])) => {
         name := Array.get(Text.split(".", k), 0) orelse k;
         action := Text.slice(name, 1, Text.byteLength(name)) orelse name;
         next := Llvm.record(code, d, "fused loop", Text.concat(["range + ", action]));
@@ -68,7 +64,7 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
     ),
     (_, code, d, "Async.create", _) => Llvm.record(code, d, "heap cell", "Async.Shared"),
     (_, code, d, k, _) if (
-        oneOf(
+        Items.has(
             k,
             [
                 "Int.toBytesLE",
@@ -88,7 +84,7 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
         Text.concat([k, " (transfer each chunk)"])
     ),
     (_, code, d, k, _) if (
-        oneOf(
+        Items.has(
             k,
             [
                 "File.withRead",
@@ -102,7 +98,7 @@ builtin :: Llvm.Frame -> Llvm.Code -> usize -> Text -> Array(Ir.Operand) -> Llvm
         )
     ) => Llvm.record(code, d, "may allocate", Text.concat([k, " path and stream"])),
     (_, code, d, k, _) if (
-        oneOf(
+        Items.has(
             k,
             [
                 "Net.request",

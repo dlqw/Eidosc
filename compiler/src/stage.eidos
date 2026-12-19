@@ -32,8 +32,8 @@ operation :: Library.Decl -> Library.Decl {
 
 qualify :: Tree.Node -> Tree.Node {
     (Tree.Node(Tree.TypeName, i, j, name, _)) if (
-        Array.any(
-            x => x == name,
+        Items.has(
+            name,
             [
                 "Syntax",
                 "Expr",
@@ -94,7 +94,7 @@ pub start :: Resolve.Program -> Result(Driver.Failure, Base) {
             ),
             decls
         );
-        base := fold(Array.append, rest, map(operation, primitives));
+        base := Items.concat(rest, map(operation, primitives));
         world := Catalog.build(Resolve.Program(index, base, Expand.Inactive))?;
         Ok(Base(base, Groups.validate(world, base)?))
     },
@@ -122,7 +122,7 @@ pub check :: Base -> Expand.Pass -> Array(Library.Decl) -> Dict.Map(Text, Lower.
             catalog,
             prepared
         );
-        decls := fold(Array.append, base, prepared);
+        decls := Items.concat(base, prepared);
         (after, checked) := Groups.analyzeBodies(
             world,
             decls,

@@ -195,7 +195,7 @@ pub finish :: Llvm.Frame -> Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Ll
                 ]
             );
             (next, worker, implText) := intern(shape, wanted, definition, unit);
-            values := fold(Array.append, [Text.concat(["ptr @", worker])], targets);
+            values := Items.concat([Text.concat(["ptr @", worker])], targets);
             Llvm.emit(
                 Llvm.Code(next, saved),
                 [

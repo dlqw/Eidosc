@@ -154,7 +154,7 @@ checkReturn :: usize -> SimdSource.Counts -> Array(SimdSource.Counts) -> Set.Set
                 ((i, "")) => Some(i),
                 (_) => None,
             },
-            Array.mapIndexed(fn(i, error) { (i, error) }, errors)
+            Items.indexed(errors)
         );
         match {
             (0) => Err(
@@ -173,7 +173,7 @@ finish :: Array(SimdSource.Counts) -> Set.Set(usize) -> Result(Text, ()) {
             match {
                 ((i, _)) => Set.contains(proven, i) == false,
             },
-            Array.mapIndexed(fn(i, x) { (i, x) }, required)
+            Items.indexed(required)
         );
         match {
             (None) => Ok(()),
@@ -196,16 +196,16 @@ step :: Code -> Dict.Map(Text, usize) -> Array(SimdSource.Counts) -> Frame -> Li
         xs := SimdOp.words(text);
         op := Array.get(xs, 0) orelse "";
         next := increment(caps, counts, SimdOp.instruction(op, xs));
-        jump := Array.any(x => op == x, ["jmp", "jmpq", "b", "br", "braa", "brab"]);
+        jump := Items.has(op, ["jmp", "jmpq", "b", "br", "braa", "brab"]);
         conditional := Text.startsWith("j", op) || Text.startsWith("b.", op) || Text.startsWith(
             "loop",
             op
-        ) || Array.any(x => op == x, ["cbz", "cbnz", "tbz", "tbnz"]);
+        ) || Items.has(op, ["cbz", "cbnz", "tbz", "tbnz"]);
         match {
-            (_) if (Array.any(x => op == x, ["ret", "retq", "retl", "retaa", "retab"])) => Ok(
+            (_) if (Items.has(op, ["ret", "retq", "retl", "retaa", "retab"])) => Ok(
                 (rest, checkReturn(pc, next, required, proven)?)
             ),
-            (_) if (Array.any(x => op == x, ["ud2", "brk", "hlt", "udf"])) => Ok((rest, proven)),
+            (_) if (Items.has(op, ["ud2", "brk", "hlt", "udf"])) => Ok((rest, proven)),
             (_) if (jump || conditional) => {
                 branch := Cons(Frame(target(labels, text, xs)?, next), rest);
                 match {

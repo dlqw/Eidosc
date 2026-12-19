@@ -159,7 +159,7 @@ servicesNames :: () => [
 ];
 
 pub reserved :: Text -> bool {
-    (key) => Array.any(s => key == s, servicesNames()),
+    (key) => Items.has(key, servicesNames()),
 }
 
 pub wrappers :: Dict.Map(Text, Text) -> Text -> Text {
@@ -323,7 +323,7 @@ table :: LlvmAbi.Function -> Text -> Result(Ir.Error, Text) {
                 }(item)
             },
             [],
-            Array.mapIndexed(fn(i, b) { (i, b) }, data)
+            Items.indexed(data)
         );
         Ok(
             Text.concat(

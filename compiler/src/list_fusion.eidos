@@ -6,8 +6,8 @@ scalar :: Ty.Type -> bool {
 
 simple :: Ir.Instruction -> bool {
     (Ir.Instruction(_, _, Ir.Literal(_), _, _)) => true,
-    (Ir.Instruction(_, _, Ir.Binary(op), _, _)) => Array.any(
-        x => x == op,
+    (Ir.Instruction(_, _, Ir.Binary(op), _, _)) => Items.has(
+        op,
         ["+", "-", "*", "==", "!=", "<", ">", "<=", ">="]
     ),
     (_) => false,

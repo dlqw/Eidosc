@@ -87,7 +87,7 @@ package :: Project.Loaded -> Text ->{IO} Result(Text, Text) {
         raw := Location.read(Location.join(root, "Eidos.toml")?)?;
         data := Manifest.parse(raw)?;
         keys := RegistryFiles.inputs(data)?;
-        allowed := fold(Set.insert, Set.empty(), Array.tryMap(RegistryFiles.canonical, inputs)?);
+        allowed := Items.set(Array.tryMap(RegistryFiles.canonical, inputs)?);
         contents := Array.tryFold(collect(root, canonical, allowed), Dict.empty(), keys)?;
         protected := Project.protected(Project.Loaded(files, records, digest, inputs, Some(root)))?;
         dest := Location.join(Location.current()?, output)?;

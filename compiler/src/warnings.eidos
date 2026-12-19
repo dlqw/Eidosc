@@ -46,7 +46,7 @@ definition :: Array(Driver.Failure) -> Typed.Definition -> Array(Driver.Failure)
             Typed.Definition(_, node, _, _, facts, _)
         ) => {
             warnings := Array.flatMap(Array.filterMap(unreachable(src)), Dict.values(facts));
-            visit(src, def, fold(Array.append, items, warnings), node)
+            visit(src, def, Items.concat(items, warnings), node)
         },
         (_, _) => items,
     }(Typed.decl(def), def),

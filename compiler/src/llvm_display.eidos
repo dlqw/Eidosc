@@ -89,11 +89,7 @@ fields :: Llvm.Code -> Text -> Text -> usize -> Array(Ty.Type) -> Llvm.Code {
             (0) => "",
             (_) => Text.concat([show(variant), ", i32 "]),
         }(variant);
-        fold(
-            queue(repr, base, path, variant),
-            close,
-            Array.reverse(Array.mapIndexed(fn(i, t) { (i, t) }, xs))
-        )
+        fold(queue(repr, base, path, variant), close, Array.reverse(Items.indexed(xs)))
     },
 }
 
@@ -147,27 +143,17 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                     },
                     (_) => Ok((code, "%addr", repr)),
                 }(repr)?;
-                labels := Array.mapIndexed(
-                    fn(i, v) { Text.concat(["    i32 ", show(i), ", label %case", show(i), "\n"]) },
-                    cases
-                );
                 start := Llvm.emit(
                     init,
                     [
                         "  %tag = load i32, ptr ",
                         base,
                         ", align 1\n  switch i32 %tag, label %bad [\n",
-                        Text.concat(labels),
+                        Text.concat(Array.mapIndexed(LlvmData.caseLabel, cases)),
                         "  ]\nbad:\n  unreachable\n"
                     ]
                 );
-                Ok(
-                    fold(
-                        branch(ctx, d, t, abi, base),
-                        start,
-                        Array.mapIndexed(fn(i, v) { (i, v) }, cases)
-                    )
-                )
+                Ok(fold(branch(ctx, d, t, abi, base), start, Items.indexed(cases)))
             },
         }(LlvmFlow.record(ctx, t))
     },

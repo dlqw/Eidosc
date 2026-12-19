@@ -46,7 +46,7 @@ pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) 
     (_, xs, ys) if (xs == ys && Array.any(outer, xs) == false) => Ok(()),
     (at, xs, ys) => {
         _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
-        types := Ty.Tuple(fold(Array.append, xs, ys));
+        types := Ty.Tuple(Items.concat(xs, ys));
         start := (Solve.isolated(types), Application.empty());
         (s, edges) := Result.mapError(
             _ => Ir.Invalid(at, "invalid argument type"),
@@ -139,7 +139,7 @@ pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error,
     (at, op, left, right, t) => {
         _ := expect(at, left, right)?;
         match {
-            (_) if (Array.any(x => x == op, ["==", "!=", "<", "<=", ">", ">="])) => match {
+            (_) if (Items.has(op, ["==", "!=", "<", "<=", ">", ">="])) => match {
                 (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), n)) => expect(
                     at,
                     Ty.applied("Mask", [n]),
@@ -147,7 +147,7 @@ pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error,
                 ),
                 (_) => expect(at, Ty.Name("bool"), t),
             }(left),
-            (_) if (Array.any(x => x == op, ["+", "-", "*", "/", "%"])) => {
+            (_) if (Items.has(op, ["+", "-", "*", "/", "%"])) => {
                 _ := ensure(
                     at,
                     "invalid arithmetic operands",

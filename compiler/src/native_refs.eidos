@@ -21,7 +21,7 @@ paths :: Storage.Context -> usize -> Text -> Ty.Type -> Result(Ir.Error, Array(T
     (ctx, at, prefix, Ty.Apply(Ty.Name("#adapters"), xs)) => paths(ctx, at, prefix, xs),
     (ctx, at, prefix, Ty.Apply(Ty.Name("#packed"), xs)) => paths(ctx, at, prefix, xs),
     (ctx, at, prefix, Ty.Tuple(xs)) => {
-        indexed := Array.mapIndexed(fn(i, x) { (i, x) }, xs);
+        indexed := Items.indexed(xs);
         values := Array.tryMap(
             match {
                 ((i, x)) => paths(ctx, at, Text.concat([prefix, ", ", show(i)]), x),
@@ -117,7 +117,7 @@ pub trace :: Llvm.Context -> Text -> Text -> Text -> Llvm.Code -> Ty.Type -> Res
 ) {
     (ctx, repr, visitor, work, code, t) => {
         fields := paths(Llvm.storage(ctx), 0, "", t)?;
-        Ok(fold(visit(repr, visitor), (code, work), Array.mapIndexed(fn(i, p) { (i, p) }, fields)))
+        Ok(fold(visit(repr, visitor), (code, work), Items.indexed(fields)))
     },
 }
 

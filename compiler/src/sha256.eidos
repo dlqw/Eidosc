@@ -170,7 +170,7 @@ pub hex :: Array(u8) -> Text {
         bits: u64 = Int.wrapCast(Array.size(xs)) * 8;
         pad := (119 - Array.size(xs) % 64) % 64;
         zeroes := map(_ => 0, range(0, Int.wrapCast(pad)));
-        padded := fold(Array.append, Array.append(xs, 128), zeroes);
-        blocks(fold(Array.append, padded, Int.toBytesBE(bits)), 0, constants(), initial())
+        padded := Items.concat(Array.append(xs, 128), zeroes);
+        blocks(Items.concat(padded, Int.toBytesBE(bits)), 0, constants(), initial())
     },
 }

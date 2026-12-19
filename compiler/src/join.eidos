@@ -2,13 +2,9 @@
 // parameters remain fixed even when a branch supplies a fresh callback.
 flexible :: Array(usize) -> Array(Ty.Type) -> bool {
     (fixed, items) => match {
-        (1, Some(Ty.Var(i))) => Array.any(n => n == i, fixed) == false,
+        (1, Some(Ty.Var(i))) => Items.has(i, fixed) == false,
         (_, _) => false,
     }(Array.size(items), Array.get(items, 0)),
-}
-
-intersect :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
-    (xs, ys) => filter(x => Array.any(y => x == y, ys), xs),
 }
 
 meet :: Solve.Solver -> Array(usize) -> Ty.Type -> Ty.Type -> Result(
@@ -18,19 +14,19 @@ meet :: Solve.Solver -> Array(usize) -> Ty.Type -> Ty.Type -> Result(
     (s, fixed, a, b) => {
         (xs, us) := Ty.effects(a);
         (ys, vs) := Ty.effects(b);
-        common := intersect(us, vs);
+        common := Items.intersect(us, vs);
         match {
             (true, true) => {
                 next := Solve.rows(s, a, b)?;
                 Ok((next, Solve.resolve(next, a)))
             },
             (true, false) if (Array.isEmpty(common)) => Ok(
-                (Solve.unify(s, Array.get(us, 0) orelse a, Ty.row(Solve.diff(ys, xs), vs))?, b)
+                (Solve.unify(s, Array.get(us, 0) orelse a, Ty.row(Items.diff(ys, xs), vs))?, b)
             ),
             (false, true) if (Array.isEmpty(common)) => Ok(
-                (Solve.unify(s, Array.get(vs, 0) orelse b, Ty.row(Solve.diff(xs, ys), us))?, a)
+                (Solve.unify(s, Array.get(vs, 0) orelse b, Ty.row(Items.diff(xs, ys), us))?, a)
             ),
-            (_, _) => Ok((s, Ty.row(intersect(xs, ys), common))),
+            (_, _) => Ok((s, Ty.row(Items.intersect(xs, ys), common))),
         }(flexible(fixed, us), flexible(fixed, vs))
     },
 }

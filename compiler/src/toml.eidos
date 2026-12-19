@@ -118,7 +118,7 @@ quoted :: Array(u8) -> usize -> u8 -> bool -> Array(u8) -> Result(Text, (Text, u
         ) => quoted(xs, white(xs, i + 1), q, true, out),
         (92) if (q == 34) => {
             (data, after) := escape(xs, i + 1)?;
-            quoted(xs, after, q, multiline, fold(Array.append, out, data))
+            quoted(xs, after, q, multiline, Items.concat(out, data))
         },
         (13) if (multiline && byte(xs, i + 1) == 10) => quoted(
             xs,

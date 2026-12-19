@@ -169,6 +169,22 @@ pub protect :: Project.Loaded -> Text -> bool ->{IO} Result(Text, ()) {
     },
 }
 
+pub load :: Text -> Dict.Map(Text, Text) ->{IO} Result(Driver.Failure, (Project.Loaded, Ir.Module)) {
+    (path, flags) => {
+        project := Result.mapError(
+            Driver.Failure(1),
+            Project.load(
+                path,
+                Dict.contains(flags, "--locked"),
+                false,
+                Dict.contains(flags, "--offline")
+            )
+        )?;
+        m := Warnings.lower(Groups.checkProgram(Resolve.project(project)?, true)?)?;
+        Ok((project, m))
+    },
+}
+
 pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
     (run, xs) => match {
         (Options(path, flags, links, args)) if (
@@ -234,16 +250,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 ),
                 (_) => Ok(()),
             }(run)?;
-            project := Result.mapError(
-                Driver.Failure(1),
-                Project.load(
-                    path,
-                    Dict.contains(flags, "--locked"),
-                    false,
-                    Dict.contains(flags, "--offline")
-                )
-            )?;
-            m := Warnings.lower(Groups.checkProgram(Resolve.project(project)?, true)?)?;
+            (project, m) := load(path, flags)?;
             explicit := Dict.contains(flags, "--entry");
             packed := format == Toolchain.Library && explicit && free == false;
             (target, bundle) := match {

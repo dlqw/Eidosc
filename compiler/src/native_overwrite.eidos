@@ -23,7 +23,7 @@ exit :: Dict.Map(usize, Dict.Map(usize, usize)) -> Ir.End -> Dict.Map(usize, usi
         left := edge(entries, a);
         right := edge(entries, b);
         kept := Dict.filter(
-            fn(r, i) { Dict.get(right, r) == Some(i) || Array.any(x => x == r, drops(b)) },
+            fn(r, i) { Dict.get(right, r) == Some(i) || Items.has(r, drops(b)) },
             left
         );
         fresh := fold(

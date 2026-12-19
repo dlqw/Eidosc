@@ -96,7 +96,7 @@ pub cases :: Eval.Site -> Tree.Node -> Value.Data -> Result(Eval.Error, Tree.Nod
 
 pub call :: Tree.Node -> Tree.Node -> Array(Tree.Node) -> Tree.Node {
     (_, f, xs) if (Array.isEmpty(xs)) => f,
-    (origin, f, xs) => node(origin, Tree.Call, "", fold(Array.append, [f], xs)),
+    (origin, f, xs) => node(origin, Tree.Call, "", Items.concat([f], xs)),
 }
 
 capture :: Text -> Text -> Tree.Node -> Tree.Node {

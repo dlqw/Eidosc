@@ -42,7 +42,7 @@ pub order :: Ir.Body -> Result(Ir.Error, Array(usize)) {
         bs := Ir.blocks(body);
         edges := Array.flatMap(b => Ir.successors(Ir.end(b)), bs);
         counts := Array.tryFold(count(body), Dict.empty(), edges)?;
-        ids := Array.mapIndexed(fn(i, _) { i }, bs);
+        ids := Items.indices(bs);
         ready := fold(
             match {
                 (xs, id) if (Dict.contains(counts, id)) => xs,

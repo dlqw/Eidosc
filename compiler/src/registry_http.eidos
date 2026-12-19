@@ -143,7 +143,7 @@ receive :: Net.Service(Net.Stream) -> u64 -> usize -> Array(u8) ->{IO} Result(Te
         match {
             (0) => parse(bytes, limit),
             (n) if (Array.size(bytes) + n > limit + 1048576) => Err("HTTP response exceeds limit"),
-            (_) => receive(socket, deadline, limit, fold(Array.append, bytes, part)),
+            (_) => receive(socket, deadline, limit, Items.concat(bytes, part)),
         }(Array.size(part))
     },
 }

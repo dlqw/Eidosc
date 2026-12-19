@@ -162,12 +162,12 @@ terminate :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Text -> Ir.End -> Resu
 }
 
 pub reads :: Text -> bool {
-    (key) => Array.any(x => x == key, ["get", "Array.get", "#graph.atIndex"]),
+    (key) => Items.has(key, ["get", "Array.get", "#graph.atIndex"]),
 }
 
 pub reader :: Text -> bool {
-    (key) => reads(key) || Array.any(
-        x => x == key,
+    (key) => reads(key) || Items.has(
+        key,
         [
             "len",
             "Array.size",
@@ -220,11 +220,11 @@ instruction :: Llvm.Frame -> NativeMoves.Plan -> Ir.End -> (
                 mask := NativeLoans.call(Llvm.info(f), dst);
                 Array.tryFold(
                     match {
-                        (out, (k, _)) if (Array.any(j => j == k, mask)) => Ok(out),
+                        (out, (k, _)) if (Items.has(k, mask)) => Ok(out),
                         (out, (_, v)) => NativeRefs.retain(f, at, out, v),
                     },
                     code,
-                    Array.mapIndexed(fn(i, v) { (i, v) }, xs)
+                    Items.indexed(xs)
                 )
             },
         }(borrow(op))?;

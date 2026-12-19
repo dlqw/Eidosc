@@ -84,8 +84,8 @@ resolve :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Err
         Layout.Product([Layout.Pointer, Layout.Pointer])
     ),
     (ctx, _, _, t) if (
-        Layout.managed(Storage.of(ctx), t) || Array.any(
-            x => x == Ty.root(t),
+        Layout.managed(Storage.of(ctx), t) || Items.has(
+            Ty.root(t),
             ["Builder", "File.Reader", "File.Writer"]
         )
     ) => Ok(Layout.Pointer),

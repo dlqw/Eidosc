@@ -43,7 +43,7 @@ statement :: Template -> (Dict.Map(Text, Text), Array(Tree.Node)) -> Tree.Node -
         param := Kind.child(n, 0);
         names := bind(ctx, env, param);
         rest := Array.tryMap(visit(ctx, env), Array.drop(1, Tree.parts(n)))?;
-        parts := fold(Array.append, [pattern(ctx, names, param)], rest);
+        parts := Items.concat([pattern(ctx, names, param)], rest);
         Ok((names, Array.append(items, Quotes.children(n, parts))))
     },
     (ctx, (env, items), n) => Ok((env, Array.append(items, visit(ctx, env, n)?))),
@@ -120,13 +120,13 @@ visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tre
                 params := Kind.child(n, 0);
                 names := bind(ctx, env, params);
                 rest := Array.tryMap(visit(ctx, names), Array.drop(1, xs))?;
-                Ok(Quotes.children(n, fold(Array.append, [pattern(ctx, names, params)], rest)))
+                Ok(Quotes.children(n, Items.concat([pattern(ctx, names, params)], rest)))
             },
             (Tree.Variable) => Ok(Quotes.rename(n, Dict.get(env, name) orelse scoped(ctx, name))),
             (Tree.Group) => Ok(tokens(ctx, env, n)),
             (Tree.MacroCall) if (name == "pack") => {
                 rest := Array.tryMap(visit(ctx, env), Array.drop(1, xs))?;
-                Ok(Quotes.children(n, fold(Array.append, Array.take(1, xs), rest)))
+                Ok(Quotes.children(n, Items.concat(Array.take(1, xs), rest)))
             },
             (kind) => {
                 key := match {
@@ -190,7 +190,7 @@ line :: (Dict.Map(Text, Text), Array(Tree.Node)) -> Tree.Node -> (
         p := Kind.child(n, 0);
         after := names(env, p);
         rest := map(rename(env), Array.drop(1, Tree.parts(n)));
-        item := Quotes.children(n, fold(Array.append, [rename(after, p)], rest));
+        item := Quotes.children(n, Items.concat([rename(after, p)], rest));
         (after, Array.append(out, item))
     },
     ((env, out), n) => (env, Array.append(out, rename(env, n))),

@@ -80,7 +80,7 @@ pair :: u8 -> u8 -> bool {
 }
 
 single :: u8 -> bool {
-    (c) => Array.any(x => x == c, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|")),
+    (c) => Items.has(c, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|")),
 }
 
 pub tokenKind :: Text -> Kind {

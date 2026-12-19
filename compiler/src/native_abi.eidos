@@ -44,7 +44,7 @@ append :: Llvm.Context -> Record -> Ty.Type -> Result(Ir.Error, Record) {
             );
             Ok(
                 Record(
-                    fold(Array.append, fields, offsets),
+                    Items.concat(fields, offsets),
                     start + n,
                     match {
                         (true) => align,
@@ -76,9 +76,7 @@ record :: Llvm.Context -> Ty.Type -> Result(Ir.Error, Record) {
             (n) if (n == "bool" || n == "u8" || n == "i8") => Ok((1, Integer)),
             (n) if (n == "u16" || n == "i16") => Ok((2, Integer)),
             (n) if (n == "u32" || n == "i32") => Ok((4, Integer)),
-            (n) if (Array.any(x => x == n, ["u64", "i64", "usize", "isize", "Callback"])) => Ok(
-                (8, Integer)
-            ),
+            (n) if (Items.has(n, ["u64", "i64", "usize", "isize", "Callback"])) => Ok((8, Integer)),
             (_) => Err(Llvm.failure(0, Text.concat(["invalid C field ", Ty.render(t)]))),
         }(Ty.root(t))?;
         Ok(Record([(0, kind)], size, size))
@@ -173,7 +171,7 @@ classify :: Targets.Target -> bool -> bool -> Ty.Type -> Registers -> Record -> 
     (Targets.Windows, _, _, _, regs, Record(_, n, _)) => match {
         (true) => (regs, Direct([Text.concat(["i", show(n * 8)])])),
         (false) => (regs, Indirect(false)),
-    }(Array.any(x => x == n, [1, 2, 4, 8])),
+    }(Items.has(n, [1, 2, 4, 8])),
     (Targets.Arm, result, _, _, regs, Record(xs, n, _)) => (regs, arm(xs, n, result)),
     (Targets.Linux, true, _, _, Registers(i, f), Record(_, n, _)) if (n > 16) => (
         Registers(reduce(i), f),
@@ -265,6 +263,6 @@ pub parameters :: Signature -> Text {
             (_) => [],
         }(mode(r));
         groups := Array.mapIndexed(fn(i, x) { params(show(i), x) }, xs);
-        Text.join(", ", fold(Array.append, start, Array.flatMap(x => x, groups)))
+        Text.join(", ", Items.concat(start, Array.flatMap(x => x, groups)))
     },
 }

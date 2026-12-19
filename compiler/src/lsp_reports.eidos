@@ -12,7 +12,7 @@ add :: Reports -> Text -> Text -> Reports {
         match {
             (true) => Reports(items),
             (false) => Reports(Dict.insert(items, id, Array.append(old, item))),
-        }(Array.any(x => x == item, old))
+        }(Items.has(item, old))
     },
 }
 

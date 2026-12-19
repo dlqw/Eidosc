@@ -26,7 +26,7 @@ piece :: Catalog.World -> Part -> List(Part) -> (Text, List(Part)) {
     (_, Item(Value.Vector(xs)), rest) => sequence(rest, "Simd([", xs, "])"),
     (w, Item(Value.Tag(name, _)), rest) if (hidden(w, name)) => ("<opaque>", rest),
     (_, Item(Value.Tag(name, xs)), rest) => {
-        tag := Array.get(Array.reverse(Text.split(".", name)), 0) orelse name;
+        tag := Names.leaf(name);
         match {
             (true) => (tag, rest),
             (false) => sequence(rest, Text.concat([tag, "("]), xs, ")"),

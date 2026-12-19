@@ -71,7 +71,7 @@ fieldNames :: Array(Tree.Node) -> usize -> Array(Text) -> Result(Tree.Fault, ())
             match {
                 (true) => Err(Tree.Fault(Tree.start(item), "E001", "duplicate field name")),
                 (false) => fieldNames(fields, i + 1, Array.append(names, name)),
-            }(Array.any(n => n == name, names))
+            }(Items.has(name, names))
         },
     }(Array.get(fields, i)),
 }
@@ -109,7 +109,7 @@ unionBody :: Tree.Cursor -> Text -> Array(Tree.Node) -> Tree.Cursor -> Result(
             (0) => Err(Tree.failure(rest, "empty union")),
             (_) => {
                 variables := Tree.make(Tree.Parameter, p, open, "", params);
-                children := fold(Array.append, Array.append(attrs, variables), variants);
+                children := Items.concat(Array.append(attrs, variables), variants);
                 Ok((Tree.make(Tree.Union, first, rest, label, children), rest))
             },
         }(Array.size(variants))
@@ -149,7 +149,7 @@ protocolBody :: Tree.Cursor -> Text -> Array(Tree.Node) -> Tree.Cursor -> Result
         after := Tree.expect(open, "{")?;
         (items, rest) := methods(after, [])?;
         variable := Tree.make(Tree.Parameter, begin, close, Tree.value(param), [kind]);
-        children := fold(Array.append, Array.append(attrs, variable), items);
+        children := Items.concat(Array.append(attrs, variable), items);
         Ok((Tree.make(Tree.Protocol, first, rest, label, children), rest))
     },
 }
@@ -183,16 +183,14 @@ function :: Tree.Cursor -> Tree.Node -> Array(Tree.Node) -> bool -> Tree.Cursor 
                 (ty, after) := TypeSyntax.signature(body)?;
                 (requires, open) := TypeSyntax.constraints(after)?;
                 (branches, last) := ExprSyntax.arms(open)?;
-                Ok((true, fold(Array.append, [ty, requires], branches), last))
+                Ok((true, Items.concat([ty, requires], branches), last))
             },
         }(Tree.peek(body))?;
         match {
             (true) => Err(
                 Tree.Fault(Tree.start(name), "E003", "public functions require arrow signatures")
             ),
-            (false) => Ok(
-                (Tree.make(form, first, rest, label, fold(Array.append, attrs, items)), rest)
-            ),
+            (false) => Ok((Tree.make(form, first, rest, label, Items.concat(attrs, items)), rest)),
         }(exported && typed == false)
     },
 }
@@ -283,7 +281,7 @@ named :: Tree.Cursor -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
                             first,
                             rest,
                             label,
-                            fold(Array.append, items, Tree.parts(node))
+                            Items.concat(items, Tree.parts(node))
                         ),
                         rest
                     )

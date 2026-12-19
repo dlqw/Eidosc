@@ -244,7 +244,7 @@ rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.
                     },
                 }(proposed)
             },
-        }(Array.any(x => x == site, refs))
+        }(Items.has(site, refs))
     },
 }
 

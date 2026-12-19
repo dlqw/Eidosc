@@ -31,11 +31,7 @@ pub product :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text)
             },
             (None) => (code, "zeroinitializer", ""),
         }(tag);
-        fold(
-            insert(base, repr, path, vector),
-            (start, init),
-            Array.mapIndexed(fn(i, arg) { (i, arg) }, args)
-        )
+        fold(insert(base, repr, path, vector), (start, init), Items.indexed(args))
     },
 }
 
@@ -65,6 +61,10 @@ constant :: Llvm.Frame -> Llvm.Code -> usize -> Text -> usize -> Llvm.Code {
 // arrive from an external call. Nullary constructors have a static header.
 pub witness :: Ty.Type -> usize -> Text {
     (t, i) => Text.concat(["variant:", Adapters.key(t), ":", show(i)]),
+}
+
+pub caseLabel :: usize -> Tree.Node -> Text {
+    (i, _) => Text.concat(["    i32 ", show(i), ", label %case", show(i), "\n"]),
 }
 
 pub reachable :: Llvm.Context -> Llvm.Code -> Ty.Type -> usize -> Array(Ty.Type) -> bool {

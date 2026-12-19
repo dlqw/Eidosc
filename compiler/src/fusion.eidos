@@ -7,7 +7,7 @@ edge :: Ir.Edge -> Array(Ir.Operand) {
 uses :: Ir.End -> Array(Ir.Operand) {
     (Ir.Return(x)) => [x],
     (Ir.Jump(e)) => edge(e),
-    (Ir.Branch(_, v, a, b)) => fold(Array.append, Array.append(edge(a), v), edge(b)),
+    (Ir.Branch(_, v, a, b)) => Items.concat(Array.append(edge(a), v), edge(b)),
     (_) => [],
 }
 
@@ -76,7 +76,7 @@ consumer :: Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Option(
         source := Ir.reg(Array.get(args, n - 1)?);
         bounds := Dict.get(m, source)?;
         call := Ir.Callee(key, signature(true, sig, n)?, Ir.Ordinary);
-        values := fold(Array.append, Array.take(n - 1, args), bounds);
+        values := Items.concat(Array.take(n - 1, args), bounds);
         Some((source, r, Ir.Instruction(at, r, Ir.Direct(call), values, unused)))
     },
     (_, _) => None,

@@ -30,10 +30,6 @@ pub site :: Symbol -> Option((usize, usize)) {
     (Symbol(_, _, _, pos, _, _)) => pos,
 }
 
-pub short :: Text -> Text {
-    (s) => Array.get(Array.reverse(Text.split(".", s)), 0) orelse s,
-}
-
 pub integer :: Text -> Option(Text) {
     (name) if (
         (Text.startsWith("i", name) || Text.startsWith("u", name)) && Kind.builtin(name) == Some(

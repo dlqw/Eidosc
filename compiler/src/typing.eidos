@@ -163,7 +163,7 @@ pub effect :: State -> Ty.Type -> Tree.Node -> State {
 }
 
 pub obligations :: State -> Array(Ty.Bound) -> State {
-    (State(s, b, n, e, f), items) => State(s, fold(Array.append, b, items), n, e, f),
+    (State(s, b, n, e, f), items) => State(s, Items.concat(b, items), n, e, f),
 }
 
 pub literal :: State -> Tree.Node -> (State, Ty.Type) {
@@ -192,11 +192,7 @@ pub fixed :: Scope -> State -> Array(usize) {
             },
             Dict.values(locals)
         );
-        fold(
-            Array.append,
-            vars,
-            Array.flatMap(t => Ty.variables(resolve(state, t)), Dict.values(names))
-        )
+        Items.concat(vars, Array.flatMap(t => Ty.variables(resolve(state, t)), Dict.values(names)))
     },
 }
 

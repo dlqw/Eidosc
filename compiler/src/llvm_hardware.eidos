@@ -24,7 +24,7 @@ memory :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (false) => LlvmAbi.input(f, 1),
         }(read);
         size := Integers.width(t);
-        _ := Shape.ensure(0, "unsupported memory width", Array.any(x => x == size, [8, 16, 32, 64]))?;
+        _ := Shape.ensure(0, "unsupported memory width", Items.has(size, [8, 16, 32, 64]))?;
         repr := Text.concat(["i", show(size)]);
         align := show(size / 8);
         addr := Llvm.line(code, ["%p = inttoptr i64 %x to ptr"]);

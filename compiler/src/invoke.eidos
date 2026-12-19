@@ -18,7 +18,7 @@ dynamic :: Eval.Site -> Text -> Array(Value.Data) -> Result(
     (site, name, args) => match {
         (Value.Packed(v, Ir.Dictionary(_, _, slots))) => match {
             (Some((_, Ir.Callee(_, sig, Ir.Static(key))))) => Ok(
-                (key, sig, fold(Array.append, [v], Array.drop(1, args)))
+                (key, sig, Items.concat([v], Array.drop(1, args)))
             ),
             (_) => Err(Eval.fault(site, "missing dynamic method slot")),
         }(
@@ -70,7 +70,7 @@ enter :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Value.Data) -> Array(T
         Eval.fault(site, "invalid call boundary")
     ),
     (_, key, body, sig, values, types, args) => Ok(
-        Body(key, body, sig, types, fold(Array.append, values, args))
+        Body(key, body, sig, types, Items.concat(values, args))
     ),
 }
 

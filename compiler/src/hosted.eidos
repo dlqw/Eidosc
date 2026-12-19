@@ -11,16 +11,11 @@ pub adapt :: Targets.Target -> Text ->{IO} Result(Driver.Failure, ()) {
             (Targets.Windows) => ["__chkstk", "_fltused"],
             (_) => ["_start"],
         }(target);
-        symbols := fold(
-            Array.append,
+        symbols := Items.concat(
             reserved,
             ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"]
         );
-        aliases := fold(
-            Array.append,
-            map(rename, symbols),
-            ["--redefine-sym=eidos_host_main=main", rt]
-        );
+        aliases := Items.concat(map(rename, symbols), ["--redefine-sym=eidos_host_main=main", rt]);
         Driver.tool(objcopy, aliases)
     },
 }
@@ -56,7 +51,7 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
             (true) => Array.append(options, "-g"),
             (_) => options,
         }(debug);
-        Driver.tool(driver, fold(Array.append, fold(Array.append, base, files), switches))
+        Driver.tool(driver, Items.concat(Items.concat(base, files), switches))
     },
 }
 

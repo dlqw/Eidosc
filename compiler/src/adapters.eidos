@@ -161,7 +161,7 @@ unseal :: Array(Ty.Type) -> Ty.Type -> Array(Ty.Type) -> Option((Ty.Type, Table)
                 (m, _) => m,
             },
             Dict.empty(),
-            Array.mapIndexed(fn(i, n) { (i, n) }, names)
+            Items.indexed(names)
         );
         pairs := Array.filterMap(
             match {

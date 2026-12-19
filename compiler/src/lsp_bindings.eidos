@@ -27,7 +27,7 @@ pub visible :: Bindings -> usize -> usize -> Array(Local) {
             },
             ranges
         );
-        fold(Array.append, lexical, Dict.get(env, token) orelse [])
+        Items.concat(lexical, Dict.get(env, token) orelse [])
     },
 }
 

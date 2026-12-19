@@ -130,9 +130,9 @@ request :: Text -> Array(Text) -> Cache ->{IO} Result(
     (path, flags, cache) => {
         loaded := Project.load(
             path,
-            Array.any(s => s == "--locked", flags),
+            Items.has("--locked", flags),
             false,
-            Array.any(s => s == "--offline", flags)
+            Items.has("--offline", flags)
         );
         check(Result.mapError(Driver.Failure(1), loaded)?, cache)
     },
@@ -171,7 +171,7 @@ loop :: Text -> Array(Text) -> Cache ->{IO} Result(Driver.Failure, ()) {
                 report := match {
                     (true, Some(a), Some(b)) => Array.append(fields, ("elapsedNanos", show(b - a))),
                     (_, _, _) => fields,
-                }(Array.any(s => s == "--timings", flags), start, Clock.monotonicNanos());
+                }(Items.has("--timings", flags), start, Clock.monotonicNanos());
                 _ := Driver.output(Text.concat([Rpc.object(report), "\n"]))?;
                 loop(path, flags, next)
             },

@@ -36,10 +36,7 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
                 Array.drop(1, Tree.parts(node))
             ),
             (kind) if (
-                (kind == Tree.Variable || kind == Tree.MethodCall) && Array.any(
-                    x => x == name,
-                    locals
-                ) == false
+                (kind == Tree.Variable || kind == Tree.MethodCall) && Items.has(name, locals) == false
             ) => fold(references(locals), Array.append(edges, name), Tree.parts(node)),
             (_) => fold(references(locals), edges, Tree.parts(node)),
         }(Tree.form(node))
@@ -51,7 +48,9 @@ pub order :: Array(Library.Decl) -> Array(Array(Text)) {
         table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), decls);
         edges := Dict.mapValues(
             fn(_, d) {
-                Ty.unique(filter(Dict.contains(table), references([], [], Library.node(d))))
+                Items.sortedUnique(
+                    filter(Dict.contains(table), references([], [], Library.node(d)))
+                )
             },
             table
         );
@@ -140,11 +139,7 @@ propagationError :: Library.Decl -> Array(Typing.Fact) -> Solve.Solver -> Number
 }
 
 requirements :: (Definition, Typing.State) -> Array(Ty.Bound) {
-    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _))) => fold(
-        Array.append,
-        bs,
-        required
-    ),
+    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _))) => Items.concat(bs, required),
 }
 
 publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.State) -> Result(
@@ -176,7 +171,7 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
         next := Catalog.define(
             world,
             d,
-            Signatures.generalize(ty, fold(Array.append, bounds, map(Constraints.resolve(s), rows)))
+            Signatures.generalize(ty, Items.concat(bounds, map(Constraints.resolve(s), rows)))
         );
         resolved := Finalize.check(scope, s, node, ty, Ty.signature(node) != None, facts)?;
         Ok(

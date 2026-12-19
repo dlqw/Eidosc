@@ -230,11 +230,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
                 "  br label %push\npush:\n  %remaining = phi i64 [ %n, %fill ], [ %i, %push ]\n  %i = sub i64 %remaining, 1\n  %left = getelementptr ptr, ptr %a.items, i64 %i\n  %right = getelementptr ptr, ptr %b.items, i64 %i\n  %x = load ptr, ptr %left\n  %y = load ptr, ptr %right\n"
             ]
         );
-        children := fold(
-            containerField(repr, payload),
-            open,
-            Array.reverse(Array.mapIndexed(fn(i, x) { (i, x) }, args))
-        );
+        children := fold(containerField(repr, payload), open, Array.reverse(Items.indexed(args)));
         Ok(
             Llvm.emit(
                 children,
@@ -290,7 +286,7 @@ enqueue :: Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
 
 fields :: Llvm.Code -> Text -> usize -> Array(Ty.Type) -> Llvm.Code {
     (code, repr, n, ts) => {
-        rows := Array.reverse(Array.mapIndexed(fn(i, t) { (i, t) }, ts));
+        rows := Array.reverse(Items.indexed(ts));
         Llvm.line(fold(enqueue(repr, n), code, rows), ["ret i1 true"])
     },
 }
@@ -333,17 +329,13 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                     },
                     ["a", "b"]
                 );
-                labels := Array.mapIndexed(
-                    fn(i, v) { Text.concat(["    i32 ", show(i), ", label %case", show(i), "\n"]) },
-                    cases
-                );
                 start := Llvm.emit(
                     code,
                     [
                         Text.concat(load),
                         "  %same = icmp eq i32 %a.tag, %b.tag\n  br i1 %same, label %match, label %different\nmatch:\n",
                         "  switch i32 %a.tag, label %different [\n",
-                        Text.concat(labels),
+                        Text.concat(Array.mapIndexed(LlvmData.caseLabel, cases)),
                         "  ]\ndifferent:\n  ret i1 false\n"
                     ]
                 );
@@ -360,7 +352,7 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                             },
                         },
                         start,
-                        Array.mapIndexed(fn(i, v) { (i, v) }, cases)
+                        Items.indexed(cases)
                     )
                 )
             },

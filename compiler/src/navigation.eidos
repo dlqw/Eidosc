@@ -10,7 +10,7 @@ find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> LspFile.File -> usize -
     (usize, usize)
 ) {
     (idx, symbol, include, file, i, token) if (
-        LspParse.value(token) == LspSymbols.short(LspSymbols.key(symbol))
+        LspParse.value(token) == Names.leaf(LspSymbols.key(symbol))
     ) => {
         def := LspSymbols.resolve(idx, file, i)?;
         here := (LspFile.number(file), LspParse.start(token));
@@ -109,7 +109,7 @@ semantic :: LspSymbols.Index -> LspFile.File -> TokenState -> Tree.Word -> Token
                     (false) => "0",
                 }(Option.andThen(LspSymbols.site, symbol) == Some((LspFile.number(file), at)));
                 values := [show(line - row), show(dx), show(end - at), show(code), modifier];
-                TokenState(i + 1, line, unit, fold(Array.append, data, values))
+                TokenState(i + 1, line, unit, Items.concat(data, values))
             },
         }(classify(file, i, Tree.Word(Lexer.Id, key, at, end), symbol))
     },
@@ -126,7 +126,7 @@ hint :: LspSymbols.Index -> LspText.Doc -> (usize, usize) -> LspFile.Decl -> Opt
     (LspSymbols.Index(_, values, _), doc, (a, b), LspFile.Decl(name, 12, i, _, node)) if (
         Ty.signature(node) == None
     ) => {
-        at := i + Text.byteLength(LspSymbols.short(name));
+        at := i + Text.byteLength(Names.leaf(name));
         sig := LspSymbols.detail(Dict.get(values, name)?)?;
         match {
             (true) => Some(

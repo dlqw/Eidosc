@@ -49,7 +49,7 @@ collect :: Array(Text) -> Tree.Node -> Array(Text) {
 }
 
 pub names :: Tree.Node -> Array(Text) {
-    (node) => Ty.unique(collect([], node)),
+    (node) => Items.sortedUnique(collect([], node)),
 }
 
 pub fresh :: Eval.Invocation -> Eval.State -> Text {

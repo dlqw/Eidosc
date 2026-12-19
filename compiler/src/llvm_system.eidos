@@ -95,8 +95,8 @@ pub system :: LlvmAbi.Function -> Llvm.Code -> i32 -> Result(Ir.Error, Llvm.Code
 }
 
 pub handles :: Text -> bool {
-    (key) => Array.any(
-        n => n == key,
+    (key) => Items.has(
+        key,
         [
             "args",
             "Process.id",

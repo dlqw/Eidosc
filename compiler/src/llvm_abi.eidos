@@ -205,11 +205,7 @@ pub mapped :: Function -> Llvm.Code -> Text -> Text -> Array(Text) -> Result(Ir.
         t := error(f);
         repr := Llvm.ty(context(f), 0, t)?;
         fallback := show(tag(f, t, defaultKey)?);
-        (next, kind) := Array.tryFold(
-            status(f, value),
-            (code, fallback),
-            Array.mapIndexed(fn(i, k) { (i, k) }, labels)
-        )?;
+        (next, kind) := Array.tryFold(status(f, value), (code, fallback), Items.indexed(labels))?;
         reason := Llvm.line(
             next,
             ["%error = insertvalue ", repr, " zeroinitializer, i32 ", kind, ", 0"]

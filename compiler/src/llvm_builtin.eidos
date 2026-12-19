@@ -41,7 +41,7 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => match {
         ("lanes") => LlvmArrays.lanes(f, code),
         (key) if (key == "fold" || key == "#fold.range") => LlvmLoop.reduce(f, code),
-        (key) if (Array.any(x => key == x, ["#map_array", "#map.range", "filter", "#filter.range"])) => LlvmLoop.transform(
+        (key) if (Items.has(key, ["#map_array", "#map.range", "filter", "#filter.range"])) => LlvmLoop.transform(
             f,
             code
         ),
@@ -79,9 +79,9 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         ),
         ("load") => LlvmArrays.get(f, code),
         ("get") => LlvmArrays.get(f, code),
-        (s) if (
-            Array.any(x => x == s, ["#graph.wrap", "#graph.key", "#graph.unpack", "#graph.parts"])
-        ) => Ok(LlvmAbi.ret(f, code, "%x")),
+        (s) if (Items.has(s, ["#graph.wrap", "#graph.key", "#graph.unpack", "#graph.parts"])) => Ok(
+            LlvmAbi.ret(f, code, "%x")
+        ),
         ("#graph.emptyArray") => {
             (next, alloc) := Llvm.require(
                 code,
@@ -151,10 +151,7 @@ body :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             ),
             (_) if (Text.startsWith("Int.", key)) => LlvmInteger.emit(f, code),
             (_) if (Library.numeric(key)) => LlvmNumeric.emit(f, code),
-            (_) if (Array.any(x => x == key, ["show", "print", "println", "trace"])) => display(
-                f,
-                code
-            ),
+            (_) if (Items.has(key, ["show", "print", "println", "trace"])) => display(f, code),
             (_) if (LlvmSystem.action(key) != None) => LlvmSystem.system(
                 f,
                 code,

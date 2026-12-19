@@ -186,7 +186,7 @@ closure :: Emit.Context -> Dict.Map(Text, usize) -> Emit.State -> Tree.Node -> R
     (ctx, env, s, node) => {
         at := Tree.start(node);
         key := Text.concat([Emit.name(ctx), "$lambda", show(at), "_", show(Tree.end(node))]);
-        names := Array.sort(Ty.unique(filter(Dict.contains(env), Groups.references([], [], node))));
+        names := Items.sortedUnique(filter(Dict.contains(env), Groups.references([], [], node)));
         regs := Array.filterMap(Dict.get(env), names);
         sig := Emit.ty(ctx, node);
         captures := Array.zip(names, map(Emit.typeOf(s), regs));

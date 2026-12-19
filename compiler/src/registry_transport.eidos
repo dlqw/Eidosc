@@ -23,15 +23,15 @@ secure :: Text -> Text -> bool -> usize ->{IO} Result(Text, Text) {
             "%{response_code}"
         ];
         proxy := match {
-            (true) => fold(Array.append, common, ["--noproxy", "*"]),
+            (true) => Items.concat(common, ["--noproxy", "*"]),
             (false) => common,
         }(local);
         trust := Result.mapError(show, Env.lookup("EIDOS_REGISTRY_CA_FILE"))?;
         args := match {
-            (Some(file)) => fold(Array.append, proxy, ["--cacert", file]),
+            (Some(file)) => Items.concat(proxy, ["--cacert", file]),
             (None) => proxy,
         }(trust);
-        response := Artifact.capture(tool, fold(Array.append, args, ["--url", url]), status);
+        response := Artifact.capture(tool, Items.concat(args, ["--url", url]), status);
         match {
             (Ok("200")) => RegistryFiles.read(path, limit),
             (Ok(code)) => Err(Text.concat(["HTTP ", code])),

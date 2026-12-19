@@ -58,7 +58,7 @@ pub tag :: Context -> usize -> Ty.Type -> Text -> Result(Ir.Error, usize) {
                     match {
                         ((_, n)) => n == key,
                     },
-                    Array.mapIndexed(fn(i, n) { (i, n) }, names)
+                    Items.indexed(names)
                 )
             )
         )
@@ -82,10 +82,7 @@ stored :: Context -> Adapters.Table -> Ty.Type -> Array((Ty.Type, Array(Ty.Type)
             match {
                 ((arrow, _)) => {
                     ids := Ty.variables(arrow);
-                    Array.isEmpty(Solve.diff(ids, vars)) && Array.any(
-                        x => Array.any(y => x == y, params),
-                        ids
-                    )
+                    Items.subset(ids, vars) && Items.overlap(ids, params)
                 },
             },
             Adapters.entries(table)
@@ -190,7 +187,7 @@ pub payload :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
             },
             Layout.variants(d)
         );
-        Ok(Ty.Tuple(fold(Array.append, [Ty.Name("i32")], cases)))
+        Ok(Ty.Tuple(Items.concat([Ty.Name("i32")], cases)))
     },
 }
 

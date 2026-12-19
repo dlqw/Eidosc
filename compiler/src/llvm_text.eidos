@@ -268,7 +268,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     ")"
                 ]
             );
-            LlvmAbi.close(f, call, "%r", Array.mapIndexed(fn(i, t) { i }, LlvmAbi.keys(f)))
+            LlvmAbi.close(f, call, "%r", Items.indices(LlvmAbi.keys(f)))
         },
     }(LlvmAbi.name(f)),
 }

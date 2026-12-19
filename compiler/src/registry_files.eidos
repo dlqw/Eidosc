@@ -34,7 +34,7 @@ escape :: Array(u8) -> u8 -> Array(u8) {
                 digits := Text.bytes("0123456789abcdef");
                 hi := Array.get(digits, Int.wrapCast(c / 16)) orelse 48;
                 lo := Array.get(digits, Int.wrapCast(c % 16)) orelse 48;
-                fold(Array.append, out, [92, 117, 48, 48, hi, lo])
+                Items.concat(out, [92, 117, 48, 48, hi, lo])
             },
         }(short)
     },
@@ -116,14 +116,10 @@ pub inputs :: Manifest.Data -> Result(Text, Array(Text)) {
         Location.error(name, "remote packages cannot use path dependencies")
     ),
     (Manifest.Data(_, _, entry, _, modules, resources, _)) => {
-        all := fold(
-            Array.append,
-            ["Eidos.toml", entry],
-            map(file, fold(Array.append, modules, resources))
-        );
+        all := Items.concat(["Eidos.toml", entry], map(file, Items.concat(modules, resources)));
         match {
             (Some(path)) => Err(Text.concat(["invalid registry input ", path])),
-            (None) => Ok(Set.toArray(fold(Set.insert, Set.empty(), all))),
+            (None) => Ok(Items.sortedUnique(all)),
         }(Array.find(path => Array.any(invalidPart, Text.split("/", path)), all))
     },
 }

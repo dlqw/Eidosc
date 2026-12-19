@@ -37,7 +37,7 @@ parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
             (Ok(node)) => {
                 _ := Driver.output(Text.concat([Tree.dump(node), "\n"]))?;
                 errors := match {
-                    (true) => fold(Array.append, faults, Recovery.errors(node)),
+                    (true) => Items.concat(faults, Recovery.errors(node)),
                     (false) => [],
                 }(recover);
                 match {
@@ -147,16 +147,16 @@ profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
 project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (cmd, args) => {
         (flags, paths) := Array.partition(Text.startsWith("--"), args);
-        unsupported := Array.find(s => Array.any(x => s == x, options(cmd)) == false, flags);
+        unsupported := Array.find(s => Items.has(s, options(cmd)) == false, flags);
         valid := unsupported == None;
         match {
-            (true, 1) if (Array.any(s => s == "--incremental", flags)) => Incremental.serve(
+            (true, 1) if (Items.has("--incremental", flags)) => Incremental.serve(
                 Array.get(paths, 0) orelse "",
                 flags
             ),
             (true, 1) => {
-                locked := Array.any(s => s == "--locked", flags);
-                timed := Array.any(s => s == "--timings", flags);
+                locked := Items.has("--locked", flags);
+                timed := Items.has("--timings", flags);
                 start := match {
                     (true) => clock(),
                     (false) => Ok(0),
@@ -167,7 +167,7 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                         Array.get(paths, 0) orelse "",
                         locked,
                         cmd == "lock",
-                        Array.any(s => s == "--offline", flags)
+                        Items.has("--offline", flags)
                     )
                 )?;
                 match {
@@ -193,8 +193,8 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                     ("ir") => Driver.output(
                         Dump.ir(
                             Resolve.project(loaded)?,
-                            Array.any(s => s == "--no-node-reuse", flags) == false,
-                            Array.any(s => s == "--explain-ownership", flags)
+                            Items.has("--no-node-reuse", flags) == false,
+                            Items.has("--explain-ownership", flags)
                         )?
                     ),
                     (_) => Driver.output(Project.dependencies(loaded)),
@@ -290,7 +290,7 @@ main :: () {
         (Some("emit")) => match {
             (Ok(status)) => Process.status(status),
             (Err(error)) => Driver.finish(Err(error)),
-        }(Build.command(false, fold(Array.append, ["--emit", "llvm"], Array.drop(1, arguments)))),
+        }(Build.command(false, Items.concat(["--emit", "llvm"], Array.drop(1, arguments)))),
         (Some(cmd)) if (cmd == "build" || cmd == "run") => match {
             (Ok(status)) => Process.status(status),
             (Err(error)) => Driver.finish(Err(error)),

@@ -275,11 +275,7 @@ outgoing :: Ir.Body -> Set.Set(usize) -> Ir.End -> Ir.End {
 remove :: Array(usize) -> Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body) {
     (order, erasable, body) => {
         scheduled := Ownership.ordered(body, order)?;
-        dropped := fold(
-            Set.insert,
-            Set.empty(),
-            Array.flatMap(dead, Array.drop(1, Ir.blocks(scheduled)))
-        );
+        dropped := Items.set(Array.flatMap(dead, Array.drop(1, Ir.blocks(scheduled))));
         match {
             (true) => Ok(scheduled),
             (false) => {

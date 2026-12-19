@@ -31,7 +31,7 @@ select :: Context -> usize -> State -> Ir.Operand -> Ty.Type -> Result(
                     match {
                         ((_, x)) => Adapters.slotKey(t, x) == key,
                     },
-                    Array.mapIndexed(fn(i, x) { (i, x) }, slots)
+                    Items.indexed(slots)
                 );
                 (i, _) := Option.toResult(
                     Ir.Invalid(
@@ -150,9 +150,9 @@ table :: Context -> State -> Ir.Instruction -> Result(Ir.Error, State) {
             (Ir.Apply, Some(slots)) => {
                 src := Ir.ty(b, Llvm.arg(args, 0));
                 match {
-                    (Some(candidate)) if (
-                        Array.any(x => candidate == x, RankNeeds.entries(needs, src))
-                    ) => Some(candidate),
+                    (Some(candidate)) if (Items.has(candidate, RankNeeds.entries(needs, src))) => Some(
+                        candidate
+                    ),
                     (_) => None,
                 }(RankPrefix.entry(src, slots))
             },

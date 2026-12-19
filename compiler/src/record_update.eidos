@@ -46,7 +46,7 @@ pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
             },
             edits
         )?;
-        changed := fold(Set.insert, Set.empty(), map(Tree.value, edits));
+        changed := Items.set(map(Tree.value, edits));
         key := fn(i, f) {
             match {
                 (true) => Text.concat(["#new.", Tree.value(f)]),
@@ -70,15 +70,15 @@ pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         );
         make := site(node, 0);
         pattern := make(Tree.Constructor, tag, original);
-        args := make(Tree.ArgumentList, "", fold(Array.append, [pattern], replacements));
+        args := make(Tree.ArgumentList, "", Items.concat([pattern], replacements));
         ctor := make(Tree.Variable, tag, []);
-        result := make(Tree.Call, "", fold(Array.append, [ctor], values));
+        result := make(Tree.Call, "", Items.concat([ctor], values));
         body := make(Tree.Lambda, "", [make(Tree.Branch, "", [args, result])]);
         source := "#record";
         local := make(Tree.Bind, source, []);
         read := site(node, Array.size(fields) + 1, Tree.Variable, source, []);
         inputs := map(e => Kind.child(e, 0), edits);
-        call := site(node, 1, Tree.Call, "", fold(Array.append, [body, read], inputs));
+        call := site(node, 1, Tree.Call, "", Items.concat([body, read], inputs));
         inner := Typing.define(scope, source, Typing.Mono(ty));
         (next, actual) := Infer.value(inner, Typing.fact(first, local, ty), call)?;
         checked := Typing.unify(scope, node, next, ty, actual)?;

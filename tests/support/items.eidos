@@ -1,0 +1,43 @@
+ids :: () -> Array(usize) { () => [3, 1, 3, 0] }
+
+main :: () {
+    a := Ty.Name("a");
+    b := Ty.Name("b");
+    xs := [b, a, b, a];
+    s := "a\r\n😀\rb\n";
+    starts := Source.starts(Text.bytes(s));
+    words := [Tree.Word(Lexer.Id, "a", 1, 2), Tree.Word(Lexer.Id, "b", 4, 5)];
+    [
+        Items.has(a, xs),
+        Items.diff(xs, [a]) == [b, b],
+        Items.diff(xs, []) == xs,
+        Items.intersect(xs, [a, b, b]) == xs,
+        Items.subset(xs, [a, b]),
+        Items.subset([], xs),
+        Items.subset(xs, [a]) == false,
+        Items.overlap(xs, [b]),
+        Items.overlap(xs, []) == false,
+        Items.sortedUnique(["z", "b", "a", "b"]) == ["a", "b", "z"],
+        Items.sortedUnique(ids()) == [0, 1, 3],
+        Items.sortedUnique(Items.indices(Items.diff(xs, xs))) == [],
+        Items.indexed([b, a]) == [(0, b), (1, a)],
+        Items.indices(xs) == [0, 1, 2, 3],
+        Items.concat([b, a], Items.concat([b], [a])) == xs,
+        Items.concat([], xs) == xs,
+        Items.concat(xs, []) == xs,
+        Names.leaf("A.B.value") == "value",
+        Names.leaf("value") == "value",
+        starts == [0, 3, 8, 10],
+        Source.starts([]) == [0],
+        Source.lineIndex(starts, 2) == 0,
+        Source.lineIndex(starts, 3) == 1,
+        Source.lineIndex(starts, 10) == 3,
+        Source.position(Source.fromText("x", s), 7) == (2, 2),
+        LspText.at(LspText.index(s), 7) == (1, 2),
+        Source.wordEnd(Text.bytes("_a2.b"), 0) == 3,
+        LspParse.seek([], 0) == 0,
+        LspParse.seek(words, 1) == 0,
+        LspParse.seek(words, 3) == 1,
+        LspParse.seek(words, 5) == 2
+    ]
+}

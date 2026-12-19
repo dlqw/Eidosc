@@ -67,7 +67,7 @@ pub moduleName :: File -> usize -> Text {
 
 pub span :: File -> usize -> Text {
     (file, at) => match {
-        (LspText.Doc(_, bytes, _)) => LspText.range(doc(file), at, LspParse.wordEnd(bytes, at)),
+        (LspText.Doc(_, bytes, _)) => LspText.range(doc(file), at, Source.wordEnd(bytes, at)),
     }(doc(file)),
 }
 

@@ -23,8 +23,8 @@ intrinsic :: Text -> bool {
     (n) => Array.any(
         prefix => Text.startsWith(prefix, n),
         ["Cpu.", "IoPort.", "Mmio.", "Memory.rawRead", "Memory.rawWrite"]
-    ) || Array.any(
-        x => n == x,
+    ) || Items.has(
+        n,
         [
             "splat",
             "load",

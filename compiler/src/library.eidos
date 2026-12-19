@@ -123,8 +123,8 @@ loadFile :: Location.Root -> Origin -> Array(Decl) -> Text ->{IO} Result(
 }
 
 privateBuiltin :: Text -> bool {
-    (name) => Text.startsWith("Memory.raw", name) || Array.any(
-        s => s == name,
+    (name) => Text.startsWith("Memory.raw", name) || Items.has(
+        name,
         [
             "File.rawReplace",
             "File.rawPrepareEdit",
@@ -281,11 +281,7 @@ pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
             [],
             Project.Unit("Callback", "", 0, Source.read(callbackPath)?, [])
         )?;
-        scoped := fold(
-            Array.append,
-            macros,
-            filter(d => Tree.form(node(d)) == Tree.Function, callbacks)
-        );
+        scoped := Items.concat(macros, filter(d => Tree.form(node(d)) == Tree.Function, callbacks));
         graphPath := Result.mapError(Driver.Failure(1), Location.join(root, "stdlib/graph.eidos"))?;
         graph := parse(Standard, scoped, Project.Unit("#graph", "", 0, Source.read(graphPath)?, []))?;
         defaults := Array.tryFold(intrinsic(Arithmetic), graph, arithmetic())?;

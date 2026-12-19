@@ -123,7 +123,7 @@ operator :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                     (_) if (op == "&&" || op == "||") => Ok(
                         (Typing.unify(scope, node, next, Ty.Name("bool"), t)?, t)
                     ),
-                    (_) if (Array.any(x => x == op, ["==", "!=", "<", ">", "<=", ">="])) => match {
+                    (_) if (Items.has(op, ["==", "!=", "<", ">", "<=", ">="])) => match {
                         (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), n)) => Ok(
                             (next, Ty.Apply(Ty.Name("Mask"), n))
                         ),
@@ -250,8 +250,7 @@ argument :: Typing.Scope -> Tree.Node -> Call -> Tree.Node -> Result(Driver.Fail
         match {
             (Ty.Forall(_, _)) => {
                 checked := Typing.numbers(scope, index, next)?;
-                protected := fold(
-                    Array.append,
+                protected := Items.concat(
                     Typing.fixed(scope, checked),
                     Ty.variables(Typing.resolve(checked, Ty.Tuple([out, effect])))
                 );
@@ -349,7 +348,7 @@ annotate :: Typing.Scope -> Tree.Node -> Typing.State -> (Typing.State, Ty.Type)
 // Every name projected from one pure binding sees the same environment.
 // A shared requirement belongs to each projection that depends on it.
 affected :: Array(usize) -> Ty.Bound -> bool {
-    (vars, b) => Array.any(i => Array.any(j => i == j, vars), Ty.variables(Ty.subject(b))),
+    (vars, b) => Items.overlap(Ty.variables(Ty.subject(b)), vars),
 }
 
 project :: Solve.Solver -> Array(usize) -> Array(Ty.Bound) -> (Typing.Scope, Array(usize)) -> Tree.Node -> (
@@ -359,13 +358,13 @@ project :: Solve.Solver -> Array(usize) -> Array(Ty.Bound) -> (Typing.Scope, Arr
     (s, fixed, needs, (scope, all), node) => match {
         (Tree.Bind, Some(Typing.Mono(t))) => {
             ty := Solve.resolve(s, t);
-            vars := Solve.diff(Ty.variables(ty), fixed);
+            vars := Items.diff(Ty.variables(ty), fixed);
             match {
                 (true) => (scope, all),
                 (false) => {
                     local := filter(affected(vars), needs);
                     binding := Typing.Poly(Catalog.Scheme(ty, local), fixed);
-                    (Typing.define(scope, Tree.value(node), binding), fold(Array.append, all, vars))
+                    (Typing.define(scope, Tree.value(node), binding), Items.concat(all, vars))
                 },
             }(Array.isEmpty(vars))
         },
@@ -391,8 +390,7 @@ generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> (usiz
         match {
             (false) => (inner, state),
             (true) => {
-                fixed := fold(
-                    Array.append,
+                fixed := Items.concat(
                     Typing.fixed(outer, state),
                     Array.flatMap(
                         match {
@@ -404,7 +402,7 @@ generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> (usiz
                 required := map(Constraints.resolve(s), Array.drop(b, bs));
                 (scope, vars) := project(s, fixed, required, (inner, []), pattern);
                 shared := filter(x => affected(vars, x) == false, required);
-                (scope, Typing.State(s, fold(Array.append, Array.take(b, bs), shared), nums, e, f))
+                (scope, Typing.State(s, Items.concat(Array.take(b, bs), shared), nums, e, f))
             },
         }(effects == Ty.pure())
     },
@@ -526,7 +524,7 @@ effectError :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -
             match {
                 ((t, _)) => {
                     (labels, _) := Ty.effects(Typing.resolve(state, t));
-                    Array.isEmpty(Solve.diff(labels, allowed)) == false
+                    Items.subset(labels, allowed) == false
                 },
             },
             sites(state)
@@ -573,9 +571,9 @@ inferEffects :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> bool -> 
                 node,
                 state,
                 target,
-                Ty.row(labels, Solve.diff(tails, [target]))
+                Ty.row(labels, Items.diff(tails, [target]))
             ),
-            (_) if (Array.isEmpty(Solve.diff(labels, allowed)) == false) => Err(
+            (_) if (Items.subset(labels, allowed) == false) => Err(
                 effectError(scope, node, state, actual, target, allowed)
             ),
             (_) => Array.tryFold(
@@ -702,7 +700,7 @@ intrinsic :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
                 env := Dict.insert(Dict.empty(), param, t);
                 all := Array.flatMap(Ty.requires, Catalog.methods(p));
                 needs := map(b => Ty.condition(name, t, Ty.mapBound(Ty.substitute(env), b)), all);
-                obligations := fold(Array.append, [Ty.Bound(name, t)], needs);
+                obligations := Items.concat([Ty.Bound(name, t)], needs);
                 Ok((Typing.obligations(next, obligations), Ty.applied("dyn", [Ty.Name(name)])))
             },
         }(Instances.protocolDecl(world, name))

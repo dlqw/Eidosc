@@ -32,10 +32,6 @@ validAlias :: Text -> bool {
     },
 }
 
-among :: Text -> Array(Text) -> bool {
-    (s, xs) => Array.any(x => x == s, xs),
-}
-
 allowed :: bool -> Array(Text) -> Toml.Value -> bool {
     (lock, key, value) => {
         table := Array.get(key, 0) orelse "";
@@ -44,22 +40,22 @@ allowed :: bool -> Array(Text) -> Toml.Value -> bool {
         match {
             (true, "format", 1, Toml.IntegerValue(_)) => true,
             (true, "packages", 1, Toml.TableArray(_)) => true,
-            (true, "packages", 3, Toml.StringValue(_)) => among(
+            (true, "packages", 3, Toml.StringValue(_)) => Items.has(
                 sub,
                 ["module", "package", "version", "checksum", "source"]
             ),
-            (false, _, 1, Toml.Table) => among(
+            (false, _, 1, Toml.Table) => Items.has(
                 table,
                 ["package", "modules", "dependencies", "resources"]
             ),
-            (false, "package", 2, Toml.StringValue(_)) => among(
+            (false, "package", 2, Toml.StringValue(_)) => Items.has(
                 field,
                 ["name", "version", "entry", "registry"]
             ),
             (false, "modules", 2, Toml.StringValue(_)) => true,
             (false, "resources", 2, Toml.StringValue(_)) => true,
             (false, "dependencies", 2, Toml.Table) => true,
-            (false, "dependencies", 3, Toml.StringValue(_)) => among(
+            (false, "dependencies", 3, Toml.StringValue(_)) => Items.has(
                 sub,
                 ["path", "package", "version"]
             ),
@@ -96,15 +92,8 @@ keys :: Array(Toml.Field) -> Text -> Array(Text) {
             },
             items
         );
-        // groupBy preserves first appearance, but the seed hashes map keys in lexical order.
-        Array.sort(
-            map(
-                match {
-                    ((s, _)) => s,
-                },
-                Array.groupBy(x => x, names)
-            )
-        )
+        // The seed hashes map keys in lexical order.
+        Items.sortedUnique(names)
     },
 }
 
@@ -138,8 +127,8 @@ pub parse :: Text -> Result(Text, Data) {
         modules := keys(items, "modules");
         deps := keys(items, "dependencies");
         invalid := Array.find(
-            s => validAlias(s) == false || (among(s, modules) && among(s, deps)),
-            fold(Array.append, modules, deps)
+            s => validAlias(s) == false || (Items.has(s, modules) && Items.has(s, deps)),
+            Items.concat(modules, deps)
         );
         match {
             (_) if (validName(name) == false) => Err("invalid package name"),

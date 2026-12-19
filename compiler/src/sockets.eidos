@@ -13,8 +13,8 @@ pub operationName :: Text -> Text {
 }
 
 pub handles :: Text -> bool {
-    (name) => Text.startsWith("Net.", name) && Array.any(
-        x => x == name,
+    (name) => Text.startsWith("Net.", name) && Items.has(
+        name,
         [
             "Net.withTcp",
             "Net.withListener",

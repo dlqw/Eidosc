@@ -18,7 +18,7 @@ dependencies :: Library.Decl -> Array(Text) {
 @tailrec
 closed :: Set.Set(Text) -> Array(Library.Decl) -> Array(Library.Decl) {
     (keys, items) => {
-        active := fold(Set.insert, Set.empty(), map(Library.key, items));
+        active := Items.set(map(Library.key, items));
         next := filter(
             fn(d) {
                 deps := Groups.references([], [], Library.node(d));
@@ -79,7 +79,7 @@ build :: Stage.Base -> Names.Index -> Expand.Pass -> Set.Set(Text) -> Array(Libr
         match {
             (true) => Ok((updated, m, entries)),
             (false) => {
-                ready := fold(Set.insert, Set.empty(), map(Library.key, prepared));
+                ready := Items.set(map(Library.key, prepared));
                 engine := Expand.Engine(index, m, Ir.world(m));
                 (next, expanded, changed) := Array.tryFold(
                     layer(engine, ready),
@@ -114,7 +114,7 @@ compile :: Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry)
         Stage.start(Resolve.Program(index, decls, pass))?,
         index,
         pass,
-        fold(Set.insert, Set.empty(), map(Library.key, items)),
+        Items.set(map(Library.key, items)),
         items,
         Expand.empty(),
         previous
@@ -254,7 +254,7 @@ pub connect :: LibraryStage -> Resolve.Program -> Result(Driver.Failure, (Expand
                 }(compatible(index, decls, original));
                 (_, local, _) := compile(
                     Resolve.Program(index, decls, Expand.Inactive),
-                    fold(Array.append, ready, user),
+                    Items.concat(ready, user),
                     previous
                 )?;
                 Ok((local, Dict.size(previous)))

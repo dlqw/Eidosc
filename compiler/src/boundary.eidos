@@ -11,9 +11,9 @@ pub args :: Tree.Node -> Text -> Array(Text) {
 }
 
 record :: Catalog.World -> Array(Text) -> Ty.Type -> bool {
-    (world, seen, Ty.Name(name)) if (Array.any(x => x == name, seen) == false) => match {
-        (None) => Array.any(
-            n => n == name,
+    (world, seen, Ty.Name(name)) if (Items.has(name, seen) == false) => match {
+        (None) => Items.has(
+            name,
             [
                 "bool",
                 "i8",
@@ -125,7 +125,7 @@ native :: Tree.Node -> Ty.Type -> Result(Text, ()) {
                 Catalog.has(node, "linkAddress") && Array.size(args(node, "linkAddress")) != 1
             ) => Err("expected @linkAddress(symbol)"),
             (true) if (Catalog.has(node, "utf8z") || Catalog.has(node, "utf16z")) => {
-                literals := fold(Array.append, args(node, "utf8z"), args(node, "utf16z"));
+                literals := Items.concat(args(node, "utf8z"), args(node, "utf16z"));
                 match {
                     (1, Some(s)) if (validString(Text.bytes(s), 0)) => Ok("() ->{IO} usize"),
                     (_, _) => Err("native strings require one literal without interior NUL"),

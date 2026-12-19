@@ -73,7 +73,7 @@ pub order :: Dict.Map(Text, Array(Text)) -> Array(Array(Text)) {
 
 pub index :: Dict.Map(Text, Array(Text)) -> Dict.Map(Text, usize) {
     (graph) => {
-        numbered := Array.mapIndexed(fn(i, keys) { (i, keys) }, order(graph));
+        numbered := Items.indexed(order(graph));
         fold(
             match {
                 (table, (i, keys)) => fold(fn(m, k) { Dict.insert(m, k, i) }, table, keys),

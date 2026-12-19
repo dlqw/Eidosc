@@ -62,9 +62,7 @@ suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
                             false
                         )
                     ),
-                    (None) if (
-                        closing(want) || Array.any(x => x == want, [";", ",", "=>", "::", "=", ":"])
-                    ) => {
+                    (None) if (closing(want) || Items.has(want, [";", ",", "=>", "::", "=", ":"])) => {
                         start := LspParse.end(before?);
                         auto := want == ";" || (rest == "" && closing(want));
                         Some(Fix(start, start, want, Text.concat(["Insert missing ", want]), auto))
@@ -161,7 +159,7 @@ quick :: LspText.Doc -> LspParse.Syntax -> (usize, usize) -> Tree.Fault -> Optio
     (LspText.Doc(s, bytes, _), syntax, (a, b), Tree.Fault(i, code, msg)) => {
         fix := suggest(s, LspParse.words(syntax), Tree.Fault(i, code, msg))?;
         match {
-            (Fix(start, _, _, _, _)) if (a <= LspParse.wordEnd(bytes, i) && (i <= b || start <= b)) => better(
+            (Fix(start, _, _, _, _)) if (a <= Source.wordEnd(bytes, i) && (i <= b || start <= b)) => better(
                 s,
                 i,
                 Array.size(LspParse.errors(syntax)),
@@ -187,7 +185,7 @@ unique :: Array(Text) -> Text -> Array(Text) {
     (items, item) => match {
         (true) => items,
         (false) => Array.append(items, item),
-    }(Array.any(x => x == item, items)),
+    }(Items.has(item, items)),
 }
 
 pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(Text, Text) {
@@ -207,7 +205,7 @@ pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(T
                 syntax := LspParse.recover(src);
                 edits := match {
                     (true) => {
-                        errors := fold(Array.append, [error], LspParse.errors(syntax));
+                        errors := Items.concat([error], LspParse.errors(syntax));
                         map(
                             action(docs, id, doc, "quickfix"),
                             Array.filterMap(quick(doc, syntax, span), errors)

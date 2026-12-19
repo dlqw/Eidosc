@@ -26,7 +26,7 @@ children :: Catalog.World -> Text -> Library.Decl -> Array(Text) {
     (world, _, d) => {
         fields := Array.flatMap(Tree.parts, variants(d));
         refs := Array.flatMap(x => names(Ty.fromNode(Kind.child(x, 0))), fields);
-        Ty.unique(filter(x => Catalog.data(world, x) != None, refs))
+        Items.sortedUnique(filter(x => Catalog.data(world, x) != None, refs))
     },
 }
 
@@ -36,7 +36,7 @@ cycles :: Dict.Map(Text, Array(Text)) -> Set.Set(Text) -> Array(Text) -> Set.Set
         match {
             (true) => fold(Set.insert, seen, group),
             (false) => seen,
-        }(Array.size(group) > 1 || Array.any(x => x == key, Dict.get(graph, key) orelse []))
+        }(Array.size(group) > 1 || Items.has(key, Dict.get(graph, key) orelse []))
     },
 }
 
@@ -57,10 +57,7 @@ pub recursive :: Context -> Ty.Type -> bool {
 }
 
 pub managed :: Context -> Ty.Type -> bool {
-    (ctx, t) => recursive(ctx, t) || Array.any(
-        n => n == Ty.root(t),
-        ["Text", "Array", "Async.Shared"]
-    ),
+    (ctx, t) => recursive(ctx, t) || Items.has(Ty.root(t), ["Text", "Array", "Async.Shared"]),
 }
 
 pub payload :: Library.Decl -> Ty.Type -> Array(Ty.Type) {
@@ -98,10 +95,7 @@ resolve :: Context -> usize -> Ty.Type -> Kind {
     (_, n, t) if (n > 128) => Abstract(t),
     (ctx, _, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Product([Pointer, Pointer]),
     (ctx, _, t) if (
-        managed(ctx, t) || Array.any(
-            k => k == Ty.root(t),
-            ["Builder", "File.Reader", "File.Writer"]
-        )
+        managed(ctx, t) || Items.has(Ty.root(t), ["Builder", "File.Reader", "File.Writer"])
     ) => Pointer,
     (ctx, n, Ty.Tuple(fields)) => Product(map(resolve(ctx, n + 1), fields)),
     (_, _, Ty.Name("bool")) => Integer("1"),
@@ -124,7 +118,7 @@ resolve :: Context -> usize -> Ty.Type -> Kind {
             Product(map(resolve(ctx, n + 1), Constraints.fields(d, t, v)))
         },
         (Some(d)) => Product(
-            map(resolve(ctx, n + 1), fold(Array.append, [Ty.Name("i32")], payload(d, t)))
+            map(resolve(ctx, n + 1), Items.concat([Ty.Name("i32")], payload(d, t)))
         ),
     }(Catalog.data(world(ctx), Ty.root(t))),
 }

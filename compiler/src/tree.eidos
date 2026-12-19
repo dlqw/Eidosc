@@ -271,7 +271,7 @@ pub identifier :: Cursor -> Result(Fault, (Node, Cursor)) {
         match {
             (true) => Err(failure(p, "reserved word cannot be an identifier")),
             (false) => Ok((leaf(Name, p), advance(p))),
-        }(Array.any(x => x == s, reserved))
+        }(Items.has(s, reserved))
     },
 }
 

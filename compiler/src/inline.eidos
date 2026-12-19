@@ -84,7 +84,7 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
         rest := Ir.Block([r], [], Array.drop(j + 1, Ir.code(old)), Ir.end(old));
         first := Option.toResult(before, Array.replace(bs, i, prefix))?;
         expanded := Array.append(
-            fold(Array.append, first, Array.mapIndexed(block(s), Ir.blocks(child))),
+            Items.concat(first, Array.mapIndexed(block(s), Ir.blocks(child))),
             rest
         );
         ss := fold(Set.insert, schemes, map(reg(s), Set.toArray(Ir.schemes(child))));
@@ -127,11 +127,11 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
                 sig,
                 n,
                 out,
-                fold(Array.append, ts, Ir.types(child)),
+                Items.concat(ts, Ir.types(child)),
                 expanded,
                 ss,
                 tails,
-                fold(Array.append, moved, nested)
+                Items.concat(moved, nested)
             )
         )
     },

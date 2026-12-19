@@ -172,9 +172,9 @@ publish :: Array(usize) -> Array(Ty.Bound) -> bool -> Array(Ty.Bound) -> Ty.Boun
     (_, premises, _, output, b) if (Array.any(x => implies(Ty.plain(x), Ty.plain(b)), premises)) => Ok(
         output
     ),
-    (params, _, _, _, b) if (
-        Array.any(i => Array.any(x => x == i, params) == false, Ty.variables(Ty.target(b)))
-    ) => Err(Solve.Error("E303", Text.concat(["ambiguous ", Ty.describe(b)]))),
+    (params, _, _, _, b) if (Items.subset(Ty.variables(Ty.target(b)), params) == false) => Err(
+        Solve.Error("E303", Text.concat(["ambiguous ", Ty.describe(b)]))
+    ),
     (_, premises, true, _, b) if (known(premises, b) == false) => Err(
         Solve.Error("E303", Text.concat(["missing constraint ", Ty.describe(b)]))
     ),

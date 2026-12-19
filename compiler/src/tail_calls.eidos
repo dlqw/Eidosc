@@ -14,7 +14,9 @@ pub code :: Ir.Body -> Array(Ir.Instruction) {
 }
 
 edges :: Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Array(Text) {
-    (bs, _, body) => Ty.unique(filter(Dict.contains(bs), Array.filterMap(target, code(body)))),
+    (bs, _, body) => Items.sortedUnique(
+        filter(Dict.contains(bs), Array.filterMap(target, code(body)))
+    ),
 }
 
 pub owner :: Dict.Map(Text, Typed.Definition) -> Text -> Option(Typed.Definition) {
@@ -34,9 +36,7 @@ pub fail :: Dict.Map(Text, Typed.Definition) -> Text -> usize -> Text -> Text ->
 }
 
 pub roots :: Dict.Map(Text, Typed.Definition) -> Text -> Set.Set(Text) {
-    (defs, attr) => fold(
-        Set.insert,
-        Set.empty(),
+    (defs, attr) => Items.set(
         Dict.keys(Dict.filter(fn(_, d) { Catalog.has(Typed.node(d), attr) }, defs))
     ),
 }
@@ -62,7 +62,7 @@ instruction :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text)
     usize
 ) -> Ir.Instruction -> Result(Driver.Failure, Set.Set(usize)) {
     (layout, defs, group, key, body, block, seen, inst) => match {
-        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (Array.any(k => k == child, group)) => {
+        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (Items.has(child, group)) => {
             last := Array.get(Ir.code(block), Array.size(Ir.code(block)) - 1);
             tail := Ir.end(block) == Ir.Return(Ir.Take(dst)) && last == Some(inst);
             match {
@@ -135,14 +135,14 @@ cycle :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Text -> Set.Set(Text) -> 
                                 Cons(Array.append(path, name), pending)
                             ),
                             (false) => pair,
-                        }(Set.contains(known, name) == false && Array.any(x => x == name, group))
+                        }(Set.contains(known, name) == false && Items.has(name, group))
                     },
                     (seen, rest),
                     edges
                 );
                 cycle(graph, group, root, visited, todo)
             },
-        }(Array.any(x => x == root, edges))
+        }(Items.has(root, edges))
     },
 }
 
@@ -150,9 +150,7 @@ provider :: Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(Text, 
     Text
 ) -> Result(Driver.Failure, ()) {
     (defs, hosts, graph, group) => match {
-        (Some(key)) if (
-            Array.size(group) > 1 || Array.any(x => x == key, Dict.get(graph, key) orelse [])
-        ) => {
+        (Some(key)) if (Array.size(group) > 1 || Items.has(key, Dict.get(graph, key) orelse [])) => {
             at := Option.map(d => Tree.start(Typed.node(d)), Dict.get(defs, key)) orelse 0;
             Err(
                 fail(

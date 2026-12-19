@@ -51,13 +51,17 @@ def measure(paths):
     return dict(counts)
 
 
-def report(root):
+def compiler_sources(root):
     compiler = root / "compiler"
     manifest = tomllib.loads((compiler / "Eidos.toml").read_text(encoding="utf8"))
     entries = [manifest["package"]["entry"], *manifest["modules"].values()]
+    return sorted({compiler / entry for entry in entries})
+
+
+def report(root):
     rust = measure((root / "src").rglob("*.rs"))
     result = {
-        "compiler": measure(compiler / p for p in entries),
+        "compiler": measure(compiler_sources(root)),
         "stdlib": measure((root / "stdlib").rglob("*.eidos")),
     }
     if rust:

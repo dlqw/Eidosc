@@ -15,10 +15,14 @@ lineStarts :: Array(u8) -> usize -> Array(usize) -> Array(usize) {
     }(Array.get(bytes, i)),
 }
 
+pub starts :: Array(u8) -> Array(usize) {
+    (bytes) => lineStarts(bytes, 0, [0]),
+}
+
 pub fromText :: Text -> Text -> Buffer {
     (path, text) => {
         bytes := Text.bytes(text);
-        Buffer(path, text, bytes, lineStarts(bytes, 0, [0]))
+        Buffer(path, text, bytes, starts(bytes))
     },
 }
 
@@ -40,12 +44,14 @@ pub rangeIssue :: Buffer -> usize -> usize -> Text -> Text -> Driver.Failure {
     },
 }
 
+pub wordByte :: u8 -> bool {
+    (b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57),
+}
+
 @tailrec
 pub wordEnd :: Array(u8) -> usize -> usize {
     (bytes, i) => match {
-        (Some(b)) if (
-            (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57)
-        ) => wordEnd(bytes, i + 1),
+        (Some(b)) if (wordByte(b)) => wordEnd(bytes, i + 1),
         (_) => i,
     }(Array.get(bytes, i)),
 }
@@ -53,7 +59,7 @@ pub wordEnd :: Array(u8) -> usize -> usize {
 pub position :: Buffer -> usize -> (usize, usize) {
     (Buffer(_, text, _, lines), at) => {
         offset := at % 4294967296;
-        i := findLine(lines, offset, 0, Array.size(lines));
+        i := lineIndex(lines, offset);
         start := Array.get(lines, i) orelse 0;
         (i + 1, Text.scalarCount(Text.slice(text, start, offset) orelse "") + 1)
     },
@@ -66,16 +72,12 @@ pub read :: Text ->{IO} Result(Driver.Failure, Buffer) {
     }(File.tryWithRead(path, input => File.tryReadText(input))),
 }
 
-@tailrec
-findLine :: Array(usize) -> usize -> usize -> usize -> usize {
-    (_, _, lo, hi) if (hi - lo <= 1) => lo,
-    (lines, offset, lo, hi) => {
-        mid := lo + (hi - lo) / 2;
-        match {
-            (true) => findLine(lines, offset, mid, hi),
-            (false) => findLine(lines, offset, lo, mid),
-        }((Array.get(lines, mid) orelse 0) <= offset)
-    },
+// Every source index begins at byte zero, including an empty document.
+pub lineIndex :: Array(usize) -> usize -> usize {
+    (lines, offset) => match {
+        (0) => 0,
+        (n) => n - 1,
+    }(Array.upperBound(offset, lines)),
 }
 
 @tailrec
@@ -91,7 +93,7 @@ pub diagnostic :: Buffer -> usize -> Text -> Text -> Text {
 render :: Buffer -> usize -> usize -> Text -> Text -> Text {
     (Buffer(path, text, bytes, lines), position, last, code, message) => {
         offset := position % 4294967296;
-        line := findLine(lines, offset, 0, Array.size(lines));
+        line := lineIndex(lines, offset);
         begin := Array.get(lines, line) orelse 0;
         prefix := Text.slice(text, begin, offset) orelse "";
         column := Text.scalarCount(prefix);

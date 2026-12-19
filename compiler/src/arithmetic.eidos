@@ -66,7 +66,7 @@ entries :: usize -> Value.Data -> Result(Text, (usize, Array(Value.Data))) {
     (fuel, Value.Tag("Queue.Parts", xs)) => {
         (after, front) := sequence(fuel, [], Value.at(xs, 0))?;
         (left, back) := sequence(after, [], Value.at(xs, 1))?;
-        Ok((left, fold(Array.append, front, Array.reverse(back))))
+        Ok((left, Items.concat(front, Array.reverse(back))))
     },
     (fuel, v) => ordered(fuel, [], Nil, v),
 }
@@ -168,7 +168,7 @@ pub binary :: Text -> Ty.Type -> Value.Data -> Value.Data -> usize -> Result(
         (result, left) := equal(fuel, Cons(Pair(a, b), Nil))?;
         Ok((Value.Truth(result == (op == "==")), left))
     },
-    (op, _, a, b, fuel) if (Array.any(s => s == op, ["<", ">", "<=", ">="])) => {
+    (op, _, a, b, fuel) if (Items.has(op, ["<", ">", "<=", ">="])) => {
         result := Option.toResult("incompatible ordered operands", scalar(op, a, b))?;
         Ok((Value.Truth(result), fuel))
     },

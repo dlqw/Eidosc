@@ -146,6 +146,19 @@ main :: () => @number(0);
         shutil.copytree(ROOT / "compiler/src", self.root / "src")
         shutil.copyfile(entry, self.root / "src/main.eidos")
 
+    def test_compiler_items(self):
+        self.compiler_fixture("items.eidos")
+        out, errors = self.invoke("interpret", self.root, "--locked", "--offline")
+        self.assertEqual(errors, "")
+        self.assertEqual(json.loads(out), [True] * 31)
+
+        entry = self.root / "src/main.eidos"
+        entry.write_text("main :: () -> Array(f64) { () => Items.sortedUnique([1.0, 2.0]) }\n",
+                         encoding="utf8")
+        _, errors = self.invoke("check", self.root, "--locked", "--offline", status=1)
+        self.assertIn("Key", errors)
+        self.assertIn("f64", errors)
+
     def test_solver(self):
         self.compiler_fixture("solver.eidos")
         out, errors = self.invoke("run", self.root, "--locked", "--offline", "--standalone", "--no-cache",

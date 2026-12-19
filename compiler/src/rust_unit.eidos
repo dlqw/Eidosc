@@ -78,12 +78,12 @@ group :: RustTypes.Context -> Dict.Map(Text, NativePlan.Definition) -> Dict.Map(
         };
         out := result(first);
         key := Array.get(names, 0) orelse "";
-        self := Array.any(k => k == key, Dict.get(graph, key) orelse []);
+        self := Items.has(key, Dict.get(graph, key) orelse []);
         match {
             (true) => Ok(Text.concat(Array.tryMap(plain(ctx), items)?)),
             (false) => {
                 name := Text.concat(["Tail_", RustCalls.name(key)]);
-                g := RustFlow.Group(name, fold(Set.insert, Set.empty(), names));
+                g := RustFlow.Group(name, Items.set(names));
                 all := Array.tryMap(arm(ctx, g), items)?;
                 variants := map(
                     match {

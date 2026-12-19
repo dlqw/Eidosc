@@ -106,7 +106,7 @@ sink :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Set.Set(usize
                         (out, _) => out,
                     },
                     start,
-                    Array.mapIndexed(fn(i, x) { (i, x) }, args)
+                    Items.indexed(args)
                 )
             },
         }(Dict.get(sites, d))
@@ -144,7 +144,7 @@ summary :: Dict.Map(Text, Set.Set(usize)) -> (Text, Info) -> Dict.Map(Text, Set.
                 (xs, _) => xs,
             },
             Set.empty(),
-            Array.mapIndexed(fn(i, r) { (i, r) }, entry(info))
+            Items.indexed(entry(info))
         );
         match {
             (true) => known,
@@ -242,7 +242,7 @@ eligible :: Array(Text) -> Set.Set(usize) -> Set.Set(usize) -> Array(Ir.Operand)
             (false) => None,
         }(
             live(repr, r) && Set.contains(used, i) == false && (
-                Set.contains(rs, r) || Array.any(x => x == Ir.Take(r), vs) == false
+                Set.contains(rs, r) || Items.has(Ir.Take(r), vs) == false
             )
         )
     },
@@ -264,10 +264,7 @@ loans :: Dict.Map(Text, Set.Set(usize)) -> Dict.Map(usize, Text) -> Array(Text) 
         (None) => calls,
         (Some(name)) => {
             used := Dict.get(known, name) orelse Set.empty();
-            mask := Array.filterMap(
-                eligible(repr, rs, used, args),
-                Array.mapIndexed(fn(i, v) { (i, v) }, args)
-            );
+            mask := Array.filterMap(eligible(repr, rs, used, args), Items.indexed(args));
             match {
                 (true) => calls,
                 (false) => Dict.insert(calls, d, mask),
@@ -316,7 +313,7 @@ local :: Table -> Text -> Array(Text) -> Array(usize) -> Info -> Frame {
     ) => {
         info := Info(NativePlan.Definition(symbol, instance, b), sites, order);
         params := entry(info);
-        roots := fold(Set.insert, Set.empty(), Array.filterMap(i => Array.get(params, i), mask));
+        roots := Items.set(Array.filterMap(i => Array.get(params, i), mask));
         (rs, _) := match {
             (true) => (roots, Set.empty()),
             (false) => fold(extend(b, repr, consumed(known, info)), (roots, Set.empty()), order),

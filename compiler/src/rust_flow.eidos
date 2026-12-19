@@ -195,7 +195,7 @@ pub arg :: usize -> Text {
 
 pub body :: RustTypes.Context -> Group -> Ir.Body -> Result(Ir.Error, Text) {
     (ctx, g, b) => {
-        arguments := fold(Set.insert, Set.empty(), params(b));
+        arguments := Items.set(params(b));
         slots := Array.mapIndexed(
             fn(i, t) {
                 init := match {
@@ -208,7 +208,7 @@ pub body :: RustTypes.Context -> Group -> Ir.Body -> Result(Ir.Error, Text) {
             },
             Ir.types(b)
         );
-        items := Array.tryMap(block(ctx, g, b), Array.mapIndexed(fn(i, x) { (i, x) }, Ir.blocks(b)))?;
+        items := Array.tryMap(block(ctx, g, b), Items.indexed(Ir.blocks(b)))?;
         Ok(
             Text.concat(
                 [
