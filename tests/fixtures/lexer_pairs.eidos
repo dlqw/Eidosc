@@ -1,0 +1,27 @@
+// Build literal patterns at compile time. Scanning a token must not allocate
+// a table, decode text or walk the list of spellings.
+pairCase :: Text -> (List(Syntax(Expr)), Syntax(Expr)) {
+    (symbol) => {
+        bytes := Text.bytes(symbol);
+        match {
+            (2, Some(a), Some(b)) => (
+                Cons(Syntax.integer(Int.wrapCast(a)), Cons(Syntax.integer(Int.wrapCast(b)), Nil)),
+                quote { true }
+            ),
+            (_, _, _) => (Nil, Syntax.fail(Text.concat(["expected a two-byte operator: ", symbol]))),
+        }(Array.size(bytes), Array.get(bytes, 0), Array.get(bytes, 1))
+    },
+}
+
+paired :: macro Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+    (a, b) => {
+        symbols := ["::", ":=", "->", "=>", "==", "<-", "<=", "!=", ">=", "&&", "||", ".."];
+        other := (Cons(Syntax.fresh(), Cons(Syntax.fresh(), Nil)), quote { false });
+        arms := List.foldRight(fn(s, rest) { Cons(pairCase(s), rest) }, Cons(other, Nil), List.fromArray(symbols));
+        Syntax.call(Syntax.cases(arms), Cons(a, Cons(b, Nil)))
+    },
+}
+
+pair :: u8 -> u8 -> bool {
+    (a, b) => @paired(a, b),
+}

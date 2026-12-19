@@ -1,0 +1,31 @@
+invalid :: (Text -> Text ->{IO} Result(System.Error, ())) -> Text ->{IO} bool {
+    (move, path) => move("", path) == Err(System.InvalidPath) && move(path, "") == Err(
+        System.InvalidPath
+    ) && move("a\0b", path) == Err(System.InvalidPath) && move(path, "x\0y") == Err(
+        System.InvalidPath
+    ),
+}
+
+main :: () {
+    a := "源 文件";
+    b := "目标 文件";
+    first := File.writeAllText(a, "first");
+    second := File.writeAllText(b, "second");
+    rejected := invalid(File.replace, a) && invalid(File.prepareEdit, b) && invalid(File.publish, a);
+    exists := File.publish(a, b);
+    before := (File.readAllText(a), File.readAllText(b));
+    edit := File.prepareEdit(b, a);
+    after := (File.readAllText(a), File.readAllText(b));
+    move := File.replace(a, b);
+    one := (File.readAllText(a), File.readAllText(b));
+    back := File.publish(b, a);
+    two := (File.readAllText(a), File.readAllText(b));
+    clean := File.remove(a);
+    first == Ok(()) && second == Ok(()) && rejected && exists == Err(System.AlreadyExists) && before == (
+        Ok("first"),
+        Ok("second")
+    ) && edit == Ok(()) && after == before && move == Ok(()) && one == (
+        Err(File.NotFound),
+        Ok("first")
+    ) && back == Ok(()) && two == (Ok("first"), Err(File.NotFound)) && clean == Ok(())
+}

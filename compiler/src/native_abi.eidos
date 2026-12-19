@@ -1,3 +1,5 @@
+use Text.{concat, join};
+
 // Classification happens only at the external boundary. Internal calls
 // retain their Eidos types, including bool and nested record fields.
 pub Mode :: union { Empty, Scalar(Text), Direct(Array(Text)), Indirect(bool) }
@@ -44,7 +46,7 @@ append :: Llvm.Context -> Record -> Ty.Type -> Result(Ir.Error, Record) {
             );
             Ok(
                 Record(
-                    fold(Array.append, fields, offsets),
+                    Items.concat(fields, offsets),
                     start + n,
                     match {
                         (true) => align,
@@ -60,9 +62,9 @@ record :: Llvm.Context -> Ty.Type -> Result(Ir.Error, Record) {
     (ctx, t) if (LlvmFlow.record(ctx, t)) => {
         d := Option.toResult(
             Llvm.failure(0, "missing record"),
-            Catalog.data(Llvm.world(ctx), Ty.root(t))
+            Catalog.data(Llvm.world(ctx), root(t))
         )?;
-        v := Option.toResult(Llvm.failure(0, "missing fields"), Array.get(Layout.variants(d), 0))?;
+        v := Option.toResult(Llvm.failure(0, "missing fields"), Layout.variants(d).at(0))?;
         ts := Storage.fields(Llvm.storage(ctx), d, t, v);
         match {
             (Record(_, 0, _)) => Err(Llvm.failure(0, "empty C record")),
@@ -76,11 +78,9 @@ record :: Llvm.Context -> Ty.Type -> Result(Ir.Error, Record) {
             (n) if (n == "bool" || n == "u8" || n == "i8") => Ok((1, Integer)),
             (n) if (n == "u16" || n == "i16") => Ok((2, Integer)),
             (n) if (n == "u32" || n == "i32") => Ok((4, Integer)),
-            (n) if (Array.any(x => x == n, ["u64", "i64", "usize", "isize", "Callback"])) => Ok(
-                (8, Integer)
-            ),
-            (_) => Err(Llvm.failure(0, Text.concat(["invalid C field ", Ty.render(t)]))),
-        }(Ty.root(t))?;
+            (n) if (contains(n, ["u64", "i64", "usize", "isize", "Callback"])) => Ok((8, Integer)),
+            (_) => Err(Llvm.failure(0, concat(["invalid C field ", Ty.render(t)]))),
+        }(root(t))?;
         Ok(Record([(0, kind)], size, size))
     },
 }
@@ -105,7 +105,7 @@ piece :: Array((usize, Class)) -> usize -> usize -> Text {
             (_) if (xs == [Float]) => "float",
             (_) if (xs == [Double]) => "double",
             (_) if (xs == [Float, Float]) => "<2 x float>",
-            (_) => Text.concat(
+            (_) => concat(
                 [
                     "i",
                     show(
@@ -122,7 +122,7 @@ piece :: Array((usize, Class)) -> usize -> usize -> Text {
 
 arm :: Array((usize, Class)) -> usize -> bool -> Mode {
     (xs, size, result) => {
-        (_, first) := Array.get(xs, 0) orelse (0, Integer);
+        (_, first) := xs.at(0) orelse (0, Integer);
         count := Array.size(xs);
         match {
             (_) if (
@@ -137,9 +137,9 @@ arm :: Array((usize, Class)) -> usize -> bool -> Mode {
                     (Float) => "float",
                     (_) => "double",
                 }(first);
-                Direct([Text.concat(["[", show(count), " x ", unit, "]"])])
+                Direct([concat(["[", show(count), " x ", unit, "]"])])
             },
-            (_) if (size <= 8 && result) => Direct([Text.concat(["i", show(size * 8)])]),
+            (_) if (size <= 8 && result) => Direct([concat(["i", show(size * 8)])]),
             (_) if (size <= 8) => Direct(["i64"]),
             (_) if (size <= 16) => Direct(["[2 x i64]"]),
             (_) => Indirect(false),
@@ -162,7 +162,7 @@ classify :: Targets.Target -> bool -> bool -> Ty.Type -> Registers -> Record -> 
         record
     ),
     (target, result, false, t, Registers(i, f), Record(xs, _, _)) => {
-        (_, kind) := Array.get(xs, 0) orelse (0, Integer);
+        (_, kind) := xs.at(0) orelse (0, Integer);
         next := match {
             (true) => Registers(i, f),
             (false) if (kind == Integer) => Registers(reduce(i), f),
@@ -171,9 +171,9 @@ classify :: Targets.Target -> bool -> bool -> Ty.Type -> Registers -> Record -> 
         (next, Scalar(extension(target, Ty.root(t))))
     },
     (Targets.Windows, _, _, _, regs, Record(_, n, _)) => match {
-        (true) => (regs, Direct([Text.concat(["i", show(n * 8)])])),
+        (true) => (regs, Direct([concat(["i", show(n * 8)])])),
         (false) => (regs, Indirect(false)),
-    }(Array.any(x => x == n, [1, 2, 4, 8])),
+    }(Items.has(n, [1, 2, 4, 8])),
     (Targets.Arm, result, _, _, regs, Record(xs, n, _)) => (regs, arm(xs, n, result)),
     (Targets.Linux, true, _, _, Registers(i, f), Record(_, n, _)) if (n > 16) => (
         Registers(reduce(i), f),
@@ -186,7 +186,7 @@ classify :: Targets.Target -> bool -> bool -> Ty.Type -> Registers -> Record -> 
             (false) => [0],
         }(n > 8);
         parts := map(piece(xs, n), starts);
-        ints := Array.size(filter(Text.startsWith("i"), parts));
+        ints := Array.size(filter(startsWith("i"), parts));
         floats := Array.size(parts) - ints;
         match {
             (true) => (Registers(i, f), Direct(parts)),
@@ -237,23 +237,23 @@ pub classifySignature :: Llvm.Context -> Array(Ty.Type) -> Ty.Type -> bool -> Re
 
 pub result :: Value -> Text {
     (Value(t, _, _, Scalar(_))) => t,
-    (Value(_, _, _, Direct(xs))) if (Array.size(xs) == 1) => Array.get(xs, 0) orelse "",
-    (Value(_, _, _, Direct(xs))) => Text.concat(["{", Text.join(", ", xs), "}"]),
+    (Value(_, _, _, Direct(xs))) if (Array.size(xs) == 1) => xs.at(0) orelse "",
+    (Value(_, _, _, Direct(xs))) => concat(["{", join(", ", xs), "}"]),
     (_) => "void",
 }
 
 pub returns :: Value -> Text {
-    (Value(t, _, _, Scalar(ext))) => Text.concat([ext, t]),
+    (Value(t, _, _, Scalar(ext))) => concat([ext, t]),
     (v) => result(v),
 }
 
 params :: Text -> Value -> Array(Text) {
     (_, Value(_, _, _, Empty)) => [],
-    (id, Value(t, _, _, Scalar(ext))) => [Text.concat([t, " ", ext, "%c", id])],
-    (id, Value(t, _, _, Indirect(true))) => [Text.concat(["ptr byval(", t, ") align 8 %c", id])],
-    (id, Value(_, _, _, Indirect(false))) => [Text.concat(["ptr %c", id])],
+    (id, Value(t, _, _, Scalar(ext))) => [concat([t, " ", ext, "%c", id])],
+    (id, Value(t, _, _, Indirect(true))) => [concat(["ptr byval(", t, ") align 8 %c", id])],
+    (id, Value(_, _, _, Indirect(false))) => [concat(["ptr %c", id])],
     (id, Value(_, _, _, Direct(xs))) => Array.mapIndexed(
-        fn(i, t) { Text.concat([t, " %c", id, ".", show(i)]) },
+        fn(i, t) { concat([t, " %c", id, ".", show(i)]) },
         xs
     ),
 }
@@ -261,10 +261,10 @@ params :: Text -> Value -> Array(Text) {
 pub parameters :: Signature -> Text {
     (Signature(xs, r)) => {
         start := match {
-            (Indirect(_)) => [Text.concat(["ptr sret(", repr(r), ") align ", align(r), " %sret"])],
+            (Indirect(_)) => [concat(["ptr sret(", repr(r), ") align ", align(r), " %sret"])],
             (_) => [],
         }(mode(r));
         groups := Array.mapIndexed(fn(i, x) { params(show(i), x) }, xs);
-        Text.join(", ", fold(Array.append, start, Array.flatMap(x => x, groups)))
+        join(", ", Items.concat(start, Array.flatMap(x => x, groups)))
     },
 }

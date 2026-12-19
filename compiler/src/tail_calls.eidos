@@ -1,3 +1,5 @@
+use Ir.{blocks, end};
+
 // Propagate a tail-recursion contract to every member of its recursive
 // component. A closure or partial application is an edge too, but cannot
 // prove constant stack usage for the recursive call.
@@ -10,11 +12,13 @@ pub target :: Ir.Instruction -> Option(Text) {
 }
 
 pub code :: Ir.Body -> Array(Ir.Instruction) {
-    (body) => Array.flatMap(Ir.code, Ir.blocks(body)),
+    (body) => Array.flatMap(Ir.code, blocks(body)),
 }
 
 edges :: Dict.Map(Text, Ir.Body) -> Text -> Ir.Body -> Array(Text) {
-    (bs, _, body) => Ty.unique(filter(Dict.contains(bs), Array.filterMap(target, code(body)))),
+    (bs, _, body) => Items.sortedUnique(
+        filter(Dict.contains(bs), Array.filterMap(target, code(body)))
+    ),
 }
 
 pub owner :: Dict.Map(Text, Typed.Definition) -> Text -> Option(Typed.Definition) {
@@ -34,19 +38,17 @@ pub fail :: Dict.Map(Text, Typed.Definition) -> Text -> usize -> Text -> Text ->
 }
 
 pub roots :: Dict.Map(Text, Typed.Definition) -> Text -> Set.Set(Text) {
-    (defs, attr) => fold(
-        Set.insert,
-        Set.empty(),
+    (defs, attr) => Items.set(
         Dict.keys(Dict.filter(fn(_, d) { Catalog.has(Typed.node(d), attr) }, defs))
     ),
 }
 
 compatible :: Layout.Context -> Ir.Body -> Ir.Instruction -> bool {
     (layout, body, Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, sig, _)), args, _)) => {
-        n := Array.size(args);
+        n := size(args);
         (params, result, _) := Ty.split(Ir.signature(body), n);
         (inputs, out, _) := Ty.split(sig, n);
-        Ir.arity(body) == n && Array.size(Ir.params(Ir.block(body, 0))) == n && result == out && Array.size(
+        Ir.arity(body) == n && size(Ir.params(Ir.block(body, 0))) == n && result == out && size(
             inputs
         ) == n && Array.all(
             match {
@@ -62,9 +64,9 @@ instruction :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text)
     usize
 ) -> Ir.Instruction -> Result(Driver.Failure, Set.Set(usize)) {
     (layout, defs, group, key, body, block, seen, inst) => match {
-        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (Array.any(k => k == child, group)) => {
-            last := Array.get(Ir.code(block), Array.size(Ir.code(block)) - 1);
-            tail := Ir.end(block) == Ir.Return(Ir.Take(dst)) && last == Some(inst);
+        (Some(child), Ir.Instruction(at, dst, _, _, _)) if (contains(child, group)) => {
+            last := Array.get(Ir.code(block), size(Ir.code(block)) - 1);
+            tail := end(block) == Ir.Return(Ir.Take(dst)) && last == Some(inst);
             match {
                 (true) => Ok(Set.insert(seen, dst)),
                 (false) => Err(
@@ -87,16 +89,16 @@ member :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Array(Text) -> D
     Ir.Body
 ) -> Text -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
     (layout, defs, group, bs, key) => match {
-        (Some(Ir.Body(at, sig, n, t, ts, blocks, schemes, _, names))) => {
-            body := Ir.Body(at, sig, n, t, ts, blocks, schemes, Set.empty(), names);
+        (Some(original)) => {
+            body := Ir.withTails(original, Set.empty());
             tails := Array.tryFold(
                 fn(xs, b) {
                     Array.tryFold(instruction(layout, defs, group, key, body, b), xs, Ir.code(b))
                 },
                 Set.empty(),
-                blocks
+                Ir.blocks(body)
             )?;
-            Ok(Dict.insert(bs, key, Ir.Body(at, sig, n, t, ts, blocks, schemes, tails, names)))
+            Ok(Dict.insert(bs, key, Ir.withTails(body, tails)))
         },
         (None) => Err(fail(defs, key, 0, "E610", "missing recursive body")),
     }(Dict.get(bs, key)),
@@ -116,15 +118,53 @@ check :: Layout.Context -> Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> 
 
 // A loop inside a search or copy helper is valid. A call path back into
 // the allocator entry itself would need its own service while providing it.
+// Report actual edges rather than the arbitrary ordering of the SCC.
+@tailrec
+cycle :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Text -> Set.Set(Text) -> List(Array(Text)) -> Text {
+    (_, _, root, _, Nil) => root,
+    (graph, group, root, seen, Cons(path, rest)) => {
+        current := Array.get(path, size(path) - 1) orelse root;
+        edges := Dict.get(graph, current) orelse [];
+        match {
+            (true) => Text.join(" -> ", path.append(root)),
+            (false) => {
+                (visited, todo) := fold(
+                    fn(pair, name) {
+                        (known, pending) := pair;
+                        match {
+                            (true) => (Set.insert(known, name), Cons(path.append(name), pending)),
+                            (false) => pair,
+                        }(Set.contains(known, name) == false && contains(name, group))
+                    },
+                    (seen, rest),
+                    edges
+                );
+                cycle(graph, group, root, visited, todo)
+            },
+        }(contains(root, edges))
+    },
+}
+
 provider :: Dict.Map(Text, Typed.Definition) -> Set.Set(Text) -> Dict.Map(Text, Array(Text)) -> Array(
     Text
 ) -> Result(Driver.Failure, ()) {
     (defs, hosts, graph, group) => match {
-        (Some(key)) if (
-            Array.size(group) > 1 || Array.any(x => x == key, Dict.get(graph, key) orelse [])
-        ) => {
+        (Some(key)) if (size(group) > 1 || contains(key, Dict.get(graph, key) orelse [])) => {
             at := Option.map(d => Tree.start(Typed.node(d)), Dict.get(defs, key)) orelse 0;
-            Err(fail(defs, key, at, "E601", Text.concat(["recursive host service ", key])))
+            Err(
+                fail(
+                    defs,
+                    key,
+                    at,
+                    "E601",
+                    Text.concat(
+                        [
+                            "recursive host service ",
+                            cycle(graph, group, key, Set.insert(Set.empty(), key), Cons([key], Nil))
+                        ]
+                    )
+                )
+            )
         },
         (_) => Ok(()),
     }(Array.find(Set.contains(hosts), group)),
@@ -142,7 +182,7 @@ pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) ->
         _ := match {
             (0) => Ok([]),
             (_) => Array.tryMap(provider(defs, hosts, graph), groups),
-        }(Set.size(hosts))?;
+        }(size(hosts))?;
         next := Array.tryFold(check(layout, defs, names), bs, groups)?;
         Ok(Ir.Module(world, next))
     },

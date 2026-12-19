@@ -1,12 +1,15 @@
+use Llvm.{emit, line, require, snippet, ty};
+use Text.concat;
+
 // Compare active fields in order without using pointer identity. A
 // shared value can contain NaN. No step owns either compared object.
 pub equal :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
-        repr := Llvm.ty(ctx, 0, t)?;
-        start := Llvm.snippet(Llvm.snippet(code, "work.ll"), "equality/work.ll");
-        (next, step) := Llvm.require(start, Llvm.Compare(t));
+        repr := ty(ctx, 0, t)?;
+        start := snippet(snippet(code, "work.ll"), "equality/work.ll");
+        (next, step) := require(start, Llvm.Compare(t));
         Ok(
-            Llvm.emit(
+            emit(
                 next,
                 [
                     "define internal i1 @",
@@ -37,8 +40,8 @@ pub equal :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Ll
 containerField :: Text -> Text -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
     (repr, payload, code, (index, t)) => {
         i := show(index);
-        (next, step) := Llvm.require(code, Llvm.Compare(t));
-        Llvm.emit(
+        (next, step) := require(code, Llvm.Compare(t));
+        emit(
             next,
             [
                 "  %x",
@@ -73,7 +76,7 @@ containerField :: Text -> Text -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
 container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t, root) => {
         queue := Ty.root(t) == "Queue.Queue";
-        args := Ty.arguments(t);
+        args := arguments(t);
         (node, name) := match {
             (true) => (Ty.applied("List", args), "Cons"),
             (false) => (t, "Dict.Node"),
@@ -82,9 +85,9 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
         index := Storage.tag(storage, 0, node, name)?;
         tag := show(index);
         payload := show(index + 1);
-        repr := Llvm.ty(ctx, 0, Storage.payload(storage, 0, node)?)?;
+        repr := ty(ctx, 0, Storage.payload(storage, 0, node)?)?;
         fill := match {
-            (true) => Text.concat(
+            (true) => concat(
                 [
                     "define internal void @",
                     key,
@@ -98,7 +101,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
                     "\n"
                 ]
             ),
-            (false) => Text.concat(
+            (false) => concat(
                 [
                     "define internal ptr @",
                     key,
@@ -119,11 +122,11 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
                 ]
             ),
         }(queue);
-        start := Llvm.define(code, Text.concat([key, ".fill"]), fill);
+        start := Llvm.define(code, concat([key, ".fill"]), fill);
         sizes := map(
             fn(s) {
                 match {
-                    (true) => Text.concat(
+                    (true) => concat(
                         [
                             "  %",
                             s,
@@ -134,7 +137,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
                             ", i32 0, i32 1, i32 2\n"
                         ]
                     ),
-                    (false) => Text.concat(
+                    (false) => concat(
                         [
                             "  %",
                             s,
@@ -171,7 +174,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
         calls := map(
             fn(s) {
                 match {
-                    (true) => Text.concat(
+                    (true) => concat(
                         [
                             "  %",
                             s,
@@ -213,30 +216,26 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
                             "\n"
                         ]
                     ),
-                    (false) => Text.concat(
+                    (false) => concat(
                         ["  call ptr @", key, ".fill(ptr %", s, ".root, ptr %", s, ".items)\n"]
                     ),
                 }(queue)
             },
             ["a", "b"]
         );
-        open := Llvm.emit(
+        open := emit(
             start,
             [
-                Text.concat(sizes),
+                concat(sizes),
                 check,
                 "  %n = load i64, ptr %a.size, align 1\n  %m = load i64, ptr %b.size, align 1\n  %equal = icmp eq i64 %n, %m\n  br i1 %equal, label %test, label %different\ndifferent:\n  ret i1 false\ntest:\n  %zero = icmp eq i64 %n, 0\n  br i1 %zero, label %done, label %allocate\nallocate:\n  %bytes = call i64 @array.size(i64 %n, i64 16)\n  %a.items = call ptr @host.allocate(i64 %bytes)\n  %oom = icmp eq ptr %a.items, null\n  br i1 %oom, label %fail, label %fill\nfail:\n  call void @host.abort()\n  unreachable\nfill:\n  %b.items = getelementptr ptr, ptr %a.items, i64 %n\n  %last = sub i64 %n, 1\n",
-                Text.concat(calls),
+                concat(calls),
                 "  br label %push\npush:\n  %remaining = phi i64 [ %n, %fill ], [ %i, %push ]\n  %i = sub i64 %remaining, 1\n  %left = getelementptr ptr, ptr %a.items, i64 %i\n  %right = getelementptr ptr, ptr %b.items, i64 %i\n  %x = load ptr, ptr %left\n  %y = load ptr, ptr %right\n"
             ]
         );
-        children := fold(
-            containerField(repr, payload),
-            open,
-            Array.reverse(Array.mapIndexed(fn(i, x) { (i, x) }, args))
-        );
+        children := fold(containerField(repr, payload), open, reverse(Items.indexed(args)));
         Ok(
-            Llvm.emit(
+            emit(
                 children,
                 [
                     "  %first = icmp eq i64 %i, 0\n  br i1 %first, label %release, label %push\nrelease:\n  call void @host.free(ptr %a.items)\n  br label %done\ndone:\n  ret i1 true\n",
@@ -249,14 +248,14 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
 
 enqueue :: Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
     (repr, variant, code, (i, t)) => {
-        (next, step) := Llvm.require(code, Llvm.Compare(t));
+        (next, step) := require(code, Llvm.Compare(t));
         suffix := match {
             (0) => ", i32 0",
-            (_) => Text.concat([".data, i32 0, i32 ", show(variant)]),
+            (_) => concat([".data, i32 0, i32 ", show(variant)]),
         }(variant);
-        id := Text.concat([".f", show(variant), ".", show(i)]);
+        id := concat([".f", show(variant), ".", show(i)]);
         reads := map(
-            s => Text.concat(
+            s => concat(
                 [
                     "  %",
                     s,
@@ -273,8 +272,8 @@ enqueue :: Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
             ),
             ["a", "b"]
         );
-        Llvm.line(
-            Llvm.emit(next, reads),
+        line(
+            emit(next, reads),
             [
                 "call void @work.push(ptr %work, ptr @",
                 step,
@@ -290,8 +289,8 @@ enqueue :: Text -> usize -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
 
 fields :: Llvm.Code -> Text -> usize -> Array(Ty.Type) -> Llvm.Code {
     (code, repr, n, ts) => {
-        rows := Array.reverse(Array.mapIndexed(fn(i, t) { (i, t) }, ts));
-        Llvm.line(fold(enqueue(repr, n), code, rows), ["ret i1 true"])
+        rows := reverse(Items.indexed(ts));
+        line(fold(enqueue(repr, n), code, rows), ["ret i1 true"])
     },
 }
 
@@ -304,15 +303,15 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
         cases := Layout.variants(d);
         match {
             (true) => {
-                v := Option.toResult(Llvm.failure(0, "empty record"), Array.get(cases, 0))?;
+                v := Option.toResult(Llvm.failure(0, "empty record"), cases.at(0))?;
                 Ok(fields(code, repr, 0, Storage.fields(storage, d, t, v)))
             },
             (false) => {
-                abi := Llvm.ty(ctx, 0, Storage.payload(storage, 0, t)?)?;
+                abi := ty(ctx, 0, Storage.payload(storage, 0, t)?)?;
                 load := map(
                     fn(s) {
                         base := match {
-                            ("ptr") => Text.concat(
+                            ("ptr") => concat(
                                 [
                                     "  %",
                                     s,
@@ -325,25 +324,19 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                                     ".cell, i64 1\n"
                                 ]
                             ),
-                            (_) => Text.concat(["  %", s, ".data = freeze ptr %", s, "\n"]),
+                            (_) => concat(["  %", s, ".data = freeze ptr %", s, "\n"]),
                         }(repr);
-                        Text.concat(
-                            [base, "  %", s, ".tag = load i32, ptr %", s, ".data, align 1\n"]
-                        )
+                        concat([base, "  %", s, ".tag = load i32, ptr %", s, ".data, align 1\n"])
                     },
                     ["a", "b"]
                 );
-                labels := Array.mapIndexed(
-                    fn(i, v) { Text.concat(["    i32 ", show(i), ", label %case", show(i), "\n"]) },
-                    cases
-                );
-                start := Llvm.emit(
+                start := emit(
                     code,
                     [
-                        Text.concat(load),
+                        concat(load),
                         "  %same = icmp eq i32 %a.tag, %b.tag\n  br i1 %same, label %match, label %different\nmatch:\n",
                         "  switch i32 %a.tag, label %different [\n",
-                        Text.concat(labels),
+                        concat(Array.mapIndexed(LlvmData.caseLabel, cases)),
                         "  ]\ndifferent:\n  ret i1 false\n"
                     ]
                 );
@@ -351,16 +344,16 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
                     fold(
                         match {
                             (next, (i, v)) => {
-                                block := Llvm.emit(next, ["case", show(i), ":\n"]);
+                                block := emit(next, ["case", show(i), ":\n"]);
                                 ts := Storage.fields(storage, d, t, v);
                                 match {
                                     (true) => fields(block, abi, i + 1, ts),
-                                    (false) => Llvm.line(block, ["unreachable"]),
+                                    (false) => line(block, ["unreachable"]),
                                 }(LlvmData.reachable(ctx, block, t, i, ts))
                             },
                         },
                         start,
-                        Array.mapIndexed(fn(i, v) { (i, v) }, cases)
+                        Items.indexed(cases)
                     )
                 )
             },
@@ -370,10 +363,10 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
 
 arrayStep :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
-        repr := Llvm.ty(ctx, 0, t)?;
-        (next, step) := Llvm.require(code, Llvm.Compare(t));
+        repr := ty(ctx, 0, t)?;
+        (next, step) := require(code, Llvm.Compare(t));
         Ok(
-            Llvm.emit(
+            emit(
                 next,
                 [
                     "  %x = load ptr, ptr %a, align 1\n  %y = load ptr, ptr %b, align 1\n  %left = getelementptr %header, ptr %x, i64 1\n  %right = getelementptr %header, ptr %y, i64 1\n  %n = load i64, ptr %left, align 1\n  %m = load i64, ptr %right, align 1\n  %same = icmp eq i64 %n, %m\n  br i1 %same, label %test, label %different\ndifferent:\n  ret i1 false\ntest:\n  %end = icmp eq i64 %index, %n\n  br i1 %end, label %done, label %advance\nadvance:\n  %next = add i64 %index, 1\n  %last = icmp eq i64 %next, %n\n  br i1 %last, label %item, label %more\nmore:\n  call void @work.push(ptr %work, ptr @",
@@ -412,7 +405,7 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
     (ctx, code, _, t, repr) => match {
         (Some(d)) => variant(ctx, code, d, t, repr),
         (None) => {
-            load := Llvm.emit(
+            load := emit(
                 code,
                 [
                     "  %x = load ",
@@ -424,24 +417,24 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
             );
             match {
                 ("Text") => Ok(
-                    Llvm.emit(
-                        Llvm.snippet(load, "text_compare.ll"),
+                    emit(
+                        snippet(load, "text_compare.ll"),
                         [
                             "  %cmp = call i32 @text.compare(ptr %x, ptr %y)\n  %same = icmp eq i32 %cmp, 0\n  ret i1 %same\n"
                         ]
                     )
                 ),
-                ("#empty") => Ok(Llvm.line(code, ["unreachable"])),
+                ("#empty") => Ok(line(code, ["unreachable"])),
                 (_) => {
                     predicate := LlvmNumber.predicate("==", t) orelse "icmp eq";
-                    cmp := Llvm.line(load, ["%cmp = ", predicate, " ", repr, " %x, %y"]);
+                    cmp := line(load, ["%cmp = ", predicate, " ", repr, " %x, %y"]);
                     match {
                         (Some(w)) => {
-                            key := Text.concat(["llvm.vector.reduce.and.v", w, "i1"]);
-                            mask := Text.concat(["<", w, " x i1>"]);
+                            key := concat(["llvm.vector.reduce.and.v", w, "i1"]);
+                            mask := concat(["<", w, " x i1>"]);
                             decl := Llvm.declare(cmp, key, "i1", mask);
                             Ok(
-                                Llvm.emit(
+                                emit(
                                     decl,
                                     [
                                         "  %same = call i1 @",
@@ -453,7 +446,7 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
                                 )
                             )
                         },
-                        (None) => Ok(Llvm.line(cmp, ["ret i1 %cmp"])),
+                        (None) => Ok(line(cmp, ["ret i1 %cmp"])),
                     }(LlvmNumeric.width(t))
                 },
             }(Ty.root(t))
@@ -463,12 +456,12 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
 
 pub step :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
-        repr := Llvm.ty(ctx, 0, t)?;
-        start := Llvm.emit(
+        repr := ty(ctx, 0, t)?;
+        start := emit(
             code,
             ["define internal i1 @", key, "(ptr %work, ptr %a, ptr %b, i64 %index) {\n"]
         );
         done := compare(ctx, start, key, t, repr)?;
-        Ok(Llvm.emit(done, ["}\n"]))
+        Ok(emit(done, ["}\n"]))
     },
 }

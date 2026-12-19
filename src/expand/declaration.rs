@@ -73,13 +73,17 @@ pub(super) enum Generated {
     Functions(Vec<Function>),
 }
 
-fn projections(d: &Data, xs: &Value, generated: &mut Budget) -> Result<Generated> {
+fn projections(d: &Data, xs: &Value, generated: &mut Budget, update: bool) -> Result<Generated> {
     let at = d.head.at;
     let [(_, types)] = d.variants.as_slice() else {
         return Err(Error::new(
             "E501",
             at,
-            "accessors require a single constructor",
+            if update {
+                "updates require a single constructor"
+            } else {
+                "accessors require a single constructor"
+            },
         ));
     };
     let target = Ty::applied(&d.head.path(), d.params.iter().map(Ty::name));
@@ -95,15 +99,24 @@ fn projections(d: &Data, xs: &Value, generated: &mut Budget) -> Result<Generated
             return Err(invalid(at));
         };
         generated.tree(body, at)?;
+        let mut label = d.field_name(0, i);
+        let result = if update {
+            // Identifiers are ASCII. Anonymous fields have a fieldN label.
+            label[..1].make_ascii_uppercase();
+            label.insert_str(0, "with");
+            ty.clone().arrow(Ty::pure(), target.clone())
+        } else {
+            ty.clone()
+        };
         functions.push(Function {
             head: Header {
                 at,
-                name: format!("{}.{}", d.head.name, d.field_name(0, i)),
+                name: format!("{}.{label}", d.head.name),
                 module: d.head.module.clone(),
                 public: d.head.public && !d.opaque,
                 ..Header::default()
             },
-            sig: Some(target.clone().arrow(Ty::pure(), ty.clone())),
+            sig: Some(target.clone().arrow(Ty::pure(), result)),
             requires: vec![],
             body: Body::Arms(arms.clone()),
         });
@@ -121,10 +134,12 @@ pub(super) fn decode(
     let Value::Tag(tag, fields) = output else {
         return Err(invalid(at));
     };
-    if tag == "#reflection.Projections"
-        && let [entries] = &fields[..]
+    if matches!(
+        tag.as_str(),
+        "#reflection.Projections" | "#reflection.Replacements"
+    ) && let [entries] = &fields[..]
     {
-        return projections(d, entries, generated);
+        return projections(d, entries, generated, tag == "#reflection.Replacements");
     }
     let [class, bounds, methods] = &fields[..] else {
         return Err(invalid(at));

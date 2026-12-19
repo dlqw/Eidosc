@@ -1,4 +1,4 @@
-# Eidos 1.1.0 的标准库接口
+# Eidos 1.2.0 的标准库接口
 
 [编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
 
@@ -201,6 +201,8 @@ Array.span :: (a ->{e0} bool) -> Array(a) ->{e0} (Array(a), Array(a))
 Array.take :: usize -> Array(a) -> Array(a)
 Array.takeWhile :: (a ->{e0} bool) -> Array(a) ->{e0} Array(a)
 Array.tryFold :: (a -> b ->{e1} Result(c, a)) -> a -> Array(b) ->{e1} Result(c, a)
+Array.tryFold2 :: ((a, b, c) ->{e0} Result(d, a)) -> a -> Array(b) -> Array(c) ->{e0} Result(d, a)
+Array.tryForEach :: (a ->{e0} Result(b, c)) -> Array(a) ->{e0} Result(b, ())
 Array.tryMap :: (a ->{e0} Result(b, c)) -> Array(a) ->{e0} Result(b, Array(c))
 Array.unzip :: Array((a, b)) -> (Array(a), Array(b))
 Array.upperBound :: a -> Array(a) -> usize where Ordered(a)
@@ -1010,4 +1012,4 @@ Syntax.typeOf :: Syntax(Expr) -> FieldType
 Syntax.variants :: (Syntax(Expr), i32) -> FieldType -> List(Variant(Syntax(Expr)))
 ```
 
-[标准语法宏](../stdlib/syntax.eidos)已经提供了顺序绑定 `@do`、管道 `@pipe`、短路选择 `@when`、数组推导 `@collect` 和向量宽度查询 `@lanesOf`。[声明宏](../stdlib/derive.eidos)会通过 `@derive` 派生 `Functor`、`Accessors`、`Serialize` 和 `Deserialize`。[编译器](macros.md)还会处理常量求值 `@eval`、类型名称查询 `@typeName` 和动态协议封装 `@pack`。
+[标准语法宏](../stdlib/syntax.eidos)已经提供了顺序绑定 `@do`、管道 `@pipe`、短路选择 `@when`、数组推导 `@collect` 和向量宽度查询 `@lanesOf`。[声明宏](../stdlib/derive.eidos)会通过 `@derive` 派生 `Functor`、`Accessors`、`Updates`、`Serialize` 和 `Deserialize`。[编译器](macros.md)还会处理常量求值 `@eval`、类型名称查询 `@typeName` 和动态协议封装 `@pack`。

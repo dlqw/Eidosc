@@ -1,0 +1,95 @@
+use Tree.{end, value};
+
+// During resolution, keep the possible edges for recursive groups, macro
+// scheduling and incremental checks. Only inference may select a single edge.
+pub pending :: Text -> bool {
+    (name) => startsWith("#associated/", name),
+}
+
+pub targets :: Text -> Array(Text) {
+    (name) => Array.drop(2, Text.split("/", name)),
+}
+
+pub defer :: Names.Index -> Library.Decl -> Text -> Option(Text) {
+    (Names.Index(_, paths), d, name) if (
+        Library.origin(d) == Library.User && Tree.upper(name) == false && Text.contains(".", name) == false
+    ) => Option.map(
+        keys => Text.concat(["#associated/", name, "/", Text.join("/", keys)]),
+        Dict.get(paths, name)
+    ),
+    (_, _, _) => None,
+}
+
+// Search the companion module of the nominal type and its declaring module.
+// Type arguments do not bring their modules into scope.
+pub homes :: Ty.Type -> Array(Text) {
+    (t) => {
+        root := Ty.root(t);
+        parent := Names.parent(root);
+        match {
+            ("") => [],
+            (_) if (parent == "") => [root],
+            (_) => [root, parent],
+        }(root)
+    },
+}
+
+pub selectName :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Ty.Type) -> Result(
+    Driver.Failure,
+    (Typing.State, Text)
+) {
+    (scope, state, node, args) => {
+        marker := value(node);
+        short := Text.split("/", marker).at(1) orelse "";
+        modules := Array.flatMap(t => homes(Typing.resolve(state, t)), args);
+        keys := filter(k => contains(Names.parent(k), modules), targets(marker));
+        match {
+            (1, Some(key)) => {
+                symbol := Option.toResultElse(
+                    fn() { Typing.fail(scope, node, "E200", Text.concat(["unknown name ", key])) },
+                    Catalog.get(Typing.world(scope), key)
+                )?;
+                d := Catalog.decl(symbol);
+                visible := Library.has(Tree.Public, Library.node(d));
+                _ := Names.access(
+                    Typing.decl(scope),
+                    node,
+                    Names.Value,
+                    false,
+                    key,
+                    Names.Symbol(d, Catalog.node(symbol), visible)
+                )?;
+                Ok((Typing.note(state, Typing.Selected(end(node), key)), key))
+            },
+            (0, _) => Err(
+                Typing.fail(
+                    scope,
+                    node,
+                    "E200",
+                    Text.concat(
+                        [
+                            "unknown name ",
+                            short,
+                            "; qualify the function or specify the argument type"
+                        ]
+                    )
+                )
+            ),
+            (_, _) => Err(
+                Typing.fail(
+                    scope,
+                    node,
+                    "E303",
+                    Text.concat(
+                        [
+                            "ambiguous associated call ",
+                            short,
+                            "; qualify one of ",
+                            Text.join(", ", Array.sort(keys))
+                        ]
+                    )
+                )
+            ),
+        }(size(keys), keys.at(0))
+    },
+}

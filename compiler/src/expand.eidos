@@ -1,3 +1,6 @@
+use Library.fault;
+use Tree.{end, form, start, value};
+
 pub Engine :: union { Engine(Names.Index, Ir.Module, Catalog.World) }
 
 pub Pass :: union { Inactive, Active(Engine, Budget, usize) }
@@ -16,7 +19,7 @@ pub ordinary :: Text -> bool {
 }
 
 pub key :: Text -> Text {
-    (s) if (Text.startsWith("::", s)) => Array.get(
+    (s) if (startsWith("::", s)) => Array.get(
         Text.split("|", Text.slice(s, 2, Text.byteLength(s)) orelse ""),
         0
     ) orelse "",
@@ -25,7 +28,7 @@ pub key :: Text -> Text {
 
 pub calls :: Array(Text) -> Tree.Node -> Array(Text) {
     (m, Tree.Node(Tree.Quote, _, _, _, _)) => m,
-    (m, Tree.Node(Tree.MacroCall, _, _, n, _)) if (ordinary(n) == false) => Array.append(m, key(n)),
+    (m, Tree.Node(Tree.MacroCall, _, _, n, _)) if (ordinary(n) == false) => m.append(key(n)),
     (m, n) => fold(calls, m, Tree.parts(n)),
 }
 
@@ -43,7 +46,7 @@ pub diagnostic :: Library.Decl -> Tree.Node -> Text -> Eval.Error -> Driver.Fail
             (true) => Tree.Node(Tree.MacroCall, at, at, name, []),
             (false) => node,
         }(key == "#field" || key == "");
-        Library.fault(d, position, error, Text.concat([msg, " while expanding @", name]))
+        fault(d, position, error, Text.concat([msg, " while expanding @", name]))
     },
 }
 
@@ -54,11 +57,11 @@ anchors :: Dict.Map(usize, (usize, Text)) -> Tree.Node -> Dict.Map(usize, (usize
     (seen, node) => match {
         (f) if (f == Tree.Raw || f == Tree.Variable || f == Tree.Bind) => Dict.insert(
             seen,
-            Tree.start(node),
-            (Tree.end(node), Tree.value(node))
+            start(node),
+            (end(node), value(node))
         ),
         (_) => fold(anchors, seen, Tree.parts(node)),
-    }(Tree.form(node)),
+    }(form(node)),
 }
 
 // A generated node needs a distinct identity even when the same argument
@@ -68,10 +71,10 @@ stamp :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> (Budget,
     (Budget, Array(Tree.Node))
 ) {
     (positions, d, call, (Budget(id, count, bytes), out), n) => {
-        total := saturatingAdd(bytes, Text.byteLength(Tree.value(n)));
+        total := saturatingAdd(bytes, Text.byteLength(value(n)));
         match {
             (_) if (count >= 200000 || total > 25600000) => Err(
-                Library.fault(d, call, "E503", "macro expansion exceeded syntax budget")
+                fault(d, call, "E503", "macro expansion exceeded syntax budget")
             ),
             (_) => {
                 (after, items) := Array.tryFold(
@@ -84,15 +87,15 @@ stamp :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> (Budget,
                     (f) if (
                         (f == Tree.Bind || f == Tree.Variable || f == Tree.Raw) && Dict.get(
                             positions,
-                            Tree.start(n)
-                        ) == Some((Tree.end(n), Tree.value(n)))
+                            start(n)
+                        ) == Some((end(n), value(n)))
                     ) => n,
                     (_) => call,
-                }(Tree.form(n));
-                a := loc + Tree.start(origin) % 4294967296;
-                b := loc + Tree.end(origin) % 4294967296;
-                copy := Tree.Node(Tree.form(n), a, b, Tree.value(n), items);
-                Ok((after, Array.append(out, copy)))
+                }(form(n));
+                a := loc + start(origin) % 4294967296;
+                b := loc + end(origin) % 4294967296;
+                copy := Tree.Node(form(n), a, b, value(n), items);
+                Ok((after, out.append(copy)))
             },
         }(count)
     },
@@ -131,12 +134,12 @@ child :: Engine -> Library.Decl -> usize -> (Budget, Array(Tree.Node)) -> Tree.N
 ) {
     (engine, d, depth, (budget, out), node) => {
         (next, item) := visit(engine, d, depth, budget, node)?;
-        Ok((next, Array.append(out, item)))
+        Ok((next, out.append(item)))
     },
 }
 
 syntaxArgument :: (Ty.Type, Tree.Node) -> bool {
-    ((t, n)) if (Tree.form(n) == Tree.Group) => t == Quotes.tokens(),
+    ((t, n)) if (form(n) == Tree.Group) => t == Quotes.tokens(),
     ((t, _)) => t == Quotes.expr(),
 }
 
@@ -144,48 +147,41 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
     Driver.Failure,
     (Budget, Tree.Node)
 ) {
-    (_, _, _, budget, n) if (Tree.form(n) == Tree.Quote || Tree.form(n) == Tree.Group) => Ok(
-        (budget, n)
-    ),
+    (_, _, _, budget, n) if (form(n) == Tree.Quote || form(n) == Tree.Group) => Ok((budget, n)),
     (Engine(index, m, world), d, depth, budget, n) if (
-        Tree.form(n) == Tree.MacroCall && ordinary(Tree.value(n)) == false
+        form(n) == Tree.MacroCall && ordinary(value(n)) == false
     ) => {
-        name := key(Tree.value(n));
-        found := Names.lookup(index, Names.Value, Library.moduleName(d), name);
-        (target, symbol) := Option.toResult(
-            Library.fault(d, n, "E502", Text.concat(["unknown macro ", name])),
+        name := key(value(n));
+        found := Imports.lookup(index, Names.Value, d, name);
+        (target, symbol) := Option.toResultElse(
+            fn() { fault(d, n, "E502", Text.concat(["unknown macro ", name])) },
             found
         )?;
         _ := Names.access(d, n, Names.Value, false, target, symbol)?;
-        stage := Option.toResult(
-            Library.fault(
-                d,
-                n,
-                "E502",
-                Text.concat(["unresolved compile-time dependency ", target])
-            ),
+        stage := Option.toResultElse(
+            fn() {
+                fault(d, n, "E502", Text.concat(["unresolved compile-time dependency ", target]))
+            },
             Dict.get(Ir.bodies(m), target)
         )?;
         args := Tree.parts(n);
         signature := byValue(index, d, n, target)?;
         (params, out, _) := Ty.split(Ir.signature(stage), Ir.arity(stage));
         match {
-            (_) if (depth >= 48) => Err(
-                Library.fault(d, n, "E503", "macro expansion depth exceeds 48")
-            ),
-            (_) if (Array.size(args) != Ir.arity(stage)) => Err(
-                Library.fault(d, n, "E502", "macro argument count mismatch")
+            (_) if (depth >= 48) => Err(fault(d, n, "E503", "macro expansion depth exceeds 48")),
+            (_) if (size(args) != Ir.arity(stage)) => Err(
+                fault(d, n, "E502", "macro argument count mismatch")
             ),
             (_) if (
                 out != Quotes.expr() || Array.all(syntaxArgument, Array.zip(params, args)) == false
-            ) => Err(Library.fault(d, n, "E502", "macro syntax argument mismatch")),
+            ) => Err(fault(d, n, "E502", "macro syntax argument mismatch")),
             (_) if (signature != None) => {
                 (after, items) := Array.tryFold(
                     child(Engine(index, m, world), d, depth),
                     (budget, []),
                     args
                 )?;
-                Ok((after, Tree.Node(Tree.TypedCall, Tree.start(n), Tree.end(n), target, items)))
+                Ok((after, Tree.Node(Tree.TypedCall, start(n), end(n), target, items)))
             },
             (_) => {
                 engine := Engine(index, m, world);
@@ -203,7 +199,7 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
                         (next, item) := generated(d, n, after, x)?;
                         visit(engine, d, depth + 1, next, item)
                     },
-                    (_) => Err(Library.fault(d, n, "E502", "macro must return expression syntax")),
+                    (_) => Err(fault(d, n, "E502", "macro must return expression syntax")),
                 }(v)
             },
         }(depth)
@@ -220,7 +216,7 @@ pub syntax :: Engine -> Budget -> Library.Decl -> Result(Driver.Failure, (Budget
         result := match {
             (true) => node,
             (false) => Hygiene.locals(node),
-        }(Array.isEmpty(calls([], Library.node(d))));
+        }(isEmpty(calls([], Library.node(d))));
         Ok((next, body(d, result)))
     },
 }
@@ -229,13 +225,13 @@ pub declaration :: Engine -> (Budget, Array(Library.Decl)) -> Library.Decl -> Re
     Driver.Failure,
     (Budget, Array(Library.Decl))
 ) {
-    (_, state, d) if (Tree.form(Library.node(d)) == Tree.Module) => match {
-        ((budget, items)) => Ok((budget, Array.append(items, d))),
+    (_, state, d) if (form(Library.node(d)) == Tree.Module) => match {
+        ((budget, items)) => Ok((budget, items.append(d))),
     }(state),
     (Engine(index, m, world), (budget, items), d) => {
         (next, expanded) := syntax(Engine(index, m, world), budget, d)?;
         resolved := Resolve.resolve(index, expanded)?;
-        Ok((next, Array.append(items, resolved)))
+        Ok((next, items.append(resolved)))
     },
 }
 
@@ -254,11 +250,11 @@ pub byValue :: Names.Index -> Library.Decl -> Tree.Node -> Text -> Result(
     Option(Ty.Type)
 ) {
     (index, d, n, target) => match {
-        (Some(Names.Symbol(def, _, _))) if (Tree.form(Library.node(def)) == Tree.Macro) => {
+        (Some(Names.Symbol(def, _, _))) if (form(Library.node(def)) == Tree.Macro) => {
             resolved := Resolve.resolve(index, def)?;
             t := Ty.strip(Ty.signature(Library.node(resolved)) orelse Ty.Hole);
             Ok(signature(t))
         },
-        (_) => Err(Library.fault(d, n, "E502", "expected a macro declaration")),
+        (_) => Err(fault(d, n, "E502", "expected a macro declaration")),
     }(Names.find(index, Names.Value, target)),
 }

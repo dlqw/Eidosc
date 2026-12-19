@@ -19,7 +19,7 @@ pub eidos_rt_net :: i32 -> usize -> usize -> usize -> u16 -> u32 -> usize -> usi
         match {
             (9) => {
                 ok := Os.socketClose(fd);
-                _ := Os.socketEnd();
+                Os.socketEnd();
                 match {
                     (true) => 0,
                     (false) => 14,
@@ -43,7 +43,7 @@ pub eidos_rt_net :: i32 -> usize -> usize -> usize -> u16 -> u32 -> usize -> usi
                         info,
                         buf
                     );
-                    _ := Heap.release(buf);
+                    Heap.release(buf);
                     match {
                         (Ok(())) => 0,
                         (Err(code)) => code,
@@ -61,11 +61,11 @@ send :: Budget -> usize -> usize -> usize -> usize -> u32 -> usize -> usize ->{F
 ) {
     (_, _, _, 0, 0, _, _, _) => Ok(()),
     (budget, fd, p, n, dest, len, used, info) => {
-        _ := match {
+        match {
             (0) => Ok(()),
             (_) => retry(budget),
         }(used)?;
-        _ := wait(budget, fd, true)?;
+        wait(budget, fd, true)?;
         amount := match {
             (true) => 2147483647,
             (false) => n,
@@ -73,11 +73,11 @@ send :: Budget -> usize -> usize -> usize -> usize -> u32 -> usize -> usize ->{F
         match {
             (Err(3)) => Err(10),
             (Err(_)) => {
-                _ := retry(budget)?;
+                retry(budget)?;
                 send(budget, fd, p, n, dest, len, used, info)
             },
             (Ok(count)) => {
-                _ := Ram.putWord(info, used + count);
+                Ram.putWord(info, used + count);
                 match {
                     (true) => Ok(()),
                     (false) if (dest != 0 || count == 0 || count > n) => Err(10),
@@ -92,32 +92,32 @@ send :: Budget -> usize -> usize -> usize -> usize -> u32 -> usize -> usize ->{F
 receive :: Budget -> usize -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} Result(i32, ()) {
     (_, _, _, 0, _, _, _) => Err(12),
     (budget, fd, out, n, src, peer, info) => {
-        _ := wait(budget, fd, false)?;
+        wait(budget, fd, false)?;
         len := match {
             (0) => 0,
             (_) => {
-                _ := Ram.putInt(src + 128, 128);
+                Ram.putInt(src + 128, 128);
                 src + 128
             },
         }(src);
         match {
             (Err(3)) => Err(9),
             (Err(_)) => {
-                _ := retry(budget)?;
+                retry(budget)?;
                 receive(budget, fd, out, n, src, peer, info)
             },
             (Ok(0)) if (src == 0) => Err(11),
             (Ok(count)) => {
-                _ := match {
+                match {
                     (0) => Ok(()),
                     (_) => {
                         bytes := Ip.peer(src, peer, Os.v6())?;
-                        _ := Ram.putWord(info, Ip.port(src));
-                        _ := Ram.putWord(info + 16, bytes);
+                        Ram.putWord(info, Ip.port(src));
+                        Ram.putWord(info + 16, bytes);
                         Ok(())
                     },
                 }(src)?;
-                _ := Ram.putWord(info + 8, count);
+                Ram.putWord(info + 8, count);
                 Ok(())
             },
         }(Os.socketReceive(fd, out, n, src, len))
@@ -140,20 +140,20 @@ execute :: i32 -> usize -> usize -> usize -> u16 -> u32 -> usize -> usize -> usi
         (false) => Err(2),
         (true) => match {
             (Ok(s)) => {
-                _ := Ram.putWord(info, s);
+                Ram.putWord(info, s);
                 Ok(())
             },
             (Err(e)) => {
-                _ := Os.socketEnd();
+                Os.socketEnd();
                 Err(e)
             },
         }(open(op, fd, host, n, port, ms, buf)),
     }(Os.socketBegin(buf)),
     (4, fd, _, _, _, _, _, _, _, _, _, info, buf) => {
-        _ := Ram.putInt(buf + 128, 128);
+        Ram.putInt(buf + 128, 128);
         match {
             (true) => {
-                _ := Ram.putWord(info, Ip.port(buf));
+                Ram.putWord(info, Ip.port(buf));
                 Ok(())
             },
             (false) => Err(13),
@@ -204,7 +204,7 @@ configure :: i32 -> usize -> usize -> u32 -> u32 ->{FFI, IO} Result(i32, ()) {
                 match {
                     (Ok(_)) => Ok(()),
                     (Err(1)) => {
-                        _ := wait(budget, fd, true)?;
+                        wait(budget, fd, true)?;
                         match {
                             (true) => Ok(()),
                             (false) => Err(5),
@@ -275,7 +275,7 @@ wait :: Budget -> usize -> bool ->{FFI, IO} Result(i32, ()) {
             (Ok(n)) if (n > 0) => Ok(()),
             (Err(e)) if (e != 2) => Err(15),
             (_) => {
-                _ := retry(budget)?;
+                retry(budget)?;
                 wait(budget, fd, writing)
             },
         }(Os.socketPoll(fd, writing, timeout, work))
@@ -285,12 +285,12 @@ wait :: Budget -> usize -> bool ->{FFI, IO} Result(i32, ()) {
 @tailrec
 accept :: Budget -> usize ->{FFI, IO} Result(i32, usize) {
     (budget, parent) => {
-        _ := wait(budget, parent, false)?;
+        wait(budget, parent, false)?;
         match {
             (Ok(fd)) => Ok(fd),
             (Err(3)) => Err(6),
             (_) => {
-                _ := retry(budget)?;
+                retry(budget)?;
                 accept(budget, parent)
             },
         }(Os.socketAccept(parent))

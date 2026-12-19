@@ -1,10 +1,12 @@
+use Text.{byteLength, concat, slice};
+
 // All proposed fixes come from parsing the current buffer. The client may
 // filter actions but it cannot supply replacement text via a diagnostic.
 Fix :: union { Fix(usize, usize, Text, Text, bool) }
 
 first :: Source.Buffer -> Option(Tree.Fault) {
     (src) => match {
-        (Err(Driver.Issue(_, at, code, msg, _))) => Some(Tree.Fault(at, code, msg)),
+        (Err(Driver.Issue(_, at, _, code, msg, _))) => Some(Tree.Fault(at, code, msg)),
         (Ok(tokens)) => match {
             (Err(e)) => Some(e),
             (Ok(_)) => None,
@@ -18,13 +20,13 @@ closing :: Text -> bool {
 }
 
 previous :: Array(Tree.Word) -> usize -> Option(Tree.Word) {
-    (words, at) => Array.get(Array.reverse(Array.takeWhile(w => LspParse.start(w) < at, words)), 0),
+    (words, at) => Array.get(reverse(Array.takeWhile(w => LspParse.start(w) < at, words)), 0),
 }
 
 suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
     (s, words, Tree.Fault(i, code, message)) => {
-        rest := Text.slice(s, i, Text.byteLength(s))?;
-        c := Text.slice(rest, 0, 1) orelse "";
+        rest := slice(s, i, byteLength(s))?;
+        c := slice(rest, 0, 1) orelse "";
         before := previous(words, i);
         prev := Option.map(LspParse.value, before) orelse "";
         match {
@@ -36,12 +38,12 @@ suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
                 Some(Fix(i, i + 1, replacement, "Use comma-separated branches", false))
             },
             (_) if (
-                Text.endsWith("names must start with an uppercase letter", message) && c >= "a" && c <= "z"
+                endsWith("names must start with an uppercase letter", message) && c >= "a" && c <= "z"
             ) => Some(Fix(i, i + 1, Unicode.toUpper(c), "Capitalize declaration name", false)),
-            (_) if (Text.startsWith("unexpected", message) && closing(c)) => Some(
+            (_) if (startsWith("unexpected", message) && closing(c)) => Some(
                 Fix(i, i + 1, "", "Remove unexpected delimiter", false)
             ),
-            (_) if (Text.startsWith("expected '", message) || Text.startsWith("missing '", message)) => {
+            (_) if (startsWith("expected '", message) || startsWith("missing '", message)) => {
                 want := Array.get(Text.split("'", message), 1)?;
                 pairs := [
                     ("::", ":="),
@@ -56,18 +58,16 @@ suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
                     (Some((_, old))) => Some(
                         Fix(
                             i,
-                            i + Text.byteLength(old),
+                            i + byteLength(old),
                             want,
-                            Text.concat(["Replace ", old, " with ", want]),
+                            concat(["Replace ", old, " with ", want]),
                             false
                         )
                     ),
-                    (None) if (
-                        closing(want) || Array.any(x => x == want, [";", ",", "=>", "::", "=", ":"])
-                    ) => {
+                    (None) if (closing(want) || contains(want, [";", ",", "=>", "::", "=", ":"])) => {
                         start := LspParse.end(before?);
                         auto := want == ";" || (rest == "" && closing(want));
-                        Some(Fix(start, start, want, Text.concat(["Insert missing ", want]), auto))
+                        Some(Fix(start, start, want, concat(["Insert missing ", want]), auto))
                     },
                     (None) => None,
                 }(
@@ -85,8 +85,8 @@ suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
 }
 
 replace :: Text -> Fix -> Text {
-    (s, Fix(a, b, value, _, _)) => Text.concat(
-        [Text.slice(s, 0, a) orelse "", value, Text.slice(s, b, Text.byteLength(s)) orelse ""]
+    (s, Fix(a, b, value, _, _)) => concat(
+        [slice(s, 0, a) orelse "", value, slice(s, b, byteLength(s)) orelse ""]
     ),
 }
 
@@ -145,7 +145,7 @@ better :: Text -> usize -> usize -> Fix -> Option(Fix) {
         src := Source.fromText("", replace(s, fix));
         match {
             (true) => Some(fix),
-            (false) if (at < Text.byteLength(s) && closing(value)) => {
+            (false) if (at < byteLength(s) && closing(value)) => {
                 comma := Fix(a, b, ",", "Separate list items with a comma", false);
                 match {
                     (None) => Some(comma),
@@ -153,7 +153,7 @@ better :: Text -> usize -> usize -> Fix -> Option(Fix) {
                 }(first(Source.fromText("", replace(s, comma))))
             },
             (_) => None,
-        }(first(src) == None || Array.size(LspParse.errors(LspParse.recover(src))) < count)
+        }(first(src) == None || size(LspParse.errors(LspParse.recover(src))) < count)
     },
 }
 
@@ -161,10 +161,10 @@ quick :: LspText.Doc -> LspParse.Syntax -> (usize, usize) -> Tree.Fault -> Optio
     (LspText.Doc(s, bytes, _), syntax, (a, b), Tree.Fault(i, code, msg)) => {
         fix := suggest(s, LspParse.words(syntax), Tree.Fault(i, code, msg))?;
         match {
-            (Fix(start, _, _, _, _)) if (a <= LspParse.wordEnd(bytes, i) && (i <= b || start <= b)) => better(
+            (Fix(start, _, _, _, _)) if (a <= Source.wordEnd(bytes, i) && (i <= b || start <= b)) => better(
                 s,
                 i,
-                Array.size(LspParse.errors(syntax)),
+                size(LspParse.errors(syntax)),
                 fix
             ),
             (_) => None,
@@ -177,7 +177,7 @@ allows :: Text -> Option(Array(Json.Value)) -> bool {
     (kind, Some(filters)) => Array.any(
         fn(value) {
             prefix := Result.unwrapOr("", Json.asText(value));
-            kind == prefix || Text.startsWith(Text.concat([prefix, "."]), kind)
+            kind == prefix || Text.startsWith(concat([prefix, "."]), kind)
         },
         filters
     ),
@@ -186,8 +186,8 @@ allows :: Text -> Option(Array(Json.Value)) -> bool {
 unique :: Array(Text) -> Text -> Array(Text) {
     (items, item) => match {
         (true) => items,
-        (false) => Array.append(items, item),
-    }(Array.any(x => x == item, items)),
+        (false) => items.append(item),
+    }(contains(item, items)),
 }
 
 pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(Text, Text) {
@@ -207,7 +207,7 @@ pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(T
                 syntax := LspParse.recover(src);
                 edits := match {
                     (true) => {
-                        errors := fold(Array.append, [error], LspParse.errors(syntax));
+                        errors := Items.concat([error], LspParse.errors(syntax));
                         map(
                             action(docs, id, doc, "quickfix"),
                             Array.filterMap(quick(doc, syntax, span), errors)
@@ -227,13 +227,7 @@ pub provide :: Editor.Documents -> Text -> LspText.Doc -> Json.Value -> Result(T
                             id,
                             doc,
                             "source.fixAll.eidos",
-                            Fix(
-                                0,
-                                Text.byteLength(s),
-                                next,
-                                "Repair missing Eidos punctuation",
-                                true
-                            )
+                            Fix(0, byteLength(s), next, "Repair missing Eidos punctuation", true)
                         )
                     ),
                     (None) => edits,

@@ -1,3 +1,5 @@
+use Tree.value;
+
 pub expr :: () -> Ty.Type {
     () => Ty.applied("#reflection.Syntax", [Ty.Name("#reflection.Expr")]),
 }
@@ -11,7 +13,7 @@ pub update :: Tree.Node -> Text -> Array(Tree.Node) -> Tree.Node {
 }
 
 pub children :: Tree.Node -> Array(Tree.Node) -> Tree.Node {
-    (node, parts) => update(node, Tree.value(node), parts),
+    (node, parts) => update(node, value(node), parts),
 }
 
 pub rename :: Tree.Node -> Text -> Tree.Node {
@@ -19,7 +21,7 @@ pub rename :: Tree.Node -> Text -> Tree.Node {
 }
 
 pub one :: Tree.Node -> Tree.Node {
-    (Tree.Node(Tree.Block, _, _, _, xs)) if (Array.size(xs) == 1) => Array.get(xs, 0) orelse Tree.Node(
+    (Tree.Node(Tree.Block, _, _, _, xs)) if (size(xs) == 1) => xs.at(0) orelse Tree.Node(
         Tree.SyntaxError,
         0,
         0,
@@ -31,25 +33,25 @@ pub one :: Tree.Node -> Tree.Node {
 
 @tailrec
 rawNames :: Array(Tree.Node) -> usize -> Array(Text) -> Array(Text) {
-    (xs, i, out) if (i + 1 >= Array.size(xs)) => out,
+    (xs, i, out) if (i + 1 >= size(xs)) => out,
     (xs, i, out) => match {
         (Some(Tree.Node(Tree.Raw, _, _, "$", _)), Some(n)) => rawNames(
             xs,
             i + 2,
-            Array.append(out, Tree.value(n))
+            out.append(Tree.value(n))
         ),
         (_, _) => rawNames(xs, i + 1, out),
-    }(Array.get(xs, i), Array.get(xs, i + 1)),
+    }(xs.at(i), xs.at(i + 1)),
 }
 
 collect :: Array(Text) -> Tree.Node -> Array(Text) {
     (xs, Tree.Node(Tree.Group, _, _, _, items)) => rawNames(items, 0, xs),
-    (xs, Tree.Node(Tree.Splice, _, _, name, _)) => Array.append(xs, name),
+    (xs, Tree.Node(Tree.Splice, _, _, name, _)) => xs.append(name),
     (xs, n) => fold(collect, xs, Tree.parts(n)),
 }
 
 pub names :: Tree.Node -> Array(Text) {
-    (node) => Ty.unique(collect([], node)),
+    (node) => Items.sortedUnique(collect([], node)),
 }
 
 pub fresh :: Eval.Invocation -> Eval.State -> Text {

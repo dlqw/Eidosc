@@ -4,13 +4,13 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         name := LlvmAbi.name(f);
         handle := match {
-            ("Callback.register") => Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole,
+            ("Callback.register") => Ty.arguments(LlvmAbi.result(f)).at(0) orelse Ty.Hole,
             (_) => LlvmAbi.input(f, 0),
         }(name);
-        _ := Shape.ensure(
+        Shape.ensure(
             0,
             "unresolved callback signature",
-            Ty.root(handle) == "Callback" && Array.isEmpty(Ty.variables(handle))
+            Ty.root(handle) == "Callback" && isEmpty(Ty.variables(handle))
         )?;
         key := Text.concat(["callback.type.", Sha256.hex(Text.bytes(Adapters.key(handle)))]);
         init := Llvm.snippet(Llvm.define(code, "async.used", ""), "registry.ll");
@@ -32,7 +32,7 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 Ok(LlvmAbi.ret(f, call, "%ok"))
             },
             ("Callback.invoke") => {
-                t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
+                t := Ty.arguments(LlvmAbi.result(f)).at(0) orelse Ty.Hole;
                 repr := Llvm.ty(LlvmAbi.context(f), 0, t)?;
                 load := Llvm.emit(
                     start,

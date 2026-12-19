@@ -1,3 +1,4 @@
+//! Deprecated Rust seed CLI. The maintained entry point is compiler/src/main.eidos.
 use eidosc::{Build, Emit, LlvmOptions, Project, Sanitizer};
 use std::{
     env,
@@ -9,6 +10,7 @@ const HELP: &str =
 eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]
 eidosc fmt FILE_OR_PROJECT [--check|--stdout]
 eidosc lsp
+  Deprecated Rust seed compiler. Use the standalone Eidos SDK for new builds.
   --offline           use cached registry data only
   --locked            verify package versions and content digests
   --cache-dir DIR     reuse verified LLVM objects in DIR

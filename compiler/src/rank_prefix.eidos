@@ -12,7 +12,7 @@ pub compact :: Ty.Type -> bool {
 
 pub entry :: Ty.Type -> Array(Ty.Type) -> Option(Ty.Type) {
     (Ty.Arrow(x, e, _), slots) if (
-        RankNeeds.open(x) == false && e == Ty.pure() && Array.isEmpty(slots) == false && Array.all(
+        RankNeeds.open(x) == false && e == Ty.pure() && isEmpty(slots) == false && Array.all(
             Ty.isArrow,
             slots
         )

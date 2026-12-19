@@ -10,11 +10,11 @@ extern "C" eidos_volatile_write: usize -> u8 ->{FFI} ();
 transfer :: usize -> usize -> usize -> bool ->{FFI} () {
     (_, _, 0, _) => (),
     (dst, src, n, true) => unsafe {
-        _ := eidos_volatile_write(dst + n - 1, eidos_volatile_read(src + n - 1));
+        eidos_volatile_write(dst + n - 1, eidos_volatile_read(src + n - 1));
         transfer(dst, src, n - 1, true)
     },
     (dst, src, n, false) => unsafe {
-        _ := eidos_volatile_write(dst, eidos_volatile_read(src));
+        eidos_volatile_write(dst, eidos_volatile_read(src));
         transfer(dst + 1, src + 1, n - 1, false)
     },
 }
@@ -23,7 +23,7 @@ transfer :: usize -> usize -> usize -> bool ->{FFI} () {
 @noalloc
 pub memcpy :: usize -> usize -> usize ->{FFI} usize {
     (dst, src, n) => {
-        _ := transfer(dst, src, n, false);
+        transfer(dst, src, n, false);
         dst
     },
 }
@@ -32,7 +32,7 @@ pub memcpy :: usize -> usize -> usize ->{FFI} usize {
 @noalloc
 pub memmove :: usize -> usize -> usize ->{FFI} usize {
     (dst, src, n) => {
-        _ := transfer(dst, src, n, dst > src);
+        transfer(dst, src, n, dst > src);
         dst
     },
 }
@@ -41,7 +41,7 @@ pub memmove :: usize -> usize -> usize ->{FFI} usize {
 fill :: usize -> u8 -> usize ->{FFI} () {
     (_, _, 0) => (),
     (dst, b, n) => unsafe {
-        _ := eidos_volatile_write(dst, b);
+        eidos_volatile_write(dst, b);
         fill(dst + 1, b, n - 1)
     },
 }
@@ -50,7 +50,7 @@ fill :: usize -> u8 -> usize ->{FFI} () {
 @noalloc
 pub memset :: usize -> i32 -> usize ->{FFI} usize {
     (dst, b, n) => {
-        _ := fill(dst, Int.wrapCast(b), n);
+        fill(dst, Int.wrapCast(b), n);
         dst
     },
 }

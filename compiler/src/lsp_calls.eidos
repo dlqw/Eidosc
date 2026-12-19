@@ -107,7 +107,7 @@ brace :: usize -> Tree.Word -> usize {
 @tailrec
 close :: usize -> Array(Text) -> Text {
     (0, parts) => Text.concat(parts),
-    (n, parts) => close(n - 1, Array.append(parts, "}")),
+    (n, parts) => close(n - 1, parts.append("}")),
 }
 
 // At an unfinished call check f itself or f(prefix). Replacements keep

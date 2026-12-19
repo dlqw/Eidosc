@@ -1,6 +1,8 @@
 """Compare compressed bytes and structured failures, including bit offsets."""
 import argparse
 import gzip
+import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -68,6 +70,22 @@ def records(data, count):
         raise ValueError("trailing output frames")
 
 
+def record(source, name, data, expected):
+    """Opt in to retaining raw cases outside the isolated runtime build."""
+    root = os.environ.get("EIDOS_TEST_CORPUS")
+    if not root:
+        return
+    key = Path(name).stem + "-" + hashlib.sha256(source).hexdigest()[:16]
+    folder = Path(root) / key
+    folder.mkdir(parents=True, exist_ok=True)
+    payloads = {"probe.eidos": source, name: data, "expected": expected}
+    manifest = {"input": name, "sha256": {}}
+    for path, raw in payloads.items():
+        (folder / path).write_bytes(raw)
+        manifest["sha256"][path] = hashlib.sha256(raw).hexdigest()
+    (folder / "case.json").write_text(json.dumps(manifest, sort_keys=True), encoding="ascii")
+
+
 def compare(directory, seed, compiler, runtime):
     source = ROOT / "tests/fixtures/runtime_codec.eidos"
     tests = list(frames())
@@ -87,6 +105,7 @@ def compare(directory, seed, compiler, runtime):
                              f"{old[0]} {old[1][:60]!r} != {new[0]} {new[1][:60]!r}")
         if mode < 3 and (new[0] != 0 or zlib.decompress(new[1], (-15, 15, 31)[mode]) != raw):
             raise ValueError(f"case {i}: invalid compressed bytes")
+    record(source.read_bytes(), "frames.dat", (directory / "frames.dat").read_bytes(), outputs[0])
     print(f"verified {len(tests)} codec cases")
 
 

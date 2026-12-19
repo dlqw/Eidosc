@@ -1,3 +1,5 @@
+use Text.{bytes, concat};
+
 // Module declarations and generated helpers are shared by all functions.
 // A pending helper already has a symbol, which allows recursive types.
 pub Context :: union {
@@ -119,7 +121,7 @@ pub info :: Frame -> NativeLoans.Frame {
 }
 
 pub borrowed :: Frame -> usize -> bool {
-    (f, r) => Set.contains(NativeLoans.registers(info(f)), r),
+    (f, r) => NativeLoans.registers(info(f)).contains(r),
 }
 
 pub ty :: Context -> usize -> Ty.Type -> Result(Ir.Error, Text) {
@@ -161,7 +163,7 @@ pub frame :: Context -> Text -> Array(usize) -> NativePlan.Definition -> Adapter
 }
 
 pub reg :: usize -> Text {
-    (r) => Text.concat(["%r", show(r)]),
+    (r) => concat(["%r", show(r)]),
 }
 
 pub repr :: Frame -> usize -> Text {
@@ -169,7 +171,7 @@ pub repr :: Frame -> usize -> Text {
 }
 
 pub param :: Frame -> usize -> Text {
-    (f, r) => Text.concat([repr(f, r), " ", reg(r)]),
+    (f, r) => concat([repr(f, r), " ", reg(r)]),
 }
 
 pub operand :: Frame -> Ir.Operand -> Text {
@@ -185,7 +187,7 @@ pub arg :: Array(Ir.Operand) -> usize -> usize {
 }
 
 pub temp :: usize -> Text -> Text {
-    (r, label) => Text.concat([reg(r), ".", label]),
+    (r, label) => concat([reg(r), ".", label]),
 }
 
 pub empty :: () -> Unit {
@@ -197,19 +199,19 @@ pub begin :: Unit -> Code {
 }
 
 pub finish :: Code -> (Unit, Text) {
-    (Code(unit, xs)) => (unit, Text.concat(xs)),
+    (Code(unit, xs)) => (unit, concat(xs)),
 }
 
 pub emit :: Code -> Array(Text) -> Code {
-    (Code(unit, xs), parts) => Code(unit, Array.append(xs, Text.concat(parts))),
+    (Code(unit, xs), parts) => Code(unit, xs.append(concat(parts))),
 }
 
 pub line :: Code -> Array(Text) -> Code {
-    (code, xs) => emit(code, ["  ", Text.concat(xs), "\n"]),
+    (code, xs) => emit(code, ["  ", concat(xs), "\n"]),
 }
 
 pub assign :: Code -> usize -> Array(Text) -> Code {
-    (code, r, xs) => line(code, [reg(r), " = ", Text.concat(xs)]),
+    (code, r, xs) => line(code, [reg(r), " = ", concat(xs)]),
 }
 
 pub define :: Code -> Text -> Text -> Code {
@@ -220,7 +222,7 @@ pub define :: Code -> Text -> Text -> Code {
 }
 
 pub known :: Code -> Text -> bool {
-    (Code(Unit(defs, _, _, _, _), _), name) => Dict.contains(defs, name),
+    (Code(Unit(defs, _, _, _, _), _), name) => defs.contains(name),
 }
 
 pub require :: Code -> Request -> (Code, Text) {
@@ -232,7 +234,7 @@ pub requireAs :: Code -> Request -> Text -> (Code, Text) {
         match {
             (Some(name)) => (Code(Unit(defs, names, todo, debug, trace), xs), name),
             (None) => {
-                name := Text.concat(["gen.", show(Dict.size(names))]);
+                name := concat(["gen.", show(size(names))]);
                 next := Unit(
                     defs,
                     Dict.insert(names, key, name),
@@ -247,21 +249,21 @@ pub requireAs :: Code -> Request -> Text -> (Code, Text) {
 }
 
 pub failure :: usize -> Text -> Ir.Error {
-    (at, why) => Ir.Invalid(at, Text.concat(["direct LLVM backend: ", why])),
+    (at, why) => Ir.Invalid(at, concat(["direct LLVM backend: ", why])),
 }
 
 pub text :: Code -> Text -> (Code, Text) {
     (Code(Unit(defs, names, todo, debug, trace), out), s) => {
-        key := Text.concat(["text:", s]);
+        key := concat(["text:", s]);
         match {
             (Some(id)) => (Code(Unit(defs, names, todo, debug, trace), out), id),
             (None) => {
-                name := Text.concat(["@text.", show(Dict.size(names))]);
+                name := concat(["@text.", show(size(names))]);
                 n := show(Text.byteLength(s));
-                hex := Text.bytes("0123456789ABCDEF");
+                hex := bytes("0123456789ABCDEF");
                 digit := fn(i) { Array.get(hex, Int.wrapCast(i)) orelse 0 };
-                data := Array.flatMap(x => [92, digit(x / 16), digit(x % 16)], Text.bytes(s));
-                source := Text.concat(
+                data := Array.flatMap(x => [92, digit(x / 16), digit(x % 16)], bytes(s));
+                source := concat(
                     [
                         name,
                         " = private unnamed_addr constant {%header, i64, [",
@@ -290,29 +292,25 @@ pub text :: Code -> Text -> (Code, Text) {
 }
 
 pub snippet :: Code -> Text -> Code {
-    (code, file) => define(code, Text.concat(["include:", file]), ""),
+    (code, file) => define(code, concat(["include:", file]), ""),
 }
 
 pub declare :: Code -> Text -> Text -> Text -> Code {
     (code, name, out, params) => define(
         code,
         name,
-        Text.concat(["declare ", out, " @", name, "(", params, ")\n"])
+        concat(["declare ", out, " @", name, "(", params, ")\n"])
     ),
 }
 
 pub paramTypes :: Context -> usize -> Array(Ty.Type) -> Array(Text) -> Result(Ir.Error, Array(Text)) {
     (ctx, at, types, names) => {
-        _ := Shape.ensure(
-            at,
-            "argument count does not match call",
-            Array.size(types) == Array.size(names)
-        )?;
+        Shape.ensure(at, "argument count does not match call", size(types) == size(names))?;
         repr := Array.tryMap(ty(ctx, at), types)?;
         Ok(
             map(
                 match {
-                    ((t, x)) => Text.concat([t, " ", x]),
+                    ((t, x)) => concat([t, " ", x]),
                 },
                 Array.zip(repr, names)
             )
@@ -321,7 +319,7 @@ pub paramTypes :: Context -> usize -> Array(Ty.Type) -> Array(Text) -> Result(Ir
 }
 
 pub indices :: Text -> Array(Ty.Type) -> Array(Text) {
-    (prefix, types) => Array.mapIndexed(fn(i, t) { Text.concat([prefix, show(i)]) }, types),
+    (prefix, types) => Array.mapIndexed(fn(i, t) { concat([prefix, show(i)]) }, types),
 }
 
 pub debug :: Code -> DebugMeta.State {

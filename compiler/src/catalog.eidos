@@ -60,19 +60,19 @@ pub define :: World -> Library.Decl -> Scheme -> World {
 pub has :: Tree.Node -> Text -> bool {
     (node, label) => Array.any(
         x => Tree.form(x) == Tree.Attribute && Tree.value(x) == label,
-        Tree.parts(node)
+        parts(node)
     ),
 }
 
 pub branches :: Tree.Node -> Array(Tree.Node) {
-    (node) => filter(x => Tree.form(x) == Tree.Branch, Tree.parts(node)),
+    (node) => Tree.childrenOf(Tree.Branch, node),
 }
 
 pub arity :: Tree.Node -> usize {
     (node) => match {
-        (Some(branch)) => Array.size(Tree.parts(Kind.child(branch, 0))),
+        (Some(branch)) => size(Tree.parts(Kind.child(branch, 0))),
         (None) => Ty.arity(Ty.signature(node) orelse Ty.Hole),
-    }(Array.get(branches(node), 0)),
+    }(branches(node).at(0)),
 }
 
 pub declared :: Tree.Node -> Scheme {
@@ -87,7 +87,7 @@ pub instantiate :: Solve.Solver -> Scheme -> (Solve.Solver, Ty.Type, Array(Ty.Bo
 }
 
 pub methods :: Library.Decl -> Array(Tree.Node) {
-    (decl) => filter(x => Tree.form(x) == Tree.Method, Tree.parts(Library.node(decl))),
+    (decl) => Tree.childrenOf(Tree.Method, Library.node(decl)),
 }
 
 member :: Library.Decl -> Scheme -> World -> Tree.Node -> World {
@@ -100,26 +100,32 @@ member :: Library.Decl -> Scheme -> World -> Tree.Node -> World {
             },
             (_) => {
                 conditional := map(Ty.condition(Library.key(decl), target), Ty.requires(node));
-                Scheme(Ty.signature(node) orelse Ty.Hole, fold(Array.append, bs, conditional))
+                Scheme(Ty.signature(node) orelse Ty.Hole, Items.concat(bs, conditional))
             },
         }(Tree.form(node));
         set(world, key, Symbol(decl, node, sig))
     },
 }
 
-projected :: Library.Decl -> Ty.Type -> World -> Tree.Node -> World {
-    (decl, target, world, variant) => {
+pub projectionType :: Tree.Projection -> Ty.Type -> Tree.Node -> Ty.Type {
+    (kind, target, field) => {
+        value := Ty.fromNode(Kind.child(field, 0));
+        match {
+            (Tree.ReadField) => Ty.function([target], value),
+            (Tree.UpdateField) => Ty.function([target, value], target),
+        }(kind)
+    },
+}
+
+projected :: Library.Decl -> Ty.Type -> Tree.Node -> World -> Tree.Projection -> World {
+    (decl, target, variant, world, kind) => {
         fields := Array.mapIndexed(
             fn(i, field) {
-                label := match {
-                    ("") => Text.concat(["field", show(i)]),
-                    (s) => s,
-                }(Tree.value(field));
+                label := Tree.memberName(kind, i, field);
                 name := Project.qualify(Library.key(decl), label);
-                result := Ty.fromNode(Kind.child(field, 0));
-                (name, Symbol(decl, field, Scheme(Ty.function([target], result), [])))
+                (name, Symbol(decl, field, Scheme(projectionType(kind, target, field), [])))
             },
-            Tree.parts(variant)
+            parts(variant)
         );
         fold(
             match {
@@ -138,7 +144,7 @@ declaration :: World -> Library.Decl -> World {
         match {
             (Tree.Union) => {
                 target := Ty.applied(key, map(Ty.Name, Kinds.params(node)));
-                variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node));
+                variants := Tree.variants(node);
                 data := match {
                     (World(names, types, items, env)) => World(
                         names,
@@ -148,17 +154,10 @@ declaration :: World -> Library.Decl -> World {
                     ),
                 }(world);
                 tags := fold(member(d, Scheme(target, [])), data, variants);
-                access := Array.any(
-                    x => Tree.form(x) == Tree.Attribute && Tree.value(x) == "derive" && Array.any(
-                        y => Tree.value(y) == "Accessors",
-                        Tree.parts(x)
-                    ),
-                    Tree.parts(node)
-                );
                 match {
-                    (true, Some(variant)) => projected(d, target, tags, variant),
+                    (1, Some(v)) => fold(projected(d, target, v), tags, Tree.projections(node)),
                     (_, _) => tags,
-                }(access, Array.get(variants, 0))
+                }(size(variants), variants.at(0))
             },
             (Tree.Protocol) => {
                 receiver := Ty.Name(Tree.value(Kinds.head(node, Tree.Parameter) orelse node));
@@ -167,13 +166,24 @@ declaration :: World -> Library.Decl -> World {
             (Tree.Instance) => match {
                 (World(names, types, items, env)) => {
                     inst := Instance(d, Ty.bound(Kind.child(node, 0)), Ty.requires(node));
-                    World(names, types, Array.append(items, inst), env)
+                    World(names, types, items.append(inst), env)
                 },
             }(world),
             (Tree.Function) => define(world, d, declared(node)),
             (Tree.Foreign) => define(world, d, declared(node)),
             (_) => world,
         }(Tree.form(node))
+    },
+}
+
+// Reflection reads data declarations and constructor symbols only. Keep
+// the same kind diagnostics before expansion without allocating schemes
+// for every runtime function a second time.
+pub reflection :: Resolve.Program -> Result(Driver.Failure, World) {
+    (Resolve.Program(index, decls, pass)) => {
+        env := Kinds.validate(Resolve.Program(index, decls, pass))?;
+        data := filter(d => Tree.form(Library.node(d)) == Tree.Union, decls);
+        Ok(fold(declaration, World(Dict.empty(), Dict.empty(), [], env), data))
     },
 }
 

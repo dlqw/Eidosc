@@ -52,8 +52,8 @@ pub literal :: usize -> Ty.Type -> Text -> Result(Ir.Error, Text) {
             (Value.Small(n)) => Ok(show(n)),
             (Value.Wide(n)) => Ok(BigInt.toText(n)),
             (Value.Truth(y)) => Ok(show(y)),
-            (Value.Single(y)) => Ok(bits(y, 0.0, 1.0, 2.0, Text.startsWith("-", s))),
-            (Value.Real(y)) => Ok(bits(y, 0.0, 1.0, 2.0, Text.startsWith("-", s))),
+            (Value.Single(y)) => Ok(bits(y, 0.0, 1.0, 2.0, startsWith("-", s))),
+            (Value.Real(y)) => Ok(bits(y, 0.0, 1.0, 2.0, startsWith("-", s))),
             (_) => Err(Ir.Invalid(at, "not a scalar LLVM constant")),
         }(v)
     },

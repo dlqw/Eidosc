@@ -18,7 +18,7 @@ pub validDigest :: Text -> bool {
 // The package format uses JSON's short control escapes. Text.jsonString
 // normally emits a Unicode escape, which would change the published digest.
 escape :: Array(u8) -> u8 -> Array(u8) {
-    (out, c) if (c == 34 || c == 92) => Array.append(Array.append(out, 92), c),
+    (out, c) if (c == 34 || c == 92) => out.append(92).append(c),
     (out, c) if (c < 32) => {
         short := match {
             (8) => Some(98),
@@ -29,22 +29,20 @@ escape :: Array(u8) -> u8 -> Array(u8) {
             (_) => None,
         }(c);
         match {
-            (Some(letter)) => Array.append(Array.append(out, 92), letter),
+            (Some(letter)) => out.append(92).append(letter),
             (None) => {
                 digits := Text.bytes("0123456789abcdef");
-                hi := Array.get(digits, Int.wrapCast(c / 16)) orelse 48;
-                lo := Array.get(digits, Int.wrapCast(c % 16)) orelse 48;
-                fold(Array.append, out, [92, 117, 48, 48, hi, lo])
+                hi := digits.at(Int.wrapCast(c / 16)) orelse 48;
+                lo := digits.at(Int.wrapCast(c % 16)) orelse 48;
+                Items.concat(out, [92, 117, 48, 48, hi, lo])
             },
         }(short)
     },
-    (out, c) => Array.append(out, c),
+    (out, c) => out.append(c),
 }
 
 quoteString :: Text -> Text {
-    (s) => Text.fromBytes(Array.append(fold(escape, [34], Text.bytes(s)), 34)) orelse Text.jsonString(
-        s
-    ),
+    (s) => Text.fromBytes(fold(escape, [34], Text.bytes(s)).append(34)) orelse Text.jsonString(s),
 }
 
 pair :: (Text, Text) -> Text {
@@ -87,7 +85,7 @@ pub index :: Text -> Result(Text, Dict.Map(Text, Text)) {
     (text) if (Text.byteLength(text) > maxIndex()) => Err("index exceeds 1 MiB"),
     (text) => {
         values := decode(text)?;
-        _ := Array.tryFold(checkVersion, (), Dict.entries(values))?;
+        Array.tryFold(checkVersion, (), Dict.entries(values))?;
         Ok(values)
     },
 }
@@ -96,7 +94,7 @@ invalidPart :: Text -> bool {
     (part) => part == "" || part == "." || part == ".." || part == ".bundle" || Text.endsWith(
         ".",
         part
-    ) || Text.endsWith(" ", part) || Text.contains("\\", part) || Text.contains(":", part) || Text.contains(
+    ) || endsWith(" ", part) || Text.contains("\\", part) || Text.contains(":", part) || Text.contains(
         "\0",
         part
     ),
@@ -116,14 +114,10 @@ pub inputs :: Manifest.Data -> Result(Text, Array(Text)) {
         Location.error(name, "remote packages cannot use path dependencies")
     ),
     (Manifest.Data(_, _, entry, _, modules, resources, _)) => {
-        all := fold(
-            Array.append,
-            ["Eidos.toml", entry],
-            map(file, fold(Array.append, modules, resources))
-        );
+        all := Items.concat(["Eidos.toml", entry], map(file, Items.concat(modules, resources)));
         match {
             (Some(path)) => Err(Text.concat(["invalid registry input ", path])),
-            (None) => Ok(Set.toArray(fold(Set.insert, Set.empty(), all))),
+            (None) => Ok(Items.sortedUnique(all)),
         }(Array.find(path => Array.any(invalidPart, Text.split("/", path)), all))
     },
 }
@@ -155,7 +149,7 @@ pub inside :: Text -> Text -> bool {
         separator := match {
             (true) => "/",
             (false) => "\\",
-        }(Text.startsWith("/", root));
+        }(startsWith("/", root));
         prefix := match {
             (true) => root,
             (_) => Text.concat([root, separator]),
@@ -173,6 +167,6 @@ pub read :: Text -> usize ->{IO} Result(Text, Text) {
         match {
             (true) => Err(Location.error(path, "registry input exceeds size limit")),
             (false) => Option.toResult(Location.error(path, "invalid UTF-8"), Text.fromBytes(bytes)),
-        }(Array.size(bytes) > limit)
+        }(size(bytes) > limit)
     },
 }

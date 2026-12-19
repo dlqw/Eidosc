@@ -6,7 +6,7 @@ pub small :: usize -> usize -> usize -> usize ->{IO} usize {
     (p, n, d, rem) => {
         at := (n - 1) / 4 * 4;
         v := rem * 4294967296 + Wide.word(p + at, n - at);
-        _ := Wide.store(p + at, n - at, v / d);
+        Wide.store(p + at, n - at, v / d);
         small(p, at, d, v % d)
     },
 }
@@ -24,7 +24,7 @@ normalize :: usize -> usize -> usize -> usize ->{IO} usize {
         match {
             (true) => v,
             (false) => {
-                _ := Wide.store(p, 4, v);
+                Wide.store(p, 4, v);
                 normalize(p + 4, n - 4, f, v / 4294967296)
             },
         }(n <= 4)
@@ -37,7 +37,7 @@ subtract :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
     (x, y, n, d, borrow) => {
         product := d * Wide.word(y, 4) + borrow;
         diff := Wide.word(x, 4) + 4294967296 - product % 4294967296;
-        _ := Wide.store(x, 4, diff);
+        Wide.store(x, 4, diff);
         subtract(x + 4, y + 4, n - 4, d, product / 4294967296 + 1 - diff / 4294967296)
     },
 }
@@ -47,7 +47,7 @@ restore :: usize -> usize -> usize -> usize ->{IO} usize {
     (_, _, 0, carry) => carry,
     (x, y, n, carry) => {
         v := Wide.word(x, 4) + Wide.word(y, 4) + carry;
-        _ := Wide.store(x, 4, v);
+        Wide.store(x, 4, v);
         restore(x + 4, y + 4, n - 4, v / 4294967296)
     },
 }
@@ -70,7 +70,7 @@ divide :: usize -> usize -> usize -> usize -> usize -> usize -> usize ->{IO} usi
         x := a + i;
         borrow := subtract(x, b, n, d, 0);
         (digit, rest) := correct(x, b, n, head, d, pair - (d * head + borrow));
-        _ := Wide.store(q + i, 4, digit);
+        Wide.store(q + i, 4, digit);
         match {
             (0) => rest,
             (_) => divide(a, b, q, n, i - 4, head, rest * 4294967296 + Wide.word(x + n - 4, 4)),
@@ -83,7 +83,7 @@ unscale :: usize -> usize -> usize -> usize -> usize ->{IO} () {
     (_, _, 0, _, _) => (),
     (p, out, n, f, pair) => {
         v := pair * 4294967296 + Wide.word(p + n - 4, 4);
-        _ := Wide.store(out + n - 4, 4, v / f);
+        Wide.store(out + n - 4, 4, v / f);
         unscale(p, out, n - 4, f, v)
     },
 }
@@ -96,7 +96,7 @@ long :: usize -> usize -> usize -> usize -> usize -> usize ->{IO} () {
         head := normalize(b, n, f, 0);
         pair := normalize(a, m, f, 0);
         rem := divide(a, b, q, top, offset, head, pair);
-        _ := Wide.store(r + top, n - top, rem / f);
+        Wide.store(r + top, n - top, rem / f);
         unscale(a, r, top, f, rem)
     },
 }
@@ -124,7 +124,7 @@ pub signed :: i32 -> usize -> usize -> usize -> usize ->{FFI, IO} bool {
                 _ := Bytes.memset(q, 0, size);
                 _ := Bytes.memset(r, 0, size);
                 smaller := m < n || (m == n && less(a, b, n));
-                _ := match {
+                match {
                     (true) => {
                         _ := Bytes.memcpy(r, a, m);
                         ()
@@ -136,11 +136,11 @@ pub signed :: i32 -> usize -> usize -> usize -> usize ->{FFI, IO} bool {
                     },
                     (_) => long(a, m, b, n, q, r),
                 }(smaller);
-                _ := match {
+                match {
                     (true) => Wide.negate(bits, q),
                     (false) => (),
                 }(x != y);
-                _ := match {
+                match {
                     (true) => Wide.negate(bits, r),
                     (false) => (),
                 }(x);

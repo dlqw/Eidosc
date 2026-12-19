@@ -1,3 +1,5 @@
+use LspFile.{imports, moduleName, number};
+
 // Keep separate type and value namespaces: the type Packet and the
 // constructor Packet can occupy distinct positions in the same document.
 pub Symbol :: union {
@@ -30,15 +32,9 @@ pub site :: Symbol -> Option((usize, usize)) {
     (Symbol(_, _, _, pos, _, _)) => pos,
 }
 
-pub short :: Text -> Text {
-    (s) => Array.get(Array.reverse(Text.split(".", s)), 0) orelse s,
-}
-
 pub integer :: Text -> Option(Text) {
     (name) if (
-        (Text.startsWith("i", name) || Text.startsWith("u", name)) && Kind.builtin(name) == Some(
-            Kind.Type
-        )
+        (startsWith("i", name) || startsWith("u", name)) && Kind.builtin(name) == Some(Kind.Type)
     ) => {
         t := Ty.Name(name);
         sign := match {
@@ -67,13 +63,13 @@ restriction :: bool -> Text -> Text {
 declare :: LspFile.File -> Index -> LspFile.Decl -> Index {
     (file, Index(v, values, types), LspFile.Decl(name, code, at, visible, node)) => {
         w := LspAnalysis.world(v);
-        pos := Some((LspFile.number(file), at));
+        pos := Some((number(file), at));
         match {
             (k) if (k == 10 || k == 11) => {
                 symbol := Symbol(
                     name,
                     code,
-                    restriction(visible, LspFile.moduleName(file, at)),
+                    restriction(visible, moduleName(file, at)),
                     pos,
                     typeInfo(w, name),
                     None
@@ -94,7 +90,7 @@ declare :: LspFile.File -> Index -> LspFile.Decl -> Index {
                 symbol := Symbol(
                     name,
                     code,
-                    restriction(visible, LspFile.moduleName(file, at)),
+                    restriction(visible, moduleName(file, at)),
                     pos,
                     doc,
                     t
@@ -112,7 +108,7 @@ source :: Index -> LspFile.File -> Index {
 public :: Library.Decl -> bool {
     (d) => {
         name := Library.key(d);
-        Text.contains("#", name) == false && Library.origin(d) != Library.User && (
+        Text.contains("#", name) == false && origin(d) != Library.User && (
             Library.moduleName(d) == "" || Library.has(Tree.Public, Library.node(d))
         )
     },
@@ -141,7 +137,7 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
         match {
             (Tree.Field) if (Library.origin(d) == Library.User) => match {
                 (Some(file)) => {
-                    pos := Some((LspFile.number(file), Tree.start(node)));
+                    pos := Some((number(file), Tree.start(node)));
                     item := Symbol(
                         name,
                         12,
@@ -192,7 +188,7 @@ pub visible :: LspFile.File -> Text -> Symbol -> bool {
 }
 
 @tailrec
-lookup :: Dict.Map(Text, Symbol) -> Text -> Text -> Option(Symbol) {
+pub lookup :: Dict.Map(Text, Symbol) -> Text -> Text -> Option(Symbol) {
     (table, prefix, name) => match {
         (None) if (prefix != "") => lookup(table, Names.parent(prefix), name),
         (found) => found,
@@ -211,8 +207,8 @@ pub local :: LspFile.File -> LspBindings.Local -> Symbol {
     (file, LspBindings.Local(name, at, t)) => Symbol(
         name,
         13,
-        LspFile.moduleName(file, at),
-        Some((LspFile.number(file), at)),
+        moduleName(file, at),
+        Some((number(file), at)),
         describe(t),
         Some(t)
     ),
@@ -221,12 +217,20 @@ pub local :: LspFile.File -> LspBindings.Local -> Symbol {
 @tailrec
 qualified :: Array(Tree.Word) -> usize -> usize -> Array(Text) -> Text {
     (_, i, last, parts) if (i > last) => Text.concat(parts),
-    (words, i, last, parts) => qualified(
-        words,
-        i + 1,
-        last,
-        Array.append(parts, LspParse.get(words, i))
-    ),
+    (words, i, last, parts) => qualified(words, i + 1, last, parts.append(LspParse.get(words, i))),
+}
+
+imported :: Index -> LspFile.File -> usize -> Text -> Text -> bool -> Option(Symbol) {
+    (Index(_, values, types), file, at, prefix, name, isType) => {
+        entry := LspFile.binding(file, at, prefix, name)?;
+        match {
+            (LspFile.Import(home, key, _, _, _)) if (isType) => lookup(types, home, key),
+            (LspFile.Import(home, key, _, _, _)) => Option.orElse(
+                fn() { lookup(types, home, key) },
+                lookup(values, home, key)
+            ),
+        }(entry)
+    },
 }
 
 pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
@@ -249,8 +253,25 @@ pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
                         (true) => types,
                         (false) => values,
                     }(isType);
-                    prefix := LspFile.moduleName(file, at);
-                    def := lookup(table, prefix, path)?;
+                    prefix := moduleName(file, at);
+                    resolved := LspBindings.target(LspAnalysis.locals(v, file), at);
+                    found := match {
+                        (Some(key)) => Dict.get(table, key),
+                        (None) if (isEmpty(imports(file))) => lookup(table, prefix, path),
+                        (None) => Option.orElse(
+                            fn() { lookup(table, prefix, path) },
+                            imported(Index(v, values, types), file, at, prefix, path, isType)
+                        ),
+                    }(resolved);
+                    def := Option.orElse(
+                        fn() {
+                            match {
+                                (true) => Dict.get(table, Project.qualify("Collections", path)),
+                                (false) => None,
+                            }(contains(path, Imports.defaults()))
+                        },
+                        found
+                    )?;
                     match {
                         (true) => Some(def),
                         (false) => None,

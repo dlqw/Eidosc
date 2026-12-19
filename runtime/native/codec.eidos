@@ -29,11 +29,11 @@ pub eidos_rt_codec_size :: i32 -> usize -> usize -> usize -> usize -> usize ->{F
         }(limit > 9223372036854775743);
         match {
             (Ok(size)) => {
-                _ := Ram.putWord(slot, size);
+                Ram.putWord(slot, size);
                 0
             },
             (Err((code, at))) => {
-                _ := Ram.putWord(slot, at);
+                Ram.putWord(slot, at);
                 code
             },
         }(plan(mode, p, n, bound, work))
@@ -47,7 +47,7 @@ pub eidos_rt_codec :: i32 -> usize -> usize -> usize -> usize -> usize -> usize 
         _ := Bytes.memset(out, 0, size);
         result := match {
             (_) if (mode >= 0 && mode <= 2) => {
-                _ := Encode.write(mode, p, n, out, size, work);
+                Encode.write(mode, p, n, out, size, work);
                 Ok(size)
             },
             (_) if (mode >= 3 && mode <= 5) => Inflate.decode(mode - 3, p, n, out, size, work),
@@ -55,11 +55,11 @@ pub eidos_rt_codec :: i32 -> usize -> usize -> usize -> usize -> usize -> usize 
         }(mode);
         match {
             (Ok(_)) => {
-                _ := Ram.putWord(offset, 0);
+                Ram.putWord(offset, 0);
                 0
             },
             (Err((code, at))) => {
-                _ := Ram.putWord(offset, at);
+                Ram.putWord(offset, at);
                 code
             },
         }(result)

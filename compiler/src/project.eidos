@@ -45,9 +45,9 @@ resource :: Location.Root -> (Array((Text, Text)), Array(u8), Array(Text)) -> (T
         text := Location.read(file)?;
         Ok(
             (
-                Array.append(items, (name, text)),
+                items.append((name, text)),
                 Digest.addText(Digest.addText(input, name), text),
-                Array.append(paths, file)
+                paths.append(file)
             )
         )
     },
@@ -61,23 +61,16 @@ source :: (Text ->{IO} Result(Text, Text)) -> Location.Root -> Text -> Array((Te
         file := Location.join(here, path)?;
         text := reader(file)?;
         unit := Unit(qualify(owner, name), owner, 0, Source.fromText(file, text), resources);
-        Ok(
-            Accum(
-                Array.append(units, unit),
-                pins,
-                Digest.addText(input, text),
-                Array.append(paths, file)
-            )
-        )
+        Ok(Accum(units.append(unit), pins, Digest.addText(input, text), paths.append(file)))
     },
 }
 
 extend :: Text -> Accum -> Loaded -> Accum {
     (alias, Accum(files, locks, input, paths), Loaded(children, records, digest, inputs, _)) => Accum(
-        fold(Array.append, files, children),
-        fold(Array.append, locks, records),
-        fold(Array.append, Digest.addText(input, alias), digest),
-        fold(Array.append, paths, inputs)
+        Items.concat(files, children),
+        Items.concat(locks, records),
+        Items.concat(Digest.addText(input, alias), digest),
+        Items.concat(paths, inputs)
     ),
 }
 
@@ -118,7 +111,7 @@ configuration :: bool -> Location.Root -> Option(Text) ->{IO} Result(
 
 validate :: Location.Root -> Text -> Manifest.Dependency -> Text -> Text -> Result(Text, ()) {
     (here, owner, dep, name, version) => {
-        _ := Manifest.check(owner, dep, name, version)?;
+        Manifest.check(owner, dep, name, version)?;
         match {
             (Location.Root(_, dir), Manifest.Dependency(_, None, _, _, _)) => {
                 leaf := Location.name(here, dir)?;
@@ -169,7 +162,7 @@ package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))
         same := match {
             ((key, _)) => key == id,
         };
-        _ := match {
+        match {
             (true) => {
                 suffix := Array.dropWhile(x => same(x) == false, stack);
                 cycle := Array.append(
@@ -192,7 +185,7 @@ package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))
             (Manifest.Data(name, version, entry, local, modules, assets, deps)) => {
                 (repo, locked) := match {
                     (Some((dep, _))) => {
-                        _ := validate(here, owner, dep, name, version)?;
+                        validate(here, owner, dep, name, version)?;
                         Ok((registry, pins))
                     },
                     (None) => configuration(update, here, local),
@@ -201,7 +194,7 @@ package :: Context -> Text -> Text -> Option((Manifest.Dependency, Option(Text))
                     here,
                     repo,
                     locked,
-                    Array.append(stack, (id, file)),
+                    stack.append((id, file)),
                     update,
                     offline,
                     reader
@@ -237,7 +230,7 @@ position :: (usize, Array(Unit)) -> Unit -> (usize, Array(Unit)) {
     ((base, files), Unit(name, owner, _, source, assets)) => match {
         (Source.Buffer(_, text, _, _)) => {
             next := base + (Text.byteLength(text) / 65536 + 1) * 65536;
-            (next, Array.append(files, Unit(name, owner, base, source, assets)))
+            (next, files.append(Unit(name, owner, base, source, assets)))
         },
     }(source),
 }
@@ -262,7 +255,7 @@ verify :: Location.Root -> bool -> Loaded ->{IO} Result(Text, Loaded) {
                     (true) => Ok(result),
                     (false) => Err(Location.error(path, "dependencies differ from the lock file")),
                 }(
-                    Array.size(saved) == Array.size(records) && Array.all(
+                    size(saved) == size(records) && Array.all(
                         x => x,
                         Array.zipWith(Manifest.same, saved, records)
                     )
@@ -311,9 +304,7 @@ pub root :: Loaded -> Option(Location.Root) {
 
 pub protected :: Loaded -> Result(Text, Array(Text)) {
     (Loaded(_, _, _, inputs, None)) => Ok(inputs),
-    (Loaded(_, _, _, inputs, Some(here))) => Ok(
-        Array.append(inputs, Location.join(here, "Eidos.lock")?)
-    ),
+    (Loaded(_, _, _, inputs, Some(here))) => Ok(inputs.append(Location.join(here, "Eidos.lock")?)),
 }
 
 pub writeLock :: Loaded ->{IO} Result(Text, Text) {
@@ -321,8 +312,8 @@ pub writeLock :: Loaded ->{IO} Result(Text, Text) {
     (Loaded(_, records, _, inputs, Some(here))) => {
         path := Location.join(here, "Eidos.lock")?;
         data := Text.bytes(Manifest.renderLock(records));
-        _ := AtomicFile.protect(inputs, path, "refusing to overwrite a project input")?;
-        _ := AtomicFile.write(path, data)?;
+        AtomicFile.protect(inputs, path, "refusing to overwrite a project input")?;
+        AtomicFile.write(path, data)?;
         Ok(path)
     },
 }

@@ -1,0 +1,58 @@
+// Membership and filtering must also work for types without an ordering.
+pub has :: a -> Array(a) -> bool where Equatable(a) {
+    (key, xs) => Array.any(x => x == key, xs),
+}
+
+pub subset :: Array(a) -> Array(a) -> bool where Equatable(a) {
+    (xs, ys) => Array.all(x => has(x, ys), xs),
+}
+
+pub overlap :: Array(a) -> Array(a) -> bool where Equatable(a) {
+    (xs, ys) => Array.any(x => has(x, ys), xs),
+}
+
+// Keep the order and multiplicity of the left input.
+pub diff :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
+    (xs, ys) if (isEmpty(xs) || isEmpty(ys)) => xs,
+    (xs, ys) => filter(x => has(x, ys) == false, xs),
+}
+
+pub intersect :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
+    (xs, ys) => filter(x => has(x, ys), xs),
+}
+
+// An ordered float may be NaN. Only compiler keys for which insertion
+// is total can use these infallible set builders.
+pub Key :: protocol(a: Type) {
+    insertKey: Set.Set(a) -> a -> Set.Set(a);
+}
+
+impl Key(Text) {
+    insertKey :: (keys, name) => Set.insert(keys, name);
+}
+
+impl Key(usize) {
+    insertKey :: (keys, id) => Set.insert(keys, id);
+}
+
+pub set :: Array(a) -> Set.Set(a) where Key(a) {
+    (xs) => fold(insertKey, Set.empty(), xs),
+}
+
+// Compiler names and variable IDs must be returned in ascending order.
+pub sortedUnique :: Array(a) -> Array(a) where Key(a) {
+    (xs) if (size(xs) < 2) => xs,
+    (xs) => Set.toArray(set(xs)),
+}
+
+pub concat :: Array(a) -> Array(a) -> Array(a) {
+    (xs, ys) => fold(Array.append, xs, ys),
+}
+
+pub indexed :: Array(a) -> Array((usize, a)) {
+    (xs) => Array.mapIndexed(fn(i, x) { (i, x) }, xs),
+}
+
+pub indices :: Array(a) -> Array(usize) {
+    (xs) => Array.mapIndexed(fn(i, _) { i }, xs),
+}

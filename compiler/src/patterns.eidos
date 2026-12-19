@@ -1,3 +1,7 @@
+use Array.{all, drop, take, tryFold2};
+use Tree.{parts, value};
+use Typing.{fact, fail, unify};
+
 Env :: union { Env(Typing.Scope, Typing.State, Array(Text)) }
 
 tuple :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Result(
@@ -5,12 +9,12 @@ tuple :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Result(
     (Typing.State, Array(Ty.Type))
 ) {
     (scope, node, state, t) => {
-        width := Array.size(Tree.parts(node));
+        width := size(parts(node));
         match {
-            (Ty.Tuple(fields)) if (Array.size(fields) == width) => Ok((state, fields)),
+            (Ty.Tuple(fields)) if (size(fields) == width) => Ok((state, fields)),
             (_) => {
                 (next, args) := Typing.freshMany(state, width, []);
-                Ok((Typing.unify(scope, node, next, t, Ty.Tuple(args))?, args))
+                Ok((unify(scope, node, next, t, Ty.Tuple(args))?, args))
             },
         }(Typing.resolve(state, t))
     },
@@ -25,9 +29,9 @@ pub reachable :: Catalog.World -> Array(Ty.Type) -> Array(Tree.Node) -> Array(Tr
                 ((matrix, items), branch) => {
                     (next, dead) := row(world, types, (matrix, []), branch);
                     match {
-                        (true) => (next, Array.append(items, branch)),
+                        (true) => (next, items.append(branch)),
                         (false) => (next, items),
-                    }(Array.isEmpty(dead))
+                    }(isEmpty(dead))
                 },
             },
             ([], []),
@@ -42,49 +46,45 @@ constructor :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Result(
     (Typing.State, Array(Ty.Type))
 ) {
     (scope, node, state, t) => {
-        width := Array.size(Tree.parts(node));
-        key := Tree.value(node);
+        width := size(parts(node));
+        key := value(node);
         match {
             (Some(Catalog.Symbol(_, variant, sig))) if (
-                Tree.form(variant) == Tree.Variant && width == Array.size(Tree.parts(variant))
+                Tree.form(variant) == Tree.Variant && width == size(parts(variant))
             ) => {
                 (next, ty) := Typing.instantiate(state, sig);
                 (args, result, _) := Ty.split(ty, width);
-                Ok((Typing.unify(scope, node, next, t, result)?, args))
+                Ok((unify(scope, node, next, t, result)?, args))
             },
             (_) => Err(
-                Typing.fail(scope, node, "E101", Text.concat(["invalid constructor pattern ", key]))
+                fail(scope, node, "E101", Text.concat(["invalid constructor pattern ", key]))
             ),
         }(Catalog.get(Typing.world(scope), key))
     },
 }
 
-introduce :: Env -> (Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
-    (Env(scope, initial, seen), (node, t)) => {
-        name := Tree.value(node);
-        state := Typing.fact(initial, node, t);
+introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
+    ((Env(scope, initial, seen), node, t)) => {
+        name := value(node);
+        state := fact(initial, node, t);
         match {
             (Tree.Bind) if (name == "_") => Ok(Env(scope, state, seen)),
-            (Tree.Bind) if (Array.any(n => n == name, seen)) => Err(
-                Typing.fail(scope, node, "E103", Text.concat(["duplicate binding ", name]))
+            (Tree.Bind) if (contains(name, seen)) => Err(
+                fail(scope, node, "E103", Text.concat(["duplicate binding ", name]))
             ),
             (Tree.Bind) => Ok(
-                Env(Typing.define(scope, name, Typing.Mono(t)), state, Array.append(seen, name))
+                Env(Typing.define(scope, name, Typing.Mono(t)), state, seen.append(name))
             ),
             (Tree.PatternLiteral) => {
                 (next, v) := Typing.literal(state, node);
-                Ok(Env(scope, Typing.unify(scope, node, next, t, v)?, seen))
+                Ok(Env(scope, unify(scope, node, next, t, v)?, seen))
             },
             (form) => {
                 (next, fields) := match {
                     (Tree.TuplePattern) => tuple(scope, node, state, t),
                     (_) => constructor(scope, node, state, t),
                 }(form)?;
-                Array.tryFold(
-                    introduce,
-                    Env(scope, next, seen),
-                    Array.zip(Tree.parts(node), fields)
-                )
+                tryFold2(introduce, Env(scope, next, seen), parts(node), fields)
             },
         }(Tree.form(node))
     },
@@ -94,11 +94,11 @@ pub bind :: Typing.Scope -> Typing.State -> Tree.Node -> Array(Tree.Node) -> Arr
     Driver.Failure,
     (Typing.Scope, Typing.State)
 ) {
-    (scope, _, node, patterns, types) if (Array.size(patterns) != Array.size(types)) => Err(
-        Typing.fail(scope, node, "E101", "inconsistent number of patterns")
+    (scope, _, node, patterns, types) if (size(patterns) != size(types)) => Err(
+        fail(scope, node, "E101", "inconsistent number of patterns")
     ),
     (scope, state, _, patterns, types) => {
-        env := Array.tryFold(introduce, Env(scope, state, []), Array.zip(patterns, types))?;
+        env := tryFold2(introduce, Env(scope, state, []), patterns, types)?;
         match {
             (Env(inner, next, _)) => Ok((inner, next)),
         }(env)
@@ -122,14 +122,14 @@ cases :: Catalog.World -> Ty.Type -> Tree.Node -> Array(Case) {
     ),
     (world, t, _) => match {
         (Some(decl)) => {
-            variants := filter(x => Tree.form(x) == Tree.Variant, Tree.parts(Library.node(decl)));
+            variants := Tree.variants(Library.node(decl));
             map(
                 v => Case(
                     Tree.Node(
                         Tree.Constructor,
                         0,
                         0,
-                        Project.qualify(Library.moduleName(decl), Tree.value(v)),
+                        Project.qualify(Library.moduleName(decl), value(v)),
                         []
                     ),
                     Constraints.fields(decl, t, v)
@@ -143,12 +143,12 @@ cases :: Catalog.World -> Ty.Type -> Tree.Node -> Array(Case) {
 
 specialize :: Case -> Array(Tree.Node) -> Option(Array(Tree.Node)) {
     (Case(head, fields), row) => {
-        first := Array.get(row, 0) orelse wild();
-        tail := Array.drop(1, row);
+        first := row.at(0) orelse wild();
+        tail := drop(1, row);
         match {
-            (_) if (any(first)) => Some(fold(Array.append, map(_ => wild(), fields), tail)),
-            (_) if (Tree.form(first) == Tree.form(head) && Tree.value(first) == Tree.value(head)) => Some(
-                fold(Array.append, Tree.parts(first), tail)
+            (_) if (any(first)) => Some(Items.concat(map(_ => wild(), fields), tail)),
+            (_) if (Tree.form(first) == Tree.form(head) && value(first) == value(head)) => Some(
+                Items.concat(parts(first), tail)
             ),
             (_) => None,
         }(())
@@ -165,19 +165,13 @@ probe :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(T
             (None) => None,
             (Some(candidate)) => {
                 rows := Array.filterMap(specialize(item), matrix);
-                next := fold(Array.append, fields, Array.drop(1, types));
+                next := Items.concat(fields, drop(1, types));
                 match {
                     (None) => None,
                     (Some(witness)) => {
-                        n := Array.size(fields);
-                        here := Tree.Node(
-                            Tree.form(head),
-                            0,
-                            0,
-                            Tree.value(head),
-                            Array.take(n, witness)
-                        );
-                        Some(fold(Array.append, [here], Array.drop(n, witness)))
+                        n := size(fields);
+                        here := Tree.Node(Tree.form(head), 0, 0, value(head), take(n, witness));
+                        Some(Items.concat([here], drop(n, witness)))
                     },
                 }(uncovered(world, rows, candidate, next))
             },
@@ -188,26 +182,21 @@ probe :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(T
 uncovered :: Catalog.World -> Array(Array(Tree.Node)) -> Array(Tree.Node) -> Array(Ty.Type) -> Option(
     Array(Tree.Node)
 ) {
-    (_, matrix, query, _) if (Array.isEmpty(matrix)) => Some(query),
-    (_, matrix, _, _) if (Array.any(Array.all(any), matrix)) => None,
+    (_, matrix, query, _) if (isEmpty(matrix)) => Some(query),
+    (_, matrix, _, _) if (Array.any(all(any), matrix)) => None,
     (world, matrix, query, types) => {
-        first := Array.get(query, 0) orelse wild();
+        first := query.at(0) orelse wild();
         match {
             (true) => {
-                tail := uncovered(
-                    world,
-                    map(Array.drop(1), matrix),
-                    Array.drop(1, query),
-                    Array.drop(1, types)
-                );
-                Option.map(xs => fold(Array.append, [first], xs), tail)
+                tail := uncovered(world, map(drop(1), matrix), drop(1, query), drop(1, types));
+                Option.map(xs => Items.concat([first], xs), tail)
             },
             (false) => fold(
                 probe(world, matrix, query, types),
                 None,
-                cases(world, Array.get(types, 0) orelse Ty.Hole, first)
+                cases(world, types.at(0) orelse Ty.Hole, first)
             ),
-        }(Array.all(row => any(Array.get(row, 0) orelse wild()), matrix))
+        }(all(row => any(row.at(0) orelse wild()), matrix))
     },
 }
 
@@ -216,23 +205,19 @@ row :: Catalog.World -> Array(Ty.Type) -> (Array(Array(Tree.Node)), Array(Tree.N
     Array(Tree.Node)
 ) {
     (world, types, (matrix, dead), branch) => {
-        query := Tree.parts(Kind.child(branch, 0));
+        query := parts(Kind.child(branch, 0));
         match {
-            (None) => (matrix, Array.append(dead, branch)),
+            (None) => (matrix, dead.append(branch)),
             (_) if (Library.has(Tree.Guard, branch)) => (matrix, dead),
-            (_) => (Array.append(matrix, query), dead),
+            (_) => (matrix.append(query), dead),
         }(uncovered(world, matrix, query, types))
     },
 }
 
 render :: Tree.Node -> Text {
     (node) if (any(node)) => "_",
-    (node) if (Array.isEmpty(Tree.parts(node)) && Tree.form(node) != Tree.TuplePattern) => Tree.value(
-        node
-    ),
-    (node) => Text.concat(
-        [Tree.value(node), "(", Text.join(", ", map(render, Tree.parts(node))), ")"]
-    ),
+    (node) if (isEmpty(parts(node)) && Tree.form(node) != Tree.TuplePattern) => value(node),
+    (node) => Text.concat([value(node), "(", Text.join(", ", map(render, parts(node))), ")"]),
 }
 
 pub coverage :: Typing.Scope -> Tree.Node -> Array(Tree.Node) -> Array(Ty.Type) -> Result(
@@ -245,15 +230,24 @@ pub coverage :: Typing.Scope -> Tree.Node -> Array(Tree.Node) -> Array(Ty.Type) 
         match {
             (Some(missing)) => {
                 pattern := match {
-                    (1) => Array.get(missing, 0) orelse wild(),
+                    (1) => missing.at(0) orelse wild(),
                     (_) => Tree.Node(Tree.TuplePattern, 0, 0, "", missing),
-                }(Array.size(missing));
+                }(size(missing));
                 Err(
-                    Typing.fail(
+                    fail(
                         scope,
                         node,
                         "E102",
-                        Text.concat(["missing pattern ", render(pattern)])
+                        Text.concat(
+                            [
+                                "missing pattern ",
+                                render(pattern),
+                                match {
+                                    (true) => "; guards may fail, add an unguarded branch for the remaining cases",
+                                    (false) => "",
+                                }(Array.any(Library.has(Tree.Guard), branches))
+                            ]
+                        )
                     )
                 )
             },

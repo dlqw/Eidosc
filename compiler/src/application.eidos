@@ -1,3 +1,8 @@
+use Array.{any, drop, flatMap, take, tryFold};
+use Items.{concat, diff};
+use Solve.{fresh, include, resolve, subset, unify};
+use Ty.{effects, join, pure, variables};
+
 // Collect callback row inequalities before solving a whole application.
 // One pure argument cannot close a row used by a later argument.
 pub Edges :: union { Edges(Array((Ty.Type, Ty.Type))) }
@@ -7,15 +12,15 @@ pub empty :: () -> Edges {
 }
 
 edge :: Edges -> Ty.Type -> Ty.Type -> Edges {
-    (Edges(items), source, target) => Edges(Array.append(items, (source, target))),
+    (Edges(items), source, target) => Edges(items.append((source, target))),
 }
 
 callback :: Solve.Solver -> Ty.Type -> (Solve.Solver, Ty.Type) {
     (s, Ty.Arrow(arg, e, out)) => {
         (after, row) := match {
             (true) => (s, e),
-            (false) => Solve.fresh(s),
-        }(Array.isEmpty(Ty.variables(e)));
+            (false) => fresh(s),
+        }(isEmpty(variables(e)));
         (next, body) := callback(after, out);
         (next, Ty.Arrow(arg, row, body))
     },
@@ -27,72 +32,65 @@ pub accept :: Solve.Solver -> Edges -> Ty.Type -> Ty.Type -> Result(
     (Solve.Solver, Edges)
 ) {
     (s, edges, left, right) => {
-        a := Solve.resolve(s, left);
-        b := Solve.resolve(s, right);
+        a := resolve(s, left);
+        b := resolve(s, right);
         match {
             (_, _) if (a == b) => Ok((s, edges)),
             (Ty.Arrow(_, _, _), Ty.Var(_)) => {
                 (next, inferred) := callback(s, a);
-                accept(Solve.unify(next, b, inferred)?, edges, a, inferred)
+                accept(unify(next, b, inferred)?, edges, a, inferred)
             },
             (Ty.Arrow(x, e, r), Ty.Arrow(y, d, t)) => {
                 (next, links) := accept(s, edges, y, x)?;
                 accept(next, edge(links, d, e), r, t)
             },
-            (Ty.Forall(_, _), Ty.Forall(_, _)) => quantified(s, edges, a, b, Ty.variables(b)),
-            (_, _) => Ok((Solve.unify(s, a, b)?, edges)),
+            (Ty.Forall(_, _), Ty.Forall(_, _)) => quantified(s, edges, a, b, variables(b)),
+            (_, _) => Ok((unify(s, a, b)?, edges)),
         }(a, b)
     },
 }
 
 lower :: Array(usize) -> Dict.Map(usize, Ty.Type) -> (Ty.Type, Ty.Type) -> Dict.Map(usize, Ty.Type) {
     (flexible, bindings, (a, b)) => {
-        (source, xs) := Ty.effects(a);
-        (target, ys) := Ty.effects(b);
+        (source, xs) := effects(a);
+        (target, ys) := effects(b);
         match {
-            (1, Some(Ty.Var(i))) if (
-                Array.any(n => n == i, flexible) && Array.any(x => x == Ty.Var(i), xs) == false
-            ) => {
-                required := Ty.row(Solve.diff(source, target), Solve.diff(xs, ys));
-                previous := Dict.get(bindings, i) orelse Ty.pure();
-                Dict.insert(bindings, i, Ty.join(previous, required))
+            (1, Some(Ty.Var(i))) if (contains(i, flexible) && contains(Ty.Var(i), xs) == false) => {
+                required := Ty.row(diff(source, target), diff(xs, ys));
+                previous := Dict.get(bindings, i) orelse pure();
+                Dict.insert(bindings, i, join(previous, required))
             },
             (_, _) => bindings,
-        }(Array.size(ys), Array.get(ys, 0))
+        }(size(ys), ys.at(0))
     },
 }
 
 bounds :: Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Solve.Error, Array((usize, Ty.Type))) {
     (items, fixed) => {
-        flexible := Array.flatMap(
+        flexible := flatMap(
             match {
-                ((a, b)) => Solve.diff(Solve.diff(Ty.variables(b), Ty.variables(a)), fixed),
+                ((a, b)) => diff(diff(variables(b), variables(a)), fixed),
             },
             items
         );
-        hasUnion := Array.any(
+        hasUnion := any(
             match {
                 ((a, b)) => {
-                    (_, tails) := Ty.effects(b);
-                    Array.size(tails) > 1 && Array.isEmpty(
-                        Solve.diff(Solve.diff(Ty.variables(b), Ty.variables(a)), fixed)
-                    ) == false
+                    (_, tails) := effects(b);
+                    size(tails) > 1 && isEmpty(diff(diff(variables(b), variables(a)), fixed)) == false
                 },
             },
             items
         );
         match {
             (true) => {
-                others := Array.flatMap(
+                others := flatMap(
                     match {
-                        ((a, _)) => Solve.diff(Ty.variables(a), fixed),
+                        ((a, _)) => diff(variables(a), fixed),
                     },
                     items
                 );
-                Result.mapError(
-                    Solve.Error("E304"),
-                    Rows.bounds(items, fold(Array.append, flexible, others))
-                )
+                Result.mapError(Solve.Error("E304"), Rows.bounds(items, concat(flexible, others)))
             },
             (false) => Ok(Dict.entries(fold(lower(flexible), Dict.empty(), items))),
         }(hasUnion)
@@ -101,48 +99,48 @@ bounds :: Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Solve.Error, Array
 
 bind :: Array(usize) -> Solve.Solver -> (usize, Ty.Type) -> Result(Solve.Error, Solve.Solver) {
     (future, s, (i, required)) => {
-        target := Solve.resolve(s, Ty.Var(i));
-        (labels, tails) := Ty.effects(Solve.resolve(s, required));
-        value := Ty.row(labels, Solve.diff(tails, [target]));
+        target := resolve(s, Ty.Var(i));
+        (labels, tails) := effects(resolve(s, required));
+        value := Ty.row(labels, diff(tails, [target]));
         match {
-            (Ty.Var(j)) if (Array.any(k => k == j, future)) => match {
+            (Ty.Var(j)) if (contains(j, future)) => match {
                 (true) => Ok(s),
                 (false) => {
-                    (next, tail) := Solve.fresh(s);
-                    Solve.unify(next, target, Ty.join(value, tail))
+                    (next, tail) := fresh(s);
+                    unify(next, target, join(value, tail))
                 },
-            }(value == Ty.pure()),
-            (Ty.Var(_)) => Solve.unify(s, target, value),
+            }(value == pure()),
+            (Ty.Var(_)) => unify(s, target, value),
             (_) => Ok(s),
         }(target)
     },
 }
 
 enforce :: Solve.Solver -> (Ty.Type, Ty.Type) -> Result(Solve.Error, Solve.Solver) {
-    (s, (a, b)) if (Solve.subset(Solve.resolve(s, a), Solve.resolve(s, b))) => Ok(s),
-    (s, (a, b)) => Solve.include(s, b, a),
+    (s, (a, b)) if (subset(resolve(s, a), resolve(s, b))) => Ok(s),
+    (s, (a, b)) => include(s, b, a),
 }
 
 pub solve :: Solve.Solver -> Edges -> Ty.Type -> Array(usize) -> Result(Solve.Error, Solve.Solver) {
-    (s, Edges(items), _, _) if (Array.isEmpty(items)) => Ok(s),
+    (s, Edges(items), _, _) if (isEmpty(items)) => Ok(s),
     (s, Edges(items), remaining, fixed) => {
         pairs := map(
             match {
-                ((a, b)) => (Solve.resolve(s, a), Solve.resolve(s, b)),
+                ((a, b)) => (resolve(s, a), resolve(s, b)),
             },
             items
         );
-        out := Solve.resolve(s, remaining);
+        out := resolve(s, remaining);
         (args, _, _) := Ty.split(out, Ty.arity(out));
         results := bounds(pairs, fixed)?;
-        next := Array.tryFold(bind(Ty.variables(Ty.Tuple(args))), s, results)?;
-        Array.tryFold(enforce, next, pairs)
+        next := tryFold(bind(variables(Ty.Tuple(args))), s, results)?;
+        tryFold(enforce, next, pairs)
     },
 }
 
 rigid :: Ty.Type -> bool {
     (ty) => {
-        (_, tails) := Ty.effects(ty);
+        (_, tails) := effects(ty);
         Array.all(Ty.variable, tails) == false
     },
 }
@@ -152,12 +150,12 @@ quantifiedEdge :: (Solve.Solver, Edges) -> (Ty.Type, Ty.Type) -> Result(
     (Solve.Solver, Edges)
 ) {
     ((s, edges), (a, b)) => {
-        source := Solve.resolve(s, a);
-        target := Solve.resolve(s, b);
+        source := resolve(s, a);
+        target := resolve(s, b);
         match {
-            (true) => Ok((Solve.include(s, target, source)?, edges)),
+            (true) => Ok((include(s, target, source)?, edges)),
             (false) => Ok((s, edge(edges, source, target))),
-        }(Array.isEmpty(Ty.variables(target)) || rigid(source) || rigid(target))
+        }(isEmpty(variables(target)) || rigid(source) || rigid(target))
     },
 }
 
@@ -165,7 +163,7 @@ compare :: Edges -> Solve.Solver -> Ty.Type -> Ty.Type -> Result(Solve.Error, (S
     (edges, s, expected, actual) => {
         (next, inner) := accept(s, empty(), expected, actual)?;
         match {
-            (Edges(items)) => Array.tryFold(quantifiedEdge, (next, edges), items),
+            (Edges(items)) => tryFold(quantifiedEdge, (next, edges), items),
         }(inner)
     },
 }
@@ -176,8 +174,8 @@ pub quantified :: Solve.Solver -> Edges -> Ty.Type -> Ty.Type -> Array(usize) ->
 ) {
     (s, edges, expected, actual, fixed) => Solve.checkScheme(
         s,
-        Solve.resolve(s, expected),
-        Solve.resolve(s, actual),
+        resolve(s, expected),
+        resolve(s, actual),
         fixed,
         compare(edges)
     ),
@@ -190,24 +188,29 @@ pair :: Ty.Bound -> Option((Ty.Type, Ty.Type)) {
 
 pending :: Array(usize) -> (Ty.Type, Ty.Type) -> bool {
     (future, (source, target)) => {
-        (_, tails) := Ty.effects(target);
-        Solve.subset(source, target) == false && Array.size(tails) > 1 && Array.any(
-            i => Array.any(x => x == i, future),
-            Ty.variables(target)
+        (_, tails) := effects(target);
+        subset(source, target) == false && size(tails) > 1 && Items.overlap(
+            variables(target),
+            future
         )
     },
 }
 
-pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> Array(usize) -> Option(Array(usize)) -> Result(
-    Solve.Error,
-    Typing.State
-) {
-    (Typing.State(s, bs, n, e, f), start, Edges(edges), out, current, before) => {
-        (saved, plain) := Array.partition(Ty.inclusion, Array.drop(start, bs));
-        all := fold(Array.append, edges, Array.filterMap(pair, saved));
+pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> (Typing.Scope, Typing.State) -> Option(
+    Array(usize)
+) -> Result(Solve.Error, Typing.State) {
+    // Only callback constraints need the set of fixed variables. Preserve
+    // the original state, including ordinary bounds appended by arguments.
+    (Typing.State(s, bs, n, e, f), start, Edges(edges), _, _, _) if (
+        isEmpty(edges) && (start == size(bs) || any(Ty.inclusion, drop(start, bs)) == false)
+    ) => Ok(Typing.State(s, bs, n, e, f)),
+    (Typing.State(s, bs, n, e, f), start, Edges(edges), out, (scope, state), before) => {
+        current := Typing.fixed(scope, state);
+        (saved, plain) := Array.partition(Ty.inclusion, drop(start, bs));
+        all := concat(edges, Array.filterMap(pair, saved));
         items := map(
             match {
-                ((a, b)) => (Solve.resolve(s, a), Solve.resolve(s, b)),
+                ((a, b)) => (resolve(s, a), resolve(s, b)),
             },
             all
         );
@@ -218,10 +221,10 @@ pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> Array(usize) -> Optio
             }(bounds(items, current)),
             (_) => current,
         }(before);
-        known := fold(Array.append, Array.take(start, bs), plain);
-        t := Solve.resolve(s, out);
+        known := concat(take(start, bs), plain);
+        t := resolve(s, out);
         (args, _, _) := Ty.split(t, Ty.arity(t));
-        future := Solve.diff(Ty.variables(Ty.Tuple(args)), fixed);
+        future := diff(variables(Ty.Tuple(args)), fixed);
         match {
             (true) => {
                 _ := bounds(items, fixed)?;
@@ -231,12 +234,12 @@ pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> Array(usize) -> Optio
                     },
                     items
                 );
-                Ok(Typing.State(s, fold(Array.append, known, deferred), n, e, f))
+                Ok(Typing.State(s, concat(known, deferred), n, e, f))
             },
             (false) => {
                 next := solve(s, Edges(items), t, fixed)?;
                 Ok(Typing.State(next, known, n, e, f))
             },
-        }(Array.any(pending(future), items))
+        }(any(pending(future), items))
     },
 }

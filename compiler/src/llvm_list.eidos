@@ -1,3 +1,6 @@
+use Llvm.{failure, storage, ty};
+use LlvmAbi.{close, context, name, result};
+
 // Before the first shared cell we own the remaining suffix. From then
 // on keep a single owner alive and traverse the rest as a borrowed list.
 start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Text -> Result(
@@ -5,8 +8,8 @@ start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Tex
     Llvm.Code
 ) {
     (f, code, reduce, source, src, head, slot) => {
-        ctx := LlvmAbi.context(f);
-        nil := show(Storage.tag(Llvm.storage(ctx), 0, source, "Nil")?);
+        ctx := context(f);
+        nil := show(Storage.tag(storage(ctx), 0, source, "Nil")?);
         input := match {
             (true) => "%z",
             (false) => "%y",
@@ -14,7 +17,7 @@ start :: LlvmAbi.Function -> Llvm.Code -> bool -> Ty.Type -> Text -> Text -> Tex
         root := match {
             (true) => input,
             (false) => "null",
-        }(Text.endsWith(".borrow", LlvmAbi.name(f)));
+        }(endsWith(".borrow", name(f)));
         (init, carry) := match {
             (true) => (
                 code,
@@ -73,11 +76,11 @@ discard :: Llvm.Code -> Llvm.Code {
 
 publish :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
     (f, code, source, z) => {
-        ctx := LlvmAbi.context(f);
-        out := LlvmAbi.result(f);
-        payload := Storage.payload(Llvm.storage(ctx), 0, out)?;
-        repr := Llvm.ty(ctx, 0, payload)?;
-        tag := Storage.tag(Llvm.storage(ctx), 0, out, "Cons")?;
+        ctx := context(f);
+        out := result(f);
+        payload := Storage.payload(storage(ctx), 0, out)?;
+        repr := ty(ctx, 0, payload)?;
+        tag := Storage.tag(storage(ctx), 0, out, "Cons")?;
         slot := show(tag + 1);
         (init, destroy) := Llvm.require(
             Llvm.define(code, LlvmData.witness(out, tag), ""),
@@ -131,8 +134,8 @@ publish :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, 
 
 pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Error, Llvm.Code) {
     (f, code, target) => {
-        ctx := LlvmAbi.context(f);
-        reduce := Text.startsWith("#list.fold", LlvmAbi.name(f));
+        ctx := context(f);
+        reduce := startsWith("#list.fold", name(f));
         source := LlvmAbi.input(
             f,
             match {
@@ -140,13 +143,10 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
                 (false) => 1,
             }(reduce)
         );
-        t := Option.toResult(
-            Llvm.failure(0, "missing item type"),
-            Array.get(Ty.arguments(source), 0)
-        )?;
-        a := Llvm.ty(ctx, 0, t)?;
-        src := Llvm.ty(ctx, 0, Storage.payload(Llvm.storage(ctx), 0, source)?)?;
-        slot := show(Storage.tag(Llvm.storage(ctx), 0, source, "Cons")? + 1);
+        t := Option.toResult(failure(0, "missing item type"), Ty.arguments(source).at(0))?;
+        a := ty(ctx, 0, t)?;
+        src := ty(ctx, 0, Storage.payload(storage(ctx), 0, source)?)?;
+        slot := show(Storage.tag(storage(ctx), 0, source, "Cons")? + 1);
         begin := start(f, code, reduce, source, src, a, slot)?;
         view := LlvmLoop.reads(target);
         prior := match {
@@ -160,10 +160,10 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
             ),
             (false) => {
                 mapped := Option.toResult(
-                    Llvm.failure(0, "missing list result"),
-                    Array.get(Ty.arguments(LlvmAbi.result(f)), 0)
+                    failure(0, "missing list result"),
+                    Ty.arguments(result(f)).at(0)
                 )?;
-                Ok(("%mapped", Llvm.ty(ctx, 0, mapped)?, [item]))
+                Ok(("%mapped", ty(ctx, 0, mapped)?, [item]))
             },
         }(reduce)?;
         call := LlvmLoop.invoke(f, prior, target, dst, z, args)?;
@@ -180,10 +180,10 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> LlvmLoop.Callback -> Result(Ir.Erro
         released := match {
             (true) => Ok(done),
             (false) => NativeRefs.reference(ctx, 0, false, source, "%held", done),
-        }(Text.endsWith(".borrow", LlvmAbi.name(f)))?;
+        }(endsWith(".borrow", name(f)))?;
         match {
-            (true) => LlvmAbi.close(f, released, "%acc", [0]),
-            (false) => LlvmAbi.close(
+            (true) => close(f, released, "%acc", [0]),
+            (false) => close(
                 f,
                 Llvm.emit(
                     released,

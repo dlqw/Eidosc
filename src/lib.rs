@@ -1,4 +1,5 @@
-//! The Eidos compilation pipeline. Lower checked programs to verified control flow.
+//! Deprecated Rust seed compiler retained for historical builds and compatibility checks.
+//! The maintained compiler lives in `compiler/src` and builds with a standalone Eidos SDK.
 mod ast;
 mod check;
 #[path = "../runtime/clock.rs"]

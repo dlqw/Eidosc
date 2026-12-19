@@ -22,7 +22,7 @@ length :: Text -> Option(usize) -> Result(Text, Option(usize)) {
                 }(Int.parse(s))
             },
             (_) => Ok(previous),
-        }(Unicode.toLower(Array.get(pieces, 0) orelse ""))
+        }(Unicode.toLower(pieces.at(0) orelse ""))
     },
 }
 
@@ -41,8 +41,8 @@ header :: usize -> Array(u8) -> Option(usize) ->{IO} Result(Text, Option(usize))
                     (false) => header(n + 1, [], length(row, size)?),
                 }(row == "" || row == "\r")
             },
-            (Some(b)) => header(n + 1, Array.append(bytes, b), size),
-        }(Array.get(part, 0))
+            (Some(b)) => header(n + 1, bytes.append(b), size),
+        }(part.at(0))
     },
 }
 
@@ -71,18 +71,18 @@ send :: () -> Text ->{IO} Result(Text, ()) {
 
 register :: Inbox -> Rpc.Message ->{IO} bool {
     (Inbox(_, pending), Rpc.Request(id, method, _)) if (Rpc.supports(method)) => {
-        _ := Async.modify(pending, m => (Dict.insert(m, id, false), ()));
+        Async.modify(pending, m => (Dict.insert(m, id, false), ()));
         true
     },
     (Inbox(_, pending), Rpc.Note("$/cancelRequest", data)) => {
         key := Result.unwrapOr("null", Result.map(Json.render, Json.field("id", data)));
-        _ := Async.modify(
+        Async.modify(
             pending,
             fn(m) {
                 match {
                     (true) => (Dict.insert(m, key, true), ()),
                     (false) => (m, ()),
-                }(Dict.contains(m, key))
+                }(m.contains(key))
             }
         );
         false
@@ -97,7 +97,7 @@ listen :: Inbox ->{IO} Result(Text, ()) {
         (Some(message)) => {
             inbox := Inbox(queue, pending);
             forward := register(inbox, message);
-            _ := match {
+            match {
                 (true) => Result.mapError(show, Async.send(queue, message, Async.Forever)),
                 (false) => Ok(()),
             }(forward)?;
@@ -146,7 +146,7 @@ work :: Inbox -> (a -> Rpc.Message ->{IO} (a, Array(Text), Option(bool))) -> a -
                     }(cancelled(inbox, message, true))
                 },
             }(cancelled(inbox, message, false));
-            _ := Array.tryFold(send, (), replies)?;
+            Array.tryFold(send, (), replies)?;
             match {
                 (Some(ok)) => Ok(ok),
                 (None) => work(inbox, dispatch, next),
@@ -173,7 +173,7 @@ pub serve :: (a -> Rpc.Message ->{IO} (a, Array(Text), Option(bool))) -> a ->{IO
                             reader := listen(inbox);
                             _ := Async.close(queue);
                             worker := Result.mapError(show, Async.await(task, Async.Forever))?;
-                            _ := reader?;
+                            reader?;
                             worker
                         }
                     )

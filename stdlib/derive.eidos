@@ -126,6 +126,25 @@ Derive :: module {
         },
     }
 
+    // Each method matches the record once. Only the selected slot is
+    // substituted. Neither the record nor the replacement is re-evaluated.
+    pub updates :: Syntax(Expr) -> List(FieldType) -> Replacements(Syntax(Expr)) {
+        (ctor, fields) => {
+            xs := slots(fields);
+            pattern := Syntax.call(ctor, xs);
+            Replacements(List.mapIndexed(fn(i, _) {
+                value := Syntax.fresh();
+                args := Cons(pattern, Cons(value, Nil));
+                values := List.mapIndexed(match {
+                    (j, _) if (i == j) => value,
+                    (_, x) => x,
+                }, xs);
+                body := Syntax.call(ctor, values);
+                (Int.wrapCast(i), Syntax.cases(Cons((args, body), Nil)))
+            }, xs))
+        },
+    }
+
     value :: (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> Syntax(Expr) {
         (site, FunctionType(_, _, _), _) => Syntax.failField(site, "cannot serialize a function field"),
         (site, QuantifiedType(_, _), _) => Syntax.failField(site, "cannot serialize a quantified field"),
@@ -224,6 +243,11 @@ pub Functor :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
 pub Accessors :: macro Declaration(Syntax(Expr)) -> Projections(Syntax(Expr)) {
     (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) => Derive.projections(ctor, fields),
     (_) => Projections(Nil),
+}
+
+pub Updates :: macro Declaration(Syntax(Expr)) -> Replacements(Syntax(Expr)) {
+    (Declaration(_, _, Cons(Constructor(_, ctor, fields), Nil))) => Derive.updates(ctor, fields),
+    (_) => Replacements(Nil),
 }
 
 pub Serialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {

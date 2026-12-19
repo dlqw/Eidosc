@@ -173,18 +173,24 @@ fn cli_keeps_diagnostics_separate_from_output() {
             .output()
             .unwrap()
     };
-    check(
-        run(&["--help"]),
-        0,
-        "eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer|ir|check PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\neidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\neidosc lsp\neidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\neidosc build|run|emit PROJECT [--backend llvm|rust] [--standalone|--freestanding] [--target TRIPLE] [--emit rust|llvm|asm|obj|lib|runtime|exe] [-o OUTPUT] [--runtime-object FILE] [--link FILE] [--sanitize address|thread] [--locked] [--offline] [--no-cache] [-- ARGS...]\n",
-        "",
+    let usage = concat!(
+        "eidosc tokens|parse|recover FILE\n",
+        "eidosc deps|lock|expand|resolve|kinds|instances|infer PROJECT [--locked] [--offline]\n",
+        "eidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\n",
+        "eidosc check PROJECT [--locked] [--offline] [--timings] [--incremental]\n",
+        "eidosc ir PROJECT [--locked] [--offline] [--no-node-reuse] [--explain-ownership]\n",
+        "eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\n",
+        "eidosc lsp\neidosc --capabilities\n",
+        "eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\n",
+        "eidosc build|run|emit PROJECT [--backend llvm|rust] [--standalone] [--freestanding] ",
+        "[--target TRIPLE] [--emit rust|llvm|asm|obj|lib|runtime|exe] [-o OUTPUT] ",
+        "[--runtime-object FILE] [--link FILE] [--sanitize address|thread] ",
+        "[--entry NAME] [--specialization-budget N] [--cache-dir DIRECTORY] ",
+        "[--locked] [--offline] [--no-cache] [--no-node-reuse] [--vector-report] [--scalar] ",
+        "[--cache-stats] [--memory-report] [--native] [-g] [--debug] [-- ARGS...]\n",
     );
-    check(
-        run(&["tokens"]),
-        2,
-        "",
-        "usage: eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer|ir|check PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\neidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\neidosc lsp\neidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\neidosc build|run|emit PROJECT [--backend llvm|rust] [--standalone|--freestanding] [--target TRIPLE] [--emit rust|llvm|asm|obj|lib|runtime|exe] [-o OUTPUT] [--runtime-object FILE] [--link FILE] [--sanitize address|thread] [--locked] [--offline] [--no-cache] [-- ARGS...]\n",
-    );
+    check(run(&["--help"]), 0, usage, "");
+    check(run(&["tokens"]), 2, "", &format!("usage: {usage}"));
     check(
         run(&["tokens", "missing.eidos"]),
         1,

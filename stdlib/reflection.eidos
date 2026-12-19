@@ -8,6 +8,7 @@ pub ParameterKind :: union {
 }
 pub Variant :: union(s) { Constructor(Text, s, List(FieldType)) }
 pub Projections :: union(s) { Projections(List((i32, s))) }
+pub Replacements :: union(s) { Replacements(List((i32, s))) }
 pub Implementation :: union(s) {
     Implementation(Text, List((Text, FieldType)), List((Text, s)))
 }

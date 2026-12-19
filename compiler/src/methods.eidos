@@ -1,3 +1,6 @@
+use Tree.value;
+use Result.mapError;
+
 interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
     (d, node) => {
         vars := Ty.parameters(Ty.signature(node) orelse Ty.Hole);
@@ -9,13 +12,13 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
                     node,
                     "E303",
                     Text.concat(
-                        ["ambiguous method constraint ", Ty.describe(b), " on ", Tree.value(node)]
+                        ["ambiguous method constraint ", Ty.describe(b), " on ", value(node)]
                     )
                 )
             ),
         }(
             Array.find(
-                b => Array.isEmpty(Solve.diff(Ty.parameters(Ty.target(b)), vars)) == false,
+                b => Items.subset(Ty.parameters(Ty.target(b)), vars) == false,
                 Ty.requires(node)
             )
         )
@@ -23,10 +26,7 @@ interface :: Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
 }
 
 interfaces :: Library.Decl -> Result(Driver.Failure, ()) {
-    (d) => {
-        _ := Array.tryMap(interface(d), Catalog.methods(d))?;
-        Ok(())
-    },
+    (d) => { Array.tryForEach(interface(d), Catalog.methods(d)) },
 }
 
 rename :: Dict.Map(Text, Ty.Type) -> Text -> Ty.Type -> Dict.Map(Text, Ty.Type) {
@@ -38,7 +38,7 @@ mismatch :: Library.Decl -> Tree.Node -> Solve.Error -> Driver.Failure {
         d,
         node,
         "E303",
-        Text.concat(["signature of ", Tree.value(node), " does not match the protocol method"])
+        Text.concat(["signature of ", value(node), " does not match the protocol method"])
     ),
 }
 
@@ -49,10 +49,10 @@ annotation :: Catalog.World -> Library.Decl -> Tree.Node -> Solve.Solver -> Dict
         (None) => Ok((s, names)),
         (Some(sig)) => {
             (probe, vars, actual, needs) := Solve.instantiateNames(s, sig, Ty.requires(node));
-            unified := Result.mapError(mismatch(d, node), Solve.unify(probe, expected, actual))?;
-            _ := Result.mapError(mismatch(d, node), Solve.ensureGeneric(unified, vars))?;
-            _ := Result.mapError(mismatch(d, node), Solve.ensureGeneric(unified, names))?;
-            _ := Result.mapError(
+            unified := mapError(mismatch(d, node), Solve.unify(probe, expected, actual))?;
+            mapError(mismatch(d, node), Solve.ensureGeneric(unified, vars))?;
+            mapError(mismatch(d, node), Solve.ensureGeneric(unified, names))?;
+            _ := mapError(
                 mismatch(d, node),
                 Constraints.infer(
                     world,
@@ -89,7 +89,7 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
             raw
         );
         needs := map(Ty.mapBound(Ty.substitute(methodNames)), Ty.requires(declaration));
-        premises := fold(Array.append, needs, prerequisites);
+        premises := Items.concat(needs, prerequisites);
         vars := Dict.foldLeft(rename, Dict.remove(methodNames, parameter), outer);
         (start, labels) := annotation(world, d, node, s, vars, t, premises)?;
         scope := Typing.staged(pass, Typing.start(world, d, labels));
@@ -97,8 +97,8 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
         state := Typing.numbers(scope, 0, checked)?;
         solver := Typing.solver(state);
         (required, _, _, facts) := Typing.data(state);
-        _ := Result.mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
-        _ := Result.mapError(
+        mapError(Typing.report(scope, node), Solve.ensureGeneric(solver, vars))?;
+        _ := mapError(
             Typing.report(scope, node),
             Constraints.infer(world, solver, Solve.resolve(solver, t), premises, required, true)
         )?;
@@ -126,31 +126,29 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
     },
 }
 
-implementation :: Catalog.World -> bool -> (Expand.Pass, Array((Text, Typed.Definition))) -> Catalog.Instance -> Result(
-    Driver.Failure,
-    (Expand.Pass, Array((Text, Typed.Definition)))
-) {
-    (_, enabled, acc, item) if (Library.executable(Instances.decl(item), enabled) == false) => Ok(
-        acc
-    ),
+implementation :: Catalog.World -> (Library.Decl -> bool) -> (
+    Expand.Pass,
+    Array((Text, Typed.Definition))
+) -> Catalog.Instance -> Result(Driver.Failure, (Expand.Pass, Array((Text, Typed.Definition)))) {
+    (_, enabled, acc, item) if (enabled(Instances.decl(item)) == false) => Ok(acc),
     (world, _, acc, item) => {
         d := Instances.decl(item);
-        _ := Regions.validate(world, d)?;
+        Regions.validate(world, d)?;
         proto := Instances.protocolDecl(world, Ty.className(Instances.head(item))) orelse d;
-        functions := filter(x => Tree.form(x) == Tree.Function, Tree.parts(Library.node(d)));
+        functions := Tree.childrenOf(Tree.Function, Library.node(d));
         Array.tryFold(method(world, item, proto), acc, functions)
     },
 }
 
-pub validate :: Expand.Pass -> Catalog.World -> bool -> Result(
+pub validate :: Expand.Pass -> Catalog.World -> (Library.Decl -> bool) -> Result(
     Driver.Failure,
     (Expand.Pass, Array((Text, Typed.Definition)))
 ) {
-    (pass, world, withLibrary) => {
+    (pass, world, enabled) => {
         methods := match {
             (Kinds.Environment(_, protos)) => Dict.values(protos),
         }(Catalog.kinds(world));
-        _ := Array.tryMap(interfaces, methods)?;
-        Array.tryFold(implementation(world, withLibrary), (pass, []), Catalog.instances(world))
+        Array.tryForEach(interfaces, methods)?;
+        Array.tryFold(implementation(world, enabled), (pass, []), Catalog.instances(world))
     },
 }

@@ -1,0 +1,29 @@
+check :: i32 ->{IO} Result(i32, Text) {
+    (n) => match {
+        (true) => Err(n),
+        (false) => Ok(show(n)),
+    }(trace(n) < 0),
+}
+
+step :: (i32, i32, Text) ->{IO} Result(Text, i32) {
+    ((s, n, label)) => match {
+        (true) => Err(label),
+        (false) => Ok(s + n),
+    }(trace(n) < 0),
+}
+
+product :: (i32, i32, i32) -> Result(Text, i32) {
+    ((s, x, y)) => Ok(s + x * y),
+}
+
+main :: () {
+    a := Array.tryForEach(check, []);
+    b := Array.tryForEach(check, [1, -2, -3]);
+    c := Array.tryForEach(check, [4, 5]);
+    d := Array.tryFold2(step, 10, [6, -7, -8], ["a", "b", "c"]);
+    e := Array.tryFold2(step, 10, [9, 10], ["d"]);
+    f := Array.tryFold2(step, 10, [11], ["e", "f"]);
+    g := Array.tryFold2(step, 10, [], ["g"]);
+    h := @eval(Array.tryFold2(product, 0, [2, 3], [4, 5]));
+    (a, b, c, d, e, f, g, h)
+}

@@ -6,18 +6,11 @@ find :: Array(Text) -> usize -> Text -> usize {
         (None) => 0,
         (Some(name)) if (name == key) => i + 1,
         (_) => find(names, i + 1, key),
-    }(Array.get(names, i)),
+    }(names.at(i)),
 }
 
 zone :: Text -> usize {
-    (name) => {
-        names := ZoneNames.all();
-        i := Array.partitionPoint(x => x < name, names);
-        match {
-            (true) => i + 1,
-            (false) => 0,
-        }(Array.get(names, i) == Some(name))
-    },
+    (name) => Option.map(i => i + 1, Array.binarySearch(name, ZoneNames.all())) orelse 0,
 }
 
 locale :: Text -> usize {
@@ -38,7 +31,7 @@ category :: Locale.Category -> Value.Data {
 
 profile :: Eval.Site -> Text -> usize -> usize -> Text -> Result(Eval.Error, Value.Data) {
     (site, name, mode, id, s) => {
-        tag := Array.get(LocaleNames.all(), id - 1) orelse "";
+        tag := LocaleNames.all().at(id - 1) orelse "";
         p := Option.toResult(Eval.fault(site, "unknown locale"), Locale.named(tag))?;
         match {
             ("Locale.render", 2) => Ok(Value.String(Locale.name(p))),
@@ -85,7 +78,7 @@ pub call :: Eval.Context -> Eval.Site -> Eval.State -> Text -> Value.Data -> Val
     (_, _, state, "Locale.resolve", Value.String(s), _, _) => Ok((state, Value.size(locale(s)))),
     (_, _, state, "TimeZone.resolve", Value.String(s), _, _) => Ok((state, Value.size(zone(s)))),
     (_, site, state, "TimeZone.namedOffset", a, Value.Small(stamp), _) => {
-        name := Array.get(ZoneNames.all(), Value.index(a) - 1) orelse "";
+        name := ZoneNames.all().at(Value.index(a) - 1) orelse "";
         z := Option.toResult(Eval.fault(site, "unknown time zone"), TimeZone.named(name))?;
         Ok((state, Value.Small(Int.wrapCast(TimeZone.offsetAt(z, Int.wrapCast(stamp))))))
     },

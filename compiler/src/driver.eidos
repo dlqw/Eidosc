@@ -1,9 +1,9 @@
 // Return through all file and task scopes before the entry adapter exits.
-pub Failure :: union { Failure(u8, Text), Issue(Text, usize, Text, Text, Text) }
+pub Failure :: union { Failure(u8, Text), Issue(Text, usize, usize, Text, Text, Text) }
 
 pub describe :: Failure -> Text {
     (Failure(_, msg)) => msg,
-    (Issue(_, _, _, _, rendered)) => rendered,
+    (Issue(_, _, _, _, _, rendered)) => rendered,
 }
 
 status :: Failure -> u8 {

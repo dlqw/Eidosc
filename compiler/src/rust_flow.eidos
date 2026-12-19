@@ -1,12 +1,16 @@
+use Ir.blocks;
+use RustTypes.{physical, shared, tuple, ty, variant};
+use Text.{concat, join};
+
 // One Rust match arm per basic block. Slots are populated only on the
 // incoming edge, and every move consumes exactly one occupied slot.
 reg :: usize -> Text {
-    (i) => Text.concat(["r", show(i)]),
+    (i) => concat(["r", show(i)]),
 }
 
 operand :: Ir.Operand -> Text {
-    (Ir.Take(i)) => Text.concat([reg(i), ".take().unwrap()"]),
-    (Ir.Dup(i)) => Text.concat([reg(i), ".as_ref().unwrap().clone()"]),
+    (Ir.Take(i)) => concat([reg(i), ".take().unwrap()"]),
+    (Ir.Dup(i)) => concat([reg(i), ".as_ref().unwrap().clone()"]),
 }
 
 types :: Ir.Body -> Array(Ir.Operand) -> Array(Ty.Type) {
@@ -23,23 +27,20 @@ expression :: RustTypes.Context -> Ir.Body -> Ir.Instruction -> Result(Ir.Error,
         match {
             (Ir.Literal(s)) => RustNumber.literal(ctx, at, t, s),
             (Ir.TypeName) => Ok(
-                Text.concat(["{let _=", a, ";", RustNumber.string(Ty.render(input)), "}"])
+                concat(["{let _=", a, ";", RustNumber.string(Ty.render(input)), "}"])
             ),
-            (Ir.Tuple) => Ok(RustData.value(ctx, RustTypes.physical(ctx, t), args)),
-            (Ir.Elements) => Ok(Text.concat(["Arc::new(vec![", Text.join(",", args), "])"])),
-            (Ir.Vector) => Ok(Text.concat(["Simd([", Text.join(",", args), "])"])),
+            (Ir.Tuple) => Ok(RustData.value(ctx, physical(ctx, t), args)),
+            (Ir.Elements) => Ok(concat(["Arc::new(vec![", join(",", args), "])"])),
+            (Ir.Vector) => Ok(concat(["Simd([", join(",", args), "])"])),
             (Ir.Construct(k, Some(cell))) if (
-                RustTypes.shared(ctx, t) && RustTypes.ty(ctx, t) == RustTypes.ty(
-                    ctx,
-                    Ir.ty(b, Ir.reg(cell))
-                )
+                shared(ctx, t) && ty(ctx, t) == ty(ctx, Ir.ty(b, Ir.reg(cell)))
             ) => Ok(
-                Text.concat(
+                concat(
                     [
                         "{let payload=",
-                        RustTypes.variant(ctx, t, k),
+                        variant(ctx, t, k),
                         "(",
-                        Text.join(",", args),
+                        join(",", args),
                         ");",
                         operand(cell),
                         ".reuse(payload)}"
@@ -47,7 +48,7 @@ expression :: RustTypes.Context -> Ir.Body -> Ir.Instruction -> Result(Ir.Error,
                 )
             ),
             (Ir.Construct(k, Some(cell))) => Ok(
-                Text.concat(
+                concat(
                     [
                         "{let item=",
                         RustData.construct(ctx, t, k, args),
@@ -66,11 +67,11 @@ expression :: RustTypes.Context -> Ir.Body -> Ir.Instruction -> Result(Ir.Error,
             (Ir.Invoke(k, sig)) => Ok(
                 RustCalls.call(RustCalls.local(ctx, at, k, sig, types(b, xs))?, args)
             ),
-            (Ir.Apply) => Ok(Text.concat(["(", a, ").call(", y, ")"])),
+            (Ir.Apply) => Ok(concat(["(", a, ").call(", y, ")"])),
             (Ir.Partial(c)) => RustCalls.partial(ctx, at, c, args),
             (Ir.Pack(dict)) => RustCalls.pack(ctx, at, t, dict, a),
             (Ir.Widen) => Ok(a),
-            (_) => Err(Ir.Invalid(at, Text.concat(["unlowered Rust instruction ", show(op)]))),
+            (_) => Err(Ir.Invalid(at, concat(["unlowered Rust instruction ", show(op)]))),
         }(op)
     },
 }
@@ -79,31 +80,21 @@ instruction :: RustTypes.Context -> Ir.Body -> Ir.Instruction -> Result(Ir.Error
     (ctx, b, Ir.Instruction(at, d, op, xs, unused)) => {
         value := expression(ctx, b, Ir.Instruction(at, d, op, xs, unused))?;
         match {
-            (true) => Ok(Text.concat(["let _:", RustTypes.ty(ctx, Ir.ty(b, d)), "=", value, ";\n"])),
-            (false) => Ok(Text.concat([reg(d), "=Some(", value, ");\n"])),
+            (true) => Ok(concat(["let _:", ty(ctx, Ir.ty(b, d)), "=", value, ";\n"])),
+            (false) => Ok(concat([reg(d), "=Some(", value, ");\n"])),
         }(unused)
     },
 }
 
 release :: Array(usize) -> Text {
-    (drops) => Text.concat(map(i => Text.concat(["drop(", reg(i), ".take());"]), drops)),
+    (drops) => concat(map(i => concat(["drop(", reg(i), ".take());"]), drops)),
 }
 
 edge :: Ir.Body -> Ir.Edge -> Text {
     (b, Ir.Edge(to, args, drops)) => {
         into := map(reg, Ir.params(Ir.block(b, to)));
-        next := map(x => Text.concat(["Some(", operand(x), ")"]), args);
-        Text.concat(
-            [
-                release(drops),
-                RustTypes.tuple(into),
-                "=",
-                RustTypes.tuple(next),
-                ";pc=",
-                show(to),
-                ";"
-            ]
-        )
+        next := map(x => concat(["Some(", operand(x), ")"]), args);
+        concat([release(drops), tuple(into), "=", tuple(next), ";pc=", show(to), ";"])
     },
 }
 
@@ -111,19 +102,15 @@ condition :: RustTypes.Context -> Ir.Body -> Ir.Test -> Ir.Operand -> Result(Ir.
     (_, _, Ir.True, v) => Ok(operand(v)),
     (ctx, b, Ir.Tag(key), v) => Ok(RustData.matches(ctx, Ir.ty(b, Ir.reg(v)), operand(v), key)),
     (ctx, b, Ir.Equal(s), v) => Ok(
-        Text.concat(
-            [operand(v), "==", RustNumber.literal(ctx, Ir.start(b), Ir.ty(b, Ir.reg(v)), s)?]
-        )
+        concat([operand(v), "==", RustNumber.literal(ctx, Ir.start(b), Ir.ty(b, Ir.reg(v)), s)?])
     ),
 }
 
 finish :: RustTypes.Context -> Ir.Body -> Ir.End -> Result(Ir.Error, Text) {
-    (_, _, Ir.Return(v)) => Ok(Text.concat(["return ", operand(v), ";"])),
+    (_, _, Ir.Return(v)) => Ok(concat(["return ", operand(v), ";"])),
     (_, b, Ir.Jump(e)) => Ok(edge(b, e)),
     (ctx, b, Ir.Branch(test, v, x, y)) => Ok(
-        Text.concat(
-            ["if ", condition(ctx, b, test, v)?, "{", edge(b, x), "}else{", edge(b, y), "}"]
-        )
+        concat(["if ", condition(ctx, b, test, v)?, "{", edge(b, x), "}else{", edge(b, y), "}"])
     ),
     (_, _, Ir.Fail) => Ok("unreachable!(\"pattern match failure\");"),
     (_, b, _) => Err(Ir.bad(b, "missing Rust terminator")),
@@ -141,7 +128,7 @@ tail :: RustTypes.Context -> Ir.Body -> Ir.Block -> Result(
             Some((RustCalls.local(ctx, at, k, sig, types(b, args))?, args))
         ),
         (_, _) => Ok(None),
-    }(Ir.end(block), Array.get(Array.reverse(Ir.code(block)), 0)),
+    }(Ir.end(block), Array.get(reverse(Ir.code(block)), 0)),
 }
 
 pub successors :: RustTypes.Context -> NativePlan.Definition -> Result(Ir.Error, Array(Text)) {
@@ -164,24 +151,24 @@ pub Group :: union { Group(Text, Set.Set(Text)) }
 block :: RustTypes.Context -> Group -> Ir.Body -> (usize, Ir.Block) -> Result(Ir.Error, Text) {
     (ctx, Group(label, names), b, (i, Ir.Block(params, drops, ops, end))) => {
         (code, done) := match {
-            (Some((k, args))) if (Set.contains(names, k)) => {
-                next := Text.concat(
+            (Some((k, args))) if (names.contains(k)) => {
+                next := concat(
                     [
                         "state=",
                         label,
                         "::",
                         RustCalls.name(k),
                         "(",
-                        Text.join(",", map(operand, args)),
+                        join(",", map(operand, args)),
                         ");continue 'tail;"
                     ]
                 );
-                Ok((Array.take(Array.size(ops) - 1, ops), next))
+                Ok((Array.take(size(ops) - 1, ops), next))
             },
             (_) => Ok((ops, finish(ctx, b, end)?)),
         }(tail(ctx, b, Ir.Block(params, drops, ops, end))?)?;
         body := Array.tryMap(instruction(ctx, b), code)?;
-        Ok(Text.concat([show(i), "=>{\n", release(drops), Text.concat(body), done, "}\n"]))
+        Ok(concat([show(i), "=>{\n", release(drops), concat(body), done, "}\n"]))
     },
 }
 
@@ -190,31 +177,29 @@ pub params :: Ir.Body -> Array(usize) {
 }
 
 pub arg :: usize -> Text {
-    (r) => Text.concat(["a", show(r)]),
+    (r) => concat(["a", show(r)]),
 }
 
 pub body :: RustTypes.Context -> Group -> Ir.Body -> Result(Ir.Error, Text) {
     (ctx, g, b) => {
-        arguments := fold(Set.insert, Set.empty(), params(b));
+        arguments := Items.set(params(b));
         slots := Array.mapIndexed(
             fn(i, t) {
                 init := match {
-                    (true) => Text.concat(["Some(", arg(i), ")"]),
+                    (true) => concat(["Some(", arg(i), ")"]),
                     (false) => "None",
-                }(Set.contains(arguments, i));
-                Text.concat(
-                    ["let mut ", reg(i), ":Option<", RustTypes.ty(ctx, t), ">=", init, ";\n"]
-                )
+                }(arguments.contains(i));
+                concat(["let mut ", reg(i), ":Option<", ty(ctx, t), ">=", init, ";\n"])
             },
             Ir.types(b)
         );
-        items := Array.tryMap(block(ctx, g, b), Array.mapIndexed(fn(i, x) { (i, x) }, Ir.blocks(b)))?;
+        items := Array.tryMap(block(ctx, g, b), Items.indexed(blocks(b)))?;
         Ok(
-            Text.concat(
+            concat(
                 [
-                    Text.concat(slots),
+                    concat(slots),
                     "let mut pc=0usize;loop{match pc{\n",
-                    Text.concat(items),
+                    concat(items),
                     "_=>unreachable!()}}\n"
                 ]
             )

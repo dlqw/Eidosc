@@ -1,17 +1,21 @@
+use Tree.{start, value};
+use RustTypes.{tuple, ty, variant, world};
+use Text.{concat, join};
+
 // Every intrinsic receives evaluated operands. Bind them together before
 // introducing any temporary that could shadow an operand in the caller.
 listMap :: RustTypes.Context -> Ty.Type -> Ty.Type -> Text {
     (ctx, source, out) => {
-        cons := RustTypes.variant(ctx, source, "Cons");
-        nil := RustTypes.variant(ctx, source, "Nil");
-        mapped := RustTypes.variant(ctx, out, "Cons");
-        end := RustTypes.variant(ctx, out, "Nil");
-        fresh := Text.concat([mapped, "(value,Shared(None))"]);
+        cons := variant(ctx, source, "Cons");
+        nil := variant(ctx, source, "Nil");
+        mapped := variant(ctx, out, "Cons");
+        end := variant(ctx, out, "Nil");
+        fresh := concat([mapped, "(value,Shared(None))"]);
         node := match {
-            (true) => Text.concat(["source.reuse(", fresh, ")"]),
-            (false) => Text.concat(["Shared::new(", fresh, ")"]),
-        }(RustTypes.ty(ctx, source) == RustTypes.ty(ctx, out));
-        Text.concat(
+            (true) => concat(["source.reuse(", fresh, ")"]),
+            (false) => concat(["Shared::new(", fresh, ")"]),
+        }(ty(ctx, source) == ty(ctx, out));
+        concat(
             [
                 "{let mut source=y;let mut result=Shared(None);let mut link=&mut result;\n",
                 "while let Some(slot)=source.0.as_mut().and_then(Arc::get_mut){let ",
@@ -44,9 +48,9 @@ standard :: RustTypes.Context -> Text -> Array(Ty.Type) -> Ty.Type -> Option(Tex
         match {
             ("#list.map") => Some(listMap(ctx, second, t)),
             ("#list.fold") => {
-                cons := RustTypes.variant(ctx, Array.get(inputs, 2) orelse Ty.Hole, "Cons");
+                cons := variant(ctx, Array.get(inputs, 2) orelse Ty.Hole, "Cons");
                 Some(
-                    Text.concat(
+                    concat(
                         [
                             "{let mut acc=y;let mut node=&z;while let ",
                             cons,
@@ -76,16 +80,16 @@ standard :: RustTypes.Context -> Text -> Array(Ty.Type) -> Ty.Type -> Option(Tex
             ("Graph.empty") => Some("Graph::empty()"),
             ("Graph.nodes") => Some("Arc::new(x.nodes())"),
             ("Graph.neighbors") => Some("Arc::new(x.neighbors(y))"),
-            (name) if (Text.startsWith("Graph.", name)) => Some(
-                Text.concat(
+            (name) if (startsWith("Graph.", name)) => Some(
+                concat(
                     [
                         "x.",
-                        RustTypes.last(name),
+                        Names.leaf(name),
                         "(",
                         match {
                             (3) => "y,z",
                             (_) => "y",
-                        }(Array.size(inputs)),
+                        }(size(inputs)),
                         ")"
                     ]
                 )
@@ -131,13 +135,13 @@ foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(
     Text
 ) {
     (ctx, node, inputs, out, values) => {
-        at := Tree.start(node);
-        _ := Shape.ensure(
+        at := start(node);
+        Shape.ensure(
             at,
             "native indirect bindings require LLVM",
             Array.any(Catalog.has(node), ["vtable", "indirect", "byRef"]) == false
         )?;
-        _ := Shape.ensure(
+        Shape.ensure(
             at,
             "native storage and host services require freestanding LLVM",
             Boundary.address(node) == false && Catalog.has(node, "host") == false && Catalog.has(
@@ -147,14 +151,12 @@ foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(
         )?;
         params := Array.filterMap(
             match {
-                ((v, t)) if (t != Ty.unit()) => Some(
-                    (v, Text.concat([v, ":", RustTypes.ty(ctx, t)]))
-                ),
+                ((v, t)) if (t != Ty.unit()) => Some((v, concat([v, ":", ty(ctx, t)]))),
                 (_) => None,
             },
             Array.zip(values, inputs)
         );
-        args := Text.join(
+        args := join(
             ",",
             map(
                 match {
@@ -163,7 +165,7 @@ foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(
                 params
             )
         );
-        decl := Text.join(
+        decl := join(
             ",",
             map(
                 match {
@@ -173,14 +175,14 @@ foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(
             )
         );
         Ok(
-            Text.concat(
+            concat(
                 [
                     "{unsafe extern \"C\" { #[link_name=",
-                    Text.jsonString(Tree.value(node)),
+                    Text.jsonString(value(node)),
                     "] fn imported(",
                     decl,
                     ")->",
-                    RustTypes.ty(ctx, out),
+                    ty(ctx, out),
                     ";} unsafe{imported(",
                     args,
                     ")}}"
@@ -195,7 +197,7 @@ expression :: RustTypes.Context -> usize -> Ir.Callee -> Array(Ty.Type) -> Ty.Ty
     Text
 ) {
     (_, _, Ir.Callee(k, _, Ir.Dynamic(_)), _, _, _) => Ok(
-        Text.concat(["x.m_", RustTypes.last(k), ".call(())"])
+        concat(["x.m_", Names.leaf(k), ".call(())"])
     ),
     (ctx, at, c, inputs, out, values) => {
         k := Ir.target(c) orelse Ir.key(c);
@@ -207,44 +209,40 @@ expression :: RustTypes.Context -> usize -> Ir.Callee -> Array(Ty.Type) -> Ty.Ty
             (Some(sym)) if (Tree.form(Catalog.node(sym)) == Tree.Variant) => Ok(
                 RustData.construct(ctx, out, k, values)
             ),
-            (_) if (Text.startsWith("Int.", k)) => RustNumber.operation(ctx, at, k, first, out),
-            (_) if (k == "fma" || Text.startsWith("checked", k) || Text.startsWith("saturating", k)) => Ok(
-                RustNumber.arithmetic(ctx, k, first)
-            ),
+            (_) if (startsWith("Int.", k)) => RustNumber.operation(ctx, at, k, first, out),
+            (_) if (Library.numeric(k)) => Ok(RustNumber.arithmetic(ctx, k, first)),
             (_) if (k == "Memory.rawReserve" || k == "Memory.rawRelease") => Err(
                 Ir.Invalid(at, "owned memory blocks require --standalone")
             ),
             (_) => Option.toResult(
-                Ir.Invalid(at, Text.concat(["unsupported Rust operation ", k])),
+                Ir.Invalid(at, concat(["unsupported Rust operation ", k])),
                 standard(ctx, k, inputs, out)
             ),
-        }(Catalog.get(RustTypes.world(ctx), k))
+        }(Catalog.get(world(ctx), k))
     },
 }
 
 pub call :: RustTypes.Context -> usize -> Ir.Callee -> Array(Text) -> Result(Ir.Error, Text) {
     (ctx, at, Ir.Callee(k, sig, mode), args) => {
-        n := Array.size(args);
+        n := size(args);
         (inputs, out, _) := Ty.split(sig, n);
-        _ := Shape.ensure(at, "inconsistent Rust call arity", Array.size(inputs) == n)?;
+        Shape.ensure(at, "inconsistent Rust call arity", size(inputs) == n)?;
         names := Array.mapIndexed(
             fn(i, _) {
-                Array.get(["x", "y", "z", "w", "a", "b", "c"], i) orelse Text.concat(
-                    ["arg", show(i)]
-                )
+                Array.get(["x", "y", "z", "w", "a", "b", "c"], i) orelse concat(["arg", show(i)])
             },
             inputs
         );
         body := expression(ctx, at, Ir.Callee(k, sig, mode), inputs, out, names)?;
         Ok(
-            Text.concat(
+            concat(
                 [
                     "{let ",
-                    RustTypes.tuple(names),
+                    tuple(names),
                     ":",
-                    RustTypes.tuple(map(RustTypes.ty(ctx), inputs)),
+                    tuple(map(ty(ctx), inputs)),
                     "=",
-                    RustTypes.tuple(args),
+                    tuple(args),
                     ";",
                     body,
                     "}"

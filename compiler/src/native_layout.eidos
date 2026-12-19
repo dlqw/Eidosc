@@ -49,18 +49,18 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
             ("Mask") => Ty.Name("bool"),
             (_) => Array.get(xs, 0) orelse Ty.Hole,
         }(Ty.root(t));
-        number := Ty.root(Array.get(Array.reverse(xs), 0) orelse Ty.Hole);
+        number := Ty.root(Array.get(reverse(xs), 0) orelse Ty.Hole);
         width := parseInt(number) orelse 0;
-        _ := Shape.ensure(at, "invalid SIMD width", width > 0 && width <= 1024)?;
+        Shape.ensure(at, "invalid SIMD width", width > 0 && width <= 1024)?;
         item := resolve(ctx, at, path, elem)?;
-        _ := Shape.ensure(at, "invalid SIMD element", scalar(item))?;
+        Shape.ensure(at, "invalid SIMD element", scalar(item))?;
         Ok(Layout.Vector(item, number))
     },
     (ctx, at, _, t) if (
         Constraints.integer(t) || Constraints.floating(t) || Ty.root(t) == "bool" || Ty.root(t) == "Callback"
     ) => {
         item := Layout.of(Storage.of(ctx), t);
-        _ := Shape.ensure(at, "invalid scalar type", scalar(item))?;
+        Shape.ensure(at, "invalid scalar type", scalar(item))?;
         Ok(item)
     },
     (ctx, at, path, t) => match {
@@ -80,21 +80,21 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
 }
 
 resolve :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
-    (_, _, _, t) if (Ty.isArrow(t) || Ty.root(t) == "dyn") => Ok(
+    (_, _, _, t) if (isArrow(t) || root(t) == "dyn") => Ok(
         Layout.Product([Layout.Pointer, Layout.Pointer])
     ),
     (ctx, _, _, t) if (
-        Layout.managed(Storage.of(ctx), t) || Array.any(
-            x => x == Ty.root(t),
+        Layout.managed(Storage.of(ctx), t) || contains(
+            root(t),
             ["Builder", "File.Reader", "File.Writer"]
         )
     ) => Ok(Layout.Pointer),
     (ctx, at, path, t) => {
         id := show(t);
-        _ := Shape.ensure(
+        Shape.ensure(
             at,
             "recursive native layout",
-            Set.size(path) < 128 && Set.contains(path, id) == false
+            size(path) < 128 && Set.contains(path, id) == false
         )?;
         inline(ctx, at, Set.insert(path, id), t)
     },
@@ -102,7 +102,7 @@ resolve :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Err
 
 pub of :: Storage.Context -> usize -> Ty.Type -> Result(Ir.Error, Layout.Kind) {
     (ctx, at, t) => {
-        _ := Storage.check(at, t)?;
+        Storage.check(at, t)?;
         resolve(ctx, at, Set.empty(), t)
     },
 }

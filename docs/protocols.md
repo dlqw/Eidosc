@@ -34,6 +34,33 @@ cargo build --release --locked
 
 如果我们把最后一项改成 `ready(wrap(Sample(true)))`，检查器就会报告 `E303`。因为接收动态对象的其他函数也可以调用 `total`，所以封装时必须能为每个方法找到所需的实例。反过来，如果转发函数自己还要调用 `weight(packed)`，那么它就需要单独的 `Metric(dyn Reading)` 实例。原来的方法表只会提供 `Reading` 声明的方法。
 
+## 集合操作怎样选择实现
+
+自举编译器已经把[集合协议](../stdlib/collections.eidos)中的七个操作加入了默认可见的名称。因为这些操作都把集合放在了最后一个参数的位置，所以我们可以先保存部分应用的结果，再把它用于不同的集合。下面的程序将会返回 `(Some(2), Some("a"), true, 6)`。
+
+```eidos
+main :: () {
+    first := at(0);
+    xs := [1, 2];
+    (first(reverse(xs)), first(["a"]), xs.contains(2), xs.append(3).foldLeft(fn(s, x) { s + x }, 0))
+}
+```
+
+| 协议 | 普通调用 | 链式调用 | 标准库已经提供的实现 |
+| --- | --- | --- | --- |
+| `Collections.Sized` | `size(xs)`、`isEmpty(xs)` | `xs.size()`、`xs.isEmpty()` | 数组、列表、队列、字典、集合、哈希表、哈希集合和图。 |
+| `Collections.Reversible` | `reverse(xs)` | `xs.reverse()` | 数组和列表。 |
+| `Collections.Appendable` | `append(x, xs)` | `xs.append(x)` | 数组、列表和队列。 |
+| `Collections.Foldable` | `foldLeft(f, z, xs)` | `xs.foldLeft(f, z)` | 数组、列表、队列和有序集合。回调的效果会传递到结果中。 |
+| `Collections.Indexable` | `at(i, xs)` | `xs.at(i)` | 数组、列表和键为 `usize` 的字典与哈希表。查找失败时，函数会返回 `None`。 |
+| `Collections.Contains` | `contains(k, xs)` | `xs.contains(k)` | 数组、列表、有序集合、哈希集合、字典和哈希表。字典和哈希表会按键判断成员关系。 |
+
+当容器类型已经确定时，检查器会在给数字字面量选择默认类型之前，先用成员判断的唯一匹配实例确定键与元素之间的类型关系。因此，`k` 已经被标注为 `usize` 时，`contains(k, [1, 2])` 会把两个数字也推断为 `usize`。
+
+程序员可以在自己的包中为自定义类型实现 `Collections.Sized`，并且可以在泛型函数中声明 `where Collections.Sized(t)`。通用的 `isEmpty` 会调用 `size`，因此它会遍历整个链表。只需要判断链表是否为空时，`List.isEmpty` 会直接检查首个构造器。
+
+原有的 `get` 和 `fold` 会保留各自的签名。至于原有的限定调用，`Array.append(xs, x)` 和 `Array.get(xs, i)` 仍然会先接收数组。因为链式调用会先求值接收者，所以把这两种写法改为 `xs.append(x)` 和 `xs.at(i)` 也会保留求值顺序。
+
 ## 方法如何引入自己的类型参数
 
 示例的最后两个结果来自同一个局部函数 `twice`。程序已经通过 `adjust(true)` 固定了布尔参数，但是第二个参数的类型仍然可以变化。

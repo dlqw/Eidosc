@@ -1,3 +1,5 @@
+use Dict.{empty, entries, insert};
+
 // Track one demand per returning source path. Value identities are local to a
 // path so a common expression in a sibling block cannot satisfy this path.
 pub Counts :: union { Counts(Dict.Map(Text, usize)) }
@@ -72,17 +74,13 @@ instruction :: Catalog.World -> Ir.Body -> State -> Ir.Instruction -> State {
             (Some(kind), State(Counts(counts), values, expressions)) => {
                 expr := show((key, Ty.render(t), map(identity(values), args)));
                 match {
-                    (Some(first)) => State(
-                        Counts(counts),
-                        Dict.insert(values, dst, first),
-                        expressions
-                    ),
+                    (Some(first)) => State(Counts(counts), insert(values, dst, first), expressions),
                     (None) => {
                         n := Dict.get(counts, kind) orelse 0;
                         State(
-                            Counts(Dict.insert(counts, kind, n + 1)),
+                            Counts(insert(counts, kind, n + 1)),
                             values,
-                            Dict.insert(expressions, expr, dst)
+                            insert(expressions, expr, dst)
                         )
                     },
                 }(Dict.get(expressions, expr))
@@ -96,7 +94,7 @@ follow :: Ir.Body -> State -> Ir.Edge -> (usize, State) {
         inputs := Array.zip(Ir.params(Ir.block(body, target)), args);
         after := fold(
             match {
-                (m, (dst, arg)) => Dict.insert(m, dst, identity(values, arg)),
+                (m, (dst, arg)) => insert(m, dst, identity(values, arg)),
             },
             values,
             inputs
@@ -107,7 +105,7 @@ follow :: Ir.Body -> State -> Ir.Edge -> (usize, State) {
 
 keyOf :: usize -> State -> Text {
     (i, State(Counts(counts), values, exprs)) => show(
-        (i, Dict.entries(counts), Dict.entries(values), Dict.entries(exprs))
+        (i, entries(counts), entries(values), entries(exprs))
     ),
 }
 
@@ -118,8 +116,8 @@ next :: Ir.Body -> State -> Ir.End -> List((usize, State)) -> Dict.Map(Text, Cou
     (_, _, Ir.Fail, todo, exits) => Ok((todo, exits)),
     (_, State(Counts(counts), _, _), Ir.Return(_), todo, exits) => match {
         (0) => Err("no vector arithmetic on a source return path"),
-        (_) => Ok((todo, Dict.insert(exits, show(Dict.entries(counts)), Counts(counts)))),
-    }(Dict.size(counts)),
+        (_) => Ok((todo, insert(exits, show(entries(counts)), Counts(counts)))),
+    }(size(counts)),
     (b, path, Ir.Jump(e), todo, exits) => Ok((Cons(follow(b, path, e), todo), exits)),
     (b, path, Ir.Branch(_, _, yes, no), todo, exits) => Ok(
         (Cons(follow(b, path, yes), Cons(follow(b, path, no), todo)), exits)
@@ -132,7 +130,7 @@ walk :: Catalog.World -> Ir.Body -> List((usize, State)) -> Set.Set(Text) -> Dic
     Text,
     Array(Counts)
 ) {
-    (_, _, Nil, _, exits) if (Dict.size(exits) == 0) => Err(
+    (_, _, Nil, _, exits) if (size(exits) == 0) => Err(
         "no vector arithmetic on a source return path"
     ),
     (_, _, Nil, _, exits) => Ok(Dict.values(exits)),
@@ -140,14 +138,14 @@ walk :: Catalog.World -> Ir.Body -> List((usize, State)) -> Set.Set(Text) -> Dic
         id := keyOf(i, path);
         match {
             (true) => walk(w, b, rest, seen, exits),
-            (_) if (Set.size(seen) >= 131072) => Err("SIMD source path limit exceeded"),
+            (_) if (size(seen) >= 131072) => Err("SIMD source path limit exceeded"),
             (false) => {
                 block := Ir.block(b, i);
                 updated := fold(instruction(w, b), path, Ir.code(block));
                 (todo, results) := next(b, updated, Ir.end(block), rest, exits)?;
                 walk(w, b, todo, Set.insert(seen, id), results)
             },
-        }(Set.contains(seen, id))
+        }(seen.contains(id))
     },
 }
 
@@ -156,10 +154,8 @@ requirement :: Catalog.World -> NativePlan.Definition -> Option(Need) {
         sym := Catalog.get(w, key)?;
         match {
             (true) => {
-                initial := State(Counts(Dict.empty()), Dict.empty(), Dict.empty());
-                Some(
-                    Need(symbol, walk(w, body, Cons((0, initial), Nil), Set.empty(), Dict.empty()))
-                )
+                initial := State(Counts(empty()), empty(), empty());
+                Some(Need(symbol, walk(w, body, Cons((0, initial), Nil), Set.empty(), empty())))
             },
             (false) => None,
         }(Catalog.has(Catalog.node(sym), "requireSimd"))

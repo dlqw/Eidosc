@@ -18,7 +18,7 @@ pub finish :: State -> Text {
 
 pub enter :: State -> Source.Buffer -> Text -> Text -> State {
     (Ready(lines), file, key, name) => Active(
-        Array.append(lines, Text.concat(["  ", key, " @", name, "\n"])),
+        lines.append(Text.concat(["  ", key, " @", name, "\n"])),
         file,
         "0",
         0,
@@ -29,7 +29,7 @@ pub enter :: State -> Source.Buffer -> Text -> Text -> State {
 
 pub leave :: State -> State {
     (Active(lines, _, _, _, true)) => Ready(lines),
-    (Active(lines, _, _, _, false)) => Ready(Array.append(lines, "    no recorded sites\n")),
+    (Active(lines, _, _, _, false)) => Ready(lines.append("    no recorded sites\n")),
     (state) => state,
 }
 
@@ -68,7 +68,7 @@ pub record :: State -> usize -> Text -> Text -> State {
                 "\n"
             ]
         );
-        Active(Array.append(lines, item), file, bb, at, true)
+        Active(lines.append(item), file, bb, at, true)
     },
     (state, _, _, _) => state,
 }

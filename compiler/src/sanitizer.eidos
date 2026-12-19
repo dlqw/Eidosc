@@ -1,7 +1,7 @@
 // LLVM's instrumentation passes only visit marked definitions. The attribute
 // belongs before the optional source location, including on generated helpers.
 mark :: Text -> Text -> Result(Driver.Failure, Text) {
-    (name, line) if (Text.startsWith("define ", line)) => {
+    (name, line) if (startsWith("define ", line)) => {
         header := Option.toResult(
             Driver.Failure(1, "unexpected LLVM function header"),
             Text.slice(line, 0, Text.byteLength(line) - 2)
@@ -15,7 +15,7 @@ mark :: Text -> Text -> Result(Driver.Failure, Text) {
                 Text.replace(" !dbg ", Text.concat([attribute, " !dbg "]), line)
             ),
             (_) => Ok(Text.concat([header, attribute, " {"])),
-        }(Text.endsWith(" {", line))
+        }(endsWith(" {", line))
     },
     (_, line) => Ok(line),
 }

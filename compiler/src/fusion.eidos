@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // Preserve the original evaluation order of both bounds. A range can
 // disappear only if the consumer is its sole use across the entire DAG.
 edge :: Ir.Edge -> Array(Ir.Operand) {
@@ -7,7 +9,7 @@ edge :: Ir.Edge -> Array(Ir.Operand) {
 uses :: Ir.End -> Array(Ir.Operand) {
     (Ir.Return(x)) => [x],
     (Ir.Jump(e)) => edge(e),
-    (Ir.Branch(_, v, a, b)) => fold(Array.append, Array.append(edge(a), v), edge(b)),
+    (Ir.Branch(_, v, a, b)) => Items.concat(edge(a).append(v), edge(b)),
     (_) => [],
 }
 
@@ -35,7 +37,7 @@ producer :: Dict.Map(usize, usize) -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.I
     Array(Ir.Operand)
 ) {
     (counts, m, Ir.Instruction(_, r, Ir.Direct(Ir.Callee("range", _, Ir.Ordinary)), args, _)) if (
-        Dict.get(counts, r) == Some(1) && Array.size(args) == 2
+        Dict.get(counts, r) == Some(1) && size(args) == 2
     ) => Dict.insert(m, r, args),
     (_, m, _) => m,
 }
@@ -71,12 +73,12 @@ consumer :: Dict.Map(usize, Array(Ir.Operand)) -> Ir.Instruction -> Option(
     (usize, usize, Ir.Instruction)
 ) {
     (m, Ir.Instruction(at, r, Ir.Direct(Ir.Callee(name, sig, mode)), args, unused)) => {
-        n := Array.size(args);
+        n := size(args);
         key := target(Ir.Callee(name, sig, mode), n)?;
         source := Ir.reg(Array.get(args, n - 1)?);
         bounds := Dict.get(m, source)?;
         call := Ir.Callee(key, signature(true, sig, n)?, Ir.Ordinary);
-        values := fold(Array.append, Array.take(n - 1, args), bounds);
+        values := Items.concat(Array.take(n - 1, args), bounds);
         Some((source, r, Ir.Instruction(at, r, Ir.Direct(call), values, unused)))
     },
     (_, _) => None,
@@ -86,7 +88,7 @@ rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.B
     (removed, edits, Ir.Block(inputs, drops, code, end)) => {
         next := Array.filterMap(
             match {
-                (Ir.Instruction(_, r, _, _, _)) if (Set.contains(removed, r)) => None,
+                (Ir.Instruction(_, r, _, _, _)) if (removed.contains(r)) => None,
                 (Ir.Instruction(at, r, op, args, unused)) => Some(
                     Dict.get(edits, r) orelse Ir.Instruction(at, r, op, args, unused)
                 ),
@@ -98,6 +100,10 @@ rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.B
 }
 
 pub ranges :: Ir.Body -> Ir.Body {
+    (body) => fuse(body) orelse body,
+}
+
+pub fuse :: Ir.Body -> Option(Ir.Body) {
     (body) => {
         code := TailCalls.code(body);
         ranges := Array.filterMap(
@@ -110,9 +116,9 @@ pub ranges :: Ir.Body -> Ir.Body {
             code
         );
         match {
-            (0) => body,
+            (0) => None,
             (_) => {
-                counts := fold(block, Dict.empty(), Ir.blocks(body));
+                counts := fold(block, Dict.empty(), blocks(body));
                 bounds := fold(producer(counts), Dict.empty(), ranges);
                 edits := Array.filterMap(consumer(bounds), code);
                 (removed, replacements) := fold(
@@ -122,8 +128,13 @@ pub ranges :: Ir.Body -> Ir.Body {
                     (Set.empty(), Dict.empty()),
                     edits
                 );
-                Ir.replace(body, map(rewrite(removed, replacements), Ir.blocks(body)))
+                match {
+                    (true) => None,
+                    (false) => Some(
+                        Ir.replace(body, map(rewrite(removed, replacements), blocks(body)))
+                    ),
+                }(isEmpty(edits))
             },
-        }(Array.size(ranges))
+        }(size(ranges))
     },
 }

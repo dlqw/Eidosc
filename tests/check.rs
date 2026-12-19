@@ -10,6 +10,34 @@ fn bad(s: &str, code: &str) {
     inference::compare(s, Some(code));
 }
 #[test]
+fn record_updates_require_a_visible_single_constructor_and_named_fields() {
+    let record = "Box :: union(a) { Box(value: a) } main :: () => Box(true) with";
+    for (edits, code) in [
+        ("{}", "E001"),
+        ("{ value = true, value = false }", "E001"),
+        ("{ unknown = false }", "E101"),
+        ("{ value = 2 }", "E202"),
+    ] {
+        bad(&format!("{record} {edits};"), code);
+    }
+    bad(
+        "Flag :: union { On(x: i32), Off } main :: () => On(2) with { x = 1 };",
+        "E101",
+    );
+    bad(
+        "Lib :: module { pub Key :: opaque union { Key(secret: i32) }
+         pub key :: () -> Key { () => Key(11) } }
+         main :: () => Lib.key() with { secret = 0 };",
+        "E401",
+    );
+    ok(
+        "Lib :: module { pub Key :: opaque union { Key(secret: i32) }
+        pub key :: () -> Key { () => Key(11) with { secret = 0 } } }
+        main :: () => Lib.key();",
+    );
+    ok("with :: (x) => x; main :: () => with(42);");
+}
+#[test]
 fn core() {
     ok("add :: i32 -> i32 -> i32 { (x,y) => x+y } main :: () => add(1)(2);");
     ok("main :: () { (lo,hi) := (1,3); [lo,hi].map(x => x * 2).map(add(1)) } add :: (x,y) => x+y;");
@@ -548,6 +576,8 @@ fn array_visitors_preserve_the_effects_of_callbacks() {
     for call in [
         "Array.find(x=>trace(x)>0, xs)",
         "Array.tryMap(x=>Ok(trace(x)), xs)",
+        "Array.tryForEach(x=>Ok(trace(x)), xs)",
+        "Array.tryFold2(match { ((s,_,_))=>Ok(trace(s)) }, 0, xs, xs)",
         "Array.tryFold(fn(s,x){Ok(s+trace(x))}, 0, xs)",
     ] {
         let src = format!("impure :: () {{ xs: Array(i32) = []; _ := {call}; 42 }}");

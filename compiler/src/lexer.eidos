@@ -15,17 +15,6 @@ letter :: u8 -> bool {
 }
 
 @tailrec
-wordEnd :: Array(u8) -> usize -> usize {
-    (bytes, i) => {
-        c := byte(bytes, i);
-        match {
-            (true) => wordEnd(bytes, i + 1),
-            (false) => i,
-        }(letter(c) || digit(c))
-    },
-}
-
-@tailrec
 digitsEnd :: Array(u8) -> usize -> usize {
     (bytes, i) if (digit(byte(bytes, i))) => digitsEnd(bytes, i + 1),
     (_, i) => i,
@@ -91,7 +80,7 @@ pair :: u8 -> u8 -> bool {
 }
 
 single :: u8 -> bool {
-    (c) => Array.any(x => x == c, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|")),
+    (c) => Items.has(c, Text.bytes("-+*/%(),.;:=<>{}[]@?!$|")),
 }
 
 pub tokenKind :: Text -> Kind {
@@ -105,7 +94,7 @@ pub tokenKind :: Text -> Kind {
 }
 
 nextToken :: Array(u8) -> usize -> u8 -> Option(Token) {
-    (bytes, i, c) if (letter(c)) => Some(Token(Id, i, wordEnd(bytes, i + 1))),
+    (bytes, i, c) if (letter(c)) => Some(Token(Id, i, Source.wordEnd(bytes, i + 1))),
     (bytes, i, c) if (digit(c)) => Some(Token(Number, i, numberEnd(bytes, i))),
     (bytes, i, 34) => {
         after := quotedEnd(bytes, i + 1)?;

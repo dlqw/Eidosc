@@ -1,14 +1,17 @@
+use Llvm.{assign, context, define, line, param, physical, reg, temp, ty};
+use Text.concat;
+
 // Operands are typed before construction. A sum keeps one product per
 // variant, with all inactive fields initialized to zero.
 insert :: Text -> Text -> Text -> bool -> (Llvm.Code, Text) -> (usize, Text) -> (Llvm.Code, Text) {
     (base, repr, path, vector, (code, prev), (n, arg)) => {
         i := show(n);
-        dst := Text.concat([base, ".field", i]);
+        dst := concat([base, ".field", i]);
         (op, index) := match {
             (true) => ("insertelement", "i32 "),
             (false) => ("insertvalue", path),
         }(vector);
-        (Llvm.line(code, [dst, " = ", op, " ", repr, " ", prev, ", ", arg, ", ", index, i]), dst)
+        (line(code, [dst, " = ", op, " ", repr, " ", prev, ", ", arg, ", ", index, i]), dst)
     },
 }
 
@@ -19,37 +22,33 @@ pub product :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text)
     (code, base, repr, tag, vector, args) => {
         (start, init, path) := match {
             (Some(n)) => {
-                dst := Text.concat([base, ".tag"]);
+                dst := concat([base, ".tag"]);
                 (
-                    Llvm.line(
+                    line(
                         code,
                         [dst, " = insertvalue ", repr, " zeroinitializer, i32 ", show(n), ", 0"]
                     ),
                     dst,
-                    Text.concat([show(n + 1), ", "])
+                    concat([show(n + 1), ", "])
                 )
             },
             (None) => (code, "zeroinitializer", ""),
         }(tag);
-        fold(
-            insert(base, repr, path, vector),
-            (start, init),
-            Array.mapIndexed(fn(i, arg) { (i, arg) }, args)
-        )
+        fold(insert(base, repr, path, vector), (start, init), Items.indexed(args))
     },
 }
 
 pub inline :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> Llvm.Code {
     (code, base, repr, tag, vector, args) => {
         (next, value) := product(code, base, repr, tag, vector, args);
-        Llvm.line(next, [base, " = freeze ", repr, " ", value])
+        line(next, [base, " = freeze ", repr, " ", value])
     },
 }
 
 constant :: Llvm.Frame -> Llvm.Code -> usize -> Text -> usize -> Llvm.Code {
     (f, code, dst, payload, index) => {
-        name := Text.concat(["@", Llvm.name(f), ".const", show(dst)]);
-        source := Text.concat(
+        name := concat(["@", Llvm.name(f), ".const", show(dst)]);
+        source := concat(
             [
                 name,
                 " = private constant {%header, i32} {%header {i64 -1, ptr null, ptr null}, i32 ",
@@ -57,18 +56,22 @@ constant :: Llvm.Frame -> Llvm.Code -> usize -> Text -> usize -> Llvm.Code {
                 "}, align 8\n"
             ]
         );
-        Llvm.assign(Llvm.define(code, name, source), dst, ["freeze ptr ", name])
+        assign(define(code, name, source), dst, ["freeze ptr ", name])
     },
 }
 
 // Only managed constructors need a witness. An inline value can also
 // arrive from an external call. Nullary constructors have a static header.
 pub witness :: Ty.Type -> usize -> Text {
-    (t, i) => Text.concat(["variant:", Adapters.key(t), ":", show(i)]),
+    (t, i) => concat(["variant:", Adapters.key(t), ":", show(i)]),
+}
+
+pub caseLabel :: usize -> Tree.Node -> Text {
+    (i, _) => concat(["    i32 ", show(i), ", label %case", show(i), "\n"]),
 }
 
 pub reachable :: Llvm.Context -> Llvm.Code -> Ty.Type -> usize -> Array(Ty.Type) -> bool {
-    (ctx, code, t, i, ts) => Array.isEmpty(ts) || Layout.managed(Storage.of(Llvm.storage(ctx)), t) == false || Llvm.known(
+    (ctx, code, t, i, ts) => isEmpty(ts) || Layout.managed(Storage.of(Llvm.storage(ctx)), t) == false || Llvm.known(
         code,
         witness(t, i)
     ),
@@ -78,31 +81,31 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
     Text
 ) -> Result(Ir.Error, Llvm.Code) {
     (f, code, at, dst, key, candidate, fields) => {
-        ctx := Llvm.context(f);
-        t := Llvm.physical(f, dst);
+        ctx := context(f);
+        t := physical(f, dst);
         storage := Llvm.storage(ctx);
         tag := match {
             (true) => Ok(None),
             (false) => Ok(Some(Storage.tag(storage, at, t, key)?)),
         }(LlvmFlow.record(ctx, t))?;
-        id := Llvm.reg(dst);
+        id := reg(dst);
         repr := Llvm.repr(f, dst);
         (start, reuse) := match {
-            (Some(Ir.Take(r))) if (
-                Llvm.physical(f, r) == t && repr == "ptr" && Array.isEmpty(fields) == false
-            ) => Ok((code, Llvm.reg(r))),
+            (Some(Ir.Take(r))) if (physical(f, r) == t && repr == "ptr" && isEmpty(fields) == false) => Ok(
+                (code, reg(r))
+            ),
             (Some(Ir.Take(r))) => Ok((NativeRefs.release(f, at, code, r)?, "null")),
             (_) => Ok((code, "null")),
         }(candidate)?;
         match {
             ("ptr", Some(index)) => {
                 payload := Storage.payload(storage, at, t)?;
-                abi := Llvm.ty(ctx, at, payload)?;
+                abi := ty(ctx, at, payload)?;
                 match {
                     (true) => Ok(constant(f, start, dst, abi, index)),
                     (false) => {
                         (next, value) := product(
-                            Llvm.define(start, witness(t, index), ""),
+                            define(start, witness(t, index), ""),
                             id,
                             abi,
                             tag,
@@ -111,7 +114,7 @@ pub construct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> Option(Ir.
                         );
                         NativeRefs.allocate(ctx, at, next, id, payload, value, reuse)
                     },
-                }(Array.isEmpty(fields))
+                }(isEmpty(fields))
             },
             (_, _) => Ok(inline(start, id, repr, tag, false, fields)),
         }(repr, tag)
@@ -123,26 +126,26 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
     Llvm.Code
 ) {
     (f, code, at, dst, parent, tag, i) => {
-        ctx := Llvm.context(f);
-        t := Llvm.physical(f, parent);
+        ctx := context(f);
+        t := physical(f, parent);
         storage := Llvm.storage(ctx);
         path := match {
             (Some(key)) if (LlvmFlow.record(ctx, t) == false) => Ok(
-                Text.concat([show(Storage.tag(storage, at, t, key)? + 1), ", "])
+                concat([show(Storage.tag(storage, at, t, key)? + 1), ", "])
             ),
             (_) => Ok(""),
         }(tag)?;
         match {
             ("ptr") => {
-                repr := Llvm.ty(ctx, at, Storage.payload(storage, at, t)?)?;
-                addr := Llvm.temp(dst, "addr");
-                field := Llvm.temp(dst, "field");
+                repr := ty(ctx, at, Storage.payload(storage, at, t)?)?;
+                addr := temp(dst, "addr");
+                field := temp(dst, "field");
                 indices := Text.replace(", ", ", i32 ", path);
-                base := Llvm.line(
+                base := line(
                     code,
-                    [addr, " = getelementptr %header, ", Llvm.param(f, parent), ", i64 1"]
+                    [addr, " = getelementptr %header, ", param(f, parent), ", i64 1"]
                 );
-                next := Llvm.line(
+                next := line(
                     base,
                     [
                         field,
@@ -155,21 +158,9 @@ pub project :: Llvm.Frame -> Llvm.Code -> usize -> usize -> usize -> Option(Text
                         show(i)
                     ]
                 );
-                Ok(
-                    Llvm.assign(
-                        next,
-                        dst,
-                        ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"]
-                    )
-                )
+                Ok(assign(next, dst, ["load ", Llvm.repr(f, dst), ", ptr ", field, ", align 1"]))
             },
-            (_) => Ok(
-                Llvm.assign(
-                    code,
-                    dst,
-                    ["extractvalue ", Llvm.param(f, parent), ", ", path, show(i)]
-                )
-            ),
+            (_) => Ok(assign(code, dst, ["extractvalue ", param(f, parent), ", ", path, show(i)])),
         }(Llvm.repr(f, parent))
     },
 }

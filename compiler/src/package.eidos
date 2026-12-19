@@ -11,8 +11,7 @@ existing :: Text -> usize ->{IO} Result(Text, Option(Text)) {
 immutable :: AtomicFile.Stage ->{IO} Result(Text, ()) {
     (AtomicFile.Stage(dir, temp, dest)) => {
         result := File.publish(temp, dest);
-        _ := AtomicFile.discard(AtomicFile.Stage(dir, temp, dest));
-        Result.mapError(e => Location.error(dest, show(e)), result)
+        AtomicFile.finish(AtomicFile.Stage(dir, temp, dest), result)
     },
 }
 
@@ -33,11 +32,11 @@ publish :: Text -> Text -> Text -> Text -> Text ->{IO} Result(Text, Text) {
                 "index exceeds 1 MiB"
             ),
             (false) => {
-                _ := match {
+                match {
                     (Some(_)) => Ok(()),
                     (None) => immutable(AtomicFile.prepare(bundle, bytes)?),
                 }(saved)?;
-                _ := AtomicFile.write(index, Text.bytes(metadata))?;
+                AtomicFile.write(index, Text.bytes(metadata))?;
                 Ok(bundle)
             },
         }(conflict)
@@ -53,11 +52,11 @@ store :: Location.Root -> Array(Text) -> Text -> Text -> Text ->{IO} Result(Text
         "package exceeds 32 MiB"
     ),
     (folder, inputs, name, version, text) => {
-        _ := AtomicFile.mkdir(folder)?;
+        AtomicFile.mkdir(folder)?;
         index := Location.join(folder, "index.json")?;
         bundle := Location.join(folder, Text.concat([version, ".json"]))?;
         guard := Location.join(folder, ".lock")?;
-        _ := Array.tryMap(protect(inputs), [guard, index, bundle])?;
+        Array.tryForEach(protect(inputs), [guard, index, bundle])?;
         Result.mapError(
             e => Location.error(guard, show(e)),
             File.withExclusive(guard, fn() { publish(name, version, text, index, bundle) })
@@ -76,7 +75,7 @@ collect :: Location.Root -> Text -> Set.Set(Text) -> Dict.Map(Text, Text) -> Tex
             (true) => Ok(
                 Dict.insert(files, key, RegistryFiles.read(actual, RegistryFiles.maxBundle())?)
             ),
-        }(RegistryFiles.inside(base, actual) && Set.contains(allowed, actual))
+        }(RegistryFiles.inside(base, actual) && allowed.contains(actual))
     },
 }
 
@@ -88,7 +87,7 @@ package :: Project.Loaded -> Text ->{IO} Result(Text, Text) {
         raw := Location.read(Location.join(root, "Eidos.toml")?)?;
         data := Manifest.parse(raw)?;
         keys := RegistryFiles.inputs(data)?;
-        allowed := fold(Set.insert, Set.empty(), Array.tryMap(RegistryFiles.canonical, inputs)?);
+        allowed := Items.set(Array.tryMap(RegistryFiles.canonical, inputs)?);
         contents := Array.tryFold(collect(root, canonical, allowed), Dict.empty(), keys)?;
         protected := Project.protected(Project.Loaded(files, records, digest, inputs, Some(root)))?;
         dest := Location.join(Location.current()?, output)?;
@@ -108,11 +107,11 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
         (flags, rest) := Array.partition(x => x == "--offline", args);
         match {
             (3, Some("-o")) => {
-                input := Array.get(rest, 0) orelse "";
-                output := Array.get(rest, 2) orelse "";
+                input := rest.at(0) orelse "";
+                output := rest.at(2) orelse "";
                 project := Result.mapError(
                     Driver.Failure(1),
-                    Project.load(input, false, false, Array.size(flags) > 0)
+                    Project.load(input, false, false, size(flags) > 0)
                 )?;
                 _ := Lower.build(Groups.checkProgram(Resolve.project(project)?, true)?)?;
                 path := Result.mapError(Driver.Failure(1), package(project, output))?;
@@ -121,6 +120,6 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
             (_, _) => Err(
                 Driver.Failure(2, "usage: eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]")
             ),
-        }(Array.size(rest), Array.get(rest, 1))
+        }(size(rest), rest.at(1))
     },
 }

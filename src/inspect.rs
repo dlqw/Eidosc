@@ -41,6 +41,10 @@ impl Display for Expr {
             Node::Let(p, _, v, b) => write!(f, "{{ {p} := {v}; {b} }}"),
             Node::Lambda(arms) => write!(f, "match {{ {} }}", list(arms)),
             Node::Try(x) => write!(f, "{x}?"),
+            Node::Update(base, edits) => {
+                let items: Vec<_> = edits.iter().map(|(k, _, x)| format!("{k} = {x}")).collect();
+                write!(f, "{base} with {{ {} }}", list(&items))
+            }
             Node::Unsafe(x) => write!(f, "unsafe {{ {x} }}"),
             Node::Macro(n, xs) => write!(f, "@{n}({})", list(xs)),
             Node::Quote(x) => write!(f, "quote {{ {x} }}"),

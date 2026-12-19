@@ -1,3 +1,5 @@
+use Library.{fault, origin};
+
 pub head :: Catalog.Instance -> Ty.Bound {
     (Catalog.Instance(_, h, _)) => h,
 }
@@ -22,7 +24,7 @@ same :: Ty.Bound -> Catalog.Instance -> bool {
 }
 
 owned :: Text -> Library.Decl -> bool {
-    (owner, d) => Library.origin(d) == Library.User && Library.owner(d) == owner,
+    (owner, d) => origin(d) == Library.User && Library.owner(d) == owner,
 }
 
 pub protocolDecl :: Catalog.World -> Text -> Option(Library.Decl) {
@@ -42,27 +44,20 @@ insert :: Catalog.World -> Array(Catalog.Instance) -> Catalog.Instance -> Result
         d := decl(item);
         node := Library.node(d);
         owner := Library.owner(d);
-        prelude := Library.origin(d) == Library.Prelude;
+        prelude := origin(d) == Library.Prelude;
         duplicate := Array.any(same(h), items);
         match {
             (_) if (prelude && duplicate) => Ok(items),
-            (None) => Err(Library.fault(d, node, "E301", "unknown protocol")),
+            (None) => Err(fault(d, node, "E301", "unknown protocol")),
             (_) if (
                 TypeSyntax.generic(outer) || duplicate || (name == "Functor" && outer == "Array")
-            ) => Err(
-                Library.fault(
-                    d,
-                    node,
-                    "E302",
-                    Text.concat(["overlapping instance ", Ty.describe(h)])
-                )
-            ),
+            ) => Err(fault(d, node, "E302", Text.concat(["overlapping instance ", Ty.describe(h)]))),
             (Some(p)) if (
                 prelude == false && owned(owner, p) == false && (
                     Option.map(owned(owner), Catalog.data(world, outer)) orelse false
                 ) == false
             ) => Err(
-                Library.fault(
+                fault(
                     d,
                     node,
                     "E401",
@@ -77,13 +72,10 @@ insert :: Catalog.World -> Array(Catalog.Instance) -> Catalog.Instance -> Result
             ),
             (Some(p)) => {
                 expected := map(Tree.value, Catalog.methods(p));
-                actual := map(
-                    Tree.value,
-                    filter(x => Tree.form(x) == Tree.Function, Tree.parts(node))
-                );
+                actual := map(Tree.value, Tree.childrenOf(Tree.Function, node));
                 match {
-                    (true) => Ok(Array.append(items, item)),
-                    (false) => Err(Library.fault(d, node, "E302", "missing or extra method")),
+                    (true) => Ok(items.append(item)),
+                    (false) => Err(fault(d, node, "E302", "missing or extra method")),
                 }(Array.sort(expected) == Array.sort(actual))
             },
         }(protocolDecl(world, name))
@@ -96,7 +88,7 @@ nodes :: Ty.Type -> usize {
 
 count :: Text -> Ty.Type -> usize {
     (name, Ty.Name(n)) if (name == n) => 1,
-    (name, Ty.Forall(names, _)) if (Array.any(x => name == x, names)) => 0,
+    (name, Ty.Forall(names, _)) if (contains(name, names)) => 0,
     (name, t) => fold(fn(n, x) { n + count(name, x) }, 0, Ty.children(t)),
 }
 
@@ -140,7 +132,7 @@ require :: Array(Catalog.Instance) -> Dict.Map(Text, usize) -> Catalog.Instance 
         );
         match {
             (Some(n)) => Err(
-                Library.fault(
+                fault(
                     d,
                     Library.node(d),
                     "E303",
@@ -150,7 +142,7 @@ require :: Array(Catalog.Instance) -> Dict.Map(Text, usize) -> Catalog.Instance 
                 )
             ),
             (None) if (recursive && smaller(t, outer) == false) => Err(
-                Library.fault(
+                fault(
                     d,
                     Library.node(d),
                     "E303",
@@ -174,22 +166,19 @@ dependencies :: Array(Catalog.Instance) -> Dict.Map(Text, usize) -> Catalog.Inst
     ()
 ) {
     (items, groups, item) => match {
-        (Catalog.Instance(_, _, bs)) => {
-            _ := Array.tryMap(require(items, groups, item), bs)?;
-            Ok(())
-        },
+        (Catalog.Instance(_, _, bs)) => { Array.tryForEach(require(items, groups, item), bs) },
     }(item),
 }
 
 pub validate :: Catalog.World -> Result(Driver.Failure, Catalog.World) {
     (world) => {
         (user, base) := Array.partition(
-            i => Library.origin(decl(i)) == Library.User,
+            i => origin(decl(i)) == Library.User,
             Catalog.instances(world)
         );
-        items := Array.tryFold(insert(world), [], fold(Array.append, user, base))?;
+        items := Array.tryFold(insert(world), [], Items.concat(user, base))?;
         groups := Components.index(fold(edges(items), Dict.empty(), items));
-        _ := Array.tryMap(dependencies(items, groups), items)?;
+        Array.tryForEach(dependencies(items, groups), items)?;
         match {
             (Catalog.World(names, types, _, env)) => Ok(Catalog.World(names, types, items, env)),
         }(world)
@@ -215,7 +204,7 @@ pub matchHead :: Solve.Solver -> Ty.Bound -> Catalog.Instance -> Option(Array(Ty
 pub describe :: Resolve.Program -> Result(Driver.Failure, Text) {
     (program) => {
         world := validate(Catalog.build(program)?)?;
-        selected := filter(i => Library.origin(decl(i)) == Library.User, Catalog.instances(world));
+        selected := filter(i => origin(decl(i)) == Library.User, Catalog.instances(world));
         Ok(Text.concat(map(i => Text.concat([key(i), "\n"]), selected)))
     },
 }

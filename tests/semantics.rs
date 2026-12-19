@@ -2,6 +2,34 @@ use eidosc::{Build, CheckedProgram, Emit};
 use std::process::Command;
 
 #[test]
+fn record_updates_keep_source_order_and_short_circuit_before_later_fields() {
+    let sample = r#"(Packet(11, 42, ["kept"]), Packet(21, 7, ["kept"]), Packet(3, 7, ["new"]))"#;
+    agrees(
+        include_str!("fixtures/record_updates.eidos"),
+        &format!(
+            "1\n3\n4\n8\n(Packet(4, 3, \"kept\"), {sample}, {sample}, None, Some(Packet(8, 5, \"kept\")))"
+        ),
+    );
+}
+
+#[test]
+fn derived_updates_keep_the_input_and_only_evaluate_operands_once() {
+    let sample = r#"(11, 7, ["a", "b"], ["a", "b"], ["new"], Pair(3, 9))"#;
+    agrees(
+        include_str!("fixtures/derived_updates.eidos"),
+        &format!("1\n3\n(3, {sample}, {sample})"),
+    );
+}
+
+#[test]
+fn fallible_visitors_stop_at_the_first_error_and_the_shorter_input() {
+    agrees(
+        include_str!("fixtures/array_visits.eidos"),
+        "1\n-2\n4\n5\n6\n-7\n9\n11\n(Ok(()), Err(-2), Ok(()), Err(\"b\"), Ok(19), Ok(21), Ok(10), Ok(23))",
+    );
+}
+
+#[test]
 fn numeric_mapping_preserves_aliases_and_non_vector_tails() {
     agrees(
         r#"

@@ -37,7 +37,7 @@ digits :: Ty.Type -> Array(u8) -> usize -> bool -> BigInt.BigInt -> BigInt.BigIn
     Text,
     (usize, Value.Data)
 ) {
-    (t, xs, i, neg, bound, n, left) if (i == Array.size(xs)) => {
+    (t, xs, i, neg, bound, n, left) if (i == size(xs)) => {
         x := match {
             (true) => BigInt.negate(n),
             (false) => n,
@@ -54,7 +54,7 @@ digits :: Ty.Type -> Array(u8) -> usize -> bool -> BigInt.BigInt -> BigInt.BigIn
             }(BigInt.compare(next, bound) > 0)
         },
         (_) => Ok((left - 1, failure("InvalidDigit", [Value.size(i)]))),
-    }(Array.get(xs, i)),
+    }(xs.at(i)),
 }
 
 parse :: Ty.Type -> Array(u8) -> usize -> Result(Text, (usize, Value.Data)) {
@@ -74,9 +74,9 @@ parse :: Ty.Type -> Array(u8) -> usize -> Result(Text, (usize, Value.Data)) {
             match {
                 (true) => Ok((fuel, failure("InvalidDigit", [Value.size(start)]))),
                 (false) => digits(t, xs, start, c == 45, bound, BigInt.zero(), fuel),
-            }(start == Array.size(xs))
+            }(start == size(xs))
         },
-    }(Array.get(xs, 0)),
+    }(xs.at(0)),
 }
 
 unsigned :: Ty.Type -> BigInt.BigInt -> BigInt.BigInt {
@@ -96,12 +96,12 @@ unpack :: BigInt.BigInt -> usize -> Array(u8) -> Array(u8) {
             (BigInt.zero(), BigInt.zero()),
             BigInt.divRem(n, BigInt.fromInt(256))
         );
-        unpack(q, len - 1, Array.append(out, BigInt.wrapCast(r)))
+        unpack(q, len - 1, out.append(BigInt.wrapCast(r)))
     },
 }
 
 order :: bool -> Array(u8) -> Array(u8) {
-    (true, xs) => Array.reverse(xs),
+    (true, xs) => reverse(xs),
     (_, xs) => xs,
 }
 
@@ -148,7 +148,7 @@ bitwise :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data {
             },
             Array.zip(bytes(a), bytes(b))
         );
-        Integers.narrow(t, pack(Array.reverse(xs)))
+        Integers.narrow(t, pack(reverse(xs)))
     },
 }
 
@@ -168,8 +168,8 @@ integer :: Text -> Ty.Type -> Ty.Type -> Value.Data -> Value.Data -> Result(Text
     ("Int.wrapCast", _, t, a, _) => Ok(Integers.narrow(t, Value.integer(a))),
     ("Int.checkedCast", _, t, a, _) => Ok(Value.optional(limit(true, t, Value.integer(a)))),
     ("Int.saturatingCast", _, t, a, _) => Ok(limit(false, t, Value.integer(a)) orelse Value.unit()),
-    (name, _, t, a, b) if (Text.startsWith("Int.bit", name)) => Ok(bitwise(name, t, a, b)),
-    (name, _, t, a, b) if (Text.startsWith("Int.shift", name)) => {
+    (name, _, t, a, b) if (startsWith("Int.bit", name)) => Ok(bitwise(name, t, a, b)),
+    (name, _, t, a, b) if (startsWith("Int.shift", name)) => {
         w := Int.wrapCast(Integers.width(t));
         count := match {
             (true) => w,
@@ -200,13 +200,13 @@ pub call :: Eval.Site -> Eval.State -> Text -> Ty.Type -> Ty.Type -> Value.Data 
                 )?;
                 Ok((Eval.spend(site, state, Eval.fuel(state) - left)?, result))
             },
-            (_) if (Text.startsWith("Int.toBytes", name)) => {
+            (_) if (startsWith("Int.toBytes", name)) => {
                 n := byteCount(input);
                 next := Eval.spend(site, state, n)?;
                 bytes := unpack(unsigned(input, Value.integer(a)), n, []);
                 Ok((next, Strings.array(order(name == "Int.toBytesBE", bytes))))
             },
-            (_) if (Text.startsWith("Int.fromBytes", name)) => match {
+            (_) if (startsWith("Int.fromBytes", name)) => match {
                 (n) if (n != byteCount(t)) => Ok((state, Value.optional(None))),
                 (n) => {
                     next := Eval.spend(site, state, n)?;
@@ -217,7 +217,7 @@ pub call :: Eval.Site -> Eval.State -> Text -> Ty.Type -> Ty.Type -> Value.Data 
                     }(BigInt.compare(x, Numbers.power(Integers.width(t))) < 0);
                     Ok((next, Value.optional(value)))
                 },
-            }(Array.size(Value.fields(a))),
+            }(size(Value.fields(a))),
             (_) => Ok((state, Result.mapError(Eval.fault(site), integer(name, input, t, a, b))?)),
         }(name)
     },
@@ -235,12 +235,14 @@ compute :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data -> Result(
     (name, t, a, b, _) => {
         x := Value.integer(a);
         y := Value.integer(b);
+        (operation, checked) := Library.operation(name);
         n := match {
-            (_) if (Text.endsWith("Add", name)) => BigInt.add(x, y),
-            (_) if (Text.endsWith("Sub", name)) => BigInt.subtract(x, y),
-            (_) => BigInt.multiply(x, y),
-        }(name);
-        Ok(limit(Text.startsWith("checked", name), t, n))
+            (Library.Add) => Ok(BigInt.add(x, y)),
+            (Library.Subtract) => Ok(BigInt.subtract(x, y)),
+            (Library.Multiply) => Ok(BigInt.multiply(x, y)),
+            (_) => Err("invalid integer operation"),
+        }(operation)?;
+        Ok(limit(checked, t, n))
     },
 }
 
@@ -248,10 +250,10 @@ compute :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data -> Result(
 lanes :: Text -> Ty.Type -> Array(Value.Data) -> Array(Value.Data) -> Array(Value.Data) -> usize -> Array(
     Value.Data
 ) -> Result(Text, Option(Value.Data)) {
-    (_, _, xs, _, _, i, out) if (i == Array.size(xs)) => Ok(Some(Value.Vector(out))),
+    (_, _, xs, _, _, i, out) if (i == size(xs)) => Ok(Some(Value.Vector(out))),
     (name, t, xs, ys, zs, i, out) => match {
         (None) => Ok(None),
-        (Some(x)) => lanes(name, t, xs, ys, zs, i + 1, Array.append(out, x)),
+        (Some(x)) => lanes(name, t, xs, ys, zs, i + 1, out.append(x)),
     }(compute(name, t, Value.at(xs, i), Value.at(ys, i), Value.at(zs, i))?),
 }
 
@@ -269,10 +271,11 @@ pub numeric :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data -> Resu
             ),
             (t) => compute(name, t, a, b, c),
         }(payload(out))?;
+        (_, checked) := Library.operation(name);
         match {
             (true, _) => Ok(Value.optional(result)),
             (false, Some(x)) => Ok(x),
             (_, _) => Err("missing arithmetic result"),
-        }(Text.startsWith("checked", name), result)
+        }(checked, result)
     },
 }

@@ -13,6 +13,88 @@ small :: a -> Value.Data where ScalarInteger(a) {
     (n) => Value.Small(Int.wrapCast(n)),
 }
 
+// Blocks are sparse and initially zeroed, as in runtime/native/heap.eidos.
+// Removing the region revokes the entire allocation, including interior
+// addresses. Unwinding a failed evaluation drops its complete store.
+width :: Text -> Option(usize) {
+    (name) if (name == "Memory.rawRead8" || name == "Memory.rawWrite8") => Some(1),
+    (name) if (name == "Memory.rawRead16" || name == "Memory.rawWrite16") => Some(2),
+    (name) if (name == "Memory.rawRead32" || name == "Memory.rawWrite32") => Some(4),
+    (name) if (name == "Memory.rawRead64" || name == "Memory.rawWrite64") => Some(8),
+    (_) => None,
+}
+
+@tailrec
+readWord :: Dict.Map(usize, u8) -> usize -> usize -> usize -> usize {
+    (_, _, 0, value) => value,
+    (bytes, p, n, value) => {
+        byte := Dict.get(bytes, p + n - 1) orelse 0;
+        readWord(bytes, p, n - 1, value * 256 + Int.wrapCast(byte))
+    },
+}
+
+@tailrec
+writeWord :: Dict.Map(usize, u8) -> usize -> usize -> usize -> Dict.Map(usize, u8) {
+    (bytes, _, 0, _) => bytes,
+    (bytes, p, n, value) => writeWord(
+        Dict.insert(bytes, p, Int.wrapCast(value)),
+        p + 1,
+        n - 1,
+        value / 256
+    ),
+}
+
+pub memory :: Eval.Site -> Eval.State -> Text -> Array(Value.Data) -> Result(
+    Eval.Error,
+    (Eval.State, Value.Data)
+) {
+    (site, state, name, args) => {
+        p := Value.index(Value.at(args, 0));
+        b := Value.index(Value.at(args, 1));
+        c := Value.index(Value.at(args, 2));
+        (next, live) := match {
+            (Eval.Store(base, blocks)) => (base, blocks),
+        }(Eval.memory(state));
+        invalid := Eval.fault(site, "expired or invalid scoped memory access");
+        match {
+            ("Memory.rawReserve") if (
+                p == 0 || p > 9223372036854775807 || p > Int.maxValue() - next - 4095
+            ) => Ok((state, Value.size(0))),
+            ("Memory.rawReserve") => {
+                limit := (next + p + 4095) / 4096 * 4096;
+                blocks := Dict.insert(live, next, Eval.Region(p, b, Dict.empty()));
+                Ok((Eval.updated(state, Eval.Store(limit, blocks)), Value.size(next)))
+            },
+            ("Memory.rawRelease") => match {
+                (Some(Eval.Region(length, kind, _))) if (b == length && c == kind) => Ok(
+                    (Eval.updated(state, Eval.Store(next, Dict.remove(live, p))), Value.unit())
+                ),
+                (_) => Err(invalid),
+            }(Dict.get(live, p)),
+            (_) => {
+                size := Option.toResult(Eval.fault(site, "unsupported memory service"), width(name))?;
+                block := Array.find(
+                    match {
+                        ((base, Eval.Region(length, _, _))) => p >= base && size <= length && p - base <= length - size && p % size == 0,
+                    },
+                    Dict.entries(live)
+                );
+                match {
+                    (None) => Err(invalid),
+                    (Some((base, Eval.Region(length, kind, bytes)))) => match {
+                        (true) => Ok((state, Value.size(readWord(bytes, p, size, 0)))),
+                        (false) => {
+                            region := Eval.Region(length, kind, writeWord(bytes, p, size, b));
+                            store := Eval.Store(next, Dict.insert(live, base, region));
+                            Ok((Eval.updated(state, store), Value.unit()))
+                        },
+                    }(startsWith("Memory.rawRead", name)),
+                }(block)
+            },
+        }(name)
+    },
+}
+
 pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Value.Data) {
     (site, name, args) => {
         a := Value.at(args, 0);
@@ -44,17 +126,14 @@ pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Val
                 parts := Text.split("\0", s);
                 replaced := match {
                     (2) if (name == "File.rawPublish") => File.publish(
-                        Array.get(parts, 0) orelse "",
-                        Array.get(parts, 1) orelse ""
+                        parts.at(0) orelse "",
+                        parts.at(1) orelse ""
                     ),
                     (2) if (name == "File.rawPrepareEdit") => File.prepareEdit(
-                        Array.get(parts, 0) orelse "",
-                        Array.get(parts, 1) orelse ""
+                        parts.at(0) orelse "",
+                        parts.at(1) orelse ""
                     ),
-                    (2) => File.replace(
-                        Array.get(parts, 0) orelse "",
-                        Array.get(parts, 1) orelse ""
-                    ),
+                    (2) => File.replace(parts.at(0) orelse "", parts.at(1) orelse ""),
                     (_) => Err(System.InvalidPath),
                 }(Array.size(parts));
                 Ok(system(Result.map(_ => Value.unit(), replaced)))
@@ -62,31 +141,28 @@ pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Val
             ("Process.id") => Ok(small(Process.id())),
             ("Process.invokeOutput") => {
                 parts := Text.split("\0", s);
-                program := Array.get(parts, 1) orelse "";
-                path := Array.get(parts, 0) orelse "";
+                program := parts.at(1) orelse "";
+                path := parts.at(0) orelse "";
                 Ok(system(Result.map(exit, Process.runToFile(program, Array.drop(2, parts), path))))
             },
             ("Process.invoke") => {
                 parts := Text.split("\0", s);
                 Ok(
                     system(
-                        Result.map(
-                            exit,
-                            Process.run(Array.get(parts, 0) orelse "", Array.drop(1, parts))
-                        )
+                        Result.map(exit, Process.run(parts.at(0) orelse "", Array.drop(1, parts)))
                     )
                 )
             },
             ("Thread.sleepMillis") => {
-                _ := Thread.sleepMillis(Int.wrapCast(Value.index(a)));
+                Thread.sleepMillis(Int.wrapCast(Value.index(a)));
                 Ok(Value.unit())
             },
             ("Cpu.spinHint") => {
-                _ := Cpu.spinHint();
+                Cpu.spinHint();
                 Ok(Value.unit())
             },
             ("Cpu.memoryBarrier") => {
-                _ := Cpu.memoryBarrier();
+                Cpu.memoryBarrier();
                 Ok(Value.unit())
             },
             ("Clock.unixMillis") => Ok(Value.optional(Option.map(small, Clock.unixMillis()))),

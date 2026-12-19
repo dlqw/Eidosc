@@ -1,3 +1,5 @@
+use Text.{concat, join, jsonString};
+
 // IDs are kept as JSON, so strings and numbers cannot accidentally alias.
 // Output constructors only accept encoded fields. Every source string goes
 // through Text.jsonString before being placed on the wire.
@@ -9,7 +11,7 @@ pub Message :: union {
 }
 
 pub capabilities :: () -> Text {
-    () => "{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"1.1.0\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true},\"documentFormattingProvider\":true}}"
+    () => "{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"1.2.0\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true},\"documentFormattingProvider\":true}}"
 }
 
 pub supports :: Text -> bool {
@@ -30,31 +32,31 @@ pub supports :: Text -> bool {
 }
 
 pub array :: Array(Text) -> Text {
-    (items) => Text.concat(["[", Text.join(",", items), "]"]),
+    (items) => concat(["[", join(",", items), "]"]),
 }
 
 pair :: (Text, Text) -> Text {
-    ((name, value)) => Text.concat([Text.jsonString(name), ":", value]),
+    ((name, value)) => concat([jsonString(name), ":", value]),
 }
 
 pub object :: Array((Text, Text)) -> Text {
-    (items) => Text.concat(["{", Text.join(",", map(pair, items)), "}"]),
+    (items) => concat(["{", join(",", map(pair, items)), "}"]),
 }
 
 pub field :: Json.Value -> Text -> Result(Text, Json.Value) {
-    (data, key) => Result.mapError(_ => Text.concat(["missing field ", key]), Json.field(key, data)),
+    (data, key) => Result.mapError(_ => concat(["missing field ", key]), Json.field(key, data)),
 }
 
 pub string :: Json.Value -> Text -> Result(Text, Text) {
     (data, key) => Result.mapError(
-        _ => Text.concat(["expected string field ", key]),
+        _ => concat(["expected string field ", key]),
         Json.asText(field(data, key)?)
     ),
 }
 
 pub number :: Json.Value -> Text -> Result(Text, usize) {
     (data, key) => Result.mapError(
-        _ => Text.concat(["expected unsigned field ", key]),
+        _ => concat(["expected unsigned field ", key]),
         Json.integer(field(data, key)?)
     ),
 }
@@ -94,13 +96,13 @@ pub error :: Text -> i32 -> Text -> Text {
         [
             ("jsonrpc", "\"2.0\""),
             ("id", id),
-            ("error", object([("code", show(code)), ("message", Text.jsonString(message))]))
+            ("error", object([("code", show(code)), ("message", jsonString(message))]))
         ]
     ),
 }
 
 pub notify :: Text -> Text -> Text {
     (method, params) => object(
-        [("jsonrpc", "\"2.0\""), ("method", Text.jsonString(method)), ("params", params)]
+        [("jsonrpc", "\"2.0\""), ("method", jsonString(method)), ("params", params)]
     ),
 }

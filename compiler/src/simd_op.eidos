@@ -75,24 +75,22 @@ pub drop :: usize -> Text -> Text {
 }
 
 pub first :: Text -> Text -> Text {
-    (sep, s) => Array.get(Text.split(sep, s), 0) orelse "",
+    (sep, s) => Text.split(sep, s).at(0) orelse "",
 }
 
 // LLVM uses both fmul v0.4s and fmul.4s v0.
 arm :: Text -> Text -> Option(Text) {
-    (mnemonic, dest) if (Text.startsWith("v", dest)) => {
+    (mnemonic, dest) if (startsWith("v", dest)) => {
         op := Text.split(".", mnemonic);
         register := Text.split(".", drop(1, first(",", dest)));
-        number := Array.get(register, 0)?;
-        kind := Array.get(op, 0)?;
+        number := register.at(0)?;
+        kind := op.at(0)?;
         shape := match {
             (Some(s)) => Some(s),
-            (None) => Array.get(register, 1),
-        }(Array.get(op, 1))?;
+            (None) => register.at(1),
+        }(op.at(1))?;
         match {
-            (true) => Some(
-                SimdSource.name(armOp(kind)?, armKind(Text.startsWith("f", kind), shape)?)
-            ),
+            (true) => Some(SimdSource.name(armOp(kind)?, armKind(startsWith("f", kind), shape)?)),
             (false) => None,
         }(number != "" && Array.all(c => c >= 48 && c <= 57, Text.bytes(number)))
     },
@@ -108,10 +106,10 @@ pub instruction :: Text -> Array(Text) -> Option(Text) {
         name := match {
             (true) => drop(1, op),
             (false) => op,
-        }(Text.startsWith("v", op));
+        }(startsWith("v", op));
         match {
             (Some(result)) => Some(result),
-            (None) => arm(op, Array.get(xs, 1)?),
+            (None) => arm(op, xs.at(1)?),
         }(x86(name))
     },
 }

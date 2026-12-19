@@ -1,8 +1,12 @@
+use Tree.value;
+
 // Keep source ordinals so the meaning of a token can be compared after a
 // rename even when the UTF-8 lengths of every subsequent line have changed.
 pub Decl :: union { Decl(Text, usize, usize, bool, Tree.Node) }
 
 pub Scope :: union { Scope(Text, usize, usize) }
+
+pub Import :: union { Import(Text, Text, Text, usize, usize) }
 
 pub File :: union {
     File(
@@ -12,18 +16,19 @@ pub File :: union {
         LspParse.Syntax,
         Array(Decl),
         Array(Scope),
-        Set.Set(usize)
+        Set.Set(usize),
+        Array(Import)
     )
 }
 
 Index :: union { Index(Array(Decl), Array(Scope), Set.Set(usize)) }
 
 pub number :: File -> usize {
-    (File(i, _, _, _, _, _, _)) => i,
+    (File(i, _, _, _, _, _, _, _)) => i,
 }
 
 pub unit :: File -> Project.Unit {
-    (File(_, u, _, _, _, _, _)) => u,
+    (File(_, u, _, _, _, _, _, _)) => u,
 }
 
 pub name :: File -> Text {
@@ -31,11 +36,11 @@ pub name :: File -> Text {
 }
 
 pub doc :: File -> LspText.Doc {
-    (File(_, _, d, _, _, _, _)) => d,
+    (File(_, _, d, _, _, _, _, _)) => d,
 }
 
 pub syntax :: File -> LspParse.Syntax {
-    (File(_, _, _, s, _, _, _)) => s,
+    (File(_, _, _, s, _, _, _, _)) => s,
 }
 
 pub words :: File -> Array(Tree.Word) {
@@ -43,19 +48,68 @@ pub words :: File -> Array(Tree.Word) {
 }
 
 pub declarations :: File -> Array(Decl) {
-    (File(_, _, _, _, ds, _, _)) => ds,
+    (File(_, _, _, _, ds, _, _, _)) => ds,
 }
 
 pub isType :: File -> usize -> bool {
-    (File(_, _, _, _, _, _, types), i) => Set.contains(types, i),
+    (File(_, _, _, _, _, _, types, _), i) => types.contains(i),
+}
+
+pub imports :: File -> Array(Import) {
+    (File(_, _, _, _, _, _, _, items)) => items,
+}
+
+pub within :: Text -> Text -> bool {
+    (home, scope) => home == "" || scope == home || Text.startsWith(Text.concat([home, "."]), scope),
+}
+
+// Declaration order cannot decide between a parent import and a nested one.
+pub binding :: File -> usize -> Text -> Text -> Option(Import) {
+    (file, at, prefix, name) => fold(
+        match {
+            (_, Import(scope, key, alias, a, b)) if (at == a || at == b) => Some(
+                Import(scope, key, alias, a, b)
+            ),
+            (Some(Import(home, key, alias, a, b)), Import(scope, _, _, _, _)) if (
+                at == a || at == b || within(home, scope) == false
+            ) => Some(Import(home, key, alias, a, b)),
+            (_, Import(scope, key, alias, a, b)) if (alias == name && within(scope, prefix)) => Some(
+                Import(scope, key, alias, a, b)
+            ),
+            (current, _) => current,
+        },
+        None,
+        imports(file)
+    ),
+}
+
+collect :: Text -> Tree.Node -> Array(Import) {
+    (scope, Tree.Node(Tree.Import, _, _, path, items)) => map(
+        fn(n) {
+            source := Kind.child(n, 0);
+            Import(
+                scope,
+                Project.qualify(path, Tree.value(source)),
+                Tree.value(n),
+                Tree.start(source),
+                Tree.start(Kind.child(n, 1))
+            )
+        },
+        items
+    ),
+    (scope, Tree.Node(Tree.Module, _, _, name, children)) => Array.flatMap(
+        collect(Project.qualify(scope, name)),
+        children
+    ),
+    (_, _) => [],
 }
 
 pub owner :: File -> Text {
-    (File(_, Project.Unit(_, pkg, _, _, _), _, _, _, _, _)) => pkg,
+    (File(_, Project.Unit(_, pkg, _, _, _), _, _, _, _, _, _)) => pkg,
 }
 
 pub moduleName :: File -> usize -> Text {
-    (File(_, Project.Unit(prefix, _, _, _, _), _, _, _, scopes, _), at) => fold(
+    (File(_, Project.Unit(prefix, _, _, _, _), _, _, _, scopes, _, _), at) => fold(
         match {
             (_, Scope(key, a, b)) if (a <= at && at < b) => key,
             (current, _) => current,
@@ -67,7 +121,7 @@ pub moduleName :: File -> usize -> Text {
 
 pub span :: File -> usize -> Text {
     (file, at) => match {
-        (LspText.Doc(_, bytes, _)) => LspText.range(doc(file), at, LspParse.wordEnd(bytes, at)),
+        (LspText.Doc(_, bytes, _)) => LspText.range(doc(file), at, Source.wordEnd(bytes, at)),
     }(doc(file)),
 }
 
@@ -103,13 +157,13 @@ kind :: Tree.Form -> usize {
 
 tail :: Array(Tree.Word) -> Tree.Node -> usize {
     (words, node) => {
-        parts := Text.split(".", Tree.value(node));
+        parts := Text.split(".", value(node));
         at := LspParse.seek(words, Tree.start(node));
         start := match {
             ("dyn") => at + 1,
             (_) => at,
         }(LspParse.get(words, at));
-        Option.map(LspParse.start, Array.get(words, start + 2 * (Array.size(parts) - 1))) orelse Tree.start(
+        Option.map(LspParse.start, Array.get(words, start + 2 * (size(parts) - 1))) orelse Tree.start(
             node
         )
     },
@@ -179,7 +233,7 @@ record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
         initial := Index(entries, scopes, names);
         match {
             (Tree.Module) => {
-                next := Index(entries, Array.append(scopes, Scope(key, at, Tree.end(node))), names);
+                next := Index(entries, scopes.append(Scope(key, at, Tree.end(node))), names);
                 start := LspParse.seek(words, at) + 4;
                 members(words, key, next, start, Tree.parts(node))
             },
@@ -187,10 +241,7 @@ record :: Array(Tree.Word) -> Text -> bool -> Index -> Tree.Node -> Index {
                 visible := Library.has(Tree.Public, node) && Library.has(Tree.Opaque, node) == false;
                 // Derivation replaces the indexed field with a generated
                 // function. Keep its name and token from the original union.
-                projections := Names.accessors(
-                    node,
-                    filter(x => Tree.form(x) == Tree.Variant, Tree.parts(node))
-                );
+                projections := Names.accessors(node, Tree.variants(node));
                 declared := fold(
                     match {
                         (xs, field) => Array.append(
@@ -274,7 +325,8 @@ pub index :: usize -> Project.Unit -> File {
                 parsed,
                 unique(ds),
                 scopes,
-                marked
+                marked,
+                Array.flatMap(collect(prefix), Tree.parts(tree))
             ),
         }(members(tokens, prefix, initial, 0, Tree.parts(tree)))
     },

@@ -1,4 +1,4 @@
-# Eidos 1.1.0 standard library
+# Eidos 1.2.0 standard library
 
 The [compiler tests](../../src/expand/stage.rs) check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a specific declaration.
 
@@ -201,6 +201,8 @@ Array.span :: (a ->{e0} bool) -> Array(a) ->{e0} (Array(a), Array(a))
 Array.take :: usize -> Array(a) -> Array(a)
 Array.takeWhile :: (a ->{e0} bool) -> Array(a) ->{e0} Array(a)
 Array.tryFold :: (a -> b ->{e1} Result(c, a)) -> a -> Array(b) ->{e1} Result(c, a)
+Array.tryFold2 :: ((a, b, c) ->{e0} Result(d, a)) -> a -> Array(b) -> Array(c) ->{e0} Result(d, a)
+Array.tryForEach :: (a ->{e0} Result(b, c)) -> Array(a) ->{e0} Result(b, ())
 Array.tryMap :: (a ->{e0} Result(b, c)) -> Array(a) ->{e0} Result(b, Array(c))
 Array.unzip :: Array((a, b)) -> (Array(a), Array(b))
 Array.upperBound :: a -> Array(a) -> usize where Ordered(a)
@@ -1010,4 +1012,4 @@ Syntax.typeOf :: Syntax(Expr) -> FieldType
 Syntax.variants :: (Syntax(Expr), i32) -> FieldType -> List(Variant(Syntax(Expr)))
 ```
 
-[Standard syntax macros](../../stdlib/syntax.eidos) include sequential binding with `@do`, pipelines with `@pipe`, short-circuit selection with `@when`, array comprehensions with `@collect` and vector width queries with `@lanesOf`. The [declaration macros](../../stdlib/derive.eidos) derive `Functor`, `Accessors`, `Serialize` and `Deserialize`. The compiler also handles constant evaluation with `@eval`, type names with `@typeName` and dynamic protocol packaging with `@pack`.
+[Standard syntax macros](../../stdlib/syntax.eidos) include sequential binding with `@do`, pipelines with `@pipe`, short-circuit selection with `@when`, array comprehensions with `@collect` and vector width queries with `@lanesOf`. The [declaration macros](../../stdlib/derive.eidos) derive `Functor`, `Accessors`, `Updates`, `Serialize` and `Deserialize`. The compiler also handles constant evaluation with `@eval`, type names with `@typeName` and dynamic protocol packaging with `@pack`.

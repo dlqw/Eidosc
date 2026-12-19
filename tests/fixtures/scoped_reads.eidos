@@ -1,0 +1,28 @@
+peek :: (block) => Memory.blockRead8(block, 0);
+
+readAt :: (index, block) => Memory.blockRead16(block, index);
+
+main :: () {
+    nested := Memory.withBuffer(
+        8,
+        b => {
+            _ := Memory.blockWrite64(b, 0, 72623859790382856);
+            _ := Memory.blockWrite16(b, 7, 0);
+            Memory.withPages(
+                8,
+                other => {
+                    zero := peek(other);
+                    (zero, peek(b), readAt(2, b), Memory.blockRead8(b, 8), Memory.blockRead64(b, 0))
+                }
+            )
+        }
+    );
+    pair := Memory.withBuffer(
+        8,
+        b => {
+            _ := Memory.blockWrite8(b, 0, 42);
+            (peek(b), Memory.blockRead8(b, 0))
+        }
+    );
+    (nested, pair)
+}

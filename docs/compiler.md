@@ -1,4 +1,6 @@
-# 如何使用 eidosc 1.1.0
+# 如何使用 eidosc 1.2.0
+
+项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
 ## 我们怎样使用独立工具包
 
@@ -37,9 +39,9 @@ if ($LASTEXITCODE) { throw "Compiler build failed" }
 
 Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项目换成 `linux-x64`，并且会把目标设为 `x86_64-unknown-linux-gnu`。我们在 AArch64 上会选择 `linux-arm64` 和 `aarch64-unknown-linux-gnu`。[自举指南](../design/bootstrap.md)已经给出了隔离环境中的两轮重建命令和依赖检查方法。
 
-## 我们怎样构建种子编译器
+## 我们怎样复现已弃用的 Rust 种子编译器
 
-我们已经在 Windows x86_64 的 MSVC 环境中使用 Rust 1.95.0 和 Clang 22 验证了本页的示例。Cargo 将会根据 [Cargo.lock](../Cargo.lock) 构建编译器。命令行默认会使用[独立的 LLVM 后端](control-flow.md)，由 Clang 生成目标文件，再由本机链接器生成可执行文件。程序员可以通过 `--backend rust` 选择原有的源码后端。单独指定 `--emit rust` 也会选择这个后端。
+如果维护者需要复现历史行为，就可以在仓库根目录运行 `cargo build --release --locked`。Cargo 将根据 [Cargo.lock](../Cargo.lock) 构建旧版编译器。历史测试曾经使用过 Windows x86_64、MSVC、Rust 1.95.0 和 Clang 22。
 
 ## 从源文件运行程序
 
@@ -47,16 +49,17 @@ Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项
 
 在[终端坦克大战教程](game-tui.md)中，你会用 Eidos 编译一个完整的游戏，并且可以在终端里接手正在演示的对局。
 
-我们接下来会在仓库根目录打开 PowerShell，先检查[读数校准程序](../examples/readings.eidos)，再分别使用两种执行方式运行同一份文件。
+我们接下来会在仓库根目录打开 PowerShell，并且会把 `$sdk` 设为已经解压的 Windows 工具包的绝对路径。我们将先检查[读数校准程序](../examples/readings.eidos)，再分别使用解释器和原生程序运行同一份文件。
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
+$env:EIDOS_SYSROOT = $sdk
+$env:EIDOS_RUNTIME_ROOT = $sdk
 & $compiler check examples/readings.eidos
 & $compiler type examples/readings.eidos --entry calibrate
 & $compiler expand examples/readings.eidos
 & $compiler interpret examples/readings.eidos
-& $compiler run examples/readings.eidos
+& $compiler run examples/readings.eidos --standalone
 ```
 
 `type` 将会显示 `i32 -> f(i32) -> f(i32) where Functor(f)`。解释器和原生程序都会打印 `(42, [3, 7], [42, 43, 44])`。每次调用编译器时，前端会读取一份 UTF-8 源文件，并且加载内置的[标准定义](../src/prelude.eidos)。当前版本允许在同一个文件内声明多个模块。
@@ -76,6 +79,91 @@ $compiler = ".\target\release\eidosc.exe"
 | `emit` | 编译器默认会输出 LLVM IR。`build` 和 `emit` 都接受 `--emit`。 |
 
 运行入口会接收一个 `()` 参数。默认入口是 `main`。如果返回值的类型是 `()`，程序只会输出计算过程中产生的日志。否则启动代码还会按调试格式打印返回值。前端会在诊断中给出文件名、行列号和错误编号。例如，`E102` 表示分支没有覆盖所有输入，`E304` 表示效果不匹配。我们已经在[诊断测试](../tests/diagnostics.rs)中保存了对应的反例。
+
+## 如何检查执行能力和重复检查的开销
+
+这一节介绍了当前分支的[自举编译器](../compiler/src/main.eidos)。我们可以先用 `--help` 核对命令接受的参数，再用 `--capabilities` 查看编译器已经识别的宿主服务及其执行限制。`check --no-cache` 会返回状态码 `2`，因为 `--no-cache` 控制的是原生构建的对象缓存。`check` 默认会在成功时保持静默。[构建命令](../compiler/src/build.eidos)会从同一组选项定义生成帮助文本并检查参数。
+
+[解释器](../compiler/src/runtime.eidos)在执行入口函数之前，会沿直接调用和无条件跳转检查裸机操作和外部函数。因此，即使程序先写文件再通过辅助函数执行裸机指令，解释器也会在写入前报告错误。至于条件分支和间接调用，[执行器](../compiler/src/machine.eidos)会在程序实际选中操作时检查权限。编译期求值仍然会拒绝带有外部效果的调用。
+
+```sh
+eidosc --capabilities
+eidosc check examples/readings.eidos --offline --timings
+eidosc check examples/readings.eidos --offline --incremental --timings
+eidosc ir examples/readings.eidos --explain-ownership
+eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
+```
+
+单次检查会把各阶段的纳秒数和输入数量写到标准错误。`project` 会统计项目文件，`parse` 和 `library` 会分别统计用户声明和标准库声明。`resolve` 会统计两组声明，`expand` 会统计用户声明，`solve` 与 `ir` 会统计函数定义。`ir` 还包含了[完整检查](../design/language.md#编译器会在哪个阶段检查每项约束)中的分配和尾调用分析。
+
+我们可以用[对照程序](../scripts/bootstrap/test_fields.py)比较两个自举编译器。我们先把新版和旧版编译器的路径分别赋给 `$compiler` 和 `$previous`，再在仓库根目录执行下面的命令。程序会复制当前编译器的源码，并且会让两个版本交替检查同一份副本。每轮检查都会启动新进程，下一轮会交换两个版本的执行顺序。程序会分别报告类型求解、中间表示生成和完整检查等耗时的中位数。这些时间都没有计入原生代码生成和链接。
+
+```powershell
+python -B scripts/bootstrap/test_fields.py $compiler --baseline $previous --original-only --samples 6
+```
+
+如果单次检查需要执行宏，[计时程序](../compiler/src/main.eidos)还会输出以 `expand library=` 开头的一行。下表中的前三项已经计入了 `check expand`，所以计算总时间时只需要累加以 `check` 开头的各行。`@eval` 的求值时间会计入 `solve`。
+
+| 字段 | 编译器的统计范围 |
+| --- | --- |
+| `library` | 编译器会记录解析标准库名称和分层编译标准宏所用的纳秒数。 |
+| `project` | 编译器会记录准备项目中的宏、辅助函数与反射信息所用的纳秒数。 |
+| `apply` | 编译器会记录展开语法宏和生成派生声明所用的纳秒数。类型推断期间执行的带类型宏会计入 `solve`。 |
+| `bodies` | 编译器会统计供宏调用的中间表示中的函数体数量，其中包含了从匿名函数中提取的函数体。 |
+| `inherited` | 编译器会统计项目编译本地宏时从隔离的标准库中接收的已验证函数数量。每个函数及其闭包会共用一个缓存条目。 |
+
+如果项目只调用了标准宏，编译器会直接使用标准库的编译结果，此时 `inherited` 会显示零。如果项目改变了标准库的名称解析结果、覆盖了算术函数，或者声明了协议或实例，[调度器](../compiler/src/schedule.eidos)会重新检查本地宏所用的标准库函数，因此该字段也会显示零。
+
+开启 `--incremental` 后，进程会等待标准输入。工具每发送一个空行，编译器就会重新读取项目，并且会向标准输出写入一行 JSON。工具关闭输入后，编译器就会退出。每次请求的 `status` 都会单独表示成败，`diagnostics` 会列出诊断，`reusedFunctions` 会给出复用的函数数量。启用了 `--timings` 时，`elapsedNanos` 会记录这次请求的总耗时。
+
+| `cache` 的取值 | 编译器已经完成的工作 |
+| --- | --- |
+| `miss` | 编译器已经检查了输入并重新生成了原始中间表示。 |
+| `unchanged` | 编译器已经核对了项目摘要、输入路径和标准库内容，并复用了上次成功检查的结果。 |
+| `partial` | 编译器已经重新求解了受影响的函数组，复用了其他函数的类型结果和原始中间表示，并且重新检查了整个模块的分配与尾调用约束。 |
+| `error` | 本次检查已经失败了，编译器会保留上一次成功的快照。 |
+
+[增量检查](../compiler/src/incremental.eidos)的缓存只在当前进程内有效。因为进程已经固定了编译器、项目和选项，所以调用方切换这些条件时需要启动新的进程。构建命令不会读取这份缓存。函数体或签名发生变化时，编译器将沿[函数之间的引用关系](../compiler/src/components.eidos)找到所有调用方和相互递归的函数，并重新求解这些函数。编译器还会重新检查借用规则，重新处理宏和常量，并把复用的结果绑定到当前源码。因为新增名称、联合类型的布局或协议实例的变化可能影响其他函数的解析结果，所以编译器在这些情况下会放弃整组函数的缓存。
+
+至于所有权，`--explain-ownership` 会在函数的中间表示后列出基本块、寄存器和源码位置。遇到复制时，报告会指出下一次读取、闭包捕获、部分应用或者基本块出口。`--no-node-reuse` 会关闭这次报告中的节点复用。因为中间表示中的复制可能只会增加引用计数，所以我们还需要通过[分配计数测试](../tests/direct_llvm.rs)测量实际的分配与释放次数。
+
+[原生后端](../compiler/src/memory_report.eidos)在启用 `--memory-report` 后会列出源文件、行列、基本块和寄存器。我们可以先运行下面的命令，再比较两份报告。报告会说明被调用的函数是否只借用参数，以及数组的所有后续路径是否都会在读取前覆盖同一下标。如果数组在执行时仍有其他所有者，程序就可能需要复制元素。报告只描述静态判断，实际分配次数仍需由运行时测量。
+
+```sh
+eidosc build tests/fixtures/shared_read.eidos --offline --no-cache --emit llvm --memory-report -o shared.ll
+eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-report -o updates.ll
+```
+
+### 我们怎样复测这些变化
+
+我们接下来先把 `EIDOS_SYSROOT` 指向当前仓库，再把 `EIDOS_RUNTIME_ROOT` 指向包含三个运行时对象和 `manifest.json` 的工具包目录。下面的命令假定 `$compiler` 已经保存了本次构建的自举编译器的绝对路径，`$results` 已经指向了一个尚未创建的测量目录。
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+python scripts/bootstrap/test_maintenance.py $compiler -v
+python scripts/bootstrap/test_native.py $compiler $env:EIDOS_RUNTIME_ROOT -v
+python scripts/bootstrap/test_runtime.py $compiler -v
+python scripts/bootstrap/test_fields.py $compiler
+python scripts/bootstrap/measure_check.py $compiler $results --samples 7
+```
+
+[字段对照程序](../scripts/bootstrap/test_fields.py)会复制编译器源码，并在临时目录里生成具名读取函数和局部更新函数。[测量程序](../scripts/bootstrap/measure_check.py)需要测量主机安装 Python 的 `psutil`。它会先记录一次分阶段计时，再交替执行独立检查和同一进程内的重复检查。`samples.jsonl` 会保存每次测量的输入摘要、耗时和内存，`summary.json` 会保存编译器摘要、中位数和第 95 百分位数。在 Windows 上，内存值会记录进程的历史工作集峰值。因为增量检查会保留已有快照，所以局部修改组的峰值也会包含先前的请求。
+
+维护者在运行[数值](../scripts/bootstrap/test_integers.py)、[浮点](../scripts/bootstrap/test_floats.py)、[压缩](../scripts/bootstrap/test_codec.py)、[Unicode](../scripts/bootstrap/test_unicode.py)、[区域](../scripts/bootstrap/test_locales.py)和[时区](../scripts/bootstrap/test_zones.py)对照程序之前，可以把 `EIDOS_TEST_CORPUS` 指向一个空目录。对照程序会在该目录中保存测试程序、原始输入、预期字节和摘要。全部检查通过后，维护者可以用[重放脚本](../scripts/bootstrap/replay_runtime.py)在 Linux 虚拟机中检查同一组输入。下面的命令使用了与[隔离构建](../scripts/bootstrap/linux.py)相同的内核和工具归档。`$runtime` 需要指向相应架构的运行时对象，`$guestResults` 需要指向一个新目录。
+
+```powershell
+python scripts/bootstrap/replay_runtime.py $compiler $runtime $env:EIDOS_TEST_CORPUS $guestResults x86_64 --qemu $qemu --kernel $kernel --tools $tools
+```
+
+我们还可以通过[并发资源测试](../scripts/bootstrap/test_lifetimes.py)检查每个存活的地址与线程句柄。测试程序将通过 Clang 编译[计数代码](../tests/fixtures/async_lifetimes.c)，并且只会替换被测程序中调用分配和线程服务的入口。原来的运行时对象将保持不变。下面的两个命令将分别使用 Windows 和 Linux 的运行时对象，并将结果写入两个新目录。
+
+```powershell
+$winRuntime = Join-Path $env:EIDOS_RUNTIME_ROOT 'objects/x86_64-pc-windows-msvc/standalone/eidos_format.o'
+python scripts/bootstrap/test_lifetimes.py $compiler $winRuntime "$results/win64" win64
+python scripts/bootstrap/test_lifetimes.py $compiler $runtime "$results/linux-x64" x86_64 --qemu $qemu --kernel $kernel --tools $tools
+```
+
+至于 AArch64，维护者将把架构参数改为 `aarch64`，并且会同时更换虚拟机程序、内核、工具归档与运行时对象。
 
 ## 如何检查生成的机器指令
 
@@ -169,7 +257,7 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 我们接下来会在 Windows x64 的开发环境中运行[同步示例](../examples/standalone.eidos)，再构建[异步数据报示例](../examples/async_datagram.eidos)。编译器会自动提供程序入口，因此应用程序只需要定义 `main`。同步示例会输出 `Ok(Ok(("ready", 1, true)))`。
 
 ```powershell
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler run examples/standalone.eidos --standalone
 & $compiler build examples/async_datagram.eidos --standalone -o target/datagram.exe
 llvm-readobj --coff-imports target/datagram.exe
@@ -178,20 +266,14 @@ llvm-readobj --coff-imports target/datagram.exe
 | 模式 | 编译器会怎样提供运行时服务 |
 | --- | --- |
 | 默认模式 | 编译器会保留原有的宿主启动方式和运行库依赖。 |
-| `--standalone` | LLVM 后端会将[独立运行时](../runtime/standalone/mod.rs)链接到可执行文件中。Windows 版本会使用 LLD 和 Windows SDK 的系统导入库。Linux 版本会使用 LLD 生成静态 ELF 文件。 |
+| `--standalone` | LLVM 后端会将[独立运行时](../runtime/native)链接到可执行文件中。Windows 版本会使用 LLD 和 Windows SDK 的系统导入库。Linux 版本会使用 LLD 生成静态 ELF 文件。 |
 | `--freestanding` | 编译器会将服务交给调用方提供，适合[裸机映像](freestanding.md)和自定义启动代码。 |
 
-独立运行时已经用不依赖标准库的 Rust 代码和少量启动汇编实现了平台操作。[编译器的构建脚本](../build.rs)会预先生成目标文件。应用程序构建时只会调用 LLVM 工具。因为独立运行时已经提供了宿主服务，所以这个模式不能与 `@host`、`--freestanding` 或检测器运行库同时使用。调用方通过 `--link` 添加的外部代码仍然可能引入额外依赖。
+独立工具包已经包含了三个目标平台的运行时对象。编译器会按目标平台从清单中选择对应的文件。因为独立运行时已经提供了宿主服务，所以这个模式不能与 `@host`、`--freestanding` 或检测器运行库同时使用。调用方通过 `--link` 添加的外部代码仍然可能引入额外依赖。
 
-默认构建会包含本机目标。如果开发者已经为 Rust 工具链安装了相应的目标库，还可以将两个 Linux 目标一起编入编译器。开发者可以通过 `EIDOS_RUNTIME_SYSROOT` 指定自定义的目标库目录。
-
-构建脚本会使用 Rust 自带的 `rust-objcopy` 清除 Linux 运行时目标文件中的调试记录。如果工具链没有提供这个工具，脚本会使用 `llvm-objcopy`。开发者可以通过 `LLVM_OBJCOPY` 指定工具路径。因为构建脚本只会处理运行时，所以 `--debug` 仍然会保留 Eidos 程序的调试信息。
-
-我们接下来会在同一个 PowerShell 会话中设置目标列表，然后会检查 AArch64 程序是否依赖动态加载器。
+我们接下来会使用工具包中的 AArch64 运行时对象，并且会检查程序是否依赖动态加载器。
 
 ```powershell
-$env:EIDOS_RUNTIME_TARGETS = "x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu"
-cargo build --release --locked
 & $compiler build examples/standalone.eidos --standalone --target aarch64-unknown-linux-gnu -o target/standalone-arm64
 llvm-readobj --needed-libs --program-headers target/standalone-arm64
 ```
@@ -201,9 +283,8 @@ llvm-readobj --needed-libs --program-headers target/standalone-arm64
 我们接下来会使用 Clang 的汇编器和 LLD 生成 [AArch64 串口示例](../examples/freestanding/virt/main.eidos)的映像。启动代码会设置栈指针，随后 Eidos 会向串口写入 `Eidos` 和换行符。虚拟机等待中断时，我们可以按下 `Ctrl+C` 结束模拟。
 
 ```powershell
-cargo build --release --locked
 $board = "examples/freestanding/virt"
-& .\target\release\eidosc.exe emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
+& $compiler emit "$board/main.eidos" --emit obj --target aarch64-none-elf -o target/boot.o
 clang --target=aarch64-none-elf -c "$board/start.S" -o target/start.o
 ld.lld --no-undefined -T "$board/virt.ld" target/start.o target/boot.o -o target/virt.elf
 llvm-nm --undefined-only target/virt.elf
@@ -226,7 +307,7 @@ cargo test --locked --test freestanding
 
 ```powershell
 $target = "x86_64-unknown-none-elf"
-$compiler = ".\target\release\eidosc.exe"
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 & $compiler emit examples/freestanding/managed.eidos --emit obj --target $target -o target/managed.o
 & $compiler emit examples/freestanding/arena.eidos --emit obj --target $target -o target/arena.o
 ld.lld --no-undefined -e ed_total target/managed.o target/arena.o -o target/managed.elf
@@ -265,6 +346,30 @@ let unit = program.compile_llvm(Some("main"), None)?;
 [解析器](../src/parse/mod.rs)和[宏展开器](../src/expand.rs)会产生供[检查器](../src/check/mod.rs)使用的语法树。[解释器](../src/eval/execute.rs)和[直接生成 LLVM IR 的后端](control-flow.md)会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 `compile` 和 `Build::write` 仍然会使用 [Rust 源码后端](../src/native/mod.rs)。[任务清单](../tasklist.md)已经列出了该实现与[获批设计](../design/native.md)之间的差距。
 
 ## 如何运行测试
+
+我们将先把 `EIDOS_SYSROOT` 指向仓库，并且让 `EIDOS_RUNTIME_ROOT` 继续指向独立工具包。测试新功能时，`$compiler` 将指向本轮从源码重建的编译器。[维护回归](../scripts/bootstrap/test_maintenance.py)会直接调用这个编译器。
+
+```powershell
+$env:EIDOS_SYSROOT = (Get-Location).Path
+& $compiler check compiler --offline --locked
+python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_short_names.py $compiler -v
+python -B scripts/bootstrap/measure_source.py --compiler $compiler
+python -B scripts/bootstrap/test_fields.py $compiler --samples 3
+```
+
+[名称解析测试](../scripts/bootstrap/test_short_names.py)会同时检查解释器、LLVM 和 Rust 后端，并且会向语言服务器发送跳转、补全、引用和重命名请求。我们还会用 `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` 核对[块中的分号](../design/language.md#块中的分号会怎样影响返回值)、错误传播、宏展开和编辑器诊断。如果工具包中的编译器无法识别选择性导入或者表达式语句，我们将会先按照[旧版工具包的升级说明](../design/bootstrap.md#旧版工具包怎样构建使用了选择性导入的编译器)构建过渡版本。
+
+当我们传入 `--compiler` 时，[源码统计脚本](../scripts/bootstrap/measure_source.py)会调用解析器。脚本会把以小写名称为直接调用目标的普通调用计入 `named_calls`，其中带模块前缀的调用会被计入 `qualified_calls`。脚本会把前缀及其末尾的点号计入 `prefix_chars`，并且会把链式调用、导入声明和导入中的非空白字符分别计入 `method_calls`、`imports` 和 `import_chars`。这些数字会反映源码中的写法，无法直接说明运行时的性能。
+
+如果我们从尚未支持这两项语法的工具包开始重建，就需要先获取包含两个过渡版本的提交。随后，我们会在新的输出目录中依次构建这两个版本。
+
+```powershell
+git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+```
+
+### 我们怎样复测已弃用的 Rust 实现
 
 完整测试会调用 `rustc`、Clang 和 `llvm-as`。如果 Clang 不在搜索路径中，测试人员可以将 `CLANG` 环境变量设置为可执行文件的路径。因为两个后端的运行时代码都不属于编译器的 Rust 模块，所以我们会单独检查它们的格式。
 

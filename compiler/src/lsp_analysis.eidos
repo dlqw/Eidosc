@@ -15,13 +15,13 @@ pub world :: View -> Catalog.World {
 }
 
 pub locals :: View -> LspFile.File -> LspBindings.Bindings {
-    (View(_, _, _, bindings), file) => Array.get(bindings, LspFile.number(file)) orelse LspBindings.empty(),
+    (View(_, _, _, bindings), file) => bindings.at(LspFile.number(file)) orelse LspBindings.empty(),
 }
 
 clean :: Tree.Node -> Tree.Node {
-    (node) if (Tree.form(node) == Tree.Module || Tree.form(node) == Tree.FileUnit) => Quotes.children(
+    (node) if (form(node) == Tree.Module || form(node) == Tree.FileUnit) => Quotes.children(
         node,
-        map(clean, filter(x => Tree.form(x) != Tree.SyntaxError, Tree.parts(node)))
+        map(clean, filter(x => Tree.form(x) != Tree.SyntaxError, parts(node)))
     ),
     (node) => node,
 }
@@ -52,12 +52,12 @@ expand :: Expand.Engine -> (Expand.Budget, Array(Library.Decl)) -> Library.Decl 
     (Expand.Budget, Array(Library.Decl))
 ) {
     (engine, (budget, items), d) if (
-        Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Function && Array.isEmpty(
+        Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Function && isEmpty(
             Expand.calls([], Library.node(d))
         ) == false
     ) => {
         (next, item) := Expand.syntax(engine, budget, d)?;
-        Ok((next, Array.append(items, item)))
+        Ok((next, items.append(item)))
     },
     (_, state, _) => Ok(state),
 }

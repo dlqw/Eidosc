@@ -1,3 +1,5 @@
+use Tree.value;
+
 // Work on the original lexemes so nested delimiters, escapes, source
 // locations and splices survive every split.
 @tailrec
@@ -20,21 +22,21 @@ separator :: Array(Tree.Node) -> Text -> usize -> usize -> Option(usize) {
 
 pub split :: Tree.Node -> Text -> Option(Value.Data) {
     (group, sep) => {
-        items := Tree.parts(group);
+        items := parts(group);
         i := separator(items, sep, 0, 0)?;
         mark := Array.get(items, i)?;
         a := Tree.Node(
             Tree.Group,
             Tree.start(group),
             Tree.start(mark),
-            Tree.value(group),
+            value(group),
             Array.take(i, items)
         );
         b := Tree.Node(
             Tree.Group,
             Tree.end(mark),
             Tree.end(group),
-            Tree.value(group),
+            value(group),
             Array.drop(i + 1, items)
         );
         Some(Value.Product([Value.Syntax(a), Value.Syntax(b)]))
@@ -42,7 +44,7 @@ pub split :: Tree.Node -> Text -> Option(Value.Data) {
 }
 
 word :: Tree.Node -> Tree.Word {
-    (Tree.Node(_, start, end, s, _)) if (Text.startsWith("#local", s)) => Tree.Word(
+    (Tree.Node(_, start, end, s, _)) if (startsWith("#local", s)) => Tree.Word(
         Lexer.tokenKind("x"),
         s,
         start,
@@ -57,7 +59,7 @@ pub parse :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Result(
 ) {
     (inv, state, site, group) => {
         end := Tree.end(group);
-        items := Array.append(map(word, Tree.parts(group)), Tree.Word(Lexer.End, "", end, end));
+        items := map(word, parts(group)).append(Tree.Word(Lexer.End, "", end, end));
         match {
             (Err(Tree.Fault(at, code, message))) => Err(Eval.Error("", at, code, message)),
             (Ok((expr, rest))) if (Tree.kind(rest) == Lexer.End) => Hygiene.parsed(

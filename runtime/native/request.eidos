@@ -9,8 +9,32 @@ pub find :: usize -> usize -> u8 ->{IO} usize {
     }(Ram.byte(p) == c),
 }
 
+FileOperation :: union { Replace, PrepareEdit, Publish }
+
+PathPair :: union { PathPair(usize, usize, usize, usize) }
+
+// The caller has checked p + n. Keep the separator out of both slices.
+paths :: usize -> usize ->{IO} Result(u32, PathPair) {
+    (p, stop) => {
+        sep := find(p, stop, 0);
+        match {
+            (_) if (sep == p || sep == stop || stop - sep < 2) => Err(2),
+            (_) => match {
+                (true) => Err(2),
+                (false) => Ok(PathPair(p, sep - p, sep + 1, stop - sep - 1)),
+            }(find(sep + 1, stop, 0) != stop),
+        }(())
+    },
+}
+
+fileAction :: FileOperation -> PathPair ->{FFI, IO} Result(u32, i64) {
+    (PrepareEdit, PathPair(a, n, b, m)) => Os.prepareEdit(a, n, b, m),
+    (op, PathPair(a, n, b, m)) => Os.rename(a, n, b, m, op == Publish),
+}
+
 dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
     (op, _, _, _, _) if (op > 13) => Err(9),
+    (_, p, n, _, _) if ((p == 0 && n != 0) || n > Int.maxValue() - p) => Err(2),
     (op, p, n, sink, put) => match {
         (false) => Err(6),
         (true) => match {
@@ -19,17 +43,11 @@ dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64)
                 match {
                     (true) => Err(11),
                     (false) => redirected(p, sep - p, sep + 1, p + n - sep - 1),
-                }(p == sep || sep + 1 >= p + n || Ram.byte(sep + 1) == 0)
+                }(p == sep || p + n - sep < 2 || Ram.byte(sep + 1) == 0)
             },
-            (kind) if (kind == 10 || kind == 12 || kind == 13) => {
-                sep := find(p, p + n, 0);
-                invalid := sep == p || sep + 1 >= p + n || find(sep + 1, p + n, 0) < p + n;
-                match {
-                    (true) => Err(2),
-                    (false) if (kind == 12) => Os.prepareEdit(p, sep - p, sep + 1, p + n - sep - 1),
-                    (false) => Os.rename(p, sep - p, sep + 1, p + n - sep - 1, kind == 13),
-                }(invalid)
-            },
+            (10) => fileAction(Replace, paths(p, p + n)?),
+            (12) => fileAction(PrepareEdit, paths(p, p + n)?),
+            (13) => fileAction(Publish, paths(p, p + n)?),
             (6) => match {
                 (true) => Err(11),
                 (false) => Os.run(p, n, None),
@@ -51,7 +69,7 @@ dispatch :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64)
 pub eidos_rt_system :: u32 -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} u32 {
     (op, p, n, sink, put, result) => match {
         (Ok(status)) => {
-            _ := Ram.putWord(result, Int.wrapCast(status));
+            Ram.putWord(result, Int.wrapCast(status));
             0
         },
         (Err(code)) => code,
@@ -67,15 +85,15 @@ hex :: usize -> usize -> usize -> usize ->{FFI} () {
             (true) => v + 48,
             (false) => v + 87,
         }(v < 10);
-        _ := Utf.send(sink, put, Int.wrapCast(d));
+        Utf.send(sink, put, Int.wrapCast(d));
         hex(sink, put, x, n - 1)
     },
 }
 
 pub token :: usize -> usize -> usize -> usize ->{FFI} Result(u32, i64) {
     (sink, put, volume, file) => {
-        _ := hex(sink, put, volume, 16);
-        _ := hex(sink, put, file, 16);
+        hex(sink, put, volume, 16);
+        hex(sink, put, file, 16);
         Ok(0)
     },
 }

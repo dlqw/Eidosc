@@ -1,11 +1,11 @@
 # 如何编写表达式宏和局部语法
 
-编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先运行[示例程序](../examples/syntax.eidos)，再检查其中的绑定和求值顺序。
+编译器已经能在独立的编译期环境中检查和执行纯 Eidos 宏。我们接下来会先按照[编译器指南](compiler.md#从源文件运行程序)设置独立工具包的路径，再运行[示例程序](../examples/syntax.eidos)，检查其中的绑定和求值顺序。
 
 ```powershell
-cargo run --locked -- expand examples/syntax.eidos
-cargo run --locked -- interpret examples/syntax.eidos
-cargo run --locked -- run examples/syntax.eidos
+& $compiler expand examples/syntax.eidos
+& $compiler interpret examples/syntax.eidos
+& $compiler run examples/syntax.eidos --standalone
 ```
 
 解释器和原生程序都会输出两行。
@@ -20,20 +20,35 @@ cargo run --locked -- run examples/syntax.eidos
 我们接下来会先查看[分阶段求值的示例](../examples/staged.eidos)，再分别运行解释器和原生程序。
 
 ```powershell
-cargo run --locked -- expand examples/staged.eidos
-cargo run --locked -- interpret examples/staged.eidos
-cargo run --locked -- run examples/staged.eidos
+& $compiler expand examples/staged.eidos
+& $compiler interpret examples/staged.eidos
+& $compiler run examples/staged.eidos --standalone
 ```
 
 编译器会先检查 `addOne` 和 `adjust`。因为 `fixed` 的函数体调用了 `@adjust(scale(20))`，所以编译器会把这次调用展开成 `scale(20) + 1`，并且会检查展开后引用的 `scale`。接下来，编译器在展开 `@fixed(trace(1))` 时会算出偏移量 `41`。程序运行时会先记录一次 `1`，再输出 `(42, 6)`。其中的 `6` 来自运行时对 `scale(3)` 的调用。
 
 普通的纯函数可以同时供宏和运行时程序调用。上例中的 `addOne` 使用了编译期的语法对象，所以编译器只会在编译期保留这个函数。至于 `quote` 内的自由名称，编译器会在模板被展开之后检查实际生成的引用。带类型的宏如果在检查函数体时引入了新引用，编译器也会把这些依赖加入检查范围。
 
-普通函数之间可以相互递归。但是如果编译器在检查宏 `m` 时需要调用 `helper`，而检查 `helper` 又要求先展开 `@m`，那么编译器会在展开位置报告 `E502`，并且会列出 `m -> helper -> m` 这条路径。
+普通函数之间可以相互递归。但是如果编译器在检查宏 `m` 时需要调用 `helper`，而检查 `helper` 又要求先展开 `@m`，那么[调度器](../compiler/src/schedule.eidos)会报告 `E502`。
 
 ## 编译器怎样执行宏和协议方法
 
-[编译期求值器](../src/eval/execute.rs)现在会执行经过验证的中间表示。宏调用、`@eval` 和解释运行的程序会共用同一套参数传递和分派规则。编译器仍然会限制编译期的效果和计算量。
+[自举编译器的求值器](../compiler/src/machine.eidos)会执行经过验证的中间表示。宏调用、`@eval` 和解释运行的程序会共用同一套参数传递和分派规则。编译器仍然会限制编译期的效果和计算量。
+
+[依赖分析器](../compiler/src/execution.eidos)会从当前阶段的宏和辅助函数出发，沿着函数引用查找需要执行的标准库函数。因为泛型调用和动态分派可能在执行时才能确定接收者，所以分析器会保留所引用协议的全部实现。带类型的宏可能在推断时引入新的调用，因此当分析器遇到尚未展开的带类型调用时，编译器会为这一阶段准备完整的函数集合。
+
+在同一轮分层编译中，各层宏会共用类型和协议实例的环境，并且会复用前一层已经检查过的函数及其闭包。编译项目中的本地宏时，[调度器](../compiler/src/schedule.eidos)也会尝试复用已经检查过的标准库函数。如果项目改变了标准库的名称解析结果、覆盖了算术函数，或者声明了协议或实例，调度器就会重新检查这些函数。我们可以通过[计时结果中的 `inherited` 字段](compiler.md)查看本地宏复用了多少个标准库函数。
+
+至于[常量求值](../compiler/src/constants.eidos)，编译器会先合并各处 `@eval` 的依赖，再为这些依赖生成一次中间表示。完整检查仍然会检查没有参与编译期求值的运行时函数。
+
+我们可以在仓库根目录运行下面的命令。[计时结果](compiler.md)会列出标准库准备、项目准备和宏展开各自的耗时。[标准库的自举测试](../tests/support/macros.eidos)会用已经编译好的语法宏重新展开标准库，并且会比较两轮构建的语法树、签名和中间表示。
+
+```powershell
+& $compiler check examples/readings.eidos --offline --timings
+python -B scripts/bootstrap/test_maintenance.py $compiler -v Maintenance.test_standard_macro_bootstrap Maintenance.test_execution_dependencies
+```
+
+### 旧版 Rust 编译器曾经怎样分析协议依赖
 
 [协议测试](../tests/macros.rs)为 `Measure(i32)` 和 `Measure(bool)` 分别定义了方法。假设一个宏通过泛型函数调用了 `measure(41)`，而布尔实例在自己的方法体中使用了这个宏。因为泛型函数的实参已经确定为 `i32`，所以编译器会检查整数实例，并且允许布尔实例随后使用该宏。如果整数实例也需要先展开该宏，编译器就会报告依赖环。如果同一个协议提供了多个方法，[依赖分析器](../src/expand/dependencies/methods.rs)会把调用处的类型实参代入辅助函数，并且分别追踪每个方法。假设宏对整数调用了 `first`，又对布尔值调用了 `second`，那么整数实例的 `second` 仍然可以使用该宏。[增量编译测试](../tests/project.rs)已经核对了修改不同方法后可以复用的检查结果。
 
@@ -49,19 +64,12 @@ answer :: macro Syntax(Expr) -> Syntax(Expr) {
 
 在上例中，[回调分析器](../src/expand/dependencies/methods/flow/callbacks.rs)会把 `apply` 内部的两次间接调用分别对应到 `first` 和 `second`。对于数组，分析器会区分数组字面量中各个元素的位置，并且会检查映射、筛选和折叠所调用的函数。因为筛选可能改变元素的位置，所以分析器会在筛选后考虑每个可能保留的元素。对于未知下标、无法确定的回调或持续增加嵌套层数的递归调用，分析器仍然可能引入额外的依赖。
 
-[标准库的自举测试](../src/expand/hygiene/schedule/bootstrap.rs)会先从语言内核和基础声明开始编译[语法宏](../stdlib/syntax.eidos)与[派生器](../stdlib/derive.eidos)。派生器在计算下一个字段的位置时会使用 `@when`。随后，测试会用第一轮生成的宏重新展开原始文件，并且会比较两轮生成的函数体、类型签名和中间表示。我们可以在仓库根目录运行下面的命令来复现检查。
-
-```powershell
-cargo test --locked --lib checked_library_rebuilds_its_own_sources
-cargo test --locked --test macros --test project
-```
-
 ## 用户类型和反射接口同名时会发生什么
 
 在[反射示例](../examples/reflection.eidos)中，用户已经为 `Reading` 声明了一个名为 `Constructor` 的构造器。宏在匹配反射结果时会使用 `Reflection.Constructor`，而普通函数仍然会使用用户声明的类型和构造器。标准库的派生器也会保留自己引用的反射声明。
 
 ```powershell
-cargo run --locked -- run examples/reflection.eidos
+& $compiler run examples/reflection.eidos --standalone
 ```
 
 程序会输出 `(Constructor(42), 7, Raw(Expr(5)), Declaration)`。其中的 `42` 来自派生的 `map`。宏先通过反射取得了 `Reading` 的第一个构造器，并且生成了 `Constructor(41)`。随后，运行时程序会把构造器中的值增加一。
@@ -100,8 +108,8 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 我们接下来会先查看[数组推导式示例](../examples/comprehensions.eidos)的展开结果，再运行这个程序。
 
 ```powershell
-cargo run --locked -- expand examples/comprehensions.eidos
-cargo run --locked -- run examples/comprehensions.eidos
+& $compiler expand examples/comprehensions.eidos
+& $compiler run examples/comprehensions.eidos --standalone
 ```
 
 程序将会依次输出三个结果。
@@ -127,8 +135,8 @@ cargo run --locked -- run examples/comprehensions.eidos
 我们接下来会运行[声明宏示例](../examples/derive.eidos)。程序中的 `@derive(autoLabel, Functor)` 会为同一个类型生成两个实例。
 
 ```powershell
-cargo run --locked -- expand examples/derive.eidos
-cargo run --locked -- run examples/derive.eidos
+& $compiler expand examples/derive.eidos
+& $compiler run examples/derive.eidos --standalone
 ```
 
 程序将会打印下面的结果。
@@ -155,6 +163,34 @@ cargo run --locked -- run examples/derive.eidos
 | `Syntax.failField(site, message)` 和 `Syntax.failDeclaration(message)` | 编译器会在字段或声明的位置报告 `E501`。字段位置由构造器的语法对象和从零开始的字段序号共同指定。 |
 
 因为不透明类型只会公开类型名和种类，所以调用方在定义模块之外通过 `Syntax.reflect` 读取其构造器时，编译器会报告 `E401`。构造器模式和直接构造也会接受相同的[权限检查](../src/world.rs)。
+
+## 如何更新记录的字段
+
+当类型只有一个构造器时，程序可以用 `with` 更新一个或多个具名字段。[字段更新示例](../tests/fixtures/record_updates.eidos)已经覆盖了连续更新、泛型字段和提前返回。下面的程序会返回 `(11, 42, 21, 7, 9)`。
+
+```eidos
+@derive(Accessors, Updates)
+Point :: union { Point(x: i32, y: i32) }
+
+main :: () {
+    original := Point(11, 42);
+    moved := original with { y = 7, x = 21 };
+    last := Point.withY(moved, 9);
+    (Point.x(original), Point.y(original), Point.x(moved), Point.y(moved), Point.y(last))
+}
+```
+
+[编译器](../compiler/src/record_update.eidos)会先对原记录求值一次，再按书写顺序对各个新值求值一次，最后按声明顺序构造新记录。如果 `?` 提前返回，程序就会跳过剩余的表达式。原记录和未指定的字段会保留原值。因为 `with` 会直接使用字段声明，所以单独使用这种语法时，类型无需派生任何函数。
+
+至于[更新函数的派生器](../stdlib/derive.eidos)，`@derive(Updates)` 会为每个字段生成一个纯函数。上例中的 `Point.withY` 会依次接收原记录和新的 `y` 值。匿名字段会按位置获得 `withField0` 等函数名。对于 `opaque union`，只有声明模块内部可以直接更新字段或调用派生的更新函数。
+
+| 条件 | 编译器将报告的错误 |
+| --- | --- |
+| 更新列表为空或同一个字段出现多次 | `E001` |
+| 字段没有声明或类型具有多个构造器 | `E101` |
+| 更新改变了记录的字段类型 | `E202` |
+| 调用方无法访问类型的内部表示 | `E401` |
+| 程序对多构造器类型派生了更新函数 | `E501` |
 
 ## 如何派生记录访问器和 JSON 序列化实例
 

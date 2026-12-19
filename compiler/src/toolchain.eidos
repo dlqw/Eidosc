@@ -1,3 +1,6 @@
+use Result.mapError;
+use Text.concat;
+
 // No shell participates in compilation or linking. Tool names and user
 // paths occupy distinct arguments, including paths containing spaces.
 pub Emit :: union { Llvm, Assembly, Object, Library, RuntimeObject, Executable }
@@ -10,23 +13,23 @@ Files :: union { Files(Text, Text, Text, Text, Text) }
 
 pub absolute :: Text ->{IO} Result(Driver.Failure, Text) {
     (path) => {
-        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
-        Result.mapError(Driver.Failure(1), Location.join(cwd, path))
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        mapError(Driver.Failure(1), Location.join(cwd, path))
     },
 }
 
 temporary :: Text ->{IO} Result(Driver.Failure, Files) {
     (output) => {
-        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
-        parent := Result.mapError(Driver.Failure(1), Location.parent(cwd, output))?;
-        dir := Result.mapError(Driver.Failure(1), AtomicFile.reserve(parent, 8))?;
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        parent := mapError(Driver.Failure(1), Location.parent(cwd, output))?;
+        dir := mapError(Driver.Failure(1), AtomicFile.reserve(parent, 8))?;
         Ok(
             Files(
                 dir,
-                Text.concat([dir, "/input.ll"]),
-                Text.concat([dir, "/optimized.bc"]),
-                Text.concat([dir, "/module.o"]),
-                Text.concat([dir, "/runtime.o"])
+                concat([dir, "/input.ll"]),
+                concat([dir, "/optimized.bc"]),
+                concat([dir, "/module.o"]),
+                concat([dir, "/runtime.o"])
             )
         )
     },
@@ -36,14 +39,11 @@ cleanup :: Files ->{IO} Result(Driver.Failure, ()) {
     (Files(dir, ll, bc, obj, rt)) => {
         _ := File.remove(ll);
         _ := File.remove(bc);
-        _ := File.remove(Text.concat([bc, ".yaml"]));
+        _ := File.remove(concat([bc, ".yaml"]));
         _ := File.remove(obj);
         _ := File.remove(rt);
-        _ := File.remove(Text.concat([dir, "/module.a"]));
-        Result.mapError(
-            e => Driver.Failure(1, Location.error(dir, show(e))),
-            Directory.removeEmpty(dir)
-        )
+        _ := File.remove(concat([dir, "/module.a"]));
+        mapError(e => Driver.Failure(1, Location.error(dir, show(e))), Directory.removeEmpty(dir))
     },
 }
 
@@ -65,7 +65,7 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
                     "/opt:ref",
                     "/stack:8388608",
                     "/timestamp:0",
-                    Text.concat(["/out:", output]),
+                    concat(["/out:", output]),
                     "kernel32.lib",
                     "shell32.lib",
                     "ws2_32.lib",
@@ -73,14 +73,14 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
                     "synchronization.lib"
                 ];
                 options := match {
-                    (true) => Array.append(args, "/debug:full"),
+                    (true) => args.append("/debug:full"),
                     (false) => args,
                 }(debug);
                 Ok((linker, options))
             },
             (_) => {
                 // Windows does not append .exe to a name with a suffix.
-                cwd := Result.mapError(Driver.Failure(1), Location.current())?;
+                cwd := mapError(Driver.Failure(1), Location.current())?;
                 defaultLinker := match {
                     (Location.Root(Path.Windows, _)) => "ld.lld.exe",
                     (_) => "ld.lld",
@@ -104,12 +104,12 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
                 )
             },
         }(target)?;
-        Driver.tool(program, fold(Array.append, fold(Array.append, flags, [obj, rt]), files))
+        Driver.tool(program, Items.concat(Items.concat(flags, [obj, rt]), files))
     },
 }
 
 write :: Text -> Text ->{IO} Result(Driver.Failure, ()) {
-    (path, source) => Result.mapError(
+    (path, source) => mapError(
         e => Driver.Failure(1, Location.error(path, show(e))),
         File.writeAllText(path, source)
     ),
@@ -125,11 +125,11 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
         (source, needs),
         bundle
     ) => {
-        debug := Dict.contains(flags, "--debug") || Dict.contains(flags, "-g");
-        vector := Dict.contains(flags, "--vector-report");
+        debug := flags.contains("--debug") || flags.contains("-g");
+        vector := flags.contains("--vector-report");
         opt := Targets.setting("OPT", "opt")?;
         llc := Targets.setting("LLC", "llc")?;
-        triple := Text.concat(["-mtriple=", Targets.triple(target)]);
+        triple := concat(["-mtriple=", Targets.triple(target)]);
         (passes, level) := match {
             (true) => ("-passes=verify", "-O0"),
             (false) => ("-passes=default<O3>", "-O3"),
@@ -137,23 +137,22 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
         cpu := match {
             (true) => ["-mcpu=native"],
             (false) => [],
-        }(Dict.contains(flags, "--native"));
-        stats := Dict.contains(flags, "--cache-stats");
-        report := Text.concat([bc, ".yaml"]);
+        }(flags.contains("--native"));
+        stats := flags.contains("--cache-stats");
+        report := concat([bc, ".yaml"]);
         tune := match {
             (true) => [
-                Text.concat(["-pass-remarks-output=", report]),
+                concat(["-pass-remarks-output=", report]),
                 "-pass-remarks-filter=loop-vectorize"
             ],
-            (_) if (Dict.contains(flags, "--scalar")) => [
+            (_) if (flags.contains("--scalar")) => [
                 "-vectorize-loops=false",
                 "-vectorize-slp=false"
             ],
             (_) => [],
         }(vector);
-        switches := fold(
-            Array.append,
-            fold(Array.append, [triple, Sanitizer.pipeline(passes, flags)], cpu),
+        switches := Items.concat(
+            Items.concat([triple, Sanitizer.pipeline(passes, flags)], cpu),
             tune
         );
         mode := match {
@@ -164,42 +163,38 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             (Targets.Arm) => ["-mattr=-outline-atomics"],
             (_) => [],
         }(Targets.platform(target));
-        base := fold(Array.append, fold(Array.append, [triple, level, mode], cpu), features);
+        base := Items.concat(Items.concat([triple, level, mode], cpu), features);
         args := match {
-            (true) => Array.append(base, "-relocation-model=pic"),
+            (true) => base.append("-relocation-model=pic"),
             (false) => base,
-        }(
-            target != Targets.Windows && (
-                kind == RuntimeObject || Dict.contains(flags, "--sanitize")
-            )
-        );
+        }(target != Targets.Windows && (kind == RuntimeObject || flags.contains("--sanitize")));
         cache := Artifact.select(
             flags,
             dir,
             opt,
             llc,
-            fold(Array.append, switches, args),
+            Items.concat(switches, args),
             source,
-            Array.append(inputs, output)
+            inputs.append(output)
         )?;
         hit := Artifact.restore(cache, obj)?;
-        _ := match {
+        match {
             (true) => Ok(()),
             (false) => {
-                _ := write(ll, source)?;
-                _ := Driver.tool(opt, fold(Array.append, switches, [ll, "-o", bc]))?;
-                _ := match {
+                write(ll, source)?;
+                Driver.tool(opt, Items.concat(switches, [ll, "-o", bc]))?;
+                match {
                     (true) => Remarks.write(report),
                     (false) => Ok(()),
                 }(vector)?;
                 match {
-                    (Llvm) if (Array.isEmpty(needs)) => Ok(()),
-                    (_) => Driver.tool(llc, fold(Array.append, args, [bc, "-o", obj])),
+                    (Llvm) if (isEmpty(needs)) => Ok(()),
+                    (_) => Driver.tool(llc, Items.concat(args, [bc, "-o", obj])),
                 }(kind)
             },
         }(hit)?;
-        _ := SimdMachine.check(obj, dir, kind == Assembly, Dict.contains(flags, "--scalar"), needs)?;
-        _ := finish(
+        SimdMachine.check(obj, dir, kind == Assembly, flags.contains("--scalar"), needs)?;
+        finish(
             Options(target, kind, output, links, flags, inputs),
             Files(dir, ll, bc, obj, rt),
             source,
@@ -212,11 +207,11 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
 
 copy :: Text -> Text ->{IO} Result(Driver.Failure, ()) {
     (src, dst) => {
-        bytes := Result.mapError(
+        bytes := mapError(
             e => Driver.Failure(1, Location.error(src, show(e))),
             File.readAllBytes(src)
         )?;
-        Result.mapError(Driver.Failure(1), AtomicFile.write(dst, bytes))
+        mapError(Driver.Failure(1), AtomicFile.write(dst, bytes))
     },
 }
 
@@ -229,10 +224,10 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
         match {
             (Library) => {
                 archive := Targets.setting("LLVM_AR", "llvm-ar")?;
-                library := Text.concat([dir, "/module.a"]);
-                _ := match {
+                library := concat([dir, "/module.a"]);
+                match {
                     (Some(data)) if (
-                        Dict.contains(flags, "--entry") && Dict.contains(flags, "--freestanding") == false
+                        flags.contains("--entry") && flags.contains("--freestanding") == false
                     ) => Hosted.archive(target, data, archive, library, obj, rt),
                     (_) => Driver.tool(archive, ["rcsD", library, obj]),
                 }(bundle)?;
@@ -241,13 +236,13 @@ finish :: Options -> Files -> Text -> Option(Targets.Bundle) -> bool ->{IO} Resu
             (Executable) => {
                 data := Option.toResult(Driver.Failure(1, "missing runtime manifest"), bundle)?;
                 bytes := Targets.object(data, target, true)?;
-                _ := Result.mapError(
+                mapError(
                     e => Driver.Failure(1, Location.error(rt, show(e))),
                     File.writeAllBytes(rt, bytes)
                 )?;
                 match {
                     (None) if (
-                        Array.isEmpty(links) || Dict.contains(flags, "--standalone") || Dict.contains(
+                        isEmpty(links) || flags.contains("--standalone") || Dict.contains(
                             flags,
                             "--runtime-object"
                         )
@@ -273,22 +268,17 @@ pub writeUnit :: Options -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bun
     ()
 ) {
     (Options(_, Llvm, path, _, flags, _), (source, needs), _) if (
-        Array.isEmpty(needs) && Dict.contains(flags, "--vector-report") == false
+        isEmpty(needs) && flags.contains("--vector-report") == false
     ) => {
-        _ := write(path, source)?;
-        Artifact.finish(
-            Artifact.Disabled("disabled"),
-            "",
-            false,
-            Dict.contains(flags, "--cache-stats")
-        )
+        write(path, source)?;
+        Artifact.finish(Artifact.Disabled("disabled"), "", false, flags.contains("--cache-stats"))
     },
     (Options(target, kind, path, links, flags, inputs), source, bundle) => {
         dest := absolute(path)?;
         files := temporary(dest)?;
         built := build(Options(target, kind, dest, links, flags, inputs), files, source, bundle);
         removed := cleanup(files);
-        _ := built?;
+        built?;
         removed
     },
 }
@@ -297,10 +287,10 @@ pub execute :: Text -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
     (path, args) => match {
         (Ok(Process.Exited(code))) if (code <= 255) => Ok(Int.wrapCast(code)),
         (Ok(Process.Exited(code))) => Err(
-            Driver.Failure(1, Text.concat(["program exited with status ", show(code)]))
+            Driver.Failure(1, concat(["program exited with status ", show(code)]))
         ),
         (Ok(Process.Signaled(signal))) => Err(
-            Driver.Failure(1, Text.concat(["program terminated by signal ", show(signal)]))
+            Driver.Failure(1, concat(["program terminated by signal ", show(signal)]))
         ),
         (Err(e)) => Err(Driver.Failure(1, Location.error(path, show(e)))),
     }(Process.run(path, args)),
@@ -310,13 +300,13 @@ pub run :: Targets.Target -> (Text, Array(SimdSource.Need)) -> Targets.Bundle ->
     Text
 ) -> Dict.Map(Text, Text) -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
     (target, source, bundle, links, args, flags, inputs) => {
-        cwd := Result.mapError(Driver.Failure(1), Location.current())?;
-        dir := Result.mapError(Driver.Failure(1), AtomicFile.reserve(cwd, 8))?;
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        dir := mapError(Driver.Failure(1), AtomicFile.reserve(cwd, 8))?;
         suffix := match {
             (Targets.Windows) => "/run.exe",
             (_) => "/run",
         }(target);
-        path := Text.concat([dir, suffix]);
+        path := concat([dir, suffix]);
         built := writeUnit(
             Options(target, Executable, path, links, flags, inputs),
             source,
@@ -327,10 +317,10 @@ pub run :: Targets.Target -> (Text, Array(SimdSource.Need)) -> Targets.Bundle ->
             (Ok(())) => execute(path, args),
         }(built);
         _ := File.remove(path);
-        _ := File.remove(Text.concat([dir, "/run.pdb"]));
+        _ := File.remove(concat([dir, "/run.pdb"]));
         removed := Directory.removeEmpty(dir);
         status := result?;
-        _ := Result.mapError(e => Driver.Failure(1, Location.error(dir, show(e))), removed)?;
+        mapError(e => Driver.Failure(1, Location.error(dir, show(e))), removed)?;
         Ok(status)
     },
 }

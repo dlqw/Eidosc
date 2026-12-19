@@ -73,6 +73,24 @@ A single-argument lambda can use `x => x + 1`. Use `fn(x, y) { x + y }` for seve
 
 The coverage checker specializes a pattern matrix by constructor, adding columns for fields. It reconstructs missing inputs from uncovered rows. Integers and strings need a catch-all pattern for complete coverage. Guarded rows do not exclude later branches. Code generation can share constructor tests while preserving guard order.
 
+### Block results and semicolons
+
+A block evaluates statements in source order. An expression statement `expr;` requires an inferred result of `()`. The semicolon supplies no type information. A final expression without a semicolon gives the block its value. An empty block or one ending in a statement or binding returns `()`.
+
+```eidos
+record :: (Text ->{e} ()) -> Text ->{e} () {
+    (log, event) => log(event),
+}
+
+main :: () {
+    record(println, "one");
+    _ := trace(7);
+    42
+}
+```
+
+This prints `"one"` and `7`, then returns `42`. Use `_ := expr;` to explicitly discard any result. Both `42;` and the partial application `record(println);` produce `E306`. For `save()?;`, the enclosing function must support propagation and the success value must have type `()`. A semicolon alone never propagates errors. The semicolons in `x := 42;` and `answer :: () => 42;` still terminate a binding and a declaration respectively.
+
 ## Function application
 
 `f(x, y)` and `f(x)(y)` both apply `x` and then `y`. A bare `f` refers to the function itself. `f()` supplies unit. Whitespace alone cannot express application.
@@ -221,11 +239,27 @@ Scoped [file operations](api.md#files-parallel-computation-and-foreign-callbacks
 
 [Path normalization](../../stdlib/path.eidos), [calendar arithmetic](../../stdlib/calendar.eidos) and [seeded random sequences](../../stdlib/random.eidos) are pure. Environment, directory, process, clock and system seed operations require `IO` and cannot run during constant evaluation.
 
+### Scoped buffers
+
+A helper can read a borrowed buffer if the compiler can identify a fully applied synchronous call and verify all branches and their callees. The callback that obtained the handle may write to it. A borrowing helper cannot mutate it or pass it to another thread.
+
+```eidos
+peek :: (b) => Memory.blockRead8(b, 0);
+main :: () => Memory.withBuffer(8, b => {
+    _ := Memory.blockWrite8(b, 0, 42);
+    peek(b)
+});
+```
+
+This [example](../../tests/fixtures/scoped_reads.eidos) returns `Some(Some(42))`. Allocation failure yields an outer `None`. An out-of-bounds read yields an inner `None`.
+
 ## Surface syntax
 
 Source files use UTF-8. Newlines count as whitespace and `//` begins a line comment. In the grammar, `lower` and `upper` denote identifiers that start with lowercase and uppercase letters. `path` permits a qualified name. Keywords are reserved. Dots after lowercase variables denote chained calls. Uppercase paths resolve to modules or constructors. Tokens such as `::`, `:=`, `=>` and `->` take precedence over their parts.
 
 ```ebnf
+import      = "use" upper { "." upper } "." ( item | "{" item { "," item } [ "," ] "}" ) ";" ;
+item        = lower [ "as" lower ] | upper [ "as" upper ] ;
 function    = [ "pub" ] lower "::" ( typed | ordinary | matching ) ;
 typed       = signature arms ;
 ordinary    = formals ( block | "=>" expr ";" ) ;
@@ -238,7 +272,8 @@ pattern     = "_" | lower | literal | ctor [ "(" pattern { "," pattern } [ "," ]
             | "(" ")" | "(" pattern "," pattern { "," pattern } ")" ;
 ctor        = upper { "." upper } ;
 path        = lower | ctor [ "." lower ] ;
-block       = "{" { binding } expr "}" ;
+block       = "{" { statement } [ expr ] "}" ;
+statement   = binding | expr ";" ;
 binding     = binder ":=" expr ";" | lower ":" type "=" expr ";" ;
 binder      = name | "(" binder "," binder { "," binder } ")" ;
 expr        = lower "=>" expr | fallback ;

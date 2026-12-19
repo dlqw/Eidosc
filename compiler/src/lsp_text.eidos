@@ -2,41 +2,15 @@
 // line starts once per snapshot, then only walk the line being addressed.
 pub Doc :: union { Doc(Text, Array(u8), Array(usize)) }
 
-@tailrec
-lines :: Array(u8) -> usize -> Array(usize) -> Array(usize) {
-    (bytes, i, starts) => match {
-        (None) => starts,
-        (Some(13)) if (Array.get(bytes, i + 1) == Some(10)) => lines(
-            bytes,
-            i + 2,
-            Array.append(starts, i + 2)
-        ),
-        (Some(c)) if (c == 10 || c == 13) => lines(bytes, i + 1, Array.append(starts, i + 1)),
-        (_) => lines(bytes, i + 1, starts),
-    }(Array.get(bytes, i)),
-}
-
 pub index :: Text -> Doc {
     (s) => {
         bytes := Text.bytes(s);
-        Doc(s, bytes, lines(bytes, 0, [0]))
+        Doc(s, bytes, Source.starts(bytes))
     },
 }
 
 pub text :: Doc -> Text {
     (Doc(s, _, _)) => s,
-}
-
-@tailrec
-find :: Array(usize) -> usize -> usize -> usize -> usize {
-    (_, _, lo, hi) if (hi - lo <= 1) => lo,
-    (starts, i, lo, hi) => {
-        mid := lo + (hi - lo) / 2;
-        match {
-            (true) => find(starts, i, mid, hi),
-            (false) => find(starts, i, lo, mid),
-        }((Array.get(starts, mid) orelse 0) <= i)
-    },
 }
 
 width :: u8 -> (usize, usize) {
@@ -63,7 +37,7 @@ column :: Array(u8) -> usize -> usize -> usize -> usize {
 
 pub at :: Doc -> usize -> (usize, usize) {
     (Doc(_, bytes, starts), offset) => {
-        row := find(starts, offset, 0, Array.size(starts));
+        row := Source.lineIndex(starts, offset);
         (row, column(bytes, Array.get(starts, row) orelse 0, offset, 0))
     },
 }

@@ -1,35 +1,44 @@
+use LspSymbols.{kind, resolve, site, view};
+
 pub files :: LspSymbols.Index -> Array(LspFile.File) {
-    (idx) => LspAnalysis.files(LspSymbols.view(idx)),
+    (idx) => LspAnalysis.files(view(idx)),
 }
 
 pub locate :: Editor.Documents -> LspSymbols.Index -> (usize, usize) -> Option(Text) {
     (docs, idx, (n, at)) => Some(LspFile.location(docs, Array.get(files(idx), n)?, at)),
 }
 
-find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> LspFile.File -> usize -> Tree.Word -> Option(
+find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> LspFile.File -> usize -> Tree.Word -> Option(
     (usize, usize)
 ) {
-    (idx, symbol, include, file, i, token) if (
-        LspParse.value(token) == LspSymbols.short(LspSymbols.key(symbol))
+    (idx, symbol, include, aliases, file, i, token) if (
+        LspParse.value(token) == Names.leaf(LspSymbols.key(symbol)) || (
+            aliases && Array.any(
+                match {
+                    (LspFile.Import(_, _, alias, _, _)) => alias == LspParse.value(token),
+                },
+                LspFile.imports(file)
+            )
+        )
     ) => {
-        def := LspSymbols.resolve(idx, file, i)?;
+        def := resolve(idx, file, i)?;
         here := (LspFile.number(file), LspParse.start(token));
         match {
             (true) => Some(here),
             (false) => None,
         }(
-            (include || Some(here) != LspSymbols.site(symbol)) && LspSymbols.site(symbol) == LspSymbols.site(
-                def
-            ) && LspSymbols.key(symbol) == LspSymbols.key(def)
+            (include || Some(here) != site(symbol)) && site(symbol) == site(def) && LspSymbols.key(
+                symbol
+            ) == LspSymbols.key(def)
         )
     },
-    (_, _, _, _, _, _) => None,
+    (_, _, _, _, _, _, _) => None,
 }
 
-pub occurrences :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> Array((usize, usize)) {
-    (idx, symbol, include) => Array.flatMap(
+pub occurrences :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> Array((usize, usize)) {
+    (idx, symbol, include, aliases) => Array.flatMap(
         fn(file) {
-            xs := Array.mapIndexed(find(idx, symbol, include, file), LspFile.words(file));
+            xs := Array.mapIndexed(find(idx, symbol, include, aliases, file), LspFile.words(file));
             Array.filterMap(x => x, xs)
         },
         files(idx)
@@ -39,8 +48,8 @@ pub occurrences :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> Array((usize
 unique :: (Set.Set(Text), Array(Text)) -> Text -> (Set.Set(Text), Array(Text)) {
     ((seen, out), value) => match {
         (true) => (seen, out),
-        (false) => (Set.insert(seen, value), Array.append(out, value)),
-    }(Set.contains(seen, value)),
+        (false) => (Set.insert(seen, value), out.append(value)),
+    }(seen.contains(value)),
 }
 
 pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Json.Value -> (
@@ -49,11 +58,11 @@ pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Js
 ) -> Text {
     (docs, idx, _, "textDocument/definition", _, (_, symbol)) => Option.andThen(
         locate(docs, idx),
-        LspSymbols.site(symbol)
+        site(symbol)
     ) orelse "null",
     (docs, idx, _, "textDocument/references", params, (_, symbol)) => {
         include := Rpc.flag(params, ["context", "includeDeclaration"]);
-        refs := Array.filterMap(locate(docs, idx), occurrences(idx, symbol, include));
+        refs := Array.filterMap(locate(docs, idx), occurrences(idx, symbol, include, true));
         (_, items) := fold(unique, (Set.empty(), []), refs);
         Rpc.array(items)
     },
@@ -86,7 +95,7 @@ classify :: LspFile.File -> usize -> Tree.Word -> Option(LspSymbols.Symbol) -> O
         (13) => Some(6),
         (_) if (Tree.upper(LspParse.value(token))) => Some(4),
         (_) => Some(1),
-    }(LspSymbols.kind(symbol)),
+    }(kind(symbol)),
     (file, _, token, None) if (LspFile.isType(file, LspParse.start(token))) => Some(7),
     (_, _, _, _) => None,
 }
@@ -95,7 +104,7 @@ TokenState :: union { TokenState(usize, usize, usize, Array(Text)) }
 
 semantic :: LspSymbols.Index -> LspFile.File -> TokenState -> Tree.Word -> TokenState {
     (idx, file, TokenState(i, row, col, data), Tree.Word(Lexer.Id, key, at, end)) => {
-        symbol := LspSymbols.resolve(idx, file, i);
+        symbol := resolve(idx, file, i);
         match {
             (None) => TokenState(i + 1, row, col, data),
             (Some(code)) => {
@@ -107,9 +116,9 @@ semantic :: LspSymbols.Index -> LspFile.File -> TokenState -> Tree.Word -> Token
                 modifier := match {
                     (true) => "1",
                     (false) => "0",
-                }(Option.andThen(LspSymbols.site, symbol) == Some((LspFile.number(file), at)));
+                }(Option.andThen(site, symbol) == Some((LspFile.number(file), at)));
                 values := [show(line - row), show(dx), show(end - at), show(code), modifier];
-                TokenState(i + 1, line, unit, fold(Array.append, data, values))
+                TokenState(i + 1, line, unit, Items.concat(data, values))
             },
         }(classify(file, i, Tree.Word(Lexer.Id, key, at, end), symbol))
     },
@@ -126,7 +135,7 @@ hint :: LspSymbols.Index -> LspText.Doc -> (usize, usize) -> LspFile.Decl -> Opt
     (LspSymbols.Index(_, values, _), doc, (a, b), LspFile.Decl(name, 12, i, _, node)) if (
         Ty.signature(node) == None
     ) => {
-        at := i + Text.byteLength(LspSymbols.short(name));
+        at := i + Text.byteLength(Names.leaf(name));
         sig := LspSymbols.detail(Dict.get(values, name)?)?;
         match {
             (true) => Some(

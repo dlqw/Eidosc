@@ -23,7 +23,7 @@ decimal :: usize -> usize -> usize -> u32 ->{IO} Option((u8, usize)) {
 v4 :: usize -> usize -> usize -> usize ->{IO} bool {
     (p, end, out, left) => match {
         (Some((b, mark))) => {
-            _ := Ram.putByte(out, b);
+            Ram.putByte(out, b);
             match {
                 (1) => mark == end,
                 (_) if (mark < end) => v4(mark + 1, end, out + 1, left - 1),
@@ -52,7 +52,7 @@ hex :: usize -> usize -> u32 ->{IO} Option(u32) {
 
 put :: usize -> u32 ->{IO} () {
     (p, n) => {
-        _ := Ram.putByte(p, Int.wrapCast(n / 256));
+        Ram.putByte(p, Int.wrapCast(n / 256));
         Ram.putByte(p + 1, Int.wrapCast(n % 256))
     },
 }
@@ -60,7 +60,7 @@ put :: usize -> u32 ->{IO} () {
 pub address :: usize -> usize -> u16 -> usize -> u16 ->{FFI, IO} Result(i32, u32) {
     (p, n, port, addr, family) => {
         _ := Bytes.memset(addr, 0, 128);
-        _ := put(addr + 2, Int.wrapCast(port));
+        put(addr + 2, Int.wrapCast(port));
         end := p + n;
         v6 := Request.find(p, end, 58) < end;
         valid := match {
@@ -73,11 +73,11 @@ pub address :: usize -> usize -> u16 -> usize -> u16 ->{FFI, IO} Result(i32, u32
         match {
             (false, _) => Err(1),
             (true, false) => {
-                _ := Ram.putHalf(addr, 2);
+                Ram.putHalf(addr, 2);
                 Ok(16)
             },
             (true, true) => {
-                _ := Ram.putHalf(addr, family);
+                Ram.putHalf(addr, family);
                 Ok(28)
             },
         }(valid, v6)
@@ -103,7 +103,7 @@ number :: usize -> u32 -> u32 ->{IO} usize {
             (true) => digit + 48,
             (false) => digit + 87,
         }(digit < 10);
-        _ := Ram.putByte(start, Int.wrapCast(c));
+        Ram.putByte(start, Int.wrapCast(c));
         start + 1
     },
 }
@@ -115,7 +115,7 @@ print4 :: usize -> usize -> usize ->{IO} usize {
         match {
             (1) => end,
             (_) => {
-                _ := Ram.putByte(end, 46);
+                Ram.putByte(end, 46);
                 print4(p + 1, end + 1, n - 1)
             },
         }(n)
@@ -137,15 +137,15 @@ longest :: usize -> usize -> usize -> usize -> usize ->{IO} (usize, usize) {
 print6 :: usize -> usize -> usize -> usize -> usize ->{IO} usize {
     (_, out, 8, _, _) => out,
     (p, out, i, start, width) if (i == start && width >= 2) => {
-        _ := Ram.putByte(out, 58);
-        _ := Ram.putByte(out + 1, 58);
+        Ram.putByte(out, 58);
+        Ram.putByte(out + 1, 58);
         print6(p, out + 2, i + width, start, width)
     },
     (p, out, i, start, width) => {
         dst := match {
             (true) => out,
             (false) => {
-                _ := Ram.putByte(out, 58);
+                Ram.putByte(out, 58);
                 out + 1
             },
         }(i == 0 || (width >= 2 && i == start + width));
@@ -162,10 +162,10 @@ pub peer :: usize -> usize -> u16 ->{FFI, IO} Result(i32, usize) {
             (start, width) := longest(p, 0, 0, 0, 0);
             match {
                 (true) => {
-                    _ := Ram.putByte(out, 58);
-                    _ := Ram.putByte(out + 1, 58);
+                    Ram.putByte(out, 58);
+                    Ram.putByte(out + 1, 58);
                     _ := Bytes.memset(out + 2, 102, 4);
-                    _ := Ram.putByte(out + 6, 58);
+                    Ram.putByte(out + 6, 58);
                     Ok(print4(p + 12, out + 7, 4) - out)
                 },
                 (false) => Ok(print6(p, out, 0, start, width) - out),
@@ -202,7 +202,7 @@ groups :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} bool {
             (false) => match {
                 (None) => false,
                 (Some(v)) => {
-                    _ := put(base + n, v);
+                    put(base + n, v);
                     both := mark + 1 < end && Ram.byte(mark + 1) == 58;
                     match {
                         (_) if (mark == end) => expand(base, n + 2, gap),

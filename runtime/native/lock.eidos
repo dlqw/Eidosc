@@ -25,7 +25,7 @@ contend :: usize ->{FFI, IO} () {
     (p) => match {
         (0) => (),
         (_) => {
-            _ := Os.waitMutex(p);
+            Os.waitMutex(p);
             contend(p)
         },
     }(unsafe { eidos_atomic_swap(p, 2) }),
@@ -72,11 +72,11 @@ pub eidos_rt_atomic :: usize -> u32 -> u64 -> u64 ->{FFI} u64 {
     (p, 3, x, y) => unsafe { eidos_atomic_cas64(p, x, y) },
     (p, 4, _, _) => {
         old := unsafe { eidos_atomic_add64(p, 1) };
-        _ := Os.wake(p, true);
+        Os.wake(p, true);
         old
     },
     (_, _, _, _) => {
-        _ := Os.stop(134);
+        Os.stop(134);
         0
     },
 }

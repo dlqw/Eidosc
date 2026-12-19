@@ -17,11 +17,11 @@ open :: usize -> usize -> u32 ->{FFI, IO} Result(u32, usize) {
 pub eidos_rt_try_open :: usize -> usize -> u32 -> usize ->{FFI, IO} usize {
     (p, n, mode, error) => match {
         (Ok(h)) => {
-            _ := Ram.putInt(error, 0);
+            Ram.putInt(error, 0);
             h + 1
         },
         (Err(code)) => {
-            _ := Ram.putInt(error, code);
+            Ram.putInt(error, code);
             0
         },
     }(open(p, n, mode)),

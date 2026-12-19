@@ -8,7 +8,7 @@ bits :: usize -> usize -> usize -> usize ->{IO} usize {
         p := out + pos / 8;
         left := 8 - pos % 8;
         before := Deflate.byte(p);
-        _ := Ram.putByte(p, Int.wrapCast(Int.bitOr(before, value * Deflate.power(pos % 8))));
+        Ram.putByte(p, Int.wrapCast(Int.bitOr(before, value * Deflate.power(pos % 8))));
         match {
             (true) => pos + n,
             (false) => bits(out, pos + left, value / Deflate.power(left), n - left)
@@ -28,7 +28,7 @@ stored :: usize -> usize -> usize ->{FFI, IO} () {
             (true) => 65535,
             (false) => n,
         }(n > 65535);
-        _ := Ram.putByte(
+        Ram.putByte(
             out,
             match {
                 (true) => 1,
@@ -65,20 +65,20 @@ pub write :: i32 -> usize -> usize -> usize -> usize -> usize ->{FFI, IO} () {
     (mode, p, n, output, size, table) => {
         (out, capacity) := match {
             (1) => {
-                _ := Ram.putByte(output, 120);
-                _ := Ram.putByte(output + 1, 1);
+                Ram.putByte(output, 120);
+                Ram.putByte(output + 1, 1);
                 v := Deflate.adler32(p, n);
-                _ := Ram.putByte(output + size - 4, Int.wrapCast(v / 16777216));
-                _ := Ram.putByte(output + size - 3, Int.wrapCast(v / 65536));
-                _ := Ram.putByte(output + size - 2, Int.wrapCast(v / 256));
-                _ := Ram.putByte(output + size - 1, Int.wrapCast(v));
+                Ram.putByte(output + size - 4, Int.wrapCast(v / 16777216));
+                Ram.putByte(output + size - 3, Int.wrapCast(v / 65536));
+                Ram.putByte(output + size - 2, Int.wrapCast(v / 256));
+                Ram.putByte(output + size - 1, Int.wrapCast(v));
                 (output + 2, size - 6)
             },
             (2) => {
-                _ := Ram.putByte(output, 31);
-                _ := Ram.putByte(output + 1, 139);
-                _ := Ram.putByte(output + 2, 8);
-                _ := Ram.putByte(output + 9, 255);
+                Ram.putByte(output, 31);
+                Ram.putByte(output + 1, 139);
+                Ram.putByte(output + 2, 8);
+                Ram.putByte(output + 9, 255);
                 _ := bits(output + size - 8, 0, Int.wrapCast(Deflate.crc32(p, n)), 32);
                 _ := bits(output + size - 4, 0, n, 32);
                 (output + 10, size - 18)
@@ -154,7 +154,7 @@ candidate :: usize -> usize -> usize -> usize ->{IO} (usize, usize) {
         key := ((Deflate.byte(p) * 251 + Deflate.byte(p + 1)) * 251 + Deflate.byte(p + 2)) % 4096;
         slot := table + key * 8;
         previous := Ram.word(slot);
-        _ := Ram.putWord(slot, i);
+        Ram.putWord(slot, i);
         match {
             (true) => (length(p, p - (i - previous), n, 0), i - previous),
             (false) => (0, 0),

@@ -62,6 +62,13 @@ fn cancellation_and_timeout_release_a_waiting_worker() {
 }
 
 #[test]
+fn generation_changes_wake_all_waiters_even_when_published_before_parking() {
+    for result in outputs(include_str!("fixtures/async_generations.eidos")) {
+        assert_eq!(result, "true");
+    }
+}
+
+#[test]
 fn exactly_one_transition_wins() {
     for result in outputs(include_str!("fixtures/async_race.eidos")) {
         assert_eq!(result, "true");

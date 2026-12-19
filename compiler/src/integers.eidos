@@ -1,7 +1,7 @@
 // Small values keep the bit pattern in i128. At width 128 and above
 // arithmetic uses the standard library's unbounded integer operations.
 pub signed :: Ty.Type -> bool {
-    (t) => Text.startsWith("i", Ty.root(t)) || Ty.root(t) == "Int",
+    (t) => startsWith("i", root(t)) || root(t) == "Int",
 }
 
 pub width :: Ty.Type -> i32 {

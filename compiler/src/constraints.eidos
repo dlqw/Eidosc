@@ -1,22 +1,23 @@
+use Array.{any, tryFold, zip};
+use Text.concat;
+
 // Resolve prerequisites against fresh instance parameters. Only constraints
 // still mentioning an abstract type may remain in the published signature.
 pub integer :: Ty.Type -> bool {
     (t) => {
-        n := Ty.root(t);
+        n := root(t);
         n == "Int" || n == "UInt" || n == "usize" || n == "isize" || (
-            (Text.startsWith("u", n) || Text.startsWith("i", n)) && Kind.builtin(n) == Some(
-                Kind.Type
-            )
+            (startsWith("u", n) || startsWith("i", n)) && Kind.builtin(n) == Some(Kind.Type)
         )
     },
 }
 
 pub floating :: Ty.Type -> bool {
-    (t) => Ty.root(t) == "f32" || Ty.root(t) == "f64",
+    (t) => root(t) == "f32" || root(t) == "f64",
 }
 
 scalar :: Ty.Type -> bool {
-    (t) => integer(t) || floating(t) || Ty.root(t) == "Text" || Ty.root(t) == "bool",
+    (t) => integer(t) || floating(t) || root(t) == "Text" || root(t) == "bool",
 }
 
 builtin :: Text -> Ty.Type -> bool {
@@ -41,7 +42,7 @@ abstract :: Ty.Type -> bool {
 
 pub fields :: Library.Decl -> Ty.Type -> Tree.Node -> Array(Ty.Type) {
     (decl, ty, variant) => {
-        pairs := Array.zip(Kinds.params(Library.node(decl)), Ty.arguments(ty));
+        pairs := zip(Kinds.params(node(decl)), arguments(ty));
         subst := fold(
             match {
                 (m, (n, t)) => Dict.insert(m, n, t),
@@ -49,26 +50,20 @@ pub fields :: Library.Decl -> Ty.Type -> Tree.Node -> Array(Ty.Type) {
             Dict.empty(),
             pairs
         );
-        map(x => Ty.substitute(subst, Ty.fromNode(Kind.child(x, 0))), Tree.parts(variant))
+        map(x => Ty.substitute(subst, Ty.fromNode(Kind.child(x, 0))), parts(variant))
     },
 }
 
 compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Bound)) {
     (_, _, t) if (scalar(t)) => Ok([]),
     (_, "Ordered", t) => Err(
-        Solve.Error(
-            "E202",
-            Text.concat(["ordering requires scalar operands, found ", Ty.render(t)])
-        )
+        Solve.Error("E202", concat(["ordering requires scalar operands, found ", Ty.render(t)]))
     ),
-    (_, "StructuralEq", t) if (Ty.root(t) == "Simd") => Ok([]),
-    (_, _, t) if (Ty.root(t) == "Simd") => Err(
-        Solve.Error(
-            "E202",
-            Text.concat(["comparing ", Ty.render(t), " produces a mask, expected bool"])
-        )
+    (_, "StructuralEq", t) if (root(t) == "Simd") => Ok([]),
+    (_, _, t) if (root(t) == "Simd") => Err(
+        Solve.Error("E202", concat(["comparing ", Ty.render(t), " produces a mask, expected bool"]))
     ),
-    (_, _, t) if (Ty.root(t) == "Mask" || Ty.root(t) == "NodeId") => Ok([]),
+    (_, _, t) if (root(t) == "Mask" || root(t) == "NodeId") => Ok([]),
     (_, _, Ty.Tuple(xs)) => Ok(map(Ty.Bound("StructuralEq"), xs)),
     (_, _, Ty.Apply(Ty.Name("Array"), x)) => Ok([Ty.Bound("StructuralEq", x)]),
     (world, _, t) => match {
@@ -78,16 +73,13 @@ compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Boun
                 [Ty.Bound("StructuralEq", t)]
             ),
             (Err(Stored.UnknownHead)) => {
-                variants := filter(
-                    x => Tree.form(x) == Tree.Variant,
-                    Tree.parts(Library.node(decl))
-                );
+                variants := Tree.variants(Library.node(decl));
                 Ok(map(Ty.Bound("StructuralEq"), Array.flatMap(fields(decl, t), variants)))
             },
             (Err(Stored.Unsupported(field))) => Err(
                 Solve.Error(
                     "E202",
-                    Text.concat(
+                    concat(
                         [
                             "cannot compare ",
                             Ty.render(t),
@@ -99,8 +91,58 @@ compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Boun
             ),
             (Err(Stored.Limit)) => Err(Solve.Error("E303", "unbounded structural equality")),
         }(Stored.fields(world, t)),
-        (None) => Err(Solve.Error("E202", Text.concat(["cannot compare ", Ty.render(t)]))),
-    }(Catalog.data(world, Ty.root(t))),
+        (None) => Err(Solve.Error("E202", concat(["cannot compare ", Ty.render(t)]))),
+    }(Catalog.data(world, root(t))),
+}
+
+// The tuple instances of the prelude membership protocol relate the key
+// and element types. Once the container is known, propagate this equality
+// before literal defaulting. A partial application must remain polymorphic.
+pub refine :: Catalog.World -> Solve.Solver -> Ty.Bound -> Solve.Solver {
+    (world, s, Ty.Bound("Collections.Contains", t)) => {
+        target := Solve.resolve(s, t);
+        match {
+            (Ty.Tuple(args)) if (
+                Ty.hasVariables(target) && Ty.root(args.at(1) orelse Ty.Hole) != ""
+            ) => {
+                choices := Array.filterMap(
+                    match {
+                        (Catalog.Instance(_, Ty.Bound("Collections.Contains", head), _)) => {
+                            (next, _, pattern) := Solve.named(s, Dict.empty(), head);
+                            match {
+                                (Ok(solution)) => Some(solution),
+                                (_) => None,
+                            }(Solve.unify(next, pattern, target))
+                        },
+                        (_) => None,
+                    },
+                    Catalog.instances(world)
+                );
+                match {
+                    (1) => choices.at(0) orelse s,
+                    (_) => s,
+                }(size(choices))
+            },
+            (_) => s,
+        }(target)
+    },
+    (_, s, _) => s,
+}
+
+// A composite constraint may still be determined by the caller. Matching
+// must never commit the caller's variables to one of several instances.
+pending :: Catalog.World -> Solve.Solver -> Ty.Bound -> bool {
+    (world, s, Ty.Bound(name, target)) if (isEmpty(Ty.variables(target)) == false) => any(
+        match {
+            (Catalog.Instance(_, Ty.Bound(n, t), _)) if (n == name) => {
+                (next, _, pattern) := Solve.named(s, Dict.empty(), t);
+                Result.isOk(Solve.unify(next, pattern, target))
+            },
+            (_) => false,
+        },
+        Catalog.instances(world)
+    ),
+    (_, _, _) => false,
 }
 
 prerequisites :: Catalog.World -> Solve.Solver -> Ty.Bound -> Result(Solve.Error, Array(Ty.Bound)) {
@@ -113,10 +155,8 @@ prerequisites :: Catalog.World -> Solve.Solver -> Ty.Bound -> Result(Solve.Error
         matches := Array.filterMap(Instances.matchHead(s, bound), Catalog.instances(world));
         match {
             (Some(bs)) => Ok(bs),
-            (None) => Err(
-                Solve.Error("E303", Text.concat(["no instance for ", Ty.describe(bound)]))
-            ),
-        }(Array.get(matches, 0))
+            (None) => Err(Solve.Error("E303", concat(["no instance for ", Ty.describe(bound)]))),
+        }(matches.at(0))
     },
 }
 
@@ -125,7 +165,7 @@ pub resolve :: Solve.Solver -> Ty.Bound -> Ty.Bound {
 }
 
 known :: Array(Ty.Bound) -> Ty.Bound -> bool {
-    (items, key) => Array.any(x => x == key || x == Ty.plain(key), items),
+    (items, key) => any(x => x == key || x == Ty.plain(key), items),
 }
 
 require :: Catalog.World -> Solve.Solver -> Array(Ty.Bound) -> Array(Ty.Bound) -> Ty.Bound -> Result(
@@ -136,27 +176,28 @@ require :: Catalog.World -> Solve.Solver -> Array(Ty.Bound) -> Array(Ty.Bound) -
         out
     ),
     (_, _, _, out, b) if (known(out, b)) => Ok(out),
-    (_, _, _, out, b) if (abstract(Ty.target(b))) => Ok(Array.append(out, b)),
+    (_, _, _, out, b) if (abstract(Ty.target(b))) => Ok(out.append(b)),
     (_, _, stack, out, b) if (comparison(Ty.className(b)) && known(stack, b)) => Ok(out),
-    (_, _, stack, _, b) if (
-        known(stack, b) || Array.size(stack) >= 64 || Stored.limited(Ty.target(b))
-    ) => Err(
+    (_, _, stack, _, b) if (known(stack, b) || size(stack) >= 64 || Stored.limited(Ty.target(b))) => Err(
         Solve.Error(
             "E303",
-            Text.concat(["cyclic constraint or resolution budget exceeded for ", Ty.className(b)])
+            concat(["cyclic constraint or resolution budget exceeded for ", Ty.className(b)])
         )
     ),
-    (world, s, stack, out, b) => {
-        raw := prerequisites(world, s, Ty.plain(b))?;
-        more := match {
-            (Ty.Conditional(_, _, p, r)) if (Ty.variable(r)) => map(Ty.condition(p, r), raw),
-            (_) => raw,
-        }(b);
-        match {
-            (true) => Ok(Array.append(out, b)),
-            (false) => Array.tryFold(require(world, s, Array.append(stack, b)), out, more),
-        }(comparison(Ty.className(b)) && known(more, b) && Stored.growing(world, Ty.target(b)))
-    },
+    (world, s, stack, out, b) => match {
+        (Err(_)) if (pending(world, s, Ty.plain(b))) => Ok(out.append(b)),
+        (Err(err)) => Err(err),
+        (Ok(raw)) => {
+            more := match {
+                (Ty.Conditional(_, _, p, r)) if (Ty.variable(r)) => map(Ty.condition(p, r), raw),
+                (_) => raw,
+            }(b);
+            match {
+                (true) => Ok(out.append(b)),
+                (false) => tryFold(require(world, s, stack.append(b)), out, more),
+            }(comparison(Ty.className(b)) && known(more, b) && Stored.growing(world, Ty.target(b)))
+        },
+    }(prerequisites(world, s, Ty.plain(b))),
 }
 
 implies :: Ty.Bound -> Ty.Bound -> bool {
@@ -172,16 +213,16 @@ publish :: Array(usize) -> Array(Ty.Bound) -> bool -> Array(Ty.Bound) -> Ty.Boun
     Solve.Error,
     Array(Ty.Bound)
 ) {
-    (_, premises, _, output, b) if (Array.any(x => implies(Ty.plain(x), Ty.plain(b)), premises)) => Ok(
+    (_, premises, _, output, b) if (any(x => implies(Ty.plain(x), Ty.plain(b)), premises)) => Ok(
         output
     ),
-    (params, _, _, _, b) if (
-        Array.any(i => Array.any(x => x == i, params) == false, Ty.variables(Ty.target(b)))
-    ) => Err(Solve.Error("E303", Text.concat(["ambiguous ", Ty.describe(b)]))),
-    (_, premises, true, _, b) if (known(premises, b) == false) => Err(
-        Solve.Error("E303", Text.concat(["missing constraint ", Ty.describe(b)]))
+    (params, _, _, _, b) if (Items.subset(Ty.variables(Ty.target(b)), params) == false) => Err(
+        Solve.Error("E303", concat(["ambiguous ", Ty.describe(b)]))
     ),
-    (_, _, _, out, b) => Ok(Array.append(out, b)),
+    (_, premises, true, _, b) if (known(premises, b) == false) => Err(
+        Solve.Error("E303", concat(["missing constraint ", Ty.describe(b)]))
+    ),
+    (_, _, _, out, b) => Ok(out.append(b)),
 }
 
 pub infer :: Catalog.World -> Solve.Solver -> Ty.Type -> Array(Ty.Bound) -> Array(Ty.Bound) -> bool -> Result(
@@ -189,12 +230,12 @@ pub infer :: Catalog.World -> Solve.Solver -> Ty.Type -> Array(Ty.Bound) -> Arra
     Array(Ty.Bound)
 ) {
     (world, s, sig, declared, required, explicit) => {
-        allowed := Array.tryFold(require(world, s, []), [], map(resolve(s), declared))?;
-        all := Array.tryFold(require(world, s, []), allowed, map(resolve(s), required))?;
+        allowed := tryFold(require(world, s, []), [], map(resolve(s), declared))?;
+        all := tryFold(require(world, s, []), allowed, map(resolve(s), required))?;
         premises := match {
             (true) => allowed,
             (false) => all,
         }(explicit);
-        Array.tryFold(publish(Ty.variables(sig), premises, explicit), [], all)
+        tryFold(publish(variables(sig), premises, explicit), [], all)
     },
 }

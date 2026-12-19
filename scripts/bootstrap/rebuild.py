@@ -102,10 +102,22 @@ def environment(root, work, bindir):
     return env
 
 
+def native_expectations(seed_results):
+    # The reference compiler retains its original wording. Validate its
+    # complete diagnostic before accounting for the deliberate text change.
+    case = seed_results["type-error"]
+    before = "literal 1 cannot inhabit bool"
+    after = "expected bool, found numeric literal 1"
+    message = "type-error.eidos:1:15 [E202] " + before + "\nmain :: () => 1 + true;\n              ^\n"
+    require_equal("seed numeric diagnostic", message, case["stderr"])
+    return {**seed_results, "type-error": {**case, "stderr": message.replace(before, after)}}
+
+
 def prepare(seed, folder):
     folder.mkdir(parents=True, exist_ok=False)
     root = folder / "inputs"
-    target, expected = bundle(seed, root)
+    target, seed_results = bundle(seed, root)
+    expected = native_expectations(seed_results)
     sources(root)
     versions = tools(root)
     (root / "fixtures/effect-error.eidos").write_bytes(b"f :: i32 -> i32 { (x) => trace(x) }\n")
@@ -265,7 +277,9 @@ def behavior(run, expected):
     observed["type-error"] = diagnostic
     path = run.root / "fixtures/effect-error.eidos"
     error = run.call(["check", path, "--offline"], code=1)
-    if error["stdout"] or not error["stderr"].startswith(f"{path}:1:1 [E304]"):
+    message = (f"{path}:1:26 [E304] effects {{IO}} exceed pure function (no effects allowed) in f\n"
+               "f :: i32 -> i32 { (x) => trace(x) }\n                         ^~~~~~~~\n")
+    if error["stdout"] or error["stderr"] != message:
         raise ValueError(f"incorrect effect error: {error}")
     error["stderr"] = error["stderr"].replace(str(path), path.name)
     observed["effect-error"] = error

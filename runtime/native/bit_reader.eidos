@@ -18,7 +18,7 @@ pub take :: Input -> usize ->{IO} Result((i32, usize), usize) {
         match {
             (true) => Err((1, n)),
             (false) => {
-                _ := Ram.putWord(slot, (pos + amount) * 8);
+                Ram.putWord(slot, (pos + amount) * 8);
                 Ok(p + pos)
             },
         }(amount > n - pos)
@@ -42,7 +42,7 @@ pub bits :: Input -> usize ->{IO} Result((i32, usize), usize) {
             (false) => {
                 at := pos / 8;
                 word := read(p + at, bytes - at, 1, 0);
-                _ := Ram.putWord(slot, end);
+                Ram.putWord(slot, end);
                 Ok(word / Deflate.power(pos % 8) % Deflate.power(count))
             },
         }(bytes > n)

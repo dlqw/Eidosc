@@ -1,6 +1,30 @@
 use eidosc::{check, interpret};
 
 #[test]
+fn derived_updates_preserve_fields_and_visibility() {
+    let module = r#"Lib :: module {
+        @derive(Accessors, Updates)
+        pub Key :: opaque union { Key(secret: i32) }
+        pub read :: Key -> i32 { (x) => Key.secret(Key.withSecret(x, 42)) }
+        pub key :: () -> Key { () => Key(11) }
+    }"#;
+    let valid = format!("{module} main :: () => Lib.read(Lib.key());");
+    assert_eq!(interpret(&valid, "main").unwrap().trim(), "42");
+    let hidden = format!("{module} main :: () => Lib.Key.withSecret(Lib.key(), 0);");
+    assert_eq!(check(&hidden).unwrap_err().code, "E401");
+    for (source, code) in [
+        ("@derive(Updates) Flag :: union { On, Off }", "E501"),
+        (
+            "@derive(Updates) Box :: union(a) { Box(value: a) }
+             main :: () => Box.withValue(Box(true), 2);",
+            "E202",
+        ),
+    ] {
+        assert_eq!(check(source).unwrap_err().code, code);
+    }
+}
+
+#[test]
 fn generated_code_keeps_caller_permissions() {
     for (declarations, call) in [
         (

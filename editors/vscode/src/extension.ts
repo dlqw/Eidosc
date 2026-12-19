@@ -14,10 +14,13 @@ function compiler(context: vs.ExtensionContext) {
     if (configured) {
         if (!path.isAbsolute(configured) || !existsSync(configured))
             throw Error('Set eidos.compilerPath to an existing absolute executable path.')
-        return configured
+        return { command: configured, env: undefined }
     }
-    const bundled = context.asAbsolutePath('dist/' + (process.platform === 'win32' ? 'eidosc.exe' : 'eidosc'))
-    return existsSync(bundled) ? bundled : 'eidosc'
+    const sdk = context.asAbsolutePath('dist/sdk')
+    const bundled = path.join(sdk, 'bin', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
+    if (existsSync(bundled))
+        return { command: bundled, env: { EIDOS_SYSROOT: sdk, EIDOS_RUNTIME_ROOT: sdk } }
+    return { command: 'eidosc', env: undefined }
 }
 
 function project(file: string) {
@@ -44,6 +47,7 @@ async function task(context: vs.ExtensionContext, doc: vs.TextDocument, action: 
         )
         if (!choice || !(await Promise.all(dirty.map((d) => d.save()))).every(Boolean)) return
     }
+    const { command, env } = compiler(context)
     const args = [action, target]
     if (action === 'build') {
         const output = await vs.window.showSaveDialog({
@@ -55,12 +59,13 @@ async function task(context: vs.ExtensionContext, doc: vs.TextDocument, action: 
             ),
         })
         if (!output) return
+        if (env) args.push('--standalone')
         args.push('-o', output.fsPath)
     }
     // Empty windows only allow the default terminal directory. The compiler
     // target and native output are absolute paths in both modes.
-    const options = { cwd: vs.workspace.workspaceFolders?.length ? cwd : '${userHome}' }
-    const execution = new vs.ProcessExecution(compiler(context), args, options)
+    const options = { cwd: vs.workspace.workspaceFolders?.length ? cwd : '${userHome}', env }
+    const execution = new vs.ProcessExecution(command, args, options)
     const scope = vs.workspace.getWorkspaceFolder(doc.uri) ?? vs.TaskScope.Workspace
     await vs.tasks.executeTask(
         new vs.Task({ type: 'eidos', action, target }, scope, action, 'Eidos', execution),
@@ -96,10 +101,11 @@ export async function activate(context: vs.ExtensionContext) {
                 client = undefined
                 status.busy = true
                 status.text = 'Starting eidosc'
+                const { command, env } = compiler(context)
                 const server = new LanguageClient(
                     'eidos',
                     'Eidos',
-                    { command: compiler(context), args: ['lsp'] },
+                    { command, args: ['lsp'], options: { env: { ...process.env, ...env } } },
                     {
                         documentSelector: [{ language: 'eidos', scheme: 'file' }],
                         outputChannel: output,

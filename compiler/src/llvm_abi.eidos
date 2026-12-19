@@ -1,3 +1,5 @@
+use Llvm.{emit, line, storage, ty};
+
 // Intrinsic adapters follow the same ownership convention as ordinary
 // functions. A borrowed host argument must be released after the call.
 pub Mode :: union { Owned, ReadOnly, View, Extract }
@@ -23,7 +25,7 @@ pub keys :: Function -> Array(Ty.Type) {
 }
 
 pub input :: Function -> usize -> Ty.Type {
-    (f, i) => Array.get(keys(f), i) orelse Ty.Hole,
+    (f, i) => keys(f).at(i) orelse Ty.Hole,
 }
 
 pub result :: Function -> Ty.Type {
@@ -31,7 +33,7 @@ pub result :: Function -> Ty.Type {
 }
 
 pub repr :: Function -> usize -> Text {
-    (Function(_, _, _, _, _, xs, _, _), i) => Array.get(xs, i) orelse "",
+    (Function(_, _, _, _, _, xs, _, _), i) => xs.at(i) orelse "",
 }
 
 pub out :: Function -> Text {
@@ -58,16 +60,7 @@ pub create :: Llvm.Context -> Text -> Text -> Array(Ty.Type) -> Ty.Type -> Resul
     Function
 ) {
     (ctx, s, key, types, t) => Ok(
-        Function(
-            ctx,
-            s,
-            key,
-            types,
-            t,
-            Array.tryMap(Llvm.ty(ctx, 0), types)?,
-            Llvm.ty(ctx, 0, t)?,
-            Owned
-        )
+        Function(ctx, s, key, types, t, Array.tryMap(ty(ctx, 0), types)?, ty(ctx, 0, t)?, Owned)
     ),
 }
 
@@ -80,7 +73,7 @@ pub withMode :: Mode -> Function -> Function {
 }
 
 pub open :: Function -> Llvm.Code -> Llvm.Code {
-    (f, code) => Llvm.emit(
+    (f, code) => emit(
         code,
         [
             "define internal fastcc ",
@@ -95,7 +88,7 @@ pub open :: Function -> Llvm.Code -> Llvm.Code {
 }
 
 pub ret :: Function -> Llvm.Code -> Text -> Llvm.Code {
-    (f, code, value) => Llvm.line(code, ["ret ", out(f), " ", value]),
+    (f, code, value) => line(code, ["ret ", out(f), " ", value]),
 }
 
 pub release :: Function -> Llvm.Code -> usize -> Result(Ir.Error, Llvm.Code) {
@@ -108,7 +101,7 @@ pub close :: Function -> Llvm.Code -> Text -> Array(usize) -> Result(Ir.Error, L
 }
 
 pub tag :: Function -> Ty.Type -> Text -> Result(Ir.Error, usize) {
-    (f, t, key) => Storage.tag(Llvm.storage(context(f)), 0, t, key),
+    (f, t, key) => Storage.tag(storage(context(f)), 0, t, key),
 }
 
 pub variant :: Function -> Llvm.Code -> Text -> Ty.Type -> Text -> Array(Text) -> Result(
@@ -118,11 +111,11 @@ pub variant :: Function -> Llvm.Code -> Text -> Ty.Type -> Text -> Array(Text) -
     (f, code, dst, t, key, fields) => {
         ctx := context(f);
         index := tag(f, t, key)?;
-        repr := Llvm.ty(ctx, 0, t)?;
+        repr := ty(ctx, 0, t)?;
         match {
             ("ptr") => {
-                payload := Storage.payload(Llvm.storage(ctx), 0, t)?;
-                layout := Llvm.ty(ctx, 0, payload)?;
+                payload := Storage.payload(storage(ctx), 0, t)?;
+                layout := ty(ctx, 0, payload)?;
                 (next, value) := LlvmData.product(
                     Llvm.define(code, LlvmData.witness(t, index), ""),
                     dst,
@@ -151,12 +144,9 @@ pub none :: Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 
 pub optional :: Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
     (f, code, condition, arg) => {
-        start := Llvm.emit(
-            code,
-            ["  br i1 ", condition, ", label %present, label %absent\npresent:\n"]
-        );
+        start := emit(code, ["  br i1 ", condition, ", label %present, label %absent\npresent:\n"]);
         yes := some(f, start, arg)?;
-        none(f, Llvm.emit(yes, ["absent:\n"]))
+        none(f, emit(yes, ["absent:\n"]))
     },
 }
 
@@ -165,13 +155,13 @@ pub ok :: Function -> Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
 }
 
 pub error :: Function -> Ty.Type {
-    (f) => Array.get(Ty.arguments(result(f)), 0) orelse Ty.Hole,
+    (f) => Ty.arguments(result(f)).at(0) orelse Ty.Hole,
 }
 
 pub fail :: Function -> Llvm.Code -> Text -> Text -> Array(Text) -> Result(Ir.Error, Llvm.Code) {
     (f, code, id, key, args) => {
         t := error(f);
-        repr := Llvm.ty(context(f), 0, t)?;
+        repr := ty(context(f), 0, t)?;
         name := Text.concat([id, ".error"]);
         reason := variant(f, code, name, t, key, args)?;
         failed := variant(f, reason, id, result(f), "Err", [Text.concat([repr, " ", name])])?;
@@ -185,15 +175,12 @@ status :: Function -> Text -> (Llvm.Code, Text) -> (usize, Text) -> Result(
 ) {
     (f, value, (code, previous), (i, key)) => {
         n := show(i + 1);
-        check := Llvm.line(code, ["%is", n, " = icmp eq i32 ", value, ", ", n]);
+        check := line(code, ["%is", n, " = icmp eq i32 ", value, ", ", n]);
         selected := Text.concat(["%tag", n]);
         mapped := show(tag(f, error(f), key)?);
         Ok(
             (
-                Llvm.line(
-                    check,
-                    [selected, " = select i1 %is", n, ", i32 ", mapped, ", i32 ", previous]
-                ),
+                line(check, [selected, " = select i1 %is", n, ", i32 ", mapped, ", i32 ", previous]),
                 selected
             )
         )
@@ -203,17 +190,10 @@ status :: Function -> Text -> (Llvm.Code, Text) -> (usize, Text) -> Result(
 pub mapped :: Function -> Llvm.Code -> Text -> Text -> Array(Text) -> Result(Ir.Error, Llvm.Code) {
     (f, code, value, defaultKey, labels) => {
         t := error(f);
-        repr := Llvm.ty(context(f), 0, t)?;
+        repr := ty(context(f), 0, t)?;
         fallback := show(tag(f, t, defaultKey)?);
-        (next, kind) := Array.tryFold(
-            status(f, value),
-            (code, fallback),
-            Array.mapIndexed(fn(i, k) { (i, k) }, labels)
-        )?;
-        reason := Llvm.line(
-            next,
-            ["%error = insertvalue ", repr, " zeroinitializer, i32 ", kind, ", 0"]
-        );
+        (next, kind) := Array.tryFold(status(f, value), (code, fallback), Items.indexed(labels))?;
+        reason := line(next, ["%error = insertvalue ", repr, " zeroinitializer, i32 ", kind, ", 0"]);
         failed := variant(f, reason, "%failed", result(f), "Err", [Text.concat([repr, " %error"])])?;
         Ok(ret(f, failed, "%failed"))
     },

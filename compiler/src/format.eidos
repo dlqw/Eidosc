@@ -20,10 +20,6 @@ Spacing :: union { Spacing(Text, bool, bool, bool, usize) }
 
 Measure :: union { Measure(Array(Piece), List(Open), usize, bool) }
 
-has :: Text -> Array(Text) -> bool {
-    (s, xs) => Array.any(x => x == s, xs),
-}
-
 closing :: Text -> bool {
     (s) => s == ")" || s == "]" || s == "}",
 }
@@ -38,10 +34,13 @@ wordEnd :: Text -> bool {
 
 separate :: Text -> Text -> bool {
     (p, t) if (
-        has(p, ["(", "[", ".", "..", "@", "$"]) || has(t, [")", "]", ",", ";", ":", ".", "?"])
+        contains(p, ["(", "[", ".", "..", "@", "$"]) || contains(
+            t,
+            [")", "]", ",", ";", ":", ".", "?"]
+        )
     ) => false,
     (p, "(") => (
-        (wordEnd(p) && has(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
+        (wordEnd(p) && contains(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
     ) == false,
     ("->", "{") => false,
     ("{", "}") => false,
@@ -49,9 +48,9 @@ separate :: Text -> Text -> bool {
 }
 
 spacing :: Text -> usize -> Spacing -> Spacing {
-    (t, end, Spacing(p, u, b, a, _)) if (Text.startsWith("//", t)) => Spacing(p, u, b, a, end),
+    (t, end, Spacing(p, u, b, a, _)) if (startsWith("//", t)) => Spacing(p, u, b, a, end),
     (t, end, Spacing(p, _, b, _, _)) => {
-        unary := t == "-" && has(
+        unary := t == "-" && contains(
             p,
             [
                 "",
@@ -100,9 +99,7 @@ inside :: List(Open) -> usize -> Text -> bool -> (List(Open), bool) {
     (Nil, _, _, space) => (Nil, space),
     (Cons(Open(o, col, brace, force, effect, attr, arms), tail), i, t, space) => {
         arm := arms || t == "=>";
-        hard := Text.startsWith("//", t) || t == ";" || (
-            t == "," && brace && effect == false && arm
-        );
+        hard := startsWith("//", t) || t == ";" || (t == "," && brace && effect == false && arm);
         pad := space && (effect && (i == o + 1 || t == "}")) == false;
         (Cons(Open(o, col, brace, force || hard, effect, attr, arm), tail), pad)
     },
@@ -131,7 +128,7 @@ finishGroup :: Array(Piece) -> List(Open) -> usize -> Result(Text, Measure) {
 
 measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
     (Measure(parts, stack, col, afterEffect), t, newline, space) => {
-        i := Array.size(parts);
+        i := size(parts);
         (inner, pad) := inside(stack, i, t, space || (afterEffect && t == "("));
         start := match {
             (true) => col + 1,
@@ -141,7 +138,7 @@ measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
         named := before(parts, i, 2) == "@";
         prev := before(parts, i, 1);
         piece := Piece(t, newline, pad && (named && t == "{") == false, None);
-        xs := Array.append(parts, piece);
+        xs := parts.append(piece);
         match {
             (_) if (closing(t)) => finishGroup(xs, inner, next),
             (_) if (t == "(" || t == "[" || t == "{") => {
@@ -150,7 +147,7 @@ measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
                     start,
                     t == "{",
                     prev == "module",
-                    t == "{" && prev == "->",
+                    t == "{" && (prev == "->" || prev == "."),
                     named && t == "(",
                     false
                 );
@@ -176,23 +173,23 @@ Layout :: union { Layout(Array(Text), usize, usize, usize) }
 @tailrec
 indentation :: usize -> Array(u8) -> Text {
     (0, spaces) => Text.fromBytes(spaces) orelse "",
-    (n, spaces) => indentation(n - 1, Array.append(spaces, 32)),
+    (n, spaces) => indentation(n - 1, spaces.append(32)),
 }
 
 emit :: Layout -> Text -> bool -> (Array(Text), usize) {
     (Layout(out, col, indent, breaks), t, space) => {
         (padded, start) := match {
-            (n) if (n > 0 && Array.size(out) > 0) => {
+            (n) if (n > 0 && size(out) > 0) => {
                 lines := match {
                     (1) => "\n",
                     (_) => "\n\n",
                 }(n);
-                (Array.append(Array.append(out, lines), indentation(indent * 4, [])), indent * 4)
+                (out.append(lines).append(indentation(indent * 4, [])), indent * 4)
             },
-            (_) if (space && col > 0) => (Array.append(out, " "), col + 1),
+            (_) if (space && col > 0) => (out.append(" "), col + 1),
             (_) => (out, col),
         }(breaks);
-        (Array.append(padded, t), start + Text.scalarCount(t))
+        (padded.append(t), start + Text.scalarCount(t))
     },
 }
 
@@ -223,7 +220,7 @@ lineEnd :: List((Group, bool)) -> Text -> Text -> bool -> bool -> bool -> bool -
             (Cons((_, b), _)) => (b, false),
         }(stack);
         end := t == ";" || (
-            t == "}" && effect == false && has(
+            t == "}" && effect == false && contains(
                 next,
                 [
                     "(",
@@ -247,6 +244,7 @@ lineEnd :: List((Group, bool)) -> Text -> Text -> bool -> bool -> bool -> bool -
             ) == false
         );
         match {
+            (true) if (end && next == "use") => 1,
             (true) if (end) => 2,
             (_) if (wasAt && directive) => 1,
             (_) if (outer && (t == "," || t == ";" || (attr && decl) || (end && directive))) => 1,
@@ -259,7 +257,7 @@ place :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
     Layout,
     List((Group, bool))
 ) {
-    (_, _, layout, stack, Piece(t, n, _, _)) if (Text.startsWith("//", t)) => (
+    (_, _, layout, stack, Piece(t, n, _, _)) if (startsWith("//", t)) => (
         comment(layout, t, n),
         stack
     ),
@@ -295,7 +293,7 @@ place :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Piece -> (
 render :: Array(Piece) -> usize -> Layout -> List((Group, bool)) -> Text {
     (parts, i, layout, stack) => match {
         (None) => match {
-            (Layout(out, _, _, _)) if (Array.size(out) > 0) => Text.concat(Array.append(out, "\n")),
+            (Layout(out, _, _, _)) if (size(out) > 0) => Text.concat(out.append("\n")),
             (_) => "",
         }(layout),
         (Some(piece)) => {
@@ -338,14 +336,14 @@ tokenText :: Text -> Lexer.Token -> Option(Text) {
 pub source :: Source.Buffer -> Result(Driver.Failure, Text) {
     (Source.Buffer(path, text, bytes, lines)) => {
         src := Source.Buffer(path, text, bytes, lines);
-        _ := validate(src)?;
+        validate(src)?;
         parts := Result.mapError(failure(src), pieces(text, Lexer.withComments(src)?))?;
         output := render(parts, 0, Layout([], 0, 0, 0), Nil);
         formatted := Source.fromText(path, output);
         spellings := Array.filterMap(tokenText(output), Lexer.withComments(formatted)?);
         match {
             (true) => {
-                _ := validate(formatted)?;
+                validate(formatted)?;
                 Ok(output)
             },
             (false) => Err(failure(src, "formatting changed source tokens")),

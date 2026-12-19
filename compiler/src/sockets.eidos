@@ -13,8 +13,8 @@ pub operationName :: Text -> Text {
 }
 
 pub handles :: Text -> bool {
-    (name) => Text.startsWith("Net.", name) && Array.any(
-        x => x == name,
+    (name) => startsWith("Net.", name) && contains(
+        name,
         [
             "Net.withTcp",
             "Net.withListener",
@@ -97,14 +97,14 @@ operation :: Text -> Value.Data -> Value.Data -> Value.Data -> Array(Value.Data)
 pub call :: (Value.Data -> Value.Data ->{IO} Result(Eval.Error, (Eval.State, Value.Data))) -> Eval.Site -> Eval.State -> Text -> Array(
     Value.Data
 ) ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
-    (invoke, site, state, name, args) if (Text.startsWith("Net.with", name)) => {
+    (invoke, site, state, name, args) if (startsWith("Net.with", name)) => {
         a := Value.at(args, 0);
         b := Value.index(Value.at(args, 1));
         c := Value.at(args, 2);
         saved := Async.mutex(None);
         enter := fn(f, handle) {
             result := invoke(f, handle);
-            _ := Async.modify(saved, _ => (Some(result), ()));
+            Async.modify(saved, _ => (Some(result), ()));
             Ok(())
         };
         closed := match {

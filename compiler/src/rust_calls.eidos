@@ -1,13 +1,16 @@
+use RustTypes.{plan, tuple, ty, world};
+use Text.{concat, join};
+
 pub name :: Text -> Text {
     (k) => Text.replace(".", "_", k),
 }
 
 pub target :: RustTypes.Context -> usize -> Ir.Callee -> Result(Ir.Error, Option(Text)) {
     (ctx, at, c) => {
-        p := RustTypes.plan(ctx);
+        p := plan(ctx);
         m := NativePlan.program(p);
         match {
-            (Some(NativePlan.Instance(k, sig, env))) if (Dict.contains(Ir.bodies(m), k)) => Ok(
+            (Some(NativePlan.Instance(k, sig, env))) if (Ir.bodies(m).contains(k)) => Ok(
                 Some(NativePlan.symbol(p, at, NativePlan.Instance(k, sig, env))?)
             ),
             (_) => Ok(None),
@@ -16,7 +19,7 @@ pub target :: RustTypes.Context -> usize -> Ir.Callee -> Result(Ir.Error, Option
 }
 
 pub call :: Text -> Array(Text) -> Text {
-    (label, values) => Text.concat([name(label), "(", Text.join(",", values), ")"]),
+    (label, values) => concat([name(label), "(", join(",", values), ")"]),
 }
 
 pub direct :: RustTypes.Context -> usize -> Ir.Callee -> Array(Text) -> Result(Ir.Error, Text) {
@@ -31,12 +34,12 @@ pub local :: RustTypes.Context -> usize -> Text -> Ty.Type -> Array(Ty.Type) -> 
     Text
 ) {
     (ctx, at, k, sig, all) => {
-        p := RustTypes.plan(ctx);
+        p := plan(ctx);
         inner := Option.toResult(
             Ir.Invalid(at, "missing local function"),
             Dict.get(Ir.bodies(NativePlan.program(p)), k)
         )?;
-        env := Array.take(Array.size(all) - Ir.arity(inner), all);
+        env := Array.take(size(all) - Ir.arity(inner), all);
         NativePlan.symbol(p, at, NativePlan.Instance(k, sig, env))
     },
 }
@@ -44,18 +47,16 @@ pub local :: RustTypes.Context -> usize -> Text -> Ty.Type -> Array(Ty.Type) -> 
 Target :: union { Lambda(Text), Function(Ir.Callee) }
 
 capture :: Array(Text) -> Array(Text) -> Text -> Text {
-    (names, args, body) if (Array.isEmpty(names)) => body,
-    (names, args, body) => Text.concat(
-        ["{let ", RustTypes.tuple(names), "=", RustTypes.tuple(args), ";", body, "}"]
-    ),
+    (names, args, body) if (isEmpty(names)) => body,
+    (names, args, body) => concat(["{let ", tuple(names), "=", tuple(args), ";", body, "}"]),
 }
 
 clone :: Text -> Text {
-    (v) => Text.concat([v, ".clone()"]),
+    (v) => concat([v, ".clone()"]),
 }
 
 param :: usize -> Text {
-    (i) => Text.concat(["p", show(i)]),
+    (i) => concat(["p", show(i)]),
 }
 
 // Each application may be repeated. Only the last parameter can be
@@ -64,14 +65,14 @@ curry :: RustTypes.Context -> usize -> Target -> Array(Text) -> Array(Ty.Type) -
     Ir.Error,
     Text
 ) {
-    (_, _, Lambda(label), args, params) if (Array.isEmpty(params)) => Ok(call(label, args)),
-    (ctx, at, Function(c), args, params) if (Array.isEmpty(params)) => direct(ctx, at, c, args),
+    (_, _, Lambda(label), args, params) if (isEmpty(params)) => Ok(call(label, args)),
+    (ctx, at, Function(c), args, params) if (isEmpty(params)) => direct(ctx, at, c, args),
     (ctx, at, target, args, params) => {
-        head := param(Array.size(args));
-        t := RustTypes.ty(ctx, Array.get(params, 0) orelse Ty.Hole);
-        body := curry(ctx, at, target, Array.append(args, head), Array.drop(1, params))?;
+        head := param(size(args));
+        t := ty(ctx, Array.get(params, 0) orelse Ty.Hole);
+        body := curry(ctx, at, target, args.append(head), Array.drop(1, params))?;
         Ok(
-            Text.concat(
+            concat(
                 ["Fun::new(move |", head, ":", t, "|", capture(args, map(clone, args), body), ")"]
             )
         )
@@ -83,7 +84,7 @@ pub closure :: RustTypes.Context -> usize -> NativePlan.Instance -> Array(Text) 
     Text
 ) {
     (ctx, at, NativePlan.Instance(k, sig, env), args) => {
-        p := RustTypes.plan(ctx);
+        p := plan(ctx);
         label := NativePlan.symbol(p, at, NativePlan.Instance(k, sig, env))?;
         inner := Option.toResult(
             Ir.Invalid(at, "unknown closure"),
@@ -113,15 +114,15 @@ prefix :: RustTypes.Context -> usize -> Text -> Array(Ty.Type) -> Array(Text) ->
             Ok(RustData.value(ctx, t, values))
         },
         (_, Ty.Arrow(x, _, rest)) if (RankPrefix.compact(t)) => {
-            p := param(Array.size(names));
-            body := prefix(ctx, at, k, Array.append(held, x), Array.append(names, p), rest)?;
+            p := param(size(names));
+            body := prefix(ctx, at, k, held.append(x), names.append(p), rest)?;
             Ok(
-                Text.concat(
+                concat(
                     [
                         "Fun::new(move |",
                         p,
                         ":",
-                        RustTypes.ty(ctx, x),
+                        ty(ctx, x),
                         "|",
                         capture(names, map(clone, names), body),
                         ")"
@@ -130,9 +131,9 @@ prefix :: RustTypes.Context -> usize -> Text -> Array(Ty.Type) -> Array(Text) ->
             )
         },
         (_, _) => {
-            (c, n, _) := Dispatch.resolve(RustTypes.world(ctx), at, k, Ty.function(held, t))?;
-            _ := Shape.ensure(at, "invalid polymorphic prefix", n > Array.size(names))?;
-            (params, _, _) := Ty.split(t, n - Array.size(names));
+            (c, n, _) := Dispatch.resolve(world(ctx), at, k, Ty.function(held, t))?;
+            Shape.ensure(at, "invalid polymorphic prefix", n > size(names))?;
+            (params, _, _) := Ty.split(t, n - size(names));
             curry(ctx, at, Function(c), names, params)
         },
     }(Adapters.fields(t), t),
@@ -141,13 +142,13 @@ prefix :: RustTypes.Context -> usize -> Text -> Array(Ty.Type) -> Array(Text) ->
 pub partial :: RustTypes.Context -> usize -> Ir.Callee -> Array(Text) -> Result(Ir.Error, Text) {
     (ctx, at, Ir.Callee(k, sig, mode), args) => {
         names := Array.mapIndexed(fn(i, _) { param(i) }, args);
-        (held, t, _) := Ty.split(sig, Array.size(args));
+        (held, t, _) := Ty.split(sig, size(args));
         body := match {
             (true) => prefix(ctx, at, k, held, names, t),
             (false) => {
-                (_, n, _) := Dispatch.resolve(RustTypes.world(ctx), at, k, sig)?;
-                _ := Shape.ensure(at, "invalid captured argument count", n >= Array.size(args))?;
-                (params, _, _) := Ty.split(t, n - Array.size(args));
+                (_, n, _) := Dispatch.resolve(world(ctx), at, k, sig)?;
+                Shape.ensure(at, "invalid captured argument count", n >= size(args))?;
+                (params, _, _) := Ty.split(t, n - size(args));
                 curry(ctx, at, Function(Ir.Callee(k, sig, mode)), names, params)
             },
         }(RankPrefix.compact(sig))?;
@@ -162,10 +163,10 @@ pub pack :: RustTypes.Context -> usize -> Ty.Type -> Ir.Dictionary -> Text -> Re
                 ((k, c)) => {
                     invoke := partial(ctx, at, c, ["receiver.clone()"])?;
                     Ok(
-                        Text.concat(
+                        concat(
                             [
                                 "m_",
-                                RustTypes.last(k),
+                                Names.leaf(k),
                                 ":{let receiver=item.clone();Fun::new(move |()|",
                                 invoke,
                                 ")}"
@@ -177,14 +178,14 @@ pub pack :: RustTypes.Context -> usize -> Ty.Type -> Ir.Dictionary -> Text -> Re
             slots
         )?;
         Ok(
-            Text.concat(
+            concat(
                 [
                     "{let item=",
                     value,
                     ";",
-                    RustTypes.ty(ctx, t),
+                    ty(ctx, t),
                     "{receiver:Arc::new(item.clone()),",
-                    Text.join(",", methods),
+                    join(",", methods),
                     "}}"
                 ]
             )

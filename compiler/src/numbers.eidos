@@ -1,3 +1,5 @@
+use Text.{byteLength, concat, replace, slice, split};
+
 // Delay defaulting until all uses of a literal have constrained its type.
 pub Literal :: union { Literal(Tree.Node, Ty.Type) }
 
@@ -6,7 +8,7 @@ pub floating :: Text -> bool {
 }
 
 pub fixed :: Text -> Option(Ty.Type) {
-    (s) if (Text.startsWith("\"", s)) => Some(Ty.Name("Text")),
+    (s) if (startsWith("\"", s)) => Some(Ty.Name("Text")),
     ("true") => Some(Ty.Name("bool")),
     ("false") => Some(Ty.Name("bool")),
     (_) => None,
@@ -26,16 +28,16 @@ pub power :: i32 -> BigInt.BigInt {
 
 integer :: Text -> Text -> bool {
     (s, name) => {
-        signed := Text.startsWith("i", name) || name == "Int";
+        signed := startsWith("i", name) || name == "Int";
         bits := match {
             ("Int") => 1,
             ("UInt") => 1,
             ("usize") => 64,
             ("isize") => 64,
-            (_) => parseInt(Text.slice(name, 1, Text.byteLength(name)) orelse "") orelse 0,
+            (_) => parseInt(slice(name, 1, byteLength(name)) orelse "") orelse 0,
         }(name);
         match {
-            (_) if (bits < 1 || bits > 65535 || (signed == false && Text.startsWith("-", s))) => false,
+            (_) if (bits < 1 || bits > 65535 || (signed == false && startsWith("-", s))) => false,
             (Err(_)) => false,
             (Ok(n)) => {
                 width := match {
@@ -50,18 +52,14 @@ integer :: Text -> Text -> bool {
                         cmp := BigInt.compare(BigInt.abs(n), power(width));
                         cmp < 0 || (cmp == 0 && signed && BigInt.isNegative(n))
                     },
-                }(Int.wrapCast(Text.byteLength(s)) < width / 4)
+                }(Int.wrapCast(byteLength(s)) < width / 4)
             },
         }(BigInt.parse(s))
     },
 }
 
 magnitude :: Text -> Text {
-    (s) if (Text.startsWith("-", s) || Text.startsWith("+", s)) => Text.slice(
-        s,
-        1,
-        Text.byteLength(s)
-    ) orelse "",
+    (s) if (startsWith("-", s) || startsWith("+", s)) => slice(s, 1, byteLength(s)) orelse "",
     (s) => s,
 }
 
@@ -70,7 +68,7 @@ exponent :: Text -> i64 {
         sign: i64 = match {
             (true) => -1,
             (false) => 1,
-        }(Text.startsWith("-", s));
+        }(startsWith("-", s));
         amount: i64 = Result.unwrapOr(9223372036854775807, Int.parse(magnitude(s)));
         sign * amount
     },
@@ -80,38 +78,35 @@ exponent :: Text -> i64 {
 // the largest finite value and the next power of two.
 finite :: Text -> Text -> bool {
     (s, name) => {
-        parts := Text.split("e", Text.replace("E", "e", magnitude(s)));
-        scale := exponent(Array.get(parts, 1) orelse "0");
-        mantissa := Array.get(parts, 0) orelse "";
-        left := Array.get(Text.split(".", mantissa), 0) orelse "";
-        digits := Text.bytes(Text.replace(".", "", mantissa));
+        parts := split("e", replace("E", "e", magnitude(s)));
+        scale := exponent(parts.at(1) orelse "0");
+        mantissa := parts.at(0) orelse "";
+        left := split(".", mantissa).at(0) orelse "";
+        digits := Text.bytes(replace(".", "", mantissa));
         significant := Array.dropWhile(c => c == 48, digits);
-        zeros := Array.size(digits) - Array.size(significant);
-        offset: i64 = Int.wrapCast(Text.byteLength(left)) - Int.wrapCast(zeros);
+        zeros := size(digits) - size(significant);
+        offset: i64 = Int.wrapCast(byteLength(left)) - Int.wrapCast(zeros);
         (width, top, step) := match {
             ("f32") => (39, 128, 103),
             (_) => (309, 1024, 970),
         }(name);
         match {
-            (_) if (Array.isEmpty(significant) || scale < width - offset) => true,
+            (_) if (isEmpty(significant) || scale < width - offset) => true,
             (_) if (scale > width - offset) => false,
             (_) => {
                 midpoint := BigInt.toText(BigInt.subtract(power(top), power(step)));
-                n := Text.byteLength(midpoint);
+                n := byteLength(midpoint);
                 prefix := Text.fromBytes(Array.take(n, significant)) orelse "";
-                padding := map(
-                    _ => "0",
-                    range(Int.wrapCast(Text.byteLength(prefix)), Int.wrapCast(n))
-                );
-                Text.concat(Array.append([prefix], Text.concat(padding))) < midpoint
+                padding := map(_ => "0", range(Int.wrapCast(byteLength(prefix)), Int.wrapCast(n)));
+                concat(Array.append([prefix], concat(padding))) < midpoint
             },
         }(())
     },
 }
 
 pub valid :: Text -> Ty.Type -> bool {
-    (s, t) if (Constraints.integer(t)) => integer(s, Ty.root(t)),
-    (s, t) if (Constraints.floating(t)) => finite(s, Ty.root(t)),
+    (s, t) if (Constraints.integer(t)) => integer(s, root(t)),
+    (s, t) if (Constraints.floating(t)) => finite(s, root(t)),
     (_, _) => false,
 }
 
@@ -133,7 +128,7 @@ pub finish :: Library.Decl -> Solve.Solver -> Literal -> Result(Driver.Failure, 
                     d,
                     node,
                     "E202",
-                    Text.concat(["literal ", text, " cannot inhabit ", Ty.render(target)])
+                    concat(["expected ", Ty.diagnostic(target), ", found numeric literal ", text])
                 )
             ),
             (true) => Result.mapError(

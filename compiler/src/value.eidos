@@ -103,8 +103,8 @@ escape :: u8 -> u8 {
 decode :: Array(u8) -> usize -> Array(u8) -> Array(u8) {
     (xs, i, out) if (i + 1 >= Array.size(xs)) => out,
     (xs, i, out) => match {
-        (92) => decode(xs, i + 2, Array.append(out, escape(Array.get(xs, i + 1) orelse 0))),
-        (c) => decode(xs, i + 1, Array.append(out, c)),
+        (92) => decode(xs, i + 2, out.append(escape(Array.get(xs, i + 1) orelse 0))),
+        (c) => decode(xs, i + 1, out.append(c)),
     }(Array.get(xs, i) orelse 0),
 }
 

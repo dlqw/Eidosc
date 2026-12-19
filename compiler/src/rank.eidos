@@ -11,7 +11,7 @@ append :: State -> Ir.Instruction -> State {
 
 fresh :: State -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> (State, Ir.Operand) {
     (State(types, ops), at, t, op, args) => {
-        id := Array.size(types);
+        id := size(types);
         inst := Ir.Instruction(at, id, op, args, false);
         (State(Array.append(types, t), Array.append(ops, inst)), Ir.Take(id))
     },
@@ -31,7 +31,7 @@ select :: Context -> usize -> State -> Ir.Operand -> Ty.Type -> Result(
                     match {
                         ((_, x)) => Adapters.slotKey(t, x) == key,
                     },
-                    Array.mapIndexed(fn(i, x) { (i, x) }, slots)
+                    Items.indexed(slots)
                 );
                 (i, _) := Option.toResult(
                     Ir.Invalid(
@@ -80,9 +80,9 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
     (Context(m, _, _), at, _, Ir.Partial(Ir.Callee(name, sig, Ir.Ordinary)), args, state, t) if (
         RankPrefix.compact(t)
     ) => {
-        (held, _, _) := Ty.split(sig, Array.size(args));
+        (held, _, _) := Ty.split(sig, size(args));
         combined := Ty.function(held, t);
-        _ := RankPrefix.check(Ir.world(m), at, name, combined)?;
+        RankPrefix.check(Ir.world(m), at, name, combined)?;
         Ok(fresh(state, at, t, Ir.Partial(Ir.Callee(name, combined, Ir.Ordinary)), args))
     },
     (_, at, _, _, _, _, t) if (RankPrefix.compact(t)) => Err(
@@ -100,8 +100,8 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
         // The operands have already been evaluated. Generalization only
         // applies to pure calls, which can be specialized per result type.
         resolved := RankNeeds.parent(at, sig, source, t)?;
-        (_, _, effects) := Ty.split(resolved, Array.size(args));
-        _ := Shape.ensure(at, "cannot duplicate an effectful call", effects == Ty.pure())?;
+        (_, _, effects) := Ty.split(resolved, size(args));
+        Shape.ensure(at, "cannot duplicate an effectful call", effects == Ty.pure())?;
         (next, values) := Array.tryFold(adaptField(ctx, at, source, t), (state, []), args)?;
         Ok(fresh(next, at, t, Ir.Direct(Ir.Callee(name, resolved, mode)), values))
     },
@@ -150,9 +150,9 @@ table :: Context -> State -> Ir.Instruction -> Result(Ir.Error, State) {
             (Ir.Apply, Some(slots)) => {
                 src := Ir.ty(b, Llvm.arg(args, 0));
                 match {
-                    (Some(candidate)) if (
-                        Array.any(x => candidate == x, RankNeeds.entries(needs, src))
-                    ) => Some(candidate),
+                    (Some(candidate)) if (contains(candidate, RankNeeds.entries(needs, src))) => Some(
+                        candidate
+                    ),
                     (_) => None,
                 }(RankPrefix.entry(src, slots))
             },
@@ -223,13 +223,12 @@ pub lower :: bool -> Ir.Module -> Adapters.Table -> Ir.Body -> Result(
     (Adapters.Table, Ir.Body)
 ) {
     (_, _, table, b) if (Array.any(needed, TailCalls.code(b)) == false) => Ok((table, b)),
-    (compact, m, shared, Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names)) => {
-        b := Ir.Body(at, sig, n, out, ts, bs, schemes, tails, names);
+    (compact, m, shared, b) => {
         needs := RankNeeds.analyze(compact, b, shared)?;
         ctx := Context(m, b, needs);
-        start := map(physical(needs), ts);
-        (types, blocks) := Array.tryFold(block(ctx), (start, []), bs)?;
-        rewritten := Ir.Body(at, sig, n, out, types, blocks, schemes, tails, names);
+        start := map(physical(needs), Ir.types(b));
+        (types, blocks) := Array.tryFold(block(ctx), (start, []), Ir.blocks(b))?;
+        rewritten := Ir.withTypesAndBlocks(b, types, blocks);
         Ok((RankNeeds.shared(needs), Ownership.schedule(rewritten)?))
     },
 }

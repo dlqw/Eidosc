@@ -4,7 +4,7 @@
 pub addText :: Array(u8) -> Text -> Array(u8) {
     (input, s) => {
         length: u64 = Int.wrapCast(Text.byteLength(s));
-        fold(Array.append, fold(Array.append, input, Int.toBytesLE(length)), Text.bytes(s))
+        Items.concat(Items.concat(input, Int.toBytesLE(length)), Text.bytes(s))
     },
 }
 
@@ -27,7 +27,7 @@ mix :: u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) {
 }
 
 getWord :: Array(u32) -> usize -> u32 {
-    (xs, i) => Array.get(xs, i) orelse 0,
+    (xs, i) => xs.at(i) orelse 0,
 }
 
 round :: Array(u32) -> Array(u32) -> Array(u32) {
@@ -109,12 +109,12 @@ compress :: Array(u32) -> Array(u32) -> usize -> usize -> u32 -> Array(u32) {
             Int.wrapCast(size),
             flags
         ];
-        rounds(fold(Array.append, cv, tail), block, 7)
+        rounds(Items.concat(cv, tail), block, 7)
     },
 }
 
 byte :: Array(u8) -> usize -> u32 {
-    (xs, i) => Int.wrapCast(Array.get(xs, i) orelse 0),
+    (xs, i) => Int.wrapCast(xs.at(i) orelse 0),
 }
 
 load :: Array(u8) -> usize -> usize -> u32 {
@@ -160,7 +160,7 @@ subtree :: Array(u8) -> usize -> usize -> u32 -> Array(u32) {
         n := split(size, 1024);
         left := subtree(xs, pos, n, 0);
         right := subtree(xs, pos + n, size - n, 0);
-        compress(iv(), fold(Array.append, left, right), 0, 64, 4 + root)
+        compress(iv(), Items.concat(left, right), 0, 64, 4 + root)
     },
 }
 
@@ -171,7 +171,7 @@ pub hash :: Array(u8) -> Array(u8) {
 pub hex :: Array(u8) -> Text {
     (bytes) => {
         digits := Text.bytes("0123456789abcdef");
-        digit := fn(index) { Array.get(digits, Int.wrapCast(index)) orelse 0 };
+        digit := fn(index) { digits.at(Int.wrapCast(index)) orelse 0 };
         encoded := Array.flatMap(c => [digit(c / 16), digit(c % 16)], bytes);
         Text.fromBytes(encoded) orelse ""
     },

@@ -11,9 +11,11 @@
 
 **Eidos is a statically typed functional programming language.** You can run Eidos programs with the interpreter or compile them to native executables through LLVM.
 
-This repository contains the [compiler written in Eidos](compiler), [native runtime](runtime/native), [seed compiler](src), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
+This repository contains the [self-hosted Eidos compiler](compiler), [native runtime](runtime/native), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
 
 Once you have a standalone Eidos compiler, you can [rebuild the runtime and compiler](docs/en/compiler.md#rebuild-with-eidos) with LLVM and LLD. The rebuild needs neither a Rust toolchain nor a C runtime for Eidos.
+
+**The [Rust seed compiler](src/main.rs) is deprecated.** It remains available for historical builds and compatibility checks. New language work belongs in [compiler/src](compiler/src). The optional [Rust source backend](compiler/src/rust_driver.eidos) remains available.
 
 ## Language features
 
@@ -63,4 +65,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.1.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.2.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

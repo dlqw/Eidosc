@@ -1,3 +1,5 @@
+use Tree.value;
+
 // A closed list of platform primitives that never allocate through the
 // Eidos heap. A user annotation alone cannot exempt a foreign call from
 // @noalloc. Signatures include the unsafe FFI effect even inside a host.
@@ -32,7 +34,7 @@ pub signature :: Text -> Option(Text) {
 
 pub intrinsic :: Text -> bool {
     (s) => (
-        Text.startsWith("eidos_atomic_", s) || Text.startsWith("eidos_volatile_", s) || Text.startsWith(
+        startsWith("eidos_atomic_", s) || startsWith("eidos_volatile_", s) || Text.startsWith(
             "eidos_bits_",
             s
         )
@@ -49,10 +51,10 @@ pub validate :: Tree.Node -> Ty.Type -> Result(Text, ()) {
         (true) => Ok(()),
         (false) => Err("platform services require a private runtime import with a known signature"),
     }(
-        Tree.form(node) == Tree.Foreign && Library.has(Tree.Public, node) == false && Array.isEmpty(
+        form(node) == Tree.Foreign && Library.has(Tree.Public, node) == false && isEmpty(
             Boundary.args(node, "platform")
-        ) && Array.size(filter(x => Tree.form(x) == Tree.Attribute, Tree.parts(node))) == 1 && signature(
-            Tree.value(node)
-        ) == Some(Ty.render(t))
+        ) && size(Tree.childrenOf(Tree.Attribute, node)) == 1 && signature(value(node)) == Some(
+            Ty.render(t)
+        )
     ),
 }

@@ -11,7 +11,7 @@ key :: usize -> usize -> usize ->{IO} bool {
                 (_) if (b >= 65 && b <= 90) => b + 32,
                 (_) => b,
             }(b);
-            _ := Ram.putByte(out, v);
+            Ram.putByte(out, v);
             key(p + 1, n - 1, out + 1)
         },
     }(Ram.byte(p)),

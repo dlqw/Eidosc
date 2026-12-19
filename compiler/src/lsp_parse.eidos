@@ -28,12 +28,8 @@ pub recover :: Source.Buffer -> Syntax {
         cursor := Tree.cursor(src, Result.unwrapOr([], Lexer.tokenize(src, true)));
         (repaired, faults) := Recovery.prepare(src, cursor);
         match {
-            (Ok(node)) => Syntax(
-                raw(cursor),
-                node,
-                fold(Array.append, faults, Recovery.errors(node))
-            ),
-            (Err(fault)) => Syntax(raw(cursor), Recovery.issue(fault), Array.append(faults, fault)),
+            (Ok(node)) => Syntax(raw(cursor), node, Items.concat(faults, Recovery.errors(node))),
+            (Err(fault)) => Syntax(raw(cursor), Recovery.issue(fault), faults.append(fault)),
         }(DeclSyntax.file(repaired))
     },
 }
@@ -54,48 +50,24 @@ pub get :: Array(Tree.Word) -> usize -> Text {
     (words, i) => Option.map(value, Array.get(words, i)) orelse "",
 }
 
-pub name :: u8 -> bool {
-    (b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57),
-}
-
-@tailrec
-pub wordEnd :: Array(u8) -> usize -> usize {
-    (bytes, i) => match {
-        (Some(b)) if (name(b)) => wordEnd(bytes, i + 1),
-        (_) => i,
-    }(Array.get(bytes, i)),
-}
-
 @tailrec
 pub pathEnd :: Array(u8) -> usize -> usize {
     (bytes, i) => {
-        last := wordEnd(bytes, i);
+        last := Source.wordEnd(bytes, i);
         b := Array.get(bytes, i) orelse 0;
         match {
             (true) => pathEnd(bytes, last + 1),
             (false) => last,
         }(
-            last > i && b >= 65 && b <= 90 && Array.get(bytes, last) == Some(46) && name(
+            last > i && b >= 65 && b <= 90 && Array.get(bytes, last) == Some(46) && Source.wordByte(
                 Array.get(bytes, last + 1) orelse 0
             )
         )
     },
 }
 
-@tailrec
-search :: Array(Tree.Word) -> usize -> usize -> usize -> usize {
-    (_, _, lo, hi) if (lo >= hi) => lo,
-    (words, at, lo, hi) => {
-        mid := lo + (hi - lo) / 2;
-        match {
-            (Some(token)) if (start(token) < at) => search(words, at, mid + 1, hi),
-            (_) => search(words, at, lo, mid),
-        }(Array.get(words, mid))
-    },
-}
-
 pub seek :: Array(Tree.Word) -> usize -> usize {
-    (words, at) => search(words, at, 0, Array.size(words)),
+    (words, at) => Array.partitionPoint(w => start(w) < at, words),
 }
 
 @tailrec
@@ -124,5 +96,5 @@ pub anchor :: Array(Tree.Word) -> Tree.Node -> usize {
             )
         },
         (_) => Tree.start(node),
-    }(Tree.form(node)),
+    }(form(node)),
 }

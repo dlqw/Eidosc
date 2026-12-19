@@ -1,11 +1,11 @@
 # Macros and compile-time evaluation
 
-Eidos checks and runs pure macro functions in a separate compile-time environment. Try the [syntax example](../../examples/syntax.eidos) from the repository root. Use `expand` to inspect what the compiler generates, then compare interpreted and native execution.
+Eidos checks and runs pure macro functions in a separate compile-time environment. Set up the [standalone compiler](compiler.md#run-a-source-file) and try the [syntax example](../../examples/syntax.eidos) from the repository root. Use `expand` to inspect what the compiler generates, then compare interpreted and native execution.
 
 ```powershell
-cargo run --locked -- expand examples/syntax.eidos
-cargo run --locked -- interpret examples/syntax.eidos
-cargo run --locked -- run examples/syntax.eidos
+& $compiler expand examples/syntax.eidos
+& $compiler interpret examples/syntax.eidos
+& $compiler run examples/syntax.eidos --standalone
 ```
 
 Both runs print these two lines.
@@ -20,20 +20,35 @@ Both runs print these two lines.
 In the [staged example](../../examples/staged.eidos), one function runs at two different stages.
 
 ```powershell
-cargo run --locked -- expand examples/staged.eidos
-cargo run --locked -- interpret examples/staged.eidos
-cargo run --locked -- run examples/staged.eidos
+& $compiler expand examples/staged.eidos
+& $compiler interpret examples/staged.eidos
+& $compiler run examples/staged.eidos --standalone
 ```
 
 The compiler checks `addOne` and `adjust`, expands `@adjust(scale(20))` into `scale(20) + 1` in `fixed` and checks `scale`. Expanding `@fixed(trace(1))` computes an offset of 41. At runtime the program logs `1` once, then prints `(42, 6)`. The second value comes from `scale(3)`.
 
 A pure helper can run in a macro and in ordinary code. For a closed expression such as `@eval(6 * 7)`, the compiler evaluates the expression and embeds its value directly. Calls that need runtime input or effects cannot run inside `@eval`.
 
-Ordinary helpers may be mutually recursive. If checking macro `m` requires `helper` and checking `helper` requires expansion of `@m`, the compiler reports `E502` with the cycle `m -> helper -> m`.
+Ordinary helpers may be mutually recursive. If checking macro `m` requires `helper` and checking `helper` requires expansion of `@m`, the [scheduler](../../compiler/src/schedule.eidos) reports `E502`.
 
 ## Protocol dispatch at compile time
 
-The [evaluator](../../src/eval/execute.rs) runs checked intermediate code. Macros, `@eval` and interpreted programs share argument passing and dispatch semantics. The compiler restricts effects and computational cost during expansion.
+The [self-hosted evaluator](../../compiler/src/machine.eidos) runs checked intermediate code. Macros, `@eval` and interpreted programs share argument passing and dispatch semantics. The compiler restricts effects and computational cost during expansion.
+
+The [dependency analysis](../../compiler/src/execution.eidos) follows references from prepared macro functions and their helpers to the library bodies needed at this stage. Generic and dynamic calls can choose an implementation during evaluation, so the compiler retains every implementation of a referenced protocol. A pending typed macro can introduce new calls during inference. In that case the compiler includes the complete set of bodies for that stage.
+
+Within a single compilation, later layers share the type and instance environment and reuse verified functions and lifted closures. The [scheduler](../../compiler/src/schedule.eidos) can also pass verified standard library functions to the local macro stage. It rechecks them if library resolution changes, the project overrides arithmetic, or the project declares protocols or instances. The [constant evaluator](../../compiler/src/constants.eidos) lowers the combined dependencies of all `@eval` sites once. The full program check still validates runtime functions outside that set.
+
+Run these commands at the repository root. The [bootstrap test](../../tests/support/macros.eidos) re-expands the standard macros and compares syntax trees, signatures and IR with a fresh compilation.
+
+```powershell
+& $compiler check examples/readings.eidos --offline --timings
+python -B scripts/bootstrap/test_maintenance.py $compiler -v Maintenance.test_standard_macro_bootstrap Maintenance.test_execution_dependencies
+```
+
+The `expand library=` line breaks down `check expand` in nanoseconds. It includes standard macro preparation, project macro preparation and reflection, and expansion of syntax macros and derived declarations. The `bodies` count includes lifted closures. The `inherited` count includes each verified function passed to the local stage once, together with its closures. It is zero when no local stage is needed or the compiler must recheck the library. Sum only the `check` lines for the total. Typed calls during program inference and constant evaluation contribute to `solve`.
+
+### Historical protocol analysis in the Rust compiler
 
 The [protocol tests](../../tests/macros.rs) define `Measure` for integers and booleans. A generic call to `measure(41)` selects the integer implementation. The boolean method can still depend on the macro. The [analyzer](../../src/expand/dependencies/methods.rs) tracks dependencies by method and type, so only a cycle through a required method blocks expansion.
 
@@ -49,19 +64,12 @@ answer :: macro Syntax(Expr) -> Syntax(Expr) {
 
 The [callback analysis](../../src/expand/dependencies/methods/flow/callbacks.rs) associates the two calls through `apply` with `first` and `second` respectively. It tracks positions in array literals and considers callbacks in maps, filters and folds. After a filter, every surviving element may move. Unknown indices, indirect calls and unbounded recursive shapes can add conservative dependencies.
 
-The [bootstrap test](../../src/expand/hygiene/schedule/bootstrap.rs) builds the [syntax macros](../../stdlib/syntax.eidos) and [derivers](../../stdlib/derive.eidos) from the core and prelude, then uses them to re-expand the originals. It compares function bodies, signatures and IR.
-
-```powershell
-cargo test --locked --lib checked_library_rebuilds_its_own_sources
-cargo test --locked --test macros --test project
-```
-
 ## Names in reflection
 
 In the [reflection example](../../examples/reflection.eidos) a user constructor named `Constructor` belongs to `Reading`. A macro can still match `Reflection.Constructor`. Derivers retain their own references to reflection types.
 
 ```powershell
-cargo run --locked -- run examples/reflection.eidos
+& $compiler run examples/reflection.eidos --standalone
 ```
 
 The result is `(Constructor(42), 7, Raw(Expr(5)), Declaration)`. Reflection constructs `Constructor(41)` at compile time. The derived `map` increments its payload at runtime.
@@ -100,8 +108,8 @@ The example's `@pair` ignores separators inside `@do`. The [sequential binding m
 Inspect the expansion of the [comprehension example](../../examples/comprehensions.eidos).
 
 ```powershell
-cargo run --locked -- expand examples/comprehensions.eidos
-cargo run --locked -- run examples/comprehensions.eidos
+& $compiler expand examples/comprehensions.eidos
+& $compiler run examples/comprehensions.eidos --standalone
 ```
 
 The first two lines come from `trace`. The last line is the result.
@@ -127,8 +135,8 @@ The [native backend](../../src/llvm/update.rs) copies a shared array on append a
 Run the [declaration macro example](../../examples/derive.eidos).
 
 ```powershell
-cargo run --locked -- expand examples/derive.eidos
-cargo run --locked -- run examples/derive.eidos
+& $compiler expand examples/derive.eidos
+& $compiler run examples/derive.eidos --standalone
 ```
 
 The result shows the generated label and mapped packet.
@@ -155,6 +163,28 @@ In `Visit(a)`, the field `(a -> i32) -> i32` reverses variance twice. Given `g` 
 | `Syntax.failField(site, message)` | Report a diagnostic on a field. |
 
 Outside the defining module, an opaque type exposes its name and kind only. Reflection cannot reveal hidden constructors.
+
+## Updating records
+
+Use `with` to update named fields of a single-constructor type. It requires no derivations. The [record update tests](../../tests/fixtures/record_updates.eidos) cover generic fields, chaining and early returns. This example returns `(11, 42, 21, 7, 9)`.
+
+```eidos
+@derive(Accessors, Updates)
+Point :: union { Point(x: i32, y: i32) }
+
+main :: () {
+    original := Point(11, 42);
+    moved := original with { y = 7, x = 21 };
+    last := Point.withY(moved, 9);
+    (Point.x(original), Point.y(original), Point.x(moved), Point.y(moved), Point.y(last))
+}
+```
+
+The [compiler](../../compiler/src/record_update.eidos) evaluates the original record once, then evaluates each replacement once in source order. An early return from `?` skips later replacements. One constructor call assembles the fields in declaration order. The input and all untouched fields retain their values.
+
+For a reusable pure function, [derive](../../stdlib/derive.eidos) `Updates`. Each function takes the original record followed by the replacement. Unnamed fields get names such as `withField0`. Only the declaring module can update an opaque representation or call its derived update functions.
+
+Empty or duplicate assignments produce `E001`. An unknown field or multiple constructors produce `E101`. The result must retain the input type (`E202`). Access violations produce `E401`. Deriving `Updates` on a type with multiple constructors produces `E501`.
 
 ## Accessors and JSON
 

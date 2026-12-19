@@ -56,20 +56,20 @@ identity :: LspFile.File -> (Text, Text, usize) {
         (Project.Unit(prefix, _, _, _, _)) => (
             LspFile.name(file),
             prefix,
-            Array.size(LspFile.words(file))
+            size(LspFile.words(file))
         ),
     }(LspFile.unit(file)),
 }
 
-compare :: LspSymbols.Index -> LspSymbols.Index -> () -> (LspFile.File, LspFile.File) -> Result(
+compare :: LspSymbols.Index -> LspSymbols.Index -> ((), LspFile.File, LspFile.File) -> Result(
     Text,
     ()
 ) {
-    (before, after, (), (left, right)) if (identity(left) == identity(right)) => {
+    (before, after, ((), left, right)) if (identity(left) == identity(right)) => {
         _ := Array.tryFold(token(before, after, left, right), 0, LspFile.words(left))?;
         Ok(())
     },
-    (_, _, _, _) => Err("rename would change source structure"),
+    (_, _, _) => Err("rename would change source structure"),
 }
 
 check :: LspSymbols.Index -> Editor.Snapshot -> Array(Project.Unit) ->{IO} Result(Text, ()) {
@@ -80,7 +80,7 @@ check :: LspSymbols.Index -> Editor.Snapshot -> Array(Project.Unit) ->{IO} Resul
         result := Result.mapError(Driver.describe, Editor.analyze(project))?;
         files := Array.mapIndexed(LspFile.index, units);
         after := LspSymbols.build(LspAnalysis.load(Editor.Snapshot(project, Ok(result)), files)?);
-        Array.tryFold(compare(before, after), (), Array.zip(Navigation.files(before), files))
+        Array.tryFold2(compare(before, after), (), Navigation.files(before), files)
     },
 }
 
@@ -118,7 +118,7 @@ editable :: LspSymbols.Index -> LspSymbols.Symbol -> Option((usize, usize)) {
         (n, at) := LspSymbols.site(symbol)?;
         files := Navigation.files(idx);
         file := Array.get(files, n)?;
-        shared := Array.size(filter(x => LspFile.name(x) == LspFile.name(file), files)) > 1;
+        shared := size(filter(x => LspFile.name(x) == LspFile.name(file), files)) > 1;
         match {
             (true) => Some((n, at)),
             (false) => None,
@@ -140,9 +140,7 @@ rewrite :: Text -> Text -> Text -> (usize, Array(Text)) -> usize -> Result(
     (s, old, name, (i, xs), at) => {
         end := at + Text.byteLength(old);
         match {
-            (true) => Ok(
-                (end, Array.append(Array.append(xs, Text.slice(s, i, at) orelse ""), name))
-            ),
+            (true) => Ok((end, xs.append(Text.slice(s, i, at) orelse "").append(name))),
             (false) => Err("rename would change source structure"),
         }(at >= i && Text.slice(s, at, end) == Some(old))
     },
@@ -159,10 +157,10 @@ plan :: Dict.Map(usize, Array(usize)) -> Text -> Text -> Plan -> LspFile.File ->
         s := LspText.text(doc);
         sites := Dict.get(positions, LspFile.number(file)) orelse [];
         (i, pieces) := Array.tryFold(rewrite(s, old, name), (0, []), sites)?;
-        value := Text.concat(Array.append(pieces, Text.slice(s, i, Text.byteLength(s)) orelse ""));
+        value := Text.concat(pieces.append(Text.slice(s, i, Text.byteLength(s)) orelse ""));
         previous := Dict.get(buffers, path);
         match {
-            (_) if (Array.isEmpty(sites) == false && LspFile.owner(file) != "") => Err(
+            (_) if (isEmpty(sites) == false && LspFile.owner(file) != "") => Err(
                 "rename would change a dependency"
             ),
             (Some(other)) if (other != value) => Err(
@@ -184,8 +182,8 @@ plan :: Dict.Map(usize, Array(usize)) -> Text -> Text -> Plan -> LspFile.File ->
                         (path, Rpc.array(map(edit(old, name, doc), sites)))
                     ),
                     (false) => edits,
-                }(previous == None && Array.isEmpty(sites) == false);
-                Ok(Plan(Dict.insert(buffers, path, value), Array.append(units, next), changes))
+                }(previous == None && isEmpty(sites) == false);
+                Ok(Plan(Dict.insert(buffers, path, value), units.append(next), changes))
             },
         }(previous)
     },
@@ -218,7 +216,42 @@ workspace :: Editor.Documents -> Array((Text, Text)) -> Text {
     },
 }
 
-rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.Symbol -> (
+// A spelling introduced with 'as' belongs to this file. It may name a
+// library symbol whose declaration is deliberately not editable.
+aliasSite :: LspFile.File -> usize -> Text -> Option((usize, usize)) {
+    (file, at, name) => match {
+        (Some(LspFile.Import(_, _, label, a, b))) if (a != b && at != a && label == name) => Some(
+            (LspFile.number(file), b)
+        ),
+        (_) => None,
+    }(LspFile.binding(file, at, LspFile.moduleName(file, at), name)),
+}
+
+aliasRefs :: LspSymbols.Index -> LspFile.File -> LspSymbols.Symbol -> Text -> (usize, usize) -> Array(
+    (usize, usize)
+) {
+    (idx, file, symbol, old, site) => {
+        refs := Array.mapIndexed(
+            fn(i, word) {
+                at := LspParse.start(word);
+                match {
+                    (true) => {
+                        def := LspSymbols.resolve(idx, file, i)?;
+                        match {
+                            (true) => Some((LspFile.number(file), at)),
+                            (false) => None,
+                        }(LspSymbols.key(def) == LspSymbols.key(symbol))
+                    },
+                    (false) => None,
+                }(LspParse.value(word) == old && aliasSite(file, at, old) == Some(site))
+            },
+            LspFile.words(file)
+        );
+        Array.filterMap(x => x, refs)
+    },
+}
+
+rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> Array((usize, usize)) -> (
     usize,
     usize
 ) -> Text -> Text ->{IO} Result(Text, Text) {
@@ -226,8 +259,7 @@ rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.
         "expected a non-reserved Eidos identifier"
     ),
     (_, _, _, _, _, old, name) if (old == name) => Ok("null"),
-    (docs, snapshot, idx, symbol, site, old, name) => {
-        refs := Navigation.occurrences(idx, symbol, true);
+    (docs, snapshot, idx, refs, site, old, name) => {
         positions := fold(group, Dict.empty(), refs);
         match {
             (false) => Err("cannot identify the declaration in the current buffer"),
@@ -239,12 +271,12 @@ rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.
                 )?;
                 match {
                     (Plan(_, units, edits)) => {
-                        _ := check(idx, snapshot, units)?;
+                        check(idx, snapshot, units)?;
                         Ok(workspace(docs, edits))
                     },
                 }(proposed)
             },
-        }(Array.any(x => x == site, refs))
+        }(contains(site, refs))
     },
 }
 
@@ -255,6 +287,12 @@ pub request :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFil
     (docs, snapshot, idx, file, method, params, (at, symbol)) => {
         words := LspFile.words(file);
         old := LspParse.get(words, LspParse.seek(words, at));
+        // An intervening local binding can shadow an import with this spelling.
+        // Consult the resolved symbol before looking for an alias declaration.
+        alias := match {
+            (true) => None,
+            (false) => aliasSite(file, at, old),
+        }(old == Names.leaf(LspSymbols.key(symbol)));
         match {
             (None) => Ok("null"),
             (Some(_)) if (method == "textDocument/prepareRename") => Ok(
@@ -266,11 +304,22 @@ pub request :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFil
                 docs,
                 snapshot,
                 idx,
-                symbol,
+                match {
+                    (Some(local)) => aliasRefs(idx, file, symbol, old, local),
+                    (None) => Navigation.occurrences(idx, symbol, true, false),
+                }(alias),
                 site,
                 old,
                 Rpc.string(params, "newName")?
             ),
-        }(editable(idx, symbol))
+        }(
+            match {
+                (Some(_)) if (
+                    LspAnalysis.checked(LspSymbols.view(idx)) && LspFile.owner(file) == ""
+                ) => alias,
+                (None) if (old == Names.leaf(LspSymbols.key(symbol))) => editable(idx, symbol),
+                (_) => None,
+            }(alias)
+        )
     },
 }

@@ -1,12 +1,10 @@
 # 如何查找和校验数组元素
 
-我们接下来会先运行[数组示例](../examples/arrays.eidos)，再检查重复值的范围和校验失败时的返回值。
+我们接下来会先按照[编译器指南](compiler.md#从源文件运行程序)设置独立工具包的路径，再运行[数组示例](../examples/arrays.eidos)，检查重复值的范围和校验失败时的返回值。
 
 ```powershell
-cargo build --release --locked
-$compiler = ".\target\release\eidosc.exe"
 & $compiler interpret examples/arrays.eidos
-& $compiler run examples/arrays.eidos
+& $compiler run examples/arrays.eidos --standalone
 ```
 
 这两条运行命令都会输出相同的结果。
@@ -36,6 +34,10 @@ past := Array.partitionPoint(x => x <= 2, values);
 
 至于只需要一个汇总结果的程序，我们可以用 `Array.tryFold(step, initial, xs)`。函数会把当前状态和下一个元素依次传给 `step`，并且会用每次成功返回的值更新状态。如果回调返回了错误，折叠就会立即返回同一个错误。如果数组为空，折叠就会直接返回 `Ok(initial)`。
 
+如果调用方只关心验证是否成功，`Array.tryForEach(visit, xs)` 会按下标顺序调用 `visit`，并且会丢弃每次成功返回的值。空数组和全部通过的数组都会得到 `Ok(())`。如果某一步失败，函数就会返回该步的原始错误，后续元素将不会被访问。
+
+如果程序需要同时遍历两个数组，`Array.tryFold2(step, initial, xs, ys)` 会把三元组 `(state, x, y)` 作为唯一的参数传给 `step`。它会在较短的数组结束时停止，并且会保留第一次失败的错误。因为函数只会访问两边都有元素的位置，所以要求长度相同的调用方应当先检查两个数组的长度。[遍历示例](../tests/fixtures/array_visits.eidos)已经展示了回调顺序、长度不同的数组和编译期求值的写法。
+
 [带日志的示例](../tests/fixtures/array_effects.eidos)已经把 `0` 作为终止条件。输入数组为 `[1, 2, 0, 9]`，初始状态为 `10`。折叠会依次记录 `1`、`2` 和 `0`，然后返回 `Err(13)`。因为回调可能记录日志，所以即使输入恰好为空，类型检查器也会保留调用的 `IO` 效果。
 
 ## 程序怎样更新一个元素
@@ -50,7 +52,7 @@ past := Array.partitionPoint(x => x <= 2, values);
 我们接下来会运行[按天更新读数的示例](../examples/updates.eidos)。程序会先向第二天的记录追加读数，然后会尝试更新尚未记录的第三天。最后，两个并行任务会分别更新原数组中的一天。
 
 ```powershell
-& $compiler run examples/updates.eidos
+& $compiler run examples/updates.eidos --standalone
 ```
 
 回调只会输出一次 `42`。最后一项会显示两个任务共享的原始记录。

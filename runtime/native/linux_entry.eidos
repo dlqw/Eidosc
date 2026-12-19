@@ -4,7 +4,7 @@ extern "C" eidos_main: i32 -> usize ->{FFI} i32;
 @export
 pub eidos_host_main :: i32 -> usize -> usize ->{FFI, IO} i32 {
     (count, argv, envp) => {
-        _ := Os.initialize(envp);
+        Os.initialize(envp);
         unsafe { eidos_main(count, argv) }
     },
 }

@@ -1,0 +1,24 @@
+@derive(Accessors, Updates)
+Packet :: union(a) { Packet(start: usize, arity: usize, payload: a) }
+
+@derive(Updates)
+Pair :: union { Pair(i32, i32) }
+
+sample :: () {
+    original := Packet(11, 42, ["a", "b"]);
+    changed := Packet.withArity(original, 7);
+    replaced := Packet.withPayload(changed, ["new"]);
+    (
+        Packet.start(replaced),
+        Packet.arity(replaced),
+        Packet.payload(original),
+        Packet.payload(changed),
+        Packet.payload(replaced),
+        Pair.withField1(Pair(3, 4), 9)
+    )
+}
+
+main :: () {
+    item := Packet.withArity(Packet(trace(1), 2, "a"), trace(3));
+    (Packet.arity(item), sample(), @eval(sample()))
+}

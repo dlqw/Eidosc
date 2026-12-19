@@ -94,7 +94,7 @@ execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Er
                     (Actions.Done(v)) => Ok(
                         Next(next, Run(Frame.write(cursor, dst, unused, v)), stack)
                     ),
-                    (_) if (i + 1 == Array.size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
+                    (_) if (i + 1 == size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
                         Next(next, Act(action), stack)
                     ),
                     (_) => Ok(Next(next, Act(action), push(stack, Store(cursor, dst, unused)))),
@@ -139,9 +139,9 @@ resume :: Eval.State -> Stack -> Value.Data -> Result(Eval.Error, Step) {
                     ("fold") => v,
                     ("filter") if (Value.flag(v) == false) => acc,
                     ("filter") => Value.Elements(
-                        Array.append(Value.fields(acc), item(xs, i) orelse Value.unit())
+                        Value.fields(acc).append(item(xs, i) orelse Value.unit())
                     ),
-                    (_) => Value.Elements(Array.append(Value.fields(acc), v)),
+                    (_) => Value.Elements(Value.fields(acc).append(v)),
                 }(kind);
                 iterate(state, stack, site, kind, f, xs, i + 1, next)
             },
@@ -217,6 +217,7 @@ dispatch :: Eval.Context -> Eval.State -> Stack -> Eval.Site -> Invoke.Destinati
     ),
     (ctx, state, stack, site, Invoke.Builtin(name, sig, args)) if (host(name)) => match {
         (true) => Err(Eval.fault(site, "effects are forbidden during constant evaluation")),
+        (false) if (LlvmHardware.requiresBare(name)) => Err(unavailable(site, name)),
         (false) => Ok(Yield(Request(state, site, name, args, Pending(stack)))),
     }(Eval.constant(ctx)),
     (ctx, state, stack, site, Invoke.Builtin(name, sig, args)) => {
@@ -312,7 +313,14 @@ pub begin :: Eval.Context -> Eval.State -> Text -> Array(Value.Data) -> Result(E
     },
 }
 
-host :: Text -> bool {
+pub unavailable :: Eval.Site -> Text -> Eval.Error {
+    (site, name) => Eval.fault(
+        site,
+        Text.concat([name, " requires a bare-metal target and is unavailable in the interpreter"])
+    ),
+}
+
+pub host :: Text -> bool {
     (name) => name == "print" || name == "println" || name == "trace" || Array.any(
         prefix => Text.startsWith(prefix, name),
         [

@@ -1,3 +1,5 @@
+use Tree.{start, value};
+
 // Keep the original source offset from coverage checking. Ordered insertion
 // is checked after inference, including uses passed as higher-order values.
 unreachable :: Source.Buffer -> Typing.Fact -> Option(Driver.Failure) {
@@ -10,7 +12,7 @@ ordered :: Ty.Type -> bool {
         (Some(Ty.Var(_))) => true,
         (Some(Ty.Name(name))) if (name == "f32" || name == "f64") => true,
         (_) => false,
-    }(Array.get(Ty.arguments(container), 0)),
+    }(Ty.arguments(container).at(0)),
     (_) => false,
 }
 
@@ -18,7 +20,7 @@ visit :: Source.Buffer -> Typed.Definition -> Array(Driver.Failure) -> Tree.Node
     Driver.Failure
 ) {
     (src, def, items, node) => {
-        key := Tree.value(node);
+        key := value(node);
         next := match {
             (Tree.Variable) if (
                 (key == "Dict.insert" || key == "Set.insert") && ordered(Typed.typeOf(def, node))
@@ -31,11 +33,11 @@ visit :: Source.Buffer -> Typed.Definition -> Array(Driver.Failure) -> Tree.Node
                         ".tryInsert to handle invalid keys"
                     ]
                 );
-                Array.append(items, Source.issue(src, Tree.start(node), "W104", message))
+                items.append(Source.issue(src, start(node), "W104", message))
             },
             (_) => items,
-        }(Tree.form(node));
-        fold(visit(src, def), next, Tree.parts(node))
+        }(form(node));
+        fold(visit(src, def), next, parts(node))
     },
 }
 
@@ -46,7 +48,7 @@ definition :: Array(Driver.Failure) -> Typed.Definition -> Array(Driver.Failure)
             Typed.Definition(_, node, _, _, facts, _)
         ) => {
             warnings := Array.flatMap(Array.filterMap(unreachable(src)), Dict.values(facts));
-            visit(src, def, fold(Array.append, items, warnings), node)
+            visit(src, def, Items.concat(items, warnings), node)
         },
         (_, _) => items,
     }(Typed.decl(def), def),
@@ -66,7 +68,7 @@ report :: () -> Driver.Failure ->{IO} () {
 pub lower :: Groups.Checked ->{IO} Result(Driver.Failure, Ir.Module) {
     (checked) => {
         ir := Lower.build(checked)?;
-        _ := Array.foldLeft(report, (), collect(checked));
+        Array.foldLeft(report, (), collect(checked));
         Ok(ir)
     },
 }

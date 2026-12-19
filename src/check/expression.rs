@@ -134,6 +134,7 @@ impl Checker<'_> {
                 self.pending_expr(x, &env, hint, pending)?
             }
             Node::Try(x) => self.propagate(x, scope, at)?,
+            Node::Update(..) => return self.update(e, scope),
             Node::Macro(name, args) if name == "pack" => {
                 self.pack(args, scope, &e.expansion, at)?
             }
@@ -145,6 +146,51 @@ impl Checker<'_> {
         e.ty = ty.clone();
         Ok(ty)
     }
+    // Evaluate the receiver once. The remaining arguments of the immediate
+    // match stay in source order, including effects and early returns.
+    fn update(&mut self, e: &mut Expr, scope: &Scope) -> Result<Ty> {
+        let at = e.at;
+        let Node::Update(mut base, edits) = std::mem::replace(&mut e.node, Node::Tuple(vec![]))
+        else {
+            unreachable!()
+        };
+        let raw = self.expr(&mut base, scope)?;
+        let ty = self.w.solver.resolve(&raw);
+        let invalid = || Error::new("E101", at, "update requires a single constructor");
+        let data = self.w.data.get(ty.root()).ok_or_else(invalid)?;
+        data.require_representation(&self.module, at)?;
+        let [(tag, fields)] = data.variants.as_slice() else {
+            return Err(invalid());
+        };
+        let ctor = format!("::{}{tag}", data.head.module);
+        let source = format!("#record{at}");
+        let mut inputs = vec![Expr::var(at, &source)];
+        let mut names: Vec<_> = (0..fields.len()).map(|i| format!("#old{i}")).collect();
+        let mut preserved: Vec<_> = names.iter().cloned().map(Pat::Bind).collect();
+        let mut replacements = Vec::new();
+        for (label, pos, value) in edits {
+            let i = data.field_names[0]
+                .iter()
+                .position(|name| name.as_ref() == Some(&label))
+                .ok_or_else(|| Error::new("E101", pos, format!("unknown field {label}")))?;
+            names[i] = format!("#new{i}");
+            preserved[i] = Pat::Bind("_".into());
+            replacements.push(Pat::Bind(names[i].clone()));
+            inputs.push(value);
+        }
+        let mut patterns = vec![Pat::Tag(ctor.clone(), preserved)];
+        patterns.extend(replacements);
+        let args = names.into_iter().map(|name| Expr::var(at, name)).collect();
+        let mut body = Expr::lambda(at, patterns, Expr::var(at, ctor).call(args)).call(inputs);
+        let mut inner = scope.clone();
+        inner.locals.insert(source.clone(), Local::mono(ty.clone()));
+        let result = self.expr(&mut body, &inner)?;
+        self.w.solver.unify(&ty, &result, at)?;
+        e.node = Node::Let(Pat::Bind(source), None, base, Box::new(body));
+        e.ty = ty.clone();
+        Ok(ty)
+    }
+
     fn binding_start(&self) -> BindingStart {
         BindingStart {
             effects: self.effects.len(),

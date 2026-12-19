@@ -83,6 +83,7 @@ impl Tree<'_> {
             ),
             Lambda(_) => ("Lambda", String::new()),
             Try(_) => ("Try", "?".into()),
+            Update(_, edits) => ("Update", edits.len().to_string()),
             Unsafe(_) => ("Unsafe", String::new()),
             Tokens(_) => ("Tokens", String::new()),
             Quote(_) => ("Quote", String::new()),

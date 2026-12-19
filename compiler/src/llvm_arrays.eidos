@@ -1,7 +1,11 @@
+use Llvm.{emit, failure, line, reg, require, ty};
+use LlvmAbi.{close, context, input, mode, none, out, release, result, ret, some};
+use Text.concat;
+
 // The destructor sees the initialized length, independent of capacity.
 pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
-        repr := Llvm.ty(ctx, 0, t)?;
+        repr := ty(ctx, 0, t)?;
         (trace, work) := NativeRefs.trace(
             ctx,
             repr,
@@ -13,7 +17,7 @@ pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error
         (_, body) := Llvm.finish(trace);
         destroy := match {
             ("") => "  ret ptr %rest",
-            (_) => Text.concat(
+            (_) => concat(
                 [
                     "entry:\n  %len = getelementptr %header, ptr %cell, i64 1\n  %n = load i64, ptr %len, align 1\n  %data = getelementptr i64, ptr %len, i64 1\n  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %read ]\n  %pending = phi ptr [ %rest, %entry ], [ ",
                     work,
@@ -28,7 +32,7 @@ pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error
             ),
         }(body);
         Ok(
-            Llvm.emit(
+            emit(
                 code,
                 [
                     "define internal ptr @",
@@ -52,9 +56,9 @@ pub allocator :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error
 
 pub push :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
-        repr := Llvm.ty(ctx, 0, t)?;
+        repr := ty(ctx, 0, t)?;
         Ok(
-            Llvm.emit(
+            emit(
                 code,
                 [
                     "define internal {} @",
@@ -76,42 +80,42 @@ pub push :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llv
 }
 
 pub data :: Llvm.Code -> Text -> Text -> Llvm.Code {
-    (code, dst, p) => Llvm.line(code, [dst, " = getelementptr i8, ptr ", p, ", i64 32"]),
+    (code, dst, p) => line(code, [dst, " = getelementptr i8, ptr ", p, ", i64 32"]),
 }
 
 pub length :: Llvm.Code -> Text -> Text -> Llvm.Code {
     (code, dst, p) => {
-        addr := Llvm.line(code, [dst, ".len = getelementptr %header, ptr ", p, ", i64 1"]);
-        Llvm.line(addr, [dst, " = load i64, ptr ", dst, ".len, align 1"])
+        addr := line(code, [dst, ".len = getelementptr %header, ptr ", p, ", i64 1"]);
+        line(addr, [dst, " = load i64, ptr ", dst, ".len, align 1"])
     },
 }
 
 store :: Text -> Text -> Llvm.Code -> (usize, Text) -> Llvm.Code {
     (base, repr, code, (i, arg)) => {
-        addr := Text.concat([base, ".item", show(i)]);
-        next := Llvm.line(
+        addr := concat([base, ".item", show(i)]);
+        next := line(
             code,
             [addr, " = getelementptr ", repr, ", ptr ", base, ".data, i64 ", show(i)]
         );
-        Llvm.line(next, ["store ", arg, ", ptr ", addr, ", align 1"])
+        line(next, ["store ", arg, ", ptr ", addr, ", align 1"])
     },
 }
 
 pub element :: Ty.Type -> Result(Ir.Error, Ty.Type) {
     (Ty.Apply(Ty.Name("Array"), t)) => Ok(t),
-    (t) => Err(Llvm.failure(0, Text.concat(["expected an array, found ", Ty.render(t)]))),
+    (t) => Err(failure(0, concat(["expected an array, found ", Ty.render(t)]))),
 }
 
 pub literal :: Llvm.Frame -> Llvm.Code -> usize -> Array(Ir.Operand) -> Result(Ir.Error, Llvm.Code) {
     (f, code, d, xs) => {
         t := element(Llvm.physical(f, d))?;
-        repr := Llvm.ty(Llvm.context(f), 0, t)?;
-        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(t));
-        start := Llvm.assign(next, d, ["call ptr @", alloc, "(i64 ", show(Array.size(xs)), ")"]);
-        base := data(start, Llvm.temp(d, "data"), Llvm.reg(d));
+        repr := ty(Llvm.context(f), 0, t)?;
+        (next, alloc) := require(code, Llvm.ArrayNew(t));
+        start := Llvm.assign(next, d, ["call ptr @", alloc, "(i64 ", show(size(xs)), ")"]);
+        base := data(start, Llvm.temp(d, "data"), reg(d));
         Ok(
             fold(
-                store(Llvm.reg(d), repr),
+                store(reg(d), repr),
                 base,
                 Array.mapIndexed(fn(i, x) { (i, Llvm.operand(f, x)) }, xs)
             )
@@ -121,8 +125,8 @@ pub literal :: Llvm.Frame -> Llvm.Code -> usize -> Array(Ir.Operand) -> Result(I
 
 pub rangeBody :: Llvm.Code -> Llvm.Code {
     (code) => {
-        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(Ty.Name("i32")));
-        Llvm.emit(
+        (next, alloc) := require(code, Llvm.ArrayNew(Ty.Name("i32")));
+        emit(
             next,
             [
                 "  %a = sext i32 %x to i64\n  %b = sext i32 %y to i64\n  %distance = sub i64 %b, %a\n  %empty = icmp slt i64 %distance, 0\n  %n = select i1 %empty, i64 0, i64 %distance\n  %xs = call ptr @",
@@ -137,16 +141,13 @@ pub rangeBody :: Llvm.Code -> Llvm.Code {
 pub lanes :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         vector := LlvmAbi.repr(f, 0);
-        item := element(LlvmAbi.result(f))?;
-        w := Option.toResult(
-            Llvm.failure(0, "invalid lanes argument"),
-            LlvmNumeric.width(LlvmAbi.input(f, 0))
-        )?;
-        (next, alloc) := Llvm.require(code, Llvm.ArrayNew(item));
-        cell := Llvm.line(next, ["%xs = call ptr @", alloc, "(i64 ", w, ")"]);
+        item := element(result(f))?;
+        w := Option.toResult(failure(0, "invalid lanes argument"), LlvmNumeric.width(input(f, 0)))?;
+        (next, alloc) := require(code, Llvm.ArrayNew(item));
+        cell := line(next, ["%xs = call ptr @", alloc, "(i64 ", w, ")"]);
         base := data(cell, "%base", "%xs");
         stored := match {
-            ("bool") => Llvm.emit(
+            ("bool") => emit(
                 base,
                 [
                     "  %bytes = zext ",
@@ -158,29 +159,29 @@ pub lanes :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     " x i8> %bytes, ptr %base, align 1\n"
                 ]
             ),
-            (_) => Llvm.line(base, ["store ", vector, " %x, ptr %base, align 1"]),
+            (_) => line(base, ["store ", vector, " %x, ptr %base, align 1"]),
         }(Ty.root(item));
-        Ok(LlvmAbi.ret(f, stored, "%xs"))
+        Ok(ret(f, stored, "%xs"))
     },
 }
 
 pub get :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
-        ctx := LlvmAbi.context(f);
-        t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
-        repr := Llvm.ty(ctx, 0, t)?;
-        item := element(LlvmAbi.input(f, 0))?;
-        scalar := Llvm.ty(ctx, 0, item)?;
+        ctx := context(f);
+        t := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
+        repr := ty(ctx, 0, t)?;
+        item := element(input(f, 0))?;
+        scalar := ty(ctx, 0, item)?;
         w := match {
             ("load") => LlvmNumeric.width(t) orelse "1",
             (_) => "1",
         }(LlvmAbi.name(f));
         (init, index) := match {
             ("i64") => (code, "%y"),
-            (_) => (Llvm.line(code, ["%start = sext i32 %y to i64"]), "%start"),
+            (_) => (line(code, ["%start = sext i32 %y to i64"]), "%start"),
         }(LlvmAbi.repr(f, 1));
         len := length(init, "%n", "%x");
-        bounds := Llvm.emit(
+        bounds := emit(
             len,
             [
                 "  %within = icmp ule i64 ",
@@ -192,11 +193,11 @@ pub get :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 "\n  %valid = and i1 %within, %fits\n  br i1 %valid, label %read, label %fail\nfail:\n"
             ]
         );
-        failed := LlvmAbi.none(f, LlvmAbi.release(f, bounds, 0)?)?;
-        base := data(Llvm.emit(failed, ["read:\n"]), "%base", "%x");
-        addr := Llvm.line(base, ["%addr = getelementptr ", scalar, ", ptr %base, i64 ", index]);
+        failed := none(f, release(f, bounds, 0)?)?;
+        base := data(emit(failed, ["read:\n"]), "%base", "%x");
+        addr := line(base, ["%addr = getelementptr ", scalar, ", ptr %base, i64 ", index]);
         value := match {
-            ("load") if (scalar == "i1") => Llvm.emit(
+            ("load") if (scalar == "i1") => emit(
                 addr,
                 [
                     "  %bytes = load <",
@@ -208,12 +209,12 @@ pub get :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     "\n"
                 ]
             ),
-            (_) => Llvm.line(addr, ["%value = load ", repr, ", ptr %addr, align 1"]),
+            (_) => line(addr, ["%value = load ", repr, ", ptr %addr, align 1"]),
         }(LlvmAbi.name(f));
         saved := match {
             (LlvmAbi.View) => Ok(value),
             (LlvmAbi.Extract) if (Text.contains("ptr", repr)) => {
-                test := Llvm.emit(
+                test := emit(
                     value,
                     [
                         "  %count = call i64 @rc.count(ptr %x)\n  %unique = icmp eq i64 %count, 1\n  br i1 %unique, label %move, label %copy\nmove:\n",
@@ -223,11 +224,11 @@ pub get :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     ]
                 );
                 saved := NativeRefs.reference(ctx, 0, true, t, "%value", test)?;
-                Ok(Llvm.emit(saved, ["  br label %done\ndone:\n"]))
+                Ok(emit(saved, ["  br label %done\ndone:\n"]))
             },
             (_) => NativeRefs.reference(ctx, 0, true, t, "%value", value),
-        }(LlvmAbi.mode(f))?;
-        LlvmAbi.some(f, LlvmAbi.release(f, saved, 0)?, Text.concat([repr, " %value"]))
+        }(mode(f))?;
+        some(f, release(f, saved, 0)?, concat([repr, " %value"]))
     },
 }
 
@@ -235,14 +236,9 @@ pub count :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         len := length(code, "%n", "%x");
         match {
-            ("i32") => LlvmAbi.close(
-                f,
-                Llvm.line(len, ["%count = trunc i64 %n to i32"]),
-                "%count",
-                [0]
-            ),
-            (_) => LlvmAbi.close(f, len, "%n", [0]),
-        }(LlvmAbi.out(f))
+            ("i32") => close(f, line(len, ["%count = trunc i64 %n to i32"]), "%count", [0]),
+            (_) => close(f, len, "%n", [0]),
+        }(out(f))
     },
 }
 
@@ -250,13 +246,13 @@ pub count :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 // the overwritten slot so it never obtains ownership of the old edge.
 editable :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error, (Llvm.Code, Text)) {
     (f, code, t, repr) => {
-        (start, alloc) := Llvm.require(code, Llvm.ArrayNew(t));
-        name := Text.concat([alloc, ".edit"]);
-        (next, retain) := NativeRefs.snippet(LlvmAbi.context(f), start, true, t, "%value")?;
+        (start, alloc) := require(code, Llvm.ArrayNew(t));
+        name := concat([alloc, ".edit"]);
+        (next, retain) := NativeRefs.snippet(context(f), start, true, t, "%value")?;
         (init, copy) := match {
             ("") => (
                 Llvm.declare(next, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg"),
-                Text.concat(
+                concat(
                     [
                         "  %stride = ptrtoint ptr getelementptr (",
                         repr,
@@ -266,7 +262,7 @@ editable :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error,
             ),
             (_) => (
                 next,
-                Text.concat(
+                concat(
                     [
                         "  br label %test\ntest:\n  %i = phi i64 [ 0, %shared ], [ %next, %write ]\n  %done = icmp eq i64 %i, %n\n  br i1 %done, label %finish, label %check\ncheck:\n  %omit = icmp eq i64 %i, %skip\n  br i1 %omit, label %write, label %copy\ncopy:\n  %addr = getelementptr ",
                         repr,
@@ -285,7 +281,7 @@ editable :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error,
                 )
             ),
         }(retain);
-        source := Text.concat(
+        source := concat(
             [
                 "define internal ptr @",
                 name,
@@ -303,12 +299,12 @@ editable :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Text -> Result(Ir.Error,
 
 pub append :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
-        t := LlvmAbi.input(f, 1);
+        t := input(f, 1);
         repr := LlvmAbi.repr(f, 1);
         (init, edit) := editable(f, code, t, repr)?;
-        (next, push) := Llvm.require(init, Llvm.Push(t));
+        (next, push) := require(init, Llvm.Push(t));
         Ok(
-            Llvm.emit(
+            emit(
                 next,
                 [
                     "  %slot = alloca %builder\n  %cell = call ptr @",
@@ -327,10 +323,10 @@ pub append :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
 
 pub replace :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
-        t := LlvmAbi.input(f, 2);
+        t := input(f, 2);
         repr := LlvmAbi.repr(f, 2);
         (start, edit) := editable(f, code, t, repr)?;
-        check := Llvm.emit(
+        check := emit(
             start,
             [
                 "  %len = getelementptr %header, ptr %x, i64 1\n  %n = load i64, ptr %len, align 1\n  %valid = icmp ult i64 %y, %n\n  br i1 %valid, label %replace, label %fail\nfail:\n"
@@ -338,10 +334,10 @@ pub replace :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         );
         checked := LlvmAbi.name(f) == "Array.replace";
         failed := match {
-            (true) => LlvmAbi.none(f, LlvmAbi.release(f, LlvmAbi.release(f, check, 0)?, 2)?),
-            (false) => Ok(Llvm.emit(check, ["  call void @host.abort()\n  unreachable\n"])),
+            (true) => none(f, release(f, release(f, check, 0)?, 2)?),
+            (false) => Ok(emit(check, ["  call void @host.abort()\n  unreachable\n"])),
         }(checked)?;
-        save := Llvm.emit(
+        save := emit(
             failed,
             [
                 "\nreplace:\n  %cell = call ptr @",
@@ -355,10 +351,10 @@ pub replace :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 " %z, ptr %addr, align 1\n"
             ]
         );
-        done := NativeRefs.reference(LlvmAbi.context(f), 0, false, t, "%old", save)?;
+        done := NativeRefs.reference(context(f), 0, false, t, "%old", save)?;
         match {
-            (true) => LlvmAbi.some(f, done, "ptr %cell"),
-            (false) => Ok(LlvmAbi.ret(f, done, "%cell")),
+            (true) => some(f, done, "ptr %cell"),
+            (false) => Ok(ret(f, done, "%cell")),
         }(checked)
     },
 }

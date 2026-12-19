@@ -1,18 +1,21 @@
+use Llvm.{declare, define, snippet, ty};
+use LlvmAbi.{close, context, input, none, result, ret, some, symbol};
+
 // Publish reachable edges before starting a worker and before a state
 // transition releases its lock. A failed fork must release both callbacks.
 runtime :: Llvm.Code -> Llvm.Code {
-    (code) => Llvm.snippet(Llvm.snippet(code, "parallel_budget.ll"), "parallel_standalone.ll"),
+    (code) => snippet(snippet(code, "parallel_budget.ll"), "parallel_standalone.ll"),
 }
 
 join :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
     (f, code, status, success) => {
-        name := LlvmAbi.symbol(f);
+        name := symbol(f);
         fields := match {
             (Ty.Tuple(ts)) => ts,
             (_) => [],
-        }(LlvmAbi.result(f));
-        left := Llvm.ty(LlvmAbi.context(f), 0, Array.get(fields, 0) orelse Ty.Hole)?;
-        right := Llvm.ty(LlvmAbi.context(f), 0, Array.get(fields, 1) orelse Ty.Hole)?;
+        }(result(f));
+        left := ty(context(f), 0, fields.at(0) orelse Ty.Hole)?;
+        right := ty(context(f), 0, fields.at(1) orelse Ty.Hole)?;
         out := LlvmAbi.out(f);
         ctx := Text.concat(["{{ptr, ptr}, ", left, "}"]);
         worker := Text.concat(
@@ -35,7 +38,7 @@ join :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.C
                 "\n"
             ]
         );
-        start := Llvm.define(runtime(code), Text.concat([name, ".worker"]), worker);
+        start := define(runtime(code), Text.concat([name, ".worker"]), worker);
         Ok(
             Llvm.emit(
                 start,
@@ -73,9 +76,9 @@ join :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.C
 
 fork :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.Code) {
     (f, code, status, zero) => {
-        name := LlvmAbi.symbol(f);
-        t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
-        answer := Llvm.ty(LlvmAbi.context(f), 0, t)?;
+        name := symbol(f);
+        t := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
+        answer := ty(context(f), 0, t)?;
         worker := Text.concat(
             [
                 "define internal ",
@@ -90,7 +93,7 @@ fork :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.C
                 "\n"
             ]
         );
-        start := Llvm.define(runtime(code), Text.concat([name, ".worker"]), worker);
+        start := define(runtime(code), Text.concat([name, ".worker"]), worker);
         run := Llvm.emit(
             start,
             [
@@ -102,8 +105,8 @@ fork :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.C
                 "\n"
             ]
         );
-        success := LlvmAbi.some(f, run, Text.concat([answer, " %value"]))?;
-        LlvmAbi.none(
+        success := some(f, run, Text.concat([answer, " %value"]))?;
+        none(
             f,
             Llvm.emit(
                 success,
@@ -119,12 +122,12 @@ fork :: LlvmAbi.Function -> Llvm.Code -> Text -> Text -> Result(Ir.Error, Llvm.C
 shared :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
     (f, code, create) => {
         item := match {
-            (true) => LlvmAbi.input(f, 0),
-            (false) => Array.get(Ty.arguments(LlvmAbi.input(f, 0)), 0) orelse Ty.Hole,
+            (true) => input(f, 0),
+            (false) => Ty.arguments(input(f, 0)).at(0) orelse Ty.Hole,
         }(create);
         storage := Ty.Tuple([Ty.Name("usize"), item]);
-        repr := Llvm.ty(LlvmAbi.context(f), 0, storage)?;
-        state := Llvm.ty(LlvmAbi.context(f), 0, item)?;
+        repr := ty(context(f), 0, storage)?;
+        state := ty(context(f), 0, item)?;
         (next, visit) := Llvm.require(code, Llvm.Destroy(storage));
         match {
             (true) => Ok(
@@ -148,13 +151,13 @@ shared :: LlvmAbi.Function -> Llvm.Code -> bool -> Result(Ir.Error, Llvm.Code) {
             (false) => {
                 answer := LlvmAbi.out(f);
                 pair := Text.concat(["{", state, ",", answer, "}"]);
-                publish := Llvm.define(
+                publish := define(
                     next,
                     "async.publish",
                     "define internal ptr @async.publish(ptr %edge, ptr %rest) {\n  call void @rc.publish(ptr %edge)\n  ret ptr %rest\n}\n"
                 );
-                decl := Llvm.declare(
-                    Llvm.declare(publish, "eidos_lock", "void", "ptr"),
+                decl := declare(
+                    declare(publish, "eidos_lock", "void", "ptr"),
                     "eidos_unlock",
                     "void",
                     "ptr"
@@ -195,42 +198,36 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         (status, zero) := match {
             (Targets.Windows) => ("i32", "0"),
             (_) => ("ptr", "null"),
-        }(Llvm.target(LlvmAbi.context(f)));
-        init := Llvm.define(code, "async.used", "");
+        }(Llvm.target(context(f)));
+        init := define(code, "async.used", "");
         match {
             ("Parallel.join") => join(f, init, status, zero),
             ("Async.fork") => fork(f, init, status, zero),
             ("Async.create") => shared(f, init, true),
             ("Async.change") => shared(f, init, false),
             ("Async.pause") => {
-                decl := Llvm.declare(init, "eidos_rt_pause", "void", "");
-                Ok(
-                    LlvmAbi.ret(
-                        f,
-                        Llvm.line(decl, ["call void @eidos_rt_pause()"]),
-                        "zeroinitializer"
-                    )
-                )
+                decl := declare(init, "eidos_rt_pause", "void", "");
+                Ok(ret(f, Llvm.line(decl, ["call void @eidos_rt_pause()"]), "zeroinitializer"))
             },
             ("Async.word") => {
-                decl := Llvm.declare(init, "eidos_rt_atomic", "i64", "ptr, i32, i64, i64");
+                decl := declare(init, "eidos_rt_atomic", "i64", "ptr, i32, i64, i64");
                 next := Llvm.emit(
                     decl,
                     [
                         "  %p = getelementptr {%header, i64, i64}, ptr %x, i32 0, i32 2\n  %old = call i64 @eidos_rt_atomic(ptr %p, i32 %y, i64 %z, i64 %w)\n"
                     ]
                 );
-                LlvmAbi.close(f, next, "%old", [0])
+                close(f, next, "%old", [0])
             },
             ("Async.park") => {
-                decl := Llvm.declare(init, "eidos_rt_wait_word", "void", "ptr, i64, i32");
+                decl := declare(init, "eidos_rt_wait_word", "void", "ptr, i64, i32");
                 next := Llvm.emit(
                     decl,
                     [
                         "  %p = getelementptr {%header, i64, i64}, ptr %x, i32 0, i32 2\n  call void @eidos_rt_wait_word(ptr %p, i64 %y, i32 %z)\n"
                     ]
                 );
-                LlvmAbi.close(f, next, "zeroinitializer", [0])
+                close(f, next, "zeroinitializer", [0])
             },
             (s) => Err(Llvm.failure(0, s)),
         }(LlvmAbi.name(f))

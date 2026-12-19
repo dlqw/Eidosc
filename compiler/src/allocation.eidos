@@ -19,12 +19,12 @@ at :: Ir.Instruction -> usize {
 }
 
 intrinsic :: Text -> bool {
-    (name) if (Text.startsWith("Int.", name)) => name != "Int.toBytesLE" && name != "Int.toBytesBE",
+    (name) if (startsWith("Int.", name)) => name != "Int.toBytesLE" && name != "Int.toBytesBE",
     (n) => Array.any(
         prefix => Text.startsWith(prefix, n),
         ["Cpu.", "IoPort.", "Mmio.", "Memory.rawRead", "Memory.rawWrite"]
-    ) || Array.any(
-        x => n == x,
+    ) || contains(
+        n,
         [
             "splat",
             "load",
@@ -56,7 +56,7 @@ callee :: Ir.Module -> Array(Text) -> usize -> Ir.Callee -> Result(Text, Option(
             Ir.target(selected)
         )?;
         match {
-            (true, _) => Ok(Some(Task(key, sig, [], Array.append(path, key)))),
+            (true, _) => Ok(Some(Task(key, sig, [], path.append(key)))),
             (_, Some(Catalog.Symbol(d, node, _))) if (
                 Library.origin(d) == Library.Arithmetic || (
                     Library.origin(d) == Library.Builtin && intrinsic(key)
@@ -79,7 +79,7 @@ target :: Dict.Map(usize, Ty.Type) -> Ir.Callee -> Ir.Callee {
 callback :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
     (Proof(m, _, _, body, env, _, path), Ir.Instruction(_, r, Ir.Closure(key), args, _)) => {
         captures := map(v => Ty.rename(env, Ir.ty(body, Ir.reg(v))), args);
-        Ok(Some(Task(key, Ty.rename(env, Ir.ty(body, r)), captures, Array.append(path, key))))
+        Ok(Some(Task(key, Ty.rename(env, Ir.ty(body, r)), captures, path.append(key))))
     },
     (Proof(m, _, _, _, env, _, path), Ir.Instruction(i, _, Ir.Partial(c), _, _)) => callee(
         m,
@@ -96,7 +96,7 @@ adapt :: Layout.Context -> Ty.Type -> Ty.Type -> bool {
     (layout, a, Ty.Forall(_, t)) => adapt(layout, a, t),
     (layout, a, b) if (Layout.recursive(layout, a) || Ty.root(a) == "Array") => Ty.root(a) == Ty.root(
         b
-    ) && Ty.arguments(a) != Ty.arguments(b),
+    ) && arguments(a) != arguments(b),
     (layout, Ty.Tuple(xs), Ty.Tuple(ys)) => Array.any(
         match {
             ((x, y)) => adapt(layout, x, y),
@@ -130,20 +130,11 @@ operation :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
             (Ir.Direct(c)) => callee(m, path, pos, target(env, c)),
             (Ir.Invoke(key, _)) => {
                 child := Option.toResult("missing closure", Dict.get(Ir.bodies(m), key))?;
-                captures := Array.take(Array.size(args) - Ir.arity(child), args);
+                captures := Array.take(size(args) - Ir.arity(child), args);
                 types := map(v => Ty.rename(env, Ir.ty(body, Ir.reg(v))), captures);
-                Ok(
-                    Some(
-                        Task(
-                            key,
-                            Ty.rename(env, Ir.signature(child)),
-                            types,
-                            Array.append(path, key)
-                        )
-                    )
-                )
+                Ok(Some(Task(key, Ty.rename(env, Ir.signature(child)), types, path.append(key))))
             },
-            (Ir.Construct(_, _)) if (Array.isEmpty(args) == false && Layout.recursive(layout, to)) => Err(
+            (Ir.Construct(_, _)) if (isEmpty(args) == false && Layout.recursive(layout, to)) => Err(
                 "recursive constructor may allocate on shared input"
             ),
             (Ir.Elements) => Err("array storage"),
@@ -160,8 +151,8 @@ operation :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
             ),
             (Ir.Pack(_)) if (from != to) => Err("dynamic protocol receiver"),
             (Ir.Apply) => Err("indirect call"),
-            (Ir.Partial(_)) if (Array.isEmpty(args) == false) => Err("captured environment"),
-            (Ir.Closure(_)) if (Array.isEmpty(args) == false) => Err("captured environment"),
+            (Ir.Partial(_)) if (isEmpty(args) == false) => Err("captured environment"),
+            (Ir.Closure(_)) if (isEmpty(args) == false) => Err("captured environment"),
             (Ir.Instantiate) if (adapt(layout, from, to)) => Err("specialized container storage"),
             (Ir.Quantify) if (adapt(layout, from, to)) => Err("quantified container storage"),
             (_) => Ok(None),
@@ -195,7 +186,7 @@ visit :: Ir.Module -> Layout.Context -> Dict.Map(Text, Typed.Definition) -> Arra
             TailCalls.fail(defs, key, 0, "E601", "cannot verify external allocation behavior"),
             Dict.get(Ir.bodies(m), key)
         )?;
-        t := Ty.Tuple(Array.append(captures, sig));
+        t := Ty.Tuple(captures.append(sig));
         match {
             (true) => Err(
                 TailCalls.fail(defs, key, Ir.start(body), "E601", "type expansion limit exceeded")
@@ -232,7 +223,7 @@ pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) ->
 ) {
     (layout, m, defs) => {
         names := Set.toArray(TailCalls.roots(defs, "noalloc"));
-        _ := Array.tryMap(
+        Array.tryForEach(
             fn(name) {
                 d := Option.toResult(
                     TailCalls.fail(defs, name, 0, "E601", "missing allocation contract"),

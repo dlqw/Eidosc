@@ -67,20 +67,20 @@ extendName :: usize -> usize ->{FFI, IO} (usize, usize) {
             (true, _) => (buf, buf + count * 2),
             (_, true) => {
                 _ := Bytes.memmove(buf + 16, buf + 4, (count - 1) * 2);
-                _ := Ram.putHalf(buf + 4, 63);
-                _ := Ram.putHalf(buf + 6, 92);
-                _ := Ram.putHalf(buf + 8, 85);
-                _ := Ram.putHalf(buf + 10, 78);
-                _ := Ram.putHalf(buf + 12, 67);
-                _ := Ram.putHalf(buf + 14, 92);
+                Ram.putHalf(buf + 4, 63);
+                Ram.putHalf(buf + 6, 92);
+                Ram.putHalf(buf + 8, 85);
+                Ram.putHalf(buf + 10, 78);
+                Ram.putHalf(buf + 12, 67);
+                Ram.putHalf(buf + 14, 92);
                 (buf, buf + count * 2 + 12)
             },
             (_, false) => {
                 _ := Bytes.memmove(buf + 8, buf, (count + 1) * 2);
-                _ := Ram.putHalf(buf, 92);
-                _ := Ram.putHalf(buf + 2, 92);
-                _ := Ram.putHalf(buf + 4, 63);
-                _ := Ram.putHalf(buf + 6, 92);
+                Ram.putHalf(buf, 92);
+                Ram.putHalf(buf + 2, 92);
+                Ram.putHalf(buf + 4, 63);
+                Ram.putHalf(buf + 6, 92);
                 (buf, buf + count * 2 + 8)
             },
         }(extended, network)
@@ -98,11 +98,11 @@ resolveName :: usize -> usize ->{FFI, IO} Result(u32, (usize, usize)) {
                     (0) => 0,
                     (_) => unsafe { GetFullPathNameW(input, size, buf, 0) },
                 }(buf);
-                _ := Heap.release(input);
+                Heap.release(input);
                 match {
                     (true) => Ok(extendName(buf, Int.wrapCast(count))),
                     (false) => {
-                        _ := Heap.release(buf);
+                        Heap.release(buf);
                         Err(6)
                     },
                 }(count >= 4 && count < size)
@@ -117,8 +117,12 @@ wideName :: usize -> usize -> bool ->{FFI, IO} Result(u32, (usize, usize)) {
         (0) => Err(10),
         (buf) => match {
             (None) => {
-                _ := Heap.release(buf);
+                Heap.release(buf);
                 Err(6)
+            },
+            (Some(end)) if (file && end - buf >= 65534) => {
+                Heap.release(buf);
+                Err(2)
             },
             (Some(end)) => {
                 absolute := end >= buf + 6 && Ram.half(buf + 2) == 58 && (
@@ -142,26 +146,41 @@ fileName :: usize -> usize ->{FFI, IO} usize {
 
 // A staged edit must not replace a read-only file. The Win32 read-only
 // bit is the only permission flag exposed by the previous formatter.
+// Validate both the original UTF-16 length and the normalized path,
+// including any extended prefix, before passing either path to Win32.
+editPath :: usize -> usize ->{FFI, IO} Result(u32, usize) {
+    (p, n) => {
+        (buf, end) := wideName(p, n, true)?;
+        match {
+            (true) => Ok(buf),
+            (false) => {
+                Heap.release(buf);
+                Err(2)
+            },
+        }(end - buf < 65534)
+    },
+}
+
 editable :: usize -> usize ->{FFI, IO} Result(u32, ()) {
     (p, n) => match {
-        (0) => Err(10),
-        (path) => unsafe {
+        (Err(e)) => Err(e),
+        (Ok(path)) => unsafe {
             flags := GetFileAttributesW(path);
             code := GetLastError();
-            _ := Heap.release(path);
+            Heap.release(path);
             match {
                 (4294967295) => Err(failure(code)),
                 (_) if (Int.bitAnd(flags, 17) != 0) => Err(5),
                 (_) => Ok(()),
             }(flags)
         },
-    }(fileName(p, n)),
+    }(editPath(p, n)),
 }
 
 pub prepareEdit :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
     (a, n, b, m) => {
-        _ := editable(a, n)?;
-        _ := editable(b, m)?;
+        editable(a, n)?;
+        editable(b, m)?;
         Ok(0)
     },
 }
@@ -182,7 +201,7 @@ inherit :: usize -> usize -> usize ->{FFI, IO} usize {
         match {
             (0) => next,
             (_) => {
-                _ := Ram.putWord(dest, Ram.word(next));
+                Ram.putWord(dest, Ram.word(next));
                 next + 8
             },
         }(DuplicateHandle(this, source, this, next, 0, 1, 2))
@@ -208,11 +227,11 @@ redirect :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, ()) {
                     (0) => Err(failure(GetLastError())),
                     (_) => {
                         handles := start + 152;
-                        _ := Ram.putInt(start, 112);
-                        _ := Ram.putInt(start + 60, 256);
-                        _ := Ram.putWord(start + 88, fd);
-                        _ := Ram.putWord(start + 104, attrs);
-                        _ := Ram.putWord(handles, fd);
+                        Ram.putInt(start, 112);
+                        Ram.putInt(start + 60, 256);
+                        Ram.putWord(start + 88, fd);
+                        Ram.putWord(start + 104, attrs);
+                        Ram.putWord(handles, fd);
                         end := inherit(
                             stdio(2),
                             start + 96,
@@ -231,13 +250,13 @@ redirect :: usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, ()) {
                             (false) => Err(failure(GetLastError())),
                             (true) => Ok(()),
                         }(listed && CreateProcessW(0, cmd, 0, 0, 1, 524288, 0, 0, start, info) != 0);
-                        _ := DeleteProcThreadAttributeList(attrs);
-                        _ := releaseDuplicate(Ram.word(start + 80));
-                        _ := releaseDuplicate(Ram.word(start + 96));
+                        DeleteProcThreadAttributeList(attrs);
+                        releaseDuplicate(Ram.word(start + 80));
+                        releaseDuplicate(Ram.word(start + 96));
                         launched
                     },
                 }(InitializeProcThreadAttributeList(attrs, 1, 0, size));
-                _ := Heap.release(attrs);
+                Heap.release(attrs);
                 result
             },
         }(Heap.allocate(Ram.word(size)))
@@ -254,11 +273,11 @@ extern "C" GetFileInformationByHandle: usize -> usize ->{FFI} i32;
 
 pub rename :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64) {
     (a, n, b, m, exclusive) => match {
-        (0) => Err(10),
-        (old) => {
+        (Err(e)) => Err(e),
+        (Ok(old)) => {
             result := match {
-                (0) => Err(10),
-                (dest) => unsafe {
+                (Err(e)) => Err(e),
+                (Ok(dest)) => unsafe {
                     status := match {
                         (0) => Err(failure(GetLastError())),
                         (_) => Ok(0),
@@ -272,14 +291,14 @@ pub rename :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i
                             }(exclusive)
                         )
                     );
-                    _ := Heap.release(dest);
+                    Heap.release(dest);
                     status
                 },
-            }(fileName(b, m));
-            _ := Heap.release(old);
+            }(editPath(b, m));
+            Heap.release(old);
             result
         },
-    }(fileName(a, n)),
+    }(editPath(a, n)),
 }
 
 // Convert extended DOS and UNC names back to paths understood by Path.
@@ -293,7 +312,7 @@ normalPath :: usize -> u32 ->{IO} usize {
         ) == 67 && Ram.half(buf + 14) == 92;
         match {
             (true) => {
-                _ := Ram.putHalf(buf + 12, 92);
+                Ram.putHalf(buf + 12, 92);
                 buf + 12
             },
             (false) => match {
@@ -312,7 +331,7 @@ finalPath :: usize -> usize -> usize -> u32 ->{FFI, IO} Result(u32, i64) {
             count := GetFinalPathNameByHandleW(h, buf, capacity, 0);
             code := GetLastError();
             ok := count > 0 && count < capacity && Utf.fromWide(sink, put, normalPath(buf, count));
-            _ := Heap.release(buf);
+            Heap.release(buf);
             match {
                 (0) => Err(failure(code)),
                 (4294967295) => Err(10),
@@ -338,7 +357,7 @@ inspectOpen :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
                     Int.wrapCast(Ram.int(buf + 44)) * 4294967296 + Int.wrapCast(Ram.int(buf + 48))
                 ),
             }(GetFileInformationByHandle(h, buf));
-            _ := Heap.release(buf);
+            Heap.release(buf);
             result
         },
     }(Heap.allocate(52)),
@@ -372,13 +391,13 @@ inspect :: u32 -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
 
 pub socketPoll :: usize -> bool -> i32 -> usize ->{FFI, IO} Result(i32, usize) {
     (fd, writing, ms, p) => unsafe {
-        _ := Ram.putWord(p, fd);
+        Ram.putWord(p, fd);
         bits := match {
             (true) => 16,
             (false) => 256,
         }(writing);
-        _ := Ram.putHalf(p + 8, bits);
-        _ := Ram.putHalf(p + 10, 0);
+        Ram.putHalf(p + 8, bits);
+        Ram.putHalf(p + 10, 0);
         status(WSAPoll(p, 1, ms))
     },
 }
@@ -396,7 +415,7 @@ pub socketConnect :: usize -> usize -> u32 ->{FFI} Result(i32, usize) {
 
 pub socketConnected :: usize -> usize ->{FFI, IO} bool {
     (s, p) => unsafe {
-        _ := Ram.putInt(p, 4);
+        Ram.putInt(p, 4);
         getsockopt(s, 65535, 4103, p + 4, p) == 0 && Ram.int(p + 4) == 0
     },
 }
@@ -460,7 +479,7 @@ pub socketOpen :: u16 -> i32 ->{FFI} Option(usize) {
 
 pub socketPrepare :: usize -> usize ->{FFI, IO} bool {
     (fd, buf) => unsafe {
-        _ := Ram.putInt(buf, 1);
+        Ram.putInt(buf, 1);
         SetHandleInformation(fd, 1, 0) != 0 && ioctlsocket(fd, 2147772030, buf) == 0
     },
 }
@@ -515,7 +534,7 @@ extern "C" GetExitCodeProcess: usize -> usize ->{FFI} i32;
 slashes :: usize -> usize -> usize ->{IO} Option(usize) {
     (out, _, 0) => Some(out),
     (out, limit, n) if (out < limit) => {
-        _ := Ram.putHalf(out, 92);
+        Ram.putHalf(out, 92);
         slashes(out + 2, limit, n - 1)
     },
     (_, _, _) => None,
@@ -537,18 +556,18 @@ arguments :: usize -> usize -> usize -> usize -> bool -> usize ->{IO} bool {
             }(unit);
             match {
                 (Some(q)) if (unit == 0 && p == end && q + 4 <= limit) => {
-                    _ := Ram.putHalf(q, 34);
-                    _ := Ram.putHalf(q + 2, 0);
+                    Ram.putHalf(q, 34);
+                    Ram.putHalf(q + 2, 0);
                     true
                 },
                 (Some(q)) if (unit == 0 && p < end && q + 6 <= limit) => {
-                    _ := Ram.putHalf(q, 34);
-                    _ := Ram.putHalf(q + 2, 32);
-                    _ := Ram.putHalf(q + 4, 34);
+                    Ram.putHalf(q, 34);
+                    Ram.putHalf(q + 2, 32);
+                    Ram.putHalf(q + 4, 34);
                     arguments(p + 2, end, q + 6, limit, false, 0)
                 },
                 (Some(q)) if (unit != 0 && q < limit) => {
-                    _ := Ram.putHalf(q, unit);
+                    Ram.putHalf(q, unit);
                     arguments(p + 2, end, q + 2, limit, program, 0)
                 },
                 (_) => false,
@@ -564,8 +583,8 @@ launch :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
         info := start + 112;
         status := start + 136;
         _ := Bytes.memset(start, 0, 176);
-        _ := Ram.putInt(start, 104);
-        _ := match {
+        Ram.putInt(start, 104);
+        match {
             (Some(fd)) => redirect(start, cmd, fd, info),
             (None) => match {
                 (0) => Err(failure(GetLastError())),
@@ -591,7 +610,7 @@ pub run :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
         (base) => {
             dst := base + 176;
             src := dst + 65536;
-            _ := Ram.putHalf(dst, 34);
+            Ram.putHalf(dst, 34);
             result := match {
                 (None) => Err(6),
                 (Some(end)) => match {
@@ -599,7 +618,7 @@ pub run :: usize -> usize -> Option(usize) ->{FFI, IO} Result(u32, i64) {
                     (false) => Err(11),
                 }(arguments(src, end, dst + 2, dst + 65534, true, 0)),
             }(Utf.writeWide(src, p, n));
-            _ := Heap.release(base);
+            Heap.release(base);
             result
         },
     }(Heap.allocate(176 + 65536 + 2 * (n + 1))),
@@ -613,7 +632,7 @@ pub request :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i
                 (0) => Err(10),
                 (data) => {
                     items := list(path, end, data, sink, put);
-                    _ := Heap.release(data);
+                    Heap.release(data);
                     items
                 },
             }(Heap.allocate(592)),
@@ -631,7 +650,7 @@ pub request :: u32 -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i
                 }(ok)
             },
         }(op);
-        _ := Heap.release(path);
+        Heap.release(path);
         result
     },
 }
@@ -677,14 +696,14 @@ lookup :: bool -> usize -> usize -> usize -> u32 ->{FFI, IO} Result(u32, i64) {
     (env, path, sink, put, capacity) => match {
         (0) => Err(10),
         (buf) => unsafe {
-            _ := SetLastError(0);
+            SetLastError(0);
             count := match {
                 (true) => GetEnvironmentVariableW(path, buf, capacity),
                 (false) => GetCurrentDirectoryW(capacity, buf),
             }(env);
             code := GetLastError();
             ok := count > 0 && count < capacity && Utf.fromWide(sink, put, buf);
-            _ := Heap.release(buf);
+            Heap.release(buf);
             match {
                 (0) if (env && code == 0) => Ok(0),
                 (0) => Err(failure(code)),
@@ -708,7 +727,7 @@ entries :: usize -> usize -> usize -> usize -> bool ->{FFI, IO} Result(u32, i64)
     (h, data, sink, put, first) => {
         name := data + 44;
         skip := dot(name);
-        _ := match {
+        match {
             (true) => Utf.send(sink, put, 0),
             (false) => (),
         }(first == false && skip == false);
@@ -733,12 +752,12 @@ list :: usize -> usize -> usize -> usize -> usize ->{FFI, IO} Result(u32, i64) {
             wildcard := match {
                 (last) if (last == 47 || last == 92 || last == 58) => end,
                 (_) => {
-                    _ := Ram.putHalf(end, 92);
+                    Ram.putHalf(end, 92);
                     end + 2
                 },
             }(Ram.half(end - 2));
-            _ := Ram.putHalf(wildcard, 42);
-            _ := Ram.putHalf(wildcard + 2, 0);
+            Ram.putHalf(wildcard, 42);
+            Ram.putHalf(wildcard + 2, 0);
             match {
                 (18446744073709551615) => match {
                     (2) => Ok(0),
@@ -783,12 +802,12 @@ lockFile :: usize ->{FFI, IO} Result(u32, usize) {
         locked := match {
             (0) => false,
             (overlap) => {
-                _ := Ram.putWord(overlap, 0);
-                _ := Ram.putWord(overlap + 8, 0);
-                _ := Ram.putWord(overlap + 16, 0);
-                _ := Ram.putWord(overlap + 24, 0);
+                Ram.putWord(overlap, 0);
+                Ram.putWord(overlap + 8, 0);
+                Ram.putWord(overlap + 16, 0);
+                Ram.putWord(overlap + 24, 0);
                 result := unsafe { LockFileEx(h, 2, 0, 4294967295, 4294967295, overlap) };
-                _ := Heap.release(overlap);
+                Heap.release(overlap);
                 result != 0
             },
         }(Heap.allocate(32));
@@ -818,7 +837,7 @@ pub open :: usize -> usize -> u32 ->{FFI, IO} Result(u32, usize) {
             }(mode);
             h := CreateFileW(path, access, 7, 0, disposition, 128, 0);
             error := GetLastError();
-            _ := Heap.release(path);
+            Heap.release(path);
             match {
                 (18446744073709551615) => Err(fileError(error)),
                 (_) if (mode == 3) => lockFile(h),
@@ -846,7 +865,7 @@ pub transfer :: bool -> usize -> usize -> usize ->{FFI, IO} Option(usize) {
                 (0) => None,
                 (_) => Some(Int.wrapCast(Ram.int(used))),
             }(ok);
-            _ := Heap.release(used);
+            Heap.release(used);
             result
         },
     }(Heap.allocate(4)),
@@ -882,7 +901,7 @@ pub waitWord :: usize -> u32 -> u32 ->{FFI, IO} () {
     (addr, old, ms) => match {
         (0) => (),
         (p) => unsafe {
-            _ := Ram.putInt(p, old);
+            Ram.putInt(p, old);
             timeout := match {
                 (4294967295) => 4294967294,
                 (_) => ms,
@@ -921,7 +940,7 @@ pub eidos_cpu_count :: () ->{FFI} u32 {
 
 pub sleep :: u32 ->{FFI} () {
     (4294967295) => unsafe {
-        _ := Sleep(4294967294);
+        Sleep(4294967294);
         Sleep(1)
     },
     (ms) => unsafe { Sleep(ms) },
@@ -943,7 +962,7 @@ ticks :: usize -> usize -> Option(usize) {
 
 pub clock :: bool -> usize ->{FFI, IO} Option(usize) {
     (false, p) => unsafe {
-        _ := GetSystemTimeAsFileTime(p);
+        GetSystemTimeAsFileTime(p);
         Some(Ram.word(p) / 10000 - 11644473600000)
     },
     (true, p) => unsafe {

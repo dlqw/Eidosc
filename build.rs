@@ -16,6 +16,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(eidos_standalone)");
     println!("cargo:rerun-if-changed=runtime/standalone");
     let host = env::var("TARGET").unwrap();
+    // Give the legacy CLI the same stack reserve as Eidos executables on
+    // Windows. The MSVC default can overflow on nested macros in debug builds.
+    if host.ends_with("-windows-msvc") {
+        println!("cargo:rustc-link-arg-bin=eidosc=/STACK:8388608");
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=runtime/format.rs");
     println!("cargo:rerun-if-changed=runtime/integer.rs");

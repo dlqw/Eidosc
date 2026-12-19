@@ -1,3 +1,5 @@
+use Ir.blocks;
+
 // A local callback can bypass heap storage only when every use is the
 // callback operand of a saturated loop. A returned callback still escapes.
 contains :: usize -> Array(Ir.Operand) -> bool {
@@ -61,7 +63,7 @@ eligible :: usize -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Ir.Inst
         (None) => false,
     }(Dict.get(Ir.bodies(m), name)),
     (n, m, body, env, Ir.Instruction(at, _, Ir.Partial(Ir.Callee(name, sig, _)), args, _)) => match {
-        (Ok((_, arity, _))) => arity == n + Array.size(args) && Array.all(
+        (Ok((_, arity, _))) => arity == n + size(args) && Array.all(
             v => plain(Ty.rename(env, Ir.ty(body, Ir.reg(v)))),
             args
         ),
@@ -96,7 +98,7 @@ selectLoops :: bool -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.
                             inst
                         ) && Array.any(other(r), code) == false && Array.any(
                             b => escapes(r, Ir.end(b)),
-                            Ir.blocks(body)
+                            blocks(body)
                         ) == false
                     ) => Dict.insert(out, r, inst),
                     (_) => out,

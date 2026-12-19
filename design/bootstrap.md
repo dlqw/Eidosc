@@ -1,5 +1,24 @@
 # 我们怎样验证 Eidos 编译器的自举过程
 
+项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们现在会从经过验收的独立 Eidos 工具包开始[重建编译器和运行时](../docs/compiler.md#我们怎样用-eidos-重建编译器)。下文涉及 Cargo 的步骤保留了首次自举的历史过程。
+
+我们在 Windows x64 上进行隔离验收时，会先把 `$sdk` 指向已经解压并且经过核验的 Windows 工具包，再把 `$out` 指向尚未创建的输出目录。[验收脚本](../scripts/bootstrap/selfhost.py)会核对宿主平台、清单和编译器的导入库。随后，脚本只会从工具包取出编译器，并且会从当前仓库重新收集源码和测试输入。每一代编译器都会在隔离目录中重新构建运行时。Linux 的原生验收仍将分别在两个目标系统中进行。
+
+```powershell
+python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
+```
+
+### 旧版工具包怎样构建使用了选择性导入的编译器
+
+如果旧版工具包既不支持选择性导入，也不支持返回 `()` 的表达式语句，我们就需要按顺序构建两个过渡版本。我们将先取得[选择性导入](https://github.com/dlqw/Eidosc/commit/519a71cb779ad5087c3aeb1062c3b07c3d7b9555)和[表达式语句](https://github.com/dlqw/Eidosc/commit/1202699ebec6ef2ac8c9812b7127cdd35280c350)的提交，再用前一代编译器构建下一代。如果旧版编译器已经支持了选择性导入，我们就可以省略第一个 `--bridge` 参数和对应的提交标识。
+
+```powershell
+git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 $sdk $out
+```
+
+[验收脚本](../scripts/bootstrap/selfhost.py)会为每个过渡版本分别提取编译器、标准库和原生运行时的源码。因为当前运行时已经使用了新语法，所以旧版编译器需要先编译同一提交中的运行时。脚本会在各自的 `inputs.json` 中记录源码提交和输入摘要。最后两代编译器会使用当前工作区中的同一份源码。
+
 我们在[自举经验记录](bootstrap-experience.md)中整理了编写编译器和运行时时遇到的便利与困难，并且给出了维护者可以复测的程序和改进建议。
 
 下文中的摘要和完整回归统计来自 1.1.0 版本号更新前的自举验收。因为编译器会把版本号写入命令行输出、语言服务器响应、调试信息和缓存标识，所以更新版本号后，可执行文件的摘要也会改变。我们在复测时会比较同一份源码生成的两代文件。
@@ -114,6 +133,8 @@ Remove-Item Env:EIDOS_TEST_IR
 | `drop %0` | 程序会在指定的分支或指令处释放这个值。 |
 
 [所有权分析器](../compiler/src/ownership.eidos)会从各个出口反向计算仍然需要的值。[转移验证器](../compiler/src/transfers.eidos)会从入口正向检查每次使用，核对各条路径到达汇合点时持有的值，并且会拒绝退出时仍持有值的函数。[类型验证器](../compiler/src/verify.eidos)会核对调用效果、参数类型和协议方法。[覆盖检查器](../compiler/src/coverage.eidos)还会检查是否有输入能够到达模式匹配失败的分支。
+
+因为安排所有权转移、删除无用参数和合并范围操作都不会改变基本块的后继关系，所以这些步骤和验证器会共用[控制流分析器](../compiler/src/flow.eidos)计算的拓扑顺序。至于内联，[调用优化器](../compiler/src/saturate.eidos)会在插入基本块之后重新检查控制流。只有本轮刚刚验证过的函数体在优化后保持不变时，编译器才会直接复用原结果。增量检查复用的函数体仍然会经过原来的模块级检查。
 
 [反向测试](../tests/support/ownership.eidos)会直接构造错误的基本块。因为测试会把这些基本块直接送入验证器，所以所有权分析器无法提前修复测试故意引入的错误。至于源码中的性能约束，[分配检查器](../compiler/src/allocation.eidos)会从 `@noalloc` 函数开始追踪调用路径，[尾调用检查器](../compiler/src/tail_calls.eidos)则会检查 `@tailrec` 函数所在的整个递归组。
 

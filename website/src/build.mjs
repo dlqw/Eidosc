@@ -7,7 +7,8 @@ import MarkdownIt from 'markdown-it'
 import { zipSync } from 'fflate'
 const root = join(import.meta.dirname, '../..')
 const read = (path) => fs.readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n')
-const version = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
+const version = read('compiler/Eidos.toml').match(/^version = "([^"]+)"/m)[1]
+const playgroundVersion = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
 const siteRoot = 'https://rdququ.top/Eidosc/'
 const canonical = (path) => new URL(path.replace(/(^|\/)index\.html$/, '$1'), siteRoot).href
 const sitemap = []
@@ -509,15 +510,25 @@ function article(id, manual) {
         continue
       }
       if (
-        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|tasklist\.md)$)/.test(
+        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|CONTRIBUTING\.md|tasklist\.md)$)/.test(
           src,
         )
       )
         throw Error('Unknown source ' + src)
+      if (fs.statSync(join(root, src)).isDirectory()) {
+        child.attrSet('href', github + '/tree/main/' + src)
+        continue
+      }
       sources.add(src)
       let fragment = anchor
       if (anchor && src.endsWith('.md')) {
-        const line = read(src).split('\n').findIndex((s) => s.includes(`id="${anchor}"`))
+        const id = decodeURIComponent(anchor)
+        const line = read(src).split('\n').findIndex((s) => {
+          if (s.includes(`id="${id}"`)) return true
+          if (!s.startsWith('#')) return false
+          const title = s.replace(/^#+\s+/, '').toLowerCase()
+          return title.replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s+/g, '-') === id
+        })
         if (line >= 0) fragment = 'L' + (line + 1)
       }
       child.attrSet('href', '../source/' + src + '.html' + (fragment ? '#' + fragment : ''))
@@ -619,7 +630,7 @@ function playground(en) {
         <pre id="output" data-hint="Ctrl + Enter" aria-live="polite"></pre>
       </section>
     </div>
-    <div class="footnote">${description} <span>eidosc ${version} · WebAssembly</span></div>
+    <div class="footnote">${description} <span>eidosc ${playgroundVersion} · WebAssembly</span></div>
     <script id="sources" type="application/json">${JSON.stringify(examples).replaceAll('<', '\\u003c')}</script>
     <script defer src="${base}assets/interpreter.js"></script><script defer src="${base}assets/playground.js"></script>
   </main>`

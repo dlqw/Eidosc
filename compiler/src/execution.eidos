@@ -1,0 +1,88 @@
+// Keep the complete name, type and instance environment. Only executable
+// bodies need to follow the dependencies of the current evaluator roots.
+pub Plan :: union { All, Selected(Set.Set(Text), Set.Set(Text)) }
+
+pub includes :: Plan -> Library.Decl -> bool {
+    (All, _) => true,
+    (Selected(_, protocols), d) if (Tree.form(Library.node(d)) == Tree.Instance) => Set.contains(
+        protocols,
+        Tree.value(Kind.child(Library.node(d), 0))
+    ),
+    (Selected(names, _), d) => names.contains(Library.key(d)),
+}
+
+// Typed macros can introduce new calls during inference. Their bodies
+// cannot be predicted by inspecting the unexpanded tree.
+Work :: union { Done, Need(Text, Work), Unknown }
+
+pending :: Work -> Tree.Node -> Work {
+    (Unknown, _) => Unknown,
+    (_, node) if (Tree.anyWhere(Tree.unquoted, n => Tree.form(n) == Tree.TypedCall, node)) => Unknown,
+    (todo, node) => fold(fn(xs, key) { Need(key, xs) }, todo, Groups.references([], [], node)),
+}
+
+// A method can escape as a value or be selected only after specialization.
+// Retain every implementation of the protocol and follow their helpers.
+methods :: Catalog.World -> Text -> Work -> Work {
+    (world, name, todo) => fold(
+        fn(rest, item) {
+            match {
+                (true) => pending(rest, Library.node(Instances.decl(item))),
+                (false) => rest,
+            }(Ty.className(Instances.head(item)) == name)
+        },
+        todo,
+        Catalog.instances(world)
+    ),
+}
+
+@tailrec
+visit :: Catalog.World -> Set.Set(Text) -> Set.Set(Text) -> Work -> Plan {
+    (_, names, protocols, Done) => Selected(names, protocols),
+    (_, _, _, Unknown) => All,
+    (world, names, protocols, Need(key, rest)) if (names.contains(key)) => visit(
+        world,
+        names,
+        protocols,
+        rest
+    ),
+    (world, names, protocols, Need(key, rest)) => {
+        seen := Set.insert(names, key);
+        match {
+            (Some(Catalog.Symbol(_, node, _))) if (Tree.form(node) == Tree.Function) => visit(
+                world,
+                seen,
+                protocols,
+                pending(rest, node)
+            ),
+            (Some(Catalog.Symbol(d, node, _))) if (
+                Tree.form(node) == Tree.Method && protocols.contains(Library.key(d)) == false
+            ) => visit(
+                world,
+                seen,
+                Set.insert(protocols, Library.key(d)),
+                methods(world, Library.key(d), rest)
+            ),
+            (_) => visit(world, seen, protocols, rest),
+        }(Catalog.get(world, key))
+    },
+}
+
+pub select :: Catalog.World -> Array(Tree.Node) -> Plan {
+    (world, roots) => visit(world, Set.empty(), Set.empty(), fold(pending, Done, roots)),
+}
+
+pub stage :: Catalog.World -> Array(Library.Decl) -> Plan {
+    (world, decls) => select(
+        world,
+        map(
+            Library.node,
+            filter(
+                d => Library.origin(d) == Library.Prepared || (
+                    Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Instance
+                ),
+                decls
+            )
+        )
+    ),
+}

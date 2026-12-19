@@ -18,7 +18,7 @@ dynamic :: Eval.Site -> Text -> Array(Value.Data) -> Result(
     (site, name, args) => match {
         (Value.Packed(v, Ir.Dictionary(_, _, slots))) => match {
             (Some((_, Ir.Callee(_, sig, Ir.Static(key))))) => Ok(
-                (key, sig, fold(Array.append, [v], Array.drop(1, args)))
+                (key, sig, Items.concat([v], Array.drop(1, args)))
             ),
             (_) => Err(Eval.fault(site, "missing dynamic method slot")),
         }(
@@ -60,17 +60,17 @@ select :: Eval.Context -> Eval.Site -> Ir.Callee -> Array(Value.Data) -> Result(
 enter :: Eval.Site -> Text -> Ir.Body -> Ty.Type -> Array(Value.Data) -> Array(Ty.Type) -> Array(
     Value.Data
 ) -> Result(Eval.Error, Destination) {
-    (_, key, body, sig, values, types, args) if (Array.size(args) < Ir.arity(body)) => Ok(
+    (_, key, body, sig, values, types, args) if (size(args) < Ir.arity(body)) => Ok(
         Return(Value.Function(Value.Lifted(key, sig, Ir.arity(body), values, types), args))
     ),
     (site, _, body, _, _, _, _) if (Ir.arity(body) == 0) => Err(
         Eval.fault(site, "invalid nullary body")
     ),
-    (site, _, body, _, _, _, args) if (Array.size(args) != Ir.arity(body)) => Err(
+    (site, _, body, _, _, _, args) if (size(args) != Ir.arity(body)) => Err(
         Eval.fault(site, "invalid call boundary")
     ),
     (_, key, body, sig, values, types, args) => Ok(
-        Body(key, body, sig, types, fold(Array.append, values, args))
+        Body(key, body, sig, types, Items.concat(values, args))
     ),
 }
 
@@ -78,7 +78,7 @@ pub resolve :: Eval.Context -> Eval.Site -> Value.Target -> Array(Value.Data) ->
     Eval.Error,
     Destination
 ) {
-    (_, _, f, xs) if (Array.size(xs) < Value.arity(f)) => Ok(Return(Value.Function(f, xs))),
+    (_, _, f, xs) if (size(xs) < Value.arity(f)) => Ok(Return(Value.Function(f, xs))),
     (ctx, site, Value.Lifted(key, sig, _, xs, types), args) => {
         b := Option.toResult(
             Eval.fault(site, "unknown function body"),
@@ -90,7 +90,7 @@ pub resolve :: Eval.Context -> Eval.Site -> Value.Target -> Array(Value.Data) ->
         (key, sig, args) := select(ctx, site, c, values)?;
         match {
             (Some(body)) => enter(site, key, body, sig, [], [], args),
-            (None) if (key == "#map_array" && Array.size(args) < 2) => Ok(
+            (None) if (key == "#map_array" && size(args) < 2) => Ok(
                 Return(Value.Function(Value.Global(Ir.Callee(key, sig, Ir.Ordinary), 2), args))
             ),
             (None) => match {

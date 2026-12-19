@@ -1,6 +1,20 @@
 use eidosc::{check, signature};
 
 #[test]
+fn missing_public_signature_is_anchored_to_the_name() {
+    for source in [
+        "pub inc :: (x) => x;",
+        "pub inc :: (x) => x;\nmain :: () => inc(1);",
+        "// 👋\r\nmain :: () => inc(1);\r\npub inc :: (x) => x;",
+    ] {
+        let error = check(source).unwrap_err();
+        assert_eq!(error.code, "E003");
+        assert_eq!(error.at, source.find("pub inc").unwrap() + 4);
+        assert!(error.render("input.eidos", source).ends_with("    ^~~"));
+    }
+}
+
+#[test]
 fn invalid_application_syntax_explains_the_replacement() {
     for (src, code, hints) in [
         ("main :: () => add 1 2;", "E001", &["f(x, y)"][..]),

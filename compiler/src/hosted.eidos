@@ -11,16 +11,11 @@ pub adapt :: Targets.Target -> Text ->{IO} Result(Driver.Failure, ()) {
             (Targets.Windows) => ["__chkstk", "_fltused"],
             (_) => ["_start"],
         }(target);
-        symbols := fold(
-            Array.append,
+        symbols := Items.concat(
             reserved,
             ["memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen"]
         );
-        aliases := fold(
-            Array.append,
-            map(rename, symbols),
-            ["--redefine-sym=eidos_host_main=main", rt]
-        );
+        aliases := Items.concat(map(rename, symbols), ["--redefine-sym=eidos_host_main=main", rt]);
         Driver.tool(objcopy, aliases)
     },
 }
@@ -33,7 +28,7 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
 ) {
     (target, output, obj, rt, files, name, debug) => {
         driver := Targets.setting("CLANG", "clang")?;
-        _ := adapt(target, rt)?;
+        adapt(target, rt)?;
         args := [
             Text.concat(["--target=", Targets.triple(target)]),
             "-fuse-ld=lld",
@@ -43,7 +38,7 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
             rt
         ];
         base := match {
-            (Some(kind)) => Array.append(args, Text.concat(["-fsanitize=", kind])),
+            (Some(kind)) => args.append(Text.concat(["-fsanitize=", kind])),
             (None) => args,
         }(name);
         options := match {
@@ -53,10 +48,10 @@ pub link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> Option(Text
             (_) => [],
         }(target);
         switches := match {
-            (true) => Array.append(options, "-g"),
+            (true) => options.append("-g"),
             (_) => options,
         }(debug);
-        Driver.tool(driver, fold(Array.append, fold(Array.append, base, files), switches))
+        Driver.tool(driver, Items.concat(Items.concat(base, files), switches))
     },
 }
 
@@ -78,11 +73,11 @@ pub archive :: Targets.Target -> Targets.Bundle -> Text -> Text -> Text -> Text 
 ) {
     (target, bundle, tool, archivePath, obj, rt) => {
         bytes := Targets.object(bundle, target, true)?;
-        _ := Result.mapError(
+        Result.mapError(
             e => Driver.Failure(1, Location.error(rt, show(e))),
             File.writeAllBytes(rt, bytes)
         )?;
-        _ := adapt(target, rt)?;
+        adapt(target, rt)?;
         Driver.tool(tool, ["rcsD", archivePath, obj, rt])
     },
 }

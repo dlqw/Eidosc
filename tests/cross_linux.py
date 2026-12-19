@@ -54,6 +54,10 @@ CASES = {
     "examples/network": "(Ok(true), Ok(true))",
     "examples/async_tasks": 'Ok(Ok(Ok((Some("task"), Some("task!"), Ok(4), true))))',
     "tests/fixtures/async_race": "true",
+    "tests/fixtures/async_generations": "true",
+    "tests/fixtures/file_pair": "true",
+    "tests/fixtures/indexed_errors": '0\n1\n0\n1\n0\n1\n0\n1\n0\n1\n3\n4\n"file"\n17\ntrue',
+    "tests/fixtures/scoped_reads": "(Some(Some((Some(0), Some(8), Some(1286), None, Some(72623859790382856)))), Some((Some(42), Some(42))))",
     "examples/locale": "(" + ", ".join(['Some(("-12,34,567.80", "-1\\u{202f}234\\u{202f}567,80", "2026/3/4", "3/4/26", true))'] * 2) + ")",
     "examples/compression": "(Ok(true), Ok(true))",
     "examples/encoding": "(" + ", ".join(['Ok(("%E6%B5%B7%20%2B%2F", true, Some("foobar"), true))'] * 2) + ")",
@@ -160,6 +164,9 @@ def verify(image, folder):
         raise AssertionError(f"{actual!r} != {expected!r}")
 
 
+PERMISSIONS = "(" + "Err(PermissionDenied), " * 6 + "Err(NotFound), Err(InvalidEncoding))"
+
+
 def verify_permissions(image, folder):
     """Use a private tmpfs and an unprivileged UID, even on a root-run daemon."""
     script = r"""touch "/invalid/$(printf '\377')"; ./host_permissions"""
@@ -169,8 +176,7 @@ def verify_permissions(image, folder):
          "-v", f"{folder.resolve()}:/case:ro", "-w", "/case", image, "sh", "-ec", script],
         stdout=subprocess.PIPE, check=True,
     )
-    expected = (b"(Err(PermissionDenied), Err(PermissionDenied), Err(PermissionDenied), "
-                b"Err(NotFound), Err(InvalidEncoding))\n")
+    expected = (PERMISSIONS + "\n").encode()
     if result.stdout != expected:
         raise AssertionError(f"{result.stdout!r} != {expected!r}")
 

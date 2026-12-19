@@ -5,32 +5,61 @@ pub Buffer :: union { Buffer(path: Text, text: Text, bytes: Array(u8), starts: A
 lineStarts :: Array(u8) -> usize -> Array(usize) -> Array(usize) {
     (bytes, i, lines) => match {
         (None) => lines,
-        (Some(10)) => lineStarts(bytes, i + 1, Array.append(lines, i + 1)),
+        (Some(13)) if (Array.get(bytes, i + 1) == Some(10)) => lineStarts(
+            bytes,
+            i + 2,
+            lines.append(i + 2)
+        ),
+        (Some(c)) if (c == 10 || c == 13) => lineStarts(bytes, i + 1, lines.append(i + 1)),
         (Some(_)) => lineStarts(bytes, i + 1, lines),
     }(Array.get(bytes, i)),
+}
+
+pub starts :: Array(u8) -> Array(usize) {
+    (bytes) => lineStarts(bytes, 0, [0]),
 }
 
 pub fromText :: Text -> Text -> Buffer {
     (path, text) => {
         bytes := Text.bytes(text);
-        Buffer(path, text, bytes, lineStarts(bytes, 0, [0]))
+        Buffer(path, text, bytes, starts(bytes))
     },
 }
 
 pub issue :: Buffer -> usize -> Text -> Text -> Driver.Failure {
-    (Buffer(path, text, bytes, lines), at, code, msg) => Driver.Issue(
-        path,
-        at % 4294967296,
-        code,
-        msg,
-        diagnostic(Buffer(path, text, bytes, lines), at, code, msg)
-    ),
+    (src, at, code, msg) => rangeIssue(src, at, at, code, msg),
+}
+
+// A single byte range drives both renderers. Discard expansion IDs only
+// at the boundary between the compiler's source map and a physical file.
+pub rangeIssue :: Buffer -> usize -> usize -> Text -> Text -> Driver.Failure {
+    (Buffer(path, text, bytes, lines), at, last, code, msg) => {
+        start := at % 4294967296;
+        stop := match {
+            ("E003") if (last == at) => wordEnd(bytes, start),
+            (_) => last % 4294967296,
+        }(code);
+        src := Buffer(path, text, bytes, lines);
+        Driver.Issue(path, start, stop, code, msg, render(src, start, stop, code, msg))
+    },
+}
+
+pub wordByte :: u8 -> bool {
+    (b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57),
+}
+
+@tailrec
+pub wordEnd :: Array(u8) -> usize -> usize {
+    (bytes, i) => match {
+        (Some(b)) if (wordByte(b)) => wordEnd(bytes, i + 1),
+        (_) => i,
+    }(Array.get(bytes, i)),
 }
 
 pub position :: Buffer -> usize -> (usize, usize) {
     (Buffer(_, text, _, lines), at) => {
         offset := at % 4294967296;
-        i := findLine(lines, offset, 0, Array.size(lines));
+        i := lineIndex(lines, offset);
         start := Array.get(lines, i) orelse 0;
         (i + 1, Text.scalarCount(Text.slice(text, start, offset) orelse "") + 1)
     },
@@ -43,40 +72,52 @@ pub read :: Text ->{IO} Result(Driver.Failure, Buffer) {
     }(File.tryWithRead(path, input => File.tryReadText(input))),
 }
 
-@tailrec
-findLine :: Array(usize) -> usize -> usize -> usize -> usize {
-    (_, _, lo, hi) if (hi - lo <= 1) => lo,
-    (lines, offset, lo, hi) => {
-        mid := lo + (hi - lo) / 2;
-        match {
-            (true) => findLine(lines, offset, mid, hi),
-            (false) => findLine(lines, offset, lo, mid),
-        }((Array.get(lines, mid) orelse 0) <= offset)
-    },
+// Every source index begins at byte zero, including an empty document.
+pub lineIndex :: Array(usize) -> usize -> usize {
+    (lines, offset) => match {
+        (0) => 0,
+        (n) => n - 1,
+    }(Array.upperBound(offset, lines)),
 }
 
 @tailrec
-padding :: usize -> Array(u8) -> Text {
-    (0, spaces) => Text.fromBytes(spaces) orelse "",
-    (n, spaces) => padding(n - 1, Array.append(spaces, 32)),
+padding :: u8 -> usize -> Array(u8) -> Text {
+    (_, 0, spaces) => Text.fromBytes(spaces) orelse "",
+    (c, n, spaces) => padding(c, n - 1, spaces.append(c)),
 }
 
 pub diagnostic :: Buffer -> usize -> Text -> Text -> Text {
-    (Buffer(path, text, bytes, lines), position, code, message) => {
+    (src, at, code, msg) => Driver.describe(issue(src, at, code, msg)),
+}
+
+render :: Buffer -> usize -> usize -> Text -> Text -> Text {
+    (Buffer(path, text, bytes, lines), position, last, code, message) => {
         offset := position % 4294967296;
-        line := findLine(lines, offset, 0, Array.size(lines));
+        line := lineIndex(lines, offset);
         begin := Array.get(lines, line) orelse 0;
         prefix := Text.slice(text, begin, offset) orelse "";
         column := Text.scalarCount(prefix);
         end := match {
-            (None) => Array.size(bytes),
+            (None) => size(bytes),
             (Some(next)) => match {
                 (true) => next - 2,
                 (false) => next - 1,
             }(next - begin >= 2 && Array.get(bytes, next - 2) == Some(13)),
         }(Array.get(lines, line + 1));
         context := Text.slice(text, begin, end) orelse "";
-        spaces := padding(column, []);
+        spaces := padding(32, column, []);
+        limit := match {
+            (true) => end,
+            (false) => last,
+        }(last > end);
+        width := match {
+            (true) => Text.scalarCount(Text.slice(text, offset, limit) orelse ""),
+            (false) => 0,
+        }(limit > offset);
+        underline := match {
+            (true) => padding(126, width - 1, []),
+            (false) => "",
+        }(width > 1);
         Text.concat(
             [
                 path,
@@ -92,7 +133,8 @@ pub diagnostic :: Buffer -> usize -> Text -> Text -> Text {
                 context,
                 "\n",
                 spaces,
-                "^"
+                "^",
+                underline
             ]
         )
     },

@@ -1,3 +1,7 @@
+use Array.{tryFold, zip};
+use Llvm.{begin, borrowed, dispatch, empty, info, line, param, physical, reg, repr};
+use Text.{concat, join};
+
 // An edge has its own label because each arm can transfer different
 // references to the same destination, even within a single branch.
 incoming :: Ir.Body -> Text -> Dict.Map(usize, Array(Text)) -> Ir.Edge -> Dict.Map(
@@ -8,12 +12,12 @@ incoming :: Ir.Body -> Text -> Dict.Map(usize, Array(Text)) -> Ir.Edge -> Dict.M
         match {
             (table, (dst, v)) => {
                 xs := Dict.get(table, dst) orelse [];
-                item := Text.concat(["[ ", Llvm.value(v), ", %", label, " ]"]);
-                Dict.insert(table, dst, Array.append(xs, item))
+                item := concat(["[ ", Llvm.value(v), ", %", label, " ]"]);
+                Dict.insert(table, dst, xs.append(item))
             },
         },
         m,
-        Array.zip(Ir.params(Ir.block(b, to)), args)
+        zip(Ir.params(Ir.block(b, to)), args)
     ),
 }
 
@@ -22,10 +26,10 @@ gather :: Ir.Body -> Dict.Map(usize, Array(Text)) -> (Text, Ir.Block) -> Dict.Ma
     Array(Text)
 ) {
     (b, m, (id, block)) => match {
-        (Ir.Jump(e)) => incoming(b, Text.concat(["jump", id]), m, e),
+        (Ir.Jump(e)) => incoming(b, concat(["jump", id]), m, e),
         (Ir.Branch(_, _, a, z)) => {
-            yes := incoming(b, Text.concat(["yes", id]), m, a);
-            incoming(b, Text.concat(["no", id]), yes, z)
+            yes := incoming(b, concat(["yes", id]), m, a);
+            incoming(b, concat(["no", id]), yes, z)
         },
         (_) => m,
     }(Ir.end(block)),
@@ -37,7 +41,7 @@ phi :: Llvm.Frame -> Dict.Map(usize, Array(Text)) -> Llvm.Code -> usize -> Resul
 ) {
     (f, joins, code, r) => {
         vs := Option.toResult(Ir.bad(Llvm.body(f), "missing incoming value"), Dict.get(joins, r))?;
-        Ok(Llvm.assign(code, r, ["phi ", Llvm.repr(f, r), " ", Text.join(", ", vs)]))
+        Ok(Llvm.assign(code, r, ["phi ", repr(f, r), " ", join(", ", vs)]))
     },
 }
 
@@ -49,12 +53,12 @@ edge :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Text -> Ir.Edge -> Result(I
             (DebugFlow.Off) => start,
             (_) => fold(DebugFlow.consume(debug), fold(DebugFlow.end(debug), start, drops), args),
         }(debug);
-        live := Array.tryFold(NativeRefs.release(f, at), marked, drops)?;
+        live := tryFold(NativeRefs.release(f, at), marked, drops)?;
         params := Ir.params(Ir.block(Llvm.body(f), to));
-        next := Array.tryFold(
+        next := tryFold(
             match {
-                (out, (r, v)) if (Llvm.borrowed(f, r)) => Ok(out),
-                (out, (_, v)) if (Llvm.borrowed(f, Ir.reg(v))) => NativeRefs.retain(
+                (out, (r, v)) if (borrowed(f, r)) => Ok(out),
+                (out, (_, v)) if (borrowed(f, Ir.reg(v))) => NativeRefs.retain(
                     f,
                     at,
                     out,
@@ -63,23 +67,23 @@ edge :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Text -> Ir.Edge -> Result(I
                 (out, (_, v)) => NativeRefs.retain(f, at, out, v),
             },
             live,
-            Array.zip(params, args)
+            zip(params, args)
         )?;
-        Ok(Llvm.line(next, ["br label %bb", show(to)]))
+        Ok(line(next, ["br label %bb", show(to)]))
     },
 }
 
 pub record :: Llvm.Context -> Ty.Type -> bool {
     (ctx, t) => Option.map(
         d => Catalog.has(Library.node(d), "repr"),
-        Catalog.data(Llvm.world(ctx), Ty.root(t))
+        Catalog.data(Llvm.world(ctx), root(t))
     ) orelse false,
 }
 
 test :: Llvm.Frame -> Llvm.Code -> Text -> usize -> Ir.Test -> Result(Ir.Error, (Llvm.Code, Text)) {
-    (_, code, _, r, Ir.True) => Ok((code, Llvm.reg(r))),
+    (_, code, _, r, Ir.True) => Ok((code, reg(r))),
     (f, code, id, r, Ir.Tag(name)) => {
-        t := Llvm.physical(f, r);
+        t := physical(f, r);
         ctx := Llvm.context(f);
         match {
             (true) => Ok((code, "true")),
@@ -87,46 +91,35 @@ test :: Llvm.Frame -> Llvm.Code -> Text -> usize -> Ir.Test -> Result(Ir.Error, 
                 index := Storage.tag(Llvm.storage(ctx), Ir.start(Llvm.body(f)), t, name)?;
                 tagged := match {
                     ("ptr") => {
-                        addr := Llvm.line(
+                        addr := line(
                             code,
-                            ["%addr", id, " = getelementptr %header, ", Llvm.param(f, r), ", i64 1"]
+                            ["%addr", id, " = getelementptr %header, ", param(f, r), ", i64 1"]
                         );
-                        Llvm.line(addr, ["%tag", id, " = load i32, ptr %addr", id, ", align 1"])
+                        line(addr, ["%tag", id, " = load i32, ptr %addr", id, ", align 1"])
                     },
-                    (_) => Llvm.line(
-                        code,
-                        ["%tag", id, " = extractvalue ", Llvm.param(f, r), ", 0"]
-                    ),
-                }(Llvm.repr(f, r));
-                dst := Text.concat(["%test", id]);
-                Ok((Llvm.line(tagged, [dst, " = icmp eq i32 %tag", id, ", ", show(index)]), dst))
+                    (_) => line(code, ["%tag", id, " = extractvalue ", param(f, r), ", 0"]),
+                }(repr(f, r));
+                dst := concat(["%test", id]);
+                Ok((line(tagged, [dst, " = icmp eq i32 %tag", id, ", ", show(index)]), dst))
             },
         }(record(ctx, t))
     },
     (f, code, id, r, Ir.Equal(s)) => {
-        t := Llvm.physical(f, r);
-        dst := Text.concat(["%test", id]);
+        t := physical(f, r);
+        dst := concat(["%test", id]);
         match {
             ("Text") => {
                 (next, text) := Llvm.text(Llvm.snippet(code, "text_compare.ll"), Value.unquote(s));
-                cmp := Llvm.line(
+                cmp := line(
                     next,
-                    [
-                        "%cmp",
-                        id,
-                        " = call i32 @text.compare(",
-                        Llvm.param(f, r),
-                        ", ptr ",
-                        text,
-                        ")"
-                    ]
+                    ["%cmp", id, " = call i32 @text.compare(", param(f, r), ", ptr ", text, ")"]
                 );
-                Ok((Llvm.line(cmp, [dst, " = icmp eq i32 %cmp", id, ", 0"]), dst))
+                Ok((line(cmp, [dst, " = icmp eq i32 %cmp", id, ", 0"]), dst))
             },
             (_) => {
                 lit := LlvmNumber.literal(Ir.start(Llvm.body(f)), t, s)?;
                 pred := LlvmNumber.predicate("==", t) orelse "icmp eq";
-                Ok((Llvm.line(code, [dst, " = ", pred, " ", Llvm.param(f, r), ", ", lit]), dst))
+                Ok((line(code, [dst, " = ", pred, " ", param(f, r), ", ", lit]), dst))
             },
         }(Ty.root(t))
     },
@@ -141,33 +134,33 @@ terminate :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Text -> Ir.End -> Resu
     Ir.Error,
     Llvm.Code
 ) {
-    (_, _, code, _, Ir.Fail) => Ok(Llvm.line(code, ["unreachable"])),
+    (_, _, code, _, Ir.Fail) => Ok(line(code, ["unreachable"])),
     (_, f, code, _, Ir.Return(v)) => {
         next := NativeRefs.retain(f, Ir.start(Llvm.body(f)), code, v)?;
         Ok(SharedCode.result(f, next, v))
     },
     (debug, f, code, id, Ir.Jump(e)) => {
-        label := Text.concat(["jump", id]);
-        edge(debug, f, Llvm.line(code, ["br label %", label]), label, e)
+        label := concat(["jump", id]);
+        edge(debug, f, line(code, ["br label %", label]), label, e)
     },
     (debug, f, code, id, Ir.Branch(kind, x, a, b)) => {
         (tested, cond) := test(f, code, id, Ir.reg(x), kind)?;
         dropped := consume(f, Ir.start(Llvm.body(f)), DebugFlow.consume(debug, tested, x), x)?;
-        yes := Text.concat(["yes", id]);
-        no := Text.concat(["no", id]);
-        br := Llvm.line(dropped, ["br i1 ", cond, ", label %", yes, ", label %", no]);
+        yes := concat(["yes", id]);
+        no := concat(["no", id]);
+        br := line(dropped, ["br i1 ", cond, ", label %", yes, ", label %", no]);
         edge(debug, f, edge(debug, f, br, yes, a)?, no, b)
     },
     (_, f, _, _, _) => Err(Ir.bad(Llvm.body(f), "missing terminator")),
 }
 
 pub reads :: Text -> bool {
-    (key) => Array.any(x => x == key, ["get", "Array.get", "#graph.atIndex"]),
+    (key) => contains(key, ["get", "Array.get", "#graph.atIndex"]),
 }
 
 pub reader :: Text -> bool {
-    (key) => reads(key) || Array.any(
-        x => x == key,
+    (key) => reads(key) || contains(
+        key,
         [
             "len",
             "Array.size",
@@ -208,7 +201,7 @@ pub borrow :: Ir.Op -> bool {
 instruction :: Llvm.Frame -> NativeMoves.Plan -> Ir.End -> (
     Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error, Llvm.Code)
 ) -> Llvm.Code -> Ir.Instruction -> Result(Ir.Error, Llvm.Code) {
-    (f, _, _, _, code, Ir.Instruction(at, _, Ir.Direct(c), xs, true)) if (reads(Ir.key(c))) => Array.tryFold(
+    (f, _, _, _, code, Ir.Instruction(at, _, Ir.Direct(c), xs, true)) if (reads(Ir.key(c))) => tryFold(
         consume(f, at),
         code,
         xs
@@ -217,14 +210,14 @@ instruction :: Llvm.Frame -> NativeMoves.Plan -> Ir.End -> (
         args := match {
             (true) => Ok(code),
             (false) => {
-                mask := NativeLoans.call(Llvm.info(f), dst);
-                Array.tryFold(
+                mask := NativeLoans.call(info(f), dst);
+                tryFold(
                     match {
-                        (out, (k, _)) if (Array.any(j => j == k, mask)) => Ok(out),
+                        (out, (k, _)) if (contains(k, mask)) => Ok(out),
                         (out, (_, v)) => NativeRefs.retain(f, at, out, v),
                     },
                     code,
-                    Array.mapIndexed(fn(i, v) { (i, v) }, xs)
+                    Items.indexed(xs)
                 )
             },
         }(borrow(op))?;
@@ -245,7 +238,7 @@ instruction :: Llvm.Frame -> NativeMoves.Plan -> Ir.End -> (
                 i,
                 unused
             ),
-            (_) if (borrow(op)) => Array.tryFold(consume(f, at), output, xs),
+            (_) if (borrow(op)) => tryFold(consume(f, at), output, xs),
             (_) => Ok(output),
         }(op)?;
         match {
@@ -268,7 +261,7 @@ step :: DebugFlow.Plan -> (Llvm.Code -> Ir.Instruction -> Result(Ir.Error, Llvm.
         match {
             (Ir.Direct(c)) if (unused && reads(Ir.key(c))) => Ok(ended),
             (_) if (unused) => Ok(DebugFlow.end(plan, ended, d)),
-            (_) => Ok(DebugFlow.start(plan, Llvm.reg(d), ended)),
+            (_) => Ok(DebugFlow.start(plan, reg(d), ended)),
         }(op)
     },
 }
@@ -283,22 +276,22 @@ block :: DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Arr
     (plan, f, moves, joins, reducers, emit, initial, (id, Ir.Block(params, discard, ops, end))) => {
         code := MemoryReport.block(initial, id, Ir.start(Llvm.body(f)));
         (previous, part) := match {
-            (DebugFlow.Off) => (Llvm.begin(Llvm.empty()), code),
+            (DebugFlow.Off) => (begin(empty()), code),
             (_) => (code, DebugFlow.fresh(plan, code)),
         }(plan);
         start := Llvm.emit(part, ["bb", id, ":\n"]);
         joined := match {
             ("0") => Ok(start),
-            (_) => Array.tryFold(phi(f, joins), start, params),
+            (_) => tryFold(phi(f, joins), start, params),
         }(id)?;
         declared := DebugFlow.start(plan, DebugFlow.blockKey(id), DebugFlow.entry(plan, id, joined));
         marked := fold(DebugFlow.end(plan), declared, discard);
-        live := Array.tryFold(NativeRefs.release(f, Ir.start(Llvm.body(f))), marked, discard)?;
+        live := tryFold(NativeRefs.release(f, Ir.start(Llvm.body(f))), marked, discard)?;
         before := DebugFlow.merge(plan, None, previous, live);
         lower := step(plan, instruction(f, moves, end, emit));
         ready := match {
-            (MemoryTrace.Off) => Array.tryFold(lower, before, ops),
-            (_) => Array.tryFold(
+            (MemoryTrace.Off) => tryFold(lower, before, ops),
+            (_) => tryFold(
                 fn(out, i) { lower(MemoryReport.instruction(f, moves, reducers, out, i), i) },
                 before,
                 ops
@@ -325,14 +318,14 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
         b := Llvm.body(f);
         indexed := Array.mapIndexed(fn(i, v) { (show(i), v) }, Ir.blocks(b));
         joins := fold(gather(b), Dict.empty(), indexed);
-        params := Text.join(", ", map(Llvm.param(f), Ir.params(Ir.block(b, 0))));
+        params := join(", ", map(param(f), Ir.params(Ir.block(b, 0))));
         linkage := match {
             (true) => "define fastcc ",
             (false) => "define internal fastcc ",
-        }(Text.startsWith("ed_", Llvm.name(f)));
+        }(startsWith("ed_", Llvm.name(f)));
         (previous, start) := match {
             (SharedCode.Direct) => (
-                Llvm.begin(Llvm.empty()),
+                begin(empty()),
                 Llvm.emit(
                     code,
                     [
@@ -349,14 +342,14 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
                 )
             ),
             (_) => match {
-                (Llvm.Code(unit, _)) => (code, Llvm.begin(unit)),
+                (Llvm.Code(unit, _)) => (code, begin(unit)),
             }(code),
-        }(Llvm.dispatch(f));
-        done := Array.tryFold(
+        }(dispatch(f));
+        done := tryFold(
             block(
                 plan,
                 f,
-                NativeMoves.analyze(f, NativeLoans.registers(Llvm.info(f))),
+                NativeMoves.analyze(f, NativeLoans.registers(info(f))),
                 joins,
                 reducers,
                 emit
@@ -367,6 +360,6 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
         match {
             (SharedCode.Direct) => Ok(Llvm.emit(done, ["}\n"])),
             (_) => Ok(SharedCode.finish(f, previous, done, linkage, params, DebugFlow.suffix(plan))),
-        }(Llvm.dispatch(f))
+        }(dispatch(f))
     },
 }

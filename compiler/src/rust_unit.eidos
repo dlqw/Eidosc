@@ -1,32 +1,33 @@
+use Array.{any, tryMap, zip};
+use RustTypes.{entries, index, ty, world};
+use Text.{concat, join};
+
 // Strongly connected tail calls share a typed dispatch loop. Only the
 // public wrapper uses the exported ABI. Internal edges move the arguments
 // into the next variant and leave the previous register frame.
 signature :: RustTypes.Context -> NativePlan.Definition -> Text {
     (ctx, NativePlan.Definition(label, NativePlan.Instance(k, _, _), b)) => {
-        params := map(
-            r => Text.concat([RustFlow.arg(r), ":", RustTypes.ty(ctx, Ir.ty(b, r))]),
-            RustFlow.params(b)
-        );
+        params := map(r => concat([RustFlow.arg(r), ":", ty(ctx, Ir.ty(b, r))]), RustFlow.params(b));
         prefix := match {
-            (Some(sym)) if (Catalog.has(Catalog.node(sym), "export")) => Text.concat(
+            (Some(sym)) if (Catalog.has(Catalog.node(sym), "export")) => concat(
                 [
                     "#[unsafe(export_name=",
-                    Text.jsonString(Text.concat(["ed_", Text.replace(".", "__", k)])),
+                    Text.jsonString(concat(["ed_", Text.replace(".", "__", k)])),
                     ")] pub extern \"C\" "
                 ]
             ),
-            (_) if (Text.startsWith("ed_", label)) => "#[unsafe(no_mangle)] pub ",
+            (_) if (startsWith("ed_", label)) => "#[unsafe(no_mangle)] pub ",
             (_) => "#[inline] ",
-        }(Catalog.get(RustTypes.world(ctx), k));
-        Text.concat(
+        }(Catalog.get(world(ctx), k));
+        concat(
             [
                 prefix,
                 "fn ",
                 RustCalls.name(label),
                 "(",
-                Text.join(",", params),
+                join(",", params),
                 ")->",
-                RustTypes.ty(ctx, Ir.result(b))
+                ty(ctx, Ir.result(b))
             ]
         )
     },
@@ -39,10 +40,10 @@ arm :: RustTypes.Context -> RustFlow.Group -> NativePlan.Definition -> Result(
     (ctx, RustFlow.Group(name, members), NativePlan.Definition(label, instance, b)) => {
         key := RustCalls.name(label);
         params := RustFlow.params(b);
-        types := map(r => RustTypes.ty(ctx, Ir.ty(b, r)), params);
-        variant := Text.concat([key, "(", Text.join(",", types), ")"]);
-        pat := Text.concat([name, "::", key, "(", Text.join(",", map(RustFlow.arg, params)), ")"]);
-        wrapper := Text.concat(
+        types := map(r => ty(ctx, Ir.ty(b, r)), params);
+        variant := concat([key, "(", join(",", types), ")"]);
+        pat := concat([name, "::", key, "(", join(",", map(RustFlow.arg, params)), ")"]);
+        wrapper := concat(
             [
                 signature(ctx, NativePlan.Definition(label, instance, b)),
                 "{step_",
@@ -53,14 +54,14 @@ arm :: RustTypes.Context -> RustFlow.Group -> NativePlan.Definition -> Result(
             ]
         );
         body := RustFlow.body(ctx, RustFlow.Group(name, members), b)?;
-        Ok((variant, wrapper, Text.concat([pat, "=>{", body, "}\n"])))
+        Ok((variant, wrapper, concat([pat, "=>{", body, "}\n"])))
     },
 }
 
 plain :: RustTypes.Context -> NativePlan.Definition -> Result(Ir.Error, Text) {
     (ctx, NativePlan.Definition(label, item, b)) => {
         body := RustFlow.body(ctx, RustFlow.Group("", Set.empty()), b)?;
-        Ok(Text.concat([signature(ctx, NativePlan.Definition(label, item, b)), "{\n", body, "}\n"]))
+        Ok(concat([signature(ctx, NativePlan.Definition(label, item, b)), "{\n", body, "}\n"]))
     },
 }
 
@@ -68,23 +69,23 @@ group :: RustTypes.Context -> Dict.Map(Text, NativePlan.Definition) -> Dict.Map(
     Text
 ) -> Result(Ir.Error, Text) {
     (ctx, table, graph, names) => {
-        items := Array.tryMap(
+        items := tryMap(
             k => Option.toResult(Ir.Invalid(0, "missing tail call target"), Dict.get(table, k)),
             names
         )?;
         first := Option.toResult(Ir.Invalid(0, "empty function group"), Array.get(items, 0))?;
         result := match {
-            (NativePlan.Definition(_, _, b)) => RustTypes.ty(ctx, Ir.result(b)),
+            (NativePlan.Definition(_, _, b)) => ty(ctx, Ir.result(b)),
         };
         out := result(first);
         key := Array.get(names, 0) orelse "";
-        self := Array.any(k => k == key, Dict.get(graph, key) orelse []);
+        self := contains(key, Dict.get(graph, key) orelse []);
         match {
-            (true) => Ok(Text.concat(Array.tryMap(plain(ctx), items)?)),
+            (true) => Ok(concat(tryMap(plain(ctx), items)?)),
             (false) => {
-                name := Text.concat(["Tail_", RustCalls.name(key)]);
-                g := RustFlow.Group(name, fold(Set.insert, Set.empty(), names));
-                all := Array.tryMap(arm(ctx, g), items)?;
+                name := concat(["Tail_", RustCalls.name(key)]);
+                g := RustFlow.Group(name, Items.set(names));
+                all := tryMap(arm(ctx, g), items)?;
                 variants := map(
                     match {
                         ((v, _, _)) => v,
@@ -104,14 +105,14 @@ group :: RustTypes.Context -> Dict.Map(Text, NativePlan.Definition) -> Dict.Map(
                     all
                 );
                 Ok(
-                    Text.concat(
+                    concat(
                         [
                             "enum ",
                             name,
                             "{",
-                            Text.join(",", variants),
+                            join(",", variants),
                             "}\n",
-                            Text.concat(wrappers),
+                            concat(wrappers),
                             "fn step_",
                             name,
                             "(mut state:",
@@ -119,18 +120,13 @@ group :: RustTypes.Context -> Dict.Map(Text, NativePlan.Definition) -> Dict.Map(
                             ")->",
                             out,
                             "{'tail:loop{match state{\n",
-                            Text.concat(bodies),
+                            concat(bodies),
                             "}}}\n"
                         ]
                     )
                 )
             },
-        }(
-            (Array.size(items) == 1 && self == false) || Array.any(
-                item => result(item) != out,
-                items
-            )
-        )
+        }((size(items) == 1 && self == false) || any(item => result(item) != out, items))
     },
 }
 
@@ -146,10 +142,10 @@ functions :: RustTypes.Context -> Result(Ir.Error, Text) {
         add := match {
             (m, (k, v)) => Dict.insert(m, k, v),
         };
-        table := fold(add, Dict.empty(), Array.zip(labels, definitions));
-        edges := Array.tryMap(RustFlow.successors(ctx), definitions)?;
-        graph := fold(add, Dict.empty(), Array.zip(labels, edges));
-        Ok(Text.concat(Array.tryMap(group(ctx, table, graph), Components.order(graph))?))
+        table := fold(add, Dict.empty(), zip(labels, definitions));
+        edges := tryMap(RustFlow.successors(ctx), definitions)?;
+        graph := fold(add, Dict.empty(), zip(labels, edges));
+        Ok(concat(tryMap(group(ctx, table, graph), Components.order(graph))?))
     },
 }
 
@@ -161,7 +157,7 @@ entry :: RustTypes.Context -> Option(NativePlan.Instance) -> Result(Ir.Error, Te
         (_, t, _) := Ty.split(sig, 1);
         match {
             ("Process.Status") => Ok(
-                Text.concat(
+                concat(
                     [
                         "fn main()->std::process::ExitCode{let ",
                         RustTypes.variant(ctx, t, "StatusCode"),
@@ -171,8 +167,8 @@ entry :: RustTypes.Context -> Option(NativePlan.Instance) -> Result(Ir.Error, Te
                     ]
                 )
             ),
-            (_) if (t == Ty.unit()) => Ok(Text.concat(["fn main(){", call, ";}\n"])),
-            (_) => Ok(Text.concat(["fn main(){println!(\"{:?}\",", call, ");}\n"])),
+            (_) if (t == Ty.unit()) => Ok(concat(["fn main(){", call, ";}\n"])),
+            (_) => Ok(concat(["fn main(){println!(\"{:?}\",", call, ");}\n"])),
         }(Ty.root(t))
     },
 }
@@ -181,12 +177,8 @@ pub generate :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Text, Array(SimdS
     (Ir.Module(w, bs), key, required) => {
         // Rust's persistent graph uses the hosted Graph<T> representation.
         // Suppress only the private implementation injected for LLVM.
-        m := Ir.Module(w, Dict.filter(fn(k, _) { Text.startsWith("#graph.", k) == false }, bs));
-        _ := Shape.ensure(
-            0,
-            "host services require freestanding LLVM",
-            Array.isEmpty(LlvmHost.services(m))
-        )?;
+        m := Ir.Module(w, Dict.filter(fn(k, _) { startsWith("#graph.", k) == false }, bs));
+        Shape.ensure(0, "host services require freestanding LLVM", isEmpty(LlvmHost.services(m)))?;
         (p, root) := match {
             (true) => {
                 (plan, instance) := NativePlan.mainEntry(m, key)?;
@@ -194,16 +186,16 @@ pub generate :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Text, Array(SimdS
             },
             (false) => Ok((NativePlan.exposed(m, NativePlan.exports(m))?, None)),
         }(required || Dict.contains(bs, key))?;
-        ctx := RustTypes.index(p)?;
-        types := Array.tryMap(RustData.declare(ctx), RustTypes.entries(ctx))?;
-        code := Text.concat([Text.concat(types), functions(ctx)?, entry(ctx, root)?]);
+        ctx := index(p)?;
+        types := tryMap(RustData.declare(ctx), entries(ctx))?;
+        code := concat([concat(types), functions(ctx)?, entry(ctx, root)?]);
         Ok((code, SimdSource.requirements(p), root != None))
     },
 }
 
 read :: Text -> Text ->{IO} Result(Driver.Failure, Text) {
     (root, file) => {
-        path := Text.concat([root, "/", file]);
+        path := concat([root, "/", file]);
         Result.mapError(
             e => Driver.Failure(1, Location.error(path, show(e))),
             File.readAllText(path)
@@ -220,12 +212,12 @@ section :: Text -> Text -> Array(Text) -> (Text, Text, Array(Text)) ->{IO} Resul
             name == "clock" && Text.contains("net::", code)
         )
     ) => {
-        data := Text.join("\n", Array.tryMap(read(root), files)?);
+        data := join("\n", tryMap(read(root), files)?);
         text := match {
             ("") => data,
-            (_) => Text.concat(["mod ", name, " {\n", data, "\n}"]),
+            (_) => concat(["mod ", name, " {\n", data, "\n}"]),
         }(name);
-        Ok(Array.append(parts, text))
+        Ok(parts.append(text))
     },
     (_, _, parts, _) => Ok(parts),
 }
@@ -239,7 +231,7 @@ pub compile :: Ir.Module -> Text -> bool ->{IO} Result(
             match {
                 (Ir.Invalid(at, message)) => Driver.Failure(
                     1,
-                    Text.concat(["[E600] Rust code generation at ", show(at), ": ", message])
+                    concat(["[E600] Rust code generation at ", show(at), ": ", message])
                 ),
             },
             generate(m, key, required)
@@ -277,7 +269,7 @@ pub compile :: Ir.Module -> Text -> bool ->{IO} Result(
         )?;
         Ok(
             (
-                Text.concat([Text.join("\n", support), "\nuse graph::{Graph,NodeId};\n", code]),
+                concat([join("\n", support), "\nuse graph::{Graph,NodeId};\n", code]),
                 needs,
                 executable
             )

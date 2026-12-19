@@ -1,3 +1,5 @@
+use Tree.value;
+
 // A flat array of nodes and parent indices avoids the client JSON depth
 // limit for long blocks. Token anchors use absolute UTF-16 offsets.
 Anchors :: union { Anchors(Array(Tree.Word), Dict.Map(usize, (usize, usize, usize))) }
@@ -5,14 +7,14 @@ Anchors :: union { Anchors(Array(Tree.Word), Dict.Map(usize, (usize, usize, usiz
 Cursor :: union { Cursor(usize, usize, usize, Dict.Map(usize, (usize, usize, usize))) }
 
 count :: Text -> usize {
-    (s) => Array.size(Unicode.toUtf16(s)),
+    (s) => size(Unicode.toUtf16(s)),
 }
 
 anchor :: Text -> Cursor -> Tree.Word -> Cursor {
     (s, Cursor(prev, units, line, items), Tree.Word(_, token, i, _)) => {
         gap := Text.slice(s, prev, i) orelse "";
         start := units + count(gap);
-        row := line + Array.size(Text.split("\n", gap)) - 1;
+        row := line + size(Text.split("\n", gap)) - 1;
         Cursor(i, start, row, Dict.insert(items, i, (start, start + count(token), row)))
     },
 }
@@ -26,7 +28,7 @@ anchors :: Text -> Array(Tree.Word) -> Anchors {
             fold(
                 anchor(s),
                 Cursor(0, 0, 1, Dict.empty()),
-                Array.append(words, Tree.Word(Lexer.End, "", last, last))
+                words.append(Tree.Word(Lexer.End, "", last, last))
             )
         )
     },
@@ -44,20 +46,20 @@ add :: Anchors -> usize -> Array(Text) -> usize -> Text -> Text -> Option(usize)
             ("line", show(line))
         ];
         more := match {
-            (Some(n)) => Array.append(fields, ("arity", show(n))),
+            (Some(n)) => fields.append(("arity", show(n))),
             (None) => fields,
         }(arity);
-        Array.append(rows, Rpc.object(more))
+        rows.append(Rpc.object(more))
     },
 }
 
 pattern :: Tree.Node -> Text {
     (node) => match {
         (true) => Text.concat(
-            [Tree.value(node), "(", Text.join(", ", map(pattern, Tree.parts(node))), ")"]
+            [value(node), "(", Text.join(", ", map(pattern, Tree.parts(node))), ")"]
         ),
-        (false) => Tree.value(node),
-    }(Tree.form(node) == Tree.TuplePattern || Array.isEmpty(Tree.parts(node)) == false),
+        (false) => value(node),
+    }(Tree.form(node) == Tree.TuplePattern || isEmpty(Tree.parts(node)) == false),
 }
 
 call :: Tree.Node -> Text {
@@ -67,8 +69,8 @@ call :: Tree.Node -> Text {
 
 describe :: Tree.Node -> (Text, Text, Option(usize)) {
     (node) => {
-        key := Tree.value(node);
-        n := Array.size(Tree.parts(node));
+        key := value(node);
+        n := size(Tree.parts(node));
         first := Kind.child(node, 0);
         match {
             (Tree.Variant) => ("Constructor", key, Some(n)),
@@ -92,6 +94,7 @@ describe :: Tree.Node -> (Text, Text, Option(usize)) {
             (Tree.TypedCall) => ("Expand", key, None),
             (Tree.Guard) => ("Guard", "if", None),
             (Tree.Try) => ("Try", "?", None),
+            (Tree.Update) => ("Update", show(n - 1), None),
             (Tree.Call) => ("Call", call(first), None),
             (Tree.MethodCall) => ("Call", key, None),
             (Tree.Tuple) => ("Tuple", show(n), None),
@@ -120,6 +123,8 @@ visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
         env := Anchors(words, items);
         parts := Tree.parts(node);
         match {
+            (Tree.Let) if (Tree.value(node) == ";") => visit(env, parent, rows, Kind.child(node, 1)),
+            (Tree.Tuple) if (Tree.start(node) == Tree.end(node)) => rows,
             (f) if (
                 f == Tree.ArgumentList || f == Tree.Public || f == Tree.Opaque || f == Tree.SyntaxError || f == Tree.BindingType || f == Tree.Bind || f == Tree.TuplePattern || f == Tree.Constructor || f == Tree.PatternLiteral
             ) => rows,
@@ -140,13 +145,13 @@ visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
             (form) => {
                 (kind, label, arity) := describe(node);
                 at := match {
-                    (Tree.Branch) => Tree.start(Kind.child(node, Array.size(parts) - 1)),
+                    (Tree.Branch) => Tree.start(Kind.child(node, size(parts) - 1)),
                     (_) => LspParse.anchor(words, node),
                 }(form);
                 next := add(env, parent, rows, at, kind, label, arity);
                 match {
                     (f) if (f == Tree.Field || f == Tree.Attribute || f == Tree.Constraint) => next,
-                    (_) => fold(visit(env, Array.size(rows)), next, parts),
+                    (_) => fold(visit(env, size(rows)), next, parts),
                 }(form)
             },
         }(Tree.form(node))
@@ -168,7 +173,7 @@ pub inspect :: Text -> i64 -> Text {
             [
                 ("nodes", Rpc.array(fold(fault(env), rows, errors))),
                 ("version", show(version)),
-                ("errors", show(Array.size(errors)))
+                ("errors", show(size(errors)))
             ]
         )
     },

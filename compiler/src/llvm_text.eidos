@@ -1,13 +1,13 @@
+use Llvm.{declare, define, line, require, snippet, ty};
+use LlvmAbi.{close, keys, none, optional, out, release, result, ret, some};
+
 // Text and Array(u8) share one counted buffer. Only the conversion to
 // Text validates the payload, including any embedded NUL bytes.
 pub storage :: Llvm.Code -> Llvm.Code {
     (code) => {
-        (next, alloc) := Llvm.require(
-            Llvm.snippet(code, "text/view.ll"),
-            Llvm.ArrayNew(Ty.Name("u8"))
-        );
-        decl := Llvm.declare(next, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
-        Llvm.define(
+        (next, alloc) := require(snippet(code, "text/view.ll"), Llvm.ArrayNew(Ty.Name("u8")));
+        decl := declare(next, "llvm.memcpy.p0.p0.i64", "void", "ptr, ptr, i64, i1 immarg");
+        define(
             decl,
             "text.allocate",
             Text.concat(
@@ -24,7 +24,7 @@ pub storage :: Llvm.Code -> Llvm.Code {
 
 decode :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
-        decl := Llvm.declare(code, "eidos_rt_utf8", "i32", "ptr, i64");
+        decl := declare(code, "eidos_rt_utf8", "i32", "ptr, i64");
         branch := Llvm.emit(
             decl,
             [
@@ -32,29 +32,29 @@ decode :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                 "  %ok = icmp ne i32 %status, 0\n  br i1 %ok, label %success, label %failure\nsuccess:\n"
             ]
         );
-        ok := LlvmAbi.some(f, branch, "ptr %x")?;
-        LlvmAbi.none(f, LlvmAbi.release(f, Llvm.emit(ok, ["failure:\n"]), 0)?)
+        ok := some(f, branch, "ptr %x")?;
+        none(f, release(f, Llvm.emit(ok, ["failure:\n"]), 0)?)
     },
 }
 
 slice :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         start := Llvm.emit(
-            Llvm.snippet(code, "text/slice.ll"),
+            snippet(code, "text/slice.ll"),
             [
                 "  %data = call ptr @text.data(ptr %x)\n  %n = call i64 @text.length(ptr %x)\n  %ordered = icmp ule i64 %y, %z\n  %fits = icmp ule i64 %z, %n\n  %range = and i1 %ordered, %fits\n  br i1 %range, label %check, label %failure\ncheck:\n  %left = call i1 @text.boundary(ptr %data, i64 %n, i64 %y)\n  %right = call i1 @text.boundary(ptr %data, i64 %n, i64 %z)\n  %valid = and i1 %left, %right\n  br i1 %valid, label %slice, label %failure\nslice:\n  %len = sub i64 %z, %y\n  %all = icmp eq i64 %n, %len\n  br i1 %all, label %keep, label %copy\nkeep:\n  call void @rc.dup(ptr %x)\n  br label %success\ncopy:\n  %src = getelementptr i8, ptr %data, i64 %y\n  %part = call ptr @text.copy(ptr %src, i64 %len)\n  br label %success\nsuccess:\n  %value = phi ptr [ %x, %keep ], [ %part, %copy ]",
                 "\n"
             ]
         );
-        ok := LlvmAbi.some(f, LlvmAbi.release(f, start, 0)?, "ptr %value")?;
-        LlvmAbi.none(f, LlvmAbi.release(f, Llvm.emit(ok, ["failure:\n"]), 0)?)
+        ok := some(f, release(f, start, 0)?, "ptr %value")?;
+        none(f, release(f, Llvm.emit(ok, ["failure:\n"]), 0)?)
     },
 }
 
 predicate :: Llvm.Code -> Text -> Text -> Llvm.Code {
     (code, name, op) => {
-        decl := Llvm.declare(code, "eidos_rt_matches", "i32", "ptr, i64, ptr, i64, i32");
-        Llvm.define(
+        decl := declare(code, "eidos_rt_matches", "i32", "ptr, i64, ptr, i64, i32");
+        define(
             decl,
             name,
             Text.concat(
@@ -73,9 +73,9 @@ predicate :: Llvm.Code -> Text -> Text -> Llvm.Code {
 
 split :: Llvm.Code -> Text -> Llvm.Code {
     (code, name) => {
-        (init, alloc) := Llvm.require(code, Llvm.ArrayNew(Ty.Name("Text")));
-        (start, push) := Llvm.require(init, Llvm.Push(Ty.Name("Text")));
-        part := Llvm.define(
+        (init, alloc) := require(code, Llvm.ArrayNew(Ty.Name("Text")));
+        (start, push) := require(init, Llvm.Push(Ty.Name("Text")));
+        part := define(
             start,
             "text.part",
             Text.concat(
@@ -96,7 +96,7 @@ split :: Llvm.Code -> Text -> Llvm.Code {
                 "ptr %p, i64 %size"
             ),
         }(name);
-        Llvm.define(
+        define(
             part,
             name,
             Text.concat(
@@ -121,53 +121,53 @@ split :: Llvm.Code -> Text -> Llvm.Code {
 
 operation :: Llvm.Code -> Text -> Result(Ir.Error, Llvm.Code) {
     (code, name) => match {
-        ("Text.join") => Ok(Llvm.snippet(code, "text/join.ll")),
-        ("Text.replace") => Ok(Llvm.snippet(code, "text/replace.ll")),
-        ("Text.trim") => Ok(Llvm.snippet(code, "text/trim.ll")),
+        ("Text.join") => Ok(snippet(code, "text/join.ll")),
+        ("Text.replace") => Ok(snippet(code, "text/replace.ll")),
+        ("Text.trim") => Ok(snippet(code, "text/trim.ll")),
         ("Text.startsWith") => Ok(predicate(code, name, "0")),
         ("Text.endsWith") => Ok(predicate(code, name, "1")),
         ("Text.contains") => Ok(predicate(code, name, "2")),
         ("Text.scalarCount") => Ok(
-            Llvm.define(
+            define(
                 code,
                 name,
                 "declare i64 @eidos_rt_scalars(ptr, i64)\ndefine internal i64 @Text.scalarCount(ptr %s) {\n  %data = call ptr @text.data(ptr %s)\n  %n = call i64 @text.length(ptr %s)\n  %count = call i64 @eidos_rt_scalars(ptr %data, i64 %n)\n  ret i64 %count\n}\n"
             )
         ),
-        ("Net.request") => Ok(Llvm.snippet(code, "text/net.ll")),
-        ("Compression.run") => Ok(Llvm.snippet(code, "text/compression.ll")),
+        ("Net.request") => Ok(snippet(code, "text/net.ll")),
+        ("Compression.run") => Ok(snippet(code, "text/compression.ll")),
         ("Locale.resolve") => Ok(
-            Llvm.define(
+            define(
                 code,
                 name,
                 "declare i64 @eidos_rt_locale(ptr, i64)\ndefine internal i64 @Locale.resolve(ptr %s) {\n  %data = call ptr @text.data(ptr %s)\n  %size = call i64 @text.length(ptr %s)\n  %id = call i64 @eidos_rt_locale(ptr %data, i64 %size)\n  ret i64 %id\n}\n"
             )
         ),
         ("Locale.category") => Ok(
-            Llvm.define(
+            define(
                 code,
                 name,
                 "declare i32 @eidos_rt_category(i32, i64, ptr, i64)\ndefine internal i32 @Locale.category(i32 %kind, i64 %id, ptr %s) {\n  %data = call ptr @text.data(ptr %s)\n  %size = call i64 @text.length(ptr %s)\n  %category = call i32 @eidos_rt_category(i32 %kind, i64 %id, ptr %data, i64 %size)\n  ret i32 %category\n}\n"
             )
         ),
         ("Locale.render") => Ok(
-            Llvm.define(
+            define(
                 code,
                 name,
                 "declare i64 @eidos_rt_render(i32, i64, ptr, i64, ptr)\ndefine internal ptr @Locale.render(i32 %kind, i64 %id, ptr %s) {\n  %data = call ptr @text.data(ptr %s)\n  %size = call i64 @text.length(ptr %s)\n  %n = call i64 @eidos_rt_render(i32 %kind, i64 %id, ptr %data, i64 %size, ptr null)\n  %result = call ptr @text.allocate(i64 %n)\n  %target = call ptr @text.data(ptr %result)\n  call i64 @eidos_rt_render(i32 %kind, i64 %id, ptr %data, i64 %size, ptr %target)\n  ret ptr %result\n}\n"
             )
         ),
         ("TimeZone.resolve") => Ok(
-            Llvm.define(
+            define(
                 code,
                 name,
                 "declare i64 @eidos_rt_zone(ptr, i64)\ndefine internal i64 @TimeZone.resolve(ptr %s) {\n  %p = call ptr @text.data(ptr %s)\n  %n = call i64 @text.length(ptr %s)\n  %key = call i64 @eidos_rt_zone(ptr %p, i64 %n)\n  ret i64 %key\n}\n"
             )
         ),
         ("Unicode.transform") => {
-            (next, alloc) := Llvm.require(code, Llvm.ArrayNew(Ty.Name("u32")));
+            (next, alloc) := require(code, Llvm.ArrayNew(Ty.Name("u32")));
             Ok(
-                Llvm.define(
+                define(
                     next,
                     name,
                     Text.concat(
@@ -192,18 +192,18 @@ parse :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => match {
         ("parseInt") => {
             body := Llvm.emit(
-                Llvm.snippet(code, "parse_int.ll"),
+                snippet(code, "parse_int.ll"),
                 [
                     "  %r = call {i1,i32} @text.parse(ptr %x)\n  %valid = extractvalue {i1,i32} %r, 0\n  %value = extractvalue {i1,i32} %r, 1\n"
                 ]
             );
-            LlvmAbi.optional(f, LlvmAbi.release(f, body, 0)?, "%valid", "i32 %value")
+            optional(f, release(f, body, 0)?, "%valid", "i32 %value")
         },
         (name) => {
-            t := Array.get(Ty.arguments(LlvmAbi.result(f)), 0) orelse Ty.Hole;
-            repr := Llvm.ty(LlvmAbi.context(f), 0, t)?;
+            t := Ty.arguments(result(f)).at(0) orelse Ty.Hole;
+            repr := ty(LlvmAbi.context(f), 0, t)?;
             rt := Text.concat(["eidos_rt_parse_", Ty.root(t)]);
-            decl := Llvm.declare(code, rt, repr, "ptr, i64");
+            decl := declare(code, rt, repr, "ptr, i64");
             body := Llvm.emit(
                 decl,
                 [
@@ -217,12 +217,7 @@ parse :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
                     " %value, %value\n"
                 ]
             );
-            LlvmAbi.optional(
-                f,
-                LlvmAbi.release(f, body, 0)?,
-                "%valid",
-                Text.concat([repr, " %value"])
-            )
+            optional(f, release(f, body, 0)?, "%valid", Text.concat([repr, " %value"]))
         },
     }(LlvmAbi.name(f)),
 }
@@ -236,39 +231,25 @@ pub handles :: Text -> bool {
 
 pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => match {
-        ("Text.bytes") => Ok(LlvmAbi.ret(f, code, "%x")),
+        ("Text.bytes") => Ok(ret(f, code, "%x")),
         ("Text.byteLength") => LlvmArrays.count(f, code),
-        ("Text.fromBytes") => decode(f, Llvm.snippet(code, "text/view.ll")),
+        ("Text.fromBytes") => decode(f, snippet(code, "text/view.ll")),
         ("Text.slice") => slice(f, storage(code)),
         ("TimeZone.namedOffset") => {
-            decl := Llvm.declare(code, "eidos_rt_zone_offset", "i32", "i64, i64");
-            Ok(
-                LlvmAbi.ret(
-                    f,
-                    Llvm.line(decl, ["%r = call i32 @eidos_rt_zone_offset(i64 %x, i64 %y)"]),
-                    "%r"
-                )
-            )
+            decl := declare(code, "eidos_rt_zone_offset", "i32", "i64, i64");
+            Ok(ret(f, line(decl, ["%r = call i32 @eidos_rt_zone_offset(i64 %x, i64 %y)"]), "%r"))
         },
-        (name) if (name == "parseInt" || Text.startsWith("Json.parseF", name)) => parse(
+        (name) if (name == "parseInt" || startsWith("Json.parseF", name)) => parse(
             f,
-            Llvm.snippet(code, "text/view.ll")
+            snippet(code, "text/view.ll")
         ),
         (name) => {
             next := operation(storage(code), name)?;
-            call := Llvm.line(
+            call := line(
                 next,
-                [
-                    "%r = call ",
-                    LlvmAbi.out(f),
-                    " @",
-                    name,
-                    "(",
-                    Text.join(", ", LlvmAbi.args(f)),
-                    ")"
-                ]
+                ["%r = call ", out(f), " @", name, "(", Text.join(", ", LlvmAbi.args(f)), ")"]
             );
-            LlvmAbi.close(f, call, "%r", Array.mapIndexed(fn(i, t) { i }, LlvmAbi.keys(f)))
+            close(f, call, "%r", Items.indices(keys(f)))
         },
     }(LlvmAbi.name(f)),
 }

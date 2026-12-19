@@ -11,9 +11,11 @@
 
 **Eidos 是一门静态类型的函数式编程语言。** 你可以用解释器直接运行 Eidos 程序，也可以通过 LLVM 将它编译成原生可执行文件。
 
-这个仓库已经收录了[用 Eidos 编写的编译器](compiler)、[原生运行时](runtime/native)、[种子编译器](src)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.md)。
+这个仓库已经收录了[自举的 Eidos 编译器](compiler)、[原生运行时](runtime/native)、[标准库](stdlib)、[语言设计文档](design/language.md)和 [VS Code 扩展](editors/vscode/README.md)。
 
-[自举指南](design/bootstrap.md)已经记录了如何从种子编译器开始构建。取得独立的 Eidos 编译器后，我们就可以使用 LLVM 和 LLD 从源码重建运行时和编译器。这个过程不需要 Cargo、rustc 或 C 运行库。
+**项目已经弃用了 [Rust 种子编译器](src/main.rs)。** 我们将用 [Eidos 编译器](compiler/src)开发新的语言功能。旧版源码将保留给历史构建和兼容性检查使用。自举编译器仍然会提供可选的 [Rust 源码后端](compiler/src/rust_driver.eidos)。
+
+取得独立的 Eidos 工具包后，我们就可以使用 LLVM 和 LLD 从源码[重建运行时和编译器](docs/compiler.md#我们怎样用-eidos-重建编译器)。这个过程无需安装 Cargo、rustc 或 C 运行库。
 
 ## 语言特性
 
@@ -63,4 +65,4 @@ main :: () {
 - [Direct3D 11 示例](examples/triangle/README.md)调用了 Win32 和 DXGI，在窗口中绘制了一个彩色三角形。
 - [软光栅渲染器](examples/cornell/README.md)完全用 Eidos 编写，在 CPU 上渲染了 Cornell Box。
 
-[版本记录](changelogs/1.1.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)
+[版本记录](changelogs/1.2.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)

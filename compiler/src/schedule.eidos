@@ -1,36 +1,37 @@
+use Library.{fault, node, origin};
+
 // Functions connected only by ordinary calls can be mutually recursive.
 // A macro dependency, in contrast, needs a previously compiled body.
-pub LibraryStage :: union { LibraryStage(Array(Library.Decl), Ir.Module) }
+pub LibraryStage :: union {
+    LibraryStage(Array(Library.Decl), Ir.Module, Array(Tree.Node), Dict.Map(Text, Lower.Entry))
+}
 
 pub functions :: Resolve.Program -> Array(Library.Decl) {
     (Resolve.Program(_, decls, _)) => filter(
-        d => Library.origin(d) == Library.Meta && Stage.callable(d),
+        d => origin(d) == Library.Meta && Stage.callable(d),
         decls
     ),
 }
 
 dependencies :: Library.Decl -> Array(Text) {
-    (d) => Expand.calls([], Library.node(d)),
+    (d) => Expand.calls([], node(d)),
 }
 
 @tailrec
 closed :: Set.Set(Text) -> Array(Library.Decl) -> Array(Library.Decl) {
     (keys, items) => {
-        active := fold(Set.insert, Set.empty(), map(Library.key, items));
+        active := Items.set(map(Library.key, items));
         next := filter(
             fn(d) {
-                deps := Groups.references([], [], Library.node(d));
-                Array.all(
-                    name => Set.contains(keys, name) == false || Set.contains(active, name),
-                    deps
-                )
+                deps := Groups.references([], [], node(d));
+                Array.all(name => keys.contains(name) == false || active.contains(name), deps)
             },
             items
         );
         match {
             (true) => next,
             (false) => closed(keys, next),
-        }(Array.size(next) == Array.size(items))
+        }(size(next) == size(items))
     },
 }
 
@@ -45,26 +46,26 @@ layer :: Expand.Engine -> Set.Set(Text) -> (Expand.Budget, Array(Library.Decl), 
                 (next, expanded) := Expand.declaration(engine, (budget, items), d)?;
                 Ok((next, expanded, true))
             },
-            (false) => Ok((budget, Array.append(items, d), changed)),
-        }(Array.isEmpty(deps) == false && Array.all(Set.contains(ready), deps))
+            (false) => Ok((budget, items.append(d), changed)),
+        }(isEmpty(deps) == false && Array.all(Set.contains(ready), deps))
     },
 }
 
+// Within a run of compile, closed guarantees that earlier functions
+// cannot depend on newly admitted ones. Each layer adds only functions.
 @tailrec
-build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budget -> Result(
-    Driver.Failure,
-    LibraryStage
-) {
-    (Resolve.Program(index, decls, pass), keys, items, budget) => {
-        prepared := closed(keys, filter(d => Array.isEmpty(dependencies(d)), items));
-        program := Resolve.Program(index, decls, pass);
-        (m, after, defs) := Stage.check(program, prepared)?;
+build :: Stage.Base -> Names.Index -> Expand.Pass -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budget -> Dict.Map(
+    Text,
+    Lower.Entry
+) -> Result(Driver.Failure, (Array(Library.Decl), Ir.Module, Dict.Map(Text, Lower.Entry))) {
+    (base, index, pass, keys, items, budget, previous) => {
+        prepared := closed(keys, filter(d => isEmpty(dependencies(d)), items));
+        (m, after, defs, entries) := Stage.check(base, pass, prepared, previous)?;
         charged := match {
             (Expand.Active(_, spent, _)) => spent,
             (_) => budget,
         }(after);
-        // Keep already checked typed expansions. Later layers can recheck
-        // them without invoking the same macro or charging its nodes twice.
+        // Publish rewritten bodies without invoking a typed macro twice.
         updated := map(
             fn(d) {
                 match {
@@ -75,9 +76,9 @@ build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budge
             items
         );
         match {
-            (true) => Ok(LibraryStage(updated, m)),
+            (true) => Ok((updated, m, entries)),
             (false) => {
-                ready := fold(Set.insert, Set.empty(), map(Library.key, prepared));
+                ready := Items.set(map(Library.key, prepared));
                 engine := Expand.Engine(index, m, Ir.world(m));
                 (next, expanded, changed) := Array.tryFold(
                     layer(engine, ready),
@@ -86,60 +87,68 @@ build :: Resolve.Program -> Set.Set(Text) -> Array(Library.Decl) -> Expand.Budge
                 )?;
                 match {
                     (true, _) => build(
-                        Resolve.Program(index, decls, Expand.Active(engine, next, 0)),
+                        base,
+                        index,
+                        Expand.Active(engine, next, 0),
                         keys,
                         expanded,
-                        next
+                        next,
+                        entries
                     ),
-                    (_, Some(d)) => Err(
-                        Library.fault(d, Library.node(d), "E502", "cyclic compile-time dependency")
-                    ),
+                    (_, Some(d)) => Err(fault(d, node(d), "E502", "cyclic compile-time dependency")),
                     (_, _) => Err(Driver.Failure(1, "[E502] missing compile-time dependency")),
-                }(changed, Array.find(d => Set.contains(ready, Library.key(d)) == false, items))
+                }(changed, Array.find(d => ready.contains(Library.key(d)) == false, items))
             },
-        }(Array.size(prepared) == Array.size(items))
+        }(size(prepared) == size(items))
     },
 }
 
-pub compile :: Resolve.Program -> Array(Library.Decl) -> Result(Driver.Failure, LibraryStage) {
-    (program, items) => build(
-        program,
-        fold(Set.insert, Set.empty(), map(Library.key, items)),
+compile :: Resolve.Program -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Result(
+    Driver.Failure,
+    (Array(Library.Decl), Ir.Module, Dict.Map(Text, Lower.Entry))
+) {
+    (Resolve.Program(index, decls, pass), items, previous) => build(
+        Stage.start(Resolve.Program(index, decls, pass))?,
+        index,
+        pass,
+        Items.set(map(Library.key, items)),
         items,
-        Expand.empty()
+        Expand.empty(),
+        previous
     ),
 }
 
 pub bootstrap :: Resolve.Program -> Result(Driver.Failure, LibraryStage) {
-    (program) => compile(program, functions(program)),
+    (Resolve.Program(index, decls, pass)) => {
+        program := Resolve.Program(index, decls, pass);
+        (ready, m, entries) := compile(program, functions(program), Dict.empty())?;
+        Ok(LibraryStage(ready, m, map(node, decls), entries))
+    },
 }
 
 stageOnly :: Tree.Node -> bool {
     (Tree.Node(Tree.Macro, _, _, _, _)) => true,
     (Tree.Node(Tree.Quote, _, _, _, _)) => true,
-    (Tree.Node(Tree.TypeName, _, _, name, _)) => Text.startsWith("#reflection.", name),
-    (Tree.Node(Tree.Variable, _, _, name, _)) => Text.startsWith("Syntax.", name),
+    (Tree.Node(Tree.TypeName, _, _, name, _)) => startsWith("#reflection.", name),
+    (Tree.Node(Tree.Variable, _, _, name, _)) => startsWith("Syntax.", name),
     (Tree.Node(Tree.MacroCall, _, _, name, _)) if (Expand.ordinary(name) == false) => false,
     (n) => Array.any(stageOnly, Tree.parts(n)),
 }
 
 needed :: Library.Decl -> bool {
-    (d) => Library.origin(d) == Library.User && (
-        stageOnly(Library.node(d)) || Array.isEmpty(dependencies(d)) == false || Catalog.has(
-            Library.node(d),
-            "derive"
-        )
+    (d) => origin(d) == Library.User && (
+        stageOnly(node(d)) || isEmpty(dependencies(d)) == false || Catalog.has(node(d), "derive")
     ),
 }
 
 @tailrec
 reachable :: Dict.Map(Text, Library.Decl) -> Set.Set(Text) -> List(Text) -> Set.Set(Text) {
     (_, seen, Nil) => seen,
-    (all, seen, Cons(name, rest)) if (Set.contains(seen, name)) => reachable(all, seen, rest),
+    (all, seen, Cons(name, rest)) if (seen.contains(name)) => reachable(all, seen, rest),
     (all, seen, Cons(name, rest)) => match {
         (None) => reachable(all, seen, rest),
         (Some(d)) => {
-            names := Groups.references([], [], Library.node(d));
+            names := Groups.references([], [], node(d));
             next := fold(fn(todo, key) { Cons(key, todo) }, rest, names);
             reachable(all, Set.insert(seen, name), next)
         },
@@ -148,12 +157,17 @@ reachable :: Dict.Map(Text, Library.Decl) -> Set.Set(Text) -> List(Text) -> Set.
 
 localFunctions :: Array(Library.Decl) -> Array(Library.Decl) {
     (decls) => {
-        user := filter(d => Library.origin(d) == Library.User && Stage.callable(d), decls);
-        table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), user);
-        roots := filter(d => stageOnly(Library.node(d)), user);
-        pending := fold(fn(todo, d) { Cons(Library.key(d), todo) }, Nil, roots);
-        keys := reachable(table, Set.empty(), pending);
-        filter(d => Set.contains(keys, Library.key(d)), user)
+        user := filter(d => origin(d) == Library.User && Stage.callable(d), decls);
+        roots := filter(d => stageOnly(node(d)), user);
+        match {
+            (true) => [],
+            (false) => {
+                table := fold(fn(m, d) { Dict.insert(m, Library.key(d), d) }, Dict.empty(), user);
+                pending := fold(fn(todo, d) { Cons(Library.key(d), todo) }, Nil, roots);
+                keys := reachable(table, Set.empty(), pending);
+                filter(d => keys.contains(Library.key(d)), user)
+            },
+        }(isEmpty(roots))
     },
 }
 
@@ -161,76 +175,139 @@ runtime :: Expand.Engine -> (Expand.Budget, Array(Library.Decl)) -> Library.Decl
     Driver.Failure,
     (Expand.Budget, Array(Library.Decl))
 ) {
-    (engine, state, d) if (
-        Library.origin(d) == Library.User && Tree.form(Library.node(d)) == Tree.Union
-    ) => Generated.apply(engine, state, d),
-    (_, state, d) if (
-        Library.origin(d) == Library.User && Stage.callable(d) && stageOnly(Library.node(d))
-    ) => Ok(state),
-    (engine, state, d) if (
-        Library.origin(d) == Library.User && Array.isEmpty(dependencies(d)) == false
-    ) => Expand.declaration(engine, state, d),
-    (_, (budget, out), d) => Ok((budget, Array.append(out, d))),
+    (engine, state, d) if (origin(d) == Library.User && Tree.form(node(d)) == Tree.Union) => Generated.apply(
+        engine,
+        state,
+        d
+    ),
+    (_, state, d) if (origin(d) == Library.User && Stage.callable(d) && stageOnly(node(d))) => Ok(
+        state
+    ),
+    (engine, state, d) if (origin(d) == Library.User && isEmpty(dependencies(d)) == false) => Expand.declaration(
+        engine,
+        state,
+        d
+    ),
+    (_, (budget, out), d) => Ok((budget, out.append(d))),
 }
 
 pub engine :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Result(
     Driver.Failure,
     Option(Expand.Engine)
 ) {
-    (isolated, library, Resolve.Program(index, decls, _)) if (Array.any(needed, decls)) => {
-        base := Resolve.Program(
+    (isolated, library, program) => {
+        (machine, _) := prepare(isolated, library, program, None)?;
+        Ok(machine)
+    },
+}
+
+pub required :: Resolve.Program -> bool {
+    (Resolve.Program(_, decls, _)) => Array.any(needed, decls),
+}
+
+pub libraryStage :: Names.Index -> Array(Library.Decl) -> Option(LibraryStage) -> Result(
+    Driver.Failure,
+    LibraryStage
+) {
+    (_, _, Some(stage)) => Ok(stage),
+    (isolated, library, None) => bootstrap(
+        Resolve.Program(
             isolated,
             Array.tryMap(Resolve.resolve(isolated), library)?,
             Expand.Inactive
-        );
-        standard := bootstrap(base)?;
-        user := localFunctions(decls);
-        m := match {
-            (LibraryStage(_, m), 0) => Ok(m),
-            (LibraryStage(ready, _), _) => {
-                local := compile(
-                    Resolve.Program(index, decls, Expand.Inactive),
-                    fold(Array.append, ready, user)
-                )?;
-                match {
-                    (LibraryStage(_, m)) => Ok(m),
-                }(local)
-            },
-        }(standard, Array.size(user))?;
-        engine := Expand.Engine(
-            index,
-            m,
-            Catalog.build(Resolve.Program(index, decls, Expand.Inactive))?
-        );
-        Ok(Some(engine))
+        )
+    ),
+}
+
+// The merged program may hide prelude declarations, override arithmetic
+// or provide new evidence for a generic call. In those cases recheck the
+// complete local stage. The saved bodies always come from isolation.
+changesEvidence :: Names.Index -> Library.Decl -> bool {
+    (index, d) if (origin(d) == Library.Arithmetic) => match {
+        (Some(Names.Symbol(other, _, _))) => origin(other) != Library.Arithmetic,
+        (None) => true,
+    }(Names.find(index, Names.Value, Library.key(d))),
+    (_, d) if (origin(d) == Library.User) => {
+        form := Tree.form(node(d));
+        form == Tree.Instance || form == Tree.Protocol
     },
-    (_, _, _) => Ok(None),
+    (_, _) => false,
+}
+
+compatible :: Names.Index -> Array(Library.Decl) -> Array(Tree.Node) -> bool {
+    (index, decls, original) => Array.any(changesEvidence(index), decls) == false && (
+        map(node, filter(d => origin(d) != Library.User, decls)) == original
+    ),
+}
+
+pub connect :: LibraryStage -> Resolve.Program -> Result(Driver.Failure, (Expand.Engine, usize)) {
+    (standard, Resolve.Program(index, decls, _)) => {
+        user := localFunctions(decls);
+        (m, inherited) := match {
+            (LibraryStage(_, m, _, _), 0) => Ok((m, 0)),
+            (LibraryStage(ready, _, original, entries), _) => {
+                previous := match {
+                    (true) => entries,
+                    (false) => Dict.empty(),
+                }(compatible(index, decls, original));
+                (_, local, _) := compile(
+                    Resolve.Program(index, decls, Expand.Inactive),
+                    Items.concat(ready, user),
+                    previous
+                )?;
+                Ok((local, size(previous)))
+            },
+        }(standard, size(user))?;
+        world := Catalog.reflection(Resolve.Program(index, decls, Expand.Inactive))?;
+        Ok((Expand.Engine(index, m, world), inherited))
+    },
+}
+
+// Only the isolated library stage is independent of project declarations.
+// Always rebuild local macros, the merged index and expansion budgets.
+pub prepare :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Option(LibraryStage) -> Result(
+    Driver.Failure,
+    (Option(Expand.Engine), Option(LibraryStage))
+) {
+    (isolated, library, program, cached) if (required(program)) => {
+        standard := libraryStage(isolated, library, cached)?;
+        (engine, _) := connect(standard, program)?;
+        Ok((Some(engine), Some(standard)))
+    },
+    (_, _, _, cached) => Ok((None, cached)),
 }
 
 pub project :: Names.Index -> Array(Library.Decl) -> Resolve.Program -> Result(
     Driver.Failure,
     Resolve.Program
 ) {
-    (isolated, library, program) => match {
+    (isolated, library, program) => applyEngine(engine(isolated, library, program)?, program),
+}
+
+pub applyEngine :: Option(Expand.Engine) -> Resolve.Program -> Result(
+    Driver.Failure,
+    Resolve.Program
+) {
+    (machine, program) => match {
         (None, _) => Ok(program),
         (Some(machine), Resolve.Program(index, decls, _)) => {
             (budget, result) := Array.tryFold(runtime(machine), (Expand.empty(), []), decls)?;
             Ok(Resolve.Program(index, result, Expand.Active(machine, budget, 0)))
         },
-    }(engine(isolated, library, program)?, program),
+    }(machine, program),
 }
 
 // The staged copy has erased Typed wrappers. Preserve the original public
 // signature and copy only the bodies that had calls resolved by inference.
 restore :: Library.Decl -> Tree.Node -> Library.Decl {
     (d, checked) => {
-        old := Library.node(d);
+        old := node(d);
         xs := map(
             match {
                 ((a, b)) if (Tree.form(a) == Tree.Branch) => b,
                 ((a, _)) => a,
             },
-            Array.zip(Tree.parts(old), Tree.parts(checked))
+            Array.zip(Tree.parts(old), parts(checked))
         );
         Expand.body(d, Quotes.children(old, xs))
     },

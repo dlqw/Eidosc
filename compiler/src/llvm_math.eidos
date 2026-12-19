@@ -1,3 +1,6 @@
+use Llvm.{assign, declare, define, emit, failure, line, param, reg, snippet, temp, ty};
+use Text.{concat, join};
+
 // AArch64 has native fused multiply-add. Other targets may lower llvm.fma
 // to a libm call, so keep the exact software fallback there.
 pub floatFunction :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Result(
@@ -5,54 +8,52 @@ pub floatFunction :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Re
     (Llvm.Code, Text)
 ) {
     (ctx, at, code, "fma", t) if (Llvm.target(ctx) == Targets.Arm && Llvm.bare(ctx) == false) => {
-        repr := Llvm.ty(ctx, at, t)?;
+        repr := ty(ctx, at, t)?;
         scalar := Ty.root(LlvmNumber.element(t));
         suffix := match {
-            (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), Ty.Name(n))) => Text.concat(["v", n, scalar]),
+            (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), Ty.Name(n))) => concat(["v", n, scalar]),
             (_) => scalar,
         }(t);
-        key := Text.concat(["llvm.fma.", suffix]);
-        Ok((Llvm.declare(code, key, repr, Text.join(", ", [repr, repr, repr])), key))
+        key := concat(["llvm.fma.", suffix]);
+        Ok((declare(code, key, repr, join(", ", [repr, repr, repr])), key))
     },
     (ctx, at, code, op, t) => {
-        scalar := Llvm.ty(ctx, at, LlvmNumber.element(t))?;
-        name := Text.concat(["ed.", op, ".", scalar]);
-        source := Llvm.snippet(Llvm.snippet(code, "float_scalar.ll"), "fma.ll");
+        scalar := ty(ctx, at, LlvmNumber.element(t))?;
+        name := concat(["ed.", op, ".", scalar]);
+        source := snippet(snippet(code, "float_scalar.ll"), "fma.ll");
         match {
             (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), Ty.Name(w))) => {
-                vector := Text.concat([name, ".", w]);
-                repr := Llvm.ty(ctx, at, t)?;
+                vector := concat([name, ".", w]);
+                repr := ty(ctx, at, t)?;
                 vars := match {
                     ("fma") => ["x", "y", "z"],
                     (_) => ["x", "y"],
                 }(op);
-                args := map(v => Text.concat([repr, " %", v]), vars);
+                args := map(v => concat([repr, " %", v]), vars);
                 reads := map(
-                    v => Text.concat(
-                        ["  %lane.", v, " = extractelement ", repr, " %", v, ", i32 %i\n"]
-                    ),
+                    v => concat(["  %lane.", v, " = extractelement ", repr, " %", v, ", i32 %i\n"]),
                     vars
                 );
-                call := map(v => Text.concat([scalar, " %lane.", v]), vars);
-                body := Text.concat(
+                call := map(v => concat([scalar, " %lane.", v]), vars);
+                body := concat(
                     [
                         "define internal ",
                         repr,
                         " @",
                         vector,
                         "(",
-                        Text.join(", ", args),
+                        join(", ", args),
                         ") {\nentry:\n  br label %loop\nloop:\n",
                         "  %i = phi i32 [ 0, %entry ], [ %next, %loop ]\n  %values = phi ",
                         repr,
                         " [ poison, %entry ], [ %result, %loop ]\n",
-                        Text.concat(reads),
+                        concat(reads),
                         "  %r = call ",
                         scalar,
                         " @",
                         name,
                         "(",
-                        Text.join(", ", call),
+                        join(", ", call),
                         ")\n  %result = insertelement ",
                         repr,
                         " %values, ",
@@ -65,7 +66,7 @@ pub floatFunction :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Re
                         " %result\n}\n"
                     ]
                 );
-                Ok((Llvm.define(source, vector, body), vector))
+                Ok((define(source, vector, body), vector))
             },
             (_) => Ok((source, name)),
         }(t)
@@ -82,7 +83,7 @@ pub runtimeBits :: Ty.Type -> Text {
 pub wide :: Llvm.Code -> Text -> Text -> Ty.Type -> bool -> Llvm.Code {
     (code, repr, op, t, saturating) => {
         size := Integers.width(t);
-        padded := Text.concat(["i", show((size + 7) / 8 * 8)]);
+        padded := concat(["i", show((size + 7) / 8 * 8)]);
         flags := match {
             ("+") => 43,
             ("-") => 45,
@@ -93,16 +94,14 @@ pub wide :: Llvm.Code -> Text -> Text -> Ty.Type -> bool -> Llvm.Code {
             (true) => flags + 256,
             (false) => flags,
         }(saturating);
-        next := Llvm.declare(code, "eidos_rt_fixed", "i32", "i32, i32, ptr, ptr, ptr, ptr");
+        next := declare(code, "eidos_rt_fixed", "i32", "i32, i32, ptr, ptr, ptr, ptr");
         args := map(
             fn(v) {
                 cast := match {
-                    (true) => Text.concat(
-                        ["  %", v, "pad = zext ", repr, " %", v, " to ", padded, "\n"]
-                    ),
-                    (false) => Text.concat(["  %", v, "pad = freeze ", repr, " %", v, "\n"]),
+                    (true) => concat(["  %", v, "pad = zext ", repr, " %", v, " to ", padded, "\n"]),
+                    (false) => concat(["  %", v, "pad = freeze ", repr, " %", v, "\n"]),
                 }(padded != repr);
-                Text.concat(
+                concat(
                     [
                         "  %",
                         v,
@@ -130,10 +129,10 @@ pub wide :: Llvm.Code -> Text -> Text -> Ty.Type -> bool -> Llvm.Code {
             (47) => "  br i1 %overflow, label %error, label %ok\nerror:\n  call void @host.abort()\n  unreachable\nok:\n",
             (_) => "",
         }(flags);
-        Llvm.emit(
+        emit(
             next,
             [
-                Text.concat(args),
+                concat(args),
                 "  %out = alloca ",
                 padded,
                 "\n  %rem = alloca ",
@@ -166,20 +165,20 @@ divide :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Ty.Type -> Resul
 ) {
     (ctx, at, code, repr, op, t) => {
         element := LlvmNumber.element(t);
-        scalar := Llvm.ty(ctx, at, element)?;
+        scalar := ty(ctx, at, element)?;
         width := match {
             (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), Ty.Name(w))) => Some(w),
             (_) => None,
         }(t);
-        mask := Option.map(w => Text.concat(["<", w, " x i1>"]), width) orelse "i1";
+        mask := Option.map(w => concat(["<", w, " x i1>"]), width) orelse "i1";
         constant := fn(n) {
-            Option.map(w => Text.concat(["splat (", scalar, " ", n, ")"]), width) orelse n
+            Option.map(w => concat(["splat (", scalar, " ", n, ")"]), width) orelse n
         };
-        init := Llvm.line(code, ["%zero = icmp eq ", repr, " %y, zeroinitializer"]);
+        init := line(code, ["%zero = icmp eq ", repr, " %y, zeroinitializer"]);
         (guard, bad, sign) := match {
             (true) => {
                 (low, _) := Integers.bounds(element);
-                checks := Llvm.emit(
+                checks := emit(
                     init,
                     [
                         "  %min = icmp eq ",
@@ -205,9 +204,9 @@ divide :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Ty.Type -> Resul
         (next, invalid) := match {
             (None) => (guard, bad),
             (Some(w)) => {
-                reduce := Text.concat(["llvm.vector.reduce.or.v", w, "i1"]);
-                decl := Llvm.declare(guard, reduce, "i1", mask);
-                (Llvm.line(decl, ["%any = call i1 @", reduce, "(", mask, " ", bad, ")"]), "%any")
+                reduce := concat(["llvm.vector.reduce.or.v", w, "i1"]);
+                decl := declare(guard, reduce, "i1", mask);
+                (line(decl, ["%any = call i1 @", reduce, "(", mask, " ", bad, ")"]), "%any")
             },
         }(width);
         opcode := match {
@@ -215,7 +214,7 @@ divide :: Llvm.Context -> usize -> Llvm.Code -> Text -> Text -> Ty.Type -> Resul
             (_) => "rem",
         }(op);
         Ok(
-            Llvm.emit(
+            emit(
                 next,
                 [
                     "  br i1 ",
@@ -247,23 +246,23 @@ checked :: Llvm.Context -> usize -> Llvm.Code -> Text -> Ty.Type -> Text -> Resu
             (Ty.Apply(Ty.Apply(Ty.Name("Simd"), _), Ty.Name(n))) => n,
             (_) => "scalar",
         }(t);
-        name := Text.concat(["checked.", kind, ".", runtimeBits(LlvmNumber.element(t)), ".", width]);
+        name := concat(["checked.", kind, ".", runtimeBits(LlvmNumber.element(t)), ".", width]);
         match {
             (true) => Ok((code, name)),
             (false) => {
                 (unit, xs) := match {
                     (Llvm.Code(u, out)) => (u, out),
                 }(code);
-                start := Llvm.emit(
+                start := emit(
                     Llvm.begin(unit),
                     ["define internal ", repr, " @", name, "(", repr, " %x, ", repr, " %y) {\n"]
                 );
                 body := match {
                     (true) => Ok(wide(start, repr, op, t, false)),
                     (false) => divide(ctx, at, start, repr, op, t),
-                }(Ty.root(t) != "Simd" && Integers.width(t) > 64)?;
-                (next, source) := Llvm.finish(Llvm.emit(body, ["  ret ", repr, " %value\n}\n"]));
-                Ok((Llvm.define(Llvm.Code(next, xs), name, source), name))
+                }(root(t) != "Simd" && Integers.width(t) > 64)?;
+                (next, source) := Llvm.finish(emit(body, ["  ret ", repr, " %value\n}\n"]));
+                Ok((define(Llvm.Code(next, xs), name, source), name))
             },
         }(Llvm.known(code, name))
     },
@@ -277,28 +276,25 @@ pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usiz
         ctx := Llvm.context(f);
         t := Llvm.physical(f, x);
         repr := Llvm.repr(f, x);
-        a := Llvm.param(f, x);
-        b := Llvm.param(f, y);
+        a := param(f, x);
+        b := param(f, y);
         float := Constraints.floating(LlvmNumber.element(t));
         match {
             ("Text") => {
-                pred := Option.toResult(
-                    Llvm.failure(at, op),
-                    LlvmNumber.predicate(op, Ty.Name("i32"))
-                )?;
-                cmp := Llvm.temp(d, "compare");
-                next := Llvm.line(
-                    Llvm.snippet(code, "text_compare.ll"),
+                pred := Option.toResult(failure(at, op), LlvmNumber.predicate(op, Ty.Name("i32")))?;
+                cmp := temp(d, "compare");
+                next := line(
+                    snippet(code, "text_compare.ll"),
                     [cmp, " = call i32 @text.compare(", a, ", ", b, ")"]
                 );
-                Ok(Llvm.assign(next, d, [pred, " i32 ", cmp, ", 0"]))
+                Ok(assign(next, d, [pred, " i32 ", cmp, ", 0"]))
             },
-            (_) if (Text.startsWith("{", repr) || repr == "ptr" || Ty.root(t) == "Mask") => {
-                _ := Shape.ensure(at, "invalid composite comparison", op == "==" || op == "!=")?;
+            (_) if (startsWith("{", repr) || repr == "ptr" || Ty.root(t) == "Mask") => {
+                Shape.ensure(at, "invalid composite comparison", op == "==" || op == "!=")?;
                 (next, key) := Llvm.require(code, Llvm.Equal(t));
-                cmp := Llvm.temp(d, "equal");
-                call := Llvm.line(next, [cmp, " = call i1 @", key, "(", a, ", ", b, ")"]);
-                Ok(Llvm.assign(call, d, ["xor i1 ", cmp, ", ", show(op == "!=")]))
+                cmp := temp(d, "equal");
+                call := line(next, [cmp, " = call i1 @", key, "(", a, ", ", b, ")"]);
+                Ok(assign(call, d, ["xor i1 ", cmp, ", ", show(op == "!=")]))
             },
             (_) if (
                 op == "%" || (
@@ -311,7 +307,7 @@ pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usiz
                     (true) => floatFunction(ctx, at, code, "frem", t),
                     (false) => checked(ctx, at, code, repr, t, op),
                 }(float)?;
-                Ok(Llvm.assign(next, d, ["call ", repr, " @", key, "(", a, ", ", b, ")"]))
+                Ok(assign(next, d, ["call ", repr, " @", key, "(", a, ", ", b, ")"]))
             },
             (_) => {
                 prefix := match {
@@ -319,13 +315,13 @@ pub binary :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Text -> usize -> usiz
                     (false) => "",
                 }(float);
                 opcode := match {
-                    ("+") => Ok(Text.concat([prefix, "add"])),
-                    ("-") => Ok(Text.concat([prefix, "sub"])),
-                    ("*") => Ok(Text.concat([prefix, "mul"])),
+                    ("+") => Ok(concat([prefix, "add"])),
+                    ("-") => Ok(concat([prefix, "sub"])),
+                    ("*") => Ok(concat([prefix, "mul"])),
                     ("/") => Ok("fdiv"),
-                    (_) => Option.toResult(Llvm.failure(at, op), LlvmNumber.predicate(op, t)),
+                    (_) => Option.toResult(failure(at, op), LlvmNumber.predicate(op, t)),
                 }(op)?;
-                Ok(Llvm.assign(code, d, [opcode, " ", a, ", ", Llvm.reg(y)]))
+                Ok(assign(code, d, [opcode, " ", a, ", ", reg(y)]))
             },
         }(Ty.root(t))
     },

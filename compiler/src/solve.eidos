@@ -1,3 +1,8 @@
+use Array.{all, any, drop, filterMap, flatMap, tryFold, zip};
+use Items.diff;
+use Text.{byteLength, concat, slice};
+use Ty.{effectText, pure, row, substitute, variable, variables};
+
 pub Solver :: opaque union { Solver(usize, Dict.Map(usize, Ty.Type)) }
 
 pub Error :: union { Error(Text, Text) }
@@ -15,7 +20,7 @@ pub isolated :: Ty.Type -> Solver {
                 (next, _) => next,
             },
             0,
-            Ty.variables(ty)
+            variables(ty)
         ),
         Dict.empty()
     ),
@@ -27,12 +32,23 @@ pub fresh :: Solver -> (Solver, Ty.Type) {
 
 pub resolve :: Solver -> Ty.Type -> Ty.Type {
     (Solver(_, links), t) if (Dict.isEmpty(links)) => t,
-    (s, t) => Ty.transform(dereference(s), t),
+    (s, t) if (Ty.hasVariables(t)) => walk(s, t),
+    (_, t) => t,
 }
 
-dereference :: Solver -> Ty.Type -> Option(Ty.Type) {
-    (Solver(id, links), Ty.Var(i)) => Option.map(resolve(Solver(id, links)), Dict.get(links, i)),
-    (_, _) => None,
+// Test for a closed type only at the root or after following a link.
+// Rescanning each result type would be quadratic for a long arrow chain.
+walk :: Solver -> Ty.Type -> Ty.Type {
+    (Solver(id, links), Ty.Var(i)) => match {
+        (None) => Ty.Var(i),
+        (Some(t)) => resolve(Solver(id, links), t),
+    }(Dict.get(links, i)),
+    (s, Ty.Apply(f, x)) => Ty.apply(walk(s, f), walk(s, x)),
+    (s, Ty.Arrow(a, e, b)) => Ty.Arrow(walk(s, a), walk(s, e), walk(s, b)),
+    (s, Ty.Tuple(xs)) => Ty.Tuple(map(walk(s), xs)),
+    (s, Ty.Row(labels, tails)) => row(labels, map(walk(s), tails)),
+    (s, Ty.Forall(names, body)) => Ty.Forall(names, walk(s, body)),
+    (_, t) => t,
 }
 
 newName :: (Solver, Dict.Map(Text, Ty.Type)) -> Text -> (Solver, Dict.Map(Text, Ty.Type)) {
@@ -50,7 +66,7 @@ pub named :: Solver -> Dict.Map(Text, Ty.Type) -> Ty.Type -> (
 ) {
     (s, vars, t) => {
         (next, bindings) := fold(newName, (s, vars), Ty.parameters(t));
-        (next, bindings, Ty.substitute(bindings, t))
+        (next, bindings, substitute(bindings, t))
     },
 }
 
@@ -61,20 +77,20 @@ pub instantiateNames :: Solver -> Ty.Type -> Array(Ty.Bound) -> (
     Array(Ty.Bound)
 ) {
     (s, t, bounds) => {
-        extra := Array.flatMap(
+        extra := flatMap(
             match {
                 (b) => Ty.parameters(Ty.subject(b)),
             },
             bounds
         );
-        (next, env) := fold(newName, (s, Dict.empty()), fold(Array.append, Ty.parameters(t), extra));
+        (next, env) := fold(newName, (s, Dict.empty()), Items.concat(Ty.parameters(t), extra));
         constraints := map(
             match {
-                (b) => Ty.mapBound(Ty.substitute(env), b),
+                (b) => Ty.mapBound(substitute(env), b),
             },
             bounds
         );
-        (next, env, Ty.substitute(env, t), constraints)
+        (next, env, substitute(env, t), constraints)
     },
 }
 
@@ -82,7 +98,7 @@ newVar :: Array(usize) -> (Solver, Dict.Map(usize, Ty.Type)) -> usize -> (
     Solver,
     Dict.Map(usize, Ty.Type)
 ) {
-    (fixed, (s, vars), i) if (Array.any(x => x == i, fixed) || Dict.contains(vars, i)) => (s, vars),
+    (fixed, (s, vars), i) if (contains(i, fixed) || Dict.contains(vars, i)) => (s, vars),
     (_, (s, vars), i) => {
         (next, v) := fresh(s);
         (next, Dict.insert(vars, i, v))
@@ -96,17 +112,13 @@ pub instantiate :: Solver -> Array(usize) -> Ty.Type -> Array(Ty.Bound) -> (
     Dict.Map(usize, Ty.Type)
 ) {
     (s, fixed, t, bounds) => {
-        extra := Array.flatMap(
+        extra := flatMap(
             match {
-                (b) => Ty.variables(Ty.subject(b)),
+                (b) => variables(Ty.subject(b)),
             },
             bounds
         );
-        (next, env) := fold(
-            newVar(fixed),
-            (s, Dict.empty()),
-            fold(Array.append, Ty.variables(t), extra)
-        );
+        (next, env) := fold(newVar(fixed), (s, Dict.empty()), Items.concat(variables(t), extra));
         constraints := map(
             match {
                 (b) => Ty.mapBound(Ty.rename(env), b),
@@ -121,20 +133,17 @@ generic :: Solver -> Array(Ty.Type) -> (Text, Ty.Type) -> Result(Error, Array(Ty
     (s, seen, (name, v)) => {
         t := resolve(s, v);
         match {
-            (true) => Ok(Array.append(seen, t)),
+            (true) => Ok(seen.append(t)),
             (false) => Err(
-                Error(
-                    "E303",
-                    Text.concat(["generic parameter ", name, " restricted to ", Ty.render(t)])
-                )
+                Error("E303", concat(["generic parameter ", name, " restricted to ", Ty.render(t)]))
             ),
-        }(Ty.variable(t) && Array.any(x => x == t, seen) == false)
+        }(variable(t) && contains(t, seen) == false)
     },
 }
 
 pub ensureGeneric :: Solver -> Dict.Map(Text, Ty.Type) -> Result(Error, ()) {
     (s, vars) => {
-        _ := Array.tryFold(generic(s), [], Dict.entries(vars))?;
+        _ := tryFold(generic(s), [], Dict.entries(vars))?;
         Ok(())
     },
 }
@@ -146,27 +155,25 @@ link :: Solver -> usize -> Ty.Type -> Result(Error, Solver) {
     (Solver(id, links), i, t) => Ok(Solver(id, Dict.insert(links, i, t))),
 }
 
-pub diff :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
-    (a, b) => filter(x => Array.any(y => y == x, b) == false, a),
-}
-
 pub subset :: Ty.Type -> Ty.Type -> bool {
+    (small, big) if (small == pure() || small == big) => true,
     (small, big) => {
         (a, x) := Ty.effects(small);
         (b, y) := Ty.effects(big);
-        Array.isEmpty(diff(a, b)) && Array.isEmpty(diff(x, y))
+        Items.subset(a, b) && Items.subset(x, y)
     },
 }
 
 single :: Array(Ty.Type) -> Option(usize) {
-    (tails) if (Array.size(tails) == 1) => match {
+    (tails) if (size(tails) == 1) => match {
         (Some(Ty.Var(i))) => Some(i),
         (_) => None,
-    }(Array.get(tails, 0)),
+    }(tails.at(0)),
     (_) => None,
 }
 
 pub rows :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
+    (s, left, right) if (left == right) => Ok(s),
     (s, left, right) => {
         a := resolve(s, left);
         b := resolve(s, right);
@@ -176,26 +183,22 @@ pub rows :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
         extra := diff(labels, other);
         match {
             (_, _) if (a == b) => Ok(s),
-            (Some(i), _) if (Ty.variable(a) && Ty.contains(a, b) == false) => link(s, i, b),
-            (_, Some(j)) if (Ty.variable(b) && Ty.contains(b, a) == false) => link(s, j, a),
+            (Some(i), _) if (variable(a) && Ty.contains(a, b) == false) => link(s, i, b),
+            (_, Some(j)) if (variable(b) && Ty.contains(b, a) == false) => link(s, j, a),
             (Some(i), Some(j)) if (labels == other) => link(s, i, Ty.Var(j)),
             (Some(i), Some(j)) => {
                 (next, tail) := fresh(s);
                 match {
-                    (true) => link(next, i, Ty.row(fold(Array.append, missing, extra), [tail])),
-                    (false) => link(
-                        link(next, i, Ty.row(missing, [tail]))?,
-                        j,
-                        Ty.row(extra, [tail])
-                    ),
+                    (true) => link(next, i, row(Items.concat(missing, extra), [tail])),
+                    (false) => link(link(next, i, row(missing, [tail]))?, j, row(extra, [tail])),
                 }(i == j)
             },
-            (Some(i), None) if (Array.isEmpty(extra)) => link(s, i, Ty.row(missing, diff(ys, xs))),
-            (None, Some(j)) if (Array.isEmpty(missing)) => link(s, j, Ty.row(extra, diff(xs, ys))),
+            (Some(i), None) if (isEmpty(extra)) => link(s, i, row(missing, diff(ys, xs))),
+            (None, Some(j)) if (isEmpty(missing)) => link(s, j, row(extra, diff(xs, ys))),
             (_, _) => Err(
                 Error(
                     "E304",
-                    Text.concat(["incompatible effect rows ", Ty.render(a), " and ", Ty.render(b)])
+                    concat(["incompatible effect rows ", effectText(a), " and ", effectText(b)])
                 )
             ),
         }(single(xs), single(ys))
@@ -209,17 +212,18 @@ bindRows :: Solver -> (usize, Ty.Type) -> Result(Error, Solver) {
 pub solveBounds :: Solver -> Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Error, Solver) {
     (s, pairs, flexible) => {
         solutions := Result.mapError(Error("E304"), Rows.bounds(pairs, flexible))?;
-        Array.tryFold(bindRows, s, solutions)
+        tryFold(bindRows, s, solutions)
     },
 }
 
 pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
+    (s, expected, actual) if (expected == actual) => Ok(s),
     (s, expected, actual) => {
         allowed := resolve(s, expected);
         supplied := resolve(s, actual);
         (labels, tails) := Ty.effects(allowed);
         (other, vars) := Ty.effects(supplied);
-        choices := Array.filterMap(
+        choices := filterMap(
             match {
                 (Ty.Var(i)) => Some(i),
                 (_) => None,
@@ -228,26 +232,21 @@ pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
         );
         match {
             (_) if (allowed == supplied) => Ok(s),
-            (Some(i)) if (Array.isEmpty(choices) == false) => link(
+            (Some(i)) if (isEmpty(choices) == false) => link(
                 s,
                 i,
-                Ty.row(diff(other, labels), diff(vars, tails))
+                row(diff(other, labels), diff(vars, tails))
             ),
             (_) if (subset(supplied, allowed)) => Ok(s),
-            (_) if (Array.size(tails) > 1 && Array.size(choices) > 0) => solveBounds(
+            (_) if (size(tails) > 1 && size(choices) > 0) => solveBounds(
                 s,
                 [(supplied, allowed)],
                 choices
             ),
-            (_) if (Ty.variable(supplied)) => rows(s, supplied, allowed),
-            (_) if (
-                Array.isEmpty(tails) && Array.isEmpty(diff(other, labels)) && Array.all(
-                    Ty.variable,
-                    vars
-                )
-            ) => Array.tryFold(
+            (_) if (variable(supplied)) => rows(s, supplied, allowed),
+            (_) if (isEmpty(tails) && Items.subset(other, labels) && all(variable, vars)) => tryFold(
                 match {
-                    (state, Ty.Var(i)) => link(state, i, Ty.pure()),
+                    (state, Ty.Var(i)) => link(state, i, pure()),
                     (state, _) => Ok(state),
                 },
                 s,
@@ -256,7 +255,7 @@ pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
             (_) => Err(
                 Error(
                     "E304",
-                    Text.concat(["effects ", Ty.render(supplied), " exceed ", Ty.render(allowed)])
+                    concat(["effects ", effectText(supplied), " exceed ", effectText(allowed)])
                 )
             ),
         }(single(tails))
@@ -269,7 +268,7 @@ prepare :: Solver -> (Ty.Type, Ty.Type) -> Option((Ty.Type, Ty.Type)) {
         b := resolve(s, right);
         match {
             (_) if (a == b) => None,
-            (_) if (Array.isEmpty(Ty.variables(a))) => Some((b, a)),
+            (_) if (isEmpty(variables(a))) => Some((b, a)),
             (_) => Some((a, b)),
         }(())
     },
@@ -280,36 +279,31 @@ verify :: Solver -> (Ty.Type, Ty.Type) -> Result(Error, Solver) {
 }
 
 unions :: Solver -> Array((Ty.Type, Ty.Type)) -> Result(Error, Solver) {
-    (s, pairs) if (Array.isEmpty(pairs)) => Ok(s),
+    (s, pairs) if (isEmpty(pairs)) => Ok(s),
     (s, pairs) => {
-        active := Array.filterMap(prepare(s), pairs);
+        active := filterMap(prepare(s), pairs);
         (patterns, instances) := Array.unzip(active);
-        flexible := diff(
-            Array.flatMap(Ty.variables, patterns),
-            Array.flatMap(Ty.variables, instances)
-        );
-        constraints := Array.flatMap(
+        flexible := diff(flatMap(variables, patterns), flatMap(variables, instances));
+        constraints := flatMap(
             match {
                 ((a, b)) => [(a, b), (b, a)],
             },
             active
         );
         solved := solveBounds(s, constraints, flexible)?;
-        Array.tryFold(verify, solved, pairs)
+        tryFold(verify, solved, pairs)
     },
 }
 
 multiple :: Ty.Type -> bool {
-    (Ty.Row(_, tails)) => Array.size(tails) > 1,
+    (Ty.Row(_, tails)) => size(tails) > 1,
     (_) => false,
 }
 
 width :: Text -> Text -> bool {
-    (name, ctor) => Text.byteLength(name) > 1 && (
-        (Text.startsWith("i", name) && ctor == "Int") || (
-            Text.startsWith("u", name) && ctor == "UInt"
-        )
-    ) && Array.all(c => c >= 48 && c <= 57, Array.drop(1, Text.bytes(name))),
+    (name, ctor) => byteLength(name) > 1 && (
+        (startsWith("i", name) && ctor == "Int") || (startsWith("u", name) && ctor == "UInt")
+    ) && all(c => c >= 48 && c <= 57, drop(1, Text.bytes(name))),
 }
 
 // Keep row unions pending until the remaining function parameters have
@@ -317,6 +311,7 @@ width :: Text -> Text -> bool {
 Pending :: union { Pending(Solver, Array((Ty.Type, Ty.Type))) }
 
 parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
+    (pending, (left, right)) if (left == right) => Ok(pending),
     (Pending(s, pairs), (left, right)) => {
         a := resolve(s, left);
         b := resolve(s, right);
@@ -324,18 +319,21 @@ parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
             (_, _) if (a == b) => Ok(Pending(s, pairs)),
             (Ty.Var(i), _) => Ok(Pending(link(s, i, b)?, pairs)),
             (_, Ty.Var(i)) => Ok(Pending(link(s, i, a)?, pairs)),
-            (Ty.Tuple(xs), Ty.Tuple(ys)) if (Array.size(xs) == Array.size(ys)) => Array.tryFold(
-                parts,
+            (Ty.Tuple(xs), Ty.Tuple(ys)) if (size(xs) == size(ys)) => Array.tryFold2(
+                match {
+                    ((current, x, y)) => parts(current, (x, y)),
+                },
                 Pending(s, pairs),
-                Array.zip(xs, ys)
+                xs,
+                ys
             ),
             (Ty.Apply(Ty.Name(head), x), Ty.Name(name)) if (width(name, head)) => parts(
                 Pending(s, pairs),
-                (x, Ty.Name(Text.slice(name, 1, Text.byteLength(name)) orelse ""))
+                (x, Ty.Name(slice(name, 1, byteLength(name)) orelse ""))
             ),
             (Ty.Name(name), Ty.Apply(Ty.Name(head), x)) if (width(name, head)) => parts(
                 Pending(s, pairs),
-                (Ty.Name(Text.slice(name, 1, Text.byteLength(name)) orelse ""), x)
+                (Ty.Name(slice(name, 1, byteLength(name)) orelse ""), x)
             ),
             (Ty.Apply(f, x), Ty.Apply(g, y)) => parts(parts(Pending(s, pairs), (f, g))?, (x, y)),
             (Ty.Arrow(x, e, r), Ty.Arrow(y, d, t)) => {
@@ -343,7 +341,7 @@ parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
                 match {
                     (Pending(next, rest)) => {
                         state := match {
-                            (true) => Ok(Pending(next, Array.append(rest, (e, d)))),
+                            (true) => Ok(Pending(next, rest.append((e, d)))),
                             (false) => Ok(Pending(rows(next, e, d)?, rest)),
                         }(multiple(e) || multiple(d))?;
                         parts(state, (r, t))
@@ -356,7 +354,7 @@ parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
             ),
             (Ty.Row(_, _), Ty.Row(_, _)) => Ok(Pending(rows(s, a, b)?, pairs)),
             (_, _) => Err(
-                Error("E202", Text.concat(["expected ", Ty.render(a), ", found ", Ty.render(b)]))
+                Error("E202", concat(["expected ", Ty.diagnostic(a), ", found ", Ty.diagnostic(b)]))
             ),
         }(a, b)
     },
@@ -381,7 +379,7 @@ pub accept :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
         a := resolve(s, left);
         b := resolve(s, right);
         match {
-            (Ty.Forall(_, _), Ty.Forall(_, _)) => scheme(s, a, b, Ty.variables(b), true),
+            (Ty.Forall(_, _), Ty.Forall(_, _)) => scheme(s, a, b, variables(b), true),
             (Ty.Forall(_, _), _) => scheme(s, a, b, [], true),
             (Ty.Arrow(x, e, r), Ty.Arrow(y, d, t)) => {
                 args := accept(s, y, x)?;
@@ -400,21 +398,21 @@ witness :: (Solver, Array(Ty.Type), Dict.Map(Text, Ty.Type)) -> Text -> (
 ) {
     ((s, items, back), _) => {
         (next, v) := fresh(s);
-        key := Text.concat(["#rigid", Ty.render(v)]);
-        (next, Array.append(items, Ty.Name(key)), Dict.insert(back, key, v))
+        key := concat(["#rigid", Ty.render(v)]);
+        (next, items.append(Ty.Name(key)), Dict.insert(back, key, v))
     },
 }
 
 align :: Ty.Type -> Array(Ty.Type) -> Result(Error, Ty.Type) {
-    (Ty.Forall(names, body), items) if (Array.size(names) == Array.size(items)) => {
+    (Ty.Forall(names, body), items) if (size(names) == size(items)) => {
         env := fold(
             match {
                 (vars, (n, t)) => Dict.insert(vars, n, t),
             },
             Dict.empty(),
-            Array.zip(names, items)
+            zip(names, items)
         );
-        Ok(Ty.substitute(env, body))
+        Ok(substitute(env, body))
     },
     (Ty.Forall(_, _), _) => Err(Error("E303", "different quantifier arities")),
     (ty, _) => Ok(ty),
@@ -423,7 +421,7 @@ align :: Ty.Type -> Array(Ty.Type) -> Result(Error, Ty.Type) {
 restore :: Solver -> Dict.Map(Text, Ty.Type) -> Solver {
     (Solver(next, links), bindings) => Solver(
         next,
-        Dict.mapValues(fn(_, t) { Ty.substitute(bindings, t) }, links)
+        Dict.mapValues(fn(_, t) { substitute(bindings, t) }, links)
     ),
 }
 
@@ -453,7 +451,7 @@ pub checkScheme :: Solver -> Ty.Type -> Ty.Type -> Array(usize) -> (
         (result, pending) := Result.mapError(
             _ => Error(
                 "E303",
-                Text.concat(
+                concat(
                     [
                         "expected a value valid for every type in ",
                         Ty.render(expected),
@@ -464,15 +462,10 @@ pub checkScheme :: Solver -> Ty.Type -> Ty.Type -> Array(usize) -> (
             ),
             checked
         )?;
-        protected := fold(Array.append, fixed, Ty.variables(expected));
-        escapes := Array.any(
-            i => Array.any(x => Ty.contains(x, resolve(result, Ty.Var(i))), items),
-            protected
-        );
+        protected := Items.concat(fixed, variables(expected));
+        escapes := any(i => any(x => Ty.contains(x, resolve(result, Ty.Var(i))), items), protected);
         match {
-            (true) => Err(
-                Error("E303", Text.concat(["quantified type escapes ", Ty.render(expected)]))
-            ),
+            (true) => Err(Error("E303", concat(["quantified type escapes ", Ty.render(expected)]))),
             (false) => Ok((restore(result, back), pending)),
         }(escapes)
     },

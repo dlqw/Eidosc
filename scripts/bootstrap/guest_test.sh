@@ -34,7 +34,7 @@ invoke 1 "" /bin/eidosc check /src/fixtures/type-error.eidos --offline
 sed 's|/src/fixtures/type-error.eidos|type-error.eidos|g' /err | cmp - /expected/type-error
 record type-error /err
 invoke 1 "" /bin/eidosc check /src/fixtures/effect-error.eidos --offline
-grep -Fq '/src/fixtures/effect-error.eidos:1:1 [E304]' /err
+grep -Fq '/src/fixtures/effect-error.eidos:1:26 [E304] effects {IO} exceed pure function (no effects allowed) in f' /err
 record effect-error /err
 invoke 2 "" /bin/eidosc check --invalid
 grep -Fq 'usage:' /err

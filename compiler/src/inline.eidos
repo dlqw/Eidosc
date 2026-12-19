@@ -63,10 +63,10 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
     ) => {
         before := Ir.Invalid(pos, "missing inline block");
         old := Option.toResult(before, Array.get(bs, i))?;
-        start := Array.size(bs);
-        k := start + Array.size(Ir.blocks(child));
+        start := size(bs);
+        k := start + size(Ir.blocks(child));
         inputs := Ir.params(Ir.block(child, 0));
-        _ := Shape.ensure(pos, "wrong inline arity", Array.size(inputs) == Array.size(args))?;
+        Shape.ensure(pos, "wrong inline arity", size(inputs) == size(args))?;
         env := fold(
             match {
                 (xs, (x, y)) => Dict.insert(xs, x, Ir.reg(y)),
@@ -74,7 +74,7 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
             Dict.empty(),
             Array.zip(inputs, args)
         );
-        s := Site(Array.size(ts), start, k, env);
+        s := Site(size(ts), start, k, env);
         prefix := Ir.Block(
             Ir.params(old),
             [],
@@ -84,7 +84,7 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
         rest := Ir.Block([r], [], Array.drop(j + 1, Ir.code(old)), Ir.end(old));
         first := Option.toResult(before, Array.replace(bs, i, prefix))?;
         expanded := Array.append(
-            fold(Array.append, first, Array.mapIndexed(block(s), Ir.blocks(child))),
+            Items.concat(first, Array.mapIndexed(block(s), Ir.blocks(child))),
             rest
         );
         ss := fold(Set.insert, schemes, map(reg(s), Set.toArray(Ir.schemes(child))));
@@ -127,11 +127,11 @@ pub splice :: Ir.Body -> usize -> usize -> Ir.Instruction -> Ir.Body -> Result(I
                 sig,
                 n,
                 out,
-                fold(Array.append, ts, Ir.types(child)),
+                Items.concat(ts, Ir.types(child)),
                 expanded,
                 ss,
                 tails,
-                fold(Array.append, moved, nested)
+                Items.concat(moved, nested)
             )
         )
     },

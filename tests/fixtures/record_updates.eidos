@@ -1,0 +1,16 @@
+Packet :: union(a) { Packet(start: i32, arity: i32, payload: a) }
+
+changed :: () {
+    original := Packet(11, 42, ["kept"]);
+    next := original with { arity = 7, start = 21 };
+    (original, next, next with { payload = ["new"] } with { start = 3 })
+}
+
+attempt :: Option(i32) ->{IO} Option(Packet(Text)) {
+    (n) => Some(Packet(1, 2, "kept") with { arity = n?, start = trace(8) }),
+}
+
+main :: () {
+    next := Packet(trace(1), 2, "kept") with { arity = trace(3), start = trace(4) };
+    (next, changed(), @eval(changed()), attempt(None), attempt(Some(5)))
+}

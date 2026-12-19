@@ -1,31 +1,33 @@
+use Text.{byteLength, concat, slice};
+
 // Offer names in scope, respecting the package boundary. Receiver syntax
 // supplies the final argument of an unqualified function or method.
-Context :: union { Context(LspFile.File, Text, Text, Text, bool) }
+Context :: union { Context(LspFile.File, Text, Text, Text, bool, Ty.Type) }
 
 @tailrec
 begin :: Array(u8) -> usize -> usize {
     (_, 0) => 0,
     (bytes, i) => match {
-        (Some(b)) if (b == 46 || LspParse.name(b)) => begin(bytes, i - 1),
+        (Some(b)) if (b == 46 || Source.wordByte(b)) => begin(bytes, i - 1),
         (_) => i,
     }(Array.get(bytes, i - 1)),
 }
 
 word :: LspText.Doc -> usize -> (Text, Text) {
     (LspText.Doc(s, bytes, _), i) => {
-        text := Text.slice(s, begin(bytes, i), i) orelse "";
-        prefix := LspSymbols.short(text);
-        (Text.slice(text, 0, Text.byteLength(text) - Text.byteLength(prefix)) orelse "", prefix)
+        text := slice(s, begin(bytes, i), i) orelse "";
+        prefix := Names.leaf(text);
+        (slice(text, 0, byteLength(text) - byteLength(prefix)) orelse "", prefix)
     },
 }
 
 add :: Text -> Dict.Map(Text, Text) -> Text -> usize -> Option(Text) -> Dict.Map(Text, Text) {
     (prefix, out, label, code, info) if (
-        Text.startsWith(prefix, label) && label != "" && Text.startsWith("#", label) == false
+        Text.startsWith(prefix, label) && label != "" && startsWith("#", label) == false
     ) => {
         item := [("label", Text.jsonString(label)), ("kind", show(code))];
         fields := match {
-            (Some(detail)) => Array.append(item, ("detail", Text.jsonString(detail))),
+            (Some(detail)) => item.append(("detail", Text.jsonString(detail))),
             (None) => item,
         }(info);
         Dict.insert(out, label, Rpc.object(fields))
@@ -45,21 +47,81 @@ code :: usize -> usize {
 relative :: Text -> Text -> Text {
     ("", name) => name,
     (modName, name) => {
-        path := Text.concat([modName, "."]);
+        path := concat([modName, "."]);
         match {
-            (true) => Text.slice(name, Text.byteLength(path), Text.byteLength(name)) orelse name,
+            (true) => slice(name, byteLength(path), byteLength(name)) orelse name,
             (false) => name,
         }(Text.startsWith(path, name))
     },
 }
 
+receiverType :: LspBindings.Bindings -> Text -> usize -> Ty.Type {
+    (bindings, qualifier, start) if (qualifier != "") => match {
+        (Some(LspBindings.Local(_, _, t))) => t,
+        (None) => Ty.Hole,
+    }(LspBindings.get(bindings, start - byteLength(qualifier))),
+    (_, _, _) => Ty.Hole,
+}
+
+associated :: Ty.Type -> LspSymbols.Symbol -> bool {
+    (Ty.Hole, _) => false,
+    (t, symbol) if (contains(Names.parent(LspSymbols.key(symbol)), Associated.homes(t))) => match {
+        (Some(sig)) if (Ty.arity(sig) > 0) => {
+            (args, _, _) := Ty.split(sig, Ty.arity(sig));
+            Ty.root(Array.get(args, size(args) - 1) orelse Ty.Hole) == Ty.root(t)
+        },
+        (_) => false,
+    }(LspSymbols.ty(symbol)),
+    (_, _) => false,
+}
+
+imported :: LspSymbols.Index -> Context -> Dict.Map(Text, Text) -> LspFile.Import -> Dict.Map(
+    Text,
+    Text
+) {
+    (
+        LspSymbols.Index(_, values, types),
+        Context(file, scope, qualifier, prefix, receiver, _),
+        out,
+        LspFile.Import(home, key, alias, _, _)
+    ) if ((qualifier == "" || receiver) && LspFile.within(home, scope)) => match {
+        (Some(symbol)) if (LspSymbols.visible(file, scope, symbol)) => add(
+            prefix,
+            out,
+            alias,
+            code(LspSymbols.kind(symbol)),
+            LspSymbols.detail(symbol)
+        ),
+        (_) => out,
+    }(
+        Option.orElse(
+            fn() { LspSymbols.lookup(types, home, key) },
+            LspSymbols.lookup(values, home, key)
+        )
+    ),
+    (_, _, out, _) => out,
+}
+
 global :: Context -> Dict.Map(Text, Text) -> LspSymbols.Symbol -> Dict.Map(Text, Text) {
-    (Context(file, modName, qualifier, prefix, receiver), out, symbol) if (
+    (Context(file, modName, qualifier, prefix, receiver, ty), out, symbol) if (
         LspSymbols.visible(file, modName, symbol)
     ) => {
         name := relative(modName, LspSymbols.key(symbol));
         kind := LspSymbols.kind(symbol);
         match {
+            (_) if (
+                (receiver || qualifier == "") && startsWith("Collections.", name) && contains(
+                    Names.leaf(name),
+                    Imports.defaults()
+                )
+            ) => add(prefix, out, Names.leaf(name), 2, LspSymbols.detail(symbol)),
+            (true) if ((kind == 6 || kind == 12) && associated(ty, symbol)) => add(
+                prefix,
+                out,
+                Names.leaf(name),
+                2,
+                LspSymbols.detail(symbol)
+            ),
             (true) if ((kind == 6 || kind == 12) && Text.contains(".", name) == false) => add(
                 prefix,
                 out,
@@ -68,7 +130,7 @@ global :: Context -> Dict.Map(Text, Text) -> LspSymbols.Symbol -> Dict.Map(Text,
                 LspSymbols.detail(symbol)
             ),
             (false) if (Text.startsWith(qualifier, name)) => {
-                rest := Text.slice(name, Text.byteLength(qualifier), Text.byteLength(name)) orelse "";
+                rest := slice(name, byteLength(qualifier), byteLength(name)) orelse "";
                 match {
                     (true) => add(
                         prefix,
@@ -88,8 +150,8 @@ global :: Context -> Dict.Map(Text, Text) -> LspSymbols.Symbol -> Dict.Map(Text,
 
 widths :: Text -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) {
     (prefix, out) => {
-        sign := Text.slice(prefix, 0, 1) orelse "";
-        names := map(n => Text.concat([sign, n]), ["8", "16", "32", "64", "128", "size"]);
+        sign := slice(prefix, 0, 1) orelse "";
+        names := map(n => concat([sign, n]), ["8", "16", "32", "64", "128", "size"]);
         fold(
             fn(m, key) {
                 match {
@@ -98,7 +160,7 @@ widths :: Text -> Dict.Map(Text, Text) -> Dict.Map(Text, Text) {
                 }(LspSymbols.integer(key))
             },
             out,
-            Array.append(names, prefix)
+            names.append(prefix)
         )
     },
 }
@@ -117,18 +179,24 @@ pub items :: LspSymbols.Index -> LspFile.File -> usize -> Text {
     (LspSymbols.Index(v, values, types), file, at) => {
         (qualifier, prefix) := word(LspFile.doc(file), at);
         mode := qualifier != "" && Tree.upper(qualifier) == false;
-        ctx := Context(file, LspFile.moduleName(file, at), qualifier, prefix, mode);
+        receiver := receiverType(LspAnalysis.locals(v, file), qualifier, at - byteLength(prefix));
+        ctx := Context(file, LspFile.moduleName(file, at), qualifier, prefix, mode, receiver);
         first := fold(global(ctx), Dict.empty(), Dict.values(types));
-        symbols := fold(global(ctx), first, Dict.values(values));
+        globals := fold(global(ctx), first, Dict.values(values));
+        symbols := fold(
+            imported(LspSymbols.Index(v, values, types), ctx),
+            globals,
+            LspFile.imports(file)
+        );
         all := match {
             ("") => {
-                start := at - Text.byteLength(prefix);
+                start := at - byteLength(prefix);
                 more := match {
                     (true) => widths(prefix, symbols),
                     (false) => symbols,
                 }(
                     LspFile.isType(file, start) && (
-                        Text.startsWith("i", prefix) || Text.startsWith("u", prefix)
+                        startsWith("i", prefix) || startsWith("u", prefix)
                     )
                 );
                 visible := LspBindings.visible(LspAnalysis.locals(v, file), at, start);

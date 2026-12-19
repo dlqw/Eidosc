@@ -95,7 +95,7 @@ exports.run = async function () {
         // then pass the default expansion through the bundled Eidos parser.
         const root = extension.extensionPath
         const snippets = JSON.parse(fs.readFileSync(path.join(root, 'snippets.json'), 'utf8'))
-        const exe = path.join(root, 'dist', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
+        const exe = path.join(root, 'dist', 'sdk', 'bin', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
         const template = path.join(folder, 'template.eidos')
         try {
             for (const snippet of Object.values(snippets)) {

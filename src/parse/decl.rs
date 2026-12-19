@@ -72,6 +72,7 @@ impl Parser<'_> {
         if foreign {
             self.expect("\"C\"")?
         }
+        let name_at = self.at();
         let head = Header {
             source: None,
             at,
@@ -127,7 +128,7 @@ impl Parser<'_> {
         } else if self.eat("protocol") {
             self.protocol_item(program, head)?;
         } else {
-            program.functions.push(self.function(head)?)
+            program.functions.push(self.function(head, name_at)?)
         }
         Ok(())
     }
@@ -137,8 +138,9 @@ impl Parser<'_> {
         self.expect("{")?;
         let mut methods = vec![];
         while !self.eat("}") {
+            let name_at = self.at();
             let head = Header {
-                at: self.at(),
+                at: name_at,
                 name: self.id()?,
                 module: module.into(),
                 ..Header::default()
@@ -147,7 +149,7 @@ impl Parser<'_> {
             if self.peek() == "macro" {
                 return self.err("E001", "an instance method must be a function");
             }
-            methods.push(self.function(head)?)
+            methods.push(self.function(head, name_at)?)
         }
         program.instances.push(Instance {
             module: module.into(),
@@ -320,7 +322,7 @@ impl Parser<'_> {
         }
         Ok(bounds)
     }
-    fn function(&mut self, head: Header) -> Result<Function> {
+    fn function(&mut self, head: Header, name_at: usize) -> Result<Function> {
         let is_macro = self.eat("macro");
         let ordinary = self.peek() == "(" && {
             let mut i = self.pos + 1;
@@ -366,7 +368,11 @@ impl Parser<'_> {
             (Some(sig), requires, self.arms()?)
         };
         if head.public && sig.is_none() {
-            return self.err("E003", "public functions require arrow signatures");
+            return Err(Error::new(
+                "E003",
+                name_at,
+                "public functions require arrow signatures",
+            ));
         }
         let body = if is_macro {
             Body::Macro(arms)

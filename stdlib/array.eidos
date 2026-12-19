@@ -60,6 +60,38 @@ Array :: module {
         (step, state, xs) => tryFoldFrom(step, state, xs, 0),
     }
 
+    // Return the first error without keeping earlier callback results alive.
+    @tailrec
+    tryForEachFrom :: (a ->{e} Result(err, b)) -> Array(a) -> usize ->{e} Result(err, ()) {
+        (visit, xs, i) => match {
+            (None) => Ok(()),
+            (Some(item)) => {
+                _ := visit(item)?;
+                tryForEachFrom(visit, xs, i + 1)
+            },
+        }(Array.get(xs, i)),
+    }
+
+    pub tryForEach :: (a ->{e} Result(err, b)) -> Array(a) ->{e} Result(err, ()) {
+        (visit, xs) => tryForEachFrom(visit, xs, 0),
+    }
+
+    // As with zip, only the shared prefix is visited. No array of pairs is built.
+    @tailrec
+    tryFold2From :: ((s, a, b) ->{e} Result(err, s)) -> s -> Array(a) -> Array(b) -> usize ->{e} Result(err, s) {
+        (step, state, xs, ys, i) => match {
+            (Some(x), Some(y)) => {
+                next := step((state, x, y))?;
+                tryFold2From(step, next, xs, ys, i + 1)
+            },
+            (_, _) => Ok(state),
+        }(Array.get(xs, i), Array.get(ys, i)),
+    }
+
+    pub tryFold2 :: ((s, a, b) ->{e} Result(err, s)) -> s -> Array(a) -> Array(b) ->{e} Result(err, s) {
+        (step, state, xs, ys) => tryFold2From(step, state, xs, ys, 0),
+    }
+
     @tailrec
     tryMapFrom :: (a ->{e} Result(err, b)) -> Array(a) -> usize -> Array(b) ->{e} Result(err, Array(b)) {
         (f, xs, i, out) => match {
