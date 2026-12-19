@@ -272,9 +272,9 @@ outgoing :: Ir.Body -> Set.Set(usize) -> Ir.End -> Ir.End {
 }
 
 @tailrec
-remove :: Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body) {
-    (erasable, body) => {
-        scheduled := Ownership.schedule(body)?;
+remove :: Array(usize) -> Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (order, erasable, body) => {
+        scheduled := Ownership.ordered(body, order)?;
         dropped := fold(
             Set.insert,
             Set.empty(),
@@ -295,29 +295,52 @@ remove :: Set.Set(usize) -> Ir.Body -> Result(Ir.Error, Ir.Body) {
                     },
                     Ir.blocks(scheduled)
                 );
-                remove(erasable, Ir.replace(scheduled, parts))
+                remove(order, erasable, Ir.replace(scheduled, parts))
             },
         }(Set.isEmpty(dropped) && Array.all(keep(erasable), TailCalls.code(scheduled)))
     },
 }
 
+// Only a freshly lowered, already checked body can use this shortcut.
+// A previous edit or an inline splice requires a new ownership proof.
+pub Input :: union { Verified, Recheck }
+
+unchanged :: Ir.Body -> Dict.Map(usize, Ir.Block) -> Set.Set(usize) -> usize -> bool {
+    (b, blocks, erasable, id) => {
+        original := Ir.block(b, id);
+        code := Ir.code(original);
+        (id == 0 || Array.isEmpty(dead(original))) && Array.all(keep(erasable), code) && match {
+            (Some(next)) => Ir.code(next) == code,
+            (None) => false,
+        }(Dict.get(blocks, id))
+    },
+}
+
 @tailrec
-rewrite :: Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir.Body) {
-    (m, key, b, budget) => {
+rewrite :: Input -> Ir.Module -> Text -> Ir.Body -> usize -> Result(Ir.Error, Ir.Body) {
+    (input, m, key, b, budget) => {
         fresh := Pass(Dict.empty(), Set.empty(), None, Dict.empty());
         order := Flow.order(b)?;
         match {
+            (Pass(_, erasable, None, bs)) if (
+                input == Verified && Array.all(unchanged(b, bs, erasable), order) && Fusion.fuse(b) == None
+            ) => Ok(b),
             (Pass(_, erasable, plan, bs)) => {
                 body := Ir.replace(b, Dict.values(bs));
                 match {
                     (Some(Expand(i, j, inst, child))) => {
                         next := Inline.splice(body, i, j, inst, child)?;
-                        rewrite(m, key, next, budget - 1)
+                        rewrite(Recheck, m, key, next, budget - 1)
                     },
                     (None) => {
-                        next := remove(erasable, body)?;
-                        final := Ownership.schedule(Fusion.ranges(next))?;
-                        _ := Verify.verify(m, final)?;
+                        // Removing dead values and fusing ranges leave block
+                        // successors intact. Only splicing above changes the graph.
+                        next := remove(order, erasable, body)?;
+                        final := match {
+                            (None) => Ok(next),
+                            (Some(fused)) => Ownership.ordered(fused, order),
+                        }(Fusion.fuse(next))?;
+                        _ := Verify.ordered(m, final, order)?;
                         Ok(final)
                     },
                 }(plan)
@@ -332,11 +355,11 @@ candidate :: Ir.Instruction -> bool {
     (_) => false,
 }
 
-one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
-    Driver.Failure,
-    Dict.Map(Text, Ir.Body)
-) {
-    (m, defs, bs, (k, b)) if (Array.any(candidate, TailCalls.code(b))) => {
+one :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Ir.Body) -> (
+    Text,
+    Ir.Body
+) -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
+    (input, m, defs, bs, (k, b)) if (Array.any(candidate, TailCalls.code(b))) => {
         next := Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => TailCalls.fail(
@@ -347,16 +370,19 @@ one :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Ir.Body) 
                     Text.concat([k, ": ", msg])
                 ),
             },
-            rewrite(m, k, b, 64)
+            rewrite(input, m, k, b, 64)
         )?;
         Ok(Dict.insert(bs, k, next))
     },
-    (_, _, bs, _) => Ok(bs),
+    (_, _, _, bs, _) => Ok(bs),
 }
 
-pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
-    (m, defs) => {
+pub optimize :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(
+    Driver.Failure,
+    Ir.Module
+) {
+    (input, m, defs) => {
         bs := Ir.bodies(m);
-        Ok(Ir.Module(Ir.world(m), Array.tryFold(one(m, defs), bs, Dict.entries(bs))?))
+        Ok(Ir.Module(Ir.world(m), Array.tryFold(one(input, m, defs), bs, Dict.entries(bs))?))
     },
 }

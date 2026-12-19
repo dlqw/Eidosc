@@ -123,6 +123,8 @@ Remove-Item Env:EIDOS_TEST_IR
 
 [所有权分析器](../compiler/src/ownership.eidos)会从各个出口反向计算仍然需要的值。[转移验证器](../compiler/src/transfers.eidos)会从入口正向检查每次使用，核对各条路径到达汇合点时持有的值，并且会拒绝退出时仍持有值的函数。[类型验证器](../compiler/src/verify.eidos)会核对调用效果、参数类型和协议方法。[覆盖检查器](../compiler/src/coverage.eidos)还会检查是否有输入能够到达模式匹配失败的分支。
 
+因为安排所有权转移、删除无用参数和合并范围操作都不会改变基本块的后继关系，所以这些步骤和验证器会共用[控制流分析器](../compiler/src/flow.eidos)计算的拓扑顺序。至于内联，[调用优化器](../compiler/src/saturate.eidos)会在插入基本块之后重新检查控制流。只有本轮刚刚验证过的函数体在优化后保持不变时，编译器才会直接复用原结果。增量检查复用的函数体仍然会经过原来的模块级检查。
+
 [反向测试](../tests/support/ownership.eidos)会直接构造错误的基本块。因为测试会把这些基本块直接送入验证器，所以所有权分析器无法提前修复测试故意引入的错误。至于源码中的性能约束，[分配检查器](../compiler/src/allocation.eidos)会从 `@noalloc` 函数开始追踪调用路径，[尾调用检查器](../compiler/src/tail_calls.eidos)则会检查 `@tailrec` 函数所在的整个递归组。
 
 ## 我们怎样验证解释执行和宏展开

@@ -160,8 +160,11 @@ definitions :: Ir.Block -> Array(usize) {
 }
 
 pub verify :: Ir.Body -> Result(Ir.Error, ()) {
-    (body) => {
-        order := Flow.order(body)?;
+    (body) => ordered(body, Flow.order(body)?),
+}
+
+pub ordered :: Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
+    (body, order) => {
         _ := Array.tryFold(define(body), Set.empty(), Array.flatMap(definitions, Ir.blocks(body)))?;
         _ := Array.tryFold(visit(body), Dict.insert(Dict.empty(), 0, empty()), order)?;
         Ok(())

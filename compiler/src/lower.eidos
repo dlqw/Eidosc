@@ -393,8 +393,7 @@ function :: Catalog.World -> Typed.Definition -> Text -> Tree.Node -> Ty.Type ->
         (start, inputs) := Emit.parameters(first, params);
         done := arms(ctx, env, start, node, inputs)?;
         raw := Emit.body(done, Tree.start(node), sig, n, out);
-        body := Ownership.schedule(Fusion.ranges(raw))?;
-        _ := Verify.verify(Ir.Module(world, Emit.bodies(done)), body)?;
+        body := Verify.schedule(Ir.Module(world, Emit.bodies(done)), Fusion.ranges(raw))?;
         Ok(Dict.insert(Emit.bodies(done), key, body))
     },
 }
@@ -507,21 +506,27 @@ pub constant :: Ir.Module -> Typed.Definition -> Tree.Node -> Result(Ir.Error, I
         (after, r) := expression(ctx, Dict.empty(), first, Kind.child(site, 0))?;
         done := Emit.end(after, Ir.Return(Ir.Take(r)));
         sig := Ty.Arrow(Ty.unit(), Ty.pure(), t);
-        body := Ownership.schedule(Fusion.ranges(Emit.body(done, at, sig, 1, t)))?;
-        _ := Verify.verify(Ir.Module(world, Emit.bodies(done)), body)?;
+        body := Verify.schedule(
+            Ir.Module(world, Emit.bodies(done)),
+            Fusion.ranges(Emit.body(done, at, sig, 1, t))
+        )?;
         Ok(Ir.Module(world, Dict.insert(Dict.unite(bodies, Emit.bodies(done)), key, body)))
     },
 }
 
 pub build :: Groups.Checked -> Result(Driver.Failure, Ir.Module) {
-    (checked) => verify(checked, raw(checked)?),
+    (checked) => finish(Saturate.Verified, checked, raw(checked)?),
 }
 
 // A local edit can change saturation and allocation proofs in another
 // caller. Recompute all module-wide passes even when raw bodies are reused.
 pub verify :: Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
-    (Groups.Checked(world, defs), input) => {
-        m := Saturate.optimize(input, defs)?;
+    (checked, input) => finish(Saturate.Recheck, checked, input),
+}
+
+finish :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
+    (source, Groups.Checked(world, defs), input) => {
+        m := Saturate.optimize(source, input, defs)?;
         layout := Layout.prepare(world);
         checked := TailCalls.verify(layout, m, defs)?;
         Allocation.verify(layout, checked, defs)

@@ -198,11 +198,18 @@ pending :: Array(usize) -> (Ty.Type, Ty.Type) -> bool {
     },
 }
 
-pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> Array(usize) -> Option(Array(usize)) -> Result(
-    Solve.Error,
-    Typing.State
-) {
-    (Typing.State(s, bs, n, e, f), start, Edges(edges), out, current, before) => {
+pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> (Typing.Scope, Typing.State) -> Option(
+    Array(usize)
+) -> Result(Solve.Error, Typing.State) {
+    // Only callback constraints need the set of fixed variables. Preserve
+    // the original state, including ordinary bounds appended by arguments.
+    (Typing.State(s, bs, n, e, f), start, Edges(edges), _, _, _) if (
+        Array.isEmpty(edges) && (
+            start == Array.size(bs) || Array.any(Ty.inclusion, Array.drop(start, bs)) == false
+        )
+    ) => Ok(Typing.State(s, bs, n, e, f)),
+    (Typing.State(s, bs, n, e, f), start, Edges(edges), out, (scope, state), before) => {
+        current := Typing.fixed(scope, state);
         (saved, plain) := Array.partition(Ty.inclusion, Array.drop(start, bs));
         all := fold(Array.append, edges, Array.filterMap(pair, saved));
         items := map(

@@ -96,6 +96,12 @@ eidosc ir examples/readings.eidos --explain-ownership --no-node-reuse
 
 单次检查会把各阶段的纳秒数和输入数量写到标准错误。`project` 会统计项目文件，`parse` 和 `library` 会分别统计用户声明和标准库声明。`resolve` 会统计两组声明，`expand` 会统计用户声明，`solve` 与 `ir` 会统计函数定义。`ir` 还包含了[完整检查](../design/language.md#编译器会在哪个阶段检查每项约束)中的分配和尾调用分析。
 
+我们可以用[对照程序](../scripts/bootstrap/test_fields.py)比较两个自举编译器。我们先把新版和旧版编译器的路径分别赋给 `$compiler` 和 `$previous`，再在仓库根目录执行下面的命令。程序会复制当前编译器的源码，并且会让两个版本交替检查同一份副本。每轮检查都会启动新进程，下一轮会交换两个版本的执行顺序。程序会分别报告类型求解、中间表示生成和完整检查等耗时的中位数。这些时间都没有计入原生代码生成和链接。
+
+```powershell
+python -B scripts/bootstrap/test_fields.py $compiler --baseline $previous --original-only --samples 6
+```
+
 如果单次检查需要执行宏，[计时程序](../compiler/src/main.eidos)还会输出以 `expand library=` 开头的一行。下表中的前三项已经计入了 `check expand`，所以计算总时间时只需要累加以 `check` 开头的各行。`@eval` 的求值时间会计入 `solve`。
 
 | 字段 | 编译器的统计范围 |

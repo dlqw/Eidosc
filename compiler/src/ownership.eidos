@@ -90,8 +90,11 @@ block :: Ir.Body -> Plan -> usize -> Plan {
 }
 
 pub schedule :: Ir.Body -> Result(Ir.Error, Ir.Body) {
-    (body) => {
-        order := Flow.order(body)?;
+    (body) => ordered(body, Flow.order(body)?),
+}
+
+pub ordered :: Ir.Body -> Array(usize) -> Result(Ir.Error, Ir.Body) {
+    (body, order) => {
         plan := fold(block(body), Plan(Dict.empty(), Dict.empty()), Array.reverse(order));
         match {
             (Plan(needs, blocks)) if (Set.isEmpty(Dict.get(needs, 0) orelse Set.empty())) => Ok(

@@ -303,7 +303,7 @@ pub call :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Array(Tree.N
             (Call(next, ty, edges, before)) => {
                 finished := Result.mapError(
                     Typing.report(scope, node),
-                    Application.finish(next, start, edges, ty, Typing.fixed(scope, next), before)
+                    Application.finish(next, start, edges, ty, (scope, next), before)
                 )?;
                 Ok((finished, Typing.resolve(finished, ty)))
             },
@@ -434,7 +434,7 @@ binding :: (Typing.Scope, Typing.State) -> Tree.Node -> Result(
                     begin,
                     edges,
                     Ty.unit(),
-                    Typing.fixed(scope, state),
+                    (scope, state),
                     None
                 );
                 Ok((Result.mapError(Typing.report(scope, body), constrained)?, hint))
@@ -625,14 +625,7 @@ pub arms :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> bool -> Resu
                     (true) => Ty.unit(),
                     (false) => out,
                 }(declared);
-                result := Application.finish(
-                    next,
-                    start,
-                    links,
-                    remaining,
-                    Typing.fixed(scope, state),
-                    None
-                );
+                result := Application.finish(next, start, links, remaining, (scope, state), None);
                 joined := Result.mapError(Typing.report(scope, node), result)?;
                 finished := inferEffects(scope, node, joined, fx, declared)?;
                 dead := Patterns.coverage(

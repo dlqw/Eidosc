@@ -98,6 +98,10 @@ rewrite :: Set.Set(usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Block -> Ir.B
 }
 
 pub ranges :: Ir.Body -> Ir.Body {
+    (body) => fuse(body) orelse body,
+}
+
+pub fuse :: Ir.Body -> Option(Ir.Body) {
     (body) => {
         code := TailCalls.code(body);
         ranges := Array.filterMap(
@@ -110,7 +114,7 @@ pub ranges :: Ir.Body -> Ir.Body {
             code
         );
         match {
-            (0) => body,
+            (0) => None,
             (_) => {
                 counts := fold(block, Dict.empty(), Ir.blocks(body));
                 bounds := fold(producer(counts), Dict.empty(), ranges);
@@ -122,7 +126,12 @@ pub ranges :: Ir.Body -> Ir.Body {
                     (Set.empty(), Dict.empty()),
                     edits
                 );
-                Ir.replace(body, map(rewrite(removed, replacements), Ir.blocks(body)))
+                match {
+                    (true) => None,
+                    (false) => Some(
+                        Ir.replace(body, map(rewrite(removed, replacements), Ir.blocks(body)))
+                    ),
+                }(Array.isEmpty(edits))
             },
         }(Array.size(ranges))
     },

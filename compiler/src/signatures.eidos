@@ -54,6 +54,9 @@ assign :: Labels -> Ty.Type -> Labels {
 }
 
 pub generalize :: Ty.Type -> Array(Ty.Bound) -> Catalog.Scheme {
+    (ty, bounds) if (
+        Ty.hasVariables(ty) == false && Array.any(b => Ty.hasVariables(Ty.subject(b)), bounds) == false
+    ) => Catalog.Scheme(ty, bounds),
     (ty, bounds) => {
         used := reserved(Ty.Tuple(Array.append(map(Ty.subject, bounds), ty)));
         first := fold(reserve, Labels(0, Dict.empty(), used), bounds);

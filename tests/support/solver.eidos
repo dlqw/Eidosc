@@ -39,6 +39,38 @@ code :: Result(Solve.Error, Solve.Solver) -> Text {
     (Err(Solve.Error(label, _))) => label,
 }
 
+// The ordering is observable when a polymorphic signature is instantiated.
+// A binder shadows a name only inside its own body.
+traversal :: () -> bool {
+    () => {
+        a := Ty.Name("a");
+        b := Ty.Name("b");
+        c := Ty.Name("c");
+        nested := Ty.Forall(["a"], Ty.Arrow(a, Ty.Var(9), Ty.Tuple([b, Ty.Var(2), c])));
+        t := Ty.Tuple([c, nested, Ty.Forall(["b"], b), a, Ty.Var(9)]);
+        (s, x) := Solve.fresh(Solve.empty());
+        (s1, y) := Solve.fresh(s);
+        (s2, e) := Solve.fresh(s1);
+        chain := Result.andThen(
+            state => Solve.unify(state, y, Ty.Name("32")),
+            Solve.unify(s2, x, y)
+        );
+        Ty.parameters(nested) == ["b", "c"] && Ty.parameters(t) == ["a", "b", "c"] && Ty.variables(
+            t
+        ) == [2, 9] && Ty.hasVariables(t) && Ty.hasVariables(Ty.function([a], b)) == false && match {
+            (Err(_)) => false,
+            (Ok(state)) => {
+                ty := Ty.Forall(
+                    ["a"],
+                    Ty.Arrow(Ty.Apply(Ty.Name("Int"), x), Ty.row(["IO"], [e]), a)
+                );
+                expected := Ty.Forall(["a"], Ty.Arrow(Ty.Name("i32"), Ty.row(["IO"], []), a));
+                Solve.resolve(state, ty) == expected
+            },
+        }(Result.andThen(state => Solve.unify(state, e, Ty.pure()), chain))
+    },
+}
+
 check :: () -> bool {
     () => {
         (s, x) := Solve.fresh(Solve.empty());
@@ -91,4 +123,4 @@ numbers :: () {
 main :: () => match {
     (true) => map(solve, range(0, 4096)),
     (false) => [],
-}(check() && numbers());
+}(check() && numbers() && traversal());

@@ -104,7 +104,8 @@ def measure(compiler, project):
         raise RuntimeError(result.stderr.decode())
     timings = result.stderr.decode()
     phases = {k: int(v) for k, v in re.findall(r"^check (\w+) (\d+) ns", timings, re.M)}
-    values = {"total": sum(phases.values()), "expand": phases["expand"]}
+    values = {"total": sum(phases.values()), "expand": phases["expand"],
+              "solve": phases["solve"], "ir": phases["ir"]}
     detail = re.search(r"^expand library=(\d+) project=(\d+) apply=(\d+) ns", timings, re.M)
     if detail:
         values.update(zip(("library", "project", "apply"), map(int, detail.groups())))
@@ -131,13 +132,15 @@ def trials(cases, compiler, baseline, samples):
     return results
 
 
-def compare(compiler, work, samples, baseline=None, macro_overhead=False):
+def compare(compiler, work, samples, baseline=None, macro_overhead=False, original_only=False):
     base = work / "compiler"
     base.mkdir()
     for name in ("Eidos.toml", "Eidos.lock"):
         shutil.copyfile(ROOT / "compiler" / name, base / name)
     src = base / "src"
     shutil.copytree(ROOT / "compiler/src", src)
+    if original_only:
+        return trials([("original", base)], compiler, baseline, samples)
     cases = []
 
     def snapshot(label):
@@ -241,12 +244,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--baseline", type=Path, help="run another compiler against the same snapshots")
-    parser.add_argument("--macro-overhead", action="store_true",
-                        help="alternate only the original compiler and the combined macro version")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--macro-overhead", action="store_true",
+                       help="alternate only the original compiler and the combined macro version")
+    cases.add_argument("--original-only", action="store_true",
+                       help="measure the unmodified compiler sources without rewriting any fields")
     parser.add_argument("--samples", type=int, default=1)
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
     with tempfile.TemporaryDirectory(prefix="eidos fields ") as work:
         compare(args.compiler.resolve(strict=True), Path(work), args.samples,
-                args.baseline.resolve(strict=True) if args.baseline else None, args.macro_overhead)
+                args.baseline.resolve(strict=True) if args.baseline else None,
+                macro_overhead=args.macro_overhead, original_only=args.original_only)

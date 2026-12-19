@@ -39,11 +39,17 @@ knownVar :: (Array(usize), Dict.Map(usize, Ty.Type)) -> (usize, Array(Ty.Type)) 
     },
 }
 
+// Only polymorphic uses with a unique concrete instance need substitution.
+resolved :: Solve.Solver -> Dict.Map(usize, Ty.Type) -> Ty.Type -> Ty.Type {
+    (s, unique, t) if (Dict.isEmpty(unique)) => Solve.resolve(s, t),
+    (s, unique, t) => Solve.resolve(s, Ty.rename(unique, Solve.resolve(s, t))),
+}
+
 verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Type) -> Array(
     Typing.Fact
 ) -> Typing.Fact -> Result(Driver.Failure, Array(Typing.Fact)) {
     (scope, s, known, unique, out, Typing.EmptyArray(node, t)) => {
-        value := Solve.resolve(s, Ty.rename(unique, Solve.resolve(s, t)));
+        value := resolved(s, unique, t);
         match {
             (false) => Err(
                 Typing.fail(scope, node, "E303", "empty array requires a known element type")
@@ -61,7 +67,7 @@ verify :: Typing.Scope -> Solve.Solver -> Array(usize) -> Dict.Map(usize, Ty.Typ
         (_) => Err(Typing.fail(scope, node, "E305", "? requires Option or Result")),
     }(Ty.root(Solve.resolve(s, t))),
     (scope, s, _, unique, out, Typing.Fact(start, end, kind, t)) => {
-        ty := Solve.resolve(s, Ty.rename(unique, Solve.resolve(s, t)));
+        ty := resolved(s, unique, t);
         node := Tree.Node(kind, start, end, "", []);
         match {
             (_) if (

@@ -35,6 +35,9 @@ visit :: Ir.Body -> Queue -> Array(usize) -> Result(Ir.Error, Array(usize)) {
 
 pub order :: Ir.Body -> Result(Ir.Error, Array(usize)) {
     (body) if (Array.isEmpty(Ir.blocks(body))) => Err(Ir.bad(body, "missing entry block")),
+    (body) if (
+        Array.size(Ir.blocks(body)) == 1 && Array.isEmpty(Ir.successors(Ir.end(Ir.block(body, 0))))
+    ) => Ok([0]),
     (body) => {
         bs := Ir.blocks(body);
         edges := Array.flatMap(b => Ir.successors(Ir.end(b)), bs);

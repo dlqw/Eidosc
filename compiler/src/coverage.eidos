@@ -176,9 +176,8 @@ visit :: Ir.Body -> Dict.Map(usize, Choice) -> (Dag, Dict.Map(usize, usize)) -> 
     },
 }
 
-pub verify :: Catalog.World -> Ir.Body -> Result(Ir.Error, ()) {
-    (world, body) => {
-        order := Flow.order(body)?;
+pub verify :: Catalog.World -> Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
+    (world, body, order) => {
         init := Index(Dict.empty(), Dict.empty(), [], Dict.empty());
         indexed := Array.tryFold(index(world, body), init, order)?;
         match {

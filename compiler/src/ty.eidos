@@ -82,6 +82,7 @@ pub quantified :: Type -> bool {
 }
 
 pub unique :: Array(Text) -> Array(Text) {
+    (items) if (Array.size(items) < 2) => items,
     (items) => Array.sort(
         map(
             match {
@@ -103,6 +104,7 @@ addTail :: (Array(Text), Array(Type)) -> Type -> (Array(Text), Array(Type)) {
 }
 
 pub row :: Array(Text) -> Array(Type) -> Type {
+    (labels, variables) if (Array.isEmpty(variables)) => Row(unique(labels), []),
     (labels, variables) => {
         (keys, items) := fold(addTail, (labels, []), variables);
         match {
@@ -118,6 +120,8 @@ pub effects :: Type -> (Array(Text), Array(Type)) {
 }
 
 pub join :: Type -> Type -> Type {
+    (x, y) if (x == pure()) => y,
+    (x, y) if (y == pure() || x == y) => x,
     (x, y) => row([], [x, y]),
 }
 
@@ -253,6 +257,7 @@ pub transform :: (Type -> Option(Type)) -> Type -> Type {
 }
 
 pub substitute :: Dict.Map(Text, Type) -> Type -> Type {
+    (bindings, ty) if (Dict.isEmpty(bindings)) => ty,
     (bindings, ty) => transform(
         match {
             (Name(n)) => Dict.get(bindings, n),
@@ -263,6 +268,7 @@ pub substitute :: Dict.Map(Text, Type) -> Type -> Type {
 }
 
 pub rename :: Dict.Map(usize, Type) -> Type -> Type {
+    (bindings, ty) if (Dict.isEmpty(bindings)) => ty,
     (bindings, ty) => transform(
         match {
             (Var(i)) => Dict.get(bindings, i),
@@ -272,22 +278,45 @@ pub rename :: Dict.Map(usize, Type) -> Type -> Type {
     ),
 }
 
+// Visit each node once. In-order traversal preserves the numbering used
+// by instantiation, without grouping and sorting the result at every node.
+collectVariables :: Set.Set(usize) -> Type -> Set.Set(usize) {
+    (vars, Var(i)) => Set.insert(vars, i),
+    (vars, Apply(a, b)) => collectVariables(collectVariables(vars, a), b),
+    (vars, Arrow(a, e, b)) => collectVariables(collectVariables(collectVariables(vars, a), e), b),
+    (vars, Forall(_, body)) => collectVariables(vars, body),
+    (vars, Tuple(xs)) => fold(collectVariables, vars, xs),
+    (vars, Row(_, tails)) => fold(collectVariables, vars, tails),
+    (vars, _) => vars,
+}
+
+pub hasVariables :: Type -> bool {
+    (Var(_)) => true,
+    (Apply(a, b)) => hasVariables(a) || hasVariables(b),
+    (Arrow(a, e, b)) => hasVariables(a) || hasVariables(e) || hasVariables(b),
+    (Forall(_, body)) => hasVariables(body),
+    (Tuple(xs)) => Array.any(hasVariables, xs),
+    (Row(_, tails)) => Array.any(hasVariables, tails),
+    (_) => false,
+}
+
 pub variables :: Type -> Array(usize) {
     (Var(i)) => [i],
-    (ty) => Array.sort(
-        map(
-            match {
-                ((i, _)) => i,
-            },
-            Array.groupBy(x => x, Array.flatMap(variables, children(ty)))
-        )
+    (Name(_)) => [],
+    (ty) => Set.toArray(collectVariables(Set.empty(), ty)),
+}
+
+collectNames :: Array(Text) -> Set.Set(Text) -> Type -> Set.Set(Text) {
+    (bound, names, Name(n)) if (TypeSyntax.generic(n) && Array.any(x => x == n, bound) == false) => Set.insert(
+        names,
+        n
     ),
+    (bound, names, Forall(xs, body)) => collectNames(fold(Array.append, bound, xs), names, body),
+    (bound, names, ty) => fold(collectNames(bound), names, children(ty)),
 }
 
 pub parameters :: Type -> Array(Text) {
-    (Name(n)) if (TypeSyntax.generic(n)) => [n],
-    (Forall(names, body)) => filter(x => Array.any(y => x == y, names) == false, parameters(body)),
-    (ty) => unique(Array.flatMap(parameters, children(ty))),
+    (ty) => Set.toArray(collectNames([], Set.empty(), ty)),
 }
 
 pub split :: Type -> usize -> (Array(Type), Type, Type) {

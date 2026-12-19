@@ -248,8 +248,7 @@ function :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
                     bs,
                     plans
                 )?;
-                result := Ownership.schedule(fold(install, b, plans))?;
-                _ := Verify.verify(Ir.Module(Ir.world(m), next), result)?;
+                result := Verify.schedule(Ir.Module(Ir.world(m), next), fold(install, b, plans))?;
                 Ok(Dict.insert(next, key, result))
             },
         }(Array.isEmpty(plans))

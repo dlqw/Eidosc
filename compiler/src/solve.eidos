@@ -27,12 +27,23 @@ pub fresh :: Solver -> (Solver, Ty.Type) {
 
 pub resolve :: Solver -> Ty.Type -> Ty.Type {
     (Solver(_, links), t) if (Dict.isEmpty(links)) => t,
-    (s, t) => Ty.transform(dereference(s), t),
+    (s, t) if (Ty.hasVariables(t)) => walk(s, t),
+    (_, t) => t,
 }
 
-dereference :: Solver -> Ty.Type -> Option(Ty.Type) {
-    (Solver(id, links), Ty.Var(i)) => Option.map(resolve(Solver(id, links)), Dict.get(links, i)),
-    (_, _) => None,
+// Test for a closed type only at the root or after following a link.
+// Rescanning each result type would be quadratic for a long arrow chain.
+walk :: Solver -> Ty.Type -> Ty.Type {
+    (Solver(id, links), Ty.Var(i)) => match {
+        (None) => Ty.Var(i),
+        (Some(t)) => resolve(Solver(id, links), t),
+    }(Dict.get(links, i)),
+    (s, Ty.Apply(f, x)) => Ty.apply(walk(s, f), walk(s, x)),
+    (s, Ty.Arrow(a, e, b)) => Ty.Arrow(walk(s, a), walk(s, e), walk(s, b)),
+    (s, Ty.Tuple(xs)) => Ty.Tuple(map(walk(s), xs)),
+    (s, Ty.Row(labels, tails)) => Ty.row(labels, map(walk(s), tails)),
+    (s, Ty.Forall(names, body)) => Ty.Forall(names, walk(s, body)),
+    (_, t) => t,
 }
 
 newName :: (Solver, Dict.Map(Text, Ty.Type)) -> Text -> (Solver, Dict.Map(Text, Ty.Type)) {
@@ -147,10 +158,12 @@ link :: Solver -> usize -> Ty.Type -> Result(Error, Solver) {
 }
 
 pub diff :: Array(a) -> Array(a) -> Array(a) where Equatable(a) {
+    (a, b) if (Array.isEmpty(a) || Array.isEmpty(b)) => a,
     (a, b) => filter(x => Array.any(y => y == x, b) == false, a),
 }
 
 pub subset :: Ty.Type -> Ty.Type -> bool {
+    (small, big) if (small == Ty.pure() || small == big) => true,
     (small, big) => {
         (a, x) := Ty.effects(small);
         (b, y) := Ty.effects(big);
@@ -167,6 +180,7 @@ single :: Array(Ty.Type) -> Option(usize) {
 }
 
 pub rows :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
+    (s, left, right) if (left == right) => Ok(s),
     (s, left, right) => {
         a := resolve(s, left);
         b := resolve(s, right);
@@ -216,6 +230,7 @@ pub solveBounds :: Solver -> Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result
 }
 
 pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
+    (s, expected, actual) if (expected == actual) => Ok(s),
     (s, expected, actual) => {
         allowed := resolve(s, expected);
         supplied := resolve(s, actual);
@@ -321,6 +336,7 @@ width :: Text -> Text -> bool {
 Pending :: union { Pending(Solver, Array((Ty.Type, Ty.Type))) }
 
 parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
+    (pending, (left, right)) if (left == right) => Ok(pending),
     (Pending(s, pairs), (left, right)) => {
         a := resolve(s, left);
         b := resolve(s, right);
@@ -329,7 +345,9 @@ parts :: Pending -> (Ty.Type, Ty.Type) -> Result(Error, Pending) {
             (Ty.Var(i), _) => Ok(Pending(link(s, i, b)?, pairs)),
             (_, Ty.Var(i)) => Ok(Pending(link(s, i, a)?, pairs)),
             (Ty.Tuple(xs), Ty.Tuple(ys)) if (Array.size(xs) == Array.size(ys)) => Array.tryFold2(
-                match { ((current, x, y)) => parts(current, (x, y)), },
+                match {
+                    ((current, x, y)) => parts(current, (x, y)),
+                },
                 Pending(s, pairs),
                 xs,
                 ys

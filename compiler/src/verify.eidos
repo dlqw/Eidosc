@@ -164,8 +164,23 @@ block :: Ir.Module -> Ir.Body -> Ty.Type -> Ir.Block -> Result(Ir.Error, ()) {
 }
 
 pub verify :: Ir.Module -> Ir.Body -> Result(Ir.Error, ()) {
-    (m, body) => {
-        _ := Transfers.verify(body)?;
+    (m, body) => ordered(m, body, Flow.order(body)?),
+}
+
+// Scheduling changes transfers and drops, never the successor graph.
+// Reuse its validated order for both independent verification passes.
+pub schedule :: Ir.Module -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (m, raw) => {
+        order := Flow.order(raw)?;
+        body := Ownership.ordered(raw, order)?;
+        _ := ordered(m, body, order)?;
+        Ok(body)
+    },
+}
+
+pub ordered :: Ir.Module -> Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
+    (m, body, order) => {
+        _ := Transfers.ordered(body, order)?;
         allowed := Shape.permitted(body)?;
         at := Ir.start(body);
         n := Ir.arity(body);
@@ -175,6 +190,6 @@ pub verify :: Ir.Module -> Ir.Body -> Result(Ir.Error, ()) {
         _ := Shape.expect(at, Ty.Tuple(params), Ty.Tuple(Array.drop(Array.size(entry) - n, entry)))?;
         _ := Shape.expect(at, out, Ir.result(body))?;
         _ := Array.tryForEach(block(m, body, allowed), Ir.blocks(body))?;
-        Coverage.verify(Ir.world(m), body)
+        Coverage.verify(Ir.world(m), body, order)
     },
 }

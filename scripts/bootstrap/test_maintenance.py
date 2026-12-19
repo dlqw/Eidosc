@@ -139,13 +139,41 @@ main :: () => @number(0);
         _, error = self.invoke("check", path, status=1)
         self.assertIn("[E200] unknown name None", error)
 
-    def test_standard_macro_bootstrap(self):
-        # Compare the scheduler's cached layers to a single fresh compilation
-        # of the fully expanded declarations, including every lifted body.
+    def compiler_fixture(self, name):
+        entry = ROOT / "tests/support" / name
         for name in ("Eidos.lock", "Eidos.toml"):
             shutil.copyfile(ROOT / "compiler" / name, self.root / name)
         shutil.copytree(ROOT / "compiler/src", self.root / "src")
-        shutil.copyfile(ROOT / "tests/support/macros.eidos", self.root / "src/main.eidos")
+        shutil.copyfile(entry, self.root / "src/main.eidos")
+
+    def test_solver(self):
+        self.compiler_fixture("solver.eidos")
+        out, errors = self.invoke("run", self.root, "--locked", "--offline", "--standalone", "--no-cache",
+                                  timeout=600)
+        self.assertEqual(errors, "")
+        answers = json.loads(out)
+        self.assertEqual(len(answers), 4096)
+        # Each three-bit row includes either variable and/or a fixed IO label.
+        # Enumerate all assignments independently of the compiler's solver.
+        for code, answer in enumerate(answers):
+            rows = [(code >> shift) & 7 for shift in (0, 3, 6, 9)]
+            valid = set()
+            for mask in range(4):
+                a, b, c, d = (bool(row & (mask | 4)) for row in rows)
+                if (not a or b) and (not c or d):
+                    valid.add(mask)
+            self.assertIn(answer, valid or {-1}, code)
+
+    def test_ir_transfers(self):
+        self.compiler_fixture("ownership.eidos")
+        out, errors = self.invoke("interpret", self.root, "--locked", "--offline")
+        self.assertEqual(errors, "")
+        self.assertEqual(json.loads(out), [True] * 14)
+
+    def test_standard_macro_bootstrap(self):
+        # Compare the scheduler's cached layers to a single fresh compilation
+        # of the fully expanded declarations, including every lifted body.
+        self.compiler_fixture("macros.eidos")
         out, errors = self.invoke("run", self.root, "--locked", "--offline", "--standalone", "--no-cache",
                                   timeout=600)
         self.assertEqual(errors, "")

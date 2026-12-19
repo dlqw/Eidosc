@@ -37,7 +37,13 @@ accept :: ((Solve.Solver, Application.Edges), Ty.Type, Ty.Type) -> Result(
     (((s, edges), a, b)) => Application.accept(s, edges, a, b),
 }
 
+outer :: Ty.Type -> bool {
+    (Ty.Forall(_, _)) => true,
+    (_) => false,
+}
+
 pub inputs :: usize -> Array(Ty.Type) -> Array(Ty.Type) -> Result(Ir.Error, ()) {
+    (_, xs, ys) if (xs == ys && Array.any(outer, xs) == false) => Ok(()),
     (at, xs, ys) => {
         _ := ensure(at, "argument count mismatch", Array.size(xs) == Array.size(ys))?;
         types := Ty.Tuple(fold(Array.append, xs, ys));
@@ -156,6 +162,27 @@ pub binary :: usize -> Text -> Ty.Type -> Ty.Type -> Ty.Type -> Result(Ir.Error,
     },
 }
 
+// Matching a closed declaration needs no inference variables. Generic
+// and mismatched signatures still go through the independent solver.
+signature :: usize -> Text -> Catalog.Scheme -> Ty.Type -> Result(Ir.Error, ()) {
+    (_, _, Catalog.Scheme(declared, _), sig) if (
+        declared == sig && Array.isEmpty(Ty.parameters(declared))
+    ) => Ok(()),
+    (at, key, scheme, sig) => {
+        (s, raw, _) := Catalog.instantiate(Solve.isolated(sig), scheme);
+        solved := Result.mapError(
+            _ => Ir.Invalid(at, Text.concat(["invalid call signature for ", key])),
+            Solve.unify(s, raw, sig)
+        )?;
+        _ := ensure(
+            at,
+            "call fixes a generic parameter of its caller",
+            Solve.resolve(solved, sig) == sig
+        )?;
+        Ok(())
+    },
+}
+
 pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty.Type) -> Ty.Type -> Result(
     Ir.Error,
     ()
@@ -184,16 +211,7 @@ pub callee :: Catalog.World -> usize -> Ty.Type -> Ir.Callee -> bool -> Array(Ty
             _ => Ir.Invalid(at, "missing symbol"),
             Option.toResult((), Catalog.get(world, key))
         )?;
-        (s, raw, _) := Catalog.instantiate(Solve.isolated(sig), Catalog.scheme(sym));
-        solved := Result.mapError(
-            _ => Ir.Invalid(at, Text.concat(["invalid call signature for ", key])),
-            Solve.unify(s, raw, sig)
-        )?;
-        _ := ensure(
-            at,
-            "call fixes a generic parameter of its caller",
-            Solve.resolve(solved, sig) == sig
-        )?;
+        _ := signature(at, key, Catalog.scheme(sym), sig)?;
         (params, out, _) := Ty.split(sig, n);
         _ := inputs(at, params, args)?;
         _ := expect(at, out, t)?;
