@@ -73,6 +73,47 @@ A single-argument lambda can use `x => x + 1`. Use `fn(x, y) { x + y }` for seve
 
 The coverage checker specializes a pattern matrix by constructor, adding columns for fields. It reconstructs missing inputs from uncovered rows. Integers and strings need a catch-all pattern for complete coverage. Guarded rows do not exclude later branches. Code generation can share constructor tests while preserving guard order.
 
+### Matching a value immediately
+
+Starting in 1.3.1, the subjects can precede the branches. This function reports whether the first flag is off. An empty array returns `false`.
+
+```eidos
+firstDisabled :: Array(bool) -> bool {
+    (flags) => match (flags[0]) {
+        (Some(flag)) => !flag,
+        (None) => false,
+    },
+}
+
+main :: () => (firstDisabled([false]), firstDisabled([]));
+```
+
+The result is `(true, false)`. Indexing returns `Option(bool)` here, so the `Some` branch can negate the extracted flag. Alternatively, use `flags[0] orelse true` to supply a default. Prefix `!` takes a `bool` and evaluates its operand once. The meaning of `!=` is unchanged.
+
+`xs[i]` evaluates `xs` first and `i` second, once each. It uses `Collections.at(i, xs)` from the [`Collections.Indexable` protocol](../../stdlib/collections.eidos), even when a local function is named `at`. The index must have type `usize`. Arrays and lists return `None` for out-of-range indices. `Dict.Map` and `HashMap.Map` with `usize` keys return `None` for missing keys.
+
+`match (x, y) { … }` evaluates its subjects once from left to right and applies the same anonymous function as `match { … }(x, y)`. Each branch must match exactly two arguments here, or the compiler reports `E101`. Write `match ((x, y)) { … }` for one pair and `match () { … }` for unit. A standalone `match { … }` remains a function value that can be partially applied or passed to `map`.
+
+Both spellings keep the same return boundary. In `match (read()?) { … }`, the `?` in the subject returns a failure from the enclosing function. A `?` in a branch returns only from the anonymous function. To propagate its failure further, write `match (x) { … }?`.
+
+### Passing a matching function to `map`
+
+Put the subject first when you want to read the value before the branches. To reuse the branches, bind `match { … }` to a name and pass the resulting function to `map`.
+
+```eidos
+main :: () {
+    value := Some(7);
+    first := match (value) { (Some(n)) => n, (None) => 0, };
+    last := match { (Some(n)) => n, (None) => 0, }(value);
+    unwrap := match { (Some(n)) => n, (None) => 0, };
+    (first, last, [value, None].map(unwrap))
+}
+```
+
+The result is `(7, 7, [7, 0])`. Both `first` and `last` already hold the integer `7`. The binding `unwrap` has no argument yet, so `map` can apply it to each element.
+
+With a two-argument rule, `step := match { (x, y) => x + y, }(10);` is a partial application. It returns a function waiting for the second argument. The subject-first form requires the full branch arity, so `match (10) { (x, y) => x + y, }` produces `E101`.
+
 ### Block results and semicolons
 
 A block evaluates statements in source order. An expression statement `expr;` requires an inferred result of `()`. The semicolon supplies no type information. A final expression without a semicolon gives the block its value. An empty block or one ending in a statement or binding returns `()`.
@@ -155,6 +196,58 @@ stage :: i32 ->{IO} i32 -> i32 {
 Eidos evaluates the callee first, then arguments from left to right. Each complete application runs before the next argument is evaluated.
 
 Partial application determines which values a closure captures. Its storage depends on the use of the function and the backend. See the [memory report](compiler.md#closures-and-node-reuse).
+
+### Argument order in `map`
+
+The [`Functor.map` signature](../../src/prelude.eidos) is `(a -> b) -> f(a) -> f(b)`. Partial application fixes the leftmost argument first. That makes `map(f)` a reusable transformation. In a chain, the receiver appears first in the source and still supplies the last parameter.
+
+| What to reuse | Expression | Effect |
+| --- | --- | --- |
+| One transformation | `shift := map(add(10));` | Apply `shift` to different arrays. |
+| One array | `onXs := f => xs.map(f);` | Apply different transformations to the original `xs`. |
+| The previous result | `xs.map(add(10)).map(n => n * 2)` | Double each element of the array returned by the first call. |
+
+```eidos
+add :: i32 -> i32 -> i32 { (n, x) => n + x }
+main :: () {
+    xs := [1, 2];
+    shift := map(add(10));
+    onXs := f => xs.map(f);
+    (shift(xs), shift([3, 4]), xs.map(add(10)), onXs(add(1)), onXs(n => n * 2))
+}
+```
+
+The result is `([11, 12], [13, 14], [11, 12], [2, 3], [2, 4])`. The calls `map(add(10), xs)`, `map(add(10))(xs)` and `xs.map(add(10))` use the same protocol implementation.
+
+Reversing the signature would let `map(xs)` capture the array, but existing calls to `map(add(10))` would lose their meaning. Accepting both orders would require a rule for deciding which parameter a single argument supplies. Eidos keeps one signature. Passing an array as the first argument in `map(xs, add(10))` produces `E202`.
+
+#### Evaluation order
+
+Each expression runs once, in source order. Suppose `makeStep()` prints `"rule"` before returning a function and `readValues()` prints `"data"` before returning an array.
+
+| Call | First output | Second output |
+| --- | --- | --- |
+| `map(makeStep(), readValues())` | `"rule"` | `"data"` |
+| `readValues().map(makeStep())` | `"data"` | `"rule"` |
+
+To rewrite the chain as a plain call while preserving the log, bind `xs := readValues();` first, then call `map(makeStep(), xs)`.
+
+#### Giving a field access enough type information
+
+In the example below, Eidos 1.3.1 cannot infer the receiver of `p.score` in either `map(p => p.score, points)` or `points.map(p => p.score)`. Both report `E101`. Give the callback a signature so that the checker knows the receiver type when it resolves the field.
+
+```eidos
+Point :: union { Point(score: i32) }
+
+readScore :: Point -> i32 { (p) => p.score }
+
+main :: () {
+    points := [Point(2), Point(3)];
+    (map(readScore, points), points.map(readScore))
+}
+```
+
+Both calls return `[2, 3]`.
 
 ## Higher kinds and protocols
 
@@ -328,17 +421,18 @@ binding     = binder ( ":=" | ":" type "=" ) expr ";" ;
 binder      = name | named | "(" binder "," binder { "," binder } ")" ;
 expr        = lower "=>" expr | fallback ;
 fallback    = infix [ "orelse" fallback ] ;
-infix       = postfix { operator postfix } ;
-postfix     = atom { args | "." lower [ args ] | "?" | "with" "{" edit { "," edit } [ "," ] "}" } ;
+infix       = prefix { operator prefix } ;
+prefix      = ( "!" | "-" ) prefix | postfix ;
+postfix     = atom { args | "[" expr [ "," ] "]" | "." lower [ args ] | "?" | "with" "{" edit { "," edit } [ "," ] "}" } ;
 edit        = lower "=" expr ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
 interpolated = 'f"' { textPart | "{{" | "}}" | "{" expr "}" } '"' ;
-atom        = path | literal | interpolated | "fn" formals block | matching | block
+atom        = path | literal | interpolated | "fn" formals block | matching | "match" args arms | block
             | "(" ")" | "(" expr { "," expr } ")" | "[" [ expr { "," expr } [ "," ] ] "]"
             | "unsafe" block | "quote" "{" tokens "}" | "@" path ( args | "{" tokens "}" ) ;
 ```
 
-Calls, method chains and postfix `?` bind first, from left to right. Multiplication binds tighter than addition and subtraction. Arithmetic associates to the left. Comparisons cannot chain. `orelse` binds more loosely and associates to the right. A lambda body extends across the full expression. Constructors follow ordinary application rules in expressions, but patterns must account for every field. Write `Nil` for a nullary constructor.
+Calls, indexing, field access, method chains and postfix `?` bind first, from left to right. Prefix `!` and unary minus bind next, before infix operators. For example, `!xs[0]?` means `!(xs[0]?)`. Multiplication binds tighter than addition and subtraction. Arithmetic associates to the left. Comparisons cannot chain. `orelse` binds more loosely and associates to the right. A lambda body extends across the full expression. Constructors follow ordinary application rules in expressions, but patterns must account for every field. Write `Nil` for a nullary constructor.
 
 Whitespace-only application produces `E001`. Leading vertical bars on pattern rows produce `E002`. Put parameters in parentheses and separate branches with commas. An empty parameter or pattern list denotes a single unit argument.
 

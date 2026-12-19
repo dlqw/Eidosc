@@ -65,4 +65,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.3.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.3.1.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

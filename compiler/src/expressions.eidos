@@ -306,18 +306,40 @@ distinct :: Set.Set(Text) -> Tree.Node -> Result(Tree.Fault, Set.Set(Text)) {
     (seen, item) => Ok(Set.insert(seen, value(item))),
 }
 
+// An empty argument list supplies the unit value for both ordinary
+// calls and a match whose subjects precede its branches.
+actuals :: Tree.Cursor -> Result(Tree.Fault, (Array(Tree.Node), Tree.Cursor)) {
+    (p) => {
+        (args, rest) := list(expression, ")", advance(p))?;
+        match {
+            (0) => Ok(([make(Tree.Tuple, p, rest, "", [])], rest)),
+            (_) => Ok((args, rest)),
+        }(size(args))
+    },
+}
+
 suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
     Tree.Fault,
     (Tree.Node, Tree.Cursor)
 ) {
     (first, lhs, p, minimum, compared) => match {
         ("(") => {
-            (args, rest) := list(expression, ")", advance(p))?;
-            children := match {
-                (0) => [lhs, make(Tree.Tuple, p, rest, "", [])],
-                (_) => Items.concat([lhs], args),
-            }(size(args));
+            (args, rest) := actuals(p)?;
+            children := Items.concat([lhs], args);
             suffix(first, make(Tree.Call, first, rest, "", children), rest, minimum, compared)
+        },
+        ("[") => {
+            (indices, rest) := list(expression, "]", advance(p))?;
+            match {
+                (1) => {
+                    // A method evaluates its receiver before the index. Pin
+                    // the protocol name so local functions cannot capture it.
+                    items := Items.concat([lhs], indices);
+                    node := make(Tree.MethodCall, first, rest, "::Collections.at", items);
+                    suffix(first, node, rest, minimum, compared)
+                },
+                (_) => Err(failure(p, "expected exactly one index inside '[]'")),
+            }(size(indices))
         },
         (".") => {
             (name, open) := Tree.identifier(advance(p))?;
@@ -484,6 +506,21 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
             (items, rest) := list(expression, "]", advance(p))?;
             Ok((make(Tree.ArrayLiteral, p, rest, "", items), rest))
         },
+        ("match") if (look(p) == "(") => {
+            (args, open) := actuals(advance(p))?;
+            (items, rest) := arms(open)?;
+            // Keep the same lambda boundary for '?' as match { ... }(args).
+            // The subjects are outside the span and scope of the lambda.
+            body := make(Tree.Lambda, open, rest, "", items);
+            match {
+                (Some(head)) if (arity(head) == size(args)) => Ok(
+                    (make(Tree.Call, p, rest, "match", Items.concat([body], args)), rest)
+                ),
+                (_) => Err(
+                    Tree.Fault(Tree.at(open), "E101", "match arguments must match branch arity")
+                ),
+            }(items.at(0))
+        },
         ("match") => {
             (items, rest) := arms(advance(p))?;
             Ok((make(Tree.Lambda, p, rest, "", items), rest))
@@ -519,6 +556,11 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
                 },
             }(peek(after))?;
             Ok((make(Tree.MacroCall, p, rest, value(name), items), rest))
+        },
+        ("!") => {
+            (operand, rest) := precedence(7, advance(p))?;
+            other := make(Tree.Literal, p, advance(p), "false", []);
+            Ok((make(Tree.Infix, p, rest, "==", [operand, other]), rest))
         },
         ("-") if (kind(advance(p)) == Lexer.Number) => {
             rest := Tree.skip(p, 2);

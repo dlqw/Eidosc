@@ -1,0 +1,51 @@
+// An ordinary function with this name remains callable. It cannot
+// intercept the protocol operation represented by square brackets.
+at :: usize -> Array(i32) -> Option(i32) { (_, _) => Some(99) }
+
+values :: () ->{IO} Array(i32) {
+    () => {
+        println("values");
+        [10, 20]
+    },
+}
+
+index :: () ->{IO} usize {
+    () => {
+        println("index");
+        1
+    },
+}
+
+check :: Option(i32) -> Option(i32) {
+    (input) => {
+        nested := match (input) {
+            (item) => Some(item? + 1),
+        };
+        Some(nested orelse 42)
+    },
+}
+
+read :: Array(Array(i32)) -> Option(i32) {
+    (rows) => Some(rows[0]?[1]?),
+}
+
+main :: () {
+    total := match (trace(1), trace(2)) {
+        (x, y) if (!(x == y)) => x + y,
+        (_, _) => 0,
+    };
+    picked := values()[index()];
+    xs := [1, 2];
+    (
+        total,
+        picked,
+        xs[0],
+        xs.at(0),
+        xs[4] orelse 7,
+        read([xs]),
+        read([]),
+        check(None),
+        check(Some(0)),
+        !false && !!true
+    )
+}

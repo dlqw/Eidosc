@@ -39,6 +39,10 @@ tests.
 
 ## Code style
 
+### Match subjects, Boolean negation and indexing
+
+Run `python -B scripts/bootstrap/test_language_131.py $compiler -v` with the rebuilt compiler. The [expression fixture](tests/fixtures/language_131.eidos) checks evaluation order, failure propagation and local name shadowing across the interpreter and both native backends. The suite also runs the [guide example](docs/en/language.md#matching-a-value-immediately) and checks syntax trees, editor bindings and formatting.
+
 ### Named fields
 
 Run `python -B scripts/bootstrap/test_named_fields.py $compiler -v` with the rebuilt compiler. The [named field fixture](tests/fixtures/named_fields.eidos) covers nested reads, branch patterns and local destructuring. The suite also exercises field renaming, completion and compatibility with method calls.
