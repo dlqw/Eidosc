@@ -6,11 +6,18 @@ pub locate :: Editor.Documents -> LspSymbols.Index -> (usize, usize) -> Option(T
     (docs, idx, (n, at)) => Some(LspFile.location(docs, Array.get(files(idx), n)?, at)),
 }
 
-find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> LspFile.File -> usize -> Tree.Word -> Option(
+find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> LspFile.File -> usize -> Tree.Word -> Option(
     (usize, usize)
 ) {
-    (idx, symbol, include, file, i, token) if (
-        LspParse.value(token) == Names.leaf(LspSymbols.key(symbol))
+    (idx, symbol, include, aliases, file, i, token) if (
+        LspParse.value(token) == Names.leaf(LspSymbols.key(symbol)) || (
+            aliases && Array.any(
+                match {
+                    (LspFile.Import(_, _, alias, _, _)) => alias == LspParse.value(token),
+                },
+                LspFile.imports(file)
+            )
+        )
     ) => {
         def := LspSymbols.resolve(idx, file, i)?;
         here := (LspFile.number(file), LspParse.start(token));
@@ -23,13 +30,13 @@ find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> LspFile.File -> usize -
             ) && LspSymbols.key(symbol) == LspSymbols.key(def)
         )
     },
-    (_, _, _, _, _, _) => None,
+    (_, _, _, _, _, _, _) => None,
 }
 
-pub occurrences :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> Array((usize, usize)) {
-    (idx, symbol, include) => Array.flatMap(
+pub occurrences :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> Array((usize, usize)) {
+    (idx, symbol, include, aliases) => Array.flatMap(
         fn(file) {
-            xs := Array.mapIndexed(find(idx, symbol, include, file), LspFile.words(file));
+            xs := Array.mapIndexed(find(idx, symbol, include, aliases, file), LspFile.words(file));
             Array.filterMap(x => x, xs)
         },
         files(idx)
@@ -53,7 +60,7 @@ pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Js
     ) orelse "null",
     (docs, idx, _, "textDocument/references", params, (_, symbol)) => {
         include := Rpc.flag(params, ["context", "includeDeclaration"]);
-        refs := Array.filterMap(locate(docs, idx), occurrences(idx, symbol, include));
+        refs := Array.filterMap(locate(docs, idx), occurrences(idx, symbol, include, true));
         (_, items) := fold(unique, (Set.empty(), []), refs);
         Rpc.array(items)
     },

@@ -8,6 +8,7 @@ pub Fact :: union {
     Instance(usize, Ty.Type),
     Explicit(Ty.Type, Ty.Type),
     Expansion(usize, Tree.Node, Expand.Budget),
+    Selected(usize, Text),
     Rewrite(usize, Tree.Node)
 }
 

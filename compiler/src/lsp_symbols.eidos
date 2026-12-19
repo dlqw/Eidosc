@@ -188,7 +188,7 @@ pub visible :: LspFile.File -> Text -> Symbol -> bool {
 }
 
 @tailrec
-lookup :: Dict.Map(Text, Symbol) -> Text -> Text -> Option(Symbol) {
+pub lookup :: Dict.Map(Text, Symbol) -> Text -> Text -> Option(Symbol) {
     (table, prefix, name) => match {
         (None) if (prefix != "") => lookup(table, Names.parent(prefix), name),
         (found) => found,
@@ -225,6 +225,26 @@ qualified :: Array(Tree.Word) -> usize -> usize -> Array(Text) -> Text {
     ),
 }
 
+imported :: Index -> LspFile.File -> usize -> Text -> Text -> bool -> Option(Symbol) {
+    (Index(_, values, types), file, at, prefix, name, isType) => {
+        entry := Array.find(
+            match {
+                (LspFile.Import(scope, _, alias, start, end)) => at == start || at == end || (
+                    alias == name && LspFile.within(scope, prefix)
+                ),
+            },
+            Array.reverse(LspFile.imports(file))
+        )?;
+        match {
+            (LspFile.Import(home, key, _, _, _)) if (isType) => lookup(types, home, key),
+            (LspFile.Import(home, key, _, _, _)) => Option.orElse(
+                fn() { lookup(types, home, key) },
+                lookup(values, home, key)
+            ),
+        }(entry)
+    },
+}
+
 pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
     (Index(v, values, types), file, i) => {
         words := LspFile.words(file);
@@ -246,7 +266,28 @@ pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
                         (false) => values,
                     }(isType);
                     prefix := LspFile.moduleName(file, at);
-                    def := lookup(table, prefix, path)?;
+                    resolved := LspBindings.target(LspAnalysis.locals(v, file), at);
+                    found := match {
+                        (Some(key)) => Dict.get(table, key),
+                        (None) if (Array.isEmpty(LspFile.imports(file))) => lookup(
+                            table,
+                            prefix,
+                            path
+                        ),
+                        (None) => Option.orElse(
+                            fn() { lookup(table, prefix, path) },
+                            imported(Index(v, values, types), file, at, prefix, path, isType)
+                        ),
+                    }(resolved);
+                    def := Option.orElse(
+                        fn() {
+                            match {
+                                (true) => Dict.get(table, Project.qualify("Collections", path)),
+                                (false) => None,
+                            }(Items.has(path, Imports.defaults()))
+                        },
+                        found
+                    )?;
                     match {
                         (true) => Some(def),
                         (false) => None,

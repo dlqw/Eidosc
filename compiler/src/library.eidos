@@ -250,7 +250,8 @@ pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
         root := match {
             (Location.Root(style, _)) => Location.Root(style, path),
         }(cwd);
-        prelude := loadFile(root, Prelude, [], "src/prelude.eidos")?;
+        core := loadFile(root, Prelude, [], "src/prelude.eidos")?;
+        prelude := loadFile(root, Prelude, core, "stdlib/collections.eidos")?;
         library := Array.tryFold(
             loadFile(root, Standard),
             prelude,

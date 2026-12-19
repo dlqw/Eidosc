@@ -149,7 +149,7 @@ measure :: Measure -> Text -> bool -> bool -> Result(Text, Measure) {
                     start,
                     t == "{",
                     prev == "module",
-                    t == "{" && prev == "->",
+                    t == "{" && (prev == "->" || prev == "."),
                     named && t == "(",
                     false
                 );

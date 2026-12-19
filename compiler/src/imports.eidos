@@ -1,0 +1,159 @@
+pub defaults :: () -> Array(Text) {
+    () => ["size", "reverse", "append", "contains", "at", "foldLeft", "isEmpty"],
+}
+
+// The item keeps both source spans for navigation. Its label is the local name.
+item :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (name, after) := Tree.identifier(p)?;
+        (alias, rest) := match {
+            ("as") => Tree.identifier(Tree.advance(after)),
+            (_) => Ok((name, after)),
+        }(Tree.peek(after))?;
+        match {
+            (true) => Ok((Tree.make(Tree.Name, p, rest, Tree.value(alias), [name, alias]), rest)),
+            (false) => Err(Tree.failure(p, "an import alias must preserve the name's case")),
+        }(Tree.upper(Tree.value(name)) == Tree.upper(Tree.value(alias)))
+    },
+}
+
+@tailrec
+path :: Tree.Cursor -> Text -> Result(Tree.Fault, (Text, Tree.Cursor)) {
+    (p, prefix) if (Tree.upper(Tree.peek(p)) && Tree.look(p) == ".") => {
+        (name, after) := Tree.identifier(p)?;
+        path(Tree.advance(after), Project.qualify(prefix, Tree.value(name)))
+    },
+    (p, "") => Err(Tree.failure(p, "expected a module path followed by '.'")),
+    (p, prefix) => Ok((prefix, p)),
+}
+
+pub read :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) => {
+        (prefix, start) := path(Tree.advance(p), "")?;
+        (items, after) := match {
+            ("{") => Tree.list(item, "}", Tree.advance(start)),
+            (_) => {
+                (one, end) := item(start)?;
+                Ok(([one], end))
+            },
+        }(Tree.peek(start))?;
+        rest := Tree.expect(after, ";")?;
+        match {
+            (true) => Err(Tree.failure(start, "expected at least one imported name")),
+            (false) => Ok((Tree.make(Tree.Import, p, rest, prefix, items), rest)),
+        }(Array.isEmpty(items))
+    },
+}
+
+// Imports are file-local lexical bindings. These keys cannot be formed by
+// a source path, so qualified lookup and public API enumeration never see them.
+unit :: Library.Decl -> Text {
+    (Library.Decl(_, Project.Unit(name, _, _, _, _), _, _)) => name,
+}
+
+slot :: Names.Space -> Text -> Text -> Text -> Text {
+    (space, file, scope, name) => Text.concat(
+        ["#use ", show(space), " ", file, "/", scope, "/", name]
+    ),
+}
+
+add :: Library.Decl -> Tree.Node -> Text -> Names.Index -> Names.Space -> Result(
+    Driver.Failure,
+    Names.Index
+) {
+    (d, entry, target, Names.Index(table, paths), space) => {
+        index := Names.Index(table, paths);
+        alias := Tree.value(entry);
+        scope := Library.moduleName(d);
+        local := Project.qualify(scope, alias);
+        key := slot(space, unit(d), scope, alias);
+        match {
+            (Some(symbol)) => {
+                _ := Names.access(d, entry, space, false, target, symbol)?;
+                conflict := match {
+                    (Some(Names.Symbol(other, _, _))) => Library.origin(other) == Library.User,
+                    (None) => false,
+                }(Names.find(index, space, local));
+                match {
+                    (true) => Err(
+                        Library.fault(d, entry, "E302", Text.concat(["conflicting import ", alias]))
+                    ),
+                    (false) => Ok(Names.Index(Dict.insert(table, key, symbol), paths)),
+                }(conflict || Dict.contains(table, key))
+            },
+            (None) => Ok(index),
+        }(Names.find(index, space, target))
+    },
+}
+
+member :: Library.Decl -> Text -> Names.Index -> Tree.Node -> Result(Driver.Failure, Names.Index) {
+    (d, home, index, entry) => {
+        original := Tree.value(Kind.child(entry, 0));
+        target := Project.qualify(home, original);
+        spaces := match {
+            (true) => [Names.Data, Names.Protocol, Names.Value],
+            (false) => [Names.Value],
+        }(Tree.upper(original));
+        match {
+            (true) => Array.tryFold(add(d, entry, target), index, spaces),
+            (false) => Err(
+                Library.fault(d, entry, "E200", Text.concat(["unknown imported name ", target]))
+            ),
+        }(Array.any(space => Names.find(index, space, target) != None, spaces))
+    },
+}
+
+declaration :: Names.Index -> Library.Decl -> Result(Driver.Failure, Names.Index) {
+    (index, d) => {
+        node := Library.node(d);
+        prefix := Tree.value(node);
+        (home, _) := Option.toResultElse(
+            fn() { Library.fault(d, node, "E200", Text.concat(["unknown module ", prefix])) },
+            Names.lookup(index, Names.Module, Library.moduleName(d), prefix)
+        )?;
+        Array.tryFold(member(d, home), index, Tree.parts(node))
+    },
+}
+
+pub bind :: Names.Index -> Array(Library.Decl) -> Result(
+    Driver.Failure,
+    (Names.Index, Array(Library.Decl))
+) {
+    (index, declarations) => {
+        (uses, body) := Array.partition(
+            d => Tree.form(Library.node(d)) == Tree.Import,
+            declarations
+        );
+        Ok((Array.tryFold(declaration, index, uses)?, body))
+    },
+}
+
+@tailrec
+search :: Dict.Map(Text, Names.Symbol) -> Names.Space -> Text -> Text -> Text -> Option(
+    (Text, Names.Symbol)
+) {
+    (table, space, file, scope, name) => match {
+        (Some(Names.Symbol(d, node, visible))) => Some(
+            (
+                Project.qualify(Library.moduleName(d), Tree.value(node)),
+                Names.Symbol(d, node, visible)
+            )
+        ),
+        (None) if (scope == file || scope == "") => None,
+        (None) => search(table, space, file, Names.parent(scope), name),
+    }(Dict.get(table, slot(space, file, scope, name))),
+}
+
+pub lookup :: Names.Index -> Names.Space -> Library.Decl -> Text -> Option((Text, Names.Symbol)) {
+    (Names.Index(table, paths), space, d, name) => {
+        result := Names.lookup(Names.Index(table, paths), space, Library.moduleName(d), name);
+        match {
+            (_) if (Library.origin(d) != Library.User || Text.contains(".", name)) => result,
+            (Some((_, Names.Symbol(found, _, _)))) if (Library.origin(found) == Library.User) => result,
+            (_) => match {
+                (None) => result,
+                (item) => item,
+            }(search(table, space, unit(d), Library.moduleName(d), name)),
+        }(result)
+    },
+}

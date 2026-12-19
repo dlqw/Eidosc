@@ -143,12 +143,18 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
     },
 }
 
-replace :: Dict.Map(usize, Tree.Node) -> Tree.Node -> Tree.Node {
-    (items, n) if (Tree.form(n) == Tree.TypedCall || Tree.form(n) == Tree.Update) => match {
-        (Some(block)) => replace(items, block),
+replace :: Dict.Map(usize, Tree.Node) -> Dict.Map(usize, Text) -> Tree.Node -> Tree.Node {
+    (items, names, n) if (Tree.form(n) == Tree.TypedCall || Tree.form(n) == Tree.Update) => match {
+        (Some(block)) => replace(items, names, block),
         (None) => n,
     }(Dict.get(items, Tree.start(n))),
-    (items, n) => Quotes.children(n, map(replace(items), Tree.parts(n))),
+    (items, names, n) => {
+        label := match {
+            (true) => Dict.get(names, Tree.end(n)) orelse Tree.value(n),
+            (false) => Tree.value(n),
+        }(Associated.pending(Tree.value(n)));
+        Quotes.update(n, label, map(replace(items, names), Tree.parts(n)))
+    },
 }
 
 pub advance :: Expand.Pass -> Typing.State -> Expand.Pass {
@@ -165,22 +171,23 @@ pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Res
     Tree.Node
 ) {
     (world, d, Typing.State(_, _, _, _, facts), n) => {
-        items := fold(
+        (items, names) := fold(
             match {
-                (m, Typing.Expansion(at, x, _)) => Dict.insert(m, at, x),
-                (m, Typing.Rewrite(at, x)) => Dict.insert(m, at, x),
+                ((m, ns), Typing.Expansion(at, x, _)) => (Dict.insert(m, at, x), ns),
+                ((m, ns), Typing.Rewrite(at, x)) => (Dict.insert(m, at, x), ns),
+                ((m, ns), Typing.Selected(end, key)) => (m, Dict.insert(ns, end, key)),
                 (m, _) => m,
             },
-            Dict.empty(),
+            (Dict.empty(), Dict.empty()),
             facts
         );
         match {
             (0) => Ok(n),
             (_) => {
-                out := replace(items, n);
+                out := replace(items, names, n);
                 _ := Regions.validate(world, Expand.body(d, out))?;
                 Ok(out)
             },
-        }(Dict.size(items))
+        }(Dict.size(items) + Dict.size(names))
     },
 }

@@ -232,8 +232,11 @@ arrow :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -> Resu
     }(Typing.resolve(state, t)),
 }
 
-argument :: Typing.Scope -> Tree.Node -> Call -> Tree.Node -> Result(Driver.Failure, Call) {
-    (scope, site, Call(state, callee, edges, before), node) => {
+argument :: Typing.Scope -> Tree.Node -> Option(Ty.Type) -> Call -> Tree.Node -> Result(
+    Driver.Failure,
+    Call
+) {
+    (scope, site, supplied, Call(state, callee, edges, before), node) => {
         raw := Typing.resolve(state, callee);
         (opened, t) := Typing.open(state, raw);
         start := match {
@@ -245,7 +248,10 @@ argument :: Typing.Scope -> Tree.Node -> Call -> Tree.Node -> Result(Driver.Fail
             (Ty.Arrow(x, _, _)) => x,
             (_) => Ty.Hole,
         }(t);
-        (after, actual) := infer(scope, start, node, hint)?;
+        (after, actual) := match {
+            (None) => infer(scope, start, node, hint),
+            (Some(known)) => Ok((start, known)),
+        }(supplied)?;
         (next, input, effect, out) := arrow(scope, node, after, t, actual)?;
         match {
             (Ty.Forall(_, _)) => {
@@ -294,19 +300,58 @@ pub call :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Array(Tree.N
 ) {
     (scope, state, node, callee, args, start) => {
         result := Array.tryFold(
-            argument(scope, node),
+            argument(scope, node, None),
             Call(state, callee, Application.empty(), None),
             args
         )?;
-        match {
-            (Call(next, ty, edges, before)) => {
-                finished := Result.mapError(
-                    Typing.report(scope, node),
-                    Application.finish(next, start, edges, ty, (scope, next), before)
-                )?;
-                Ok((finished, Typing.resolve(finished, ty)))
+        finish(scope, node, start, result)
+    },
+}
+
+finish :: Typing.Scope -> Tree.Node -> usize -> Call -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, node, start, Call(next, ty, edges, before)) => {
+        finished := Result.mapError(
+            Typing.report(scope, node),
+            Application.finish(next, start, edges, ty, (scope, next), before)
+        )?;
+        Ok((finished, Typing.resolve(finished, ty)))
+    },
+}
+
+// A missing lexical name has no parameter types to provide hints. Infer the
+// arguments once, select by nominal type, then check the one chosen signature.
+associated :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, state, node) => {
+        callee := Kind.child(node, 0);
+        args := Array.drop(1, Tree.parts(node));
+        (after, types) := Array.tryFold(
+            match {
+                ((s, xs), arg) => {
+                    (next, t) := value(scope, s, arg)?;
+                    Ok((next, Array.append(xs, t)))
+                },
             },
-        }(result)
+            (state, []),
+            args
+        )?;
+        (start, _, _) := count(after);
+        (selected, name) := Associated.selectName(scope, after, callee, types)?;
+        (next, ty) := Typing.lookup(scope, callee, selected, name)?;
+        checked := Array.tryFold2(
+            match {
+                ((c, arg, t)) => argument(scope, node, Some(t), c, arg),
+            },
+            Call(Typing.fact(next, callee, ty), ty, Application.empty(), None),
+            args,
+            types
+        )?;
+        finish(scope, node, start, checked)
     },
 }
 
@@ -321,7 +366,11 @@ method :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         key := Text.concat(["#source", show(Tree.start(node))]);
         temp := Tree.Node(Tree.Variable, Tree.start(base), Tree.end(base), key, []);
         local := Typing.define(scope, key, Typing.Mono(receiver));
-        (next, callee) := Typing.lookup(scope, node, first, Tree.value(node))?;
+        (selected, name) := match {
+            (true) => Associated.selectName(scope, first, node, [receiver]),
+            (false) => Ok((first, Tree.value(node))),
+        }(Associated.pending(Tree.value(node)))?;
+        (next, callee) := Typing.lookup(scope, node, selected, name)?;
         recorded := Typing.fact(next, Typed.methodSite(node), callee);
         call(
             local,
@@ -764,6 +813,11 @@ expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
                 (next, t) := value(scope, state, Kind.child(node, 0))?;
                 Ok((Typing.obligations(next, [Ty.Bound("Num", t)]), t))
             },
+            (Tree.Call) if (
+                Tree.form(Kind.child(node, 0)) == Tree.Variable && Associated.pending(
+                    Tree.value(Kind.child(node, 0))
+                )
+            ) => associated(scope, state, node),
             (Tree.Call) => {
                 (start, _, _) := count(state);
                 (next, callee) := value(scope, state, Kind.child(node, 0))?;

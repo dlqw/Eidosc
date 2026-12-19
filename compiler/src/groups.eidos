@@ -26,6 +26,13 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
         name := Tree.value(node);
         match {
             (Tree.Quote) => edges,
+            (kind) if (
+                (kind == Tree.Variable || kind == Tree.MethodCall) && Associated.pending(name)
+            ) => fold(
+                references(locals),
+                Items.concat(edges, Associated.targets(name)),
+                Tree.parts(node)
+            ),
             (Tree.Block) => {
                 (_, found) := fold(statement, (locals, edges), Tree.parts(node));
                 found

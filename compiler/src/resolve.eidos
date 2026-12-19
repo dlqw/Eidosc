@@ -64,7 +64,7 @@ meta :: Names.Index -> Library.Decl -> Names.Space -> Text -> Option((Text, Name
             (false) => name,
         }(Text.startsWith("Reflection.", name));
         key := Project.qualify("#reflection", suffix);
-        ordinary := Names.lookup(index, space, Library.moduleName(decl), name);
+        ordinary := Imports.lookup(index, space, decl, name);
         match {
             (Some(item), _) if (Library.origin(decl) == Library.Meta) => Some((key, item)),
             (Some(item), None) => Some((key, item)),
@@ -74,7 +74,11 @@ meta :: Names.Index -> Library.Decl -> Names.Space -> Text -> Option((Text, Name
 }
 
 lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
-    (Scope(index, d, _, _), node, Names.Value) if (Text.startsWith("::", Tree.value(node))) => {
+    (scope, node, space) => resolveName(scope, node, space, false),
+}
+
+resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failure, Text) {
+    (Scope(index, d, _, _), node, Names.Value, _) if (Text.startsWith("::", Tree.value(node))) => {
         name := Expand.key(Tree.value(node));
         match {
             (Some(symbol)) => Names.access(d, node, Names.Value, false, name, symbol),
@@ -82,10 +86,11 @@ lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
             (None) => Err(Library.fault(d, node, "E200", Text.concat(["unknown name ", name]))),
         }(Names.find(index, Names.Value, name))
     },
-    (Scope(index, decl, locals, api), node, space) => {
+    (Scope(index, decl, locals, api), node, space, called) => {
         name := Tree.value(node);
         match {
             (Names.Value) if (Items.has(name, locals)) => Ok(name),
+            (Names.Value) if (called && Associated.pending(name)) => Ok(name),
             (Names.Data) if (Tree.upper(name) == false) => Ok(name),
             (Names.Data) if (
                 (
@@ -107,6 +112,25 @@ lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
                     symbol
                 ),
                 (None) if (builtin(space, name)) => Ok(name),
+                (None) if (
+                    space == Names.Value && Library.origin(decl) == Library.User && Items.has(
+                        name,
+                        Imports.defaults()
+                    )
+                ) => {
+                    key := Project.qualify("Collections", name);
+                    sym := Option.toResultElse(
+                        fn() {
+                            Library.fault(decl, node, "E200", Text.concat(["unknown name ", name]))
+                        },
+                        Names.find(index, space, key)
+                    )?;
+                    Names.access(decl, node, space, false, key, sym)
+                },
+                (None) if (called) => Option.toResultElse(
+                    fn() { Library.fault(decl, node, "E200", Text.concat(["unknown name ", name])) },
+                    Associated.defer(index, decl, name)
+                ),
                 (None) => {
                     (code, label) := match {
                         (Names.Protocol) if (
@@ -126,7 +150,7 @@ lookup :: Scope -> Tree.Node -> Names.Space -> Result(Driver.Failure, Text) {
 reference :: Scope -> Tree.Node -> Result(Driver.Failure, Text) {
     (scope, node) => match {
         (Tree.Variable) => lookup(scope, node, Names.Value),
-        (Tree.MethodCall) => lookup(scope, node, Names.Value),
+        (Tree.MethodCall) => resolveName(scope, node, Names.Value, true),
         (Tree.Constructor) => lookup(scope, node, Names.Value),
         (Tree.MacroCall) => lookup(scope, node, Names.Value),
         (Tree.Constraint) => lookup(scope, node, Names.Protocol),
@@ -217,6 +241,12 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
         name := reference(scope, node)?;
         parts := Tree.parts(node);
         children := match {
+            (Tree.Call) if (Tree.form(first(node)) == Tree.Variable) => {
+                callee := first(node);
+                key := resolveName(scope, callee, Names.Value, true)?;
+                args := Array.tryMap(visit(scope), Array.drop(1, parts))?;
+                Ok(Items.concat([Quotes.rename(callee, key)], args))
+            },
             (Tree.MacroCall) => macroArgs(scope, name, parts),
             (Tree.Block) => {
                 (_, items) := Array.tryFold(statement, (scope, []), parts)?;

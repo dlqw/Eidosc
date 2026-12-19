@@ -1,0 +1,123 @@
+// A name can be imported independently of its protocol. Keep the data
+// argument last so partial application and chaining share the same API.
+Collections :: module {
+    pub Sized :: protocol(t: Type) {
+        size: t -> usize;
+    }
+    impl Sized(Array(a)) {
+        size :: (xs) => Array.size(xs);
+    }
+    impl Sized(List(a)) {
+        size :: (xs) => List.size(xs);
+    }
+    impl Sized(Queue.Queue(a)) {
+        size :: (q) => Queue.size(q);
+    }
+    impl Sized(Dict.Map(k, v)) {
+        size :: (d) => Dict.size(d);
+    }
+    impl Sized(Set.Set(a)) {
+        size :: (xs) => Set.size(xs);
+    }
+    impl Sized(HashMap.Map(k, v)) {
+        size :: (d) => HashMap.size(d);
+    }
+    impl Sized(HashSet.Set(a)) {
+        size :: (xs) => HashSet.size(xs);
+    }
+    impl Sized(Graph(a)) {
+        size :: (g) => Graph.size(g);
+    }
+    pub isEmpty :: t -> bool where Sized(t) { (xs) => size(xs) == 0 }
+    pub Reversible :: protocol(t: Type) {
+        reverse: t -> t;
+    }
+    impl Reversible(Array(a)) {
+        reverse :: (xs) => Array.reverse(xs);
+    }
+    impl Reversible(List(a)) {
+        reverse :: (xs) => List.reverse(xs);
+    }
+    pub Appendable :: protocol(f: Type -> Type) {
+        append: a -> f(a) -> f(a);
+    }
+    impl Appendable(Array) {
+        append :: (x, xs) => Array.append(xs, x);
+    }
+    impl Appendable(List) {
+        append :: (x, xs) => List.foldLeft(
+            fn(out, y) { Cons(y, out) },
+            Cons(x, Nil),
+            List.reverse(xs)
+        );
+    }
+    impl Appendable(Queue.Queue) {
+        append :: (x, q) => Queue.enqueue(q, x);
+    }
+    pub Foldable :: protocol(f: Type -> Type) {
+        foldLeft: (s -> a ->{e} s) -> s -> f(a) ->{e} s;
+    }
+    impl Foldable(Array) {
+        foldLeft :: (f, z, xs) => Array.foldLeft(f, z, xs);
+    }
+    impl Foldable(List) {
+        foldLeft :: (f, z, xs) => List.foldLeft(f, z, xs);
+    }
+    impl Foldable(Queue.Queue) {
+        foldLeft :: (f, z, xs) => Queue.foldLeft(f, z, xs);
+    }
+    impl Foldable(Set.Set) {
+        foldLeft :: (f, z, xs) => Set.foldLeft(f, z, xs);
+    }
+    pub Indexable :: protocol(f: Type -> Type) {
+        at: usize -> f(a) -> Option(a);
+    }
+    impl Indexable(Array) {
+        at :: (i, xs) => Array.get(xs, i);
+    }
+    impl Indexable(List) {
+        at :: (i, xs) => List.get(xs, i);
+    }
+    impl Indexable(Dict.Map(usize)) {
+        at :: (i, xs) => Dict.get(xs, i);
+    }
+    impl Indexable(HashMap.Map(usize)) {
+        at :: (i, xs) => HashMap.get(xs, i);
+    }
+    pub Contains :: protocol(t: Type) {
+        member: t -> bool;
+    }
+    impl Contains((a, Array(a))) where Equatable(a) {
+        member :: match {
+            ((key, xs)) => Array.any(x => x == key, xs),
+        }
+    }
+    impl Contains((a, List(a))) where Equatable(a) {
+        member :: match {
+            ((key, xs)) => List.any(x => x == key, xs),
+        }
+    }
+    impl Contains((a, Set.Set(a))) where Ordered(a) {
+        member :: match {
+            ((key, xs)) => Set.contains(xs, key),
+        }
+    }
+    impl Contains((k, Dict.Map(k, v))) where Ordered(k) {
+        member :: match {
+            ((key, xs)) => Dict.contains(xs, key),
+        }
+    }
+    impl Contains((a, HashSet.Set(a))) where Equatable(a) {
+        member :: match {
+            ((key, xs)) => HashSet.contains(xs, key),
+        }
+    }
+    impl Contains((k, HashMap.Map(k, v))) where Equatable(k) {
+        member :: match {
+            ((key, xs)) => HashMap.contains(xs, key),
+        }
+    }
+    pub contains :: k -> t -> bool where Contains((k, t)) {
+        (key, xs) => member((key, xs)),
+    }
+}

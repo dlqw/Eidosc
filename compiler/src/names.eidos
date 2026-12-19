@@ -4,7 +4,7 @@ pub Space :: union { Module, Data, Protocol, Value }
 
 pub Symbol :: union { Symbol(Library.Decl, Tree.Node, bool) }
 
-pub Index :: union { Index(Dict.Map(Text, Symbol)) }
+pub Index :: union { Index(Dict.Map(Text, Symbol), Dict.Map(Text, Array(Text))) }
 
 tag :: Space -> Text {
     (Module) => "module ",
@@ -14,7 +14,7 @@ tag :: Space -> Text {
 }
 
 pub find :: Index -> Space -> Text -> Option(Symbol) {
-    (Index(table), space, name) => Dict.get(table, Text.concat([tag(space), name])),
+    (Index(table, _), space, name) => Dict.get(table, Text.concat([tag(space), name])),
 }
 
 pub leaf :: Text -> Text {
@@ -48,7 +48,7 @@ pub exported :: Library.Decl -> bool {
 }
 
 insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, Index) {
-    (decl, space, Index(table), node) => {
+    (decl, space, Index(table, paths), node) => {
         name := Project.qualify(Library.moduleName(decl), Tree.value(node));
         key := Text.concat([tag(space), name]);
         visible := Library.has(Tree.Public, Library.node(decl)) && (
@@ -60,10 +60,29 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
             (_, Data) if (name == "Callback") => Err(
                 Library.fault(decl, node, "E302", "duplicate type Callback")
             ),
-            (None, _) => Ok(Index(Dict.insert(table, key, symbol))),
+            (None, _) => {
+                next := match {
+                    (Value) if (
+                        visible && Library.moduleName(decl) != "" && (
+                            Tree.form(node) == Tree.Function || Tree.form(node) == Tree.Foreign || Tree.form(
+                                node
+                            ) == Tree.Field
+                        )
+                    ) => {
+                        leaf := Tree.value(node);
+                        Dict.insert(
+                            paths,
+                            leaf,
+                            Array.append(Dict.get(paths, leaf) orelse [], name)
+                        )
+                    },
+                    (_) => paths,
+                }(space);
+                Ok(Index(Dict.insert(table, key, symbol), next))
+            },
             (Some(Symbol(prev, _, _)), Module) if (
                 Library.origin(prev) != Library.User && kind != Library.User
-            ) => Ok(Index(table)),
+            ) => Ok(Index(table, paths)),
             (Some(Symbol(prev, _, _)), Module) if (Library.origin(prev) != Library.User) => Err(
                 Library.fault(
                     decl,
@@ -82,7 +101,7 @@ insert :: Library.Decl -> Space -> Index -> Tree.Node -> Result(Driver.Failure, 
             ),
             (Some(Symbol(prev, _, _)), Value) if (
                 Library.origin(prev) == Library.Arithmetic && Library.moduleName(decl) == ""
-            ) => Ok(Index(Dict.insert(table, key, symbol))),
+            ) => Ok(Index(Dict.insert(table, key, symbol), paths)),
             (_, _) => Err(
                 Library.fault(decl, node, "E302", Text.concat(["duplicate declaration ", name]))
             ),
@@ -133,6 +152,7 @@ register :: Index -> Library.Decl -> Result(Driver.Failure, Index) {
             Tree.parts(node)
         );
         match {
+            (Tree.Import) => Ok(index),
             (Tree.Module) => insert(decl, Module, index, node),
             (Tree.Union) => {
                 tags := Array.tryFold(
@@ -171,8 +191,8 @@ pub build :: Array(Library.Decl) -> Array(Library.Decl) -> Result(
     (library, user) => {
         defaults := filter(d => shadowed(user, d) == false, library);
         declarations := Items.concat(defaults, user);
-        index := Array.tryFold(register, Index(Dict.empty()), declarations)?;
-        Ok((index, declarations))
+        index := Array.tryFold(register, Index(Dict.empty(), Dict.empty()), declarations)?;
+        Imports.bind(index, declarations)
     },
 }
 
@@ -183,9 +203,10 @@ pub extend :: Index -> Array(Library.Decl) -> Array(Library.Decl) -> Result(
     (Index, Array(Library.Decl))
 ) {
     (_, library, user) if (Array.any(shadowed(user), library)) => build(library, user),
-    (index, library, user) => Ok(
-        (Array.tryFold(register, index, user)?, Items.concat(library, user))
-    ),
+    (index, library, user) => {
+        (full, declarations) := Imports.bind(Array.tryFold(register, index, user)?, user)?;
+        Ok((full, Items.concat(library, declarations)))
+    },
 }
 
 allowed :: Space -> Text -> bool {

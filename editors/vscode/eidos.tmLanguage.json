@@ -27,6 +27,10 @@
       "match": "[@$][a-zA-Z_]\\w*(?:\\.\\w+)*"
     },
     {
+      "name": "keyword.control.import.eidos",
+      "match": "\\buse(?=\\s+[A-Z]\\w*\\.)|\\bas(?=\\s+[a-zA-Z_]\\w*\\s*[,};])"
+    },
+    {
       "name": "keyword.control.eidos",
       "match": "\\b(?:fn|match|if|orelse|unsafe|quote)\\b"
     },

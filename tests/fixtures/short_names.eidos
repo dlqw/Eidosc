@@ -1,0 +1,43 @@
+use Samples.{Reading as Point, magnitude as measured};
+
+use Array.get as fetch;
+
+Samples :: module {
+    pub Reading :: union { Reading(i32) }
+    pub magnitude :: Reading -> i32 {
+        (Reading(x)) => x,
+    }
+    pub adjust :: i32 -> Reading -> Reading {
+        (n, Reading(x)) => Reading(x + n),
+    }
+    pub twice :: Reading -> Reading {
+        (Reading(x)) => Reading(x * 2),
+    }
+}
+
+empty :: a -> bool where Collections.Sized(a) {
+    (xs) => size(xs) == 0,
+}
+
+main :: () {
+    xs := [1, 2, 3];
+    d := Dict.insert(Dict.empty(), "k", 7);
+    first := at(0);
+    x := Point(6);
+    (
+        size(d),
+        empty(xs),
+        xs.reverse().at(1),
+        first(["hello"]),
+        first(xs),
+        xs.contains(2),
+        d.contains("k"),
+        fetch(xs, 2),
+        xs.append(4).foldLeft(fn(acc, i) { acc + i }, 0),
+        x.magnitude(),
+        measured(x),
+        magnitude(x),
+        x.twice().adjust(3).magnitude(),
+        adjust(4, x).magnitude()
+    )
+}

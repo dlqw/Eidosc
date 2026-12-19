@@ -227,7 +227,7 @@ rename :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspSymbols.
     ),
     (_, _, _, _, _, old, name) if (old == name) => Ok("null"),
     (docs, snapshot, idx, symbol, site, old, name) => {
-        refs := Navigation.occurrences(idx, symbol, true);
+        refs := Navigation.occurrences(idx, symbol, true, false);
         positions := fold(group, Dict.empty(), refs);
         match {
             (false) => Err("cannot identify the declaration in the current buffer"),
@@ -271,6 +271,11 @@ pub request :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFil
                 old,
                 Rpc.string(params, "newName")?
             ),
-        }(editable(idx, symbol))
+        }(
+            match {
+                (true) => editable(idx, symbol),
+                (false) => None,
+            }(old == Names.leaf(LspSymbols.key(symbol)))
+        )
     },
 }

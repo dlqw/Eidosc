@@ -3,7 +3,12 @@
 pub Local :: union { Local(Text, usize, Ty.Type) }
 
 pub Bindings :: union {
-    Bindings(Dict.Map(usize, Local), Dict.Map(usize, Array(Local)), Array((usize, usize, Local)))
+    Bindings(
+        Dict.Map(usize, Local),
+        Dict.Map(usize, Array(Local)),
+        Array((usize, usize, Local)),
+        Dict.Map(usize, Text)
+    )
 }
 
 Context :: union { Context(Array(Tree.Word), Option(Typed.Definition)) }
@@ -11,15 +16,19 @@ Context :: union { Context(Array(Tree.Word), Option(Typed.Definition)) }
 Scope :: union { Scope(Dict.Map(Text, Local)) }
 
 pub empty :: () -> Bindings {
-    () => Bindings(Dict.empty(), Dict.empty(), []),
+    () => Bindings(Dict.empty(), Dict.empty(), [], Dict.empty()),
 }
 
 pub get :: Bindings -> usize -> Option(Local) {
-    (Bindings(sites, _, _), at) => Dict.get(sites, at),
+    (Bindings(sites, _, _, _), at) => Dict.get(sites, at),
+}
+
+pub target :: Bindings -> usize -> Option(Text) {
+    (Bindings(_, _, _, keys), at) => Dict.get(keys, at),
 }
 
 pub visible :: Bindings -> usize -> usize -> Array(Local) {
-    (Bindings(_, env, ranges), at, token) => {
+    (Bindings(_, env, ranges, _), at, token) => {
         lexical := Array.filterMap(
             match {
                 ((a, b, local)) if (a <= at && at <= b) => Some(local),
@@ -58,7 +67,7 @@ spell :: Context -> Tree.Node -> Option(Text) {
 }
 
 introduce :: Context -> usize -> usize -> (Scope, Bindings) -> Tree.Node -> (Scope, Bindings) {
-    (ctx, a, b, (Scope(names), Bindings(sites, visible, ranges)), node) if (
+    (ctx, a, b, (Scope(names), Bindings(sites, visible, ranges, keys)), node) if (
         Tree.form(node) == Tree.Bind
     ) => {
         key := Tree.value(node);
@@ -72,10 +81,10 @@ introduce :: Context -> usize -> usize -> (Scope, Bindings) -> Tree.Node -> (Sco
                 }(a <= b && b < 4294967296);
                 (
                     Scope(Dict.insert(names, key, local)),
-                    Bindings(Dict.insert(sites, start, local), visible, spans)
+                    Bindings(Dict.insert(sites, start, local), visible, spans, keys)
                 )
             },
-            (None) => (Scope(Dict.remove(names, key)), Bindings(sites, visible, ranges)),
+            (None) => (Scope(Dict.remove(names, key)), Bindings(sites, visible, ranges, keys)),
         }(spell(ctx, node))
     },
     (ctx, a, b, state, node) => fold(introduce(ctx, a, b), state, Tree.parts(node)),
@@ -90,8 +99,28 @@ line :: Context -> usize -> (Scope, Bindings) -> Tree.Node -> (Scope, Bindings) 
     (ctx, _, (scope, bindings), node) => (scope, visit(ctx, scope, bindings, node)),
 }
 
+// Use the checked call target, not a second search for a matching spelling.
+resolved :: Context -> Dict.Map(usize, Text) -> Tree.Node -> Dict.Map(usize, Text) {
+    (Context(words, Some(_)), keys, node) if (
+        Tree.start(node) < 4294967296 && Text.contains(".", Tree.value(node))
+    ) => {
+        method := Tree.form(node) == Tree.MethodCall;
+        i := match {
+            (true) => LspParse.seek(words, Tree.end(Kind.child(node, 0))) + 1,
+            (false) => LspParse.seek(words, Tree.start(node)),
+        }(method);
+        match {
+            (Some(Tree.Word(Lexer.Id, _, at, end))) if (
+                (method && end < Tree.end(node)) || (method == false && end == Tree.end(node))
+            ) => Dict.insert(keys, at, Tree.value(node)),
+            (_) => keys,
+        }(Array.get(words, i))
+    },
+    (_, keys, _) => keys,
+}
+
 use :: Context -> Scope -> Bindings -> Tree.Node -> Bindings {
-    (ctx, Scope(names), Bindings(sites, visible, ranges), node) => {
+    (ctx, Scope(names), Bindings(sites, visible, ranges, keys), node) => {
         at := offset(node);
         env := match {
             (true) => visible,
@@ -103,9 +132,9 @@ use :: Context -> Scope -> Bindings -> Tree.Node -> Bindings {
                     (Ty.Hole) => ty,
                     (other) => other,
                 }(typeOf(ctx, node));
-                Bindings(Dict.insert(sites, at, Local(name, decl, t)), env, ranges)
+                Bindings(Dict.insert(sites, at, Local(name, decl, t)), env, ranges, keys)
             },
-            (_, _, _) => Bindings(sites, env, ranges),
+            (_, _, _) => Bindings(sites, env, ranges, resolved(ctx, keys, node)),
         }(Tree.form(node), Dict.get(names, Tree.value(node)), spell(ctx, node))
     },
 }
@@ -132,6 +161,7 @@ visit :: Context -> Scope -> Bindings -> Tree.Node -> Bindings {
             (Tree.Quote) => bindings,
             (Tree.Group) => bindings,
             (Tree.Variable) => use(ctx, scope, bindings, node),
+            (Tree.MethodCall) => fold(visit(ctx, scope), use(ctx, scope, bindings, node), parts),
             (_) => fold(visit(ctx, scope), bindings, parts),
         }(Tree.form(node))
     },

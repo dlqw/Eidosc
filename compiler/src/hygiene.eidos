@@ -3,10 +3,23 @@
 Template :: union { Template(Names.Index, Text, Text, Dict.Map(Text, Tree.Node), Eval.Site) }
 
 global :: Template -> Text -> Text {
-    (Template(index, prefix, _, _, _), name) => match {
-        (Some((key, _))) => Text.concat(["::", key]),
-        (None) => Text.concat(["::", name]),
-    }(Names.lookup(index, Names.Value, prefix, name)),
+    (Template(index, prefix, _, _, Eval.Site(body, _)), name) => {
+        owner := Array.get(Text.split("$lambda", body), 0) orelse body;
+        found := match {
+            (Some(Names.Symbol(d, _, _))) if (Library.moduleName(d) == prefix) => Imports.lookup(
+                index,
+                Names.Value,
+                d,
+                name
+            ),
+            (_) => Names.lookup(index, Names.Value, prefix, name),
+        }(Names.find(index, Names.Value, owner));
+        match {
+            (Some((key, _))) => Text.concat(["::", key]),
+            (None) if (Items.has(name, Imports.defaults())) => Text.concat(["::Collections.", name]),
+            (None) => Text.concat(["::", name]),
+        }(found)
+    },
 }
 
 bind :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Dict.Map(Text, Text) {

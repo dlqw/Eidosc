@@ -115,7 +115,10 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
         tag == "#reflection.Projections" || tag == "#reflection.Replacements"
     ) => {
         (kind, message) := match {
-            ("#reflection.Projections") => (Tree.ReadField, "accessors require a single constructor"),
+            ("#reflection.Projections") => (
+                Tree.ReadField,
+                "accessors require a single constructor"
+            ),
             (_) => (Tree.UpdateField, "updates require a single constructor"),
         }(tag);
         cases := Tree.variants(Library.node(d));
@@ -130,10 +133,7 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
     (index, d, site, Value.Tag("#reflection.Implementation", xs)) => {
         name := Value.raw(Value.at(xs, 0));
         missing := Eval.fail(site, "E301", Text.concat(["unknown protocol ", name]));
-        (key, symbol) := Option.toResult(
-            missing,
-            Names.lookup(index, Names.Protocol, Library.moduleName(d), name)
-        )?;
+        (key, symbol) := Option.toResult(missing, Imports.lookup(index, Names.Protocol, d, name))?;
         count := match {
             (Names.Symbol(proto, _, _)) => arity(Kinds.protocolKind(proto)),
         }(symbol);
@@ -189,11 +189,10 @@ derive :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) 
     (Expand.Engine(index, m, world), d, (budget, items), attribute) => {
         name := Tree.value(attribute);
         origin := Library.node(d);
-        missing := fn() { Library.fault(d, origin, "E501", Text.concat(["unknown derivation ", name])) };
-        (key, sym) := Option.toResultElse(
-            missing,
-            Names.lookup(index, Names.Value, Library.moduleName(d), name)
-        )?;
+        missing := fn() {
+            Library.fault(d, origin, "E501", Text.concat(["unknown derivation ", name]))
+        };
+        (key, sym) := Option.toResultElse(missing, Imports.lookup(index, Names.Value, d, name))?;
         _ := Names.access(d, attribute, Names.Value, false, key, sym)?;
         fnBody := Option.toResultElse(missing, Dict.get(Ir.bodies(m), key))?;
         (params, _, _) := Ty.split(Ir.signature(fnBody), Ir.arity(fnBody));

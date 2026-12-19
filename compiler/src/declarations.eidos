@@ -293,6 +293,7 @@ named :: Tree.Cursor -> Array(Tree.Node) -> bool -> Tree.Cursor -> Result(
 }
 
 pub declaration :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.peek(p) == "use" && Tree.look(p) != "::") => Imports.read(p),
     (first) => {
         (attrs, visibility) := attributes(first, [])?;
         exported := Tree.peek(visibility) == "pub";

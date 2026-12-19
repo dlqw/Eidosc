@@ -100,6 +100,22 @@ compare :: Catalog.World -> Text -> Ty.Type -> Result(Solve.Error, Array(Ty.Boun
     }(Catalog.data(world, Ty.root(t))),
 }
 
+// A composite constraint may still be determined by the caller. Matching
+// must never commit the caller's variables to one of several instances.
+pending :: Catalog.World -> Solve.Solver -> Ty.Bound -> bool {
+    (world, s, Ty.Bound(name, target)) if (Array.isEmpty(Ty.variables(target)) == false) => Array.any(
+        match {
+            (Catalog.Instance(_, Ty.Bound(n, t), _)) if (n == name) => {
+                (next, _, pattern) := Solve.named(s, Dict.empty(), t);
+                Result.isOk(Solve.unify(next, pattern, target))
+            },
+            (_) => false,
+        },
+        Catalog.instances(world)
+    ),
+    (_, _, _) => false,
+}
+
 prerequisites :: Catalog.World -> Solve.Solver -> Ty.Bound -> Result(Solve.Error, Array(Ty.Bound)) {
     (_, _, Ty.Bound(n, Ty.Apply(Ty.Apply(Ty.Name("Simd"), x), _))) if (
         n == "Integer" || n == "Floating"
@@ -143,17 +159,20 @@ require :: Catalog.World -> Solve.Solver -> Array(Ty.Bound) -> Array(Ty.Bound) -
             Text.concat(["cyclic constraint or resolution budget exceeded for ", Ty.className(b)])
         )
     ),
-    (world, s, stack, out, b) => {
-        raw := prerequisites(world, s, Ty.plain(b))?;
-        more := match {
-            (Ty.Conditional(_, _, p, r)) if (Ty.variable(r)) => map(Ty.condition(p, r), raw),
-            (_) => raw,
-        }(b);
-        match {
-            (true) => Ok(Array.append(out, b)),
-            (false) => Array.tryFold(require(world, s, Array.append(stack, b)), out, more),
-        }(comparison(Ty.className(b)) && known(more, b) && Stored.growing(world, Ty.target(b)))
-    },
+    (world, s, stack, out, b) => match {
+        (Err(_)) if (pending(world, s, Ty.plain(b))) => Ok(Array.append(out, b)),
+        (Err(err)) => Err(err),
+        (Ok(raw)) => {
+            more := match {
+                (Ty.Conditional(_, _, p, r)) if (Ty.variable(r)) => map(Ty.condition(p, r), raw),
+                (_) => raw,
+            }(b);
+            match {
+                (true) => Ok(Array.append(out, b)),
+                (false) => Array.tryFold(require(world, s, Array.append(stack, b)), out, more),
+            }(comparison(Ty.className(b)) && known(more, b) && Stored.growing(world, Ty.target(b)))
+        },
+    }(prerequisites(world, s, Ty.plain(b))),
 }
 
 implies :: Ty.Bound -> Ty.Bound -> bool {

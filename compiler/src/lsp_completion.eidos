@@ -1,6 +1,6 @@
 // Offer names in scope, respecting the package boundary. Receiver syntax
 // supplies the final argument of an unqualified function or method.
-Context :: union { Context(LspFile.File, Text, Text, Text, bool) }
+Context :: union { Context(LspFile.File, Text, Text, Text, bool, Ty.Type) }
 
 @tailrec
 begin :: Array(u8) -> usize -> usize {
@@ -53,13 +53,73 @@ relative :: Text -> Text -> Text {
     },
 }
 
+receiverType :: LspBindings.Bindings -> Text -> usize -> Ty.Type {
+    (bindings, qualifier, start) if (qualifier != "") => match {
+        (Some(LspBindings.Local(_, _, t))) => t,
+        (None) => Ty.Hole,
+    }(LspBindings.get(bindings, start - Text.byteLength(qualifier))),
+    (_, _, _) => Ty.Hole,
+}
+
+associated :: Ty.Type -> LspSymbols.Symbol -> bool {
+    (Ty.Hole, _) => false,
+    (t, symbol) if (Items.has(Names.parent(LspSymbols.key(symbol)), Associated.homes(t))) => match {
+        (Some(sig)) if (Ty.arity(sig) > 0) => {
+            (args, _, _) := Ty.split(sig, Ty.arity(sig));
+            Ty.root(Array.get(args, Array.size(args) - 1) orelse Ty.Hole) == Ty.root(t)
+        },
+        (_) => false,
+    }(LspSymbols.ty(symbol)),
+    (_, _) => false,
+}
+
+imported :: LspSymbols.Index -> Context -> Dict.Map(Text, Text) -> LspFile.Import -> Dict.Map(
+    Text,
+    Text
+) {
+    (
+        LspSymbols.Index(_, values, types),
+        Context(file, scope, qualifier, prefix, receiver, _),
+        out,
+        LspFile.Import(home, key, alias, _, _)
+    ) if ((qualifier == "" || receiver) && LspFile.within(home, scope)) => match {
+        (Some(symbol)) if (LspSymbols.visible(file, scope, symbol)) => add(
+            prefix,
+            out,
+            alias,
+            code(LspSymbols.kind(symbol)),
+            LspSymbols.detail(symbol)
+        ),
+        (_) => out,
+    }(
+        Option.orElse(
+            fn() { LspSymbols.lookup(types, home, key) },
+            LspSymbols.lookup(values, home, key)
+        )
+    ),
+    (_, _, out, _) => out,
+}
+
 global :: Context -> Dict.Map(Text, Text) -> LspSymbols.Symbol -> Dict.Map(Text, Text) {
-    (Context(file, modName, qualifier, prefix, receiver), out, symbol) if (
+    (Context(file, modName, qualifier, prefix, receiver, ty), out, symbol) if (
         LspSymbols.visible(file, modName, symbol)
     ) => {
         name := relative(modName, LspSymbols.key(symbol));
         kind := LspSymbols.kind(symbol);
         match {
+            (_) if (
+                (receiver || qualifier == "") && Text.startsWith("Collections.", name) && Items.has(
+                    Names.leaf(name),
+                    Imports.defaults()
+                )
+            ) => add(prefix, out, Names.leaf(name), 2, LspSymbols.detail(symbol)),
+            (true) if ((kind == 6 || kind == 12) && associated(ty, symbol)) => add(
+                prefix,
+                out,
+                Names.leaf(name),
+                2,
+                LspSymbols.detail(symbol)
+            ),
             (true) if ((kind == 6 || kind == 12) && Text.contains(".", name) == false) => add(
                 prefix,
                 out,
@@ -117,9 +177,19 @@ pub items :: LspSymbols.Index -> LspFile.File -> usize -> Text {
     (LspSymbols.Index(v, values, types), file, at) => {
         (qualifier, prefix) := word(LspFile.doc(file), at);
         mode := qualifier != "" && Tree.upper(qualifier) == false;
-        ctx := Context(file, LspFile.moduleName(file, at), qualifier, prefix, mode);
+        receiver := receiverType(
+            LspAnalysis.locals(v, file),
+            qualifier,
+            at - Text.byteLength(prefix)
+        );
+        ctx := Context(file, LspFile.moduleName(file, at), qualifier, prefix, mode, receiver);
         first := fold(global(ctx), Dict.empty(), Dict.values(types));
-        symbols := fold(global(ctx), first, Dict.values(values));
+        globals := fold(global(ctx), first, Dict.values(values));
+        symbols := fold(
+            imported(LspSymbols.Index(v, values, types), ctx),
+            globals,
+            LspFile.imports(file)
+        );
         all := match {
             ("") => {
                 start := at - Text.byteLength(prefix);
