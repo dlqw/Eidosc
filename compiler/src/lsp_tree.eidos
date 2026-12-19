@@ -137,6 +137,31 @@ visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
         env := Anchors(words, items);
         parts := Tree.parts(node);
         match {
+            // Show the source operators rather than the synthetic equality,
+            // protocol method and anonymous function used by later passes.
+            (Tree.Infix) if (
+                value(node) == "==" && Tree.start(Kind.child(node, 1)) == Tree.start(node)
+            ) => {
+                next := add(env, parent, rows, Tree.start(node), "Operator", "!", None);
+                visit(env, size(rows), next, Kind.child(node, 0))
+            },
+            (Tree.MethodCall) if (value(node) == "::Collections.at") => {
+                next := add(env, parent, rows, Tree.start(node), "Operator", "[]", None);
+                fold(visit(env, size(rows)), next, parts)
+            },
+            (Tree.Call) if (value(node) == "match") => {
+                next := add(
+                    env,
+                    parent,
+                    rows,
+                    Tree.start(node),
+                    "Match",
+                    "match",
+                    Some(size(parts) - 1)
+                );
+                args := fold(visit(env, size(rows)), next, Array.drop(1, parts));
+                fold(visit(env, size(rows)), args, Tree.parts(Kind.child(node, 0)))
+            },
             (Tree.FieldRead) => {
                 next := add(
                     env,

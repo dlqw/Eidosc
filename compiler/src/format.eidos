@@ -41,8 +41,9 @@ separate :: Text -> Text -> bool {
         )
     ) => false,
     (p, "(") => (
-        (wordEnd(p) && contains(p, ["if", "orelse", "forall"]) == false) || closing(p) || p == "?"
+        (wordEnd(p) && contains(p, ["if", "match", "orelse", "forall"]) == false) || closing(p) || p == "?"
     ) == false,
+    (p, "[") if (closing(p) || p == "?" || (wordEnd(p) && p != "orelse") || Text.endsWith("\"", p)) => false,
     ("->", "{") => false,
     ("{", "}") => false,
     (_, _) => true,
@@ -51,7 +52,7 @@ separate :: Text -> Text -> bool {
 spacing :: Text -> usize -> Spacing -> Spacing {
     (t, end, Spacing(p, u, b, a, _)) if (startsWith("//", t)) => Spacing(p, u, b, a, end),
     (t, end, Spacing(p, _, b, _, _)) => {
-        unary := t == "-" && contains(
+        unary := t == "!" || t == "-" && contains(
             p,
             [
                 "",
@@ -65,6 +66,9 @@ spacing :: Text -> usize -> Spacing -> Spacing {
                 "=>",
                 "<-",
                 "orelse",
+                "!",
+                "&&",
+                "||",
                 "+",
                 "-",
                 "*",
