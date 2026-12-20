@@ -217,6 +217,9 @@ pub operation :: RustTypes.Context -> usize -> Text -> Ty.Type -> Ty.Type -> Res
             (_) => out,
         }(root(out));
         match {
+            ("Int.toF32") if (fixed) => Ok("x.to_f32()"),
+            ("Int.toF32") => Ok("(x as f32)"),
+            ("Int.toF32Vector") => Ok("Simd::from_fn(|i|x.0[i] as f32)"),
             ("Int.parse") => Ok(parse(ctx, t, nth(out, 0))),
             ("Int.width") => Ok(concat([show(bits), "usize"])),
             ("Int.minValue") => {

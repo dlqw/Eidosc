@@ -703,6 +703,21 @@ python -B scripts/bootstrap/test_fields.py $compiler --macro-overhead --samples 
 
 [语句测试](scripts/bootstrap/test_unit_statements.py)已经检查了返回值、错误传播、未确定的类型参数、部分应用、效果、宏、格式化和编辑器诊断。解释器、LLVM 后端和 Rust 后端已经按相同顺序执行了测试中的调用。[过渡构建](design/bootstrap.md)已经从旧版本工具包依次构建了支持选择性导入和表达式语句的编译器。Windows x64 上两次隔离构建生成的编译器和运行时对象已经分别逐字节相同。
 
+## 83　Eidos 1.4.0 已经修复了 Grafo UI 反馈的八项问题
+
+我们已经在本地候选工具包中实现了 E01 至 E08。[回归测试](scripts/bootstrap/test_grafo_14.py)会使用指定的编译器复查这些问题。下表中的时间来自 Windows x64 上交替运行的本地程序。因为进程负载和接收端会影响测量结果，所以这些数据只用于比较本次修复前后的表现。
+
+| 编号 | 候选版本已经发生了哪些变化 | 我们已经怎样验证了这些变化 |
+| --- | --- | --- |
+| E01 | [编译器](compiler/src/native_plan.eidos)已经为可执行程序增加了 `--entry-only`。默认构建和库仍会保留公开的非泛型函数。 | 只使用布局的入口已经可以在缺少截图符号时链接。调用截图的入口仍然会报告缺少符号。显式导出和向量检查仍然会被保留。 |
+| E02 | [地址检查](compiler/src/boundary.eidos)已经支持了同一模块内的 `@callbackAddress`。LLVM 应用程序也已经可以取得只读字符串的静态地址。 | [窗口测试](tests/fixtures/grafo_window.eidos)已经注册了窗口类，向窗口发送了消息并取得了结果 `42`。程序随后已经销毁了窗口并注销了窗口类。签名不匹配、非导出目标和缺少 `unsafe` 的调用都会被拒绝。 |
+| E03 | [单精度转换](docs/api.md)已经支持了标量和向量。转换会舍入到最近值，等距时会选择有效数字最低位为零的值。 | 解释器、LLVM 和 Rust 已经通过了整数极值、舍入中点和溢出的测试。每轮转换 32,780 个坐标时，21 轮的中位耗时已经从 0.444 毫秒降到了 0.137 毫秒。该数据仅包含坐标转换。 |
+| E04 | [LLVM 后端](compiler/src/llvm_boundary.eidos)已经按链接名和目标 ABI 合并了兼容的 C 导入声明。 | 两个模块已经共用了一份 `GetCurrentProcessId` 声明。返回类型冲突时，编译器已经报告了两处源文件的位置。 |
+| E05 | [原生分配器](runtime/native/heap.eidos)已经开始复用每个大小类别的最后一页可用内存。 | 每轮更新 8,195 个图元时，四通道 `Array.zipWith` 的三轮第 95 百分位数的中位数已经从 256.62 毫秒降到了 1.01 毫秒。每轮的 50 次采样都已经通过了标量对照检查。 |
+| E06 | Windows 上的 [LLVM 输出函数](compiler/src/llvm_display.eidos)会先将每次输出格式化到内存中，[运行时](runtime/native/files.eidos)随后会在同一把锁下完成写入。 | 在 PowerShell 7 的隐藏进程重定向测试中，258 字节的 `println` 的五轮中位耗时已经从约 505 毫秒降到了 2.68 毫秒。测试也已经覆盖了中文、长行、无换行、短写、并发输出和管道关闭。 |
+| E07 | 捕获图数据的嵌套折叠也已经使用了与 E05 相同的空页复用策略。分配器最多会保留 11 个空页，共 704 KiB。 | 一万个节点的长链中，位置计算的五轮中位耗时已经从 956.87 毫秒降到了 8.05 毫秒。[数组测试](tests/fixtures/grafo_arrays.eidos)已经检查了首次失败，[并发测试](tests/fixtures/grafo_parallel.eidos)已经检查了复用时的清零和对齐。 |
+| E08 | [实例化分析](compiler/src/rank_needs.eidos)已经开始跟踪子闭包所需的具体类型，并且会保留外层捕获值中各项的顺序。 | 原始写法和显式类型标注的写法已经在解释器、LLVM 和 Rust 上返回了相同的数组。测试也已经覆盖了同一个谓词被实例化为两种类型的情况。 |
+
 ## 条件表达式的待办事项
 
 **TODO　我们将按评审决定暂缓实施[第 2 项条件表达式](design/proposals/1.3/conditionals.md)。** 因为用户已经优先授权了类型别名、字符串插值和备选模式，所以编译器目前将保留 `if` 守卫、`match` 和 `@when` 的现有行为。

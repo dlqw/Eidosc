@@ -129,13 +129,25 @@ pub instantiate :: Solver -> Array(usize) -> Ty.Type -> Array(Ty.Bound) -> (
     },
 }
 
+restriction :: Text -> Ty.Type -> Text {
+    (name, t) => {
+        hint := match (t) {
+            (Ty.Row(labels, _)) if (!isEmpty(labels)) => concat([
+                ". Consider declaring {", Text.join(", ", labels), ", ..", name, "}"
+            ]),
+            (_) => "",
+        };
+        concat(["generic parameter ", name, " restricted to ", Ty.render(t), hint])
+    },
+}
+
 generic :: Solver -> Array(Ty.Type) -> (Text, Ty.Type) -> Result(Error, Array(Ty.Type)) {
     (s, seen, (name, v)) => {
         t := resolve(s, v);
         match {
             (true) => Ok(seen.append(t)),
             (false) => Err(
-                Error("E303", concat(["generic parameter ", name, " restricted to ", Ty.render(t)]))
+                Error("E303", restriction(name, t))
             ),
         }(variable(t) && contains(t, seen) == false)
     },
@@ -160,7 +172,7 @@ pub subset :: Ty.Type -> Ty.Type -> bool {
     (small, big) => {
         (a, x) := Ty.effects(small);
         (b, y) := Ty.effects(big);
-        Items.subset(a, b) && Items.subset(x, y)
+        EffectLabels.subset(a, b) && Items.subset(x, y)
     },
 }
 
@@ -179,8 +191,8 @@ pub rows :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
         b := resolve(s, right);
         (labels, xs) := Ty.effects(a);
         (other, ys) := Ty.effects(b);
-        missing := diff(other, labels);
-        extra := diff(labels, other);
+        missing := EffectLabels.difference(other, labels);
+        extra := EffectLabels.difference(labels, other);
         match {
             (_, _) if (a == b) => Ok(s),
             (Some(i), _) if (variable(a) && Ty.contains(a, b) == false) => link(s, i, b),
@@ -235,7 +247,7 @@ pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
             (Some(i)) if (isEmpty(choices) == false) => link(
                 s,
                 i,
-                row(diff(other, labels), diff(vars, tails))
+                row(EffectLabels.difference(other, labels), diff(vars, tails))
             ),
             (_) if (subset(supplied, allowed)) => Ok(s),
             (_) if (size(tails) > 1 && size(choices) > 0) => solveBounds(
@@ -244,7 +256,7 @@ pub include :: Solver -> Ty.Type -> Ty.Type -> Result(Error, Solver) {
                 choices
             ),
             (_) if (variable(supplied)) => rows(s, supplied, allowed),
-            (_) if (isEmpty(tails) && Items.subset(other, labels) && all(variable, vars)) => tryFold(
+            (_) if (isEmpty(tails) && EffectLabels.subset(other, labels) && all(variable, vars)) => tryFold(
                 match {
                     (state, Ty.Var(i)) => link(state, i, pure()),
                     (state, _) => Ok(state),

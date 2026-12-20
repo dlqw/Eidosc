@@ -36,11 +36,11 @@ pub rangeIssue :: Buffer -> usize -> usize -> Text -> Text -> Driver.Failure {
     (Buffer(path, text, bytes, lines), at, last, code, msg) => {
         start := at % 4294967296;
         stop := match {
-            ("E003") if (last == at) => wordEnd(bytes, start),
+            (_) if (last == at && (code == "E003" || code == "E304")) => wordEnd(bytes, start),
             (_) => last % 4294967296,
         }(code);
         src := Buffer(path, text, bytes, lines);
-        Driver.Issue(path, start, stop, code, msg, render(src, start, stop, code, msg))
+        Driver.Issue(path, start, stop, code, msg, render(src, start, stop, code, msg), [])
     },
 }
 

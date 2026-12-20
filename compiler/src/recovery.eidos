@@ -55,6 +55,7 @@ frame :: Text -> bool {
             "storage",
             "workspace",
             "linkAddress",
+            "callbackAddress",
             "utf8z",
             "utf16z",
             "vtable",

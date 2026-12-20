@@ -181,7 +181,7 @@ pub(crate) fn library() -> Result<&'static Program> {
                 ),
                 ("stdlib/text.eidos", include_str!("../stdlib/text.eidos")),
             ] {
-                let unit = crate::parse::parse(source)?;
+                let unit = crate::parse::parse_library(source)?;
                 library.modules.extend(unit.modules);
                 for mut f in unit.functions {
                     f.head.source = Some((path, source));
@@ -706,7 +706,7 @@ impl World {
             .filter(|l| !l.is_empty())
         {
             let (n, s) = line.split_once(':').unwrap();
-            let ty = crate::parse::parse_type(s)?;
+            let ty = crate::parse::builtin_type(s)?;
             let arity = ty.split(usize::MAX).0.len();
             self.register(
                 n.into(),

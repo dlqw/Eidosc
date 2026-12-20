@@ -4,6 +4,7 @@ List :: union(a) { Nil, Cons(a, List(a)) }
 
 Memory :: module {
     pub Address :: opaque union { Range(usize, usize) }
+    pub FunctionAddress :: opaque union(f) { CodePointer(usize) }
     pub View :: opaque union { Borrowed(Address) }
     pub Block :: opaque union { Owned(Address) }
 }

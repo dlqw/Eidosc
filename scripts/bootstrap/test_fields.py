@@ -212,7 +212,9 @@ fieldProbe :: () {
     pass := Expand.Active(Expand.Engine(Names.Index(Dict.empty(), Dict.empty(), Dict.empty()), Ir.Module(world, Dict.empty()), world), Expand.empty(), 3);
     env := Dict.insert(Dict.empty(), "local", Typing.Mono(Ty.Name("bool")));
     vars := Dict.insert(Dict.empty(), "t", Ty.Name("i32"));
-    scope := Typing.Scope(world, decl, env, vars, Ty.Name("bool"), true, Expand.Inactive);
+    definition := Typed.make(decl, Library.node(decl), Ty.Name("bool"), [], []);
+    definitions := Dict.insert(Dict.empty(), "item", definition);
+    scope := Typing.Scope(world, decl, env, vars, Ty.Name("bool"), true, Expand.Inactive, definitions);
     updated := Typing.staged(pass, scope);
     body := Ir.Body((), 11, Ty.Hole, 42, Ty.Hole, [], [], Set.empty(), Set.empty(), []);
     block := Ir.Block([], [], [], Ir.Fail);
@@ -223,7 +225,7 @@ fieldProbe :: () {
     (
         Ir.start(body), Ir.arity(body), Ir.start(swapped), Ir.arity(swapped),
         Project.protected(project), Project.protected(wrong), Project.files(project) == [unit],
-        updated == Typing.Scope(world,decl,env,vars,Ty.Name("bool"),true,pass),
+        updated == Typing.Scope(world,decl,env,vars,Ty.Name("bool"),true,pass,definitions),
         Typing.stage(scope) == Expand.Inactive,
         changed == Ir.Body((), 11, Ty.Hole, 42, Ty.Hole, [Ty.Name("i32")], [block], Set.empty(), Set.empty(), []),
         Ir.types(body) == [] && Ir.blocks(body) == []

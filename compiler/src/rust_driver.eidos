@@ -112,6 +112,9 @@ validate :: Text -> Dict.Map(Text, Text) -> bool -> Array(Text) -> Array(Text) -
             "--specialization-budget"
         ];
         match {
+            (_) if (flags.contains("--entry-only") && format != "exe") => invalid(
+                "--entry-only requires an executable"
+            ),
             (_) if (Dict.contains(flags, "--vector-report")) => invalid(
                 "--vector-report requires build, run or emit with the LLVM backend"
             ),
@@ -188,7 +191,12 @@ pub command :: bool -> Text -> Dict.Map(Text, Text) -> Array(Text) -> Array(Text
             (true) => Ok(()),
             (false) => mapError(Driver.Failure(1), Build.protect(project, dest, false)),
         }(run)?;
-        unit := RustUnit.compile(m, key, explicit || format == "exe")?;
+        unit := RustUnit.compile(
+            m,
+            key,
+            explicit || format == "exe",
+            flags.contains("--entry-only")
+        )?;
         status := match {
             ("rust", (text, _, _)) => {
                 mapError(Driver.Failure(1), AtomicFile.write(dest, Text.bytes(text)))?;

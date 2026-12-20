@@ -16,6 +16,7 @@ spec :: () -> Array((Text, Text)) {
         ("--link", "FILE"),
         ("--sanitize", "address|thread"),
         ("--entry", "NAME"),
+        ("--entry-only", ""),
         ("--specialization-budget", "N"),
         ("--cache-dir", "DIRECTORY"),
         ("--locked", ""),
@@ -200,6 +201,9 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 (Some(name)) => Ok(Targets.isBare(Targets.parse(name)?)),
             }(Dict.get(flags, "--target"))?;
             match {
+                (_) if (flags.contains("--entry-only") && format != Toolchain.Executable) => Err(
+                    bad("--entry-only requires an executable")
+                ),
                 (_) if (flags.contains("--native") && flags.contains("--target")) => Err(
                     bad("--native and --target cannot be combined")
                 ),
@@ -274,6 +278,7 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
             }(Targets.isBare(target))?;
             mode := match {
                 (Toolchain.RuntimeObject) => Native.RuntimeImage,
+                (Toolchain.Executable) if (flags.contains("--entry-only")) => Native.EntryOnly,
                 (Toolchain.Executable) => Native.Program,
                 (_) if (free) => Native.Free,
                 (_) => Native.Module,

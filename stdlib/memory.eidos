@@ -1,5 +1,10 @@
 Memory :: module {
-    scoped :: usize -> u32 -> (Block ->{e} a) ->{IO, ..e} Option(a) {
+    // The target is a static C ABI wrapper, never a capturing closure.
+    // Only the unsafe OS binding may erase the checked Eidos signature.
+    pub functionValue :: FunctionAddress(f) -> usize {
+        (CodePointer(p)) => p,
+    }
+    scoped :: usize -> u32 -> (Block ->{e} a) ->{IO.Memory, ..e} Option(a) {
         (size, pages, body) => match {
             (0) => None,
             (base) => {
@@ -9,34 +14,34 @@ Memory :: module {
             },
         }(unsafe { rawReserve(size, pages) }),
     }
-    pub withBuffer :: usize -> (Block ->{e} a) ->{IO, ..e} Option(a) {
+    pub withBuffer :: usize -> (Block ->{e} a) ->{IO.Memory, ..e} Option(a) {
         (size, body) => scoped(size, 0, body),
     }
-    pub withPages :: usize -> (Block ->{e} a) ->{IO, ..e} Option(a) {
+    pub withPages :: usize -> (Block ->{e} a) ->{IO.Memory, ..e} Option(a) {
         (size, body) => scoped(size, 1, body),
     }
-    pub blockRead8 :: Block -> usize ->{IO} Option(u8) {
+    pub blockRead8 :: Block -> usize ->{IO.Memory} Option(u8) {
         (Owned(address), delta) => read8(address, delta),
     }
-    pub blockWrite8 :: Block -> usize -> u8 ->{IO} bool {
+    pub blockWrite8 :: Block -> usize -> u8 ->{IO.Memory} bool {
         (Owned(address), delta, value) => write8(address, delta, value),
     }
-    pub blockRead16 :: Block -> usize ->{IO} Option(u16) {
+    pub blockRead16 :: Block -> usize ->{IO.Memory} Option(u16) {
         (Owned(address), delta) => read16(address, delta),
     }
-    pub blockWrite16 :: Block -> usize -> u16 ->{IO} bool {
+    pub blockWrite16 :: Block -> usize -> u16 ->{IO.Memory} bool {
         (Owned(address), delta, value) => write16(address, delta, value),
     }
-    pub blockRead32 :: Block -> usize ->{IO} Option(u32) {
+    pub blockRead32 :: Block -> usize ->{IO.Memory} Option(u32) {
         (Owned(address), delta) => read32(address, delta),
     }
-    pub blockWrite32 :: Block -> usize -> u32 ->{IO} bool {
+    pub blockWrite32 :: Block -> usize -> u32 ->{IO.Memory} bool {
         (Owned(address), delta, value) => write32(address, delta, value),
     }
-    pub blockRead64 :: Block -> usize ->{IO} Option(u64) {
+    pub blockRead64 :: Block -> usize ->{IO.Memory} Option(u64) {
         (Owned(address), delta) => read64(address, delta),
     }
-    pub blockWrite64 :: Block -> usize -> u64 ->{IO} bool {
+    pub blockWrite64 :: Block -> usize -> u64 ->{IO.Memory} bool {
         (Owned(address), delta, value) => write64(address, delta, value),
     }
     pub withView :: usize -> usize -> (View ->{e} a) ->{e} Option(a) {
@@ -45,16 +50,16 @@ Memory :: module {
             Some(body(Borrowed(address)))
         },
     }
-    pub viewRead8 :: View -> usize ->{IO} Option(u8) {
+    pub viewRead8 :: View -> usize ->{IO.Memory} Option(u8) {
         (Borrowed(address), delta) => read8(address, delta),
     }
-    pub viewRead16 :: View -> usize ->{IO} Option(u16) {
+    pub viewRead16 :: View -> usize ->{IO.Memory} Option(u16) {
         (Borrowed(address), delta) => read16(address, delta),
     }
-    pub viewRead32 :: View -> usize ->{IO} Option(u32) {
+    pub viewRead32 :: View -> usize ->{IO.Memory} Option(u32) {
         (Borrowed(address), delta) => read32(address, delta),
     }
-    pub viewRead64 :: View -> usize ->{IO} Option(u64) {
+    pub viewRead64 :: View -> usize ->{IO.Memory} Option(u64) {
         (Borrowed(address), delta) => read64(address, delta),
     }
     // The unsafe caller guarantees a live, exclusively managed RAM range.
@@ -82,13 +87,13 @@ Memory :: module {
         ) => Some(base + delta),
         (_, _, _) => None,
     }
-    pub read8 :: Address -> usize ->{IO} Option(u8) {
+    pub read8 :: Address -> usize ->{IO.Memory} Option(u8) {
         (region, delta) => match {
             (Some(p)) => Some(unsafe { rawRead8(p) }),
             (None) => None,
         }(access(region, delta, 1)),
     }
-    pub write8 :: Address -> usize -> u8 ->{IO} bool {
+    pub write8 :: Address -> usize -> u8 ->{IO.Memory} bool {
         (region, delta, word) => match {
             (Some(p)) => {
                 _ := unsafe { rawWrite8(p, word) };
@@ -97,13 +102,13 @@ Memory :: module {
             (None) => false,
         }(access(region, delta, 1)),
     }
-    pub read16 :: Address -> usize ->{IO} Option(u16) {
+    pub read16 :: Address -> usize ->{IO.Memory} Option(u16) {
         (region, delta) => match {
             (Some(p)) => Some(unsafe { rawRead16(p) }),
             (None) => None,
         }(access(region, delta, 2)),
     }
-    pub write16 :: Address -> usize -> u16 ->{IO} bool {
+    pub write16 :: Address -> usize -> u16 ->{IO.Memory} bool {
         (region, delta, word) => match {
             (Some(p)) => {
                 _ := unsafe { rawWrite16(p, word) };
@@ -112,13 +117,13 @@ Memory :: module {
             (None) => false,
         }(access(region, delta, 2)),
     }
-    pub read32 :: Address -> usize ->{IO} Option(u32) {
+    pub read32 :: Address -> usize ->{IO.Memory} Option(u32) {
         (region, delta) => match {
             (Some(p)) => Some(unsafe { rawRead32(p) }),
             (None) => None,
         }(access(region, delta, 4)),
     }
-    pub write32 :: Address -> usize -> u32 ->{IO} bool {
+    pub write32 :: Address -> usize -> u32 ->{IO.Memory} bool {
         (region, delta, word) => match {
             (Some(p)) => {
                 _ := unsafe { rawWrite32(p, word) };
@@ -127,13 +132,13 @@ Memory :: module {
             (None) => false,
         }(access(region, delta, 4)),
     }
-    pub read64 :: Address -> usize ->{IO} Option(u64) {
+    pub read64 :: Address -> usize ->{IO.Memory} Option(u64) {
         (region, delta) => match {
             (Some(p)) => Some(unsafe { rawRead64(p) }),
             (None) => None,
         }(access(region, delta, 8)),
     }
-    pub write64 :: Address -> usize -> u64 ->{IO} bool {
+    pub write64 :: Address -> usize -> u64 ->{IO.Memory} bool {
         (region, delta, word) => match {
             (Some(p)) => {
                 _ := unsafe { rawWrite64(p, word) };

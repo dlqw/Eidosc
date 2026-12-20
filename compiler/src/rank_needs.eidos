@@ -81,19 +81,67 @@ pub aggregate :: Ir.Op -> bool {
     (_) => false,
 }
 
-demand :: bool -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.Error, Needs) {
-    (compact, b, needs, Ir.Instruction(at, d, op, args, _)) => {
+// A local scheme can be used only inside a lifted body, or instantiated
+// both here and there. Collect the child's requests by capture position,
+// never by matching variable numbers from independently freshened bodies.
+captures :: bool -> Ir.Module -> Ir.Body -> Text -> Array(Ir.Operand) -> Needs -> Ty.Type -> Result(
+    Ir.Error,
+    Needs
+) {
+    (compact, m, b, key, args, needs, sig) => {
+        raw := Option.toResult(Ir.bad(b, "missing lifted body"), Dict.get(Ir.bodies(m), key))?;
+        params := Ir.params(Ir.block(raw, 0));
+        actual := map(v => Ir.ty(b, Ir.reg(v)), Array.take(size(params) - Ir.arity(raw), args));
+        child := Specialize.body(m, raw, sig, actual)?;
+        nested := analyze(compact, m, child, shared(needs), [])?;
+        Ok(
+            fold(
+                match {
+                    (acc, (t, r)) => match {
+                        (Some(xs)) => request(acc, t, xs),
+                        (None) => acc,
+                    }(get(nested, Ir.ty(child, r))),
+                },
+                needs,
+                Array.zip(actual, params)
+            )
+        )
+    },
+}
+
+pub localScheme :: Ir.Body -> Ir.Operand -> bool {
+    (b, v) => Ir.schemes(b).contains(Ir.reg(v)) && open(Ir.ty(b, Ir.reg(v))),
+}
+
+demand :: bool -> Ir.Module -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.Error, Needs) {
+    (compact, m, b, needs, Ir.Instruction(at, d, op, args, _)) => {
         t := Ir.ty(b, d);
         src := Ir.ty(b, Llvm.arg(args, 0));
         slots := filter(x => open(x) == false, entries(needs, t));
         match {
+            (Ir.Closure(key)) if (Array.any(localScheme(b), args)) => Array.tryFold(
+                captures(compact, m, b, key, args),
+                needs,
+                slots
+            ),
+            (Ir.Invoke(key, sig)) if (Array.any(localScheme(b), args)) => captures(
+                compact,
+                m,
+                b,
+                key,
+                args,
+                needs,
+                sig
+            ),
             (Ir.Instantiate) => Ok(request(needs, src, entries(needs, t))),
             (_) if (aggregate(op) && get(needs, t) != None) => Array.tryFold(
                 field(b, at, t, entries(needs, t)),
                 needs,
                 args
             ),
-            (Ir.Quantify) => Ok(request(needs, src, slots)),
+            // The consumer may have a wider effect bound than the supplied
+            // function. Specialize the producer at its own fixed rows.
+            (Ir.Quantify) => Ok(request(needs, src, map(Adapters.view(Ty.strip(src)), slots))),
             (Ir.Project(_, _)) if (open(src) && get(needs, t) != None) => Ok(
                 request(needs, src, Array.tryMap(parent(at, src, t), slots)?)
             ),
@@ -102,7 +150,7 @@ demand :: bool -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.Error, Needs) 
                 needs,
                 args
             ),
-            (Ir.Widen) if (open(src)) => Ok(request(needs, src, slots)),
+            (Ir.Widen) if (open(src)) => Ok(request(needs, src, map(Adapters.view(src), slots))),
             (Ir.Apply) if (open(src) && open(t)) => {
                 parents := match {
                     (Some(entry)) if (compact && get(needs, t) != None) => Ok([entry]),
@@ -115,18 +163,31 @@ demand :: bool -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.Error, Needs) 
     },
 }
 
-scan :: bool -> Ir.Body -> Needs -> usize -> Result(Ir.Error, Needs) {
-    (compact, b, needs, i) => Array.tryFold(
-        demand(compact, b),
+scan :: bool -> Ir.Module -> Ir.Body -> Needs -> usize -> Result(Ir.Error, Needs) {
+    (compact, m, b, needs, i) => Array.tryFold(
+        demand(compact, m, b),
         needs,
         reverse(Ir.code(Ir.block(b, i)))
     ),
 }
 
-pub analyze :: bool -> Ir.Body -> Adapters.Table -> Result(Ir.Error, Needs) {
-    (compact, b, table) => Array.tryFold(
-        scan(compact, b),
-        Needs(table, Adapters.empty()),
-        reverse(Flow.order(b)?)
-    ),
+pub analyze :: bool -> Ir.Module -> Ir.Body -> Adapters.Table -> Array(Ty.Type) -> Result(
+    Ir.Error,
+    Needs
+) {
+    (compact, m, b, table, env) => {
+        // Seed the exact slot order of the enclosing frame, even if the
+        // child reads just one of several specializations.
+        initial := fold(
+            match {
+                (acc, (r, t)) => match {
+                    (Some(xs)) => request(acc, Ir.ty(b, r), xs),
+                    (None) => acc,
+                }(Adapters.fields(t)),
+            },
+            Needs(table, Adapters.empty()),
+            Array.zip(Ir.params(Ir.block(b, 0)), env)
+        );
+        Array.tryFold(scan(compact, m, b), initial, reverse(Flow.order(b)?))
+    },
 }

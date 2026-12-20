@@ -1,4 +1,4 @@
-"""Regression cases for the three accepted syntax proposals."""
+"""Regression cases for Eidos 1.3 syntax."""
 import argparse
 import json
 import os
@@ -10,6 +10,14 @@ import unittest
 
 import test_maintenance
 from test_maintenance import ROOT, rpc
+
+
+def language_examples():
+    text = (ROOT / "design/experience/language-1.3.md").read_text(encoding="utf8")
+    blocks = re.findall(r'<a id="([a-z0-9-]+)"></a>\s+```eidos\n(.*?)\n```', text, re.S)
+    if len(dict(blocks)) != len(blocks) or len(blocks) != text.count("```eidos\n"):
+        raise ValueError("Every runnable example must have a unique anchor")
+    return dict(blocks)
 
 
 class Language13(unittest.TestCase):
@@ -26,19 +34,22 @@ class Language13(unittest.TestCase):
         self.assertEqual(self.invoke("interpret", self.source_text(source), "--offline"),
                          (expected + "\n", ""))
 
-    def test_proposal_examples(self):
-        docs = ROOT / "design/proposals/1.3"
-        for name, results in {
-            "type-aliases": ["(Ok((42, 1)), Ok((true, 2)))"] * 2,
-            "interpolation": ['"SALT PIER  HULL 3/5"'] * 2,
-            "or-patterns": ["(42, 42, 9, 9)", "(42, 42, 9, 9)", "(1, 2, 0)", "2"],
-        }.items():
-            doc = (docs / f"{name}.md").read_text(encoding="utf8")
-            samples = re.findall(r"```eidos\n(.*?)\n```", doc, re.S)
-            self.assertEqual(len(samples), len(results))
-            for index, (sample, expected) in enumerate(zip(samples, results)):
-                with self.subTest(proposal=name, example=index):
-                    self.evaluate(sample, expected)
+    def test_language_examples(self):
+        samples = language_examples()
+        expected = {
+            "expanded": "(Ok((42, 1)), Ok((true, 2)))",
+            "aliased": "(Ok((42, 1)), Ok((true, 2)))",
+            "concat": '"SALT PIER  HULL 3/5"',
+            "interpolate": '"SALT PIER  HULL 3/5"',
+            "separate": "(42, 42, 9, 9)",
+            "combined": "(42, 42, 9, 9)",
+            "binding": "(1, 2, 0)",
+            "guard": "2",
+        }
+        self.assertEqual(set(samples), set(expected) | {"accessors", "named-fields", "field-order"})
+        for name, output in expected.items():
+            with self.subTest(example=name):
+                self.evaluate(samples[name], output)
 
     def test_execution(self):
         fixture = ROOT / "tests/fixtures/language_13.eidos"

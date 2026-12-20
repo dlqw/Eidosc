@@ -1,4 +1,4 @@
-# 如何使用 eidosc 1.3.1
+# 如何使用 eidosc 1.4.0
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
@@ -22,15 +22,14 @@
 
 ## 我们怎样用 Eidos 重建编译器
 
-下文的直接重建命令会使用 1.3 工具包。如果我们正在使用 1.2 工具包，就需要在 Windows x64 上从源码仓库运行下面的命令。我们会把 `$sdk` 设为旧工具包的根目录，并且把 `$out` 设为尚未创建的输出目录。因为 1.2 的编译器还不能生成文件元数据查询，所以脚本会先构建[支持这两项操作的过渡版本](https://github.com/dlqw/Eidosc/commit/4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330)，再编译使用这些接口的解释器。
+我们使用 1.3.1 工具包时，需要先在 Windows x64 上运行[隔离自举脚本](../scripts/bootstrap/selfhost.py)。我们将把 `$sdk` 设为已解压的工具包目录，再把 `$out` 设为尚未创建的输出目录。脚本会先用旧标准库构建过渡编译器。随后，过渡编译器会读取 1.4.0 的内建表和标准库，并且会为各个目标重新构建运行时。如果我们已经使用了 1.4.0 工具包，就可以直接执行后面的重建命令。
 
 ```powershell
-git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 ```
 
 
-如果我们已经取得了独立的 Eidos 编译器，就可以从源码构建对应目标的运行时，再用新对象链接[下一代编译器](../compiler/Eidos.toml)。我们可以在工具包的根目录中运行 `bin/eidosc`。如果我们要在其他目录中使用编译器，就要把 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT` 都设为工具包根目录的绝对路径。
+如果我们已经取得了独立的 Eidos 编译器，就可以从源码构建对应目标的运行时，再用新对象链接[下一代编译器](../compiler/Eidos.toml)。我们可以在工具包的根目录中运行 `bin/eidosc`。如果我们要在其他目录中使用编译器，就要把 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT` 都设为工具包根目录的绝对路径。编译器会从 `EIDOS_SYSROOT` 读取标准库、LLVM 片段和 Rust 运行时源码。工具包已经包含了 `--emit rust` 所需的源码模板。如果我们要执行生成的 Rust 程序，我们还需要安装 `rustc`。
 
 我们在 Windows x64 上重建[运行时](../runtime/native/win64/Eidos.toml)和编译器时，会先把 `$seed` 设为独立编译器的完整路径，再把 `$out` 设为新的输出目录。下面的命令会在源码仓库的根目录中执行。系统的搜索路径中需要有 `opt`、`llc` 和 `lld-link`，并且 `LIB` 需要包含 Windows SDK 的系统导入库目录。
 
@@ -252,6 +251,29 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 
 `--emit obj` 和 `--emit lib` 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 `--entry` 时，编译器还会生成程序入口。[交叉编译教程](cross-linux.md)已经给出了独立链接的示例。如果目标没有操作系统，我们可以按照[宿主接口说明](freestanding.md)提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 `@export` 和 `pub`，结构体需要使用 `@repr(C)`。普通的 `pub` 函数没有承诺 C 调用约定。对于没有 `main` 的源文件，`rust`、`llvm` 和 `asm` 也可以直接输出库代码。
 
+## 应用程序怎样选择链接范围
+
+开发者可以运行 `eidosc build app --standalone --entry-only`，让编译器从程序入口、显式导出和需要检查的 `@requireSimd` 函数开始确定依赖。开发者可以同时使用 `--entry NAME` 指定入口。默认构建仍会保留公开的非泛型函数。因为库的调用方可能来自其他项目，所以编译器只会对可执行程序接受 `--entry-only`。如果入口调用了图形接口，开发者仍然需要链接相应的库。
+
+当多个模块引用同名的外部 C 函数时，LLVM 后端会按目标平台的调用约定、参数和返回值的 ABI 分类合并相容的声明。如果声明不相容，诊断会列出符号和两个源文件中的位置。重复定义和保留符号冲突仍然会被拒绝。
+
+## 应用程序怎样引用原生回调
+
+在 LLVM 后端中，开发者可以为同一模块内具有具体签名的 `@export` 函数声明私有地址函数。编译器会检查参数、返回值和效应，并且会引用导出的 C 包装函数。[窗口测试](../tests/fixtures/grafo_window.eidos)已经演示了窗口类的注册、消息处理和注销。
+
+```eidos
+@export pub step :: i32 -> i32 { (x) => x + 1 }
+@callbackAddress(step)
+address :: () ->{IO} Memory.FunctionAddress(i32 -> i32);
+@utf16z("Example")
+name :: () ->{IO} usize;
+main :: () => unsafe { (Memory.functionValue(address()) != 0, name() != 0) };
+```
+
+地址声明不能引用捕获局部变量的闭包或泛型函数。`@utf8z` 和 `@utf16z` 会生成以零结尾的只读数据。调用者只能在 `unsafe` 中获取这些地址，并且不能写入或释放字符串。地址只会在所属模块保持加载期间有效。调用者应当先注销回调，等所有调用返回后再卸载模块。原始符号地址 `@linkAddress` 和静态存储 `@storage` 仍然需要 `--freestanding`。
+
+Windows 上的 LLVM 程序会先在内存中格式化每次输出，再将完整的字节序列写入标准输出。运行时会在短写后继续写入剩余的字节。需要检测输出失败的调用者可以检查 `Console.writeBytes` 返回的布尔值。
+
 ## 怎样构建独立程序
 
 在独立和裸机模式下，[LLVM 后端](../src/llvm/division.rs)会为浮点取余生成内部函数。因为目标平台上的 LLVM 可能会把取余指令转换为对 `fmod` 或 `fmodf` 的调用，所以内部函数会直接计算每个标量或向量元素的余数。[独立程序测试](../tests/standalone.rs)会将极小值、负零、无穷大和无效输入的结果与解释器进行比较，并且会检查可执行文件的导入项。
@@ -361,6 +383,7 @@ let unit = program.compile_llvm(Some("main"), None)?;
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v
 python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
@@ -370,12 +393,13 @@ python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 
 当我们传入 `--compiler` 时，[源码统计脚本](../scripts/bootstrap/measure_source.py)会调用解析器。脚本会把以小写名称为直接调用目标的普通调用计入 `named_calls`，其中带模块前缀的调用会被计入 `qualified_calls`。脚本会把前缀及其末尾的点号计入 `prefix_chars`，并且会把链式调用、导入声明和导入中的非空白字符分别计入 `method_calls`、`imports` 和 `import_chars`。这些数字会反映源码中的写法，无法直接说明运行时的性能。
 
-如果我们从尚未支持这两项语法的工具包开始重建，就需要先获取包含两个过渡版本的提交。随后，我们会在新的输出目录中先依次构建这两个版本，再构建支持文件元数据的过渡版本。
+如果我们从 1.1 的工具包开始重建，我们将会先获取下列提交，然后在新目录里依次构建各个过渡版本。如果工具包已经支持了选择性导入，我们就可以跳过第一个版本。如果我们从 1.2 开始重建，我们只需要保留文件元数据和 1.3.1 的两个过渡版本。如果我们使用了 1.3.1 的工具包，脚本将会自动构建支持新效应语法的过渡版本。
 
 ```powershell
 git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
 git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+git fetch origin 698ad4158c68c4a6cb0a4dde029f5a2a879d5cc5
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 --bridge 698ad4158c68c4a6cb0a4dde029f5a2a879d5cc5 $sdk $out
 ```
 
 ### 我们怎样复测已弃用的 Rust 实现
@@ -426,7 +450,9 @@ equalArrays :: Array(a) -> Array(a) -> bool where StructuralEq(a) { (xs,ys) => s
 
 ## 多个回调怎样共享效果行
 
-[调用检查器](../src/effects/application.rs)会先收集同一次应用中各个回调的效果，再确定签名中共享的效果行。下面的程序会把 `inc` 和 `trace` 按照不同的顺序传给 `combine`。
+在 1.4.0 中，`eidosc infer` 会按名称排序并显示[效应成员](api.md#开发者怎样阅读输入输出接口的签名)。语言服务器会在效应行的 `IO.` 后面提供补全。如果函数超过了允许的效应，`E304` 会指出引入效应的调用。支持相关位置的编辑器还会显示声明和回调。如果函数体把任意行变量限制成了固定效应，`E303` 会提示作者检查泛型签名。因为编译器需要配套的内建表和标准库，所以更换版本时，我们需要同时更新 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT`，并且重新启动语言服务器。
+
+[调用检查器](../compiler/src/application.eidos)会先收集同一次应用中各个回调的效果，再确定签名中共享的效果行。下面的程序会把 `inc` 和 `trace` 按照不同的顺序传给 `combine`。
 
 ```text
 combine :: (i32 ->{e} i32) -> (i32 ->{e} i32) -> i32 ->{e} i32 {
@@ -441,8 +467,8 @@ main :: () {
 }
 ```
 
-因为创建 `first` 和 `second` 时还没有提供全部实参，所以这两个操作都不会执行 `combine` 的函数体。程序会先记录 `0`。随后，第一次完整调用会记录 `1`，第二次完整调用会记录 `3`，最后程序会返回 `(2, 3)`。两次调用都需要 `IO` 效果。
+因为创建 `first` 和 `second` 时还没有提供全部实参，所以这两个操作都不会执行 `combine` 的函数体。程序会先记录 `0`。随后，第一次完整调用会记录 `1`，第二次完整调用会记录 `3`，最后程序会返回 `(2, 3)`。两次调用都会产生 `IO.ConsoleWrite` 效应。
 
-说到返回函数的模式分支，[类型检查器](../src/effects/join.rs)会保留所有分支可能产生的效果。如果返回的函数还会接收一个回调，那么该回调必须能被每个分支接受。例如，一个分支要求纯回调，另一个分支允许回调执行 `IO`，所以调用者只能传入纯回调。数组元素和 `orelse` 两侧的函数值也会按照这条规则确定共同的函数类型。
+说到返回函数的模式分支，[类型检查器](../compiler/src/join.eidos)会保留所有分支可能产生的效果。如果返回的函数还会接收一个回调，那么该回调必须能被每个分支接受。例如，一个分支要求纯回调，另一个分支允许回调执行 `IO`，所以调用者只能传入纯回调。数组元素和 `orelse` 两侧的函数值也会按照这条规则确定共同的函数类型。
 
 至于嵌套的 `forall`，[特化测试](../tests/specialization.rs)已经覆盖了内外层量化参数同名的情况。当部分应用的结果被用于不同类型时，[原生后端](../src/llvm/partial.rs)会在对应的应用步骤建立调用表。因为剩余参数尚未提供，所以程序会保留已经求值的实参，并且会等到最后一个参数到达后再执行函数体。

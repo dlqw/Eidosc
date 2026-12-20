@@ -27,9 +27,10 @@ class NamedFields(unittest.TestCase):
                 self.assertEqual(self.invoke("run", project, "--backend", backend, "--offline",
                                              "--no-cache", *flags), expected)
 
-    def test_proposal_and_evolution(self):
-        doc = (ROOT / "design/proposals/1.3/fields.md").read_text(encoding="utf8")
-        before, after, experiment, _ = re.findall(r"```eidos\n(.*?)\n```", doc, re.S)
+    def test_examples_and_evolution(self):
+        samples = test_language_13.language_examples()
+        before, after = samples["accessors"], samples["named-fields"]
+        experiment = samples["field-order"]
         self.evaluate(before, "(50, 150, 5)")
         self.evaluate(after, "(50, 150, 5)")
         changed = after.replace("hull: i32, shield: i32", "shield: i32, lives: i32, hull: i32")

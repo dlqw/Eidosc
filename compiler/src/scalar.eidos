@@ -152,7 +152,28 @@ bitwise :: Text -> Ty.Type -> Value.Data -> Value.Data -> Value.Data {
     },
 }
 
+// Reuse the exact decimal-to-binary32 reader, never an intermediate f64.
+// It rejects infinities in literals, but integer conversion overflows to
+// signed infinity at the midpoint beyond the last finite value.
+toSingle :: Value.Data -> Result(Text, Value.Data) {
+    (value) => {
+        n := Value.integer(value);
+        text := BigInt.toText(n);
+        t := Ty.Name("f32");
+        match {
+            (true) => Value.literal(text, t),
+            (false) if (BigInt.compare(n, BigInt.zero()) < 0) => Value.literal("-inf", t),
+            (false) => Value.literal("inf", t),
+        }(Numbers.valid(text, t))
+    },
+}
+
 integer :: Text -> Ty.Type -> Ty.Type -> Value.Data -> Value.Data -> Result(Text, Value.Data) {
+    ("Int.toF32", _, _, a, _) => toSingle(a),
+    ("Int.toF32Vector", _, _, a, _) => Result.map(
+        Value.Vector,
+        Array.tryMap(toSingle, Value.fields(a))
+    ),
     ("Int.width", input, _, _, _) => Ok(Value.Small(Int.wrapCast(Integers.width(input)))),
     ("Int.minValue", _, t, _, _) => {
         (lo, _) := Integers.bounds(t);

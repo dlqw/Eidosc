@@ -106,6 +106,30 @@ row :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => Ok((make(Tree.Effects, p, p, "", []), p)),
 }
 
+effectName :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (start) => {
+        (id, after) := Tree.identifier(start)?;
+        match (peek(after)) {
+            (".") if (value(id) != "IO") => Err(Tree.Fault(
+                Tree.at(start), "E304", "only IO can qualify an effect label"
+            )),
+            (".") => {
+                pos := advance(after);
+                (part, rest) := Tree.identifier(pos)?;
+                key := value(part);
+                match (contains(key, EffectLabels.members()), peek(rest)) {
+                    (_, ".") => Err(Tree.Fault(Tree.at(rest), "E304", "expected one member after IO")),
+                    (false, _) => Err(Tree.Fault(
+                        Tree.at(pos), "E304", EffectLabels.unknown(key)
+                    )),
+                    (true, _) => Ok((make(Tree.Name, start, rest, Text.concat(["IO.", key]), []), rest)),
+                }
+            },
+            (_) => Ok((id, after)),
+        }
+    },
+}
+
 @tailrec
 labels :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> bool -> Result(
     Tree.Fault,
@@ -117,12 +141,12 @@ labels :: Tree.Cursor -> Tree.Cursor -> Array(Tree.Node) -> bool -> Result(
             (true) => advance(p),
             (false) => p,
         }(dots);
-        (id, after) := Tree.identifier(start)?;
+        (id, after) := effectName(start)?;
         name := value(id);
         tail := match {
             (true) if (dots == false && open == false) => Ok(false),
             (false) if (generic(name) && (dots || size(items) == 0)) => Ok(true),
-            (_) => Err(Tree.Fault(Tree.at(after), "E304", "expected an open row tail such as ..e")),
+            (_) => Err(Tree.Fault(Tree.at(start), "E304", "expected an open row tail such as ..e")),
         }(Tree.upper(name))?;
         item := match {
             (true) => make(Tree.Tail, p, after, name, []),

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -79,6 +80,18 @@ def guest(source, folder, regression, target, behavior):
     require_equal("complete Linux test suite", required, sorted(cases))
 
 
+def stage_rust_support(backend, out):
+    # The optional emitter inlines these source fragments. They belong to
+    # the SDK, never to the isolated self-hosting builds or their toolchain.
+    text = backend.read_text(encoding="utf8")
+    fragments = set(re.findall(r'"((?:src/(?:native/)?|runtime/)[a-zA-Z0-9_]+\.rs)"', text))
+    if not {"src/graph.rs", "src/native/runtime.rs", "runtime/integer.rs"} <= fragments:
+        raise ValueError("incomplete Rust runtime source list")
+    for name in sorted(fragments):
+        original = ROOT / name
+        require_equal("Rust fragment " + name, digest(original), digest(copy(original, out / name)))
+
+
 def stage(source, folders, target, out):
     out.mkdir()
     program = "eidosc.exe" if target == WINDOWS else "eidosc"
@@ -91,6 +104,7 @@ def stage(source, folders, target, out):
         if name.startswith(("stdlib/", "src/", "compiler/", "runtime/native/")):
             path = copy(source / "inputs" / name, out / name)
             require_equal("staged " + name, checksum, digest(path))
+    stage_rust_support(out / "compiler/src/rust_unit.eidos", out)
     for license_file in [ROOT / "LICENSE", *sorted((ROOT / "runtime").glob("*-LICENSE.txt"))]:
         copy(license_file, out / license_file.relative_to(ROOT))
     files = inventory(out)

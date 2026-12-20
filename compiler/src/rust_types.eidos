@@ -47,11 +47,19 @@ pub fixed :: Ty.Type -> bool {
     (t) => Constraints.integer(t) && Items.has(Integers.width(t), [8, 16, 32, 64, 128]) == false,
 }
 
+// Rust gives each generated struct a nominal identity. Widening a
+// quantified callback reuses the same ordered product of physical slots.
+// Keep named data, registered callbacks and dispatch keys distinct.
+layoutKey :: Ty.Type -> Text {
+    (t) if (Adapters.fields(t) != None) => Adapters.abi(t),
+    (t) => Adapters.key(t),
+}
+
 pub id :: Context -> Ty.Type -> Text {
     (Context(_, _, table, _), t) => match {
         (Some((label, _))) => label,
         (_) => "",
-    }(Dict.get(table, Adapters.key(t))),
+    }(Dict.get(table, layoutKey(t))),
 }
 
 pub entries :: Context -> Array((Text, Ty.Type)) {
@@ -190,7 +198,7 @@ discover :: Context -> Set.Set(Text) -> List(Ty.Type) -> Result(Ir.Error, Contex
         ctx := Context(p, storage, table, tags);
         t := physical(ctx, raw);
         Storage.check(0, t)?;
-        k := Adapters.key(t);
+        k := layoutKey(t);
         match {
             (true) => discover(ctx, seen, rest),
             (false) => {

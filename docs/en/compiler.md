@@ -1,4 +1,4 @@
-# The Eidos 1.3.1 compiler
+# The Eidos 1.4.0 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 
@@ -22,11 +22,10 @@ The program prints `(42, [3, 7], [42, 43, 44])`.
 
 ## Rebuild with Eidos
 
-Use the 1.3 SDK for the direct rebuild below. When starting with a 1.2 SDK, run the following commands instead. The [intermediate compiler](https://github.com/dlqw/Eidosc/commit/4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330) adds the two file metadata actions before the interpreter begins using them. Set `$sdk` to the unpacked SDK root and `$out` to a fresh output path. Run from the source checkout on Windows x64.
+For a 1.3.1 SDK, run the [isolated bootstrap script](../../scripts/bootstrap/selfhost.py) on Windows x64. Set `$sdk` to the unpacked SDK and `$out` to a new directory. The script first builds a transitional compiler using the verified old library. That compiler reads the new builtin table and standard library together and rebuilds the runtime for each target. With a 1.4.0 SDK you can use the direct rebuild commands below.
 
 ```powershell
-git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 ```
 
 
@@ -49,7 +48,7 @@ For Linux, use `ld.lld` and omit the `.exe` suffix. Use [linux-x64](../../runtim
 
 The [Windows](../../scripts/bootstrap/selfhost.py) and [Linux](../../scripts/bootstrap/linux.py) checks repeat the build in fresh environments. Only the compiler executable passes from one build to the next. Each generation rebuilds the runtime object from source. The checks compare the resulting binaries on the same platform and test diagnostics, inferred types, intermediate representations and program output. The [acceptance script](../../scripts/bootstrap/accept.py) verifies the three platforms' records and packages the standalone SDKs.
 
-To use the standalone SDK from a different directory, point both `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` at its root. The former locates the standard library and LLVM fragments. The latter locates `manifest.json` and the native runtime objects. The Cargo commands below build the original seed compiler.
+To use the standalone SDK from a different directory, point both `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` at its root. The former locates the standard library, LLVM fragments and Rust runtime sources. The self-hosted SDK includes the source templates for `--emit rust`. Running Rust output also requires `rustc`. The latter locates `manifest.json` and the native runtime objects. The Cargo commands below build the original seed compiler.
 
 ## Reproduce the deprecated Rust seed compiler
 
@@ -219,6 +218,29 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 
 `--emit obj` and `--emit lib` start at concrete public functions and functions requiring SIMD verification, then include reachable implementations. An explicit `--entry` also emits a program entry point. Provide external symbols during final linkage. On a freestanding target, provide the host services referenced by the emitted object. Export C functions with both `pub` and `@export`. Mark structures `@repr(C)`. Plain `pub` does not guarantee a C calling convention. The Rust, LLVM and assembly outputs also support libraries without `main`.
 
+## Limit the linked functions in an application
+
+Use `eidosc build app --standalone --entry-only` to start reachability at the entry point, explicit exports and functions requiring `@requireSimd` checks. Combine it with `--entry NAME` to select the entry. Default builds retain public monomorphic functions. Only executables accept the switch. Calling a graphics function still requires its libraries.
+
+The LLVM backend emits one declaration for compatible C imports sharing a link name. It checks the target calling convention and the ABI classification of arguments and results. Incompatible imports report the symbol and both source locations. Duplicate definitions and reserved symbol conflicts remain errors.
+
+## Native callbacks in applications
+
+With LLVM, declare a private address function for a monomorphic `@export` function in the same module. The compiler checks the arguments, result and effects, then takes the address of the C wrapper. The [window test](../../tests/fixtures/grafo_window.eidos) registers a window class, handles a message and unregisters the class.
+
+```eidos
+@export pub step :: i32 -> i32 { (x) => x + 1 }
+@callbackAddress(step)
+address :: () ->{IO} Memory.FunctionAddress(i32 -> i32);
+@utf16z("Example")
+name :: () ->{IO} usize;
+main :: () => unsafe { (Memory.functionValue(address()) != 0, name() != 0) };
+```
+
+The declaration cannot refer to a capturing closure or generic function. `@utf8z` and `@utf16z` create read-only, zero-terminated storage. Obtain these addresses inside `unsafe`. Never write to or free the strings. Addresses remain valid while their module stays loaded. Unregister callbacks and wait for pending calls before unloading. Raw `@linkAddress` and `@storage` declarations still require `--freestanding`.
+
+On Windows, LLVM applications format each output in memory and write the resulting bytes together. The runtime retries short writes. Check the Boolean result of `Console.writeBytes` when the caller needs to detect failure.
+
 ## Systems programming principles
 
 The compiler checks types, privileges and target support and selects instructions. Standard library and board modules encapsulate platform differences, native handles, raw addresses and resource lifetimes. Applications use typed Eidos functions. Drivers keep unsafe operations inside the implementation and expose any remaining safety requirements explicitly. The goal is to build operating systems and drivers without requiring C source or libc. Check the dependencies of each linked image.
@@ -355,17 +377,19 @@ Use a compiler rebuilt from the current sources. Keep `EIDOS_RUNTIME_ROOT` point
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v
 python -B scripts/bootstrap/measure_source.py --compiler $compiler
 python -B scripts/bootstrap/test_fields.py $compiler --samples 3
 ```
 
-Run `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` to verify block results, effects and diagnostics. A 1.1 SDK may need two successive upgrades. Fetch the intermediate commits and build them in order. Skip the first bridge if the SDK supports selective imports. With a 1.2 SDK skip both syntax bridges and retain the final metadata bridge. A 1.3 SDK needs no bridge.
+Run `python -B scripts/bootstrap/test_unit_statements.py $compiler -v` to verify block results, effects and diagnostics. A 1.1 SDK may need two successive upgrades. Fetch the intermediate commits and build them in order. Skip the first bridge if the SDK supports selective imports. With a 1.2 SDK skip both syntax bridges and keep the metadata and 1.3.1 revisions. With a 1.3.1 SDK the effect transition runs automatically.
 
 ```powershell
 git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
 git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+git fetch origin 698ad4158c68c4a6cb0a4dde029f5a2a879d5cc5
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 --bridge 698ad4158c68c4a6cb0a4dde029f5a2a879d5cc5 $sdk $out
 ```
 
 Each bridge uses its own compiler, runtime and library sources. The two final generations use the checkout under test.
@@ -420,7 +444,9 @@ Numbers, text and booleans support `Ordered`, which implies `Equatable`. Equalit
 
 ## Shared callback effects
 
-The [application checker](../../src/effects/application.rs) collects effects from all callbacks in an application before resolving their shared effect variable.
+In 1.4.0, `eidosc infer` sorts [IO members](api.md#reading-io-signatures) by name. The language server completes `IO.` inside an effect row. `E304` points to the call that exceeds the bound. Editors supporting related locations can also show declarations and callback arguments. `E303` reports a generic promise restricted by the implementation. When switching versions, update both `EIDOS_SYSROOT` and `EIDOS_RUNTIME_ROOT` and restart the language server to use the matching builtin table and library.
+
+The [application checker](../../compiler/src/application.eidos) collects effects from all callbacks in an application before resolving their shared effect variable.
 
 ```text
 combine :: (i32 ->{e} i32) -> (i32 ->{e} i32) -> i32 ->{e} i32 {
@@ -435,8 +461,8 @@ main :: () {
 }
 ```
 
-Creating `first` and `second` supplies too few arguments to run `combine`. The program logs `0`, then `1` and `3` on full application, and returns `(2, 3)`. Both complete calls require `IO`.
+Creating `first` and `second` supplies too few arguments to run `combine`. The program logs `0`, then `1` and `3` on full application, and returns `(2, 3)`. Both complete calls require `IO.ConsoleWrite`.
 
-When branches return functions, the [checker](../../src/effects/join.rs) retains every possible effect. A callback passed to the resulting function must satisfy every branch. If one branch requires a pure callback and the other allows `IO`, the caller must supply a pure callback. The same rule applies to arrays of functions and `orelse`.
+When branches return functions, the [checker](../../compiler/src/join.eidos) retains every possible effect. A callback passed to the resulting function must satisfy every branch. If one branch requires a pure callback and the other allows `IO`, the caller must supply a pure callback. The same rule applies to arrays of functions and `orelse`.
 
 [Specialization tests](../../tests/specialization.rs) cover nested `forall` binders that reuse a name.

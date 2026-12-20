@@ -205,11 +205,38 @@ fields :: LspAnalysis.View -> Context -> Dict.Map(Text, Text) -> Dict.Map(Text, 
     (_, _, out) => out,
 }
 
+@tailrec
+insideRow :: Array(Tree.Word) -> usize -> bool {
+    (_, 0) => false,
+    (words, i) => match (LspParse.get(words, i - 1)) {
+        ("{") => i >= 2 && LspParse.get(words, i - 2) == "->",
+        ("}") => false,
+        ("..") => false,
+        (";") => false,
+        (_) => insideRow(words, i - 1),
+    },
+}
+
+members :: Text -> Text {
+    (prefix) => {
+        options := fold(
+            fn(out, name) { add(prefix, out, name, 20, Some(concat(["IO.", name]))) },
+            Dict.empty(),
+            EffectLabels.members()
+        );
+        Rpc.array(Dict.values(options))
+    },
+}
+
 pub items :: LspSymbols.Index -> LspFile.File -> usize ->{IO} Text {
     (idx, file, at) => {
         (qualifier, prefix) := word(LspFile.doc(file), at);
         v := LspSymbols.view(idx);
+        words := LspFile.words(file);
+        i := LspParse.seek(words, at - byteLength(prefix));
         match {
+            (_) if (i >= 2 && LspParse.get(words, i - 1) == "." &&
+                LspParse.get(words, i - 2) == "IO" && insideRow(words, i - 2)) => members(prefix),
             (true) => match {
                 (Ok(recovered)) => complete(LspSymbols.build(recovered), file, at),
                 (_) => complete(idx, file, at),

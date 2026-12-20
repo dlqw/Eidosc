@@ -89,11 +89,11 @@ permission :: Context -> Tree.Node -> Text -> Result(Driver.Failure, ()) {
             foreign := form(target) == Tree.Foreign && origin(decl) == Library.User;
             restricted := any(
                 Catalog.has(target),
-                ["host", "storage", "linkAddress", "utf8z", "utf16z"]
+                ["host", "storage", "linkAddress", "callbackAddress", "utf8z", "utf16z"]
             );
             match {
                 (_) if (
-                    restricted || name == "Memory.withView" || name == "Memory.region" || name == "Memory.value" || (
+                    restricted || name == "Memory.withView" || name == "Memory.region" || name == "Memory.value" || name == "Memory.functionValue" || (
                         origin(decl) == Library.Builtin && privileged(name)
                     )
                 ) => Err(fault(d, node, "E401", Text.concat([name, " requires an unsafe block"]))),

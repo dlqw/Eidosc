@@ -608,8 +608,8 @@ function playground(en) {
     .map(({ file, title }) => `<option id="${file}" value="${file}">${esc(title[Number(en)])}</option>`)
     .join('')
   const description = t(
-    '代码会在当前浏览器中运行。文件、网络和本机接口需要本地编译器。',
-    'Code runs in this browser. Files, networking and native calls require the local compiler.',
+    '浏览器正在使用旧版解释器。开发者需要使用本地编译器才能访问文件、网络和本机接口。开发者需要使用 1.4.0 或后续版本才能检查 IO.Clock 等细分效应。',
+    'Code runs in this browser. Files, networking and native calls require the local compiler. The playground uses the older IO grammar. Use the local 1.4.0 SDK for effects such as IO.Clock.',
   )
   const body = `<main id="main" class="play">
     <div class="toolbar"><h1>Playground</h1>

@@ -173,18 +173,21 @@ entry :: RustTypes.Context -> Option(NativePlan.Instance) -> Result(Ir.Error, Te
     },
 }
 
-pub generate :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Text, Array(SimdSource.Need), bool)) {
-    (Ir.Module(w, bs), key, required) => {
+pub generate :: Ir.Module -> Text -> bool -> bool -> Result(
+    Ir.Error,
+    (Text, Array(SimdSource.Need), bool)
+) {
+    (Ir.Module(w, bs), key, required, entryOnly) => {
         // Rust's persistent graph uses the hosted Graph<T> representation.
         // Suppress only the private implementation injected for LLVM.
         m := Ir.Module(w, Dict.filter(fn(k, _) { startsWith("#graph.", k) == false }, bs));
         Shape.ensure(0, "host services require freestanding LLVM", isEmpty(LlvmHost.services(m)))?;
         (p, root) := match {
             (true) => {
-                (plan, instance) := NativePlan.mainEntry(m, key)?;
+                (plan, instance) := NativePlan.mainEntry(m, key, entryOnly)?;
                 Ok((plan, Some(instance)))
             },
-            (false) => Ok((NativePlan.exposed(m, NativePlan.exports(m))?, None)),
+            (false) => Ok((NativePlan.exposed(m, NativePlan.exports(m), false)?, None)),
         }(required || Dict.contains(bs, key))?;
         ctx := index(p)?;
         types := tryMap(RustData.declare(ctx), entries(ctx))?;
@@ -222,11 +225,11 @@ section :: Text -> Text -> Array(Text) -> (Text, Text, Array(Text)) ->{IO} Resul
     (_, _, parts, _) => Ok(parts),
 }
 
-pub compile :: Ir.Module -> Text -> bool ->{IO} Result(
+pub compile :: Ir.Module -> Text -> bool -> bool ->{IO} Result(
     Driver.Failure,
     (Text, Array(SimdSource.Need), bool)
 ) {
-    (m, key, required) => {
+    (m, key, required, entryOnly) => {
         (code, needs, executable) := Result.mapError(
             match {
                 (Ir.Invalid(at, message)) => Driver.Failure(
@@ -234,7 +237,7 @@ pub compile :: Ir.Module -> Text -> bool ->{IO} Result(
                     concat(["[E600] Rust code generation at ", show(at), ": ", message])
                 ),
             },
-            generate(m, key, required)
+            generate(m, key, required, entryOnly)
         )?;
         root := Targets.setting("EIDOS_SYSROOT", ".")?;
         header := "#![allow(dead_code,non_snake_case,non_camel_case_types,unused_variables,unused_parens,unused_mut,unreachable_code,unused_must_use,unused_imports,dropping_copy_types,unused_assignments,private_interfaces,unreachable_patterns,irrefutable_let_patterns)]\n";

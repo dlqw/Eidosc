@@ -59,6 +59,7 @@ def cases():
     fixtures = runpy.run_path(str(ROOT / "tests/cross_linux.py"))
     corpus = fixtures["CASES"]
     corpus["tests/fixtures/host_permissions"] = fixtures["PERMISSIONS"]
+    corpus["tests/fixtures/effects_14"] = '"ready"\n"event"\n2\n3\n[2, 3]'
     for name in VARIANTS:
         source = "tests/fixtures/" + name
         corpus[source + "_variant"] = corpus[source]

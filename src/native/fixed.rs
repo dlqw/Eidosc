@@ -26,6 +26,23 @@ impl<const N: usize, const B: usize, const S: bool> Fixed<N, B, S> {
     fn from_le_bytes(bytes: [u8; N]) -> Self {
         Self(bytes)
     }
+    fn to_f32(self) -> f32 {
+        let negative = S && self.0[(B - 1) / 8] & (1 << ((B - 1) % 8)) != 0;
+        let magnitude = if negative {
+            Self([0; N]).wrapping_sub(self)
+        } else {
+            self
+        };
+        // All magnitudes above u128::MAX also round to f32::INFINITY.
+        let (raw, _) = fixed_cast(
+            integer::Width { bits: B, signed: false },
+            &magnitude.0,
+            integer::Width { bits: 128, signed: false },
+            true,
+        );
+        let value = u128::from_le_bytes(raw) as f32;
+        if negative { -value } else { value }
+    }
     fn combine(mut self, rhs: Self, f: impl Fn(u8, u8) -> u8) -> Self {
         for (a, b) in self.0.iter_mut().zip(rhs.0) {
             *a = f(*a, b);

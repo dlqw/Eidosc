@@ -1,0 +1,123 @@
+// IO covers every qualified member and an opaque remainder. Keep the
+// remainder implicit: only a full IO label can satisfy an IO requirement.
+pub members :: () -> Array(Text) {
+    () => [
+        "Arguments",
+        "Clock",
+        "ConsoleRead",
+        "ConsoleWrite",
+        "Entropy",
+        "Environment",
+        "FileRead",
+        "FileWrite",
+        "Hardware",
+        "Memory",
+        "Network",
+        "Process",
+        "Shared",
+        "Sleep",
+        "Wait"
+    ],
+}
+
+pub member :: Text -> bool {
+    (name) => Text.startsWith("IO.", name),
+}
+
+pub canonical :: Array(Text) -> Array(Text) {
+    (labels) if (size(labels) < 2) => labels,
+    (labels) if (contains("IO", labels)) => Items.sortedUnique(filter(x => !member(x), labels)),
+    (labels) => Items.sortedUnique(labels),
+}
+
+pub covers :: Array(Text) -> Text -> bool {
+    (labels, x) => contains(x, labels) || (member(x) && contains("IO", labels)),
+}
+
+pub subset :: Array(Text) -> Array(Text) -> bool {
+    (xs, ys) => Items.subset(xs, ys) || (contains("IO", ys) && Array.all(covers(ys), xs)),
+}
+
+pub difference :: Array(Text) -> Array(Text) -> Array(Text) {
+    (xs, ys) if (contains("IO", ys)) => filter(x => !covers(ys, x), xs),
+    (xs, ys) => Items.diff(xs, ys),
+}
+
+pub meet :: Array(Text) -> Array(Text) -> Array(Text) {
+    (xs, ys) if (contains("IO", xs)) => filter(covers(xs), ys),
+    (xs, ys) if (contains("IO", ys)) => filter(covers(ys), xs),
+    (xs, ys) => Items.intersect(xs, ys),
+}
+
+// Only offer an unambiguous spelling fix. Bound the work on incomplete
+// editor input. A transposition costs two ordinary Levenshtein edits.
+smaller :: usize -> usize -> usize {
+    (x, y) if (x < y) => x,
+    (_, y) => y,
+}
+
+distance :: Array(u8) -> Text -> usize {
+    (input, memberName) => {
+        columns := Text.bytes(memberName);
+        initial := Items.indices(columns.append(0));
+        last := fold(
+            fn(previous, x) {
+                fold(
+                    match {
+                        (current, (j, y)) => {
+                            left := current.at(j) orelse 0;
+                            up := previous.at(j + 1) orelse 0;
+                            diagonal := previous.at(j) orelse 0;
+                            cost := match (x == y) {
+                                (true) => diagonal,
+                                (false) => diagonal + 1,
+                            };
+                            current.append(smaller(cost, smaller(left, up) + 1))
+                        },
+                    },
+                    [(previous.at(0) orelse 0) + 1],
+                    Items.indexed(columns)
+                )
+            },
+            initial,
+            input
+        );
+        last.at(size(columns)) orelse 3
+    },
+}
+
+pub suggest :: Text -> Option(Text) {
+    (key) if (Text.byteLength(key) > 18) => None,
+    (key) => {
+        bytes := Text.bytes(key);
+        scores := map(n => (distance(bytes, n), n), members());
+        closest := fold(
+            match {
+                (best, (n, _)) => smaller(best, n),
+            },
+            3,
+            scores
+        );
+        winners := Array.filterMap(
+            match {
+                ((n, name)) if (n == closest && n <= 2) => Some(name),
+                (_) => None,
+            },
+            scores
+        );
+        match (size(winners)) {
+            (1) => winners.at(0),
+            (_) => None,
+        }
+    },
+}
+
+pub unknown :: Text -> Text {
+    (key) => {
+        hint := match (suggest(key)) {
+            (Some(name)) => Text.concat([". Did you mean IO.", name, "?"]),
+            (None) => "",
+        };
+        Text.concat(["unknown IO effect ", key, hint])
+    },
+}

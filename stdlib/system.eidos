@@ -1,14 +1,14 @@
 Console :: module {
-    pub writeText :: Text ->{IO} bool {
+    pub writeText :: Text ->{IO.ConsoleWrite} bool {
         (text) => writeBytes(Text.bytes(text)),
     }
-    pub errorText :: Text ->{IO} bool {
+    pub errorText :: Text ->{IO.ConsoleWrite} bool {
         (text) => errorBytes(Text.bytes(text)),
     }
 }
 
 Directory :: module {
-    pub list :: Text ->{IO} Result(System.Error, Array(Text)) {
+    pub list :: Text ->{IO.FileRead} Result(System.Error, Array(Text)) {
         (path) => {
             names := readNames(path)?;
             match {
@@ -20,7 +20,7 @@ Directory :: module {
 }
 
 Env :: module {
-    pub lookup :: Text ->{IO} Result(System.Error, Option(Text)) {
+    pub lookup :: Text ->{IO.Environment} Result(System.Error, Option(Text)) {
         (name) => match {
             (Ok(value)) => Ok(Some(value)),
             (Err(System.NotFound)) => Ok(None),
@@ -38,7 +38,7 @@ Process :: module {
         (code) if (code < 0) => Signaled(Int.wrapCast(0 - code)),
         (code) => Exited(Int.wrapCast(code)),
     }
-    pub run :: Text -> Array(Text) ->{IO} Result(System.Error, Exit) {
+    pub run :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Exit) {
         (program, arguments) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
             Err(System.InvalidArgument),
         (program, arguments) => {
@@ -47,7 +47,7 @@ Process :: module {
         },
     }
     // stdout goes to a new file. The child inherits stdin and stderr.
-    pub runToFile :: Text -> Array(Text) -> Text ->{IO} Result(System.Error, Exit) {
+    pub runToFile :: Text -> Array(Text) -> Text ->{IO.FileWrite, IO.Process} Result(System.Error, Exit) {
         (_, _, path) if (path == "" || Text.contains("\0", path)) => Err(System.InvalidPath),
         (program, arguments, _) if (program == "" || Text.contains("\0", program) || Array.any(Text.contains("\0"), arguments)) =>
             Err(System.InvalidArgument),

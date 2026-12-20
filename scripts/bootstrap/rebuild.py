@@ -277,8 +277,14 @@ def behavior(run, expected):
     observed["type-error"] = diagnostic
     path = run.root / "fixtures/effect-error.eidos"
     error = run.call(["check", path, "--offline"], code=1)
-    message = (f"{path}:1:26 [E304] effects {{IO}} exceed pure function (no effects allowed) in f\n"
+    table = (run.root / "src/builtins.txt").read_text(encoding="utf8").splitlines()
+    precise = "trace: a ->{IO.ConsoleWrite} a" in table
+    label = "IO.ConsoleWrite" if precise else "IO"
+    note = ". IO.ConsoleWrite required by trace" if precise else ""
+    message = (f"{path}:1:26 [E304] effects {{{label}}} exceed pure function (no effects allowed) in f{note}\n"
                "f :: i32 -> i32 { (x) => trace(x) }\n                         ^~~~~~~~\n")
+    if precise:
+        message += f"  declared here: f pure function (no effects allowed) at {path}:1:6\n"
     if error["stdout"] or error["stderr"] != message:
         raise ValueError(f"incorrect effect error: {error}")
     error["stderr"] = error["stderr"].replace(str(path), path.name)

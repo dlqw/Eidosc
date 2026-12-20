@@ -28,7 +28,10 @@ struct Layout {
 }
 
 pub fn format_source(source: &str) -> Result<String> {
-    parse(source)?;
+    // The historical formatter can preserve the shared library syntax:
+    // it discards the validation AST and renders the original tokens.
+    // The projected rows never become checked user types.
+    parse_library(source)?;
     let mut parts = pieces(source)?;
     measure(&mut parts);
     let mut layout = Layout::default();
@@ -42,7 +45,7 @@ pub fn format_source(source: &str) -> Result<String> {
     {
         return Err(Error::new("E701", 0, "formatting changed source tokens"));
     }
-    parse(&formatted)?;
+    parse_library(&formatted)?;
     Ok(formatted)
 }
 fn pieces(source: &str) -> Result<Vec<Piece<'_>>> {

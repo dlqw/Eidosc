@@ -1,0 +1,304 @@
+use Tree.{form, value, parts, start, end};
+use Text.concat;
+
+// Follow only arrows crossed by actual applications. All indexes below
+// live for a single failing diagnostic and never affect normal inference.
+Step :: union { Step(Typed.Definition, Tree.Node, Array(Driver.Related), Array(Text)) }
+
+Proof :: union { Proof(Array(Driver.Related), Array(Text)) }
+
+source :: Library.Decl -> Source.Buffer {
+    (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => src,
+}
+
+related :: Library.Decl -> Tree.Node -> Text -> Driver.Related {
+    (d, node, msg) => {
+        src := source(d);
+        (line, col) := Source.position(src, start(node));
+        pos := concat([src.path, ":", show(line), ":", show(col)]);
+        Driver.Related(src.path, start(node) % 4294967296, end(node) % 4294967296, msg, pos)
+    },
+}
+
+signature :: Tree.Node -> Tree.Node {
+    (node) => Array.find(n => form(n) == Tree.Arrow || form(n) == Tree.Forall, parts(node)) orelse node,
+}
+
+has :: Text -> Ty.Type -> bool {
+    (label, t) => {
+        (labels, _) := Ty.effects(t);
+        contains(label, labels)
+    },
+}
+
+crosses :: Text -> usize -> Ty.Type -> bool {
+    (_, 0, _) => false,
+    (label, n, Ty.Arrow(_, e, out)) => has(label, e) || crosses(label, n - 1, out),
+    (label, n, Ty.Forall(_, t)) => crosses(label, n, t),
+    (_, _, _) => false,
+}
+
+application :: Typed.Definition -> Tree.Node -> (Ty.Type, usize) {
+    (def, node) if (form(node) == Tree.MethodCall) => (
+        Typed.typeOf(def, Typed.methodSite(node)),
+        size(parts(node))
+    ),
+    (def, node) if (form(node) == Tree.Call) => (
+        Typed.typeOf(def, Kind.child(node, 0)),
+        size(parts(node)) - 1
+    ),
+    (def, node) => {
+        ty := Typed.typeOf(def, node);
+        (ty, Ty.arity(ty))
+    },
+}
+
+callee :: Tree.Node -> Text {
+    (node) if (form(node) == Tree.Call) => callee(Kind.child(node, 0)),
+    (node) if (form(node) == Tree.Lambda) => "callback",
+    (node) if (value(node) == "") => "application",
+    (node) => value(node),
+}
+
+calls :: Text -> Typed.Definition -> Tree.Node -> Array(Tree.Node) {
+    (_, _, node) if (form(node) == Tree.Quote || form(node) == Tree.Lambda) => [],
+    (label, def, node) => {
+        children := Array.flatMap(calls(label, def), parts(node));
+        match (form(node)) {
+            (kind) if (kind == Tree.Call || kind == Tree.MethodCall) => {
+                (ty, n) := application(def, node);
+                match (crosses(label, n, ty)) {
+                    (true) => children.append(node),
+                    (false) => children,
+                }
+            },
+            (_) => children,
+        }
+    },
+}
+
+callback :: Text -> Typed.Definition -> Tree.Node -> bool {
+    (label, def, arg) => {
+        t := Typed.typeOf(def, arg);
+        crosses(label, Ty.arity(t), t)
+    },
+}
+
+ordered :: Typed.Definition -> Array(Driver.Related) -> Array(Text) -> Array(Tree.Node) -> Array(
+    Step
+) {
+    (def, refs, names, nodes) => map(n => Step(def, n, refs, names), Array.sortBy(start, nodes)),
+}
+
+children :: Typing.Scope -> Text -> Text -> Step -> Array(Step) {
+    (_, "IO", _, _) => [],
+    (scope, label, key, Step(def, node, refs, names)) => {
+        args := match (form(node)) {
+            (Tree.Call) => Array.drop(1, parts(node)),
+            (Tree.MethodCall) => parts(node),
+            (_) => [],
+        };
+        targets := filter(callback(label, def), args);
+        match (Dict.get(Typing.definitions(scope), key)) {
+            (_) if (form(node) == Tree.Lambda) => ordered(
+                def,
+                refs,
+                names,
+                Array.flatMap(calls(label, def), Catalog.branches(node))
+            ),
+            (Some(next)) => {
+                body := calls(label, next, Typed.node(next));
+                match (isEmpty(body)) {
+                    (false) => ordered(next, refs, names, body),
+                    (true) => ordered(def, refs, names, targets),
+                }
+            },
+            (_) => ordered(def, refs, names, targets),
+        }
+    },
+}
+
+walk :: Typing.Scope -> Text -> (Set.Set(Text), Array(Step), Option(Proof)) -> Step -> (
+    Set.Set(Text),
+    Array(Step),
+    Option(Proof)
+) {
+    (_, _, (seen, queue, Some(proof)), _) => (seen, queue, Some(proof)),
+    (scope, label, (seen, queue, None), Step(def, node, refs, chain)) => {
+        key := callee(node);
+        (ty, arity) := application(def, node);
+        name := concat([key, "/", show(arity), " ", Ty.diagnostic(ty)]);
+        identity := match (form(node)) {
+            (Tree.Lambda) => concat([name, " at ", show(start(node))]),
+            (_) => name,
+        };
+        note := related(Typed.decl(def), node, concat([label, " required by ", name]));
+        symbol := Catalog.get(Typing.world(scope), key);
+        links := match (symbol) {
+            (Some(Catalog.Symbol(d, n, _))) if (Library.origin(d) == Library.User) => refs.append(
+                note
+            ).append(related(d, signature(n), concat(["declared here: ", key]))),
+            (_) => refs.append(note),
+        };
+        names := chain.append(key);
+        next := children(scope, label, key, Step(def, node, links, names));
+        match {
+            (_) if (isEmpty(next)) => (seen, queue, Some(Proof(links, names))),
+            (_) if (Set.contains(seen, identity)) => (seen, queue, None),
+            (_) => (Set.insert(seen, identity), Items.concat(queue, next), None),
+        }(())
+    },
+}
+
+// Breadth-first search breaks ties by source order within each definition.
+@tailrec
+search :: Typing.Scope -> Text -> Set.Set(Text) -> Array(Step) -> Proof {
+    (scope, label, visited, steps) => match (fold(walk(scope, label), (visited, [], None), steps)) {
+        ((_, _, Some(proof))) => proof,
+        ((seen, next, _)) if (!isEmpty(next)) => search(scope, label, seen, next),
+        (_) => Proof([], []),
+    },
+}
+
+resolveFact :: Typing.State -> Typing.Fact -> Typing.Fact {
+    (state, Typing.Fact(i, j, kind, t)) => Typing.Fact(i, j, kind, Typing.resolve(state, t)),
+    (_, item) => item,
+}
+
+sites :: Typing.State -> Text -> Array(Tree.Node) {
+    (state, label) => {
+        (_, _, pairs, _) := Typing.data(state);
+        Array.filterMap(
+            match {
+                ((t, site)) if (has(label, Typing.resolve(state, t))) => Some(site),
+                (_) => None,
+            },
+            pairs
+        )
+    },
+}
+
+explain :: Typing.Scope -> Typing.State -> Typed.Definition -> (Array(Driver.Related), Array(Text)) -> Text -> (
+    Array(Driver.Related),
+    Array(Text)
+) {
+    (scope, state, def, (notes, messages), label) => {
+        roots := Array.take(1, ordered(def, [], [], sites(state, label)));
+        match (search(scope, label, Set.empty(), roots)) {
+            (Proof(refs, names)) => {
+                suffix := match {
+                    (_) if (label == "IO") => " (the public IO signature does not specify a member)",
+                    (_) if (size(names) > 8) => concat(
+                        [" (", show(size(names) - 8), " edges omitted)"]
+                    ),
+                    (_) => "",
+                }(());
+                path := Text.join(" -> ", Array.take(8, names));
+                (
+                    Items.concat(notes, refs),
+                    messages.append(concat([label, " required by ", path, suffix]))
+                )
+            },
+        }
+    },
+}
+
+attach :: Array(Driver.Related) -> Driver.Failure -> Driver.Failure {
+    (refs, Driver.Issue(path, i, j, code, msg, rendered, _)) => {
+        details := Array.filterMap(
+            match {
+                (Driver.Related(file, a, b, _, _)) if (file == path && a == i && b == j) => None,
+                (Driver.Related(_, _, _, label, pos)) => Some(concat(["\n  ", label, " at ", pos])),
+            },
+            Array.take(17, refs)
+        );
+        Driver.Issue(path, i, j, code, msg, concat([rendered, concat(details)]), refs)
+    },
+    (_, other) => other,
+}
+
+pub excess :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -> Driver.Failure {
+    (scope, node, state, actual, target) => {
+        (labels, _) := Ty.effects(actual);
+        (allowed, _) := Ty.effects(target);
+        missing := EffectLabels.difference(labels, allowed);
+        d := Typing.decl(scope);
+        (_, _, _, facts) := Typing.data(state);
+        def := Typed.make(d, node, Ty.Hole, [], map(resolveFact(state), facts));
+        primary := Array.sortBy(start, Array.flatMap(sites(state), missing)).at(0) orelse node;
+        limit := match (target == Ty.pure()) {
+            (true) => "pure function (no effects allowed)",
+            (false) => concat(["allowed effects {", Ty.diagnostic(target), "}"]),
+        };
+        name := Library.key(d);
+        entry := related(d, signature(node), concat(["declared here: ", name, " ", limit]));
+        (refs, reasons) := fold(explain(scope, state, def), ([entry], []), missing);
+        message := concat(
+            [
+                "effects {",
+                Text.join(", ", missing),
+                "} exceed ",
+                limit,
+                " in ",
+                name,
+                ". ",
+                Text.join(". ", reasons)
+            ]
+        );
+        attach(refs, Typing.fail(scope, primary, "E304", message))
+    },
+}
+
+// A callback that fails an input bound has not run. Its application
+// still owns the primary span; identify the supplied argument separately.
+pub argument :: Typing.Scope -> Tree.Node -> Typing.State -> Application.Edges -> Solve.Error -> Driver.Failure {
+    (scope, node, state, Application.Edges(edges), Solve.Error("E304", msg)) => {
+        d := Typing.decl(scope);
+        (_, _, _, facts) := Typing.data(state);
+        def := Typed.make(d, node, Ty.Hole, [], map(resolveFact(state), facts));
+        labels := Items.sortedUnique(
+            Array.flatMap(
+                match {
+                    ((a, b)) => {
+                        (xs, _) := Ty.effects(Typing.resolve(state, a));
+                        (ys, _) := Ty.effects(Typing.resolve(state, b));
+                        EffectLabels.difference(xs, ys)
+                    },
+                },
+                edges
+            )
+        );
+        key := callee(node);
+        refs := match (Catalog.get(Typing.world(scope), key)) {
+            (Some(Catalog.Symbol(owner, n, _))) if (Library.origin(owner) == Library.User) => [
+                related(owner, signature(n), concat(["declared here: ", key]))
+            ],
+            (_) => [],
+        };
+        notes := Array.flatMap(
+            fn(label) {
+                map(
+                    fn(arg) {
+                        related(
+                            d,
+                            arg,
+                            concat(
+                                [
+                                    label,
+                                    " from callback ",
+                                    callee(arg),
+                                    " ",
+                                    Ty.diagnostic(Typed.typeOf(def, arg))
+                                ]
+                            )
+                        )
+                    },
+                    filter(callback(label, def), parts(node))
+                )
+            },
+            labels
+        );
+        attach(Items.concat(refs, notes), Typing.fail(scope, node, "E304", msg))
+    },
+    (scope, node, _, _, other) => Typing.report(scope, node, other),
+}

@@ -1,0 +1,35 @@
+@tailrec
+cycle :: i32 -> usize ->{IO} bool {
+    (0, _) => true,
+    (n, k) => {
+        size: usize = 16 + k * 128;
+        result := Memory.withBuffer(
+            size,
+            m => {
+                clean := Memory.blockRead64(m, size - 8) == Some(0);
+                written := Memory.blockWrite64(m, size - 8, 987);
+                clean && written && Memory.blockRead64(m, size - 8) == Some(987)
+            }
+        );
+        match (result) {
+            (Some(true)) => cycle(n - 1, (k + 1) % 273),
+            (_) => false,
+        }
+    },
+}
+
+worker :: Text ->{IO} bool {
+    (v) => {
+        line := Text.join("", map(_ => v, range(0, 4096)));
+        _ := Array.mapIndexed(fn(_, _) { println(line) }, range(0, 12));
+        cycle(12000, 0)
+    },
+}
+
+main :: () => Async.withTask(
+    _ => worker("a"),
+    child => {
+        other := worker("b");
+        (other, Async.await(child, Async.Forever))
+    }
+);
