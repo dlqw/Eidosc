@@ -60,13 +60,32 @@ pub writeAll :: usize -> usize -> usize ->{FFI, IO} bool {
     }(Os.transfer(false, h, p, n)),
 }
 
+@storage(4, 4)
+stdoutLock :: () ->{IO} usize;
+
+// Keep an entire formatted value together, including any short writes.
+// The caller formats before taking this lock. A failed write must unlock
+// just like a successful one, and unrelated files never take this lock.
+write :: usize -> usize -> usize ->{FFI, IO} bool {
+    (h, p, n) => match {
+        (true) => {
+            lock := unsafe { stdoutLock() };
+            Lock.eidos_lock(lock);
+            ok := writeAll(h, p, n);
+            Lock.eidos_unlock(lock);
+            ok
+        },
+        (false) => writeAll(h, p, n),
+    }(h == Os.stdio(1)),
+}
+
 @export
 pub eidos_rt_write :: usize -> usize -> usize ->{FFI, IO} u32 {
     (0, _, _) => 0,
     (file, p, n) => match {
         (true) => 1,
         (false) => 0,
-    }(writeAll(file - 1, p, n)),
+    }(write(file - 1, p, n)),
 }
 
 @export

@@ -252,6 +252,29 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 
 `--emit obj` 和 `--emit lib` 会从类型已经确定的公开函数和要求验证 SIMD 的函数开始生成代码，并且编译它们依赖的实现。显式指定 `--entry` 时，编译器还会生成程序入口。[交叉编译教程](cross-linux.md)已经给出了独立链接的示例。如果目标没有操作系统，我们可以按照[宿主接口说明](freestanding.md)提供分配器和终止处理函数。调用方需要为最终程序提供外部符号。导出给 C 的函数需要使用 `@export` 和 `pub`，结构体需要使用 `@repr(C)`。普通的 `pub` 函数没有承诺 C 调用约定。对于没有 `main` 的源文件，`rust`、`llvm` 和 `asm` 也可以直接输出库代码。
 
+## 应用程序怎样选择链接范围
+
+开发者可以运行 `eidosc build app --standalone --entry-only`，让编译器从程序入口、显式导出和需要检查的 `@requireSimd` 函数开始确定依赖。开发者可以同时使用 `--entry NAME` 指定入口。默认构建仍会保留公开的非泛型函数。因为库的调用方可能来自其他项目，所以编译器只会对可执行程序接受 `--entry-only`。如果入口调用了图形接口，开发者仍然需要链接相应的库。
+
+当多个模块引用同名的外部 C 函数时，LLVM 后端会按目标平台的调用约定、参数和返回值的 ABI 分类合并相容的声明。如果声明不相容，诊断会列出符号和两个源文件中的位置。重复定义和保留符号冲突仍然会被拒绝。
+
+## 应用程序怎样引用原生回调
+
+在 LLVM 后端中，开发者可以为同一模块内具有具体签名的 `@export` 函数声明私有地址函数。编译器会检查参数、返回值和效应，并且会引用导出的 C 包装函数。[窗口测试](../tests/fixtures/grafo_window.eidos)已经演示了窗口类的注册、消息处理和注销。
+
+```eidos
+@export pub step :: i32 -> i32 { (x) => x + 1 }
+@callbackAddress(step)
+address :: () ->{IO} Memory.FunctionAddress(i32 -> i32);
+@utf16z("Example")
+name :: () ->{IO} usize;
+main :: () => unsafe { (Memory.functionValue(address()) != 0, name() != 0) };
+```
+
+地址声明不能引用捕获局部变量的闭包或泛型函数。`@utf8z` 和 `@utf16z` 会生成以零结尾的只读数据。调用者只能在 `unsafe` 中获取这些地址，并且不能写入或释放字符串。地址只会在所属模块保持加载期间有效。调用者应当先注销回调，等所有调用返回后再卸载模块。原始符号地址 `@linkAddress` 和静态存储 `@storage` 仍然需要 `--freestanding`。
+
+Windows 上的 LLVM 程序会先在内存中格式化每次输出，再将完整的字节序列写入标准输出。运行时会在短写后继续写入剩余的字节。需要检测输出失败的调用者可以检查 `Console.writeBytes` 返回的布尔值。
+
 ## 怎样构建独立程序
 
 在独立和裸机模式下，[LLVM 后端](../src/llvm/division.rs)会为浮点取余生成内部函数。因为目标平台上的 LLVM 可能会把取余指令转换为对 `fmod` 或 `fmodf` 的调用，所以内部函数会直接计算每个标量或向量元素的余数。[独立程序测试](../tests/standalone.rs)会将极小值、负零、无穷大和无效输入的结果与解释器进行比较，并且会检查可执行文件的导入项。

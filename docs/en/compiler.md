@@ -219,6 +219,29 @@ clang -std=c11 -c examples/ffi/layout.c -o target/device.obj
 
 `--emit obj` and `--emit lib` start at concrete public functions and functions requiring SIMD verification, then include reachable implementations. An explicit `--entry` also emits a program entry point. Provide external symbols during final linkage. On a freestanding target, provide the host services referenced by the emitted object. Export C functions with both `pub` and `@export`. Mark structures `@repr(C)`. Plain `pub` does not guarantee a C calling convention. The Rust, LLVM and assembly outputs also support libraries without `main`.
 
+## Limit the linked functions in an application
+
+Use `eidosc build app --standalone --entry-only` to start reachability at the entry point, explicit exports and functions requiring `@requireSimd` checks. Combine it with `--entry NAME` to select the entry. Default builds retain public monomorphic functions. Only executables accept the switch. Calling a graphics function still requires its libraries.
+
+The LLVM backend emits one declaration for compatible C imports sharing a link name. It checks the target calling convention and the ABI classification of arguments and results. Incompatible imports report the symbol and both source locations. Duplicate definitions and reserved symbol conflicts remain errors.
+
+## Native callbacks in applications
+
+With LLVM, declare a private address function for a monomorphic `@export` function in the same module. The compiler checks the arguments, result and effects, then takes the address of the C wrapper. The [window test](../../tests/fixtures/grafo_window.eidos) registers a window class, handles a message and unregisters the class.
+
+```eidos
+@export pub step :: i32 -> i32 { (x) => x + 1 }
+@callbackAddress(step)
+address :: () ->{IO} Memory.FunctionAddress(i32 -> i32);
+@utf16z("Example")
+name :: () ->{IO} usize;
+main :: () => unsafe { (Memory.functionValue(address()) != 0, name() != 0) };
+```
+
+The declaration cannot refer to a capturing closure or generic function. `@utf8z` and `@utf16z` create read-only, zero-terminated storage. Obtain these addresses inside `unsafe`. Never write to or free the strings. Addresses remain valid while their module stays loaded. Unregister callbacks and wait for pending calls before unloading. Raw `@linkAddress` and `@storage` declarations still require `--freestanding`.
+
+On Windows, LLVM applications format each output in memory and write the resulting bytes together. The runtime retries short writes. Check the Boolean result of `Console.writeBytes` when the caller needs to detect failure.
+
 ## Systems programming principles
 
 The compiler checks types, privileges and target support and selects instructions. Standard library and board modules encapsulate platform differences, native handles, raw addresses and resource lifetimes. Applications use typed Eidos functions. Drivers keep unsafe operations inside the implementation and expose any remaining safety requirements explicitly. The goal is to build operating systems and drivers without requiring C source or libc. Check the dependencies of each linked image.

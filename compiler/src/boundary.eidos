@@ -95,7 +95,49 @@ host :: Array(Text) -> Result(Text, Text) {
 }
 
 pub address :: Tree.Node -> bool {
-    (node) => Array.any(has(node), ["linkAddress", "storage", "utf8z", "utf16z"]),
+    (node) => Array.any(has(node), ["linkAddress", "callbackAddress", "storage", "utf8z", "utf16z"]),
+}
+
+// Refer to the exported Eidos declaration, not a guessed linker name.
+// Restrict lookup to this module. The C wrapper has image lifetime and
+// cannot depend on a captured frame, generic environment or scratch ABI.
+pub callback :: Catalog.World -> Library.Decl -> Result(Text, Text) {
+    (world, d) => {
+        node := Library.node(d);
+        names := args(node, "callbackAddress");
+        local := match {
+            (Some(name)) if (Array.size(names) == 1 && Names.leaf(name) == name) => Ok(name),
+            (_) => Err("callbackAddress expects one local export name"),
+        }(names.at(0))?;
+        key := Project.qualify(Library.moduleName(d), local);
+        sym := Option.toResult("unknown callback export", Catalog.get(world, key))?;
+        target := Catalog.node(sym);
+        sig := Ty.signature(target) orelse Ty.Hole;
+        expected := Ty.Arrow(
+            Ty.unit(),
+            Ty.row(["IO"], []),
+            Ty.applied("Memory.FunctionAddress", [sig])
+        );
+        match {
+            (_) if (
+                Tree.form(node) != Tree.Foreign || Library.has(Tree.Public, node) || Array.size(
+                    attrs(node)
+                ) != 1 || isEmpty(Ty.requires(node)) == false
+            ) => Err("callbackAddress requires a private native address declaration"),
+            (_) if (
+                Tree.form(target) != Tree.Function || has(target, "export") == false || has(
+                    target,
+                    "workspace"
+                ) || isEmpty(Ty.parameters(sig)) == false || isEmpty(Ty.variables(sig)) == false || isEmpty(
+                    Ty.requires(target)
+                ) == false
+            ) => Err("callbackAddress requires a monomorphic @export function"),
+            (_) if (Ty.signature(node) != Some(expected)) => Err(
+                Text.concat(["callback signature mismatch, expected ", Ty.render(expected)])
+            ),
+            (_) => Ok(key),
+        }(())
+    },
 }
 
 @tailrec
@@ -208,6 +250,7 @@ pub validate :: Catalog.World -> Library.Decl -> Result(Driver.Failure, ()) {
                 )
             ) => Err("workspace requires a runtime export, a final usize and 1 to 65536 bytes"),
             (_) if (has(node, "platform")) => Platform.validate(node, t),
+            (_) if (has(node, "callbackAddress")) => Result.map(_ => (), callback(world, d)),
             (_) if (address(node) || has(node, "host")) => native(node, t),
             (_) if (
                 has(node, "export") && (

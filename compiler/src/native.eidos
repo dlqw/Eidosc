@@ -200,15 +200,12 @@ entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Ll
             (_) if (t == Ty.unit()) => Ok((start, "0")),
             (_) => {
                 (saved, printer) := Llvm.require(start, Llvm.Display(t));
-                body := emit(
+                body := LlvmDisplay.output(
+                    ctx,
                     saved,
-                    [
-                        "  call void @",
-                        printer,
-                        "(ptr null, ",
-                        repr,
-                        " %result)\n  call i32 @host.putchar(i32 10)\n"
-                    ]
+                    printer,
+                    Text.concat([repr, " %result"]),
+                    true
                 );
                 Ok((body, "0"))
             },
@@ -218,7 +215,7 @@ entry :: Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Ll
     },
 }
 
-pub Mode :: union { Program, Module, Free, RuntimeImage }
+pub Mode :: union { Program, EntryOnly, Module, Free, RuntimeImage }
 
 exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(Ir.Error, Llvm.Code) {
     (mode, ctx, code, NativePlan.Instance(k, sig, env)) => {
@@ -232,7 +229,7 @@ exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(I
                 )
             ) => Ok(leaf),
             (RuntimeImage) => Err(Ir.Invalid(0, Text.concat(["invalid runtime export ", k]))),
-            (_) => Ok(Text.concat(["ed_", Text.replace(".", "__", k)])),
+            (_) => Ok(NativePlan.exportName(k)),
         }(mode)?;
         match {
             (RuntimeImage) if (external == "eidos_start") => {
@@ -264,17 +261,17 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
 ) {
     (m, target, mode, key, debug, memory, reuse, budget) => {
         free := mode == Free || mode == RuntimeImage;
-        executable := mode == Program;
+        executable := mode == Program || mode == EntryOnly;
         optimized := ListFusion.optimize(m)?;
         services := LlvmHost.services(m);
         Shape.ensure(0, "host services require freestanding LLVM", free || isEmpty(services))?;
         (plan, main) := match {
             (true) => {
-                (p, root) := NativePlan.mainEntry(optimized, key)?;
+                (p, root) := NativePlan.mainEntry(optimized, key, mode == EntryOnly)?;
                 Ok((p, Some(root)))
             },
             (false) if (free == false) => Ok(
-                (NativePlan.exposed(optimized, NativePlan.exports(optimized))?, None)
+                (NativePlan.exposed(optimized, NativePlan.exports(optimized), false)?, None)
             ),
             (false) => {
                 roots := Items.concat(NativePlan.exports(optimized), services);

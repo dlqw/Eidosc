@@ -321,10 +321,10 @@ pub declaration :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
             (true) => (attrs.append(leaf(Tree.Public, visibility)), advance(visibility)),
             (false) => (attrs, visibility),
         }(exported);
-        address := has(attrs, "storage") || has(attrs, "linkAddress") || has(attrs, "utf8z") || has(
+        address := has(attrs, "storage") || has(attrs, "linkAddress") || has(
             attrs,
-            "utf16z"
-        );
+            "callbackAddress"
+        ) || has(attrs, "utf8z") || has(attrs, "utf16z");
         indirect := has(attrs, "vtable") || has(attrs, "byRef") || has(attrs, "indirect");
         match {
             (s) if (indirect && (exported || s != "extern")) => Err(

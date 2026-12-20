@@ -1,4 +1,9 @@
 Memory :: module {
+    // The target is a static C ABI wrapper, never a capturing closure.
+    // Only the unsafe OS binding may erase the checked Eidos signature.
+    pub functionValue :: FunctionAddress(f) -> usize {
+        (CodePointer(p)) => p,
+    }
     scoped :: usize -> u32 -> (Block ->{e} a) ->{IO, ..e} Option(a) {
         (size, pages, body) => match {
             (0) => None,

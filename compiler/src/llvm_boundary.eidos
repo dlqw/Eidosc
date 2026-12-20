@@ -240,6 +240,66 @@ pub exported :: Llvm.Context -> Llvm.Code -> Text -> Text -> Ty.Type -> usize ->
     },
 }
 
+location :: Library.Decl -> usize -> Text {
+    (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _), at) => {
+        (row, col) := Source.position(src, at);
+        concat([src.path, ":", show(row), ":", show(col)])
+    },
+}
+
+// Only C imports may share a declaration. Preserve the first source
+// location in the module's private name table, never in the LLVM text.
+// Classification includes extension, alignment, byval and sret details.
+importC :: Llvm.Code -> Tree.Node -> Library.Decl -> NativeAbi.Signature -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace), body), node, d, abi) => {
+        external := Tree.value(node);
+        at := Tree.start(node);
+        source := concat(["import:C:", external]);
+        marker := concat([source, ":", show(abi)]);
+        code := Llvm.Code(Llvm.Unit(defs, names, todo, debug, trace), body);
+        match {
+            (Some(_)) if (names.contains(marker)) => Ok(code),
+            (Some(first)) => Err(
+                Ir.Invalid(
+                    at,
+                    concat(
+                        [
+                            "incompatible C declarations for ",
+                            external,
+                            " at ",
+                            location(d, at),
+                            " and ",
+                            first
+                        ]
+                    )
+                )
+            ),
+            (None) => {
+                Shape.ensure(
+                    at,
+                    concat(["duplicate C symbol ", external]),
+                    known(code, external) == false && LlvmHost.reserved(external) == false
+                )?;
+                index := Dict.insert(Dict.insert(names, source, location(d, at)), marker, "");
+                next := Llvm.Code(Llvm.Unit(defs, index, todo, debug, trace), body);
+                match {
+                    (NativeAbi.Signature(_, v)) => Ok(
+                        Llvm.declare(
+                            next,
+                            external,
+                            NativeAbi.returns(v),
+                            NativeAbi.parameters(abi)
+                        )
+                    ),
+                }(abi)
+            },
+        }(Dict.get(names, source))
+    },
+}
+
 pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llvm.Code) {
     (f, code, node) if (
         Catalog.has(node, "platform") && (
@@ -287,19 +347,13 @@ pub imported :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, L
                         Ok((load, "%method"))
                     },
                     (None, _) => {
-                        Shape.ensure(
-                            0,
-                            concat(["duplicate C symbol ", external]),
-                            known(code, external) == false && LlvmHost.reserved(external) == false
+                        symbol := Option.toResult(
+                            Ir.Invalid(Tree.start(node), "missing C declaration"),
+                            Catalog.get(Llvm.world(LlvmAbi.context(f)), LlvmAbi.name(f))
                         )?;
                         Ok(
                             (
-                                Llvm.declare(
-                                    code,
-                                    external,
-                                    NativeAbi.returns(v),
-                                    NativeAbi.parameters(abi)
-                                ),
+                                importC(code, node, Catalog.decl(symbol), abi)?,
                                 concat(["@", external])
                             )
                         )

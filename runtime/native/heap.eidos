@@ -149,15 +149,21 @@ recycle :: usize -> usize ->{FFI, IO} () {
         Ram.putWord(page + 16, block);
         live := Ram.word(page + 24) - 1;
         Ram.putWord(page + 24, live);
+        // Keep the last available page of each size class. A short-lived
+        // closure can otherwise map, populate and unmap 64 KiB per call.
+        // A second empty page always has a neighbour and is returned.
+        // Decide and detach under the lock. A kept page can be reused as
+        // soon as the lock is released, so do not inspect it afterwards.
+        discard := live == 0 && (Ram.word(page) != 0 || Ram.word(page + 8) != 0);
         match {
-            (0) => unlink(page),
-            (_) => (),
-        }(live);
+            (true) => unlink(page),
+            (false) => (),
+        }(discard);
         Lock.eidos_unlock(lock);
         match {
-            (0) => Os.unmap(page, 65536),
-            (_) => (),
-        }(live)
+            (true) => Os.unmap(page, 65536),
+            (false) => (),
+        }(discard)
     },
 }
 

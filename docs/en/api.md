@@ -455,6 +455,8 @@ The [integer conversion example](../../examples/integer_bytes.eidos) covers pars
 
 Checked operations return `None` on overflow. Saturating operations clamp to the target range. `fma` rounds the product and sum once. The [SIMD example](../../examples/simd.eidos) shows splats, lane selection and conversions. `load` returns `None` if too few elements remain.
 
+`Int.toF32` rounds a fixed-width integer directly to the nearest binary32 value. Ties go to the even significand. For example, `16777217` rounds to `16777216.0` and `16777219` rounds to `16777220.0`. Overflow produces signed infinity. `Int.toF32Vector` applies the same rule independently to each lane, preserving the lane count. Neither operation rounds through binary64.
+
 ```text
 Ord.clamp :: a -> a -> a -> Option(a) where Ordered(a)
 Ord.max :: a -> a -> a where Ordered(a)
@@ -484,6 +486,8 @@ Int.shiftRight :: a -> usize -> a where ScalarInteger(a)
 Int.sqrt :: a -> Option(a) where ScalarInteger(a)
 Int.toBytesBE :: a -> Array(u8) where ScalarInteger(a)
 Int.toBytesLE :: a -> Array(u8) where ScalarInteger(a)
+Int.toF32 :: a -> f32 where ScalarInteger(a)
+Int.toF32Vector :: Simd(a, n) -> Simd(f32, n) where ScalarInteger(a)
 Int.width :: a -> usize where ScalarInteger(a)
 Int.wrapCast :: a -> b where ScalarInteger(a), ScalarInteger(b)
 checkedAdd :: a -> a -> Option(a) where Integer(a)
@@ -594,13 +598,18 @@ System.Unavailable :: System.Error
 
 [Memory.Address](../../stdlib/memory.eidos) is an opaque base address and remaining byte count. Creating a region or extracting its address requires `unsafe`. The caller must guarantee live, initialized RAM for the lifetime of all copies and prevent conflicting access. The constructor rejects null, empty, and overflowing ranges. Offsets are in bytes and must stay strictly inside the range. Reads return `None` and writes return `false` for out-of-bounds or misaligned accesses. Access requires freestanding LLVM. Use `Mmio` for device registers.
 
+[Native callbacks](compiler.md#native-callbacks-in-applications) carry the signature of an exported function in the opaque type `Memory.FunctionAddress(f)`. Use `Memory.functionValue` inside `unsafe` to extract the machine address. The integer no longer carries the signature. Check the receiving C interface, unregister the callback and wait for in-flight calls to finish before unloading the module.
+
 Use `Memory.withView` in an `unsafe` block to borrow a readable native buffer. The caller keeps it valid until the callback returns. The compiler rejects attempts to return the view, store it or capture it in an escaping closure. Invalid regions skip the callback and return `None`.
 
-In [standalone mode](compiler.md#standalone-programs-on-windows-and-linux), `Memory.withPages` requests virtual memory directly from the OS. `Memory.withBuffer` uses a [general allocator](../../runtime/standalone/heap.rs) that pools small blocks in 64 KiB regions. Both take a byte count and lend zeroed storage aligned to at least 16 bytes. Zero size and allocation failures skip the callback and return `None`.
+In [standalone mode](compiler.md#standalone-programs-on-windows-and-linux), `Memory.withPages` requests virtual memory directly from the OS. `Memory.withBuffer` uses a [general allocator](../../runtime/native/heap.eidos) that pools small blocks in 64 KiB regions. Both take a byte count and lend zeroed storage aligned to at least 16 bytes. Zero size and allocation failures skip the callback and return `None`.
 
 The compiler prevents `Memory.Block` from escaping the callback. The runtime releases the storage when the callback returns. Reads and writes check bounds and natural alignment. See the [memory tests](../../tests/fixtures/standalone_memory.eidos).
 
+The [native allocator](../../runtime/native/heap.eidos) retains the last available page in each of 11 size classes for reuse. At most 704 KiB of empty pages can remain mapped. `Memory.withBuffer` zeroes reused storage before invoking the callback.
+
 ```text
+Memory.functionValue :: Memory.FunctionAddress(f) -> usize
 Memory.withBuffer :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
 Memory.withPages :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
 Memory.blockRead8 :: Memory.Block -> usize ->{IO} Option(u8)

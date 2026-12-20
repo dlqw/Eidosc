@@ -1,0 +1,40 @@
+@repr(C)
+Class :: union { Class(u32, u32, usize, i32, i32, usize, usize, usize, usize, usize, usize, usize) }
+
+extern "C" GetModuleHandleW: usize ->{FFI} usize;
+
+extern "C" RegisterClassExW: Class ->{FFI} u16;
+
+extern "C" UnregisterClassW: usize -> usize ->{FFI} i32;
+
+extern "C" CreateWindowExW: u32 -> usize -> usize -> u32 -> i32 -> i32 -> i32 -> i32 -> usize -> usize -> usize -> usize ->{FFI} usize;
+
+extern "C" DestroyWindow: usize ->{FFI} i32;
+
+extern "C" SendMessageW: usize -> u32 -> usize -> i64 ->{FFI} i64;
+
+extern "C" DefWindowProcW: usize -> u32 -> usize -> i64 ->{FFI} i64;
+
+@utf16z("Grafo.测试.14")
+name :: () ->{IO} usize;
+
+@export
+pub proc :: usize -> u32 -> usize -> i64 ->{FFI} i64 {
+    (_, 32769, _, value) => value + 1,
+    (hwnd, msg, w, l) => unsafe { DefWindowProcW(hwnd, msg, w, l) },
+}
+
+@callbackAddress(proc)
+address :: () ->{IO} Memory.FunctionAddress(usize -> u32 -> usize -> i64 ->{FFI} i64);
+
+main :: () => unsafe {
+    instance := GetModuleHandleW(0);
+    cls := Class(80, 0, Memory.functionValue(address()), 0, 0, instance, 0, 0, 0, 0, name(), 0);
+    key := RegisterClassExW(cls);
+    parent: usize = Int.wrapCast(-3);
+    window := CreateWindowExW(0, name(), name(), 0, 0, 0, 0, 0, parent, 0, instance, 0);
+    result := SendMessageW(window, 32769, 0, 41);
+    closed := DestroyWindow(window);
+    removed := UnregisterClassW(name(), instance);
+    (key != 0, window != 0, result, closed != 0, removed != 0)
+};

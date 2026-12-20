@@ -33,11 +33,39 @@ addressLiteral :: Tree.Node -> Text {
 }
 
 pub address :: LlvmAbi.Function -> Llvm.Code -> Tree.Node -> Result(Ir.Error, Llvm.Code) {
+    (f, code, node) if (Catalog.has(node, "callbackAddress")) => {
+        at := start(node);
+        ctx := context(f);
+        world := Llvm.world(ctx);
+        Shape.ensure(
+            at,
+            "callback addresses require an application or library",
+            Llvm.runtimeImage(ctx) == false
+        )?;
+        sym := Option.toResult(
+            Ir.Invalid(at, "unknown callback address"),
+            Catalog.get(world, LlvmAbi.name(f))
+        )?;
+        key := Result.mapError(Ir.Invalid(at), Boundary.callback(world, Catalog.decl(sym)))?;
+        address := concat(["i64 ptrtoint (ptr @", NativePlan.exportName(key), " to i64)"]);
+        next := LlvmAbi.variant(
+            f,
+            code,
+            "%callback",
+            LlvmAbi.result(f),
+            "Memory.CodePointer",
+            [address]
+        )?;
+        Ok(ret(f, next, "%callback"))
+    },
     (f, code, node) => {
         Shape.ensure(
             start(node),
             "native storage requires freestanding LLVM",
-            Llvm.freestanding(context(f))
+            Llvm.freestanding(context(f)) || Catalog.has(node, "utf8z") || Catalog.has(
+                node,
+                "utf16z"
+            )
         )?;
         (label, source) := match {
             (Some(name)) => (name, "external global i8"),

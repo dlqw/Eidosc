@@ -209,6 +209,8 @@ scalar :: () => [
     "Int.checkedCast: a -> Option(b) where ScalarInteger(a), ScalarInteger(b)",
     "Int.wrapCast: a -> b where ScalarInteger(a), ScalarInteger(b)",
     "Int.saturatingCast: a -> b where ScalarInteger(a), ScalarInteger(b)",
+    "Int.toF32: a -> f32 where ScalarInteger(a)",
+    "Int.toF32Vector: Simd(a, n) -> Simd(f32, n) where ScalarInteger(a)",
     "Int.toBytesLE: a -> Array(u8)",
     "Int.toBytesBE: a -> Array(u8)",
     "Int.fromBytesLE: Array(u8) -> Option(a)",

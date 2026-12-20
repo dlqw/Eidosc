@@ -1,0 +1,23 @@
+step :: Array(i32) -> i32 -> i32 -> i32 -> i32 -> i32 -> Result(i32, i32) {
+    (graph, row, width, gap, total, i) => match (graph[Int.wrapCast(i)]) {
+        (None) => Err(i),
+        (Some(v)) => Ok(total + v + row * (width + gap)),
+    },
+}
+
+rows :: Array(i32) -> i32 -> i32 -> Array(i32) -> Result(i32, i32) {
+    (graph, row, total, ids) => Array.tryFold(step(graph, row, 3, 2), total, ids),
+}
+
+main :: () => {
+    xs := [3, 7, 11];
+    p: Simd(i32, 4) = load([1, 2, 3, 4], 0) orelse splat(0);
+    vs := [p, p + splat(4), p + splat(8)];
+    ys := Array.zipWith(fn(a, b) { a + b }, vs, [splat(1), splat(2)]);
+    (
+        map(lanes, ys),
+        map(lanes, vs),
+        Array.tryFold(rows(xs, 2), 0, [[0, 1], [2]]),
+        Array.tryFold(rows(xs, 2), 0, [[0, 5, 6], [9]])
+    )
+};

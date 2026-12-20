@@ -144,7 +144,7 @@ foreign :: RustTypes.Context -> Tree.Node -> Array(Ty.Type) -> Ty.Type -> Array(
         )?;
         Shape.ensure(
             at,
-            "native storage and host services require freestanding LLVM",
+            "native addresses and host services require LLVM",
             Boundary.address(node) == false && Catalog.has(node, "host") == false && Catalog.has(
                 node,
                 "platform"

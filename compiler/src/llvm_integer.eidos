@@ -321,6 +321,67 @@ parse :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Result(Ir.Error, Llvm.Code)
     },
 }
 
+toSingle :: LlvmAbi.Function -> Llvm.Code -> Ty.Type -> Llvm.Code {
+    (f, code, src) => {
+        t := LlvmNumber.element(src);
+        bits := Integers.width(t);
+        sign := Integers.signed(t);
+        repr := LlvmAbi.repr(f, 0);
+        match {
+            (true) => {
+                op := match {
+                    (true) => "sitofp",
+                    (false) => "uitofp",
+                }(sign);
+                ret(f, line(code, ["%single = ", op, " ", repr, " %x to ", out(f)]), "%single")
+            },
+            (false) => {
+                start := Llvm.snippet(code, "int_f32.ll");
+                (body, value, negative) := match {
+                    (true) => (
+                        Llvm.emit(
+                            start,
+                            [
+                                "  %negative = icmp slt ",
+                                repr,
+                                " %x, 0\n  %neg = sub ",
+                                repr,
+                                " 0, %x\n  %magnitude = select i1 %negative, ",
+                                repr,
+                                " %neg, ",
+                                repr,
+                                " %x\n"
+                            ]
+                        ),
+                        "%magnitude",
+                        "%negative"
+                    ),
+                    (false) => (start, "%x", "false"),
+                }(sign);
+                casted := resize(body, "%raw", value, bits, 128, false);
+                capped := match {
+                    (true) => Llvm.emit(
+                        casted,
+                        [
+                            "  %huge = icmp ugt ",
+                            repr,
+                            " ",
+                            value,
+                            ", 340282366920938463463374607431768211455\n  %abs = select i1 %huge, i128 -1, i128 %raw\n"
+                        ]
+                    ),
+                    (false) => line(casted, ["%abs = freeze i128 %raw"]),
+                }(bits > 128);
+                ret(
+                    f,
+                    line(capped, ["%single = call float @int.f32(i128 %abs, i1 ", negative, ")"]),
+                    "%single"
+                )
+            },
+        }(bits <= 64)
+    },
+}
+
 pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => {
         src := LlvmAbi.input(f, 0);
@@ -330,6 +391,8 @@ pub emit :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (x) => x,
         }(result(f));
         match {
+            ("Int.toF32") => Ok(toSingle(f, code, src)),
+            ("Int.toF32Vector") => Ok(toSingle(f, code, src)),
             ("Int.width") => Ok(ret(f, code, show(Integers.width(src)))),
             (s) if (s == "Int.minValue" || s == "Int.maxValue") => {
                 (lo, hi) := Integers.bounds(t);

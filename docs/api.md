@@ -455,6 +455,8 @@ Decimal.toText :: Decimal.Decimal -> Text
 
 [整数检查函数](arithmetic.md)会在溢出时返回 `None`，饱和函数会把结果限制在整数范围内。`fma` 会对乘加结果做一次舍入。[向量示例](../examples/simd.eidos)已经演示了广播、逐通道选择和转换。`load` 会在剩余元素不足时返回 `None`。
 
+`Int.toF32` 会将定宽整数直接转换为最接近的单精度浮点数。两个候选值与原数等距时，转换会选择有效数字最低位为零的值。例如，`16777217` 会被舍入为 `16777216.0`，而 `16777219` 会被舍入为 `16777220.0`。结果溢出时，转换会保留符号并返回无穷大。`Int.toF32Vector` 会按相同规则转换每个通道，并且会保留通道数。两个函数都不会先把输入转换为双精度浮点数。
+
 ```text
 Ord.clamp :: a -> a -> a -> Option(a) where Ordered(a)
 Ord.max :: a -> a -> a where Ordered(a)
@@ -484,6 +486,8 @@ Int.shiftRight :: a -> usize -> a where ScalarInteger(a)
 Int.sqrt :: a -> Option(a) where ScalarInteger(a)
 Int.toBytesBE :: a -> Array(u8) where ScalarInteger(a)
 Int.toBytesLE :: a -> Array(u8) where ScalarInteger(a)
+Int.toF32 :: a -> f32 where ScalarInteger(a)
+Int.toF32Vector :: Simd(a, n) -> Simd(f32, n) where ScalarInteger(a)
 Int.width :: a -> usize where ScalarInteger(a)
 Int.wrapCast :: a -> b where ScalarInteger(a), ScalarInteger(b)
 checkedAdd :: a -> a -> Option(a) where Integer(a)
@@ -596,13 +600,18 @@ System.Unavailable :: System.Error
 
 `Memory.region` 会拒绝零地址、零长度和末地址溢出的范围。`Memory.offset` 会以字节为单位移动地址并缩短范围，超出末尾或刚好到达末尾时会返回 `None`。读写函数会检查边界和自然对齐。检查失败时，读取会返回 `None`，写入会返回 `false`，两者都不会访问内存。实际读写需要独立模式下的 LLVM 后端。设备寄存器仍然需要使用 `Mmio`。
 
+[原生回调](compiler.md#应用程序怎样引用原生回调)会使用不透明类型 `Memory.FunctionAddress(f)` 保留导出函数的签名。调用者只能在 `unsafe` 中使用 `Memory.functionValue` 取出机器地址。因为整数地址已经丢失了签名信息，所以调用者需要核对接收方所用的 C 接口，并且要在卸载模块之前注销回调并等待正在执行的调用结束。
+
 驱动程序可以在 `unsafe` 中调用 `Memory.withView` 来借用一段可读的内存。调用方必须保证这段内存在回调结束前一直有效。如果地址范围无效，函数将会直接返回 `None`。编译器会拒绝返回或保存视图的代码，并且会阻止普通闭包捕获视图。
 
-在 [`--standalone` 模式](compiler.md#操作系统上的程序怎样独立链接)下，`Memory.withPages` 会向操作系统申请虚拟内存。`Memory.withBuffer` 会使用[通用分配器](../runtime/standalone/heap.rs)，其中的小块内存会共用 64 KiB 的区域。两个接口都会按字节接收长度，并且会提供已经清零、至少按 16 字节对齐的内存。长度为零或分配失败时，函数会跳过回调并且返回 `None`。
+在 [`--standalone` 模式](compiler.md#操作系统上的程序怎样独立链接)下，`Memory.withPages` 会向操作系统申请虚拟内存。`Memory.withBuffer` 会使用[通用分配器](../runtime/native/heap.eidos)，其中的小块内存会共用 64 KiB 的区域。两个接口都会按字节接收长度，并且会提供已经清零、至少按 16 字节对齐的内存。长度为零或分配失败时，函数会跳过回调并且返回 `None`。
+
+当某个大小类别只剩一页可分配的内存时，[原生分配器](../runtime/native/heap.eidos)会保留这一页供后续请求复用。因为分配器共有 11 个大小类别，所以它最多会保留 704 KiB 的空页。分配器会在交给 `Memory.withBuffer` 的回调之前将复用的内存清零。
 
 回调会通过 `Memory.Block` 访问内存。读写函数会检查边界和自然对齐。编译器会拒绝让内存块离开回调的代码，因为运行时会在回调返回时释放内存。[内存测试](../tests/fixtures/standalone_memory.eidos)已经覆盖了越界、未对齐和重复分配。
 
 ```text
+Memory.functionValue :: Memory.FunctionAddress(f) -> usize
 Memory.withBuffer :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
 Memory.withPages :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
 Memory.blockRead8 :: Memory.Block -> usize ->{IO} Option(u8)

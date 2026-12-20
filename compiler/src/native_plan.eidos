@@ -107,6 +107,21 @@ discover :: Ir.Module -> Ir.Body -> Pending -> Ir.Instruction -> Result(Ir.Error
     }(op),
 }
 
+// Type-check the lifted function against its logical scheme. Its physical
+// adapter product belongs to Rank.lower, not to ordinary type unification.
+logicalCaptures :: Ir.Body -> Array(Ty.Type) -> Array(Ty.Type) {
+    (b, env) => Array.mapIndexed(
+        fn(i, t) {
+            r := Array.get(Ir.params(Ir.block(b, 0)), i) orelse i;
+            match {
+                (Some(_)) if (Ir.schemes(b).contains(r)) => Ir.ty(b, r),
+                (_) => t,
+            }(Adapters.fields(t))
+        },
+        env
+    ),
+}
+
 @tailrec
 walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> Result(
     Ir.Error,
@@ -122,7 +137,10 @@ walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> R
                     Text.concat([name, " :: ", Ty.render(sig), ": ", msg])
                 ),
             },
-            Result.andThen(Rank.lower(compact, m, table), Specialize.body(m, raw, sig, env))
+            Result.andThen(
+                Rank.lower(compact, m, table, env),
+                Specialize.body(m, raw, sig, logicalCaptures(raw, env))
+            )
         )?;
         b := ListPipeline.lower(m, lowered);
         next := tryFold(
@@ -177,13 +195,20 @@ pub exports :: Ir.Module -> Array(Instance) {
     ),
 }
 
-publicFunctions :: Ir.Module -> Array(Instance) {
-    (m) => filterMap(
+pub exportName :: Text -> Text {
+    (key) => Text.concat(["ed_", Text.replace(".", "__", key)]),
+}
+
+publicFunctions :: Ir.Module -> bool -> Array(Instance) {
+    (m, entryOnly) => filterMap(
         match {
             ((k, b)) => match {
                 (Some(sym)) if (
                     Library.origin(decl(sym)) == Library.User && (
-                        Library.has(Tree.Public, node(sym)) || has(node(sym), "requireSimd")
+                        (entryOnly == false && Library.has(Tree.Public, node(sym))) || has(
+                            node(sym),
+                            "requireSimd"
+                        )
                     ) && has(node(sym), "export") == false && has(node(sym), "host") == false && isEmpty(
                         Ty.parameters(Ir.signature(b))
                     ) && isEmpty(Ty.variables(Ir.signature(b)))
@@ -198,16 +223,16 @@ publicFunctions :: Ir.Module -> Array(Instance) {
 // Public monomorphic functions remain callable independently of main.
 // Their linkage also prevents optimization from reducing every public
 // loop to the constant arguments of one particular entry point.
-pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
-    (m, base) => {
-        extra := publicFunctions(m);
+pub exposed :: Ir.Module -> Array(Instance) -> bool -> Result(Ir.Error, Plan) {
+    (m, base, entryOnly) => {
+        extra := publicFunctions(m, entryOnly);
         plan := build(m, Items.concat(base, extra))?;
         match {
             (Plan(program, table, defs, adapters)) => {
                 (symbols, _) := tryFold(
                     match {
                         ((map, used), Instance(k, sig, env)) => {
-                            label := Text.concat(["ed_", Text.replace(".", "__", k)]);
+                            label := exportName(k);
                             Shape.ensure(
                                 0,
                                 "duplicate native symbol",
@@ -240,8 +265,8 @@ pub exposed :: Ir.Module -> Array(Instance) -> Result(Ir.Error, Plan) {
     },
 }
 
-pub mainEntry :: Ir.Module -> Text -> Result(Ir.Error, (Plan, Instance)) {
-    (m, key) => {
+pub mainEntry :: Ir.Module -> Text -> bool -> Result(Ir.Error, (Plan, Instance)) {
+    (m, key, entryOnly) => {
         main := Option.toResult(
             Ir.Invalid(0, Text.concat(["missing entry function ", key])),
             Dict.get(bodies(m), key)
@@ -249,6 +274,6 @@ pub mainEntry :: Ir.Module -> Text -> Result(Ir.Error, (Plan, Instance)) {
         (args, _, _) := Ty.split(Ir.signature(main), Ir.arity(main));
         Shape.ensure(Ir.start(main), "main must accept ()", args == [Ty.unit()])?;
         entry := Instance(key, Ir.signature(main), []);
-        Ok((exposed(m, exports(m).append(entry))?, entry))
+        Ok((exposed(m, exports(m).append(entry), entryOnly)?, entry))
     },
 }

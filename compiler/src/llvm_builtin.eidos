@@ -8,25 +8,23 @@ display :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (n) => n,
         }(LlvmAbi.name(f));
         (next, printer) := require(code, Llvm.Display(input(f, 0)));
-        (init, sink) := match {
-            ("show") => (
-                Llvm.emit(
+        value := Text.concat([LlvmAbi.repr(f, 0), " %x"]);
+        match {
+            ("show") => {
+                init := Llvm.emit(
                     next,
                     ["  %slot = alloca %builder\n  call void @write.start(ptr %slot)\n"]
-                ),
-                "%slot"
-            ),
-            (_) => (next, "null"),
-        }(name);
-        call := line(
-            init,
-            ["call void @", printer, "(ptr ", sink, ", ", LlvmAbi.repr(f, 0), " %x)"]
-        );
-        match {
-            ("show") => close(f, line(call, ["%text = load ptr, ptr %slot"]), "%text", [0]),
-            ("print") => close(f, call, "zeroinitializer", [0]),
-            ("trace") => Ok(ret(f, line(call, ["call i32 @host.putchar(i32 10)"]), "%x")),
-            (_) => close(f, line(call, ["call i32 @host.putchar(i32 10)"]), "zeroinitializer", [0]),
+                );
+                call := line(init, ["call void @", printer, "(ptr %slot, ", value, ")"]);
+                close(f, line(call, ["%text = load ptr, ptr %slot"]), "%text", [0])
+            },
+            (_) => {
+                call := LlvmDisplay.output(context(f), next, printer, value, name != "print");
+                match {
+                    ("trace") => Ok(ret(f, call, "%x")),
+                    (_) => close(f, call, "zeroinitializer", [0]),
+                }(name)
+            },
         }(name)
     },
 }

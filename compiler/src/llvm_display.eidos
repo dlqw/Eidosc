@@ -1,6 +1,42 @@
 use Llvm.{declare, emit, failure, line, require, snippet, ty};
 use Text.concat;
 
+// Windows pipes can turn every WriteFile into a separate round trip.
+// Build the same bytes as show, append the optional LF, then submit one
+// synchronous write. A freestanding host only promises putchar.
+pub output :: Llvm.Context -> Llvm.Code -> Text -> Text -> bool -> Llvm.Code {
+    (ctx, code, printer, value, newline) if (
+        Llvm.freestanding(ctx) || Llvm.target(ctx) != Targets.Windows
+    ) => {
+        call := line(code, ["call void @", printer, "(ptr null, ", value, ")"]);
+        match {
+            (true) => line(call, ["call i32 @host.putchar(i32 10)"]),
+            (false) => call,
+        }(newline)
+    },
+    (_, code, printer, value, newline) => {
+        init := declare(code, "eidos_rt_stdio", "ptr", "i32");
+        ready := declare(init, "eidos_rt_write", "i32", "ptr, ptr, i64");
+        suffix := match {
+            (true) => "  call {} @write.push(ptr %output, i8 10)\n",
+            (false) => "",
+        }(newline);
+        emit(
+            ready,
+            [
+                "  %output = alloca %builder\n  call void @write.start(ptr %output)\n  call void @",
+                printer,
+                "(ptr %output, ",
+                value,
+                ")\n",
+                suffix,
+                "  %buffer = load ptr, ptr %output\n  %length = getelementptr %header, ptr %buffer, i64 1\n  %count = load i64, ptr %length, align 1\n  %bytes = getelementptr i64, ptr %length, i64 1\n",
+                "  %stdout = call ptr @eidos_rt_stdio(i32 1)\n  call i32 @eidos_rt_write(ptr %stdout, ptr %bytes, i64 %count)\n  call void @host.free(ptr %buffer)\n"
+            ]
+        )
+    },
+}
+
 // The work stack borrows the root. Descending through cyclic layouts
 // never places a pointer into a temporary step's stack frame on it.
 text :: Llvm.Code -> Text -> Llvm.Code {
