@@ -133,6 +133,66 @@ main :: () => 42;
         self.outputs((FIXTURES / "grafo_arrays.eidos").read_text(encoding="utf8"),
                      "([[2, 3, 4, 5], [7, 8, 9, 10]], [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]], Ok(51), Err(5))")
 
+    def test_bounded_page_reuse(self):
+        # Use the production page and free-list code. Replace the OS with
+        # a finite arena so this test is independent of clocks and OS caching.
+        # The single-threaded probe does not need the host's synchronization.
+        native = suite.ROOT / "runtime/native"
+        ram = (native / "ram.eidos").read_text(encoding="utf8")
+        heap = (native / "heap.eidos").read_text(encoding="utf8")
+        # Omit the public reserve/release wrappers supplied by the host.
+        heap = heap[:heap.index("@export")] + heap[heap.index("unlink ::"):]
+        probe = self.source_text("Ram :: module {\n" + ram + "\n}\n" + """
+Lock :: module {
+    pub eidos_lock :: usize -> () { (_) => () }
+    pub eidos_unlock :: usize -> () { (_) => () }
+}
+Os :: module {
+    // Two counters, two pages for the largest class, one for small closures.
+    @storage(196624, 16)
+    pool :: () ->{IO} usize;
+    pub maps :: () ->{IO} usize { () => Ram.word(unsafe { pool() }) }
+    pub drops :: () ->{IO} usize { () => Ram.word(unsafe { pool() } + 8) }
+    pub mapPages :: usize ->{IO} usize {
+        (65536) => match (maps()) {
+            (n) if (n < 3) => {
+                base := unsafe { pool() };
+                Ram.putWord(base, n + 1);
+                base + 16 + 65536 * n
+            },
+            (_) => 0,
+        },
+        (_) => 0,
+    }
+    pub unmap :: usize -> usize ->{IO} () {
+        (_, 65536) => Ram.putWord(unsafe { pool() } + 8, drops() + 1),
+        (_, _) => (),
+    }
+}
+""" + heap + """
+@export pub probe :: () ->{FFI, IO} bool {
+    () => {
+        a := allocate(32752);
+        b := allocate(32752);
+        release(a);
+        release(b);
+        c := allocate(32752);
+        release(c);
+        d := allocate(64);
+        release(d);
+        e := allocate(64);
+        release(e);
+        a != 0 && b != 0 && a != b && (c == a || c == b) &&
+            d != 0 && d == e && Os.maps() == 3 && Os.drops() == 1
+    },
+}
+""")
+        obj = self.root / "heap.o"
+        self.invoke("build", probe, "--offline", "--no-cache", "--freestanding", "--emit", "obj", "-o", obj)
+        caller = self.source_text('extern "C" ed_probe: () ->{FFI} bool;\nmain :: () => unsafe { ed_probe() };\n')
+        self.assertEqual(self.invoke("run", caller, "--offline", "--standalone", "--no-cache", "--link", obj),
+                         ("true\n", ""))
+
     def test_concurrent_heap_and_output(self):
         # Both workers check zeroing and alignment across the 32 KiB boundary.
         out, err = self.invoke("run", FIXTURES / "grafo_parallel.eidos", "--offline",
