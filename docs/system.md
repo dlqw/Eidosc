@@ -7,7 +7,7 @@
 .\target\release\eidosc.exe run examples/system_info.eidos
 ```
 
-不同工作目录中的项目数量可能会变化。因为这些操作会依赖当前进程的状态，所以编译器会为它们记录 `IO` 效果，并且会拒绝在 `@eval` 中执行这些操作。
+不同工作目录中的项目数量可能会变化。因为这些操作会依赖当前进程的状态，所以编译器会根据[具体接口](api.md)记录 `IO.Environment` 或 `IO.FileRead` 等效应，并且会拒绝在 `@eval` 中执行这些操作。
 
 ## 程序怎样读取环境变量
 

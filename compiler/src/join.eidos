@@ -23,12 +23,12 @@ meet :: Solve.Solver -> Array(usize) -> Ty.Type -> Ty.Type -> Result(
                 Ok((next, resolve(next, a)))
             },
             (true, false) if (isEmpty(common)) => Ok(
-                (unify(s, us.at(0) orelse a, Ty.row(Items.diff(ys, xs), vs))?, b)
+                (unify(s, us.at(0) orelse a, Ty.row(EffectLabels.difference(ys, xs), vs))?, b)
             ),
             (false, true) if (isEmpty(common)) => Ok(
-                (unify(s, vs.at(0) orelse b, Ty.row(Items.diff(xs, ys), us))?, a)
+                (unify(s, vs.at(0) orelse b, Ty.row(EffectLabels.difference(xs, ys), us))?, a)
             ),
-            (_, _) => Ok((s, Ty.row(Items.intersect(xs, ys), common))),
+            (_, _) => Ok((s, Ty.row(EffectLabels.meet(xs, ys), common))),
         }(flexible(fixed, us), flexible(fixed, vs))
     },
 }

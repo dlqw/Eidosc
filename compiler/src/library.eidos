@@ -249,6 +249,19 @@ pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(D
     },
 }
 
+// The paired SDK supplies both the primitive signatures and their wrappers.
+// A long-running service also checks this on every library reload.
+pub builtins :: Location.Root ->{IO} Result(Driver.Failure, Text) {
+    (root) => {
+        file := mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
+        symbols := mapError(Driver.Failure(1), Location.read(file))?;
+        match {
+            (true) => Ok(symbols),
+            (_) => Err(Driver.Failure(1, "incompatible builtin effects; use the matching Eidos 1.4 SDK (EIDOS_SYSROOT)")),
+        }(contains("trace: a ->{IO.ConsoleWrite} a", Text.lines(symbols)))
+    },
+}
+
 pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
     () => {
         cwd := mapError(Driver.Failure(1), Location.current())?;
@@ -264,8 +277,7 @@ pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
             prelude,
             map(s => Text.concat(["stdlib/", s, ".eidos"]), paths())
         )?;
-        file := mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
-        symbols := mapError(Driver.Failure(1), Location.read(file))?;
+        symbols := builtins(root)?;
         reflection := mapError(Driver.Failure(1), Location.join(root, "stdlib/reflection.eidos"))?;
         types := parse(
             Meta,

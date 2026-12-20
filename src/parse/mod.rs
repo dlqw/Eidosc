@@ -23,15 +23,41 @@ struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     pos: usize,
     depth: u32,
+    project_io: bool,
+}
+fn known_io_member(member: &str) -> bool {
+    static MEMBERS: std::sync::LazyLock<std::collections::HashSet<&str>> =
+        std::sync::LazyLock::new(|| {
+            include_str!("../builtins.txt")
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+                .filter_map(|word| word.strip_prefix("IO."))
+                .collect()
+        });
+    MEMBERS.contains(member)
 }
 pub fn parse(source: &str) -> Result<Program> {
     parse_file(source, "", 0)
 }
 pub(crate) fn parse_file(source: &str, module: &str, base: usize) -> Result<Program> {
+    parse_unit(source, module, base, false)
+}
+
+// The historical compiler has only one IO label. Read the shared embedded
+// declarations conservatively while keeping user programs on its own grammar.
+pub(crate) fn parse_library(source: &str) -> Result<Program> {
+    parse_unit(source, "", 0, true)
+}
+pub(crate) fn builtin_type(source: &str) -> Result<Ty> {
+    let mut parser = lexer(source)?;
+    parser.project_io = true;
+    parser.signature()
+}
+fn parse_unit(source: &str, module: &str, base: usize, project_io: bool) -> Result<Program> {
     let mut p = lexer(source).map_err(|mut e| {
         e.at += base;
         e
     })?;
+    p.project_io = project_io;
     for token in &mut p.tokens {
         token.at += base;
     }
@@ -89,6 +115,7 @@ fn scan<'a>(source: &'a str, mut errors: Option<&mut Vec<Error>>) -> Result<Pars
         tokens,
         pos: 0,
         depth: 0,
+        project_io: false,
     })
 }
 fn upper(s: &str) -> bool {
@@ -287,6 +314,12 @@ impl<'a> Parser<'a> {
             let open = self.eat("..");
             let name = self.id()?;
             if upper(&name) && !open && row.tails.is_empty() {
+                if self.project_io && name == "IO" && self.eat(".") {
+                    let member = self.id()?;
+                    if !known_io_member(&member) {
+                        return self.err("E304", "unknown IO member");
+                    }
+                }
                 row.labels.insert(name);
             } else if crate::solve::generic(&name)
                 && (open || row.labels.is_empty() && row.tails.is_empty())
@@ -355,4 +388,22 @@ pub(crate) fn encode_text(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[test]
+fn qualified_io_projection_does_not_change_program_types() {
+    let signature = "a ->{IO.Clock, IO.ConsoleWrite, ..e} a";
+    assert!(parse_type(signature).is_err());
+    let source = "f :: () ->{IO.Clock, IO.ConsoleWrite} () { () => () }";
+    assert!(parse(source).is_err());
+    assert!(
+        format_source(source)
+            .unwrap()
+            .contains("IO.Clock, IO.ConsoleWrite")
+    );
+    assert!(format_source(&source.replace("Clock", "Clcok")).is_err());
+    assert_eq!(
+        builtin_type(signature).unwrap(),
+        parse_type("a ->{IO, ..e} a").unwrap()
+    );
 }

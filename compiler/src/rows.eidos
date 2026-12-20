@@ -19,20 +19,32 @@ make :: Array(usize) -> Ty.Type -> Part {
     },
 }
 
-present :: Ty.Type -> Array(usize) -> Part -> bool {
-    (atom, choices, Part(known, vars)) => contains(atom, known) || Items.overlap(vars, choices),
+wide :: () -> Ty.Type {
+    () => Ty.Row(["IO"], []),
 }
 
-eliminate :: Ty.Type -> Array(usize) -> Rule -> Result(Text, Array(usize)) {
+qualified :: Ty.Type -> bool {
+    (Ty.Row(labels, _)) => Array.any(EffectLabels.member, labels),
+    (_) => false,
+}
+
+knownAtom :: Ty.Type -> Array(Ty.Type) -> bool {
+    (_, known) if (isEmpty(known)) => false,
+    (atom, known) => contains(atom, known) || (contains(wide(), known) && qualified(atom)),
+}
+
+present :: Ty.Type -> Array(usize) -> Part -> bool {
+    (atom, choices, Part(known, vars)) => knownAtom(atom, known) || Items.overlap(vars, choices),
+}
+
+eliminate :: Ty.Type -> Array(usize) -> Rule -> Result(Ty.Type, Array(usize)) {
     (atom, possible, Rule(_, target)) if (present(atom, possible, target)) => Ok(possible),
-    (atom, _, Rule(Part(known, _), _)) if (contains(atom, known)) => Err(
-        Text.concat(["effect ", Ty.render(atom), " exceeds the allowed rows"])
-    ),
+    (atom, _, Rule(Part(known, _), _)) if (knownAtom(atom, known)) => Err(atom),
     (_, possible, Rule(Part(_, vars), _)) => Ok(Items.diff(possible, vars)),
 }
 
 @tailrec
-prune :: Array(Rule) -> Ty.Type -> Array(usize) -> Result(Text, Array(usize)) {
+prune :: Array(Rule) -> Ty.Type -> Array(usize) -> Result(Ty.Type, Array(usize)) {
     (rules, atom, possible) => {
         next := Array.tryFold(eliminate(atom), possible, rules)?;
         match {
@@ -42,46 +54,39 @@ prune :: Array(Rule) -> Ty.Type -> Array(usize) -> Result(Text, Array(usize)) {
     },
 }
 
-require :: Ty.Type -> Array(usize) -> Array(usize) -> (Array(usize), Array(usize)) -> Rule -> (
-    Array(usize),
-    Array(usize)
+// Pruning gives the greatest assignment. Retain a variable only when
+// excluding it also rules out every solution within that assignment.
+// Iterate in reverse to prefer lower IDs. Each smaller feasible set is
+// itself a fixed point, so an earlier exclusion never needs revisiting.
+exclude :: Array(Rule) -> Ty.Type -> Array(usize) -> Array(usize) -> usize -> Array(usize) {
+    (_, _, required, chosen, i) if (contains(i, required) || !contains(i, chosen)) => chosen,
+    (rules, atom, required, chosen, i) => match (prune(rules, atom, Items.diff(chosen, [i]))) {
+        (Ok(smaller)) if (Items.subset(required, smaller)) => smaller,
+        (_) => chosen,
+    },
+}
+
+// A variable chosen for the opaque IO remainder must also have all
+// members. Its assignment already satisfies propagation for each one:
+// every target covering IO necessarily covers every member. Other
+// obligations can be solved independently, seeded by that assignment.
+solve :: Array(Rule) -> Array(usize) -> Array(usize) -> Ty.Type -> Result(
+    Text,
+    (Ty.Type, Array(usize))
 ) {
-    (atom, _, chosen, pair, Rule(source, target)) if (
-        present(atom, chosen, source) == false || present(atom, chosen, target)
-    ) => pair,
-    (_, possible, _, (forced, others), Rule(_, Part(_, vars))) => {
-        candidates := Items.intersect(vars, possible);
-        match {
-            (1) => (Items.concat(forced, candidates), others),
-            (_) => (forced, Items.concat(others, candidates)),
-        }(size(candidates))
-    },
-}
-
-@tailrec
-select :: Array(Rule) -> Ty.Type -> Array(usize) -> Array(usize) -> Array(usize) {
-    (rules, atom, possible, chosen) => {
-        (forced, other) := fold(require(atom, possible, chosen), ([], []), rules);
-        added := match {
-            (0) => other,
-            (_) => forced,
-        }(size(forced));
-        match {
-            (true) => chosen,
-            (false) => select(
-                rules,
-                atom,
-                possible,
-                Items.sortedUnique(Items.concat(chosen, added))
-            ),
-        }(isEmpty(added))
-    },
-}
-
-solve :: Array(Rule) -> Array(usize) -> Ty.Type -> Result(Text, (Ty.Type, Array(usize))) {
-    (rules, flexible, atom) => {
-        possible := prune(rules, atom, flexible)?;
-        Ok((atom, select(rules, atom, possible, [])))
+    (rules, flexible, broad, atom) => {
+        // Speculative exclusions often fail. Only render an error when
+        // there is no solution even with every destination available.
+        possible := Result.mapError(
+            t => Text.concat(["effect ", Ty.render(t), " exceeds the allowed rows"]),
+            prune(rules, atom, flexible)
+        )?;
+        required := match (qualified(atom)) {
+            (true) => broad,
+            (false) => [],
+        };
+        chosen := fold(exclude(rules, atom, required), possible, Array.reverse(possible));
+        Ok((atom, chosen))
     },
 }
 
@@ -126,7 +131,16 @@ pub bounds :: Array((Ty.Type, Ty.Type)) -> Array(usize) -> Result(Text, Array((u
                 rules
             )
         );
-        solutions := Array.tryMap(solve(rules, flexible), atoms)?;
+        ordered := Items.intersect(vars, flexible);
+        broad := match (contains(wide(), atoms)) {
+            (true) => {
+                (_, selected) := solve(rules, ordered, [], wide())?;
+                Ok(selected)
+            },
+            (false) => Ok([]),
+        }?;
+        rest := Array.tryMap(solve(rules, ordered, broad), Items.diff(atoms, [wide()]))?;
+        solutions := rest.append((wide(), broad));
         Ok(map(collect(solutions), vars))
     },
 }

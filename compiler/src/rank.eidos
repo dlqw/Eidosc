@@ -70,13 +70,21 @@ specialize :: Context -> usize -> Ty.Type -> Ir.Op -> Array(Ir.Operand) -> State
         Array.get(args, 0) orelse Ir.Take(0),
         t
     ),
-    (ctx, at, _, Ir.Quantify, args, state, t) => select(
-        ctx,
-        at,
-        state,
-        Array.get(args, 0) orelse Ir.Take(0),
-        t
-    ),
+    (Context(m, b, needs), at, _, op, args, state, t) if (op == Ir.Quantify || op == Ir.Widen) => {
+        v := Array.get(args, 0) orelse Ir.Take(0);
+        source := Ty.strip(Ir.ty(b, Ir.reg(v)));
+        offered := Adapters.view(source, t);
+        (next, selected) := select(Context(m, b, needs), at, state, v, offered)?;
+        match (offered == t) {
+            (true) => Ok((next, selected)),
+            (false) => {
+                // Only widen the selected slot after its concrete type has
+                // been verified. Ordinary specialization remains invariant.
+                Shape.compatible(at, t, offered)?;
+                Ok(fresh(next, at, t, Ir.Widen, [selected]))
+            },
+        }
+    },
     (Context(m, _, _), at, _, Ir.Partial(Ir.Callee(name, sig, Ir.Ordinary)), args, state, t) if (
         RankPrefix.compact(t)
     ) => {

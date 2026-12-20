@@ -39,8 +39,19 @@ end :: Array(u8) -> usize -> usize {
     },
 }
 
-diagnostic :: LspText.Doc -> usize -> usize -> Text -> Text -> Text {
-    (LspText.Doc(s, bytes, lines), at, last, code, message) => {
+related :: Editor.Documents -> Array(Project.Unit) -> Driver.Related -> Option(Text) {
+    (docs, files, Driver.Related(path, at, last, msg, _)) => {
+        unit := Array.find(u => Editor.file(u) == path, files)?;
+        location := Rpc.object([
+            ("uri", Text.jsonString(Editor.url(docs, path))),
+            ("range", LspText.range(Editor.doc(unit), at, last))
+        ]);
+        Some(Rpc.object([("location", location), ("message", Text.jsonString(msg))]))
+    },
+}
+
+diagnostic :: Array(Text) -> LspText.Doc -> usize -> usize -> Text -> Text -> Text {
+    (refs, LspText.Doc(s, bytes, lines), at, last, code, message) => {
         start := boundary(bytes, at);
         stop := match {
             (true) => boundary(bytes, last),
@@ -51,15 +62,17 @@ diagnostic :: LspText.Doc -> usize -> usize -> Text -> Text -> Text {
             (true) => "2",
             (false) => "1",
         }(startsWith("W", code));
-        Rpc.object(
-            [
+        fields := [
                 ("range", span),
                 ("severity", severity),
                 ("source", "\"eidosc\""),
                 ("code", Text.jsonString(code)),
                 ("message", Text.jsonString(message))
-            ]
-        )
+            ];
+        match (isEmpty(refs)) {
+            (true) => Rpc.object(fields),
+            (false) => Rpc.object(fields.append(("relatedInformation", Rpc.array(refs)))),
+        }
     },
 }
 
@@ -71,7 +84,7 @@ insert :: Dict.Map(usize, Tree.Fault) -> Tree.Fault -> Dict.Map(usize, Tree.Faul
 }
 
 limit :: Driver.Failure -> Text -> usize -> usize {
-    (Driver.Issue(file, start, last, _, _, _), path, i) if (file == path && start == i) => last,
+    (Driver.Issue(file, start, last, _, _, _, _), path, i) if (file == path && start == i) => last,
     (_, _, i) => i,
 }
 
@@ -80,7 +93,7 @@ faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
         path := Editor.file(unit);
         doc := Editor.doc(unit);
         initial := match {
-            (Driver.Issue(file, at, _, code, msg, _)) if (path == file) => insert(
+            (Driver.Issue(file, at, _, code, msg, _, _)) if (path == file) => insert(
                 Dict.empty(),
                 Tree.Fault(at, code, msg)
             ),
@@ -92,7 +105,7 @@ faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
                 (acc, Tree.Fault(i, code, msg)) => add(
                     acc,
                     path,
-                    diagnostic(doc, i, limit(error, path, i), code, msg)
+                    diagnostic([], doc, i, limit(error, path, i), code, msg)
                 ),
             },
             reports,
@@ -116,12 +129,18 @@ problem :: Reports -> Text -> Text -> Reports {
     ),
 }
 
-issue :: Text -> Array(Project.Unit) -> Reports -> Driver.Failure -> Reports {
-    (_, files, items, Driver.Issue(path, at, last, code, msg, _)) => match {
-        (Some(unit)) => add(items, path, diagnostic(Editor.doc(unit), at, last, code, msg)),
+issue :: Editor.Documents -> bool -> Text -> Array(Project.Unit) -> Reports -> Driver.Failure -> Reports {
+    (docs, links, _, files, items, Driver.Issue(path, at, last, code, msg, _, refs)) => match {
+        (Some(unit)) => {
+            notes := match (links) {
+                (true) => Array.filterMap(related(docs, files), refs),
+                (false) => [],
+            };
+            add(items, path, diagnostic(notes, Editor.doc(unit), at, last, code, msg))
+        },
         (None) => problem(items, path, msg),
     }(Array.find(u => Editor.file(u) == path, files)),
-    (root, _, items, error) => problem(items, root, Driver.describe(error)),
+    (_, _, root, _, items, error) => problem(items, root, Driver.describe(error)),
 }
 
 loadError :: Text -> Text -> Reports -> Text ->{IO} Reports {
@@ -134,16 +153,16 @@ loadError :: Text -> Text -> Reports -> Text ->{IO} Reports {
     },
 }
 
-report :: Array(Text) -> Reports -> (Text, Result(Text, Editor.Snapshot)) ->{IO} Reports {
-    (open, items, (root, Err(e))) => Array.foldLeft(loadError(root, e), items, open),
-    (_, items, (root, Ok(Editor.Snapshot(project, result)))) => {
+report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (Text, Result(Text, Editor.Snapshot)) ->{IO} Reports {
+    (_, _, open, items, (root, Err(e))) => Array.foldLeft(loadError(root, e), items, open),
+    (docs, links, _, items, (root, Ok(Editor.Snapshot(project, result)))) => {
         files := Project.files(project);
         match {
-            (Ok(checked)) => fold(issue(root, files), items, Warnings.collect(checked)),
-            (Err(Driver.Issue(path, i, last, code, msg, rendered))) if (
+            (Ok(checked)) => fold(issue(docs, links, root, files), items, Warnings.collect(checked)),
+            (Err(Driver.Issue(path, i, last, code, msg, rendered, refs))) if (
                 code == "E001" || code == "E002" || code == "E003" || code == "E004"
-            ) => fold(faults(Driver.Issue(path, i, last, code, msg, rendered)), items, files),
-            (Err(error)) => issue(root, files, items, error),
+            ) => fold(faults(Driver.Issue(path, i, last, code, msg, rendered, refs)), items, files),
+            (Err(error)) => issue(docs, links, root, files, items, error),
         }(result)
     },
 }
@@ -185,8 +204,8 @@ clear :: Published -> Array(Text) -> Text -> Array(Text) {
 }
 
 pub refresh :: Editor.Documents -> Editor.Sessions -> Published ->{IO} (Published, Array(Text)) {
-    (Editor.Documents(edits, labels, items), Editor.Sessions(projects), Published(old)) => {
-        docs := Editor.Documents(edits, labels, items);
+    (Editor.Documents(edits, labels, links, items), Editor.Sessions(projects), Published(old)) => {
+        docs := Editor.Documents(edits, labels, links, items);
         files := Dict.keys(items);
         initial := Reports(fold(fn(m, k) { Dict.insert(m, k, []) }, Dict.empty(), files));
         match {
@@ -194,6 +213,6 @@ pub refresh :: Editor.Documents -> Editor.Sessions -> Published ->{IO} (Publishe
                 (next, notes) := fold(note(docs, old), (empty(), []), Dict.entries(reports));
                 (next, fold(clear(next), notes, Dict.keys(old)))
             },
-        }(Array.foldLeft(report(files), initial, Dict.entries(projects)))
+        }(Array.foldLeft(report(docs, links, files), initial, Dict.entries(projects)))
     },
 }

@@ -22,7 +22,7 @@ $compiler = ".\target\release\eidosc.exe"
 
 ## 多个回调的效果怎样合并
 
-如果两个回调的效果分别是 `a` 和 `b`，那么 `->{..a, ..b}` 会允许两者的并集。程序也可以在这些变量前面写出固定的效果标签。例如，`->{IO, ..a, ..b}` 会额外允许输入输出。因为[解析器](../src/parse/mod.rs)和[推断器](../src/effects.rs)都按集合处理效果，所以调换变量顺序或重复同一个标签不会改变效果。
+如果两个回调的效果分别是 `a` 和 `b`，那么 `->{..a, ..b}` 会允许两者的并集。程序也可以在这些变量前面写出固定的效果标签。例如，`->{IO, ..a, ..b}` 会额外允许输入输出。因为[解析器](../compiler/src/types.eidos)和[推断器](../compiler/src/infer.eidos)都按集合处理效果，所以调换变量顺序或重复同一个标签不会改变效果。
 
 ```text
 combine :: (s ->{a} t) -> (t ->{b} u) -> s ->{..a, ..b} u {
@@ -30,11 +30,11 @@ combine :: (s ->{a} t) -> (t ->{b} u) -> s ->{..a, ..b} u {
 }
 ```
 
-[调用检查器](../src/effects/application.rs)会分别核对每个回调的参数和返回类型，再一起检查效果的包含关系。如果一个回调会记录日志，并且它可以使用 `a` 和 `b` 的并集，那么两者至少有一个必须允许 `IO`。
+[调用检查器](../compiler/src/application.eidos)会分别核对每个回调的参数和返回类型，再一起检查效果的包含关系。如果一个回调会记录日志，并且它可以使用 `a` 和 `b` 的并集，那么两者至少有一个需要允许 `IO.ConsoleWrite`。
 
-[多次应用示例](../tests/fixtures/effect_union.eidos)中的 `route(trace)` 只接收了第一个参数。因为另外两个参数仍然可以决定哪一行允许 `IO`，所以编译器会保留这个条件。随后，`pureInput` 会要求它接收的函数保持纯净，`ioInput` 则会允许这个函数执行输入输出。[效果求解器](../src/effects/union.rs)会接受这两个参数的任一排列。如果两个参数都是 `pureInput`，编译器就会报告 `E304`。
+[多次应用示例](../tests/fixtures/effect_union.eidos)中的 `route(trace)` 只接收了第一个参数。因为另外两个参数仍然可以决定哪一行允许 `IO.ConsoleWrite`，所以编译器会保留这个条件。随后，`pureInput` 会要求它接收的函数保持纯净，`ioInput` 则会允许这个函数执行输入输出。[效果求解器](../compiler/src/rows.eidos)会接受这两个参数的任一排列。如果两个参数都是 `pureInput`，编译器就会报告 `E304`。
 
-至于同一示例中的 `choose`，它会根据布尔值返回 `route(trace)` 或 `route(inc)`。因为调用者可能拿到其中的任何一个函数，所以传入的参数必须能被两个分支接受。即使调用者写了 `choose(false)`，编译器也会保留可能发生的 `IO` 效果。随后，`relay` 会把 `pureInput` 和 `ioInput` 传给所选函数。[回归测试](../tests/check.rs)已经检查了这类调用，也已经检查了显式返回类型和局部类型标注能否限制效果。
+至于同一示例中的 `choose`，它会根据布尔值返回 `route(trace)` 或 `route(inc)`。因为调用者可能拿到其中的任何一个函数，所以传入的参数必须能被两个分支接受。即使调用者写了 `choose(false)`，编译器也会保留可能发生的 `IO.ConsoleWrite` 效应。随后，`relay` 会把 `pureInput` 和 `ioInput` 传给所选函数。[回归测试](../tests/check.rs)已经检查了这类调用，也已经检查了显式返回类型和局部类型标注能否限制效果。
 
 ## 编译器怎样传递多态函数
 

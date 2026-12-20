@@ -56,6 +56,17 @@
       "match": "\\b(?:fn|match|if|orelse|unsafe|quote)\\b"
     },
     {
+      "name": "meta.effect.row.eidos",
+      "begin": "->\\s*\\{",
+      "end": "\\}",
+      "patterns": [
+        { "name": "comment.line.double-slash.eidos", "begin": "//", "end": "$" },
+        { "name": "support.type.effect.eidos", "match": "\\bIO\\s*\\.\\s*(?:Arguments|Clock|ConsoleRead|ConsoleWrite|Entropy|Environment|FileRead|FileWrite|Hardware|Memory|Network|Process|Shared|Sleep|Wait)\\b" },
+        { "name": "entity.name.type.eidos", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+        { "name": "variable.parameter.eidos", "match": "\\b[a-z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    {
       "name": "storage.type.alias.eidos",
       "match": "(?<=::)\\s*\\balias\\b(?!\\s*::)"
     },

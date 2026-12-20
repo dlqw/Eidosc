@@ -118,6 +118,7 @@ impl Tokens {
             tokens,
             pos: 0,
             depth: 0,
+            project_io: false,
         };
         let e = parser.expr()?;
         if !parser.peek().is_empty() {

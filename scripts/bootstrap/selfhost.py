@@ -150,6 +150,33 @@ def build(folder, metadata, compiler, target, label):
     return path, record
 
 
+def effect_bridge(folder, metadata, sdk, compiler, manifest=None):
+    """Build current compiler sources with the verified pre-1.4 library.
+
+    Only the transitional build sees the old prelude, table and wrappers.
+    Runtime sources, compiler sources and tool inputs stay on the new side.
+    """
+    stage = folder / "effect-bridge"
+    target = stage / "inputs"
+    shutil.copytree(folder / "inputs", target,
+                    ignore=lambda p, _: ["stdlib"] if Path(p) == folder / "inputs" else [])
+    manifest = manifest or sdk / "manifest.json"
+    record = load(manifest)
+    files = record["files"] if "files" in record else record["inputs"]
+    for name, expected in files.items():
+        if name in ("src/prelude.eidos", "src/builtins.txt") or (
+                name.startswith("stdlib/") and name.endswith(".eidos")):
+            if ".." in Path(name).parts or Path(name).is_absolute():
+                raise ValueError(f"invalid SDK library path: {name}")
+            require_equal(name, expected, digest(copy(sdk / name, target / name)))
+    previous = {BINARY: digest(compiler), "library": digest(manifest)}
+    inputs = snapshot(stage, previous, metadata["tools"], load(folder / "expected.json"))
+    seed, record = build(stage, inputs, compiler, WINDOWS, "win64")
+    require_equal("effect bridge inputs", inputs["inputs"], inventory(target))
+    require_equal("effect bridge compiler", record["sha256"], digest(seed))
+    return seed
+
+
 def bridge(folder, metadata, compiler, revision, index=1):
     """Use an older syntax snapshot to teach a verified SDK the current grammar."""
     commit = subprocess.check_output(
@@ -213,8 +240,14 @@ def main():
     if args.sdk:
         metadata = prepare_sdk(previous, folder)
         verified = previous / BINARY
+        library, manifest = previous, previous / "manifest.json"
         for index, revision in enumerate(args.bridge, 1):
             verified = bridge(folder, metadata, verified, revision, index)
+            library = verified.parent.parent / "inputs"
+            manifest = library.parent / "inputs.json"
+        table = (library / "src/builtins.txt").read_text(encoding="utf8")
+        if "trace: a ->{IO} a" in table.splitlines():
+            verified = effect_bridge(folder, metadata, library, verified, manifest)
     else:
         metadata = prepare(previous, folder)
         verified = previous / "stage2.exe"

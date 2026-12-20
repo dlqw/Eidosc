@@ -1,7 +1,7 @@
 Random :: module {
     pub seed :: u64 -> State { (s) => Seed(s) }
 
-    pub fromSystem :: () ->{IO} Option(State) {
+    pub fromSystem :: () ->{IO.Entropy} Option(State) {
         () => Option.map(seed, Random.systemSeed()),
     }
 

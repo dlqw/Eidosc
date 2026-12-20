@@ -301,6 +301,40 @@ The [prelude](../../src/prelude.eidos) provides `Traverse.mapEffect` for effectf
 
 The effect row on an arrow specifies the operations that application may perform. `a -> b` is pure. `a ->{IO} b` permits input and output. `a ->{IO, ..e} b` also permits effects in `e`. The notation `->{e}` represents a whole row variable.
 
+### Restricting IO
+
+Starting in 1.4.0, a function can permit individual operations from the [15 IO members](api.md#reading-io-signatures). The following program prints one message when the callback runs.
+
+```eidos
+audit :: Text ->{IO.ConsoleWrite} () { (s) => println(s) }
+
+ready :: (Text ->{e} a) -> Text -> () ->{e} a {
+    (send, value) => fn() { send(value) },
+}
+
+main :: () ->{IO.ConsoleWrite} () {
+    () => {
+        click := ready(audit, "saved");
+        click();
+    },
+}
+```
+
+`ready(audit, "saved")` creates a closure without performing IO. Calling `click()` invokes `audit`, which calls `println`. Both the returned closure and `main` carry `IO.ConsoleWrite`. Change the bound on `main` to `IO.FileRead` and the [checker](../../compiler/src/effect_trace.eidos) reports `E304` at `click()`.
+
+| Row or label | Rule |
+| --- | --- |
+| `IO` and `IO.Clock` | `IO` covers all members and reserves room for unclassified operations. Listing every known member still excludes an operation declared with broad `IO`. |
+| `Clock`, `Network`, `Build` and `FFI` | Single names stay independent. `Network` and `IO.Network` are distinct. Only effect rows recognize the special `IO.` prefix. |
+| `{IO.Clock, IO, ..e}` | Duplicate and covered labels disappear. The printed row is `{IO, ..e}` because the tail can still contain unrelated labels. |
+| `{IO.FileRead, ..a, ..b}` | Fixed labels precede open tails. When later arguments can decide which tail must contain a label, partial application preserves that constraint. `{e}` and `{..e}` both denote a single row variable. |
+
+A callback can perform fewer effects than its upper bound permits. Comparing functions reverses the direction for their inputs. A callback supplied to a function selected by a branch must satisfy every possible branch. An already bound `Box(Text ->{IO.ConsoleWrite} ())` retains its exact type. If the receiving API needs `Box(Text ->{IO} ())`, give the function a broad signature before wrapping it.
+
+A function promising to propagate exactly `e` cannot also print a log message for every `e`. Declare the additional effect on its result arrow as `->{IO.ConsoleWrite, ..e}`. Guards and `@eval` still require pure expressions. `unsafe` preserves the effects of its body.
+
+### Reusing callbacks and encapsulating types
+
 ```text
 pub applyTwice :: (a ->{e} a) -> a ->{e} a {
     (f, x) => f(f(x)),
@@ -328,9 +362,9 @@ Module names are private by default. Public functions require signatures. `pub P
 
 `dyn Display` packages a value with its protocol dictionary. A dynamically callable method takes the receiver first. Its other arguments and result cannot expose the hidden type, and the method cannot retain unresolved type parameters. Ordinary protocol calls use static evidence.
 
-Scoped [file operations](api.md#files-parallel-computation-and-foreign-callbacks) combine `IO` with the callback's effects. Synchronous folds can borrow an outer handle. Escaping a handle through a return value, container or closure produces `E402`. A callback's early return through `?` still closes the file. Close failures cannot replace an earlier callback error.
+Scoped [file operations](api.md#files-parallel-computation-and-foreign-callbacks) combine `IO.FileRead` or `IO.FileWrite` with the callback's effects. Synchronous folds can borrow an outer handle. Escaping a handle through a return value, container or closure produces `E402`. A callback's early return through `?` still closes the file. Close failures cannot replace an earlier callback error.
 
-[Path normalization](../../stdlib/path.eidos), [calendar arithmetic](../../stdlib/calendar.eidos) and [seeded random sequences](../../stdlib/random.eidos) are pure. Environment, directory, process, clock and system seed operations require `IO` and cannot run during constant evaluation.
+[Path normalization](../../stdlib/path.eidos), [calendar arithmetic](../../stdlib/calendar.eidos) and [seeded random sequences](../../stdlib/random.eidos) are pure. Environment, directory, process, clock and system seed operations use the corresponding IO members and cannot run during constant evaluation.
 
 ### Scoped buffers
 

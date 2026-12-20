@@ -47,11 +47,45 @@ fn reference_covers_standard_and_macro_signatures() {
         }
     }
     signatures.push("Syntax.resource :: Text -> Text".into());
+    // Compare the same declarations under the historical frontend's
+    // single IO label. It also assigns different indices to row variables.
+    fn legacy_signature(line: &str) -> String {
+        let mut variables = Vec::new();
+        let mut result = String::new();
+        let mut rest = line;
+        while let Some((prefix, row)) = rest.split_once("->{") {
+            let (labels, suffix) = row.split_once('}').unwrap();
+            result.push_str(prefix);
+            result.push_str("->{");
+            let mut parts = Vec::new();
+            for label in labels.split(", ") {
+                let name = label.trim_start_matches("..");
+                if name.starts_with("IO.") {
+                    parts.push("IO".to_owned());
+                } else if name.starts_with(char::is_lowercase) {
+                    if !variables.contains(&name) {
+                        variables.push(name);
+                    }
+                    let index = variables.iter().position(|&v| v == name).unwrap();
+                    parts.push(label.replace(name, &format!("e{index}")));
+                } else {
+                    parts.push(label.to_owned());
+                }
+            }
+            parts.dedup();
+            result.push_str(&parts.join(", "));
+            result.push('}');
+            rest = suffix;
+        }
+        result.push_str(rest);
+        result
+    }
+    let mut signatures: Vec<_> = signatures.iter().map(|s| legacy_signature(s)).collect();
     signatures.sort();
     let mut published: Vec<_> = include_str!("../../docs/api.md")
         .lines()
         .filter(|line| line.contains(" :: "))
-        .map(str::to_owned)
+        .map(legacy_signature)
         .collect();
     published.sort();
     assert_eq!(published, signatures, "{}", signatures.join("\n"));

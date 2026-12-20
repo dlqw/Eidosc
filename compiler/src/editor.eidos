@@ -2,7 +2,7 @@
 // modules and transitive dependencies can name the same physical document.
 pub Buffer :: union { Buffer(Text, i64, LspText.Doc) }
 
-pub Documents :: union { Documents(bool, bool, Dict.Map(Text, Buffer)) }
+pub Documents :: union { Documents(bool, bool, bool, Dict.Map(Text, Buffer)) }
 
 pub Snapshot :: union { Snapshot(Project.Loaded, Result(Driver.Failure, Groups.Checked)) }
 
@@ -22,20 +22,21 @@ pub init :: Json.Value -> Documents {
                 "labelOffsetSupport"
             ]
         ),
+        Rpc.flag(params, ["capabilities", "textDocument", "publishDiagnostics", "relatedInformation"]),
         Dict.empty()
     ),
 }
 
 pub changes :: Documents -> bool {
-    (Documents(enabled, _, _)) => enabled,
+    (Documents(enabled, _, _, _)) => enabled,
 }
 
 pub offsets :: Documents -> bool {
-    (Documents(_, enabled, _)) => enabled,
+    (Documents(_, enabled, _, _)) => enabled,
 }
 
 pub buffer :: Documents -> Text -> Option(Buffer) {
-    (Documents(_, _, items), id) => Dict.get(items, id),
+    (Documents(_, _, _, items), id) => Dict.get(items, id),
 }
 
 pub url :: Documents -> Text -> Text {
@@ -71,7 +72,7 @@ revision :: Json.Value -> Result(Text, i64) {
 
 pub apply :: Documents -> Text -> Json.Value ->{IO} Result(Text, Option(Documents)) {
     (docs, "workspace/didChangeWatchedFiles", _) => Ok(Some(docs)),
-    (Documents(edits, labels, items), method, params) if (
+    (Documents(edits, labels, links, items), method, params) if (
         method == "textDocument/didOpen" || method == "textDocument/didChange" || method == "textDocument/didClose" || method == "textDocument/didSave"
     ) => {
         doc := Rpc.field(params, "textDocument")?;
@@ -80,7 +81,7 @@ pub apply :: Documents -> Text -> Json.Value ->{IO} Result(Text, Option(Document
         match {
             ("textDocument/didOpen") => {
                 next := Buffer(uri, revision(doc)?, LspText.index(Rpc.string(doc, "text")?));
-                Ok(Some(Documents(edits, labels, Dict.insert(items, file, next))))
+                Ok(Some(Documents(edits, labels, links, Dict.insert(items, file, next))))
             },
             ("textDocument/didChange") => {
                 (original, old, source) := match {
@@ -95,14 +96,14 @@ pub apply :: Documents -> Text -> Json.Value ->{IO} Result(Text, Option(Document
                             Rpc.field(params, "contentChanges")?
                         )?;
                         next := Buffer(original, current, LspText.index(s));
-                        Ok(Some(Documents(edits, labels, Dict.insert(items, file, next))))
+                        Ok(Some(Documents(edits, labels, links, Dict.insert(items, file, next))))
                     },
                 }(current <= old)
             },
             ("textDocument/didClose") => Ok(
-                Some(Documents(edits, labels, Dict.remove(items, file)))
+                Some(Documents(edits, labels, links, Dict.remove(items, file)))
             ),
-            (_) => Ok(Some(Documents(edits, labels, items))),
+            (_) => Ok(Some(Documents(edits, labels, links, items))),
         }(method)
     },
     (_, _, _) => Ok(None),
@@ -211,8 +212,8 @@ refresh :: Documents -> Sessions -> Sessions -> Text ->{IO} Sessions {
 }
 
 pub projects :: Documents -> Sessions ->{IO} Sessions {
-    (Documents(edits, labels, items), old) => Array.foldLeft(
-        refresh(Documents(edits, labels, items), old),
+    (Documents(edits, labels, links, items), old) => Array.foldLeft(
+        refresh(Documents(edits, labels, links, items), old),
         Sessions(Dict.empty()),
         Dict.keys(items)
     ),

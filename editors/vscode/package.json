@@ -3,7 +3,7 @@
   "displayName": "Eidos IDE",
   "icon": "media/eidos.png",
   "publisher": "dlqw",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
   "engines": {

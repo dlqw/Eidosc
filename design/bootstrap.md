@@ -2,20 +2,22 @@
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们现在会从经过验收的独立 Eidos 工具包开始[重建编译器和运行时](../docs/compiler.md#我们怎样用-eidos-重建编译器)。下文涉及 Cargo 的步骤保留了首次自举的历史过程。
 
-我们在 Windows x64 上进行隔离验收时，会先把 `$sdk` 指向已经解压并且经过核验的 Windows 工具包，再把 `$out` 指向尚未创建的输出目录。[验收脚本](../scripts/bootstrap/selfhost.py)会核对宿主平台、清单和编译器的导入库。随后，脚本只会从工具包取出编译器，并且会从当前仓库重新收集源码和测试输入。每一代编译器都会在隔离目录中重新构建运行时。Linux 的原生验收仍将分别在两个目标系统中进行。
+我们在 Windows x64 上进行隔离验收时，会先把 `$sdk` 指向已经解压并且经过核验的 Windows 工具包，再把 `$out` 指向尚未创建的输出目录。[验收脚本](../scripts/bootstrap/selfhost.py)会核对宿主平台、清单和编译器的导入库。随后，脚本会从当前仓库重新收集源码和测试输入。因为 1.3.1 还不能读取 `IO.Clock` 这样的标签，所以脚本会先使用已经核验的旧版内建表、预置定义和标准库来编译当前编译器。这个过渡阶段会单独保存输入清单。进入下一阶段时，脚本会同时切换到新表和新标准库。每一代编译器都会在隔离目录中重新构建运行时。Linux 的原生验收仍将分别在两个目标系统中进行。
 
 ```powershell
 python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 ```
 
+[打包脚本](../scripts/bootstrap/accept.py)会在自举验收完成后读取 [Rust 后端的源码清单](../compiler/src/rust_unit.eidos)。脚本会把生成 Rust 程序所需的源码片段放进工具包，并且把各个文件的摘要写进工具包清单。因为隔离自举只会使用原生后端，所以这些 Rust 片段不会进入自举环境。我们可以用[独立目录测试](../scripts/bootstrap/test_rust.py)核对工具包的完整性。
+
 ### 旧版工具包怎样构建使用了选择性导入的编译器
 
-如果旧版工具包既不支持选择性导入，也不支持返回 `()` 的表达式语句，我们就需要按顺序构建两个过渡版本。我们将先取得[选择性导入](https://github.com/dlqw/Eidosc/commit/519a71cb779ad5087c3aeb1062c3b07c3d7b9555)和[表达式语句](https://github.com/dlqw/Eidosc/commit/1202699ebec6ef2ac8c9812b7127cdd35280c350)的提交，再用前一代编译器构建下一代。如果旧版编译器已经支持了选择性导入，我们就可以省略第一个 `--bridge` 参数和对应的提交标识。因为 1.2 工具包已经支持了这两项语法，所以使用该版本时，我们只需保留最后一个用于文件元数据的 `--bridge` 参数。
+如果旧版工具包既不支持选择性导入，也不支持返回 `()` 的表达式语句，我们就需要按顺序构建两个过渡版本。我们将先取得[选择性导入](https://github.com/dlqw/Eidosc/commit/519a71cb779ad5087c3aeb1062c3b07c3d7b9555)和[表达式语句](https://github.com/dlqw/Eidosc/commit/1202699ebec6ef2ac8c9812b7127cdd35280c350)的提交，再用前一代编译器构建下一代。如果旧版编译器已经支持了选择性导入，我们就可以省略第一个 `--bridge` 参数和对应的提交标识。因为 1.2 工具包已经支持了这两项语法，所以使用该版本时，我们会保留文件元数据和 [1.3.1](https://github.com/dlqw/Eidosc/commit/698ad4158c68c4a6cb0a4dde029f5a2a879d5cc5) 这两个过渡步骤。脚本随后会自动处理 1.4.0 的效应语法。
 
 ```powershell
 git fetch origin 1202699ebec6ef2ac8c9812b7127cdd35280c350
 git fetch origin 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330
-python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 $sdk $out
+python -B scripts/bootstrap/selfhost.py --sdk --bridge 519a71cb779ad5087c3aeb1062c3b07c3d7b9555 --bridge 1202699ebec6ef2ac8c9812b7127cdd35280c350 --bridge 4a8c6d5ce03d7a07ac4b9c063aed4adb87da3330 --bridge 698ad4158c68c4a6cb0a4dde029f5a2a879d5cc5 $sdk $out
 ```
 
 [验收脚本](../scripts/bootstrap/selfhost.py)会为每个过渡版本分别提取编译器、标准库和原生运行时的源码。因为当前运行时已经使用了新语法，所以旧版编译器需要先编译同一提交中的运行时。脚本会在各自的 `inputs.json` 中记录源码提交和输入摘要。最后两代编译器会使用当前工作区中的同一份源码。

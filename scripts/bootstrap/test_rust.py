@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -31,6 +32,20 @@ class RustTest(unittest.TestCase):
     def run_rust(self, src, *args, expected=0):
         return self.invoke(self.compiler, "run", src, "--offline", "--backend", "rust",
                            *args, expected=expected).stdout
+
+    def test_staged_library(self):
+        from accept import stage_rust_support
+        sdk = self.dir / "sdk"
+        shutil.copytree(ROOT / "stdlib", sdk / "stdlib")
+        (sdk / "src").mkdir()
+        for name in ("prelude.eidos", "builtins.txt"):
+            shutil.copyfile(ROOT / "src" / name, sdk / "src" / name)
+        stage_rust_support(ROOT / "compiler/src/rust_unit.eidos", sdk)
+        self.assertFalse((sdk / "src/main.rs").exists())
+        env = dict(self.env, EIDOS_SYSROOT=str(sdk))
+        result = self.invoke(self.compiler, "run", ROOT / "tests/fixtures/effects_14.eidos",
+                             "--offline", "--backend", "rust", env=env)
+        self.assertEqual(result.stdout, b'"ready"\n"event"\n2\n3\n[2, 3]\n')
 
     def test_source_is_self_contained(self):
         text = 'main :: () => ("你好\\0", [1, 2].map(n => n + 1));'

@@ -91,12 +91,12 @@ addTail :: (Array(Text), Array(Type)) -> Type -> (Array(Text), Array(Type)) {
 }
 
 pub row :: Array(Text) -> Array(Type) -> Type {
-    (labels, variables) if (isEmpty(variables)) => Row(Items.sortedUnique(labels), []),
+    (labels, variables) if (isEmpty(variables)) => Row(EffectLabels.canonical(labels), []),
     (labels, variables) => {
         (keys, items) := fold(addTail, (labels, []), variables);
         match {
             (0, 1) => items.at(0) orelse pure(),
-            (_, _) => Row(Items.sortedUnique(keys), Array.sortBy(show, items)),
+            (_, _) => Row(EffectLabels.canonical(keys), Array.sortBy(show, items)),
         }(size(keys), size(items))
     },
 }

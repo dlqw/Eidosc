@@ -1,88 +1,88 @@
-trace: a ->{IO} a
-print: a ->{IO} ()
-println: a ->{IO} ()
-args: () ->{IO} Array(Text)
-Console.readBytes: i32 ->{IO} Option(Array(u8))
-Console.writeBytes: Array(u8) ->{IO} bool
-Console.errorBytes: Array(u8) ->{IO} bool
-Process.invoke: Text ->{IO} Result(System.Error, i64)
-Process.invokeOutput: Text ->{IO} Result(System.Error, i64)
-Process.id: () ->{IO} u32
-Thread.sleepMillis: u32 ->{IO} ()
-Cpu.spinHint: () ->{IO} ()
-Cpu.memoryBarrier: () ->{IO} ()
-Cpu.disableInterrupts: () ->{IO} ()
-Cpu.enableInterrupts: () ->{IO} ()
-Cpu.waitForInterrupt: () ->{IO} ()
-Memory.rawRead8: usize ->{IO} u8
-Memory.rawReserve: usize -> u32 ->{IO} usize
-Memory.rawRelease: usize -> usize -> u32 ->{IO} ()
-Memory.rawWrite8: usize -> u8 ->{IO} ()
-Memory.rawRead16: usize ->{IO} u16
-Memory.rawWrite16: usize -> u16 ->{IO} ()
-Memory.rawRead32: usize ->{IO} u32
-Memory.rawWrite32: usize -> u32 ->{IO} ()
-Memory.rawRead64: usize ->{IO} u64
-Memory.rawWrite64: usize -> u64 ->{IO} ()
-Mmio.read8: usize ->{IO} u8
-Mmio.read16: usize ->{IO} u16
-Mmio.read32: usize ->{IO} u32
-Mmio.read64: usize ->{IO} u64
-Mmio.write8: usize -> u8 ->{IO} ()
-Mmio.write16: usize -> u16 ->{IO} ()
-Mmio.write32: usize -> u32 ->{IO} ()
-Mmio.write64: usize -> u64 ->{IO} ()
-IoPort.read8: u16 ->{IO} u8
-IoPort.read16: u16 ->{IO} u16
-IoPort.read32: u16 ->{IO} u32
-IoPort.write8: u16 -> u8 ->{IO} ()
-IoPort.write16: u16 -> u16 ->{IO} ()
-IoPort.write32: u16 -> u32 ->{IO} ()
-Env.get: Text ->{IO} Result(System.Error, Text)
-Directory.current: () ->{IO} Result(System.Error, Text)
-Directory.readNames: Text ->{IO} Result(System.Error, Text)
-Directory.create: Text ->{IO} Result(System.Error, ())
-Directory.removeEmpty: Text ->{IO} Result(System.Error, ())
-File.remove: Text ->{IO} Result(System.Error, ())
-File.canonicalPath: Text ->{IO} Result(System.Error, Text)
-File.identity: Text ->{IO} Result(System.Error, Text)
-File.rawMetadata: Text ->{IO} Result(System.Error, Text)
-File.rawSymlinkMetadata: Text ->{IO} Result(System.Error, Text)
-File.sync: Text ->{IO} Result(System.Error, ())
-File.rawReplace: Text ->{IO} Result(System.Error, ())
-File.rawPublish: Text ->{IO} Result(System.Error, ())
-File.rawPrepareEdit: Text ->{IO} Result(System.Error, ())
-Random.systemSeed: () ->{IO} Option(u64)
-Clock.unixMillis: () ->{IO} Option(i64)
-Clock.monotonicNanos: () ->{IO} Option(u64)
+trace: a ->{IO.ConsoleWrite} a
+print: a ->{IO.ConsoleWrite} ()
+println: a ->{IO.ConsoleWrite} ()
+args: () ->{IO.Arguments} Array(Text)
+Console.readBytes: i32 ->{IO.ConsoleRead} Option(Array(u8))
+Console.writeBytes: Array(u8) ->{IO.ConsoleWrite} bool
+Console.errorBytes: Array(u8) ->{IO.ConsoleWrite} bool
+Process.invoke: Text ->{IO.Process} Result(System.Error, i64)
+Process.invokeOutput: Text ->{IO.FileWrite, IO.Process} Result(System.Error, i64)
+Process.id: () ->{IO.Process} u32
+Thread.sleepMillis: u32 ->{IO.Sleep} ()
+Cpu.spinHint: () ->{IO.Hardware} ()
+Cpu.memoryBarrier: () ->{IO.Hardware} ()
+Cpu.disableInterrupts: () ->{IO.Hardware} ()
+Cpu.enableInterrupts: () ->{IO.Hardware} ()
+Cpu.waitForInterrupt: () ->{IO.Hardware} ()
+Memory.rawRead8: usize ->{IO.Memory} u8
+Memory.rawReserve: usize -> u32 ->{IO.Memory} usize
+Memory.rawRelease: usize -> usize -> u32 ->{IO.Memory} ()
+Memory.rawWrite8: usize -> u8 ->{IO.Memory} ()
+Memory.rawRead16: usize ->{IO.Memory} u16
+Memory.rawWrite16: usize -> u16 ->{IO.Memory} ()
+Memory.rawRead32: usize ->{IO.Memory} u32
+Memory.rawWrite32: usize -> u32 ->{IO.Memory} ()
+Memory.rawRead64: usize ->{IO.Memory} u64
+Memory.rawWrite64: usize -> u64 ->{IO.Memory} ()
+Mmio.read8: usize ->{IO.Hardware} u8
+Mmio.read16: usize ->{IO.Hardware} u16
+Mmio.read32: usize ->{IO.Hardware} u32
+Mmio.read64: usize ->{IO.Hardware} u64
+Mmio.write8: usize -> u8 ->{IO.Hardware} ()
+Mmio.write16: usize -> u16 ->{IO.Hardware} ()
+Mmio.write32: usize -> u32 ->{IO.Hardware} ()
+Mmio.write64: usize -> u64 ->{IO.Hardware} ()
+IoPort.read8: u16 ->{IO.Hardware} u8
+IoPort.read16: u16 ->{IO.Hardware} u16
+IoPort.read32: u16 ->{IO.Hardware} u32
+IoPort.write8: u16 -> u8 ->{IO.Hardware} ()
+IoPort.write16: u16 -> u16 ->{IO.Hardware} ()
+IoPort.write32: u16 -> u32 ->{IO.Hardware} ()
+Env.get: Text ->{IO.Environment} Result(System.Error, Text)
+Directory.current: () ->{IO.Environment} Result(System.Error, Text)
+Directory.readNames: Text ->{IO.FileRead} Result(System.Error, Text)
+Directory.create: Text ->{IO.FileWrite} Result(System.Error, ())
+Directory.removeEmpty: Text ->{IO.FileWrite} Result(System.Error, ())
+File.remove: Text ->{IO.FileWrite} Result(System.Error, ())
+File.canonicalPath: Text ->{IO.FileRead} Result(System.Error, Text)
+File.identity: Text ->{IO.FileRead} Result(System.Error, Text)
+File.rawMetadata: Text ->{IO.FileRead} Result(System.Error, Text)
+File.rawSymlinkMetadata: Text ->{IO.FileRead} Result(System.Error, Text)
+File.sync: Text ->{IO.FileWrite} Result(System.Error, ())
+File.rawReplace: Text ->{IO.FileWrite} Result(System.Error, ())
+File.rawPublish: Text ->{IO.FileWrite} Result(System.Error, ())
+File.rawPrepareEdit: Text ->{IO.FileRead, IO.FileWrite} Result(System.Error, ())
+Random.systemSeed: () ->{IO.Entropy} Option(u64)
+Clock.unixMillis: () ->{IO.Clock} Option(i64)
+Clock.monotonicNanos: () ->{IO.Clock} Option(u64)
 Callback.register: (a ->{e} b) ->{FFI} Option(Callback(a ->{e} b))
 Callback.invoke: Callback(a ->{e} b) -> a ->{FFI, ..e} Option(b)
 Callback.unregister: Callback(a ->{e} b) ->{FFI} bool
-Net.request: i32 -> usize -> Text -> u16 -> u32 -> usize -> Array(u8) ->{IO} (i32, usize, Text, Array(u8))
-Async.create: a ->{IO} Async.Shared(a)
-Async.change: Async.Shared(a) -> (a -> (a, b)) ->{IO} b
-Async.word: Async.Shared(u64) -> u32 -> u64 -> u64 ->{IO} u64
-Async.park: Async.Shared(u64) -> u64 -> u32 ->{IO} ()
+Net.request: i32 -> usize -> Text -> u16 -> u32 -> usize -> Array(u8) ->{IO.Network} (i32, usize, Text, Array(u8))
+Async.create: a ->{IO.Shared} Async.Shared(a)
+Async.change: Async.Shared(a) -> (a -> (a, b)) ->{IO.Shared} b
+Async.word: Async.Shared(u64) -> u32 -> u64 -> u64 ->{IO.Shared} u64
+Async.park: Async.Shared(u64) -> u64 -> u32 ->{IO.Shared, IO.Wait} ()
 Async.fork: (() ->{IO} ()) -> (() ->{IO} a) ->{IO} Option(a)
-Async.pause: () ->{IO} ()
+Async.pause: () ->{IO.Wait} ()
 Parallel.join: (() -> a) -> (() -> b) -> (a, b)
-File.tryWithRead: Text -> (File.Reader ->{e} Result(File.Error, a)) ->{IO, ..e} Result(File.Error, a)
-File.tryWithWrite: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO, ..e} Result(File.Error, a)
-File.tryWithCreate: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO, ..e} Result(File.Error, a)
-File.tryWithLock: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO, ..e} Result(File.Error, a)
-File.tryReadText: File.Reader ->{IO} Result(File.Error, Text)
-File.tryReadBytes: File.Reader -> usize ->{IO} Result(File.Error, Array(u8))
-File.tryWriteText: File.Writer -> Text ->{IO} Result(File.Error, ())
-File.tryWriteBytes: File.Writer -> Array(u8) ->{IO} Result(File.Error, ())
-File.tryFoldBytes: File.Reader -> usize -> (a -> Array(u8) ->{e} Result(File.Error, a)) -> a ->{IO, ..e} Result(File.Error, a)
-File.withRead: Text -> (File.Reader ->{e} a) ->{IO, ..e} Option(a)
-File.withWrite: Text -> (File.Writer ->{e} a) ->{IO, ..e} Option(a)
-File.withCreate: Text -> (File.Writer ->{e} a) ->{IO, ..e} Option(a)
-File.readText: File.Reader ->{IO} Option(Text)
-File.writeText: File.Writer -> Text ->{IO} bool
-File.readBytes: File.Reader -> i32 ->{IO} Option(Array(u8))
-File.writeBytes: File.Writer -> Array(u8) ->{IO} bool
-File.foldBytes: File.Reader -> i32 -> (a -> Array(u8) ->{e} a) -> a ->{IO, ..e} Option(a)
+File.tryWithRead: Text -> (File.Reader ->{e} Result(File.Error, a)) ->{IO.FileRead, ..e} Result(File.Error, a)
+File.tryWithWrite: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWithCreate: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWithLock: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryReadText: File.Reader ->{IO.FileRead} Result(File.Error, Text)
+File.tryReadBytes: File.Reader -> usize ->{IO.FileRead} Result(File.Error, Array(u8))
+File.tryWriteText: File.Writer -> Text ->{IO.FileWrite} Result(File.Error, ())
+File.tryWriteBytes: File.Writer -> Array(u8) ->{IO.FileWrite} Result(File.Error, ())
+File.tryFoldBytes: File.Reader -> usize -> (a -> Array(u8) ->{e} Result(File.Error, a)) -> a ->{IO.FileRead, ..e} Result(File.Error, a)
+File.withRead: Text -> (File.Reader ->{e} a) ->{IO.FileRead, ..e} Option(a)
+File.withWrite: Text -> (File.Writer ->{e} a) ->{IO.FileWrite, ..e} Option(a)
+File.withCreate: Text -> (File.Writer ->{e} a) ->{IO.FileWrite, ..e} Option(a)
+File.readText: File.Reader ->{IO.FileRead} Option(Text)
+File.writeText: File.Writer -> Text ->{IO.FileWrite} bool
+File.readBytes: File.Reader -> i32 ->{IO.FileRead} Option(Array(u8))
+File.writeBytes: File.Writer -> Array(u8) ->{IO.FileWrite} bool
+File.foldBytes: File.Reader -> i32 -> (a -> Array(u8) ->{e} a) -> a ->{IO.FileRead, ..e} Option(a)
 len: Array(a) -> i32
 Array.size: Array(a) -> usize
 Array.get: Array(a) -> usize -> Option(a)

@@ -6,7 +6,7 @@ Fix :: union { Fix(usize, usize, Text, Text, bool) }
 
 first :: Source.Buffer -> Option(Tree.Fault) {
     (src) => match {
-        (Err(Driver.Issue(_, at, _, code, msg, _))) => Some(Tree.Fault(at, code, msg)),
+        (Err(Driver.Issue(_, at, _, code, msg, _, _))) => Some(Tree.Fault(at, code, msg)),
         (Ok(tokens)) => match {
             (Err(e)) => Some(e),
             (Ok(_)) => None,
@@ -30,6 +30,11 @@ suggest :: Text -> Array(Tree.Word) -> Tree.Fault -> Option(Fix) {
         before := previous(words, i);
         prev := Option.map(LspParse.value, before) orelse "";
         match {
+            (_) if (code == "E304" && startsWith("unknown IO effect ", message)) => {
+                last := Source.wordEnd(Text.bytes(s), i);
+                replacement := EffectLabels.suggest(slice(s, i, last)?)?;
+                Some(Fix(i, last, replacement, concat(["Use IO.", replacement]), false))
+            },
             (_) if (code == "E002" && c == "|") => {
                 replacement := match {
                     (true) => "",

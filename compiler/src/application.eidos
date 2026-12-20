@@ -56,7 +56,7 @@ lower :: Array(usize) -> Dict.Map(usize, Ty.Type) -> (Ty.Type, Ty.Type) -> Dict.
         (target, ys) := effects(b);
         match {
             (1, Some(Ty.Var(i))) if (contains(i, flexible) && contains(Ty.Var(i), xs) == false) => {
-                required := Ty.row(diff(source, target), diff(xs, ys));
+                required := Ty.row(EffectLabels.difference(source, target), diff(xs, ys));
                 previous := Dict.get(bindings, i) orelse pure();
                 Dict.insert(bindings, i, join(previous, required))
             },

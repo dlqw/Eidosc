@@ -1,0 +1,16 @@
+emit :: Text ->{IO.ConsoleWrite} () { (s) => println(s) }
+
+ready :: (Text ->{e} a) -> Text -> () ->{e} a {
+    (send, value) => fn() { send(value) },
+}
+
+record :: Text ->{IO} () { (s) => emit(s) }
+
+main :: () ->{IO.ConsoleWrite} Array(i32) {
+    () => {
+        click := ready(emit, "event");
+        println("ready");
+        click();
+        mapEffect(trace, [2, 3])
+    },
+}

@@ -25,37 +25,37 @@ File :: module {
     }
     // Both queries inspect one handle. Only the final path component
     // differs, including when a symbolic link has lost its target.
-    pub metadata :: Text ->{IO} Result(System.Error, Metadata) {
+    pub metadata :: Text ->{IO.FileRead} Result(System.Error, Metadata) {
         (path) => decodeMetadata(rawMetadata(path)?),
     }
-    pub symlinkMetadata :: Text ->{IO} Result(System.Error, Metadata) {
+    pub symlinkMetadata :: Text ->{IO.FileRead} Result(System.Error, Metadata) {
         (path) => decodeMetadata(rawSymlinkMetadata(path)?),
     }
-    pub modifiedTime :: Text ->{IO} Result(System.Error, Timestamp) {
+    pub modifiedTime :: Text ->{IO.FileRead} Result(System.Error, Timestamp) {
         (path) => Result.map(match { (Metadata(_, stamp, _, _, _)) => stamp }, metadata(path)),
     }
 
     // Keep the two paths separate until validation. The private ABI uses
     // one NUL separator and never falls back to copying across volumes.
-    pub replace :: Text -> Text ->{IO} Result(System.Error, ()) {
+    pub replace :: Text -> Text ->{IO.FileWrite} Result(System.Error, ()) {
         (src, dest) if (src == "" || dest == "" || Text.contains("\0", src) || Text.contains("\0", dest)) =>
             Err(System.InvalidPath),
         (src, dest) => rawReplace(Text.join("\0", [src, dest])),
     }
 
     // The operating system must reject an existing destination atomically.
-    pub publish :: Text -> Text ->{IO} Result(System.Error, ()) {
+    pub publish :: Text -> Text ->{IO.FileWrite} Result(System.Error, ()) {
         (src, dest) if (src == "" || dest == "" || Text.contains("\0", src) || Text.contains("\0", dest)) =>
             Err(System.InvalidPath),
         (src, dest) => rawPublish(Text.join("\0", [src, dest])),
     }
 
     // A scoped lock never exposes the native handle or permits writes.
-    pub withExclusive :: Text -> (() ->{e} a) ->{IO, ..e} Result(Error, a) {
+    pub withExclusive :: Text -> (() ->{e} a) ->{IO.FileWrite, ..e} Result(Error, a) {
         (path, client) => tryWithLock(path, _ => Ok(client())),
     }
 
-    pub prepareEdit :: Text -> Text ->{IO} Result(System.Error, ()) {
+    pub prepareEdit :: Text -> Text ->{IO.FileRead, IO.FileWrite} Result(System.Error, ()) {
         (src, dest) if (src == "" || dest == "" || Text.contains("\0", src) || Text.contains("\0", dest)) =>
             Err(System.InvalidPath),
         (src, dest) => rawPrepareEdit(Text.join("\0", [src, dest])),
@@ -64,7 +64,7 @@ File :: module {
     // None means closed. Some(None) means one caller has borrowed the
     // operation. A caller must put it back even when the IO itself failed.
     @tailrec
-    acquire :: Async.Mutex(Option(Option(a))) ->{IO} Option(a) {
+    acquire :: Async.Mutex(Option(Option(a))) ->{IO.Shared, IO.Sleep} Option(a) {
         (slot) => {
             state := Async.modify(slot, match {
                 (None) => (None, None),
@@ -80,7 +80,7 @@ File :: module {
             }(state)
         },
     }
-    perform :: Async.Mutex(Option(Option(a ->{IO} Result(Error, b)))) -> a ->{IO} Result(Error, b) {
+    perform :: Async.Mutex(Option(Option(a ->{g} Result(Error, b)))) -> a ->{IO.Shared, IO.Sleep, ..g} Result(Error, b) {
         (slot, input) => match {
             (None) => Err(CloseFailed),
             (Some(operation)) => {
@@ -92,7 +92,7 @@ File :: module {
     }
     // The client receives only the revocable operation. Remove the
     // closure that borrows the file before the opening callback returns.
-    protect :: (a ->{IO} Result(Error, b)) -> ((a ->{IO} Result(Error, b)) ->{e} c) ->{IO, ..e} c {
+    protect :: (a ->{g} Result(Error, b)) -> ((a ->{IO.Shared, IO.Sleep, ..g} Result(Error, b)) ->{e} c) ->{IO.Shared, IO.Sleep, ..e} c {
         (operation, client) => {
             slot := Async.mutex(Some(Some(operation)));
             value := client(perform(slot));
@@ -102,31 +102,31 @@ File :: module {
         },
     }
 
-    pub withByteReader :: Text -> ((Option(usize) ->{IO} Result(Error, Array(u8))) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withByteReader :: Text -> ((Option(usize) ->{IO.FileRead, IO.Shared, IO.Sleep} Result(Error, Array(u8))) ->{e} Result(Error, a)) ->{IO.FileRead, IO.Shared, IO.Sleep, ..e} Result(Error, a) {
         (path, client) => File.tryWithRead(path, file => protect(match {
             (Some(count)) => File.tryReadBytes(file, count),
             (None) => Result.map(Text.bytes, File.tryReadText(file)),
         }, client)),
     }
 
-    pub withByteWriter :: Text -> bool -> ((Array(u8) ->{IO} Result(Error, ())) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withByteWriter :: Text -> bool -> ((Array(u8) ->{IO.FileWrite, IO.Shared, IO.Sleep} Result(Error, ())) ->{e} Result(Error, a)) ->{IO.FileWrite, IO.Shared, IO.Sleep, ..e} Result(Error, a) {
         (path, true, client) => File.tryWithCreate(path, file => protect(bytes => File.tryWriteBytes(file, bytes), client)),
         (path, false, client) => File.tryWithWrite(path, file => protect(bytes => File.tryWriteBytes(file, bytes), client)),
     }
 
-    pub readAllText :: Text ->{IO} Result(Error, Text) {
+    pub readAllText :: Text ->{IO.FileRead} Result(Error, Text) {
         (path) => File.tryWithRead(path, file => File.tryReadText(file)),
     }
 
-    pub readAllBytes :: Text ->{IO} Result(Error, Array(u8)) {
+    pub readAllBytes :: Text ->{IO.FileRead} Result(Error, Array(u8)) {
         (path) => File.tryWithRead(path, file => File.tryReadBytes(file, Int.shiftRight(Int.maxValue(), 1))),
     }
 
-    pub writeAllText :: Text -> Text ->{IO} Result(Error, ()) {
+    pub writeAllText :: Text -> Text ->{IO.FileWrite} Result(Error, ()) {
         (path, text) => File.tryWithWrite(path, file => File.tryWriteText(file, text)),
     }
 
-    pub writeAllBytes :: Text -> Array(u8) ->{IO} Result(Error, ()) {
+    pub writeAllBytes :: Text -> Array(u8) ->{IO.FileWrite} Result(Error, ()) {
         (path, bytes) => File.tryWithWrite(path, file => File.tryWriteBytes(file, bytes)),
     }
 }

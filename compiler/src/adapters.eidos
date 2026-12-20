@@ -48,7 +48,7 @@ pub key :: Ty.Type -> Text {
 // Effect widening has no machine instruction. A caller and a callee
 // separated by a widening must therefore use identical slot positions.
 // Keep ordinary symbol and callback identities fully effect-sensitive.
-abi :: Ty.Type -> Text {
+pub abi :: Ty.Type -> Text {
     (t) => key(
         Ty.transform(
             match {
@@ -67,7 +67,7 @@ pub slotKey :: Ty.Type -> Ty.Type -> Text {
 
 // Project the shared set of demands into the source scheme. The slot
 // supplies concrete arguments, but fixed effects belong to the declaration.
-view :: Ty.Type -> Ty.Type -> Ty.Type {
+pub view :: Ty.Type -> Ty.Type -> Ty.Type {
     (Ty.Arrow(x, Ty.Row(labels, tails), y), Ty.Arrow(a, _, b)) if (isEmpty(tails)) => Ty.Arrow(
         view(x, a),
         Ty.Row(labels, []),

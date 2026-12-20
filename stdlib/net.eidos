@@ -22,7 +22,7 @@ Net :: module {
         ((code, n, _, _)) => Err(Failed(reason(code), n)),
     }
 
-    finish :: usize -> Result(Error, a) ->{IO} Result(Error, a) {
+    finish :: usize -> Result(Error, a) ->{IO.Network} Result(Error, a) {
         (handle, result) => {
             closed := number(request(9, handle, "", 0, 0, 0, []));
             match {
@@ -33,82 +33,82 @@ Net :: module {
         },
     }
 
-    pub withTcp :: Text -> u16 -> u32 -> (Stream ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withTcp :: Text -> u16 -> u32 -> (Stream ->{e} Result(Error, a)) ->{IO.Network, ..e} Result(Error, a) {
         (host, port, ms, body) => {
             handle := number(request(0, 0, host, port, ms, 0, []))?;
             finish(handle, body(Tcp(handle)))
         },
     }
 
-    pub withListener :: Text -> u16 -> (Listener ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withListener :: Text -> u16 -> (Listener ->{e} Result(Error, a)) ->{IO.Network, ..e} Result(Error, a) {
         (host, port, body) => {
             handle := number(request(1, 0, host, port, 0, 0, []))?;
             finish(handle, body(Server(handle)))
         },
     }
 
-    pub withUdp :: Text -> u16 -> (Socket ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withUdp :: Text -> u16 -> (Socket ->{e} Result(Error, a)) ->{IO.Network, ..e} Result(Error, a) {
         (host, port, body) => {
             handle := number(request(2, 0, host, port, 0, 0, []))?;
             finish(handle, body(Udp(handle)))
         },
     }
 
-    pub withAccepted :: Listener -> u32 -> (Stream ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withAccepted :: Listener -> u32 -> (Stream ->{e} Result(Error, a)) ->{IO.Network, ..e} Result(Error, a) {
         (Server(fd), ms, body) => {
             handle := number(request(3, fd, "", 0, ms, 0, []))?;
             finish(handle, body(Tcp(handle)))
         },
     }
 
-    local :: usize ->{IO} Result(Error, u16) {
+    local :: usize ->{IO.Network} Result(Error, u16) {
         (fd) => {
             port := number(request(4, fd, "", 0, 0, 0, []))?;
             Ok(Int.wrapCast(port))
         },
     }
 
-    pub port :: Listener ->{IO} Result(Error, u16) { (Server(fd)) => local(fd) }
-    pub udpPort :: Socket ->{IO} Result(Error, u16) { (Udp(fd)) => local(fd) }
+    pub port :: Listener ->{IO.Network} Result(Error, u16) { (Server(fd)) => local(fd) }
+    pub udpPort :: Socket ->{IO.Network} Result(Error, u16) { (Udp(fd)) => local(fd) }
 
-    pub writeAll :: Stream -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+    pub writeAll :: Stream -> Array(u8) -> u32 ->{IO.Network} Result(Error, ()) {
         (Tcp(fd), data, ms) => writeStream(fd, data, ms),
     }
 
-    writeStream :: usize -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+    writeStream :: usize -> Array(u8) -> u32 ->{IO.Network} Result(Error, ()) {
         (fd, data, ms) => {
             _ := number(request(5, fd, "", 0, ms, 0, data))?;
             Ok(())
         },
     }
 
-    pub read :: Stream -> usize -> u32 ->{IO} Result(Error, Array(u8)) {
+    pub read :: Stream -> usize -> u32 ->{IO.Network} Result(Error, Array(u8)) {
         (Tcp(fd), limit, ms) => readStream(fd, limit, ms),
     }
 
-    readStream :: usize -> usize -> u32 ->{IO} Result(Error, Array(u8)) {
+    readStream :: usize -> usize -> u32 ->{IO.Network} Result(Error, Array(u8)) {
         (fd, limit, ms) => match {
             ((0, _, _, data)) => Ok(data),
             ((code, _, _, _)) => Err(Failed(reason(code), 0)),
         }(request(6, fd, "", 0, ms, limit, [])),
     }
 
-    pub sendTo :: Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+    pub sendTo :: Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network} Result(Error, ()) {
         (Udp(fd), host, port, data, ms) => send(fd, host, port, data, ms),
     }
 
-    send :: usize -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+    send :: usize -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network} Result(Error, ()) {
         (fd, host, port, data, ms) => {
             _ := number(request(7, fd, host, port, ms, 0, data))?;
             Ok(())
         },
     }
 
-    pub receiveFrom :: Socket -> u32 ->{IO} Result(Error, Packet) {
+    pub receiveFrom :: Socket -> u32 ->{IO.Network} Result(Error, Packet) {
         (Udp(fd), ms) => receive(fd, ms),
     }
 
-    receive :: usize -> u32 ->{IO} Result(Error, Packet) {
+    receive :: usize -> u32 ->{IO.Network} Result(Error, Packet) {
         (fd, ms) => match {
             ((0, port, host, data)) => Ok(Datagram(host, Int.wrapCast(port), data)),
             ((code, _, _, _)) => Err(Failed(reason(code), 0)),
@@ -118,7 +118,7 @@ Net :: module {
     // A service never gives its caller the descriptor. Closing a service
     // rejects new work, then waits until the active operation has returned.
     @tailrec
-    acquire :: Async.Mutex(Lease) ->{IO} Result(Error, usize) {
+    acquire :: Async.Mutex(Lease) ->{IO.Shared, IO.Sleep} Result(Error, usize) {
         (slot) => {
             value := Async.modify(slot, match {
                 (Available(n)) => (Busy(false), Some(Ok(n))),
@@ -135,7 +135,7 @@ Net :: module {
         },
     }
 
-    perform :: Service(a) -> (usize ->{IO} Result(Error, b)) ->{IO} Result(Error, b) {
+    perform :: Service(a) -> (usize ->{e} Result(Error, b)) ->{IO.Shared, IO.Sleep, ..e} Result(Error, b) {
         (Service(slot), operation) => {
             n := acquire(slot)?;
             result := operation(n);
@@ -148,7 +148,7 @@ Net :: module {
     }
 
     @tailrec
-    revoke :: Async.Mutex(Lease) ->{IO} () {
+    revoke :: Async.Mutex(Lease) ->{IO.Shared, IO.Sleep} () {
         (slot) => match {
             (true) => (),
             (false) => {
@@ -161,7 +161,7 @@ Net :: module {
         })),
     }
 
-    serve :: usize -> (Service(a) ->{e} Result(Error, b)) ->{IO, ..e} Result(Error, b) {
+    serve :: usize -> (Service(a) ->{e} Result(Error, b)) ->{IO.Network, IO.Shared, IO.Sleep, ..e} Result(Error, b) {
         (fd, body) => {
             slot := Async.mutex(Available(fd));
             result := body(Service(slot));
@@ -170,42 +170,42 @@ Net :: module {
         },
     }
 
-    pub withTcpService :: Text -> u16 -> u32 -> (Service(Stream) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withTcpService :: Text -> u16 -> u32 -> (Service(Stream) ->{e} Result(Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e} Result(Error, a) {
         (host, port, ms, body) => serve(number(request(0, 0, host, port, ms, 0, []))?, body),
     }
 
-    pub withListenerService :: Text -> u16 -> (Service(Listener) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withListenerService :: Text -> u16 -> (Service(Listener) ->{e} Result(Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e} Result(Error, a) {
         (host, port, body) => serve(number(request(1, 0, host, port, 0, 0, []))?, body),
     }
 
-    pub withUdpService :: Text -> u16 -> (Service(Socket) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withUdpService :: Text -> u16 -> (Service(Socket) ->{e} Result(Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e} Result(Error, a) {
         (host, port, body) => serve(number(request(2, 0, host, port, 0, 0, []))?, body),
     }
 
-    pub withAcceptedService :: Service(Listener) -> u32 -> (Service(Stream) ->{e} Result(Error, a)) ->{IO, ..e} Result(Error, a) {
+    pub withAcceptedService :: Service(Listener) -> u32 -> (Service(Stream) ->{e} Result(Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e} Result(Error, a) {
         (server, ms, body) => {
             n := perform(server, fd => number(request(3, fd, "", 0, ms, 0, [])))?;
             serve(n, body)
         },
     }
 
-    pub servicePort :: Service(a) ->{IO} Result(Error, u16) {
+    pub servicePort :: Service(a) ->{IO.Network, IO.Shared, IO.Sleep} Result(Error, u16) {
         (s) => perform(s, local),
     }
 
-    pub serviceRead :: Service(Stream) -> usize -> u32 ->{IO} Result(Error, Array(u8)) {
+    pub serviceRead :: Service(Stream) -> usize -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Error, Array(u8)) {
         (s, limit, ms) => perform(s, fd => readStream(fd, limit, ms)),
     }
 
-    pub serviceWriteAll :: Service(Stream) -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+    pub serviceWriteAll :: Service(Stream) -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Error, ()) {
         (s, bytes, ms) => perform(s, fd => writeStream(fd, bytes, ms)),
     }
 
-    pub serviceSendTo :: Service(Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Error, ()) {
+    pub serviceSendTo :: Service(Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Error, ()) {
         (s, host, port, bytes, ms) => perform(s, fd => send(fd, host, port, bytes, ms)),
     }
 
-    pub serviceReceiveFrom :: Service(Socket) -> u32 ->{IO} Result(Error, Packet) {
+    pub serviceReceiveFrom :: Service(Socket) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Error, Packet) {
         (s, ms) => perform(s, fd => receive(fd, ms)),
     }
 }

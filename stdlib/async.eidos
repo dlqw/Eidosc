@@ -1,32 +1,32 @@
 Async :: module {
-    pub atomic :: u64 ->{IO} Atomic {
+    pub atomic :: u64 ->{IO.Shared} Atomic {
         (n) => Word(create(n)),
     }
-    pub load :: Atomic ->{IO} u64 {
+    pub load :: Atomic ->{IO.Shared} u64 {
         (Word(cell)) => word(cell, 0, 0, 0),
     }
-    pub exchange :: Atomic -> u64 ->{IO} u64 {
+    pub exchange :: Atomic -> u64 ->{IO.Shared} u64 {
         (Word(cell), next) => word(cell, 1, next, 0),
     }
-    pub fetchAdd :: Atomic -> u64 ->{IO} u64 {
+    pub fetchAdd :: Atomic -> u64 ->{IO.Shared} u64 {
         (Word(cell), n) => word(cell, 2, n, 0),
     }
-    pub compareExchange :: Atomic -> u64 -> u64 ->{IO} u64 {
+    pub compareExchange :: Atomic -> u64 -> u64 ->{IO.Shared} u64 {
         (Word(cell), expected, next) => word(cell, 3, expected, next),
     }
-    pub mutex :: a ->{IO} Mutex(a) {
+    pub mutex :: a ->{IO.Shared} Mutex(a) {
         (value) => Protected(create(value)),
     }
-    pub modify :: Mutex(a) -> (a -> (a, b)) ->{IO} b {
+    pub modify :: Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b {
         (Protected(cell), f) => change(cell, f),
     }
-    pub condition :: () ->{IO} Condition {
+    pub condition :: () ->{IO.Shared} Condition {
         () => Event(create(0)),
     }
-    pub observe :: Condition ->{IO} u64 {
+    pub observe :: Condition ->{IO.Shared} u64 {
         (Event(cell)) => word(cell, 0, 0, 0),
     }
-    pub notifyAll :: Condition ->{IO} () {
+    pub notifyAll :: Condition ->{IO.Shared} () {
         (Event(cell)) => {
             _ := word(cell, 4, 0, 0);
             ()
@@ -34,14 +34,14 @@ Async :: module {
     }
     // Read the generation before testing the protected predicate. A
     // notification between testing and parking then bypasses the wait.
-    pub waitForChange :: Condition -> u64 -> u32 ->{IO} Result(Error, ()) {
+    pub waitForChange :: Condition -> u64 -> u32 ->{IO.Clock, IO.Shared, IO.Wait} Result(Error, ()) {
         (Event(cell), seen, ms) => {
             start := clock()?;
             waitGeneration(cell, seen, ms, start)
         },
     }
     @tailrec
-    waitGeneration :: Async.Shared(u64) -> u64 -> u32 -> u64 ->{IO} Result(Error, ()) {
+    waitGeneration :: Async.Shared(u64) -> u64 -> u32 -> u64 ->{IO.Clock, IO.Shared, IO.Wait} Result(Error, ()) {
         (cell, seen, ms, start) => match {
             (true) => Ok(()),
             (false) => {
@@ -58,7 +58,7 @@ Async :: module {
         }(word(cell, 0, 0, 0) != seen),
     }
     pub cancelled :: Token ->{IO} bool { (Probe(check)) => check() }
-    pub cancel :: Task(a) ->{IO} bool {
+    pub cancel :: Task(a) ->{IO.Shared} bool {
         (Job(state, event)) => {
             changed := change(
                 state,
@@ -71,7 +71,7 @@ Async :: module {
             changed
         },
     }
-    stopped :: Async.Shared(State(a)) ->{IO} bool {
+    stopped :: Async.Shared(State(a)) ->{IO.Shared} bool {
         (state) => change(
             state,
             match {
@@ -80,7 +80,7 @@ Async :: module {
             }
         ),
     }
-    finish :: Async.Shared(State(a)) -> a ->{IO} () {
+    finish :: Async.Shared(State(a)) -> a ->{IO.Shared} () {
         (state, value) => change(
             state,
             match {
@@ -109,7 +109,7 @@ Async :: module {
             Option.toResult(SpawnFailed, answer)
         },
     }
-    clock :: () ->{IO} Result(Error, u64) {
+    clock :: () ->{IO.Clock} Result(Error, u64) {
         () => Option.toResult(ClockFailed, Clock.monotonicNanos()),
     }
     limit :: Wait -> Option(u64) {
@@ -124,7 +124,7 @@ Async :: module {
     }
     // Cancellation can come from another task. Only cancellable waits
     // need a short interval to recheck the token.
-    interval :: Wait -> u64 ->{IO} Result(Error, u32) {
+    interval :: Wait -> u64 ->{IO.Clock} Result(Error, u32) {
         (NoWait, _) => Err(WouldBlock),
         (UntilCancelled(_), _) => Ok(1),
         (Forever, _) => Ok(60000),
@@ -196,7 +196,7 @@ Async :: module {
             Ok(value)
         },
     }
-    pub close :: Channel(a) ->{IO} bool {
+    pub close :: Channel(a) ->{IO.Shared} bool {
         (Pipe(_, state, event)) => {
             first := change(
                 state,

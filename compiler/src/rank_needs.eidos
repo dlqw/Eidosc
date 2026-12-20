@@ -139,7 +139,9 @@ demand :: bool -> Ir.Module -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.E
                 needs,
                 args
             ),
-            (Ir.Quantify) => Ok(request(needs, src, slots)),
+            // The consumer may have a wider effect bound than the supplied
+            // function. Specialize the producer at its own fixed rows.
+            (Ir.Quantify) => Ok(request(needs, src, map(Adapters.view(Ty.strip(src)), slots))),
             (Ir.Project(_, _)) if (open(src) && get(needs, t) != None) => Ok(
                 request(needs, src, Array.tryMap(parent(at, src, t), slots)?)
             ),
@@ -148,7 +150,7 @@ demand :: bool -> Ir.Module -> Ir.Body -> Needs -> Ir.Instruction -> Result(Ir.E
                 needs,
                 args
             ),
-            (Ir.Widen) if (open(src)) => Ok(request(needs, src, slots)),
+            (Ir.Widen) if (open(src)) => Ok(request(needs, src, map(Adapters.view(src), slots))),
             (Ir.Apply) if (open(src) && open(t)) => {
                 parents := match {
                     (Some(entry)) if (compact && get(needs, t) != None) => Ok([entry]),

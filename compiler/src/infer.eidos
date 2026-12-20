@@ -327,7 +327,7 @@ finish :: Typing.Scope -> Tree.Node -> usize -> Call -> Result(
 ) {
     (scope, node, start, Call(next, ty, edges, before)) => {
         finished := mapError(
-            report(scope, node),
+            EffectTrace.argument(scope, node, next, edges),
             Application.finish(next, start, edges, ty, (scope, next), before)
         )?;
         Ok((finished, resolve(finished, ty)))
@@ -575,43 +575,6 @@ body :: Typing.Scope -> Array(Ty.Type) -> Ty.Type -> bool -> (
     },
 }
 
-effectError :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> Ty.Type -> Array(Text) -> Driver.Failure {
-    (scope, node, state, actual, target, allowed) => {
-        bad := find(
-            match {
-                ((t, _)) => {
-                    (labels, _) := Ty.effects(resolve(state, t));
-                    Items.subset(labels, allowed) == false
-                },
-            },
-            sites(state)
-        );
-        site := match {
-            (Some((_, call))) => call,
-            (_) => node,
-        }(bad);
-        limit := match {
-            (true) => "pure function (no effects allowed)",
-            (false) => Text.concat(["allowed effects {", Ty.diagnostic(target), "}"]),
-        }(target == Ty.pure());
-        fail(
-            scope,
-            site,
-            "E304",
-            Text.concat(
-                [
-                    "effects {",
-                    Ty.diagnostic(actual),
-                    "} exceed ",
-                    limit,
-                    " in ",
-                    Library.key(decl(scope))
-                ]
-            )
-        )
-    },
-}
-
 inferEffects :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> bool -> Result(
     Driver.Failure,
     Typing.State
@@ -630,8 +593,8 @@ inferEffects :: Typing.Scope -> Tree.Node -> Typing.State -> Ty.Type -> bool -> 
                 target,
                 Ty.row(labels, Items.diff(tails, [target]))
             ),
-            (_) if (Items.subset(labels, allowed) == false) => Err(
-                effectError(scope, node, state, actual, target, allowed)
+            (_) if (EffectLabels.subset(labels, allowed) == false) => Err(
+                EffectTrace.excess(scope, node, state, actual, target)
             ),
             (_) => tryFold(
                 fn(current, t) { unify(scope, node, current, t, open.at(0) orelse target) },
@@ -780,6 +743,29 @@ element :: Typing.Scope -> (Typing.State, Ty.Type) -> Tree.Node -> Result(
     },
 }
 
+// Instantiate a polymorphic wrapper from a known result type before
+// checking its callback argument. Once constructed, containers still
+// unify invariantly. Never use this hint to specialize an open context.
+contextual :: Typing.State -> Ty.Type -> usize -> Ty.Type -> Typing.State {
+    (state, callee, countArgs, Ty.Apply(head, last)) => {
+        hint := Ty.Apply(head, last);
+        match {
+            (true) => {
+                (_, out, _) := Ty.split(callee, countArgs);
+                match {
+                    (Ty.Apply(_, _)) if (Ty.root(out) == Ty.root(hint) && Ty.hasVariables(out)) => match {
+                        (Ok(solved)) => replace(state, solved),
+                        (_) => state,
+                    }(Solve.unify(solver(state), out, hint)),
+                    (_) => state,
+                }(out)
+            },
+            (_) => state,
+        }(Array.any(Ty.isArrow, Ty.arguments(hint)) && Ty.hasVariables(hint) == false)
+    },
+    (state, _, _, _) => state,
+}
+
 expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
@@ -820,7 +806,9 @@ expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
             (Tree.Call) => {
                 (start, _, _) := count(state);
                 (next, callee) := value(scope, state, Kind.child(node, 0))?;
-                call(scope, next, node, callee, drop(1, items), start)
+                args := drop(1, items);
+                prepared := contextual(next, callee, size(args), hint);
+                call(scope, prepared, node, callee, args, start)
             },
             (Tree.MethodCall) => method(scope, state, node),
             (Tree.FieldRead) => RecordFields.read(scope, state, node),

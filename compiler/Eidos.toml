@@ -1,11 +1,13 @@
 [package]
 name = "eidosc"
-version = "1.3.1"
+version = "1.4.0"
 entry = "src/main.eidos"
 
 [modules]
 Driver = "src/driver.eidos"
 Items = "src/items.eidos"
+EffectLabels = "src/effect_labels.eidos"
+EffectTrace = "src/effect_trace.eidos"
 Incremental = "src/incremental.eidos"
 Source = "src/source.eidos"
 Lexer = "src/lexer.eidos"

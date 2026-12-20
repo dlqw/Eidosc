@@ -1,4 +1,4 @@
-# Eidos 1.3.1 的标准库接口
+# Eidos 1.4.0 的标准库接口
 
 [编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
 
@@ -7,6 +7,30 @@
 运算符 `==` 和 `!=` 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的链表划分都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 `NaN` 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 `@noalloc` 会拒绝这些比较。
 
 当程序使用 `show`、`trace`、`print`、`println` 或直接返回结果时，每个不透明值都会显示为 `<opaque>`。如果程序需要展示业务内容，定义模块可以通过公开函数返回可见的数据。
+
+## 开发者怎样阅读输入输出接口的签名
+
+[语言指南](../design/language.md#4-效果与封装)已经介绍了效应行。每条箭头都会说明对应的那次应用可以执行哪些操作。因为接口可以先保存回调，稍后再执行回调，所以开发者需要分别查看回调签名和外层函数的签名。
+
+| 效应成员 | 1.4.0 的接口会执行哪些操作 |
+| --- | --- |
+| `IO.Arguments` | `args` 会读取程序参数。 |
+| `IO.Clock` | `Clock` 会读取系统时间或单调时钟。 |
+| `IO.ConsoleRead` | `Console.readBytes` 会读取标准输入。 |
+| `IO.ConsoleWrite` | `print`、`println`、`trace` 和控制台输出函数会向输出流写入内容。 |
+| `IO.Entropy` | `Random.fromSystem` 和 `Random.systemSeed` 会向系统请求种子。固定种子的计算会保持纯净。 |
+| `IO.Environment` | `Env` 会读取环境变量。`Directory.current` 会读取当前工作目录。 |
+| `IO.FileRead` | 文件读取、目录枚举、路径查询和元数据查询都会读取文件系统的信息。 |
+| `IO.FileWrite` | 文件写入、目录修改、文件发布和独占文件锁都可能会改变文件系统的状态。 |
+| `IO.Hardware` | 处理器控制、内存映射的设备访问和端口操作都会访问硬件。 |
+| `IO.Memory` | 显式分配和原始内存操作会访问内存。 |
+| `IO.Network` | 套接字操作以及带作用域的 TCP 和 UDP 接口会使用网络。 |
+| `IO.Process` | 进程查询和子进程执行会访问宿主系统。程序把输出重定向到文件时，还会需要 `IO.FileWrite`。 |
+| `IO.Shared` | 原子操作、互斥量和条件通知会访问共享状态。 |
+| `IO.Sleep` | `Thread.sleepMillis` 会让当前线程休眠。 |
+| `IO.Wait` | 条件等待会阻塞线程。`Async.waitForChange` 还会使用 `IO.Shared` 和 `IO.Clock`。 |
+
+文件的字节读写回调和可传递的网络服务都会使用共享锁，并且可能会在等待锁时休眠，所以它们的公开签名已经列出了这两项效应。`Async.withTask` 和 `Async.withChannel` 仍然会接受带有 `IO` 的回调。因为取消检查可以执行任意 `IO` 操作，所以调用这项检查的接口也会保留 `IO`。
 
 ## 协议与序列化
 
@@ -157,12 +181,12 @@ Text.slice :: Text -> usize -> usize -> Option(Text)
 Text.split :: Text -> Text -> Array(Text)
 Text.startsWith :: Text -> Text -> bool
 Text.trim :: Text -> Text
-args :: () ->{IO} Array(Text)
+args :: () ->{IO.Arguments} Array(Text)
 parseInt :: Text -> Option(i32)
-print :: a ->{IO} ()
-println :: a ->{IO} ()
+print :: a ->{IO.ConsoleWrite} ()
+println :: a ->{IO.ConsoleWrite} ()
 show :: a -> Text
-trace :: a ->{IO} a
+trace :: a ->{IO.ConsoleWrite} a
 ```
 
 ## 数组与链表
@@ -374,6 +398,21 @@ Graph.update :: Graph(a) -> NodeId -> a -> Graph(a)
 [FloatFormat 模块](../stdlib/float_format.eidos)会把带符号的十进制或十六进制文本直接编码成小端字节数组。例如，`FloatFormat.encode(FloatFormat.extended80(), FloatFormat.NearestEven, "0x1p-16445")` 会返回 `Ok`，其中第一个字节是 `1`，其余九个字节都是 `0`。调用者已经持有两个有符号大整数时，可以将它们传给 `encodeRatio`。如果分母为零，函数就会返回 `Err(DivisionByZero)`。编码器会在确定目标精度后只舍入一次。[测试程序](../tests/fixtures/float_format.eidos)已经覆盖了有符号零、中点、非正规数和溢出。
 
 ```eidos
+FloatFormat.DivisionByZero :: FloatFormat.Error
+FloatFormat.Format :: i32 -> i32 -> i32 -> bool -> FloatFormat.Format
+FloatFormat.InvalidFormat :: FloatFormat.Error
+FloatFormat.InvalidLiteral :: FloatFormat.Error
+FloatFormat.NearestAway :: FloatFormat.Rounding
+FloatFormat.NearestEven :: FloatFormat.Rounding
+FloatFormat.OutOfRange :: FloatFormat.Error
+FloatFormat.TowardNegative :: FloatFormat.Rounding
+FloatFormat.TowardPositive :: FloatFormat.Rounding
+FloatFormat.TowardZero :: FloatFormat.Rounding
+FloatFormat.binary128 :: () -> FloatFormat.Format
+FloatFormat.binary16 :: () -> FloatFormat.Format
+FloatFormat.binary32 :: () -> FloatFormat.Format
+FloatFormat.binary64 :: () -> FloatFormat.Format
+FloatFormat.extended80 :: () -> FloatFormat.Format
 FloatFormat.encode :: FloatFormat.Format -> FloatFormat.Rounding -> Text -> Result(FloatFormat.Error, Array(u8))
 FloatFormat.encodeRatio :: FloatFormat.Format -> FloatFormat.Rounding -> BigInt.BigInt -> BigInt.BigInt -> Result(FloatFormat.Error, Array(u8))
 ```
@@ -526,8 +565,8 @@ Calendar.parts :: Calendar.Date -> (i32, i32, i32)
 Calendar.timeParts :: Calendar.DateTime -> (i32, i32, i32, i32, i32)
 Calendar.toUnixMillis :: Calendar.DateTime -> i64
 Calendar.weekday :: Calendar.Date -> i32
-Clock.monotonicNanos :: () ->{IO} Option(u64)
-Clock.unixMillis :: () ->{IO} Option(i64)
+Clock.monotonicNanos :: () ->{IO.Clock} Option(u64)
+Clock.unixMillis :: () ->{IO.Clock} Option(i64)
 TimeZone.at :: TimeZone.Zone -> i64 -> Result(Calendar.Error, Calendar.DateTime)
 TimeZone.fixed :: i32 -> Result(Calendar.Error, TimeZone.Zone)
 TimeZone.fromTransitions :: i32 -> Array((i64, i32)) -> Result(Calendar.Error, TimeZone.Zone)
@@ -544,12 +583,12 @@ TimeZone.version :: () -> Text
 ```text
 Random.below :: u64 -> Random.State -> Option((u64, Random.State))
 Random.choose :: Array(a) -> Random.State -> Option((a, Random.State))
-Random.fromSystem :: () ->{IO} Option(Random.State)
+Random.fromSystem :: () ->{IO.Entropy} Option(Random.State)
 Random.nextBool :: Random.State -> (bool, Random.State)
 Random.nextU64 :: Random.State -> (u64, Random.State)
 Random.seed :: u64 -> Random.State
 Random.shuffle :: Array(a) -> Random.State -> (Array(a), Random.State)
-Random.systemSeed :: () ->{IO} Option(u64)
+Random.systemSeed :: () ->{IO.Entropy} Option(u64)
 ```
 
 ## 环境变量、目录和进程
@@ -563,24 +602,24 @@ Random.systemSeed :: () ->{IO} Option(u64)
 `Console.readBytes` 会从标准输入读取指定数量的字节。如果输入提前结束，它会返回已经读到的字节。负数长度和读取错误会使它返回 `None`。`Console.writeBytes` 和 `Console.errorBytes` 会分别写入标准输出和标准错误。对应的文本接口会使用 UTF-8 编码。
 
 ```text
-Console.readBytes :: i32 ->{IO} Option(Array(u8))
-Console.writeBytes :: Array(u8) ->{IO} bool
-Console.errorBytes :: Array(u8) ->{IO} bool
-Console.writeText :: Text ->{IO} bool
-Console.errorText :: Text ->{IO} bool
-Directory.create :: Text ->{IO} Result(System.Error, ())
-Directory.current :: () ->{IO} Result(System.Error, Text)
-Directory.list :: Text ->{IO} Result(System.Error, Array(Text))
-Directory.removeEmpty :: Text ->{IO} Result(System.Error, ())
-Env.get :: Text ->{IO} Result(System.Error, Text)
-Env.lookup :: Text ->{IO} Result(System.Error, Option(Text))
+Console.readBytes :: i32 ->{IO.ConsoleRead} Option(Array(u8))
+Console.writeBytes :: Array(u8) ->{IO.ConsoleWrite} bool
+Console.errorBytes :: Array(u8) ->{IO.ConsoleWrite} bool
+Console.writeText :: Text ->{IO.ConsoleWrite} bool
+Console.errorText :: Text ->{IO.ConsoleWrite} bool
+Directory.create :: Text ->{IO.FileWrite} Result(System.Error, ())
+Directory.current :: () ->{IO.Environment} Result(System.Error, Text)
+Directory.list :: Text ->{IO.FileRead} Result(System.Error, Array(Text))
+Directory.removeEmpty :: Text ->{IO.FileWrite} Result(System.Error, ())
+Env.get :: Text ->{IO.Environment} Result(System.Error, Text)
+Env.lookup :: Text ->{IO.Environment} Result(System.Error, Option(Text))
 Process.Exited :: u32 -> Process.Exit
 Process.Signaled :: i32 -> Process.Exit
-Process.id :: () ->{IO} u32
-Process.run :: Text -> Array(Text) ->{IO} Result(System.Error, Process.Exit)
-Process.runToFile :: Text -> Array(Text) -> Text ->{IO} Result(System.Error, Process.Exit)
+Process.id :: () ->{IO.Process} u32
+Process.run :: Text -> Array(Text) ->{IO.Process} Result(System.Error, Process.Exit)
+Process.runToFile :: Text -> Array(Text) -> Text ->{IO.FileWrite, IO.Process} Result(System.Error, Process.Exit)
 Process.status :: u8 -> Process.Status
-Thread.sleepMillis :: u32 ->{IO} ()
+Thread.sleepMillis :: u32 ->{IO.Sleep} ()
 System.AlreadyExists :: System.Error
 System.InvalidArgument :: System.Error
 System.InvalidEncoding :: System.Error
@@ -612,33 +651,33 @@ System.Unavailable :: System.Error
 
 ```text
 Memory.functionValue :: Memory.FunctionAddress(f) -> usize
-Memory.withBuffer :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
-Memory.withPages :: usize -> (Memory.Block ->{e0} a) ->{IO, ..e0} Option(a)
-Memory.blockRead8 :: Memory.Block -> usize ->{IO} Option(u8)
-Memory.blockWrite8 :: Memory.Block -> usize -> u8 ->{IO} bool
-Memory.blockRead16 :: Memory.Block -> usize ->{IO} Option(u16)
-Memory.blockWrite16 :: Memory.Block -> usize -> u16 ->{IO} bool
-Memory.blockRead32 :: Memory.Block -> usize ->{IO} Option(u32)
-Memory.blockWrite32 :: Memory.Block -> usize -> u32 ->{IO} bool
-Memory.blockRead64 :: Memory.Block -> usize ->{IO} Option(u64)
-Memory.blockWrite64 :: Memory.Block -> usize -> u64 ->{IO} bool
+Memory.withBuffer :: usize -> (Memory.Block ->{e0} a) ->{IO.Memory, ..e0} Option(a)
+Memory.withPages :: usize -> (Memory.Block ->{e0} a) ->{IO.Memory, ..e0} Option(a)
+Memory.blockRead8 :: Memory.Block -> usize ->{IO.Memory} Option(u8)
+Memory.blockWrite8 :: Memory.Block -> usize -> u8 ->{IO.Memory} bool
+Memory.blockRead16 :: Memory.Block -> usize ->{IO.Memory} Option(u16)
+Memory.blockWrite16 :: Memory.Block -> usize -> u16 ->{IO.Memory} bool
+Memory.blockRead32 :: Memory.Block -> usize ->{IO.Memory} Option(u32)
+Memory.blockWrite32 :: Memory.Block -> usize -> u32 ->{IO.Memory} bool
+Memory.blockRead64 :: Memory.Block -> usize ->{IO.Memory} Option(u64)
+Memory.blockWrite64 :: Memory.Block -> usize -> u64 ->{IO.Memory} bool
 Memory.withView :: usize -> usize -> (Memory.View ->{e0} a) ->{e0} Option(a)
-Memory.viewRead8 :: Memory.View -> usize ->{IO} Option(u8)
-Memory.viewRead16 :: Memory.View -> usize ->{IO} Option(u16)
-Memory.viewRead32 :: Memory.View -> usize ->{IO} Option(u32)
-Memory.viewRead64 :: Memory.View -> usize ->{IO} Option(u64)
+Memory.viewRead8 :: Memory.View -> usize ->{IO.Memory} Option(u8)
+Memory.viewRead16 :: Memory.View -> usize ->{IO.Memory} Option(u16)
+Memory.viewRead32 :: Memory.View -> usize ->{IO.Memory} Option(u32)
+Memory.viewRead64 :: Memory.View -> usize ->{IO.Memory} Option(u64)
 Memory.offset :: Memory.Address -> usize -> Option(Memory.Address)
 Memory.region :: usize -> usize -> Option(Memory.Address)
 Memory.size :: Memory.Address -> usize
 Memory.value :: Memory.Address -> usize
-Memory.read8 :: Memory.Address -> usize ->{IO} Option(u8)
-Memory.read16 :: Memory.Address -> usize ->{IO} Option(u16)
-Memory.read32 :: Memory.Address -> usize ->{IO} Option(u32)
-Memory.read64 :: Memory.Address -> usize ->{IO} Option(u64)
-Memory.write8 :: Memory.Address -> usize -> u8 ->{IO} bool
-Memory.write16 :: Memory.Address -> usize -> u16 ->{IO} bool
-Memory.write32 :: Memory.Address -> usize -> u32 ->{IO} bool
-Memory.write64 :: Memory.Address -> usize -> u64 ->{IO} bool
+Memory.read8 :: Memory.Address -> usize ->{IO.Memory} Option(u8)
+Memory.read16 :: Memory.Address -> usize ->{IO.Memory} Option(u16)
+Memory.read32 :: Memory.Address -> usize ->{IO.Memory} Option(u32)
+Memory.read64 :: Memory.Address -> usize ->{IO.Memory} Option(u64)
+Memory.write8 :: Memory.Address -> usize -> u8 ->{IO.Memory} bool
+Memory.write16 :: Memory.Address -> usize -> u16 ->{IO.Memory} bool
+Memory.write32 :: Memory.Address -> usize -> u32 ->{IO.Memory} bool
+Memory.write64 :: Memory.Address -> usize -> u64 ->{IO.Memory} bool
 ```
 
 ## 处理器与设备寄存器
@@ -646,25 +685,25 @@ Memory.write64 :: Memory.Address -> usize -> u64 ->{IO} bool
 普通程序可以调用 `Cpu.spinHint` 和 `Cpu.memoryBarrier`。其余操作会要求调用方使用 `unsafe`，并且 LLVM 后端只会为[裸机目标](freestanding.md)生成相应的指令。`IoPort` 模块只支持 x86_64 架构。
 
 ```text
-Cpu.disableInterrupts :: () ->{IO} ()
-Cpu.enableInterrupts :: () ->{IO} ()
-Cpu.memoryBarrier :: () ->{IO} ()
-Cpu.spinHint :: () ->{IO} ()
-Cpu.waitForInterrupt :: () ->{IO} ()
-IoPort.read8 :: u16 ->{IO} u8
-IoPort.read16 :: u16 ->{IO} u16
-IoPort.read32 :: u16 ->{IO} u32
-IoPort.write8 :: u16 -> u8 ->{IO} ()
-IoPort.write16 :: u16 -> u16 ->{IO} ()
-IoPort.write32 :: u16 -> u32 ->{IO} ()
-Mmio.read8 :: usize ->{IO} u8
-Mmio.read16 :: usize ->{IO} u16
-Mmio.read32 :: usize ->{IO} u32
-Mmio.read64 :: usize ->{IO} u64
-Mmio.write8 :: usize -> u8 ->{IO} ()
-Mmio.write16 :: usize -> u16 ->{IO} ()
-Mmio.write32 :: usize -> u32 ->{IO} ()
-Mmio.write64 :: usize -> u64 ->{IO} ()
+Cpu.disableInterrupts :: () ->{IO.Hardware} ()
+Cpu.enableInterrupts :: () ->{IO.Hardware} ()
+Cpu.memoryBarrier :: () ->{IO.Hardware} ()
+Cpu.spinHint :: () ->{IO.Hardware} ()
+Cpu.waitForInterrupt :: () ->{IO.Hardware} ()
+IoPort.read8 :: u16 ->{IO.Hardware} u8
+IoPort.read16 :: u16 ->{IO.Hardware} u16
+IoPort.read32 :: u16 ->{IO.Hardware} u32
+IoPort.write8 :: u16 -> u8 ->{IO.Hardware} ()
+IoPort.write16 :: u16 -> u16 ->{IO.Hardware} ()
+IoPort.write32 :: u16 -> u32 ->{IO.Hardware} ()
+Mmio.read8 :: usize ->{IO.Hardware} u8
+Mmio.read16 :: usize ->{IO.Hardware} u16
+Mmio.read32 :: usize ->{IO.Hardware} u32
+Mmio.read64 :: usize ->{IO.Hardware} u64
+Mmio.write8 :: usize -> u8 ->{IO.Hardware} ()
+Mmio.write16 :: usize -> u16 ->{IO.Hardware} ()
+Mmio.write32 :: usize -> u32 ->{IO.Hardware} ()
+Mmio.write64 :: usize -> u64 ->{IO.Hardware} ()
 ```
 
 ## 路径
@@ -711,39 +750,41 @@ File.OpenFailed :: File.Error
 File.PermissionDenied :: File.Error
 File.ReadFailed :: File.Error
 File.WriteFailed :: File.Error
-File.canonicalPath :: Text ->{IO} Result(System.Error, Text)
-File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e1} a) -> a ->{IO, ..e1} Option(a)
-File.identity :: Text ->{IO} Result(System.Error, Text)
-File.metadata :: Text ->{IO} Result(System.Error, File.Metadata)
-File.modifiedTime :: Text ->{IO} Result(System.Error, File.Timestamp)
-File.symlinkMetadata :: Text ->{IO} Result(System.Error, File.Metadata)
-File.prepareEdit :: Text -> Text ->{IO} Result(System.Error, ())
-File.publish :: Text -> Text ->{IO} Result(System.Error, ())
-File.readAllBytes :: Text ->{IO} Result(File.Error, Array(u8))
-File.readAllText :: Text ->{IO} Result(File.Error, Text)
-File.readBytes :: File.Reader -> i32 ->{IO} Option(Array(u8))
-File.readText :: File.Reader ->{IO} Option(Text)
-File.remove :: Text ->{IO} Result(System.Error, ())
-File.replace :: Text -> Text ->{IO} Result(System.Error, ())
-File.sync :: Text ->{IO} Result(System.Error, ())
-File.tryFoldBytes :: File.Reader -> usize -> (a -> Array(u8) ->{e1} Result(File.Error, a)) -> a ->{IO, ..e1} Result(File.Error, a)
-File.tryReadBytes :: File.Reader -> usize ->{IO} Result(File.Error, Array(u8))
-File.tryReadText :: File.Reader ->{IO} Result(File.Error, Text)
-File.tryWithCreate :: Text -> (File.Writer ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
-File.tryWithRead :: Text -> (File.Reader ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
-File.tryWithWrite :: Text -> (File.Writer ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
-File.tryWriteBytes :: File.Writer -> Array(u8) ->{IO} Result(File.Error, ())
-File.tryWriteText :: File.Writer -> Text ->{IO} Result(File.Error, ())
-File.withByteReader :: Text -> ((Option(usize) ->{IO} Result(File.Error, Array(u8))) ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
-File.withByteWriter :: Text -> bool -> ((Array(u8) ->{IO} Result(File.Error, ())) ->{e0} Result(File.Error, a)) ->{IO, ..e0} Result(File.Error, a)
-File.withCreate :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
-File.withExclusive :: Text -> (() ->{e0} a) ->{IO, ..e0} Result(File.Error, a)
-File.withRead :: Text -> (File.Reader ->{e0} a) ->{IO, ..e0} Option(a)
-File.withWrite :: Text -> (File.Writer ->{e0} a) ->{IO, ..e0} Option(a)
-File.writeAllBytes :: Text -> Array(u8) ->{IO} Result(File.Error, ())
-File.writeAllText :: Text -> Text ->{IO} Result(File.Error, ())
-File.writeBytes :: File.Writer -> Array(u8) ->{IO} bool
-File.writeText :: File.Writer -> Text ->{IO} bool
+File.Metadata :: u64 -> File.Timestamp -> bool -> bool -> bool -> File.Metadata
+File.Timestamp :: i64 -> u32 -> File.Timestamp
+File.canonicalPath :: Text ->{IO.FileRead} Result(System.Error, Text)
+File.foldBytes :: File.Reader -> i32 -> (a -> Array(u8) ->{e} a) -> a ->{IO.FileRead, ..e} Option(a)
+File.identity :: Text ->{IO.FileRead} Result(System.Error, Text)
+File.metadata :: Text ->{IO.FileRead} Result(System.Error, File.Metadata)
+File.modifiedTime :: Text ->{IO.FileRead} Result(System.Error, File.Timestamp)
+File.symlinkMetadata :: Text ->{IO.FileRead} Result(System.Error, File.Metadata)
+File.prepareEdit :: Text -> Text ->{IO.FileRead, IO.FileWrite} Result(System.Error, ())
+File.publish :: Text -> Text ->{IO.FileWrite} Result(System.Error, ())
+File.readAllBytes :: Text ->{IO.FileRead} Result(File.Error, Array(u8))
+File.readAllText :: Text ->{IO.FileRead} Result(File.Error, Text)
+File.readBytes :: File.Reader -> i32 ->{IO.FileRead} Option(Array(u8))
+File.readText :: File.Reader ->{IO.FileRead} Option(Text)
+File.remove :: Text ->{IO.FileWrite} Result(System.Error, ())
+File.replace :: Text -> Text ->{IO.FileWrite} Result(System.Error, ())
+File.sync :: Text ->{IO.FileWrite} Result(System.Error, ())
+File.tryFoldBytes :: File.Reader -> usize -> (a -> Array(u8) ->{e} Result(File.Error, a)) -> a ->{IO.FileRead, ..e} Result(File.Error, a)
+File.tryReadBytes :: File.Reader -> usize ->{IO.FileRead} Result(File.Error, Array(u8))
+File.tryReadText :: File.Reader ->{IO.FileRead} Result(File.Error, Text)
+File.tryWithCreate :: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWithRead :: Text -> (File.Reader ->{e} Result(File.Error, a)) ->{IO.FileRead, ..e} Result(File.Error, a)
+File.tryWithWrite :: Text -> (File.Writer ->{e} Result(File.Error, a)) ->{IO.FileWrite, ..e} Result(File.Error, a)
+File.tryWriteBytes :: File.Writer -> Array(u8) ->{IO.FileWrite} Result(File.Error, ())
+File.tryWriteText :: File.Writer -> Text ->{IO.FileWrite} Result(File.Error, ())
+File.withByteReader :: Text -> ((Option(usize) ->{IO.FileRead, IO.Shared, IO.Sleep} Result(File.Error, Array(u8))) ->{e0} Result(File.Error, a)) ->{IO.FileRead, IO.Shared, IO.Sleep, ..e0} Result(File.Error, a)
+File.withByteWriter :: Text -> bool -> ((Array(u8) ->{IO.FileWrite, IO.Shared, IO.Sleep} Result(File.Error, ())) ->{e0} Result(File.Error, a)) ->{IO.FileWrite, IO.Shared, IO.Sleep, ..e0} Result(File.Error, a)
+File.withCreate :: Text -> (File.Writer ->{e} a) ->{IO.FileWrite, ..e} Option(a)
+File.withExclusive :: Text -> (() ->{e0} a) ->{IO.FileWrite, ..e0} Result(File.Error, a)
+File.withRead :: Text -> (File.Reader ->{e} a) ->{IO.FileRead, ..e} Option(a)
+File.withWrite :: Text -> (File.Writer ->{e} a) ->{IO.FileWrite, ..e} Option(a)
+File.writeAllBytes :: Text -> Array(u8) ->{IO.FileWrite} Result(File.Error, ())
+File.writeAllText :: Text -> Text ->{IO.FileWrite} Result(File.Error, ())
+File.writeBytes :: File.Writer -> Array(u8) ->{IO.FileWrite} bool
+File.writeText :: File.Writer -> Text ->{IO.FileWrite} bool
 Parallel.join :: (() -> a) -> (() -> b) -> (a, b)
 ```
 
@@ -773,25 +814,25 @@ Net.ReadFailed :: Net.Reason
 Net.Timeout :: Net.Reason
 Net.WaitFailed :: Net.Reason
 Net.WriteFailed :: Net.Reason
-Net.port :: Net.Listener ->{IO} Result(Net.Error, u16)
-Net.read :: Net.Stream -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
-Net.receiveFrom :: Net.Socket -> u32 ->{IO} Result(Net.Error, Net.Packet)
-Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
-Net.servicePort :: Net.Service(a) ->{IO} Result(Net.Error, u16)
-Net.serviceRead :: Net.Service(Net.Stream) -> usize -> u32 ->{IO} Result(Net.Error, Array(u8))
-Net.serviceReceiveFrom :: Net.Service(Net.Socket) -> u32 ->{IO} Result(Net.Error, Net.Packet)
-Net.serviceSendTo :: Net.Service(Net.Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
-Net.serviceWriteAll :: Net.Service(Net.Stream) -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
-Net.udpPort :: Net.Socket ->{IO} Result(Net.Error, u16)
-Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withAcceptedService :: Net.Service(Net.Listener) -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withListenerService :: Text -> u16 -> (Net.Service(Net.Listener) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withTcpService :: Text -> u16 -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withUdp :: Text -> u16 -> (Net.Socket ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.Error, a)) ->{IO, ..e0} Result(Net.Error, a)
-Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
+Net.port :: Net.Listener ->{IO.Network} Result(Net.Error, u16)
+Net.read :: Net.Stream -> usize -> u32 ->{IO.Network} Result(Net.Error, Array(u8))
+Net.receiveFrom :: Net.Socket -> u32 ->{IO.Network} Result(Net.Error, Net.Packet)
+Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
+Net.servicePort :: Net.Service(a) ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, u16)
+Net.serviceRead :: Net.Service(Net.Stream) -> usize -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Array(u8))
+Net.serviceReceiveFrom :: Net.Service(Net.Socket) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Net.Packet)
+Net.serviceSendTo :: Net.Service(Net.Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAll :: Net.Service(Net.Stream) -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.udpPort :: Net.Socket ->{IO.Network} Result(Net.Error, u16)
+Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
+Net.withAcceptedService :: Net.Service(Net.Listener) -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
+Net.withListenerService :: Text -> u16 -> (Net.Service(Net.Listener) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
+Net.withTcpService :: Text -> u16 -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withUdp :: Text -> u16 -> (Net.Socket ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
+Net.withUdpService :: Text -> u16 -> (Net.Service(Net.Socket) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 ```
 
 [异步数据报示例](../examples/async_datagram.eidos)会通过通道传递端口号，再用 UDP 传输经过 gzip 压缩和 Base64 编码的字节。[网络示例](../examples/network.eidos)会在本机先创建监听套接字，再建立连接并交换二进制数据。套接字的生命周期会在对应的回调返回时结束。开发者可以嵌套使用这些回调，但是不能把套接字保存到普通闭包中。关闭失败时，如果回调已经返回了错误，程序就会保留原来的错误。否则程序会报告 `CloseFailed`。当前接口不解析域名，也不提供加密传输。Windows 的 MSVC 目标文件已经包含了 Winsock 导入库的链接指令。使用 MinGW 在外部链接静态库时，调用者需要为链接器添加 `-lws2_32`。
@@ -805,17 +846,17 @@ Net.writeAll :: Net.Stream -> Array(u8) -> u32 ->{IO} Result(Net.Error, ())
 `Async.withChannel` 会创建指定容量的先进先出通道。容量为零时，程序会返回 `InvalidCapacity`。`Async.close` 会拒绝后续发送，但是接收方仍然可以取出通道中的数据。作用域结束时，程序会清空通道并且释放剩余数据。`Async.await`、`Async.send` 和 `Async.receive` 的最后一个参数会决定等待方式。[并发示例](../examples/async_tasks.eidos)演示了任务与通道的组合。
 
 ```text
-Async.atomic :: u64 ->{IO} Async.Atomic
-Async.load :: Async.Atomic ->{IO} u64
-Async.fetchAdd :: Async.Atomic -> u64 ->{IO} u64
-Async.exchange :: Async.Atomic -> u64 ->{IO} u64
-Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO} u64
-Async.mutex :: a ->{IO} Async.Mutex(a)
-Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO} b
-Async.condition :: () ->{IO} Async.Condition
-Async.observe :: Async.Condition ->{IO} u64
-Async.notifyAll :: Async.Condition ->{IO} ()
-Async.waitForChange :: Async.Condition -> u64 -> u32 ->{IO} Result(Async.Error, ())
+Async.atomic :: u64 ->{IO.Shared} Async.Atomic
+Async.load :: Async.Atomic ->{IO.Shared} u64
+Async.fetchAdd :: Async.Atomic -> u64 ->{IO.Shared} u64
+Async.exchange :: Async.Atomic -> u64 ->{IO.Shared} u64
+Async.compareExchange :: Async.Atomic -> u64 -> u64 ->{IO.Shared} u64
+Async.mutex :: a ->{IO.Shared} Async.Mutex(a)
+Async.modify :: Async.Mutex(a) -> (a -> (a, b)) ->{IO.Shared} b
+Async.condition :: () ->{IO.Shared} Async.Condition
+Async.observe :: Async.Condition ->{IO.Shared} u64
+Async.notifyAll :: Async.Condition ->{IO.Shared} ()
+Async.waitForChange :: Async.Condition -> u64 -> u32 ->{IO.Clock, IO.Shared, IO.Wait} Result(Async.Error, ())
 Async.Cancelled :: Async.Error
 Async.ClockFailed :: Async.Error
 Async.Closed :: Async.Error
@@ -829,9 +870,9 @@ Async.Timeout :: Async.Error
 Async.UntilCancelled :: Async.Token -> Async.Wait
 Async.WouldBlock :: Async.Error
 Async.await :: Async.Task(a) -> Async.Wait ->{IO} Result(Async.Error, a)
-Async.cancel :: Async.Task(a) ->{IO} bool
+Async.cancel :: Async.Task(a) ->{IO.Shared} bool
 Async.cancelled :: Async.Token ->{IO} bool
-Async.close :: Async.Channel(a) ->{IO} bool
+Async.close :: Async.Channel(a) ->{IO.Shared} bool
 Async.receive :: Async.Channel(a) -> Async.Wait ->{IO} Result(Async.Error, a)
 Async.runFor :: u64 -> (Async.Token ->{IO} a) ->{IO} Result(Async.Error, a)
 Async.send :: Async.Channel(a) -> a -> Async.Wait ->{IO} Result(Async.Error, ())

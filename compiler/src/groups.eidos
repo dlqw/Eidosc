@@ -83,12 +83,12 @@ prepare :: Group -> Library.Decl -> Group {
     },
 }
 
-check :: Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.State))) -> Definition -> Result(
+check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.State))) -> Definition -> Result(
     Driver.Failure,
     (Expand.Pass, Solve.Solver, Array((Definition, Typing.State)))
 ) {
-    (world, (pass, s, items), Definition(d, t, bs, vars)) => {
-        scope := Typing.staged(pass, Typing.start(world, d, vars));
+    (types, world, (pass, s, items), Definition(d, t, bs, vars)) => {
+        scope := Typing.context(types, Typing.staged(pass, Typing.start(world, d, vars)));
         node := Library.node(d);
         Regions.validate(world, d)?;
         state := Infer.arms(scope, Typing.empty(s), node, t, Ty.signature(node) != None)?;
@@ -199,7 +199,7 @@ component :: (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Ex
         group := fold(prepare, Group(world, Solve.empty(), []), decls);
         match {
             (Group(env, s, defs)) => {
-                (after, next, items) := tryFold(check(env), (pass, s, []), defs)?;
+                (after, next, items) := tryFold(check(types, env), (pass, s, []), defs)?;
                 required := Array.flatMap(requirements, items);
                 refined := fold(Constraints.refine(env), next, required);
                 solved := tryFold(numbers, refined, items)?;

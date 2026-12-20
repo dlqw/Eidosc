@@ -33,7 +33,8 @@ pub Scope :: union {
         Dict.Map(Text, Ty.Type),
         Ty.Type,
         bool,
-        Expand.Pass
+        Expand.Pass,
+        Dict.Map(Text, Typed.Definition)
     )
 }
 
@@ -42,7 +43,7 @@ pub empty :: Solve.Solver -> State {
 }
 
 pub start :: Catalog.World -> Library.Decl -> Dict.Map(Text, Ty.Type) -> Scope {
-    (world, decl, names) => Scope(world, decl, Dict.empty(), names, Ty.Hole, false, Expand.Inactive),
+    (world, decl, names) => Scope(world, decl, Dict.empty(), names, Ty.Hole, false, Expand.Inactive, Dict.empty()),
 }
 
 pub solver :: State -> Solve.Solver {
@@ -62,43 +63,54 @@ pub data :: State -> (
     (State(_, b, n, e, f)) => (b, n, e, f),
 }
 
+// Share the completed definitions for lazy diagnostics. No source
+// locations are added to schemes, substitutions, or generated code.
+pub context :: Dict.Map(Text, Typed.Definition) -> Scope -> Scope {
+    (defs, Scope(w, d, env, vars, out, g, pass, _)) => Scope(w, d, env, vars, out, g, pass, defs),
+}
+
+pub definitions :: Scope -> Dict.Map(Text, Typed.Definition) {
+    (Scope(_, _, _, _, _, _, _, defs)) => defs,
+}
+
 pub world :: Scope -> Catalog.World {
-    (Scope(w, _, _, _, _, _, _)) => w,
+    (Scope(w, _, _, _, _, _, _, _)) => w,
 }
 
 pub decl :: Scope -> Library.Decl {
-    (Scope(_, d, _, _, _, _, _)) => d,
+    (Scope(_, d, _, _, _, _, _, _)) => d,
 }
 
 pub names :: Scope -> Dict.Map(Text, Ty.Type) {
-    (Scope(_, _, _, vars, _, _, _)) => vars,
+    (Scope(_, _, _, vars, _, _, _, _)) => vars,
 }
 
 pub local :: Scope -> Text -> Option(Local) {
-    (Scope(_, _, env, _, _, _, _), n) => Dict.get(env, n),
+    (Scope(_, _, env, _, _, _, _, _), n) => Dict.get(env, n),
 }
 
 pub output :: Scope -> Ty.Type {
-    (Scope(_, _, _, _, out, _, _)) => out,
+    (Scope(_, _, _, _, out, _, _, _)) => out,
 }
 
 pub guard :: Scope -> bool {
-    (Scope(_, _, _, _, _, g, _)) => g,
+    (Scope(_, _, _, _, _, g, _, _)) => g,
 }
 
 pub returning :: Scope -> Ty.Type -> bool -> Scope {
-    (Scope(w, d, env, vars, _, _, pass), out, g) => Scope(w, d, env, vars, out, g, pass),
+    (Scope(w, d, env, vars, _, _, pass, defs), out, g) => Scope(w, d, env, vars, out, g, pass, defs),
 }
 
 pub define :: Scope -> Text -> Local -> Scope {
-    (Scope(w, d, env, vars, out, g, pass), n, binding) => Scope(
+    (Scope(w, d, env, vars, out, g, pass, defs), n, binding) => Scope(
         w,
         d,
         Dict.insert(env, n, binding),
         vars,
         out,
         g,
-        pass
+        pass,
+        defs
     ),
 }
 
@@ -187,7 +199,7 @@ pub numbers :: Scope -> usize -> State -> Result(Driver.Failure, State) {
 }
 
 pub fixed :: Scope -> State -> Array(usize) {
-    (Scope(_, _, locals, names, _, _, _), state) => {
+    (Scope(_, _, locals, names, _, _, _, _), state) => {
         vars := Array.flatMap(
             match {
                 (Mono(t)) => Ty.variables(resolve(state, t)),
@@ -233,13 +245,13 @@ pub lookup :: Scope -> Tree.Node -> State -> Text -> Result(Driver.Failure, (Sta
 }
 
 pub staged :: Expand.Pass -> Scope -> Scope {
-    (pass, Scope(w, d, env, vars, out, g, _)) => Scope(w, d, env, vars, out, g, pass),
+    (pass, Scope(w, d, env, vars, out, g, _, defs)) => Scope(w, d, env, vars, out, g, pass, defs),
 }
 
 pub stage :: Scope -> Expand.Pass {
-    (Scope(_, _, _, _, _, _, pass)) => pass,
+    (Scope(_, _, _, _, _, _, pass, _)) => pass,
 }
 
 pub locals :: Scope -> Array(Text) {
-    (Scope(_, _, env, _, _, _, _)) => Dict.keys(env),
+    (Scope(_, _, env, _, _, _, _, _)) => Dict.keys(env),
 }

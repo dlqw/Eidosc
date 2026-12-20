@@ -1,0 +1,89 @@
+// A compact transport for the independent, exhaustive Python oracle.
+// The compiler under test constructs, joins and solves the actual rows.
+flags :: () -> Array((i32, Text)) {
+    () => [
+        (1, "IO.ConsoleWrite"),
+        (2, "IO.FileRead"),
+        (4, "IO.Network"),
+        (8, "IO"),
+        (16, "FFI"),
+        (32, "Build"),
+        (64, "Network")
+    ],
+}
+
+row :: i32 -> Ty.Type {
+    (bits) => Ty.row(
+        Array.filterMap(
+            match {
+                ((flag, name)) if (Int.bitAnd(bits, flag) != 0) => Some(name),
+                (_) => None,
+            },
+            flags()
+        ),
+        []
+    ),
+}
+
+mask :: Ty.Type -> i32 {
+    (Ty.Row(labels, _)) => fold(
+        match {
+            (n, (flag, name)) if (contains(name, labels)) => n + flag,
+            (n, _) => n,
+        },
+        0,
+        flags()
+    ),
+    (_) => 255,
+}
+
+closed :: i32 -> i32 {
+    (code) => {
+        a := row(code % 128);
+        b := row(code / 128);
+        joined := mask(Ty.join(a, b));
+        match (Solve.subset(a, b)) {
+            (true) => joined + 128,
+            (false) => joined,
+        }
+    },
+}
+
+solve :: i32 -> i32 -> i32 -> i32 -> i32 {
+    (required, base, x, y) => {
+        a := Ty.Var(0);
+        b := Ty.Var(1);
+        target := Ty.join(row(base), Ty.row([], [a, b]));
+        pairs := [(row(required), target), (a, row(x)), (b, row(y))];
+        match (Rows.bounds(pairs, [0, 1])) {
+            (Err(_)) => -1,
+            (Ok(answer)) => fold(
+                match {
+                    (n, (0, t)) => n + mask(t),
+                    (n, (_, t)) => n + mask(t) * 128,
+                },
+                0,
+                answer
+            ),
+        }
+    },
+}
+
+openRows :: i32 -> i32 {
+    (i) => solve(i % 8, 0, i / 8 % 8, i / 64),
+}
+
+wide :: i32 -> i32 {
+    (4) => 8,
+    (x) => x,
+}
+
+wideRows :: i32 -> i32 {
+    (i) => solve(wide(i % 5), wide(i / 5 % 5), wide(i / 25 % 5), wide(i / 125)),
+}
+
+main :: () => [
+    map(closed, range(0, 16384)),
+    map(openRows, range(0, 512)),
+    map(wideRows, range(0, 625))
+];
