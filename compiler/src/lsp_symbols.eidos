@@ -131,6 +131,7 @@ datatype :: Index -> (Text, Library.Decl) -> Index {
     (Index(v, values, types), (name, d)) if (public(d)) => {
         code := match {
             (Tree.Protocol) => 11,
+            (Tree.Alias) => 26,
             (_) => 10,
         }(Tree.form(Library.node(d)));
         item := Symbol(name, code, "", None, typeInfo(LspAnalysis.world(v), name), None);
@@ -143,7 +144,10 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
     (Index(v, values, types), (name, Catalog.Symbol(d, node, scheme))) => {
         form := Tree.form(node);
         visible := public(d) && Text.contains("#", name) == false && (
-            (form != Tree.Variant && form != Tree.Field) || Names.exported(d)
+            (form != Tree.Variant && form != Tree.Field) || Library.has(
+                Tree.Opaque,
+                Library.node(d)
+            ) == false
         );
         info := Some(Signatures.render(scheme));
         t := Some(Catalog.ty(scheme));
@@ -178,14 +182,14 @@ member :: Index -> (Text, Catalog.Symbol) -> Index {
 
 pub build :: LspAnalysis.View -> Index {
     (v) => match {
-        (Catalog.World(names, types, _, Kinds.Environment(_, protocols, _))) => {
+        (Catalog.World(names, types, _, Kinds.Environment(_, protocols, aliases))) => {
             start := Index(v, Dict.empty(), Dict.empty());
             data := fold(
                 datatype,
                 fold(datatype, start, Dict.entries(types)),
                 Dict.entries(protocols)
             );
-            result := fold(member, data, Dict.entries(names));
+            result := fold(member, fold(datatype, data, Dict.entries(aliases)), Dict.entries(names));
             fold(source, result, LspAnalysis.files(v))
         },
     }(LspAnalysis.world(v)),
@@ -251,12 +255,44 @@ pub resolve :: Index -> LspFile.File -> usize -> Option(Symbol) {
         v := view(idx);
         at := LspParse.start(Array.get(LspFile.words(file), i)?);
         match {
+            (Some(LspFields.Field(key, d, _, t, _))) if (public(d)) => Some(
+                Symbol(key, 8, "", None, describe(t), Some(t))
+            ),
             (Some(LspFields.Field(key, d, first, t, _))) => {
                 source := Array.find(LspAnalysis.belongs(d), LspAnalysis.files(v))?;
                 Some(Symbol(key, 8, "", Some((number(source), first)), describe(t), Some(t)))
             },
             (_) => ordinary(idx, file, i),
         }(LspAnalysis.field(v, file, at))
+    },
+}
+
+// Modules and macros have resolver entries even when they have no runtime
+// value. Manifest module names denote the entry file, with no editable token.
+moduleOrMacro :: LspAnalysis.View -> LspFile.File -> usize -> Text -> Text -> Option(Symbol) {
+    (v, file, i, prefix, path) => {
+        words := LspFile.words(file);
+        space := match {
+            (true, _) => Some(Names.Module),
+            (_, true) => Some(Names.Value),
+            (_, _) => None,
+        }(
+            Tree.upper(LspParse.get(words, i)) && LspParse.get(words, i + 1) == ".",
+            i > 0 && LspParse.get(words, i - 1) == "@"
+        )?;
+        (key, item) := Names.lookup(LspAnalysis.names(v), space, prefix, path)?;
+        owner := LspFile.owner(file);
+        match (item) {
+            (Names.Symbol(d, n, _)) if (
+                Tree.form(n) == Tree.Module && (
+                    public(d) || (Tree.end(n) == 0 && (owner == "" || owner == Library.owner(d)))
+                )
+            ) => Some(Symbol(key, 2, "", None, None, None)),
+            (Names.Symbol(d, n, _)) if (Tree.form(n) == Tree.Macro && public(d)) => Some(
+                Symbol(key, 12, "", None, None, None)
+            ),
+            (_) => None,
+        }
     },
 }
 
@@ -290,15 +326,14 @@ ordinary :: Index -> LspFile.File -> usize -> Option(Symbol) {
                             imported(Index(v, values, types), file, at, prefix, path, isType)
                         ),
                     }(resolved);
-                    def := Option.orElse(
-                        fn() {
-                            match {
-                                (true) => Dict.get(table, Project.qualify("Collections", path)),
-                                (false) => None,
-                            }(contains(path, Imports.defaults()))
-                        },
-                        found
-                    )?;
+                    def := match (found) {
+                        (Some(item)) => Some(item),
+                        (None) if (contains(path, Imports.defaults())) => Dict.get(
+                            table,
+                            Project.qualify("Collections", path)
+                        ),
+                        (None) => moduleOrMacro(v, file, i, prefix, path),
+                    }?;
                     match {
                         (true) => Some(def),
                         (false) => None,

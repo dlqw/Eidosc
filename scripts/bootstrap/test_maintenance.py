@@ -601,6 +601,111 @@ main :: () -> Result(Eval.Error, bool) {
                 _, err = self.invoke("check", self.source_text(text), status=1)
                 self.assertIn("E402", err)
 
+    def test_library_definitions(self):
+        # Move the declarations in a second SDK so neither checkout paths nor
+        # hard-coded line numbers can satisfy this test.
+        sdk = self.root / "SDK #测试"
+        shutil.copytree(ROOT / "stdlib", sdk / "stdlib")
+        (sdk / "src").mkdir()
+        for name in ("prelude.eidos", "builtins.txt"):
+            shutil.copyfile(ROOT / "src" / name, sdk / "src" / name)
+        for name in ("stdlib/array.eidos", "src/prelude.eidos", "src/builtins.txt"):
+            path = sdk / name
+            path.write_bytes(("\r\n\r\n" + path.read_text(encoding="utf8").replace("\n", "\r\n")).encode())
+        src = """use Array.reverse as flip;
+read :: File.Timestamp -> i64 { (stamp) => stamp.seconds }
+helper :: Option(i32) -> i32 { (Some(x)) => x, (None) => 0 }
+main :: () {
+    xs := Array.reverse([1,2]);
+    (flip(xs), Array.get(xs, 0), size(xs), Some(1), xs.reverse(), @when(true, 1, 2), checkedAdd(1,2))
+}
+shadow :: () { flip := (x => x); flip(41) }
+"""
+        entry = self.source_text(src).as_uri()
+        uri = entry
+        doc = {"uri": uri, "text": src, "version": 1, "languageId": "eidos"}
+        requests = rpc("initialize", {"capabilities": {}}, 0) + rpc(
+            "textDocument/didOpen", {"textDocument": doc})
+        cases = [
+            (0, "reverse", "stdlib/array.eidos", "reverse ::", "reverse"),
+            (1, "Timestamp", "src/prelude.eidos", "Timestamp :: union", "Timestamp"),
+            (1, "seconds", "src/prelude.eidos", "seconds: i64", "seconds"),
+            (2, "Option", "src/prelude.eidos", "Option ::", "Option"),
+            (2, "Some", "src/prelude.eidos", "Some(a)", "Some"),
+            (4, "Array", "stdlib/array.eidos", "Array :: module", "Array"),
+            (4, "reverse", "stdlib/array.eidos", "reverse ::", "reverse"),
+            (5, "flip", "stdlib/array.eidos", "reverse ::", "reverse"),
+            (5, "get", "src/builtins.txt", "Array.get:", "get"),
+            (5, "size", "stdlib/collections.eidos", "size: t ->", "size"),
+            (5, "Some", "src/prelude.eidos", "Some(a)", "Some"),
+            (5, "reverse", "stdlib/collections.eidos", "reverse: t ->", "reverse"),
+            (5, "when", "stdlib/syntax.eidos", "when :: macro", "when"),
+        ]
+
+        def request(method, row, token, number):
+            pos = {"line": row, "character": src.splitlines()[row].index(token) + 1}
+            return rpc("textDocument/" + method, {"textDocument": {"uri": uri}, "position": pos}, number)
+
+        for i, (row, token, *_) in enumerate(cases, 1):
+            requests += request("definition", row, token, i)
+        requests += request("prepareRename", 4, "reverse", 100)
+        requests += request("definition", 5, "checkedAdd", 101)
+        requests += request("definition", 2, "i32", 102)
+        requests += request("definition", 7, "flip(41)", 105)
+        local = src.splitlines()[7].index("flip :=")
+        # Follow a definition into an open library buffer, then follow its
+        # own reference. The SDK module must not be added a second time.
+        target = sdk / "stdlib/array.eidos"
+        uri = target.as_uri()
+        src = "// unsaved\n" + target.read_text(encoding="utf8")
+        requests += rpc("textDocument/didOpen", {"textDocument": {
+            "uri": uri, "text": src, "version": 1, "languageId": "eidos"}})
+        usage = next(i for i, line in enumerate(src.splitlines()) if "Array.size(" in line)
+        requests += request("definition", usage, "size", 103)
+        declaration = next(i for i, line in enumerate(src.splitlines()) if "pub reverse ::" in line)
+        requests += request("prepareRename", declaration, "reverse", 104)
+        run = subprocess.run([self.compiler, "lsp"], cwd=self.root, env=dict(os.environ, EIDOS_SYSROOT=str(sdk)),
+                             input=requests + rpc("shutdown", number=106) + rpc("exit"),
+                             capture_output=True, timeout=180, check=True)
+        messages = [json.loads(s) for s in re.split(r"Content-Length: \d+\r\n\r\n", run.stdout.decode()) if s]
+        self.assertFalse([m for m in messages if "error" in m])
+        self.assertFalse([d for m in messages if m.get("method") == "textDocument/publishDiagnostics"
+                          for d in m["params"]["diagnostics"] if d["severity"] == 1])
+        replies = {m["id"]: m["result"] for m in messages if "result" in m}
+        for i, (_, token, name, marker, word) in enumerate(cases, 1):
+            with self.subTest(token=token, name=name):
+                path = (sdk / name).resolve()
+                lines = path.read_text(encoding="utf8").splitlines()
+                row = next(j for j, line in enumerate(lines) if marker in line)
+                col = lines[row].index(marker) + marker.index(word)
+                self.assertEqual(replies[i], {"uri": path.as_uri(), "range": {
+                    "start": {"line": row, "character": col},
+                    "end": {"line": row, "character": col + len(word)}}})
+        self.assertEqual(replies[103]["uri"], (sdk / "src/builtins.txt").resolve().as_uri())
+        self.assertEqual(replies[105]["uri"], entry)
+        self.assertEqual(replies[105]["range"]["start"], {"line": 7, "character": local})
+        for i in (100, 101, 102, 104):
+            self.assertIsNone(replies[i])
+
+    def test_project_definitions(self):
+        project = ROOT / "examples/weather"
+        entry = project / "src/main.eidos"
+        doc = {"uri": entry.as_uri(), "text": entry.read_text(encoding="utf8"),
+               "version": 1, "languageId": "eidos"}
+        requests = rpc("initialize", {"capabilities": {}}, 0) + rpc(
+            "textDocument/didOpen", {"textDocument": doc})
+        cases = [(1, "Station", "src/station.eidos"), (1, "readings", "src/station.eidos"),
+                 (2, "Units", "units/temperatures.eidos"), (2, "celsius", "units/temperatures.eidos")]
+        for i, (row, token, _) in enumerate(cases, 1):
+            requests += rpc("textDocument/definition", {
+                "textDocument": {"uri": doc["uri"]},
+                "position": {"line": row, "character": doc["text"].splitlines()[row].index(token) + 1}}, i)
+        raw, _ = self.invoke("lsp", data=requests + rpc("shutdown", number=5) + rpc("exit"))
+        messages = [json.loads(s) for s in re.split(r"Content-Length: \d+\r\n\r\n", raw) if s]
+        replies = {m["id"]: m["result"] for m in messages if "result" in m}
+        for i, (_, token, name) in enumerate(cases, 1):
+            self.assertEqual(replies[i]["uri"], (project / name).resolve().as_uri(), token)
+
     def test_signature_progress(self):
         src = ("Pair :: union { Pair(i32, bool) }\n"
                "pair :: (x,y) => Pair(x,y);\n"

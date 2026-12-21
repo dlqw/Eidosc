@@ -122,7 +122,7 @@ editable :: LspSymbols.Index -> LspSymbols.Symbol -> Option((usize, usize)) {
             (true) => Some((n, at)),
             (false) => None,
         }(
-            LspAnalysis.checked(view) && LspFile.owner(file) == "" && shared == false && external(
+            LspAnalysis.editable(view) && LspFile.owner(file) == "" && shared == false && external(
                 LspAnalysis.world(view),
                 symbol
             ) == false
@@ -361,7 +361,7 @@ pub request :: Editor.Documents -> Editor.Snapshot -> LspSymbols.Index -> LspFil
         }(
             match {
                 (Some(_)) if (
-                    LspAnalysis.checked(LspSymbols.view(idx)) && LspFile.owner(file) == ""
+                    LspAnalysis.editable(LspSymbols.view(idx)) && LspFile.owner(file) == ""
                 ) => alias,
                 (None) if (old == Names.leaf(LspSymbols.key(symbol))) => editable(idx, symbol),
                 (_) => None,

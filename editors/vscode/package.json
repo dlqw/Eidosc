@@ -137,6 +137,24 @@
         "enablement": "editorLangId == eidos && resourceScheme == file"
       },
       {
+        "command": "eidos.selectToolchain",
+        "category": "Eidos",
+        "title": "Select Toolchain",
+        "icon": "$(package)"
+      },
+      {
+        "command": "eidos.quickSetup",
+        "category": "Eidos",
+        "title": "Quick Setup",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "eidos.useBundledSDK",
+        "category": "Eidos",
+        "title": "Use Bundled SDK",
+        "icon": "$(package)"
+      },
+      {
         "command": "eidos.restart",
         "category": "Eidos",
         "title": "Restart Language Server",
@@ -171,6 +189,11 @@
           "command": "eidos.interpret",
           "when": "editorLangId == eidos && resourceScheme == file",
           "group": "navigation@3"
+        },
+        {
+          "command": "eidos.quickSetup",
+          "when": "editorLangId == eidos && resourceScheme == file",
+          "group": "navigation@4"
         }
       ],
       "editor/context": [
@@ -216,6 +239,14 @@
         {
           "command": "eidos.restart",
           "group": "2@8"
+        },
+        {
+          "command": "eidos.selectToolchain",
+          "group": "3@0"
+        },
+        {
+          "command": "eidos.quickSetup",
+          "group": "3@1"
         },
         {
           "command": "eidos.logs",
@@ -264,7 +295,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Absolute path to eidosc. Uses the bundled compiler by default, then tries PATH in development."
+          "description": "Absolute path to eidosc. Quick Setup uses this compiler if set. Otherwise it uses the bundled compiler with workspace library sources when available."
         },
         "eidos.inlayHints": {
           "type": "boolean",

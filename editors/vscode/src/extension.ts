@@ -4,24 +4,12 @@ import { existsSync } from 'node:fs'
 import { LanguageClient, State } from 'vscode-languageclient/node'
 import { generators, Snapshot } from './generate'
 import { Inspector } from './inspector'
+import { resolveToolchain, Selection, Toolchain, validate } from './toolchain'
+import { compilerPath, describe, pickToolchain, quickSetup, remember, selectionKey } from './selectToolchain'
 import snippets = require('../snippets.json')
 
 let client: LanguageClient | undefined
 let queue = Promise.resolve()
-
-function compiler(context: vs.ExtensionContext) {
-    const configured = vs.workspace.getConfiguration('eidos').get<string>('compilerPath')?.trim()
-    if (configured) {
-        if (!path.isAbsolute(configured) || !existsSync(configured))
-            throw Error('Set eidos.compilerPath to an existing absolute executable path.')
-        return { command: configured, env: undefined }
-    }
-    const sdk = context.asAbsolutePath('dist/sdk')
-    const bundled = path.join(sdk, 'bin', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
-    if (existsSync(bundled))
-        return { command: bundled, env: { EIDOS_SYSROOT: sdk, EIDOS_RUNTIME_ROOT: sdk } }
-    return { command: 'eidosc', env: undefined }
-}
 
 function project(file: string) {
     for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
@@ -31,7 +19,7 @@ function project(file: string) {
     }
 }
 
-async function task(context: vs.ExtensionContext, doc: vs.TextDocument, action: string) {
+async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
     const target = project(doc.fileName)
     const cwd = path.dirname(target)
     const dirty = vs.workspace.textDocuments.filter(
@@ -47,7 +35,7 @@ async function task(context: vs.ExtensionContext, doc: vs.TextDocument, action: 
         )
         if (!choice || !(await Promise.all(dirty.map((d) => d.save()))).every(Boolean)) return
     }
-    const { command, env } = compiler(context)
+    const { command, env } = tool
     const args = [action, target]
     if (action === 'build') {
         const output = await vs.window.showSaveDialog({
@@ -94,68 +82,117 @@ export async function activate(context: vs.ExtensionContext) {
     const inspector = new Inspector(context.extensionUri, inspect)
     context.subscriptions.push(watcher, status, output, inspector)
 
-    function restart() {
-        queue = queue
-            .then(async () => {
-                await client?.dispose()
-                client = undefined
-                status.busy = true
-                status.text = 'Starting eidosc'
-                const { command, env } = compiler(context)
-                const server = new LanguageClient(
-                    'eidos',
-                    'Eidos',
-                    { command, args: ['lsp'], options: { env: { ...process.env, ...env } } },
-                    {
-                        documentSelector: [{ language: 'eidos', scheme: 'file' }],
-                        outputChannel: output,
-                        synchronize: { fileEvents: watcher },
-                        middleware: {
-                            provideInlayHints(doc, range, token, next) {
-                                return vs.workspace.getConfiguration('eidos').get('inlayHints')
-                                    ? next(doc, range, token)
-                                    : []
-                            },
-                        },
+    const bundled = context.asAbsolutePath('dist/sdk')
+    const selector = vs.window.createStatusBarItem('eidos.toolchain', vs.StatusBarAlignment.Right, 80)
+    selector.name = 'Eidos Toolchain'
+    selector.command = 'eidos.selectToolchain'
+    let active: Toolchain | undefined
+
+    function showSelector() {
+        const doc = vs.window.activeTextEditor?.document
+        if (doc?.languageId === 'eidos' && doc.uri.scheme === 'file') selector.show()
+        else selector.hide()
+    }
+    context.subscriptions.push(selector, vs.window.onDidChangeActiveTextEditor(showSelector))
+    showSelector()
+
+    async function start(tool: Toolchain) {
+        await client?.dispose()
+        client = undefined
+        active = undefined
+        status.busy = true
+        status.text = 'Starting eidosc'
+        output.appendLine(describe(tool))
+        const server = new LanguageClient(
+            'eidos',
+            'Eidos',
+            { command: tool.server, args: ['lsp'], options: { env: { ...process.env, ...tool.env } } },
+            {
+                documentSelector: [{ language: 'eidos', scheme: 'file' }],
+                outputChannel: output,
+                synchronize: { fileEvents: watcher },
+                middleware: {
+                    provideInlayHints(doc, range, token, next) {
+                        return vs.workspace.getConfiguration('eidos').get('inlayHints')
+                            ? next(doc, range, token)
+                            : []
                     },
-                )
-                client = server
-                server.onDidChangeState(({ newState }) => {
-                    status.busy = newState === State.Starting
-                    status.text =
-                        newState === State.Running
-                            ? 'eidosc ready'
-                            : status.busy
-                              ? 'Starting eidosc'
-                              : 'eidosc stopped'
-                    status.severity =
-                        newState === State.Stopped
-                            ? vs.LanguageStatusSeverity.Error
-                            : vs.LanguageStatusSeverity.Information
-                })
-                await server.start()
-                inspector.refresh()
-            })
-            .catch((err) => {
-                status.text = 'eidosc unavailable'
-                status.severity = vs.LanguageStatusSeverity.Error
-                status.busy = false
+                },
+            },
+        )
+        client = server
+        server.onDidChangeState(({ newState }) => {
+            status.busy = newState === State.Starting
+            status.text =
+                newState === State.Running
+                    ? 'eidosc ready'
+                    : status.busy
+                      ? 'Starting eidosc'
+                      : 'eidosc stopped'
+            status.severity =
+                newState === State.Stopped
+                    ? vs.LanguageStatusSeverity.Error
+                    : vs.LanguageStatusSeverity.Information
+        })
+        await server.start()
+
+        active = tool
+        status.detail = tool.label
+        selector.text = '$(package) Eidos · ' + tool.label
+        selector.tooltip = describe(tool) + '\nClick to switch toolchains'
+        inspector.refresh()
+    }
+
+    function restart(selection?: Selection | 'auto') {
+        queue = queue.then(async () => {
+            const previous = active
+            selector.text = '$(sync~spin) Eidos'
+            try {
+                const saved = context.workspaceState.get<Selection>(selectionKey)
+                const choice = selection === 'auto' ? quickSetup() : (selection ?? saved ?? quickSetup())
+                const next = resolveToolchain(choice, bundled, compilerPath())
+                // Validate before stopping a working server or persisting a new choice.
+                if (choice.kind === 'sdk' || choice.kind === 'library') await validate(next)
+                await start(next)
+                if (selection) {
+                    await remember(context, selection === 'auto' ? undefined : selection)
+                    vs.window.setStatusBarMessage('Eidos · ' + next.label + ' ready', 4000)
+                }
+                return
+            } catch (err) {
                 output.appendLine(String(err))
+                try {
+                    if (!active && previous) await start(previous)
+                    if (!active && existsSync(path.join(bundled, 'manifest.json')))
+                        await start(resolveToolchain({ kind: 'bundled' }, bundled, ''))
+                } catch (fallbackError) {
+                    output.appendLine(String(fallbackError))
+                }
+                if (active) {
+                    selector.text = '$(package) Eidos · ' + active.label
+                } else {
+                    selector.text = '$(warning) Eidos · Select Toolchain'
+                    status.text = 'eidosc unavailable'
+                    status.severity = vs.LanguageStatusSeverity.Error
+                    status.busy = false
+                }
+                const message = active ? 'Using ' + active.label + '. ' : ''
                 void vs.window
-                    .showErrorMessage(
-                        'Eidos failed to start. Check eidos.compilerPath and restart the server.',
-                        'Show output',
-                    )
-                    .then((x) => {
-                        if (x) output.show()
+                    .showErrorMessage('Eidos · ' + message + String(err), 'Select Toolchain', 'Show output')
+                    .then((action) => {
+                        if (action === 'Select Toolchain')
+                            void vs.commands.executeCommand('eidos.selectToolchain')
+                        if (action === 'Show output') output.show()
                     })
-            })
+            }
+        })
         return queue
     }
 
     context.subscriptions.push(
         vs.workspace.onDidChangeConfiguration((e) => {
-            if (e.affectsConfiguration('eidos')) void restart()
+            if (e.affectsConfiguration('eidos.compilerPath')) void restart('auto')
+            else if (e.affectsConfiguration('eidos.inlayHints')) void restart()
         }),
     )
     function register(id: string, fn: () => unknown) {
@@ -175,7 +212,13 @@ export async function activate(context: vs.ExtensionContext) {
             throw Error('Open an Eidos file first.')
         return e
     }
-    register('restart', restart)
+    register('selectToolchain', async () => {
+        const choice = await pickToolchain(context, active)
+        if (choice) await restart(choice)
+    })
+    register('quickSetup', () => restart('auto'))
+    register('useBundledSDK', () => restart({ kind: 'bundled' }))
+    register('restart', () => restart())
     register('logs', () => output.show())
     register('tree', () => inspector.open(editor()))
     register('fix', () =>
@@ -202,7 +245,12 @@ export async function activate(context: vs.ExtensionContext) {
         await e.insertSnippet(new vs.SnippetString(chosen.snippet))
     })
     for (const id of ['interpret', 'check', 'build', 'ir', 'expand'])
-        register(id, () => task(context, editor().document, id))
+        register(id, async () => {
+            const doc = editor().document
+            await queue
+            if (!active) throw Error('Select an Eidos toolchain first.')
+            await task(active, doc, id)
+        })
     await restart()
 }
 

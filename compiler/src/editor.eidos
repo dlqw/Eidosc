@@ -4,7 +4,11 @@ pub Buffer :: union { Buffer(Text, i64, LspText.Doc) }
 
 pub Documents :: union { Documents(bool, bool, bool, Dict.Map(Text, Buffer)) }
 
-pub Snapshot :: union { Snapshot(Project.Loaded, Result(Driver.Failure, Groups.Checked)) }
+// The runtime catalog omits modules and macros. Keep the resolver's original
+// declarations alongside the checked bodies for source navigation.
+pub Analysis :: union { Analysis(Names.Index, Groups.Checked, bool) }
+
+pub Snapshot :: union { Snapshot(Project.Loaded, Result(Driver.Failure, Analysis)) }
 
 pub Sessions :: union { Sessions(Dict.Map(Text, Result(Text, Snapshot))) }
 
@@ -142,16 +146,45 @@ pub units :: Snapshot -> Array(Project.Unit) {
     (Snapshot(project, _)) => Project.files(project),
 }
 
-pub checked :: Snapshot -> Option(Groups.Checked) {
+pub checked :: Snapshot -> Option(Analysis) {
     (Snapshot(_, result)) => Result.toOption(result),
 }
 
-pub analyze :: Project.Loaded ->{IO} Result(Driver.Failure, Groups.Checked) {
-    (project) => {
-        checked := Groups.checkProgram(Resolve.project(project)?, true)?;
+pub check :: Resolve.Program -> bool -> Result(Driver.Failure, Analysis) {
+    (Resolve.Program(names, decls, pass), sdk) => {
+        checked := Groups.checkProgram(Resolve.Program(names, decls, pass), true)?;
         _ := Lower.build(checked)?;
-        Ok(checked)
+        Ok(Analysis(names, checked, sdk))
     },
+}
+
+// Opening a definition in the SDK must not redeclare its module as a user
+// module. Substitute this document only in its own analysis.
+overlay :: Project.Unit -> Text ->{IO} Result(Driver.Failure, Source.Buffer) {
+    (unit, path) => match (file(unit) == LspPath.identity(path)) {
+        (true) => Ok(source(unit)),
+        (false) => Source.read(path),
+    },
+}
+
+pub analyze :: Project.Loaded ->{IO} Result(Driver.Failure, Analysis) {
+    (project) if (Project.root(project) == None) => {
+        unit := Option.toResult(Driver.Failure(1, "missing source"), Project.files(project).at(0))?;
+        library := Library.loadWith(overlay(unit))?;
+        sdk := Array.any(
+            match {
+                (Library.Decl(_, origin, _, _)) => file(origin) == file(unit),
+            },
+            library
+        );
+        user := match (sdk) {
+            (true) => Ok([]),
+            (false) => Library.parse(Library.User, [], unit),
+        }?;
+        (isolated, base, p) := Resolve.indexed(library, user)?;
+        check(Schedule.project(isolated, base, p)?, sdk)
+    },
+    (project) => check(Resolve.project(project)?, false),
 }
 
 pub load :: Documents -> Sessions -> Text ->{IO} Result(Text, Snapshot) {

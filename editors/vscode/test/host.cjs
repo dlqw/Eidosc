@@ -12,6 +12,8 @@ exports.run = async function () {
     assert(extension)
     const folder = fs.mkdtempSync(path.join(process.env.TEMP || require('node:os').tmpdir(), 'eidos-host-'))
     const file = path.join(folder, 'scratch.eidos')
+    const library = path.join(folder, 'library.eidos')
+    fs.writeFileSync(library, 'main :: () => (Array.get(Array.reverse([42]), 0), Some(42));')
     fs.writeFileSync(file, '// 中文 🌙\r\ninc :: (x) => x + 1;\r\nmain :: () {inc(41)}')
     try {
         const doc = await vs.workspace.openTextDocument(file)
@@ -27,6 +29,22 @@ exports.run = async function () {
         )
         const defs = await execute('vscode.executeDefinitionProvider', uri, at)
         assert.equal(defs[0].range.start.line, 1)
+        const example = await vs.workspace.openTextDocument(library)
+        for (const [word, source] of [
+            ['reverse', 'stdlib/array.eidos'],
+            ['get', 'src/builtins.txt'],
+            ['Some', 'src/prelude.eidos'],
+        ]) {
+            const pos = example.positionAt(example.getText().indexOf(word) + 1)
+            const locations = await execute('vscode.executeDefinitionProvider', example.uri, pos)
+            assert.equal(locations.length, 1, word)
+            const { uri: target, range } = locations[0]
+            assert.equal(target.scheme, 'file')
+            const expected = path.join(extension.extensionPath, 'dist', 'sdk', source)
+            assert.equal(fs.realpathSync.native(target.fsPath), fs.realpathSync.native(expected))
+            const line = fs.readFileSync(expected, 'utf8').split(/\r?\n/)[range.start.line]
+            assert.equal(line.slice(range.start.character, range.end.character), word)
+        }
         const hover = await execute('vscode.executeHoverProvider', uri, at)
         assert(hover.length)
         const format = await execute('vscode.executeFormatDocumentProvider', uri, {
@@ -116,6 +134,7 @@ exports.run = async function () {
         console.log('Eidos extension host checks passed')
         await execute('workbench.action.revertAndCloseActiveEditor')
     } finally {
+        fs.unlinkSync(library)
         fs.unlinkSync(file)
         fs.rmdirSync(folder)
     }

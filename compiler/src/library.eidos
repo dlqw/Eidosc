@@ -114,13 +114,12 @@ paths :: () => [
     "text"
 ];
 
-loadFile :: Location.Root -> Origin -> Array(Decl) -> Text ->{IO} Result(
-    Driver.Failure,
-    Array(Decl)
-) {
-    (root, kind, items, path) => {
+loadFile :: (Text ->{IO} Result(Driver.Failure, Source.Buffer)) -> Location.Root -> Origin -> Array(
+    Decl
+) -> Text ->{IO} Result(Driver.Failure, Array(Decl)) {
+    (read, root, kind, items, path) => {
         full := mapError(Driver.Failure(1), Location.join(root, path))?;
-        src := Source.read(full)?;
+        src := read(full)?;
         parse(kind, items, Project.Unit("", "", 0, src, []))
     },
 }
@@ -223,24 +222,49 @@ scalarBound :: Text -> Text {
 }
 
 pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(Decl)) {
-    (_, items, line) if (Text.trim(line) == "") => Ok(items),
-    (kind, items, line) => {
+    (kind, items, line) => signature(kind, None, items, line),
+}
+
+// SDK signatures share the actual table buffer. Compiler-generated
+// signatures have no backing file and keep their private source coordinates.
+signature :: Origin -> Option((Source.Buffer, usize)) -> Array(Decl) -> Text -> Result(
+    Driver.Failure,
+    Array(Decl)
+) {
+    (_, _, items, line) if (Text.trim(line) == "") => Ok(items),
+    (kind, source, items, line) => {
         pieces := Text.split(":", line);
         path := Array.get(pieces, 0) orelse "";
-        text := Text.trim(Text.join(":", Array.drop(1, pieces)));
-        src := Source.fromText(Text.concat(["src/builtins.txt/", path]), text);
-        tokens := Lexer.scan(src)?;
-        (ty, after) := mapError(syntax(src), TypeSyntax.read(Tree.cursor(src, tokens)))?;
-        (bounds, last) := mapError(syntax(src), TypeSyntax.constraints(after))?;
+        text := Text.join(":", Array.drop(1, pieces));
         parts := Text.split(".", path);
         n := size(parts);
         prefix := Text.join(".", Array.take(n - 1, parts));
         name := Array.get(parts, n - 1) orelse "";
+        (src, start, end, tokens) := match (source) {
+            (None) => {
+                local := Source.fromText(Text.concat(["src/builtins.txt/", path]), Text.trim(text));
+                Ok((local, 0, size(local.bytes), Lexer.scan(local)?))
+            },
+            (Some((buffer, at))) => {
+                table: Source.Buffer = buffer;
+                colon := at + Text.byteLength(path);
+                raw := Lexer.scan(Source.fromText(table.path, text))?;
+                shifted := map(
+                    match {
+                        (Lexer.Token(k, a, b)) => Lexer.Token(k, colon + 1 + a, colon + 1 + b),
+                    },
+                    raw
+                );
+                Ok((table, colon - Text.byteLength(name), at + Text.byteLength(line), shifted))
+            },
+        }?;
+        (ty, after) := mapError(syntax(src), TypeSyntax.read(Tree.cursor(src, tokens)))?;
+        (bounds, last) := mapError(syntax(src), TypeSyntax.constraints(after))?;
         children := match {
             (true) => [ty, bounds],
-            (false) => [Tree.Node(Tree.Public, 0, 0, "pub", []), ty, bounds],
+            (false) => [Tree.Node(Tree.Public, start, start, "pub", []), ty, bounds],
         }(privateBuiltin(path));
-        item := Tree.Node(Tree.Foreign, 0, Text.byteLength(text), name, children);
+        item := Tree.Node(Tree.Foreign, start, end, name, children);
         decl := Decl(kind, Project.Unit("", "", 0, src, []), prefix, item);
         match {
             (Lexer.End) => Ok(items.append(decl)),
@@ -253,54 +277,71 @@ pub intrinsic :: Origin -> Array(Decl) -> Text -> Result(Driver.Failure, Array(D
 // A long-running service also checks this on every library reload.
 pub builtins :: Location.Root ->{IO} Result(Driver.Failure, Text) {
     (root) => {
+        source := table(root)?;
+        Ok(source.text)
+    },
+}
+
+table :: Location.Root ->{IO} Result(Driver.Failure, Source.Buffer) {
+    (root) => {
         file := mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
         symbols := mapError(Driver.Failure(1), Location.read(file))?;
         match {
-            (true) => Ok(symbols),
-            (_) => Err(Driver.Failure(1, "incompatible builtin effects; use the matching Eidos 1.4 SDK (EIDOS_SYSROOT)")),
+            (true) => Ok(Source.fromText(file, symbols)),
+            (_) => Err(
+                Driver.Failure(
+                    1,
+                    "incompatible builtin effects; use the matching Eidos 1.4 SDK (EIDOS_SYSROOT)"
+                )
+            ),
         }(contains("trace: a ->{IO.ConsoleWrite} a", Text.lines(symbols)))
     },
 }
 
 pub load :: () ->{IO} Result(Driver.Failure, Array(Decl)) {
-    () => {
+    () => loadWith(Source.read),
+}
+
+pub loadWith :: (Text ->{IO} Result(Driver.Failure, Source.Buffer)) ->{IO} Result(
+    Driver.Failure,
+    Array(Decl)
+) {
+    (read) => {
         cwd := mapError(Driver.Failure(1), Location.current())?;
         configured := mapError(e => Driver.Failure(1, show(e)), Env.lookup("EIDOS_SYSROOT"))?;
         path := mapError(Driver.Failure(1), Location.join(cwd, configured orelse "."))?;
         root := match {
             (Location.Root(style, _)) => Location.Root(style, path),
         }(cwd);
-        core := loadFile(root, Prelude, [], "src/prelude.eidos")?;
-        prelude := loadFile(root, Prelude, core, "stdlib/collections.eidos")?;
+        core := loadFile(read, root, Prelude, [], "src/prelude.eidos")?;
+        prelude := loadFile(read, root, Prelude, core, "stdlib/collections.eidos")?;
         library := Array.tryFold(
-            loadFile(root, Standard),
+            loadFile(read, root, Standard),
             prelude,
             map(s => Text.concat(["stdlib/", s, ".eidos"]), paths())
         )?;
-        symbols := builtins(root)?;
+        symbols := table(root)?;
         reflection := mapError(Driver.Failure(1), Location.join(root, "stdlib/reflection.eidos"))?;
-        types := parse(
-            Meta,
-            library,
-            Project.Unit("#reflection", "", 0, Source.read(reflection)?, [])
-        )?;
+        types := parse(Meta, library, Project.Unit("#reflection", "", 0, read(reflection)?, []))?;
         macros := Array.tryFold(
-            loadFile(root, Meta),
+            loadFile(read, root, Meta),
             types,
             ["stdlib/derive.eidos", "stdlib/syntax.eidos"]
         )?;
         callbackPath := mapError(Driver.Failure(1), Location.join(root, "stdlib/callback.eidos"))?;
-        callbacks := parse(
-            Standard,
-            [],
-            Project.Unit("Callback", "", 0, Source.read(callbackPath)?, [])
-        )?;
+        callbacks := parse(Standard, [], Project.Unit("Callback", "", 0, read(callbackPath)?, []))?;
         scoped := Items.concat(macros, filter(d => Tree.form(node(d)) == Tree.Function, callbacks));
         graphPath := mapError(Driver.Failure(1), Location.join(root, "stdlib/graph.eidos"))?;
-        graph := parse(Standard, scoped, Project.Unit("#graph", "", 0, Source.read(graphPath)?, []))?;
+        graph := parse(Standard, scoped, Project.Unit("#graph", "", 0, read(graphPath)?, []))?;
         defaults := Array.tryFold(intrinsic(Arithmetic), graph, arithmetic())?;
         ints := Array.tryFold(intrinsic(Builtin), defaults, map(scalarBound, scalar()))?;
         internal := intrinsic(Builtin, ints, "#interpolate: a -> Text")?;
-        Array.tryFold(intrinsic(Builtin), internal, Text.lines(symbols))
+        Array.tryFold(
+            match {
+                (items, (at, line)) => signature(Builtin, Some((symbols, at)), items, line),
+            },
+            internal,
+            Array.zip(symbols.starts, Text.lines(symbols.text))
+        )
     },
 }
