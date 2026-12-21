@@ -37,6 +37,10 @@ installation. Changes to syntax, semantics, diagnostics, manifests, or language
 services should include the corresponding compiler, CLI/LSP, and editor-facing
 tests.
 
+For project creation, run `python -B scripts/bootstrap/test_scaffold.py $compiler -v`.
+The suite checks [new and existing projects](docs/en/projects.md#create-a-project),
+including local library consumption, conflicts, rollback and concurrent writers.
+
 ## Code style
 
 ### Match subjects, Boolean negation and indexing

@@ -1,4 +1,4 @@
-# 如何使用 eidosc 1.4.0
+# 如何使用 eidosc 1.4.1
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
@@ -73,6 +73,8 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 
 | 命令 | 编译器会执行哪些操作 |
 | --- | --- |
+| `new` | 编译器会在新目录中[创建应用程序或库](projects.md#如何创建项目)。 |
+| `init` | 编译器会[初始化已有目录](projects.md#如何初始化已有目录)，并且会保留已有源码。 |
 | `check` | 前端会展开宏，并且检查名称、类型、效果、模式覆盖和源码中的约束。该命令无需链接器。 |
 | `type` | 编译器会显示 `--entry` 指定的声明的签名。省略名称时，编译器会查询 `main`。 |
 | `expand` | 编译器会显示展开后的程序，便于检查推导出来的实现和绑定。 |
@@ -383,6 +385,7 @@ let unit = program.compile_llvm(Some("main"), None)?;
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_scaffold.py $compiler -v
 python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v
 python -B scripts/bootstrap/measure_source.py --compiler $compiler

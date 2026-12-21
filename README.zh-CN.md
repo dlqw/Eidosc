@@ -49,6 +49,8 @@ main :: () {
 
 ## 使用 Eidos
 
+我们使用 Eidos 1.4.1 或后续版本时，可以先运行 `eidosc new hello` 创建项目，再运行 `eidosc interpret hello` 执行示例程序。如果我们已经有了源文件，就可以用 [`eidosc init` 初始化已有目录](docs/projects.md#如何初始化已有目录)。
+
 你可以在 [Playground](https://rdququ.top/Eidosc/playground.html) 中直接运行代码。[编译器指南](docs/compiler.md)和[项目指南](docs/projects.md)介绍了如何在本地编译程序和管理依赖。
 
 ## 示例项目
@@ -65,4 +67,4 @@ main :: () {
 - [Direct3D 11 示例](examples/triangle/README.md)调用了 Win32 和 DXGI，在窗口中绘制了一个彩色三角形。
 - [软光栅渲染器](examples/cornell/README.md)完全用 Eidos 编写，在 CPU 上渲染了 Cornell Box。
 
-[版本记录](changelogs/1.4.0.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)
+[版本记录](changelogs/1.4.1.md) · [报告问题](https://github.com/dlqw/Eidosc/issues) · [MIT 许可证](LICENSE)

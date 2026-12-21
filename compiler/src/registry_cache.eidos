@@ -1,16 +1,8 @@
+use Location.{child, path};
+
 // Extract into a fresh directory and publish the directory in one rename.
 // Even when another process wins the race, verify the bytes at their final
 // names. Never use a cached manifest before checking all declared inputs.
-pub child :: Location.Root -> Text -> Result(Text, Location.Root) {
-    (Location.Root(style, dir), name) => Ok(
-        Location.Root(style, Location.join(Location.Root(style, dir), name)?)
-    ),
-}
-
-pub path :: Location.Root -> Text {
-    (Location.Root(_, dir)) => dir,
-}
-
 pub directory :: Text ->{IO} Result(Text, bool) {
     (dir) => match {
         (Ok(_)) => Ok(true),

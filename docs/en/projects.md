@@ -1,5 +1,78 @@
 # Projects and dependencies
 
+## Create a project
+
+Use [Eidos 1.4.1 or later](compiler.md#use-the-standalone-sdk). Set `$sdk` to the absolute path of the unpacked Windows SDK. On Linux, use `bin/eidosc` in the same SDK layout.
+
+```powershell
+$compiler = Join-Path $sdk "bin/eidosc.exe"
+$env:EIDOS_SYSROOT = $sdk
+$env:EIDOS_RUNTIME_ROOT = $sdk
+& $compiler new --help
+& $compiler new hello
+& $compiler check hello --locked --offline
+& $compiler interpret hello --locked --offline
+```
+
+The interpreter prints one line, `Hello, World!`. The new directory contains three files.
+
+```text
+hello/
+├── Eidos.toml
+├── Eidos.lock
+└── src/
+    └── main.eidos
+```
+
+The manifest records the package name, starting version and project-relative entry path.
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+entry = "src/main.eidos"
+```
+
+The initial lock file records an empty dependency list. Use `eidosc lock hello` after changing dependencies. The generated application in `src/main.eidos` writes the greeting directly to standard output.
+
+```eidos
+main :: () {
+    _ := Console.writeText("Hello, World!\n");
+}
+```
+
+For a library, run `& $compiler new libs/math --lib`. The compiler creates missing parents and exports an `add` function from `src/lib.eidos`. Check the library with `& $compiler check libs/math --locked --offline`.
+
+## Initialize an existing directory
+
+If you already have `demo/hello.eidos`, run these commands from the parent directory. The compiler registers the existing file as the entry and preserves its location and contents.
+
+```powershell
+& $compiler init demo --entry hello.eidos
+& $compiler interpret demo --locked --offline
+```
+
+Omit the path to initialize the current directory. The [command handler](../../compiler/src/scaffold.eidos) selects the entry as follows.
+
+| Command or option | Entry selection |
+| --- | --- |
+| `eidosc new PATH` | Create an application. The destination must be absent. |
+| `eidosc init [PATH]` | Look for `main.eidos` and `lib.eidos` in the existing directory and its `src` subdirectory. Reuse a unique match. With no match, create an application. |
+| `--bin` or `--lib` | Select an application or library for either command. During initialization, consider only `main.eidos` or only `lib.eidos`, respectively. |
+| `init --entry FILE` | Use an existing project-relative `.eidos` file. Parent traversal and symbolic links are rejected. This option excludes `--bin` and `--lib`. |
+
+If several candidates match, the compiler lists them and asks for `--entry`. Other source files stay in place. Register any additional modules in the [manifest](#module-lookup).
+
+Both commands default to the destination directory's last component as the package name. The [manifest parser](../../compiler/src/manifest.eidos) requires a nonempty name made of ASCII letters, digits, underscores and hyphens. For directories with spaces or Unicode names, supply a name explicitly, as in `& $compiler new "Example App" --name demo`. Put a path beginning with a hyphen after `--`.
+
+## File safety and exit status
+
+The [writer](../../compiler/src/scaffold_files.eidos) prepares files in a temporary directory. `new` publishes the entire directory in one move. `init` exclusively publishes the lock file first, adds any generated source and publishes the manifest last. An existing `Eidos.toml` or `Eidos.lock` blocks initialization. If a later step fails, rollback checks file identities and contents, preserves concurrent edits and reports cleanup failures.
+
+Both commands run offline. Exit status is `0` for success, `2` for invalid command syntax and `1` for project or filesystem errors.
+
+## Run a multi-file example
+
 The [weather project](../../examples/weather/Eidos.toml) has an entry file, a separate module and a local dependency. From the repository root, set `$sdk` to the unpacked SDK directory and `$compiler` to the executable [rebuilt from this checkout](compiler.md#rebuild-with-eidos).
 
 ```powershell

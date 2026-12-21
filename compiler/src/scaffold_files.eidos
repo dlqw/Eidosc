@@ -1,0 +1,182 @@
+// new publishes a complete sibling directory. init publishes the lock first
+// to exclude competing initializers, and the manifest last for project readers.
+use Location.{error, join};
+use Result.mapError;
+use AtomicFile.combine;
+
+pub Node :: union { Missing, Regular, Folder, Other }
+
+pub inspect :: Text ->{IO} Result(Text, Node) {
+    (path) => match (File.symlinkMetadata(path)) {
+        (Err(System.NotFound)) => Ok(Missing),
+        (Err(e)) => Err(error(path, show(e))),
+        (Ok(File.Metadata(_, _, _, _, true))) => Err(error(path, "refusing a symbolic link")),
+        (Ok(File.Metadata(_, _, true, _, _))) => Ok(Regular),
+        (Ok(File.Metadata(_, _, _, true, _))) => Ok(Folder),
+        (Ok(_)) => Ok(Other),
+    },
+}
+
+pub requireMissing :: Text -> Text ->{IO} Result(Text, ()) {
+    (path, reason) => match (inspect(path)?) {
+        (Missing) => Ok(()),
+        (_) => Err(error(path, reason)),
+    },
+}
+
+pub directory :: Location.Root -> Text ->{IO} Result(Text, Location.Root) {
+    (root, part) => {
+        dir := Location.child(root, part)?;
+        path := Location.path(dir);
+        match (inspect(path)?) {
+            (Folder) => Ok(dir),
+            (_) => Err(error(path, "expected an existing directory")),
+        }
+    },
+}
+
+pub inspectSource :: Location.Root ->{IO} Result(Text, Node) {
+    (root) => {
+        src := join(root, "src")?;
+        match (inspect(src)?) {
+            (Folder) => Ok(Folder),
+            (Missing) => Ok(Missing),
+            (_) => Err(error(src, "expected a directory")),
+        }
+    },
+}
+
+remove :: Text -> bool ->{IO} Result(Text, ()) {
+    (path, folder) => {
+        result := match (folder) {
+            (true) => Directory.removeEmpty(path),
+            (false) => File.remove(path),
+        };
+        match (result) {
+            (Ok(_) | Err(System.NotFound)) => Ok(()),
+            (Err(e)) => Err(error(path, show(e))),
+        }
+    },
+}
+
+write :: Location.Root -> (Text, Text) ->{IO} Result(Text, ()) {
+    (stage, (name, text)) => {
+        path := join(stage, name)?;
+        mapError(
+            e => error(path, show(e)),
+            File.tryWithCreate(path, w => File.tryWriteText(w, text))
+        )?;
+        mapError(e => error(path, show(e)), File.sync(path))
+    },
+}
+
+undo :: Text -> Text -> Text ->{IO} Result(Text, ()) {
+    (path, id, text) => match (inspect(path)?) {
+        (Missing) => Ok(()),
+        (Regular) => match (File.identity(path) == Ok(id) && File.readAllText(path) == Ok(text)) {
+            (true) => remove(path, false),
+            (false) => Err(error(path, "file changed during initialization; left in place")),
+        },
+        (_) => Err(error(path, "file changed during initialization; left in place")),
+    },
+}
+
+// Only the two templates can add a new source file. Adopted files are
+// deliberately absent from this list, including on the rollback path.
+publish :: Location.Root -> Location.Root -> Array((Text, Text)) -> usize ->{IO} Result(Text, ()) {
+    (stage, root, files, i) => match (files.at(i)) {
+        (None) => Ok(()),
+        (Some((name, text))) => {
+            from := join(stage, name)?;
+            dest := join(root, name)?;
+            id := mapError(e => error(from, show(e)), File.identity(from))?;
+            mapError(e => error(dest, show(e)), File.publish(from, dest))?;
+            match (advance(stage, root, files, i + 1)) {
+                (Ok(_)) => Ok(()),
+                (Err(reason)) => combine(Err(reason), undo(dest, id, text)),
+            }
+        },
+    },
+}
+
+// Only create src after winning the exclusive publication of Eidos.lock.
+// A competing initializer must never remove the winner's empty directory.
+advance :: Location.Root -> Location.Root -> Array((Text, Text)) -> usize ->{IO} Result(Text, ()) {
+    (stage, root, files, i) => match (files.at(i)) {
+        (Some((name, _))) if (Text.startsWith("src/", name)) => match (inspectSource(root)?) {
+            (Missing) => {
+                dir := join(root, "src")?;
+                mapError(e => error(dir, show(e)), Directory.create(dir))?;
+                match (publish(stage, root, files, i)) {
+                    (Ok(_)) => Ok(()),
+                    (Err(reason)) => combine(Err(reason), remove(dir, true)),
+                }
+            },
+            (_) => publish(stage, root, files, i),
+        },
+        (_) => publish(stage, root, files, i),
+    },
+}
+
+commit :: Location.Root -> Location.Root -> bool -> bool -> Array((Text, Text)) ->{IO} Result(
+    Text,
+    ()
+) {
+    (stage, root, fresh, generate, files) => {
+        match (generate) {
+            (true) => {
+                src := join(stage, "src")?;
+                mapError(e => error(src, show(e)), Directory.create(src))
+            },
+            (false) => Ok(()),
+        }?;
+        Array.tryForEach(write(stage), files)?;
+        match (fresh) {
+            (true) => {
+                dest := Location.path(root);
+                mapError(e => error(dest, show(e)), File.publish(Location.path(stage), dest))
+            },
+            (false) => publish(stage, root, files, 0),
+        }
+    },
+}
+
+pub install :: Location.Root -> bool -> Text -> Option(Text) -> Text ->{IO} Result(Text, ()) {
+    (root, fresh, entry, source, manifest) => {
+        parent := match (fresh) {
+            (true) => {
+                base := Location.parent(root, Location.path(root))?;
+                AtomicFile.mkdir(base)?;
+                Ok(base)
+            },
+            (false) => Ok(root),
+        }?;
+        files := [("Eidos.lock", Manifest.renderLock([]))];
+        inputs := match (source) {
+            (Some(text)) => files.append((entry, text)),
+            (None) => files,
+        };
+        outputs := inputs.append(("Eidos.toml", manifest));
+        temp := AtomicFile.reserve(parent, 8)?;
+        stage := Location.child(parent, temp)?;
+        generate := Option.isSome(source);
+        match (commit(stage, root, fresh, generate, outputs)) {
+            (Ok(_)) if (fresh) => Ok(()),
+            (result) => {
+                cleaned := fold(
+                    fn(acc, pair) {
+                        (name, _) := pair;
+                        combine(acc, remove(Text.concat([temp, "/", name]), false))
+                    },
+                    result,
+                    outputs
+                );
+                dirs := match (generate) {
+                    (true) => combine(cleaned, remove(Text.concat([temp, "/src"]), true)),
+                    (false) => cleaned,
+                };
+                combine(dirs, remove(temp, true))
+            },
+        }
+    },
+}
