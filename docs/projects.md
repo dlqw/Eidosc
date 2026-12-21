@@ -2,9 +2,10 @@
 
 ## 如何创建项目
 
-我们会先把 `$compiler` 设为[从当前源码重建的编译器](compiler.md#我们怎样用-eidos-重建编译器)的绝对路径，并且把 `$sdk` 设为配套工具包的绝对路径。因为已经发布的 1.4.0 工具包还没有提供这两个命令，所以我们会先用 `--help` 检查当前的编译器。
+从 Eidos 1.4.1 开始，编译器已经支持了 `new` 和 `init` 命令。我们会先把 `$sdk` 设为解压后的 [Windows 工具包](compiler.md#我们怎样使用独立工具包)的绝对路径。如果我们使用 Linux 工具包，编译器的相对路径会是 `bin/eidosc`。
 
 ```powershell
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 $env:EIDOS_SYSROOT = $sdk
 $env:EIDOS_RUNTIME_ROOT = $sdk
 & $compiler new --help

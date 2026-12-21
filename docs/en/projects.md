@@ -2,9 +2,10 @@
 
 ## Create a project
 
-Use the absolute path to the [compiler rebuilt from this checkout](compiler.md#rebuild-with-eidos) for `$compiler` and the matching SDK directory for `$sdk`. The released 1.4.0 executable predates these commands. Check the executable with `new --help` before starting.
+Use [Eidos 1.4.1 or later](compiler.md#use-the-standalone-sdk). Set `$sdk` to the absolute path of the unpacked Windows SDK. On Linux, use `bin/eidosc` in the same SDK layout.
 
 ```powershell
+$compiler = Join-Path $sdk "bin/eidosc.exe"
 $env:EIDOS_SYSROOT = $sdk
 $env:EIDOS_RUNTIME_ROOT = $sdk
 & $compiler new --help

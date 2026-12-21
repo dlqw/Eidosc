@@ -1,4 +1,4 @@
-# The Eidos 1.4.0 compiler
+# The Eidos 1.4.1 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 
@@ -75,8 +75,8 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 
 | Command | Behavior |
 | --- | --- |
-| `new` | [Create an application or library](projects.md#create-a-project) in a new directory with the rebuilt compiler. |
-| `init` | [Initialize an existing directory](projects.md#initialize-an-existing-directory) and preserve existing sources with the rebuilt compiler. |
+| `new` | [Create an application or library](projects.md#create-a-project) in a new directory. |
+| `init` | [Initialize an existing directory](projects.md#initialize-an-existing-directory) and preserve existing sources. |
 | `check` | Expand macros and check names, types, effects, pattern coverage and constraints without linking. |
 | `type` | Show the signature of the declaration named by `--entry`, defaulting to `main`. |
 | `expand` | Inspect expanded bindings and derived implementations. |

@@ -1,6 +1,6 @@
 [package]
 name = "eidos-runtime-linux-x64"
-version = "1.4.0"
+version = "1.4.1"
 entry = "../linux_entry.eidos"
 
 [modules]
