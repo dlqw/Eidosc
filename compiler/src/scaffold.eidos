@@ -1,0 +1,211 @@
+use Result.mapError;
+use Text.{concat, startsWith};
+
+pub usage :: Text -> Text {
+    ("new") => "eidosc new PATH [--name NAME] [--bin | --lib]\n",
+    (_) => "eidosc init [PATH] [--name NAME] [--bin | --lib | --entry FILE]\n",
+}
+
+help :: Text -> Text {
+    (cmd) => concat(
+        [
+            usage(cmd),
+            match (cmd) {
+                ("new") => "Create a new project directory, including missing parents.\n",
+                (_) => concat(
+                    [
+                        "Initialize an existing directory (default: current directory).\n",
+                        "Reuse main.eidos or lib.eidos in src/ or the project root.\n",
+                        "  --entry FILE  Adopt an existing relative .eidos file without editing it.\n"
+                    ]
+                ),
+            },
+            "  --name NAME   Override the directory name (ASCII letters, digits, _ and -).\n",
+            "  --bin         Application with src/main.eidos (default for empty projects).\n",
+            "  --lib         Library with src/lib.eidos.\n",
+            "  --            Treat the next argument as a path, even if it begins with -.\n",
+            "Existing projects are never overwritten. No network access is required.\n"
+        ]
+    ),
+}
+
+Kind :: union { Auto, App, Library, Existing(Text) }
+
+Options :: union { Options(path: Option(Text), name: Option(Text), kind: Kind) }
+
+@tailrec
+parse :: Text -> Array(Text) -> usize -> Options -> Result(Text, Options) {
+    (cmd, args, i, options) => match (args.at(i)) {
+        (None) if (cmd == "new" && options.path == None) => Err("missing project path"),
+        (None) => Ok(options),
+        (Some("--")) => match (args.at(i + 1)) {
+            (Some(path)) if (path != "" && size(args) == i + 2 && options.path == None) => Ok(
+                options with { path = Some(path) }
+            ),
+            (_) => Err("expected exactly one project path after --"),
+        },
+        (Some("--name")) if (options.name != None) => Err("duplicate --name"),
+        (Some("--name")) => match (args.at(i + 1)) {
+            (Some(name)) if (!startsWith("--", name) && Manifest.validName(name)) => parse(
+                cmd,
+                args,
+                i + 2,
+                options with { name = Some(name) }
+            ),
+            (_) => Err("--name expects a package name using ASCII letters, digits, _ or -"),
+        },
+        (Some("--entry")) if (cmd == "new") => Err("--entry requires init"),
+        (Some("--bin" | "--lib" | "--entry")) if (options.kind != Auto) => Err(
+            "choose only one project kind or entry"
+        ),
+        (Some("--entry")) => match (args.at(i + 1)) {
+            (Some(file)) if (!startsWith("--", file) && file != "") => parse(
+                cmd,
+                args,
+                i + 2,
+                options with { kind = Existing(file) }
+            ),
+            (_) => Err("--entry expects a relative .eidos file"),
+        },
+        (Some("--lib")) => parse(cmd, args, i + 1, options with { kind = Library }),
+        (Some("--bin")) => parse(cmd, args, i + 1, options with { kind = App }),
+        (Some(flag)) if (startsWith("-", flag)) => Err(concat(["unknown option ", flag])),
+        (Some("")) => Err("empty project path"),
+        (Some(_)) if (options.path != None) => Err("expected a single project path"),
+        (Some(path)) => parse(cmd, args, i + 1, options with { path = Some(path) }),
+    },
+}
+
+template :: Kind -> (Text, Option(Text)) {
+    (Library) => ("src/lib.eidos", Some("pub add :: i32 -> i32 -> i32 { (x, y) => x + y }\n")),
+    (_) => (
+        "src/main.eidos",
+        Some("main :: () {\n    _ := Console.writeText(\"Hello, World!\\n\");\n}\n")
+    ),
+}
+
+candidates :: Kind -> Array(Text) {
+    (App) => ["src/main.eidos", "main.eidos"],
+    (Library) => ["src/lib.eidos", "lib.eidos"],
+    (_) => ["src/main.eidos", "main.eidos", "src/lib.eidos", "lib.eidos"],
+}
+
+// Inspect each component without following links. Only an explicit --entry
+// can introduce a non-standard path, and it must already be a regular file.
+existing :: Location.Root -> Array(Text) -> Text ->{IO} Result(Text, Array(Text)) {
+    (root, found, file) => {
+        path := Location.join(root, file)?;
+        match (ScaffoldFiles.inspect(path)?) {
+            (ScaffoldFiles.Missing) => Ok(found),
+            (ScaffoldFiles.Regular) => Ok(found.append(file)),
+            (_) => Err(Location.error(path, "expected a regular entry file")),
+        }
+    },
+}
+
+entry :: Location.Root -> Kind ->{IO} Result(Text, (Text, Option(Text))) {
+    (root, Existing(path)) => {
+        raw := Text.replace("\\", "/", path);
+        file := match (startsWith("./", raw)) {
+            (true) => Text.slice(raw, 2, Text.byteLength(raw)) orelse "",
+            (false) => raw,
+        };
+        parts := Text.split("/", file);
+        invalid := part => part == "" || part == "." || part == ".." || Text.contains(":", part) || Text.endsWith(
+            ".",
+            part
+        ) || Text.endsWith(" ", part) || Array.any(c => c < 32 || c == 127, Text.bytes(part));
+        match (Text.endsWith(".eidos", file) && !Array.any(invalid, parts)) {
+            (false) => Err(
+                Location.error(path, "expected a relative .eidos path inside the project")
+            ),
+            (true) => {
+                _ := Array.tryFold(
+                    ScaffoldFiles.directory,
+                    root,
+                    Array.take(size(parts) - 1, parts)
+                )?;
+                found := existing(root, [], file)?;
+                match (size(found)) {
+                    (0) => Err(Location.error(path, "entry file does not exist")),
+                    (_) => Ok((file, None)),
+                }
+            },
+        }
+    },
+    (root, kind) => {
+        _ := ScaffoldFiles.inspectSource(root)?;
+        found := Array.tryFold(existing(root), [], candidates(kind))?;
+        match (size(found)) {
+            (0) => Ok(template(kind)),
+            (1) => Ok((found.at(0) orelse "", None)),
+            (_) => Err(
+                concat(
+                    ["multiple entry files: ", Text.join(", ", found), "; select one with --entry"]
+                )
+            ),
+        }
+    },
+}
+
+create :: Text -> Options ->{IO} Result(Text, Text) {
+    (cmd, Options(input, override, kind)) => {
+        here := Location.current()?;
+        root := Location.child(here, input orelse ".")?;
+        path := Location.path(root);
+        name := override orelse Location.name(here, path)?;
+        match (Manifest.validName(name)) {
+            (false) => Err(
+                Location.error(
+                    path,
+                    "invalid package name; use --name with ASCII letters, digits, _ or -"
+                )
+            ),
+            (true) => Ok(()),
+        }?;
+        (file, source) := match (cmd) {
+            ("new") => {
+                ScaffoldFiles.requireMissing(
+                    path,
+                    "destination already exists; use eidosc init for an existing directory"
+                )?;
+                Ok(template(kind))
+            },
+            (_) => {
+                _ := ScaffoldFiles.directory(here, path)?;
+                ScaffoldFiles.requireMissing(
+                    Location.join(root, "Eidos.toml")?,
+                    "project already exists"
+                )?;
+                ScaffoldFiles.requireMissing(
+                    Location.join(root, "Eidos.lock")?,
+                    "refusing to overwrite the lock file"
+                )?;
+                entry(root, kind)
+            },
+        }?;
+        manifest := Manifest.renderPackage(name, file);
+        ScaffoldFiles.install(root, cmd == "new", file, source, manifest)?;
+        action := match (cmd) {
+            ("new") => "Created",
+            (_) => "Initialized"
+        };
+        Ok(concat([action, " package ", name, " in ", path, "\nEntry: ", file, "\n"]))
+    },
+}
+
+pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
+    (args) => {
+        cmd := args.at(0) orelse "";
+        match (size(args), args.at(1)) {
+            (2, Some("-h" | "--help")) => Driver.output(help(cmd)),
+            (_, _) => {
+                options := mapError(
+                    e => Driver.Failure(2, concat([e, "\nusage: ", Text.trim(usage(cmd))])),
+                    parse(cmd, args, 1, Options(None, None, Auto))
+                )?;
+                Driver.output(mapError(Driver.Failure(1), create(cmd, options))?)
+            },
+        }
+    },
+}

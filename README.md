@@ -49,6 +49,8 @@ With `@derive(Functor)`, the compiler generates `map` from the definition of `Tr
 
 ## Using Eidos
 
+With a compiler rebuilt from this checkout, run `eidosc new hello` and then `eidosc interpret hello`. For an existing directory, see [initializing a project](docs/en/projects.md#initialize-an-existing-directory).
+
 Run code and inspect function types in the [Playground](https://rdququ.top/Eidosc/en/playground.html). The [compiler guide](docs/en/compiler.md) covers local builds, and the [project guide](docs/en/projects.md) explains modules and dependencies.
 
 ## Example projects

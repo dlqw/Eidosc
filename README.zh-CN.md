@@ -49,6 +49,8 @@ main :: () {
 
 ## 使用 Eidos
 
+我们使用从当前源码重建的编译器时，可以先运行 `eidosc new hello` 创建项目，再运行 `eidosc interpret hello` 执行示例程序。如果我们已经有了源文件，就可以用 [`eidosc init` 初始化已有目录](docs/projects.md#如何初始化已有目录)。
+
 你可以在 [Playground](https://rdququ.top/Eidosc/playground.html) 中直接运行代码。[编译器指南](docs/compiler.md)和[项目指南](docs/projects.md)介绍了如何在本地编译程序和管理依赖。
 
 ## 示例项目

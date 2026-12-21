@@ -13,9 +13,9 @@ pub open :: Location.Root -> Text ->{IO} Result(Text, Source) {
         folder := concat(
             ["target/eidos-registry/", RegistryFiles.digest(RegistryUrl.base(endpoint))]
         );
-        Ok(Remote(RegistryCache.child(root, folder)?, endpoint, Async.mutex(Dict.empty())))
+        Ok(Remote(Location.child(root, folder)?, endpoint, Async.mutex(Dict.empty())))
     },
-    (root, path) => Ok(Local(RegistryCache.child(root, path)?)),
+    (root, path) => Ok(Local(Location.child(root, path)?)),
 }
 
 stable :: Text -> Dict.Map(Text, Text) -> () -> (Text, Text) -> Result(Text, ()) {
@@ -156,7 +156,7 @@ pub resolve :: Location.Root -> Option(Source) -> Array(Manifest.Locked) -> Text
         offline
     ) if (Manifest.validName(name)) => {
         prefix := concat([RegistryUrl.base(endpoint), "/", name, "/"]);
-        folder := RegistryCache.child(root, name)?;
+        folder := Location.child(root, name)?;
         (version, digest) := match {
             (Some(pair)) => Ok(pair),
             (None) => lookup(folder, endpoint, saved, offline, name, req, rules),

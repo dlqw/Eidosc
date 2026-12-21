@@ -10,6 +10,8 @@ usage :: () => concat(
         "\n",
         "eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\n",
         "eidosc lsp\neidosc --capabilities\n",
+        Scaffold.usage("new"),
+        Scaffold.usage("init"),
         "eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\n",
         Build.usage()
     ]
@@ -266,6 +268,7 @@ execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
         (2, "tokens") => tokens(Array.get(arguments, 1) orelse ""),
         (2, "parse") => parse(Array.get(arguments, 1) orelse "", false),
         (2, "recover") => parse(Array.get(arguments, 1) orelse "", true),
+        (_, "new" | "init") => Scaffold.command(arguments),
         (_, "package") => Package.command(drop(1, arguments)),
         (_, "expand") => project("expand", drop(1, arguments)),
         (_, "lock") => project("lock", drop(1, arguments)),

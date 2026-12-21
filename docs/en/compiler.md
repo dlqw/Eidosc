@@ -75,6 +75,8 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 
 | Command | Behavior |
 | --- | --- |
+| `new` | [Create an application or library](projects.md#create-a-project) in a new directory with the rebuilt compiler. |
+| `init` | [Initialize an existing directory](projects.md#initialize-an-existing-directory) and preserve existing sources with the rebuilt compiler. |
 | `check` | Expand macros and check names, types, effects, pattern coverage and constraints without linking. |
 | `type` | Show the signature of the declaration named by `--entry`, defaulting to `main`. |
 | `expand` | Inspect expanded bindings and derived implementations. |
@@ -377,6 +379,7 @@ Use a compiler rebuilt from the current sources. Keep `EIDOS_RUNTIME_ROOT` point
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_scaffold.py $compiler -v
 python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v
 python -B scripts/bootstrap/measure_source.py --compiler $compiler

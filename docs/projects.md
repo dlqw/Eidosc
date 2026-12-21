@@ -1,5 +1,77 @@
 # 如何构建多文件项目
 
+## 如何创建项目
+
+我们会先把 `$compiler` 设为[从当前源码重建的编译器](compiler.md#我们怎样用-eidos-重建编译器)的绝对路径，并且把 `$sdk` 设为配套工具包的绝对路径。因为已经发布的 1.4.0 工具包还没有提供这两个命令，所以我们会先用 `--help` 检查当前的编译器。
+
+```powershell
+$env:EIDOS_SYSROOT = $sdk
+$env:EIDOS_RUNTIME_ROOT = $sdk
+& $compiler new --help
+& $compiler new hello
+& $compiler check hello --locked --offline
+& $compiler interpret hello --locked --offline
+```
+
+解释器将会输出一行 `Hello, World!`。此时，`hello` 目录中已经有了以下三个文件。
+
+```text
+hello/
+├── Eidos.toml
+├── Eidos.lock
+└── src/
+    └── main.eidos
+```
+
+其中，`Eidos.toml` 会记录包名、初始版本和入口文件的相对路径。
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+entry = "src/main.eidos"
+```
+
+因为新项目没有依赖，所以编译器会把空的依赖列表写入 `Eidos.lock`。此后，我们添加依赖时会用 [`lock` 命令](#如何管理依赖版本和资源)更新这个文件。至于入口文件，编译器会将下面的程序写入 `src/main.eidos`。
+
+```eidos
+main :: () {
+    _ := Console.writeText("Hello, World!\n");
+}
+```
+
+如果我们要创建一个库，就可以运行 `& $compiler new libs/math --lib`。编译器会创建缺少的父目录，并且会在 `src/lib.eidos` 中定义公开的 `add` 函数。随后，我们可以运行 `& $compiler check libs/math --locked --offline` 来检查这个库。
+
+## 如何初始化已有目录
+
+如果我们已经在 `demo` 目录里编写了 `hello.eidos`，就可以在它的上一级目录运行下面的命令。编译器会直接把已有文件登记为入口，并且会保留文件的内容和位置。
+
+```powershell
+& $compiler init demo --entry hello.eidos
+& $compiler interpret demo --locked --offline
+```
+
+如果我们已经进入了项目目录，就可以省略 `init` 后面的目录路径。下表说明了[编译器](../compiler/src/scaffold.eidos)将会怎样选择入口。
+
+| 我们使用的命令 | 编译器将会怎样处理入口 |
+| --- | --- |
+| `eidosc new PATH` | 编译器会创建应用程序。目标路径已经存在时，编译器会拒绝创建项目。 |
+| `eidosc init [PATH]` | 编译器会在已有目录及其 `src` 子目录中查找 `main.eidos` 和 `lib.eidos`。如果它只找到了一个候选文件，就会使用这个文件。如果它没有找到候选文件，就会创建应用程序。 |
+| `--bin` 或 `--lib` | 两个命令都会按照指定的类型创建项目。初始化已有目录时，编译器会分别只查找 `main.eidos` 或 `lib.eidos`。 |
+| `init --entry FILE` | 编译器会使用相对于项目目录的已有 `.eidos` 文件。路径不能包含父目录或符号链接。这个选项会与 `--bin` 和 `--lib` 互斥。 |
+
+如果编译器找到了多个候选文件，它就会列出这些文件，并且要求我们用 `--entry` 指定入口。编译器会把其他源文件保留在原处。我们可以在[模块配置](#编译器如何找到模块)中声明项目需要的其他模块。
+
+两个命令都会默认使用目标目录的名称作为包名。[清单解析器](../compiler/src/manifest.eidos)只会接受由英文字母、数字、下划线和连字符组成的非空包名。因此，我们在目录名称中使用空格或中文时，可以运行 `& $compiler new "示例 项目" --name demo`。如果目录名以连字符开头，我们可以把路径放在 `--` 后面。
+
+## 编译器如何保护已有文件
+
+[写入程序](../compiler/src/scaffold_files.eidos)会先在临时目录里准备文件。`new` 会一次性将整个目录移到目标位置。`init` 会先以独占方式创建锁文件，再按需添加源码，最后写入清单。如果目标目录已经有了 `Eidos.toml` 或 `Eidos.lock`，编译器就会停止初始化。因为编译器会在撤销写入前核对文件标识和内容，所以它会保留已经被其他进程修改的文件，并且报告清理失败的原因。
+
+这两个命令都会离线运行。命令成功后，编译器会返回退出码 `0`。如果参数有误，编译器会返回 `2`。如果目标路径发生冲突或文件操作失败，编译器会返回 `1`。
+
+## 如何运行多文件示例
+
 我们接下来会在仓库根目录运行[温度换算项目](../examples/weather/Eidos.toml)。这个项目已经包含了一个入口文件、一个独立的模块和一个本地依赖包。我们会先把 `$sdk` 设为独立工具包的根目录，再把 `$compiler` 设为[从当前源码重建的编译器](compiler.md#我们怎样用-eidos-重建编译器)的路径。
 
 ```powershell

@@ -231,6 +231,18 @@ quotedValue :: Text -> Text {
     },
 }
 
+pub renderPackage :: Text -> Text -> Text {
+    (name, entry) => concat(
+        [
+            "[package]\nname = ",
+            quotedValue(name),
+            "\nversion = \"0.1.0\"\nentry = ",
+            quotedValue(entry),
+            "\n"
+        ]
+    ),
+}
+
 recordText :: Locked -> Text {
     (Locked(alias, name, version, digest, url)) => {
         extra := match {

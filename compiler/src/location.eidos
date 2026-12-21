@@ -16,6 +16,14 @@ pub join :: Root -> Text -> Result(Text, Text) {
     (Root(style, root), path) => Result.mapError(show, Path.join(style, root, path)),
 }
 
+pub child :: Root -> Text -> Result(Text, Root) {
+    (Root(style, base), name) => Ok(Root(style, join(Root(style, base), name)?)),
+}
+
+pub path :: Root -> Text {
+    (Root(_, dir)) => dir,
+}
+
 pub parent :: Root -> Text -> Result(Text, Root) {
     (Root(style, _), file) => {
         path := Result.mapError(show, Path.parent(style, file))?;
