@@ -25,10 +25,10 @@ public sealed class LspUriTests
     [Fact]
     public void UriToFilePath_ConvertsEncodedWindowsDriveSeparator()
     {
-        var path = LspServer.UriToFilePath("file:///D%3A/Project/eidos_workspace/projects/snake/src/main.eidos");
+        var path = LspServer.UriToFilePath("file:///C%3A/fixtures/sample/projects/snake/src/main.eidos");
 
         Assert.Equal(
-            Path.GetFullPath(@"D:\Project\eidos_workspace\projects\snake\src\main.eidos"),
+            Path.GetFullPath(@"C:\fixtures\sample\projects\snake\src\main.eidos"),
             Path.GetFullPath(path));
     }
 
