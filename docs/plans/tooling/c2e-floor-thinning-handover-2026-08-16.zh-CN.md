@@ -1,15 +1,15 @@
-# C2E 地板压薄：交接文档（2026-08-16）
+# C2E 的转换限制与实现进展
 
 > 目标：把"raylib 经 C2E 翻译为 Eidos 库"从当前的混合形态推向高覆盖率翻译 + 最薄地板；
 > 建立 C2E 对 OS 二进制边界（第一层）的自动识别机制；补齐 Eidos 语言侧缺口。
-> 前置会话已完成结构体按值桥、全局桥、float ABI shim、extern 回退等，见
+> 前期工作已完成结构体按值桥、全局桥、float ABI shim、extern 回退等，见
 > `changelogs/0.9.0-alpha.2/2026-08-16-0.9.0-alpha.2-c2e-struct-bridge-and-raylib.md`。
 
-> **进度（同日第二会话）**：§2 L1 识别机制与 §4.1 位运算符**已落地**（分支
+> **进度（同日更新）**：§2 L1 识别机制与 §4.1 位运算符**已落地**（分支
 > `feat/c2e-translator-extensions`，提交 8da5888/9543edb/61cbb0a + 位运算提交）。
-> 本文档 §0/§3 数据已刷新为第二会话后基线；§2/§4.1 保留原文并在标题标注【已完成】。
+> 本文档 §0/§3 数据已刷新为当日的测试基线；§2/§4.1 保留原文并在标题标注【已完成】。
 
-> **进度（第三会话，2026-08-17，语言/编译器侧）**：`projects/ecc` 模板**首次完整编译通过**
+> **进度（2026-08-17，语言/编译器侧）**：`projects/ecc` 模板**首次完整编译通过**
 >（201 个借用错误 → 0，两个 `EccMainTemplate_*` 门转绿），根因是三处所有权分析缺陷
 >（提交 856ea26）：(1) 借用按活性终结——自递归尾调用转循环后守卫别名绕回边累积成
 > MutateWhileBorrowed 误报（183 处）；(2) 内联器对 Ref/MutRef 参数改借用绑定
@@ -18,16 +18,16 @@
 > deref 负例仍报错）。另确认 §4.2 语言侧**早已存在**（`Ffi.offset_bytes`/
 > `load[T]`/`store[T]`/`ptr_add` intrinsic 全链路在库），缺的只是 C2E 侧数组下标接线。
 > 已知失败剩 1 个：#85 并发压力 soak flake。
-> **通用性收尾（同会话，提交 b9a6436）**：活性终结推广为语言级机制——三条管线的
+> **通用性收尾（提交 b9a6436）**：活性终结推广为语言级机制——三条管线的
 > 优化器构建点共享 Ref/MutRef 解析器；经典 BorrowChecker 与 LoanConstraintVerifier
 > 的**全部**冲突路径统一经 `BorrowLivenessGate` 剪枝（借用者在冲突指令自身被消费
 > 视为存活）；Seq 判别器局部类型表缓存化并覆盖嵌套/解引用基。语义确定：
 > "比较后重绑定"（`mut cond := x == "hello"; x := "world"`）合法（借用者已死），
 > 相应负例夹具转为正例，字段/索引敏感锚点改为存活借用者形态仍断言 E1002。
 
-## 0. 当前状态（新会话先读这段）
+## 0. 当前状态
 
-> **进度（2026-08-19 第五会话，原生链接 + tier-2）**：raylib 四 TU 合并包
+> **进度（2026-08-19，原生链接 + tier-2）**：raylib 四 TU 合并包
 > **738 函数**（+84），`--gate-phase Llvm` 门 PASSED（0 错），并首次完成**原生链接
 > 与运行**：冒烟工程 `tmp/c2e-raylib-full-smoke` 经 `eidosc build` 产出 `main.exe`，
 > 六个跨 TU 翻译函数（Fade/ColorNormalize/ColorLerp/GetPixelDataSize/GetCodepointNext/
@@ -47,7 +47,7 @@
 > 验证全套：C2E 13/13（新增 `C2E_TierTwoConstructs_ParityWithClang`）、
 > snake anchor 837999808（regen+rebuild+bench）、GUI 冒烟存活、ecc exit 0。
 >
-> **进度（2026-08-19 第六会话，GUI 全路径冒烟 + record 存储/状态共享）**：包再生成
+> **进度（2026-08-19，GUI 全路径冒烟 + record 存储/状态共享）**：包再生成
 > 合并 **1019 函数**（含记录全局族有意留在 C 侧，见下）、`--gate-phase Llvm` 门
 > PASSED（0 错）；**GUI 级冒烟首次全通**：`tmp/c2e-raylib-full-smoke/build/main.exe`
 > 开真实窗口（320x240），InitWindow → IsWindowReady/GetScreenWidth/GetScreenHeight →
@@ -71,7 +71,7 @@
 > 全 clang 退出码一致）；changelog
 > `2026-08-19-0.9.0-alpha.2-c2e-gui-smoke-and-opaque-record-state.md`。
 >
-> **下一会话开工项**：(a) 剩余 599 skip 的头号是 **158 个语句 kind 215 = GCCAsmStmt**
+> **尚待解决的问题**：(a) 剩余 599 skip 的头号是 **158 个语句 kind 215 = GCCAsmStmt**
 > （stbir SSE 内联汇编，诚实跳过——可评估关闭 stbir SIMD 路径或目标架构粘贴等价
 > 标量实现）；次为 88+31 "call to untranslated"级联、50 个更高阶取址、34 个局部不支持
 > 类型（211→34）；(b) 值记录全局族（defaultFont/shapesTexture）的**统一 C 共享模型**
@@ -79,7 +79,7 @@
 > 架构决策；(c) 编译器侧登记项照旧（诊断行号漂移、namer 大模块性能、效果推断覆盖
 > 缺口 §4.4）。
 
-> **进度（2026-08-19 第四会话，门全线通过）**：raylib 四真实 TU 合并产物
+> **进度（2026-08-19，门全线通过）**：raylib 四真实 TU 合并产物
 > **654 函数，`--gate-phase Llvm` 全后端门 PASSED（0 错误）**——即 parse →
 > namer → types → effects → borrow → MIR → LLVM 全链路通过（changelog
 > `2026-08-19-...-c2e-context-coercions-and-int-as-ptr.md`）。修复分四轮：
@@ -98,7 +98,7 @@
 > （12/12）。验证全套：snake anchor 837999808 复现、ecc 编译冒烟 exit 42、
 > 全量回归 4318/4319（仅 #85 已知 flake）。
 >
-> **下一会话开工项**：门内 0 错 ≠ 能跑——距离"转译即最新版 Eidos 程序"还差：
+> **尚待解决的问题**：门内 0 错 ≠ 能跑——距离"转译即最新版 Eidos 程序"还差：
 > (a) 原生链接 + 运行（eidos.toml floorSymbols/原生 shim 已生成，需真实链
 > raylib.dll 与 CRT 符号后跑冒烟）；(b) 翻译率本身（各 TU 仍有约 1/3 函数因
 > 未支持构造跳过：goto/labels、函数指针值、static 局部、指派初始化——tier-2
@@ -119,16 +119,12 @@
   rtextures 754/1238（61%）、raymath 168/201（84%，真实 skip 10→7；计数口径
   含 accessor 声明，值成员读取不再发射 accessor 后计数下降非回退）。
   地板分类：rcore 157/42，rshapes 11/8，rtext 75/28，rtextures 96/80，raymath 14/0。
-- **git 状态**：第一会话的未提交改动已在分支 `feat/c2e-translator-extensions` 提交
-  （翻译器扩展 + 交接文档 + L1 识别）；第二会话的位运算改动见该分支后续提交。
-  工作区（repo 外）：`projects/bindings/raylib-c2e/`、`projects/snake-gui-c2e/`、
-  `tools/c2e/`、`AGENTS.md` 注册行。**分支未推送**（push 需代理，见 §7）。
 - **C2E 测试基线**：11/11（2026-08-18 新增第一档综合对拍门
   `C2E_TierOneConstructs_ParityWithClang`：switch/do-while/for 形态/break-continue/
   参数可变/字符字面量/窄化 cast/嵌套成员路径/cast 基/成员取址/条件位赋值/sret/2D 数组）。
   全量回归基线：4316/4317（唯一既知失败 #85 soak flake，基线提交复现验证过）。
 
-## 1. 三层地板模型（本会话结论，指导后续取舍）
+## 1. 三层地板模型
 
 | 层 | 定义 | 处置 |
 |---|---|---|
@@ -215,7 +211,7 @@
 
 - 现状：`&` 一元被跳过。rcore 里主要用于把局部缓冲传给 Win32 API（`&msg`、`&rect`）。
 - 最小方案：只支持 `&record局部` → 语言侧需要"局部可获取稳定地址"的原语
-  （`Ffi.local_ref(x)`?）——**需要语言设计讨论**（与借用系统交互），交接时标记为
+  （`Ffi.local_ref(x)`?）——**需要语言设计讨论**（与借用系统交互），当时标记为
   设计项而非直接实现项；rcore 平台层多数场景可用"记录指针参数改传引用"绕开。
 
 ### 4.4 效果推断覆盖缺口（编译器侧已知项，2026-08-17 登记）
@@ -250,25 +246,16 @@
 3. `projects/bindings/raylib-c2e/regen.sh` + `eidosc build projects/snake-gui-c2e` +
    `./build/main.exe --bench-steps 2000000` 必须 == **837999808**（逻辑层不变的锚点）。
 4. GUI 冒烟：`timeout 6 ./build/main.exe`（exit 124 = 存活到超时）。
-5. 全量回归一次（第三会话后基线：仅 1 个既知失败 = #85 并发压力 soak flake；
+5. 全量回归一次（当时的基线：仅 1 个既知失败 = #85 并发压力 soak flake；
    #83 的 EccMainTemplate 两个测试已随借用修复转绿）。
 6. `projects/ecc`：干净构建 + `./build/main.exe` 退出码 0（模板迁移完成门）。
 
-## 7. 新会话启动清单
+## 7. 如何复现基线
+
+维护者可以在仓库根目录中运行以下命令来构建工具并检查基线。
 
 ```bash
-cd /d/Project/eidos_workspace
-# 1) 分支状态：feat/c2e-translator-extensions（未推送；push 前设代理，见下）
-git -C Eidosc log --oneline -5 && git -C Eidosc status --short
-# 2) 构建驱动与 CLI
 dotnet build tools/c2e && dotnet build Eidosc/src/Eidosc.Cli
-# 3) 复现基线
 tools/c2e/bin/Debug/net10.0/C2eDriver.exe tmp/c2e_raylib/probe_rcore.c \
   -I refs/raylib/src -I tmp/c2e_raylib -D "RLAPI=" --report | head -2
-# 4) 按优先级开工：§4.2 Ffi 指针算术（解锁 §3-#1/#2，量最大）→ §3-#3 字符串字面量
-#    → §3-#6 表达式位 ++/-- → §3-#10 sret shim；§4.3 取址是设计讨论项
 ```
-
-环境备忘：gh/push 需 `export HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890`；
-CI 只跑 stable 子集，Network/fixture 类仅本地；`dotnet run` 偶发残留 Eidosc.Cli 进程锁 DLL，
-`taskkill //F //PID <pid>` 后重试。

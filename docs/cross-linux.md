@@ -23,7 +23,7 @@ zig cc -target aarch64-linux-musl -static target/simd.a -o target/simd -lm -pthr
 [验证脚本](../tests/cross_linux.py)会使用 Python 3、Clang、`llvm-ar`、`llvm-objdump` 和 Zig。Docker 需要能运行两种架构的 Linux 可执行文件，并且本地已经有了包含 `sh` 和 `cmp` 的镜像。脚本默认会使用 `rust:1.83-bookworm`，也可以通过 `--image` 指定其他本地镜像。容器会关闭网络访问，并且只会以只读方式挂载测试产物。文件读写测试会使用容器内的临时目录。
 
 ```powershell
-python tests/cross_linux.py $compiler --out .codex
+python tests/cross_linux.py $compiler --out target/cross-linux
 ```
 
 两个目标都已经在 Windows x86_64 主机上的 Linux 容器内通过了六十八个用例。[容器用例](../tests/fixtures/containers.eidos)已经检查了映射删除后的旧版本、集合去重和队列的出队顺序。[跨平台测试](../tests/cross_linux.py)已经用 Python 的 JSON 库独立构造了[递归记录示例](../examples/serialization.eidos)的预期结果，并且核对了访问器返回的字段和序列化后的文本。测试已经验证了[嵌套量化回调](../tests/fixtures/ranked_effects.eidos)在效果约束不同的调用入口之间传递时的输出和日志顺序。新增的测试已经核对了[解析组合子](../examples/parsers.eidos)、[跨模块递归比较](../tests/fixtures/open_recursion.eidos)和[深链表遍历的栈帧](../tests/fixtures/stack_usage.c)。测试已经核对了[嵌套数组的并行更新](../examples/updates.eidos)、[函数字段的派生](../examples/derived_functions.eidos)、[含有量化字段的泛型记录](../tests/fixtures/open_fields.eidos)、[并行任务返回的闭包](../tests/fixtures/republish.eidos)、[多效果行的部分应用](../tests/fixtures/effect_union.eidos)、[数组查找](../examples/arrays.eidos)、[提前退出时的日志](../tests/fixtures/array_effects.eidos)、[递归值中的函数](../tests/fixtures/nested_functions.eidos)和[高阶类型的比较](../tests/fixtures/nested_constructors.eidos)。测试还覆盖了[参数随递归层次变化的类型](../tests/fixtures/nested_types.eidos)、[含量化字段的元组](../tests/fixtures/quantified_tuple.eidos)、[多态返回值](../tests/fixtures/quantified_results.eidos)、[协议方法的约束](../examples/constraints.eidos)和[共享数组的读取](../tests/fixtures/shared_read.eidos)。测试已经核对了[区间折叠](../examples/ranges.eidos)的边界和[共享树](../tests/fixtures/shared_tree.eidos)在两个线程返回不同构造器时的内容。测试已经核对了[定长二进制读取](../tests/fixtures/bytes.eidos)和[分块复制](../tests/fixtures/stream.eidos)生成的文件与原文件的每个字节。测试也已经验证了[高阶回调与提前返回](../tests/fixtures/higher_order.eidos)、[跨协议的动态分派](../examples/dictionaries.eidos)、[文本的切片与转换](../examples/text.eidos)、[链表的映射与折叠](../examples/collections.eidos)、[分阶段宏](../examples/staged.eidos)、[反射接口的名称解析](../examples/reflection.eidos)和[深层分支树的比较与显示](../tests/fixtures/deep_compare.eidos)。测试已经覆盖了并行计算、向量输出、两组 C 布局测试、[外部回调的登记和注销](callbacks.md)、浮点舍入、动态分派、[嵌套量化和共享回调](../examples/nested_calls.eidos)、图的不可变更新和 Unicode 文件读写。文件测试会同时核对显示文本与原始字节。因为 AArch64 程序使用了指令模拟，所以这次运行只能说明这些用例的功能结果，无法给出 AArch64 真机上的性能结论。
@@ -42,8 +42,8 @@ python tests/cross_linux.py $compiler --out .codex
 $env:EIDOS_RUNTIME_TARGETS = "x86_64-unknown-linux-gnu"
 cargo build --release --locked
 $compiler = ".\target\release\eidosc.exe"
-python tests/cross_linux.py $compiler --asan --out .codex
-python tests/cross_linux.py $compiler --tsan --out .codex
+python tests/cross_linux.py $compiler --asan --out target/cross-linux
+python tests/cross_linux.py $compiler --tsan --out target/cross-linux
 ```
 
 [地址和泄漏检查](../tests/cross_linux.py)已经通过了 24 项测试，覆盖了日历、解析错误、哈希容器、宿主接口、文件复制、共享队列、混合位宽的链表和记录以及最大位宽的除法。检测工具会检查 Eidos 生成的 LLVM 代码，并且会报告进程退出时仍然可达范围之外的堆分配。预编译的 Rust 运行时本身没有被插入地址检查指令。线程检查已经通过了 10 项测试，其中包括从 24 位整数到 65 位整数的并行转换、异步网络通信、共享链表的并行映射、异步任务的数据传递和取消竞争。其他用例还覆盖了并行计算、共享数据、更新操作和回调。
