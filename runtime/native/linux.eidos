@@ -50,6 +50,18 @@ pub stop :: u32 ->{FFI} () {
     },
 }
 
+// ioctl(TIOCGWINSZ) works on both supported Linux architectures. A fresh
+// pseudo-terminal can have a zero column count until its first resize.
+pub terminal :: u32 -> usize ->{FFI, IO} i32 {
+    (index, work) => match (sys(16, 29, Int.wrapCast(index), 21523, work, 0, 0, 0)) {
+        (0) => match (Ram.half(work + 2)) {
+            (0) => 80,
+            (cols) => Int.wrapCast(cols),
+        },
+        (_) => 0,
+    },
+}
+
 pub mapPages :: usize ->{FFI} usize {
     (n) => match {
         (v) if (v > 9223372036854775807) => 0,

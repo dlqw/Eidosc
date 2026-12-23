@@ -165,14 +165,9 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 Driver.output(out)?;
                 Ok(code)
             },
-            (false) => Err(
-                Driver.Failure(
-                    2,
-                    "usage: eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]"
-                )
-            ),
+            (false) => Err(Driver.Failure(2, "expected one path and at most one formatting mode")),
         }(
-            file != "" && (
+            file != "" && !Text.startsWith("-", file) && (
                 Array.size(rest) == 1 || (
                     Array.size(rest) == 2 && (mode == "--check" || mode == "--stdout")
                 )

@@ -20,6 +20,62 @@ From the unpacked SDK root, check the compiler sources and build [the readings e
 
 The program prints `(42, [3, 7], [42, 43, 44])`.
 
+## Find a command in a development build
+
+These commands use the compiler rebuilt from this checkout. The original 1.4.1 binaries predate the guide. Run `eidosc` to see a short list of examples for the current directory. Use `eidosc --help` for the complete catalog. Both `eidosc help build` and `eidosc build -h` show the available build options. A misspelled command or flag can suggest a correction and exits with status 2. Arguments after `--` belong to the program when using `run` or `interpret`.
+
+| Task | Command |
+| --- | --- |
+| Preview the files for a new library | `eidosc new math --lib --dry-run` |
+| Inspect the local SDK without running a project | `eidosc doctor` |
+| Check the current project | `eidosc check` |
+| Run its main function without a linker | `eidosc interpret` |
+| Generate completion definitions for the current shell | `eidosc completions powershell`, `bash`, `zsh` or `fish` |
+
+With no arguments, `check`, `interpret`, `run`, `type`, `deps`, `ir`, `expand`, `infer`, `resolve`, `kinds` and `instances` use the current directory if it contains `Eidos.toml`. Supply an explicit path when passing options, for example `eidosc check . --offline`. The SDK check displays both roots and verifies the host runtime object. It exits with status 1 if either check fails. It does not test the external LLVM installation.
+
+Use `eidosc --color=never --help` for plain text or `eidosc --color=always --help` to force ANSI colors. Automatic mode checks each output stream, respects a nonempty `NO_COLOR` and `TERM=dumb`, and uses `COLUMNS` to override the terminal width. Redirected output is plain by default. Program output, LSP messages, completion scripts and incremental JSON replies bypass styling.
+
+To enable PowerShell completion for one session, run the following commands in a directory where you can create a new script. The generator only writes to standard output. Review the script before loading it.
+
+```powershell
+eidosc completions powershell > eidosc-completion.ps1
+. ./eidosc-completion.ps1
+```
+
+## Try Eidos without a project
+
+Run `eidosc learn` for six exercises, or choose a topic from `eidosc learn --list`. In `eidosc learn options`, try returning `7` for every input. The empty array shows why this fails. Enter `:hint` or `:doc Array.get`, then try `Array.get(x, 0) orelse 0`. Each exercise checks three inputs. Use `:solution`, `:skip` or `:quit` at any time.
+
+In PowerShell or Bash, `eidosc eval '6 * 7'` prints `42`. Use `eidosc eval --type 'println(42)'` for the entry signature and effects without running the call. Arguments after `--` are available through `args()`. Only run trusted code. The interpreter has access to host services.
+
+Run `eidosc repl` and enter one line at a time. The session retains function definitions. Errors leave the last valid definitions intact. Previous expressions with effects do not run again.
+
+```text
+:def twice :: (x) => x + x;
+twice(21)
+:type println(42)
+:search ConsoleWrite
+:source Console.writeText
+:defs
+:undo
+:quit
+```
+
+Use `:reset` to clear the definitions. The interpreter accepts one expression or definition per line. Piped sessions omit prompts and return status 1 at the end if any line failed.
+
+### Browse source and consume diagnostics
+
+Use `eidosc search Text ConsoleWrite` to match both words across a declaration's name and signature. Inspect members with `eidosc doc Console` and read the [implementation](../../stdlib/system.eidos) with `eidosc doc Console.writeText --source`. In VS Code, run **Eidos: Search Standard Library…** and press Enter to open a definition in the current SDK.
+
+| Command | Output |
+| --- | --- |
+| `eidosc search --json` | The complete index with names, kinds, signatures, paths and ranges using zero-based lines and UTF-16 columns. |
+| `eidosc doc Array.reverse --source --json` | Matching declarations with a `source` field containing the original code. |
+| `eidosc check . --json` | One JSON object with `ok` and `diagnostics`. Source diagnostics use half-open UTF-8 offsets `startByte` and `endByte`. |
+
+The check reports warnings on success and returns status 0. On failure it reports the first error and returns status 1. Combine `--json` with `--locked` or `--offline`. Use `--timings` and `--incremental` separately from `--json`.
+
 ## Rebuild with Eidos
 
 For a 1.3.1 SDK, run the [isolated bootstrap script](../../scripts/bootstrap/selfhost.py) on Windows x64. Set `$sdk` to the unpacked SDK and `$out` to a new directory. The script first builds a transitional compiler using the verified old library. That compiler reads the new builtin table and standard library together and rebuilds the runtime for each target. With a 1.4.0 SDK you can use the direct rebuild commands below.
@@ -29,7 +85,7 @@ python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 ```
 
 
-The commands below use a standalone Eidos compiler on a Windows x64 host. Run them from the repository root, set `$seed` to the compiler path and choose a new directory for `$out`. Put LLVM's `opt`, `llc` and `lld-link` on the search path and make the Windows SDK import libraries available through `LIB`.
+The commands below use a standalone Eidos compiler on a Windows x64 host. Run them from the repository root, set `$seed` to the compiler path and choose a new directory for `$out`. Put LLVM's `opt`, `llc` and `lld-link` on the search path and make the Windows SDK import libraries available through `LIB`. Rebuild the runtime first. Older runtime objects lack the [terminal query](../../runtime/native/host.eidos) used by the CLI.
 
 ```powershell
 New-Item -ItemType Directory -Path $out
@@ -379,6 +435,7 @@ Use a compiler rebuilt from the current sources. Keep `EIDOS_RUNTIME_ROOT` point
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_cli.py $compiler -v
 python -B scripts/bootstrap/test_scaffold.py $compiler -v
 python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v

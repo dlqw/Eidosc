@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs'
 import { LanguageClient, State } from 'vscode-languageclient/node'
 import { generators, Snapshot } from './generate'
 import { Inspector } from './inspector'
-import { resolveToolchain, Selection, Toolchain, validate } from './toolchain'
+import { browse } from './library'
+import { navigationServer, resolveToolchain, Selection, Toolchain, validate } from './toolchain'
 import { compilerPath, describe, pickToolchain, quickSetup, remember, selectionKey } from './selectToolchain'
 import snippets = require('../snippets.json')
 
@@ -96,7 +97,7 @@ export async function activate(context: vs.ExtensionContext) {
     context.subscriptions.push(selector, vs.window.onDidChangeActiveTextEditor(showSelector))
     showSelector()
 
-    async function start(tool: Toolchain) {
+    async function start(tool: Toolchain): Promise<Toolchain> {
         await client?.dispose()
         client = undefined
         active = undefined
@@ -136,11 +137,27 @@ export async function activate(context: vs.ExtensionContext) {
         })
         await server.start()
 
+        const compatible = navigationServer(tool, bundled, server.initializeResult?.capabilities.experimental)
+        if (compatible !== tool) {
+            output.appendLine(
+                'This SDK lacks library navigation or search. Checking the bundled language server.',
+            )
+            try {
+                await validate(compatible)
+                return start(compatible)
+            } catch (err) {
+                output.appendLine(String(err))
+                void vs.window.showWarningMessage(
+                    'Eidos · This SDK cannot use bundled library navigation. Select a compatible SDK for F12.',
+                )
+            }
+        }
         active = tool
         status.detail = tool.label
         selector.text = '$(package) Eidos · ' + tool.label
         selector.tooltip = describe(tool) + '\nClick to switch toolchains'
         inspector.refresh()
+        return tool
     }
 
     function restart(selection?: Selection | 'auto') {
@@ -153,10 +170,10 @@ export async function activate(context: vs.ExtensionContext) {
                 const next = resolveToolchain(choice, bundled, compilerPath())
                 // Validate before stopping a working server or persisting a new choice.
                 if (choice.kind === 'sdk' || choice.kind === 'library') await validate(next)
-                await start(next)
+                const started = await start(next)
                 if (selection) {
                     await remember(context, selection === 'auto' ? undefined : selection)
-                    vs.window.setStatusBarMessage('Eidos · ' + next.label + ' ready', 4000)
+                    vs.window.setStatusBarMessage('Eidos · ' + started.label + ' ready', 4000)
                 }
                 return
             } catch (err) {
@@ -195,11 +212,11 @@ export async function activate(context: vs.ExtensionContext) {
             else if (e.affectsConfiguration('eidos.inlayHints')) void restart()
         }),
     )
-    function register(id: string, fn: () => unknown) {
+    function register(id: string, fn: (argument?: unknown) => unknown) {
         context.subscriptions.push(
-            vs.commands.registerCommand('eidos.' + id, async () => {
+            vs.commands.registerCommand('eidos.' + id, async (argument?: unknown) => {
                 try {
-                    return await fn()
+                    return await fn(argument)
                 } catch (err) {
                     void vs.window.showErrorMessage('Eidos · ' + String(err))
                 }
@@ -220,6 +237,38 @@ export async function activate(context: vs.ExtensionContext) {
     register('useBundledSDK', () => restart({ kind: 'bundled' }))
     register('restart', () => restart())
     register('logs', () => output.show())
+    register('library', async (argument) => {
+        await queue
+        const server = client
+        if (!server?.isRunning()) throw Error('Select an Eidos toolchain first.')
+        return browse(
+            server,
+            () => client === server && server.isRunning(),
+            typeof argument === 'string' ? argument : undefined,
+        )
+    })
+    // The language server binary supplies the interpreter commands even if
+    // an older build compiler is selected. Keep the selected library root.
+    async function interpreter() {
+        await queue
+        if (!active || !client?.initializeResult?.capabilities.experimental?.eidosLibrarySymbols)
+            throw Error('Run Eidos: Use Bundled SDK to enable the interactive tools.')
+        return { ...active, command: active.server }
+    }
+    register('test', async () => task(await interpreter(), editor().document, 'test'))
+    for (const action of ['learn', 'repl']) {
+        register(action, async () => {
+            const tool = await interpreter()
+            const terminal = vs.window.createTerminal({
+                name: action === 'learn' ? 'Learn Eidos' : 'Eidos Playground',
+                shellPath: tool.command,
+                shellArgs: [action],
+                env: tool.env,
+                iconPath: new vs.ThemeIcon(action === 'learn' ? 'book' : 'terminal'),
+            })
+            terminal.show()
+        })
+    }
     register('tree', () => inspector.open(editor()))
     register('fix', () =>
         vs.commands.executeCommand('editor.action.codeAction', {

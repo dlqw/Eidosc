@@ -1,0 +1,345 @@
+// Keep declarations and source slices from the same SDK snapshot. A name
+// with no physical token (for example a generated arithmetic intrinsic)
+// must never open a guessed file or line.
+use Text.{concat, jsonString};
+use Terminal.{accent, literal, paragraph, section};
+
+Entry :: union {
+    Entry(name: Text, kind: Text, detail: Text, src: Source.Buffer, first: usize, node: Tree.Node)
+}
+
+kind :: Tree.Form -> Option(Text) {
+    (Tree.Module) => Some("module"),
+    (Tree.Function) => Some("function"),
+    (Tree.Foreign) => Some("builtin"),
+    (Tree.Union | Tree.Alias) => Some("type"),
+    (Tree.Protocol) => Some("protocol"),
+    (Tree.Macro) => Some("macro"),
+    (_) => None,
+}
+
+signature :: Tree.Node -> Text -> Text {
+    (node, label) => match (Ty.signature(node)) {
+        (Some(t)) => Signatures.render(Catalog.Scheme(t, Ty.requires(node))),
+        (None) => label,
+    },
+}
+
+State :: union { State(Text, Array(Tree.Word), Set.Set(Text), Array(Entry)) }
+
+member :: Text -> Source.Buffer -> Text -> Tree.Node -> Option(Entry) {
+    (prefix, src, parent, node) => {
+        first := Tree.start(node);
+        name := Project.qualify(prefix, Tree.value(node));
+        match (Tree.form(node), Text.slice(src.text, first, Source.wordEnd(src.bytes, first))) {
+            (Tree.Variant, Some(token)) if (token == Tree.value(node)) => Some(
+                Entry(name, "constructor", concat(["constructor of ", parent]), src, first, node)
+            ),
+            (Tree.Method, Some(token)) if (token == Tree.value(node)) => Some(
+                Entry(name, "method", signature(node, parent), src, first, node)
+            ),
+            (_, _) => None,
+        }
+    },
+}
+
+collect :: State -> Library.Decl -> Result(Driver.Failure, State) {
+    (state, d) if (Library.origin(d) == Library.Arithmetic || Text.contains("#", Library.key(d))) => Ok(
+        state
+    ),
+    (
+        State(path, words, seen, entries),
+        Library.Decl(origin, Project.Unit(_, _, _, src, _), prefix, node)
+    ) => {
+        name := Project.qualify(prefix, Tree.value(node));
+        moduleKey := Tree.form(node) == Tree.Module;
+        visible := moduleKey || Library.has(Tree.Public, node) || (
+            origin == Library.Prelude && prefix == ""
+        );
+        match (kind(Tree.form(node))) {
+            (Some(label)) if (visible && Tree.end(node) > 0 && (!moduleKey || !seen.contains(name))) => {
+                builtin := origin == Library.Builtin;
+                tokens := match (builtin, src.path == path) {
+                    (true, _) => Ok([]),
+                    (_, true) => Ok(words),
+                    (_, _) => match (Tree.cursor(src, Lexer.scan(src)?)) {
+                        (Tree.Cursor(items, _, _, _)) => Ok(items),
+                    },
+                }?;
+                at := match (builtin) {
+                    (true) => Tree.start(node),
+                    (false) => LspParse.anchor(tokens, node),
+                };
+                last := Source.wordEnd(src.bytes, at);
+                match (Text.slice(src.text, at, last) == Some(Tree.value(node))) {
+                    (true) => {
+                        item := Entry(name, label, signature(node, label), src, at, node);
+                        next := match (moduleKey) {
+                            (true) => Set.insert(seen, name),
+                            (false) => seen,
+                        };
+                        children := match (Tree.form(node)) {
+                            (Tree.Union | Tree.Protocol) if (!Library.has(Tree.Opaque, node)) => Array.filterMap(
+                                member(prefix, src, name),
+                                Tree.parts(node)
+                            ),
+                            (_) => [],
+                        };
+                        Ok(
+                            State(
+                                src.path,
+                                tokens,
+                                next,
+                                Items.concat(entries.append(item), children)
+                            )
+                        )
+                    },
+                    (false) => Ok(State(src.path, tokens, seen, entries)),
+                }
+            },
+            (_) => Ok(State(path, words, seen, entries)),
+        }
+    },
+}
+
+nameOf :: Entry -> Text { (e) => e.name }
+
+index :: Array(Library.Decl) -> Result(Driver.Failure, Array(Entry)) {
+    (decls) => match (Array.tryFold(collect, State("", [], Set.empty(), []), decls)?) {
+        (State(_, _, _, entries)) => Ok(Array.sortBy(nameOf, entries)),
+    },
+}
+
+source :: Entry -> Text {
+    (e) if (e.kind == "builtin") => {
+        line := Source.lineIndex(e.src.starts, e.first);
+        Text.slice(e.src.text, e.src.starts.at(line) orelse e.first, Tree.end(e.node)) orelse ""
+    },
+    (e) => Text.slice(e.src.text, Tree.start(e.node), Tree.end(e.node)) orelse "",
+}
+
+indented :: Entry -> Text {
+    (e) => {
+        start := Tree.start(e.node);
+        line := Source.lineIndex(e.src.starts, start);
+        prefix := Text.slice(e.src.text, e.src.starts.at(line) orelse start, start) orelse "";
+        indent := match (Text.trim(prefix)) {
+            ("") => prefix,
+            (_) => "",
+        };
+        body := concat([indent, source(e)]);
+        concat(
+            map(
+                fn(s) {
+                    trimmed := match (startsWith(indent, s)) {
+                        (true) => Text.slice(s, Text.byteLength(indent), Text.byteLength(s)) orelse s,
+                        (false) => s,
+                    };
+                    concat(["    ", literal(trimmed), "\n"])
+                },
+                Text.lines(body)
+            )
+        )
+    },
+}
+
+encode :: bool -> Entry -> Text {
+    (include, e) => {
+        doc := LspText.Doc(e.src.text, e.src.bytes, e.src.starts);
+        fields := [
+            ("name", jsonString(e.name)),
+            ("kind", jsonString(e.kind)),
+            ("signature", jsonString(e.detail)),
+            ("path", jsonString(e.src.path)),
+            ("range", LspText.range(doc, e.first, Source.wordEnd(e.src.bytes, e.first)))
+        ];
+        match (include) {
+            (true) => Rpc.object(fields.append(("source", jsonString(source(e))))),
+            (false) => Rpc.object(fields),
+        }
+    },
+}
+
+pub symbols :: () ->{IO} Result(Driver.Failure, Text) {
+    () => Ok(Rpc.array(map(encode(false), index(Library.load()?)?))),
+}
+
+location :: Entry -> Text {
+    (e) => {
+        (line, col) := Source.position(e.src, e.first);
+        concat([literal(e.src.path), ":", show(line), ":", show(col)])
+    },
+}
+
+row :: Entry -> (Text, Text) {
+    (e) => (e.name, e.detail),
+}
+
+listing :: Terminal.Style -> Text -> Array(Entry) -> Text {
+    (style, label, entries) => concat(
+        [
+            section(style, concat([label, "  /  ", show(size(entries))])),
+            Terminal.rows(style, 26, map(row, entries))
+        ]
+    ),
+}
+
+describe :: Terminal.Style -> bool -> Entry -> Text {
+    (style, include, e) => {
+        body := match (include) {
+            (true) => concat([section(style, "Source"), indented(e)]),
+            (false) => "",
+        };
+        concat(
+            [
+                Terminal.title(style, e.name),
+                paragraph(style, "    ", e.detail),
+                "    ",
+                Terminal.paint(style, "2", location(e)),
+                "\n",
+                body
+            ]
+        )
+    },
+}
+
+missing :: Text -> Array(Entry) -> Driver.Failure {
+    (query, entries) => {
+        choices := map(nameOf, entries);
+        tip := match (Spelling.closest(query, choices)) {
+            (Some(name)) => concat(["Did you mean ", name, "?"]),
+            (None) => "Try eidosc doc to browse modules, or eidosc search with part of the name.",
+        };
+        Driver.Failure(1, concat(["No library declaration named ", literal(query), ".\n  ", tip]))
+    },
+}
+
+documentation :: Terminal.Style -> Text -> bool -> bool -> Array(Entry) -> Result(
+    Driver.Failure,
+    Text
+) {
+    (style, query, include, json, entries) => {
+        exact := filter(e => nameOf(e) == query, entries);
+        members := match (query) {
+            ("") => filter(
+                match {
+                    (Entry(_, label, _, _, _, _)) => label == "module",
+                },
+                entries
+            ),
+            (_) if (include) => [],
+            (_) => filter(e => Names.parent(nameOf(e)) == query, entries),
+        };
+        label := match (query) {
+            ("") => "Library modules",
+            (_) => "Members",
+        };
+        match (isEmpty(exact), isEmpty(members)) {
+            (true, true) => Err(missing(query, entries)),
+            (_, _) if (json) => Ok(Rpc.array(map(encode(include), Items.concat(exact, members)))),
+            (_, _) => {
+                heading := match (isEmpty(exact)) {
+                    (false) => concat(map(describe(style, include), exact)),
+                    (true) => Terminal.title(style, query),
+                };
+                more := match (isEmpty(members), query, include) {
+                    (false, _, _) => {
+                        sample := Option.map(nameOf, members.at(0)) orelse "";
+                        hint := match (query) {
+                            ("") => concat(["eidosc doc ", sample]),
+                            (_) => concat(["eidosc doc ", sample, " --source"]),
+                        };
+                        concat(
+                            [listing(style, label, members), "\n    ", accent(style, hint), "\n"]
+                        )
+                    },
+                    (_, _, false) => concat(
+                        ["\n    ", accent(style, concat(["eidosc doc ", query, " --source"])), "\n"]
+                    ),
+                    (_, _, _) => "",
+                };
+                Ok(concat([heading, more]))
+            },
+        }
+    },
+}
+
+rank :: Text -> Entry -> usize {
+    (query, e) => match (Unicode.toLower(e.name), Unicode.toLower(Names.leaf(e.name))) {
+        (full, _) if (query == full) => 0,
+        (_, leaf) if (query == leaf) => 1,
+        (full, leaf) if (startsWith(query, full) || startsWith(query, leaf)) => 2,
+        (full, _) if (Text.contains(query, full)) => 3,
+        (_, _) => 4,
+    },
+}
+
+search :: Terminal.Style -> Text -> bool -> Array(Entry) -> Text {
+    (style, query, json, entries) => {
+        terms := filter(s => s != "", Text.split(" ", Unicode.toLower(query)));
+        matches := filter(
+            fn(e) {
+                item: Entry = e;
+                haystack := Unicode.toLower(concat([item.name, " ", item.detail]));
+                Array.all(t => Text.contains(t, haystack), terms)
+            },
+            entries
+        );
+        results := match (query) {
+            ("") => entries,
+            (_) => Array.sortBy(rank(Unicode.toLower(query)), matches),
+        };
+        match (json, size(results)) {
+            (true, _) => Rpc.array(map(encode(false), results)),
+            (_, 0) => "  No matches. Use fewer words or browse with eidosc doc.\n",
+            (_, n) => {
+                sample := Array.take(20, results);
+                extra := match (n > 20) {
+                    (true) => concat(
+                        [
+                            "    Showing 20 of ",
+                            show(n),
+                            ". Refine the search or use --json for all matches.\n"
+                        ]
+                    ),
+                    (false) => "",
+                };
+                name := Option.map(nameOf, results.at(0)) orelse "";
+                concat(
+                    [
+                        listing(style, "Library matches", sample),
+                        extra,
+                        "\n    ",
+                        accent(style, concat(["eidosc doc ", name, " --source"])),
+                        "\n"
+                    ]
+                )
+            },
+        }
+    },
+}
+
+pub query :: Terminal.Style -> Array(Library.Decl) -> Text -> Array(Text) -> Result(
+    Driver.Failure,
+    Text
+) {
+    (style, lib, cmd, args) => {
+        (flags, words) := Array.partition(startsWith("-"), args);
+        json := contains("--json", flags);
+        include := contains("--source", flags);
+        key := Text.trim(Text.join(" ", words));
+        match (cmd, key) {
+            (_, _) if (Array.any(s => s != "--json" && (cmd != "doc" || s != "--source"), flags)) => Err(
+                Driver.Failure(2, "unknown library option")
+            ),
+            ("doc", _) if (size(words) > 1 || (include && key == "")) => Err(
+                Driver.Failure(2, "expected one declaration name")
+            ),
+            ("search", "") if (!json) => Err(
+                Driver.Failure(2, "enter part of a name, type or effect")
+            ),
+            ("search", _) => Ok(search(style, key, json, index(lib)?)),
+            (_, _) => documentation(style, key, include, json, index(lib)?),
+        }
+    },
+}

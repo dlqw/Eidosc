@@ -1,21 +1,13 @@
 use Array.{drop, find};
 use Text.concat;
 
-usage :: () => concat(
-    [
-        "eidosc tokens|parse|recover FILE\neidosc deps|lock|expand|resolve|kinds|instances|infer PROJECT [--locked] [--offline]\neidosc type|interpret PROJECT [--entry NAME] [--locked] [--offline] [-- ARGS...]\n",
-        projectUsage("check"),
-        "\n",
-        projectUsage("ir"),
-        "\n",
-        "eidosc fmt FILE_OR_PROJECT [--check|--stdout] [--offline]\n",
-        "eidosc lsp\neidosc --capabilities\n",
-        Scaffold.usage("new"),
-        Scaffold.usage("init"),
-        "eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]\n",
-        Build.usage()
-    ]
-);
+// Keep the native terminal probe at the executable boundary. Embedded
+// compiler modules and test entries need no console or terminal import.
+extern "C" eidos_rt_terminal: u32 ->{FFI} i32;
+
+terminal :: u32 -> Text ->{FFI, IO} Terminal.Style {
+    (stream, mode) => Terminal.detect(unsafe { eidos_rt_terminal(stream) }, mode),
+}
 
 tokens :: Text ->{IO} Result(Driver.Failure, ()) {
     (path) => {
@@ -53,18 +45,6 @@ parse :: Text -> bool ->{IO} Result(Driver.Failure, ()) {
             (Err(Tree.Fault(at, code, message))) => Err(Source.issue(source, at, code, message)),
         }(DeclSyntax.file(first))
     },
-}
-
-options :: Text -> Array(Text) {
-    ("check") => ["--locked", "--offline", "--timings", "--incremental"],
-    ("ir") => ["--locked", "--offline", "--no-node-reuse", "--explain-ownership"],
-    (_) => ["--locked", "--offline"],
-}
-
-projectUsage :: Text -> Text {
-    (cmd) => concat(
-        ["eidosc ", cmd, " PROJECT", concat(map(flag => concat([" [", flag, "]"]), options(cmd)))]
-    ),
 }
 
 clock :: () ->{IO} Result(Driver.Failure, u64) {
@@ -146,8 +126,8 @@ profile :: Project.Loaded -> u64 ->{IO} Result(Driver.Failure, ()) {
 
 project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
     (cmd, args) => {
-        (flags, paths) := Array.partition(startsWith("--"), args);
-        unsupported := find(s => contains(s, options(cmd)) == false, flags);
+        (flags, paths) := Array.partition(startsWith("-"), args);
+        unsupported := find(s => contains(s, Guide.projectFlags(cmd)) == false, flags);
         valid := unsupported == None;
         match {
             (true, 1) if (contains("--incremental", flags)) => Incremental.serve(
@@ -203,16 +183,11 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
             (_, _) => Err(
                 Driver.Failure(
                     2,
-                    concat(
-                        [
-                            Option.map(
-                                s => concat(["option ", s, " is not supported by ", cmd, "\n"]),
-                                unsupported
-                            ) orelse "",
-                            "usage: ",
-                            projectUsage(cmd)
-                        ]
-                    )
+                    match (unsupported, size(paths)) {
+                        (Some(s), _) => concat(["option ", s, " is not supported by ", cmd]),
+                        (_, 0) => "missing project path",
+                        (_, _) => "expected a single project path",
+                    }
                 )
             ),
         }(valid, size(paths))
@@ -253,10 +228,11 @@ capability :: Library.Decl -> Option(Text) {
     },
 }
 
-execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
-    (arguments) => match {
-        (1, "--version") => Driver.output("eidosc 1.4.1 (Eidos bootstrap)\n"),
-        (1, "--help") => Driver.output(usage()),
+execute :: Terminal.Style -> Array(Text) ->{IO, FFI} Result(Driver.Failure, ()) {
+    (style, arguments) => match {
+        (1, "--version") => Driver.output(
+            concat(["eidosc ", Guide.version(), " (Eidos bootstrap)\n"])
+        ),
         (1, "--capabilities") => Driver.output(
             concat(
                 [
@@ -268,42 +244,169 @@ execute :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
         (2, "tokens") => tokens(Array.get(arguments, 1) orelse ""),
         (2, "parse") => parse(Array.get(arguments, 1) orelse "", false),
         (2, "recover") => parse(Array.get(arguments, 1) orelse "", true),
-        (_, "new" | "init") => Scaffold.command(arguments),
+        (1, "new") if (style.tty) => {
+            interactive := unsafe { eidos_rt_terminal(0) != 0 };
+            Scaffold.command(style, arguments, interactive)
+        },
+        (_, "new" | "init") => Scaffold.command(style, arguments, false),
         (_, "package") => Package.command(drop(1, arguments)),
-        (_, "expand") => project("expand", drop(1, arguments)),
-        (_, "lock") => project("lock", drop(1, arguments)),
-        (_, "deps") => project("deps", drop(1, arguments)),
-        (_, "resolve") => project("resolve", drop(1, arguments)),
-        (_, "kinds") => project("kinds", drop(1, arguments)),
-        (_, "instances") => project("instances", drop(1, arguments)),
-        (_, "infer") => project("infer", drop(1, arguments)),
-        (_, "check") => project("check", drop(1, arguments)),
+        (2, "completions") => Completions.command(arguments.at(1) orelse ""),
+        (_, "doc" | "search") => {
+            text := Explorer.query(
+                style,
+                Library.load()?,
+                arguments.at(0) orelse "",
+                drop(1, arguments)
+            )?;
+            Driver.output(concat([text, "\n"]))
+        },
         (_, "type") => Inspect.query(drop(1, arguments)),
-        (_, "ir") => project("ir", drop(1, arguments)),
-        (_, _) => Err(Driver.Failure(2, concat(["usage: ", Text.trim(usage())]))),
+        (_, cmd) if (
+            contains(
+                cmd,
+                ["expand", "lock", "deps", "resolve", "kinds", "instances", "infer", "check", "ir"]
+            )
+        ) => project(cmd, drop(1, arguments)),
+        (_, _) => Err(Driver.Failure(2, "expected the arguments shown below")),
     }(size(arguments), Array.get(arguments, 0) orelse ""),
+}
+
+inProject :: () ->{IO} bool {
+    () => match (File.metadata("Eidos.toml")) {
+        (Ok(File.Metadata(_, _, true, _, _))) => true,
+        (_) => false,
+    },
+}
+
+help :: Terminal.Style -> Text -> Result(Driver.Failure, Text) {
+    (style, cmd) if (contains(cmd, Guide.commands())) => Ok(Guide.detail(style, cmd)),
+    (_, cmd) => Err(Driver.Failure(2, concat(["unknown command ", cmd]))),
+}
+
+dispatch :: Terminal.Style -> Text -> Array(Text) ->{IO, FFI} Result(Driver.Failure, u8) {
+    (style, cmd, rest) => {
+        (before, _) := Array.span(arg => arg != "--", rest);
+        match (cmd, size(rest)) {
+            ("" | "-h" | "--help" | "help", 0) => Result.map(
+                _ => 0,
+                Driver.output(Guide.home(style, inProject(), cmd != ""))
+            ),
+            (_, _) if (contains("--help", before) || contains("-h", before)) => Result.map(
+                _ => 0,
+                Driver.output(help(style, cmd)?)
+            ),
+            ("help", 1) => Result.map(_ => 0, Driver.output(help(style, rest.at(0) orelse "")?)),
+            (_, _) if (!Guide.known(cmd)) => Err(
+                Driver.Failure(2, concat(["unknown command ", cmd]))
+            ),
+            ("doctor", 0) => Doctor.command(style),
+            ("eval", _) => Playground.eval(rest),
+            ("learn", _) => Lessons.command(style, rest),
+            ("repl", 0) => {
+                interactive := style.tty && unsafe { eidos_rt_terminal(0) != 0 };
+                Playground.repl(
+                    Terminal.Style(style.columns, style.color && interactive, interactive)
+                )
+            },
+            ("test", _) => TestRunner.command(style, rest),
+            ("check", _) if (contains("--json", rest)) => CheckReport.command(rest),
+            ("emit", _) => Build.command(false, Items.concat(["--emit", "llvm"], rest)),
+            ("build" | "run", _) => Build.command(cmd == "run", rest),
+            ("fmt", _) => FormatProject.command(rest),
+            ("interpret", _) => Interpret.command(rest),
+            (_, _) => {
+                execute(style, Items.concat([cmd], rest))?;
+                Ok(0)
+            },
+        }
+    },
+}
+
+// A bare read or execution command may use the current project. Commands
+// that edit files, write builds or update locks always need an explicit path.
+defaults :: Text -> Array(Text) ->{IO} Array(Text) {
+    ("check", args) if (contains("--json", args) && Array.all(startsWith("-"), args)) => match (
+        inProject()
+    ) {
+        (true) => args.append("."),
+        (false) => args,
+    },
+    (
+        "check" | "interpret" | "run" | "type" | "deps" | "ir" | "expand" | "infer" | "resolve" | "kinds" | "instances",
+        args
+    ) if (isEmpty(args)) => match (inProject()) {
+        (true) => ["."],
+        (false) => args,
+    },
+    (_, args) => args,
+}
+
+checked :: Terminal.Style -> Option(u64) ->{IO} () {
+    (style, start) => {
+        elapsed := match (start, Clock.monotonicNanos()) {
+            (Some(a), Some(b)) if (b >= a) => concat(["  /  ", show((b - a) / 1000000), " ms"]),
+            (_, _) => "",
+        };
+        _ := Console.errorText(
+            concat([Terminal.paint(style, "1;32", "  OK"), "  Project checked", elapsed, "\n"])
+        );
+        ()
+    },
+}
+
+cli :: Text -> Array(Text) ->{IO, FFI} Process.Status {
+    (_, arguments) if (arguments == ["lsp"]) => Lsp.serve(Lsp.Service(LspQuery.request)),
+    (mode, arguments) => {
+        cmd := arguments.at(0) orelse "";
+        rest := defaults(cmd, drop(1, arguments));
+        style := terminal(1, mode);
+        feedback := style.tty && cmd == "check" && !Items.overlap(
+            rest,
+            ["--incremental", "--timings", "--json", "--help", "-h"]
+        );
+        start := match (feedback) {
+            (true) => Clock.monotonicNanos(),
+            (false) => None,
+        };
+        match (dispatch(style, cmd, rest)) {
+            (Ok(status)) => {
+                match (feedback && status == 0) {
+                    (true) => {
+                        err := terminal(2, mode);
+                        match (err.tty) {
+                            (true) => checked(err, start),
+                            (false) => (),
+                        }
+                    },
+                    (false) => (),
+                };
+                Process.status(status)
+            },
+            (Err(error)) => {
+                subject := match (cmd, size(rest)) {
+                    ("help", 1) => rest.at(0) orelse "",
+                    (_, _) => cmd,
+                };
+                Driver.finish(Err(Guide.problem(terminal(2, mode), subject, rest, error)))
+            },
+        }
+    },
 }
 
 main :: () {
     arguments := args();
-    match {
-        (Some("lsp")) if (size(arguments) == 1) => Lsp.serve(Lsp.Service(LspQuery.request)),
-        (Some("emit")) => match {
-            (Ok(status)) => Process.status(status),
-            (Err(error)) => Driver.finish(Err(error)),
-        }(Build.command(false, Items.concat(["--emit", "llvm"], drop(1, arguments)))),
-        (Some(cmd)) if (cmd == "build" || cmd == "run") => match {
-            (Ok(status)) => Process.status(status),
-            (Err(error)) => Driver.finish(Err(error)),
-        }(Build.command(cmd == "run", drop(1, arguments))),
-        (Some("fmt")) => match {
-            (Ok(status)) => Process.status(status),
-            (Err(error)) => Driver.finish(Err(error)),
-        }(FormatProject.command(drop(1, arguments))),
-        (Some("interpret")) => match {
-            (Ok(status)) => Process.status(status),
-            (Err(error)) => Driver.finish(Err(error)),
-        }(Interpret.command(drop(1, arguments))),
-        (_) => Driver.finish(execute(arguments)),
-    }(Array.get(arguments, 0))
+    match (arguments.at(0)) {
+        (Some("--color=always")) => cli("always", drop(1, arguments)),
+        (Some("--color=never" | "--no-color")) => cli("never", drop(1, arguments)),
+        (Some("--color=auto")) => cli("auto", drop(1, arguments)),
+        (Some(s)) if (startsWith("--color", s)) => Driver.finish(
+            Err(
+                Driver.Failure(
+                    2,
+                    "--color expects auto, always or never\nusage: eidosc --color=MODE COMMAND"
+                )
+            )
+        ),
+        (_) => cli("auto", arguments),
+    }
 }

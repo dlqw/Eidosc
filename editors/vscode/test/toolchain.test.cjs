@@ -11,8 +11,13 @@ const { outputFiles } = buildSync({
     write: false,
 })
 const mod = { exports: {} }
-require('node:vm').runInNewContext(outputFiles[0].text, { module: mod, require, process, exports: mod.exports })
-const { checkouts, automatic, resolveToolchain, validate } = mod.exports
+require('node:vm').runInNewContext(outputFiles[0].text, {
+    module: mod,
+    require,
+    process,
+    exports: mod.exports,
+})
+const { checkouts, automatic, navigationServer, resolveToolchain, validate } = mod.exports
 const binary = process.platform === 'win32' ? 'eidosc.exe' : 'eidosc'
 
 function fixture(t) {
@@ -74,4 +79,23 @@ test('a failed library probe rejects the selection', async (t) => {
     const { incomplete } = fixture(t)
     const missing = path.join(incomplete, 'bin', binary)
     await assert.rejects(validate({ server: missing, command: missing }), /Could not load/)
+})
+
+test('older configured SDKs keep the build compiler and sources when F12 needs the bundled server', (t) => {
+    const { bundled, local, checkout } = fixture(t)
+    const exe = path.join(local, 'bin', binary)
+    const configured = resolveToolchain({ kind: 'configured' }, bundled, exe, { EIDOS_SYSROOT: checkout })
+    const fallback = navigationServer(configured, bundled, { eidosSyntaxTree: true })
+    assert.equal(fallback.command, exe)
+    assert.equal(fallback.env.EIDOS_SYSROOT, checkout)
+    assert.equal(fallback.env.EIDOS_RUNTIME_ROOT, local)
+    assert.equal(fallback.server, path.join(bundled, 'bin', binary))
+    assert.equal(navigationServer(fallback, bundled), fallback)
+    assert.deepEqual(navigationServer(configured, bundled, { eidosLibraryDefinitions: true }), fallback)
+    assert.equal(
+        navigationServer(configured, bundled, { eidosLibraryDefinitions: true, eidosLibrarySymbols: true }),
+        configured,
+    )
+    const custom = { ...configured, env: undefined }
+    assert.equal(navigationServer(custom, bundled), custom)
 })

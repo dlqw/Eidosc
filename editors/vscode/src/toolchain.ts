@@ -91,6 +91,18 @@ export function resolveToolchain(
     }
 }
 
+// Early SDKs advertised definitionProvider for workspace symbols only.
+// Preserve explicitly configured builds and environment overrides. A loose
+// custom executable has no known SDK layout, so leave its server alone.
+export function navigationServer(tool: Toolchain, bundled: string, experimental: unknown): Toolchain {
+    if (tool.server !== tool.command || !tool.env) return tool
+    const features = experimental as { eidosLibraryDefinitions?: boolean; eidosLibrarySymbols?: boolean }
+    if (features?.eidosLibraryDefinitions && features.eidosLibrarySymbols) return tool
+    const server = path.join(bundled, 'bin', binary)
+    if (server === tool.server || !file(server)) return tool
+    return { ...tool, label: tool.label + ' · Bundled LSP', server }
+}
+
 export async function validate(tool: Toolchain) {
     const options = { env: { ...process.env, ...tool.env }, windowsHide: true, timeout: 15000 }
     // --capabilities loads the library without opening or running a user program.

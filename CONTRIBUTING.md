@@ -40,6 +40,10 @@ tests.
 For project creation, run `python -B scripts/bootstrap/test_scaffold.py $compiler -v`.
 The suite checks [new and existing projects](docs/en/projects.md#create-a-project),
 including local library consumption, conflicts, rollback and concurrent writers.
+Run `python -B scripts/bootstrap/test_cli.py $compiler -v` for the command guide,
+interactive lessons, interpreter sessions, test discovery, structured diagnostics,
+SDK checks and the library index. The suite verifies source ranges and compares
+the CLI index with the language server's response.
 
 ## Code style
 

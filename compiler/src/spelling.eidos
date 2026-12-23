@@ -1,0 +1,85 @@
+// Only offer an unambiguous spelling fix. Bound the work on incomplete
+// editor input. A transposition costs two ordinary Levenshtein edits.
+smaller :: usize -> usize -> usize {
+    (x, y) if (x < y) => x,
+    (_, y) => y,
+}
+
+distance :: Array(u8) -> Text -> usize {
+    (input, memberName) => {
+        columns := Text.bytes(memberName);
+        initial := Items.indices(columns.append(0));
+        last := fold(
+            fn(previous, x) {
+                fold(
+                    match {
+                        (current, (j, y)) => {
+                            left := current.at(j) orelse 0;
+                            up := previous.at(j + 1) orelse 0;
+                            diagonal := previous.at(j) orelse 0;
+                            cost := match (x == y) {
+                                (true) => diagonal,
+                                (false) => diagonal + 1,
+                            };
+                            current.append(smaller(cost, smaller(left, up) + 1))
+                        },
+                    },
+                    [(previous.at(0) orelse 0) + 1],
+                    Items.indexed(columns)
+                )
+            },
+            initial,
+            input
+        );
+        last.at(size(columns)) orelse 3
+    },
+}
+
+// Two names can tie at distance two when exactly one is a single swap.
+// For example, --lbi is a swap of --lib, but also two edits from --bin.
+swapped :: Array(u8) -> Text -> bool {
+    (input, s) if (size(input) != Text.byteLength(s)) => false,
+    (input, s) => {
+        other := Text.bytes(s);
+        diff := filter(i => input.at(i) != other.at(i), Items.indices(input));
+        match (size(diff), diff.at(0), diff.at(1)) {
+            (2, Some(i), Some(j)) => j == i + 1 && input.at(i) == other.at(j) && input.at(j) == other.at(
+                i
+            ),
+            (_, _, _) => false,
+        }
+    },
+}
+
+pub closest :: Text -> Array(Text) -> Option(Text) {
+    (key, _) if (Text.byteLength(key) > 40) => None,
+    (key, choices) => {
+        bytes := Text.bytes(key);
+        scores := map(n => (distance(bytes, n), n), choices);
+        closest := fold(
+            match {
+                (best, (n, _)) => smaller(best, n),
+            },
+            3,
+            scores
+        );
+        winners := Array.filterMap(
+            match {
+                ((n, name)) if (n == closest && n <= 2) => Some(name),
+                (_) => None,
+            },
+            scores
+        );
+        match (size(winners)) {
+            (1) => winners.at(0),
+            (_) if (closest == 2) => {
+                swaps := filter(swapped(bytes), winners);
+                match (size(swaps)) {
+                    (1) => swaps.at(0),
+                    (_) => None,
+                }
+            },
+            (_) => None,
+        }
+    },
+}

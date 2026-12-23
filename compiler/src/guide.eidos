@@ -1,0 +1,497 @@
+use Text.concat;
+use Terminal.{accent, paragraph, rows, section, title};
+
+pub version :: () -> Text {
+    () => "1.4.1",
+}
+
+Group :: union { Group(Text, Array((Text, Text))) }
+
+catalog :: () => [
+    Group(
+        "Develop",
+        [
+            ("new", "Create an application or library in a new folder"),
+            ("init", "Add a manifest to an existing folder"),
+            ("check", "Check types, effects and ownership"),
+            ("test", "Discover and run test functions in this package"),
+            ("interpret", "Run without a native toolchain"),
+            ("run", "Compile and run a native program"),
+            ("build", "Write an executable or library"),
+            ("fmt", "Format source or check its layout")
+        ]
+    ),
+    Group(
+        "Explore",
+        [
+            ("learn", "Solve short exercises with compiler feedback"),
+            ("repl", "Try expressions and define functions interactively"),
+            ("eval", "Evaluate an expression or inspect its type"),
+            ("doc", "Read library signatures and source code"),
+            ("search", "Find library names by type, effect or keyword")
+        ]
+    ),
+    Group(
+        "Packages",
+        [
+            ("deps", "Inspect the dependency graph"),
+            ("lock", "Resolve versions and update Eidos.lock"),
+            ("package", "Publish a package to a local registry directory")
+        ]
+    ),
+    Group(
+        "Inspect",
+        [
+            ("type", "Show the signature of one declaration"),
+            ("expand", "Show the program after macro expansion"),
+            ("ir", "Inspect typed blocks and ownership decisions"),
+            ("emit", "Write LLVM IR or another output format"),
+            ("tokens", "List tokens with source positions"),
+            ("parse", "Print the syntax tree"),
+            ("recover", "Recover a partial tree from incomplete source"),
+            ("resolve", "List resolved declarations"),
+            ("kinds", "Inspect the kinds of type constructors"),
+            ("instances", "List protocol implementations"),
+            ("infer", "Show inferred signatures")
+        ]
+    ),
+    Group(
+        "Tools",
+        [
+            ("doctor", "Check SDK paths, library sources and native runtime"),
+            ("completions", "Generate shell completions"),
+            ("lsp", "Start the language server over standard I/O"),
+            ("help", "Show a command guide with examples")
+        ]
+    )
+];
+
+entries :: () -> Array((Text, Text)) {
+    () => Array.flatMap(
+        match {
+            (Group(_, items)) => items,
+        },
+        catalog()
+    ),
+}
+
+pub commands :: () -> Array(Text) {
+    () => map(
+        match {
+            ((key, _)) => key,
+        },
+        entries()
+    ),
+}
+
+summary :: Text -> Text {
+    (cmd) => match (
+        Array.find(
+            match {
+                ((name, _)) => name == cmd,
+            },
+            entries()
+        )
+    ) {
+        (Some((_, text))) => text,
+        (None) => "",
+    },
+}
+
+pub projectFlags :: Text -> Array(Text) {
+    ("check") => ["--locked", "--offline", "--timings", "--incremental", "--json"],
+    ("ir") => ["--locked", "--offline", "--no-node-reuse", "--explain-ownership"],
+    (_) => ["--locked", "--offline"],
+}
+
+spec :: Text -> Array((Text, Text)) {
+    ("repl") => [],
+    ("learn") => [("--list", "")],
+    ("eval") => [("--type", "")],
+    ("doc") => [("--source", ""), ("--json", "")],
+    ("search") => [("--json", "")],
+    ("test") => [
+        ("--list", ""),
+        ("--filter", "TEXT"),
+        ("--fail-fast", ""),
+        ("--locked", ""),
+        ("--offline", "")
+    ],
+    ("tokens" | "parse" | "recover" | "lsp" | "doctor" | "help" | "completions") => [],
+    ("build" | "run" | "emit") => Build.spec(),
+    (cmd) if (cmd == "new" || cmd == "init") => {
+        common := [
+            ("--name", "NAME"),
+            ("--bin", ""),
+            ("--lib", ""),
+            ("--dry-run", ""),
+            ("--interactive", "")
+        ];
+        match (cmd) {
+            ("init") => common.append(("--entry", "FILE")).append(("--", "PATH")),
+            (_) => common.append(("--with-tests", "")).append(("--", "PATH")),
+        }
+    },
+    ("package") => [("-o", "DIRECTORY"), ("--offline", "")],
+    ("fmt") => [("--check", ""), ("--stdout", ""), ("--offline", "")],
+    ("interpret" | "type") => [
+        ("--entry", "NAME"),
+        ("--locked", ""),
+        ("--offline", ""),
+        ("--backend", "llvm|rust")
+    ],
+    (cmd) => map(s => (s, ""), projectFlags(cmd)),
+}
+
+pub flags :: Text -> Array(Text) {
+    (cmd) => map(
+        match {
+            ((key, _)) => key,
+        },
+        spec(cmd)
+    ).append("--help").append("-h"),
+}
+
+syntax :: Text -> Text {
+    ("test") => "[PROJECT] [--filter TEXT] [--list | --fail-fast] [OPTIONS]",
+    ("eval") => "[--type] EXPRESSION [-- ARGS...]",
+    ("repl") => "",
+    ("learn") => "[TOPIC | --list]",
+    ("doc") => "[NAME] [--source] [--json]",
+    ("search") => "[WORDS...] [--json]",
+    ("new") => "PATH [--name NAME] [--bin | --lib] [OPTIONS]",
+    ("init") => "[PATH] [--bin | --lib | --entry FILE] [OPTIONS]",
+    ("run" | "interpret") => "PROJECT [OPTIONS] [-- ARGS...]",
+    ("fmt") => "FILE_OR_PROJECT [--check | --stdout] [--offline]",
+    ("package") => "PROJECT -o DIRECTORY [--offline]",
+    ("tokens" | "parse" | "recover") => "FILE",
+    ("lsp" | "doctor" | "--version" | "--capabilities") => "",
+    ("help") => "[COMMAND]",
+    ("completions") => "powershell | bash | zsh | fish",
+    (_) => "PROJECT [OPTIONS]",
+}
+
+pub usage :: Text -> Text {
+    ("") => "eidosc [--color=auto|always|never] COMMAND [OPTIONS]",
+    (cmd) => Text.trim(concat(["eidosc ", cmd, " ", syntax(cmd)])),
+}
+
+explain :: Text -> Text -> Text {
+    ("check", "--json") => "Report errors and warnings with UTF-8 byte offsets. Use with --offline or --locked.",
+    (_, "--json") => "Write every match as JSON with UTF-16 source ranges.",
+    (_, "--source") => "Show the declaration as written in the current SDK.",
+    (_, "--type") => "Inspect the entry signature without executing it.",
+    (_, "--filter") => "Match part of a fully qualified test name.",
+    ("learn", "--list") => "Show the available exercises.",
+    (_, "--list") => "List the selected names without running tests.",
+    (_, "--fail-fast") => "Stop after the first failure.",
+    (_, "--locked") => "Require a matching Eidos.lock.",
+    (_, "--offline") => "Use only local files and cached packages.",
+    (_, "--timings") => "Report phase timings on stderr.",
+    (_, "--incremental") => "Read a blank line per check and write one JSON reply.",
+    (_, "--no-node-reuse") => "Disable reuse of uniquely owned nodes.",
+    (_, "--explain-ownership") => "Show the reasoning behind ownership operations.",
+    (_, "--name") => "Use ASCII letters, digits, underscores or hyphens.",
+    (_, "--bin") => "Create an application with src/main.eidos.",
+    (_, "--lib") => "Create a library with src/lib.eidos.",
+    (_, "--dry-run") => "Preview changes without writing files.",
+    (_, "--with-tests") => "Include two runnable tests for the generated program or library.",
+    (_, "--interactive") => "Ask for missing choices and confirm before writing.",
+    (_, "--") => "Treat the next argument as a path, even if it starts with -.",
+    ("init", "--entry") => "Keep an existing relative .eidos file unchanged.",
+    (_, "--entry") => "Select a declaration instead of main.",
+    (_, "--check") => "List files that need formatting and exit with status 1.",
+    (_, "--stdout") => "Print the formatted entry file without modifying it.",
+    ("package", "-o") => "Write the package and version index here.",
+    ("run", "-o") => "Reserved for build and emit. Run uses a temporary file.",
+    (_, "-o") => "Choose the output path.",
+    ("type" | "interpret", "--backend") => "Accepted for script compatibility. No native code is built.",
+    (_, "--backend") => "Choose LLVM (default) or Rust.",
+    ("run", "--emit") => "Run requires executable output (exe).",
+    (_, "--emit") => "Choose rust, llvm, asm, obj, lib, runtime or exe.",
+    (_, "--standalone") => "Link the SDK runtime for a hosted executable.",
+    (_, "--freestanding") => "Build without an operating system entry point.",
+    (_, "--target") => "Select an explicit architecture and platform.",
+    (_, "--runtime-object") => "Use a runtime object with an explicit target.",
+    (_, "--link") => "Link an additional file. Repeat for multiple inputs.",
+    (_, "--sanitize") => "Instrument hosted code with an LLVM sanitizer.",
+    (_, "--entry-only") => "Compile only code reachable from the entry point.",
+    (_, "--specialization-budget") => "Limit specializations (default 4096).",
+    (_, "--cache-dir") => "Store reusable objects in this directory.",
+    (_, "--no-cache") => "Disable the native object cache.",
+    (_, "--cache-stats") => "Report cache hits and misses.",
+    (_, "--vector-report") => "Report LLVM vectorization decisions.",
+    (_, "--scalar") => "Disable LLVM loop and SLP vectorization.",
+    (_, "--memory-report") => "Enable runtime memory reporting.",
+    (_, "--native") => "Optimize for the current CPU.",
+    (_, "-g" | "--debug") => "Include debug information and disable optimization.",
+    (_, key) => key,
+}
+
+option :: Text -> (Text, Text) -> (Text, Text) {
+    (cmd, ("--emit", _)) => ("--emit FORMAT", explain(cmd, "--emit")),
+    (cmd, (key, value)) => (Text.trim(concat([key, " ", value])), explain(cmd, key)),
+}
+
+examples :: Text -> Array(Text) {
+    ("eval") => ["eval '6 * 7'", "eval --type 'println(42)'", "eval 'args()' -- hello"],
+    ("repl") => ["repl"],
+    ("learn") => ["learn", "learn --list", "learn options"],
+    ("doc") => ["doc", "doc Console", "doc Console.writeText --source"],
+    ("search") => ["search reverse", "search Text ConsoleWrite", "search --json"],
+    ("test") => ["test", "test . --list", "test . --filter sum --fail-fast"],
+    ("new") => [
+        "new hello",
+        "new hello --with-tests",
+        "new math --lib --dry-run",
+        "new --interactive"
+    ],
+    ("init") => ["init --dry-run", "init . --entry src/app.eidos", "init --interactive"],
+    ("doctor") => ["doctor", "--capabilities"],
+    ("help") => ["help build", "check --help"],
+    ("fmt") => ["fmt . --check", "fmt src/main.eidos --stdout"],
+    ("check") => [
+        "check .",
+        "check . --locked --offline",
+        "check . --json",
+        "check src/main.eidos --timings"
+    ],
+    ("type") => ["type . --entry main"],
+    ("interpret") => ["interpret .", "interpret . -- hello"],
+    ("run") => ["run . --standalone", "run . --standalone -- --help"],
+    ("build") => [
+        "build . --standalone -o app",
+        "build . --debug --standalone -o app",
+        "build . --emit lib"
+    ],
+    ("emit") => ["emit . -o app.ll", "emit . --emit asm -o app.s", "emit . --emit rust -o app.rs"],
+    ("package") => ["package . -o registry --offline"],
+    ("lsp") => ["lsp"],
+    ("completions") => ["completions powershell > eidosc.ps1", "completions bash > eidosc.bash"],
+    ("ir") => ["ir . --explain-ownership"],
+    (cmd) if (syntax(cmd) == "FILE") => [concat([cmd, " src/main.eidos"])],
+    (cmd) => [concat([cmd, " . --offline"])],
+}
+
+note :: Text -> Text {
+    ("eval") => "Use one quoted expression. Code runs in the interpreter with host access. Only run trusted code.",
+    ("repl") => "Try 6 * 7, :type println(42) or :doc Console. Use :help for commands. Input runs with host access.",
+    ("learn") => "Enter an expression using x. Try :hint or :solution, or use :quit to leave.",
+    ("doc") => "Omit the name to browse modules. Copy a qualified name to view its signature and location.",
+    ("search") => "All words must match. Case is ignored. Use --json alone for a complete index.",
+    ("test") => "Start names with test_. Each test accepts () and returns bool. Try test_sum :: () => 1 + 2 == 3; in your entry file.",
+    ("init") => "The current folder is the default. Existing main.eidos or lib.eidos files in src/ or the root can be reused.",
+    ("new") => "Run eidosc new by itself in a terminal for guided setup. Missing parents are created. Use init for an existing folder.",
+    ("lsp") => "An editor sends framed JSON-RPC messages on stdin. Use doctor to test your SDK in a terminal.",
+    ("doctor") => "Checks local files without running project code or downloading dependencies.",
+    ("completions") => "Load the generated script in the matching shell. No profile is modified.",
+    ("help") => "Use -h or --help with any command.",
+    (cmd) if (syntax(cmd) == "FILE") => "Use a single .eidos source file.",
+    ("run" | "interpret") => "With no arguments, use the current project. Pass program arguments after --. Use interpret for a first run without a linker.",
+    ("check" | "deps" | "type" | "expand" | "ir" | "resolve" | "kinds" | "instances" | "infer") => "Use a directory, manifest or .eidos file. With no arguments, use the current project.",
+    (_) => "PROJECT accepts a directory, an Eidos.toml manifest or a .eidos file.",
+}
+
+category :: (Text, Text) -> Text {
+    (
+        (
+            "--backend" | "--target" | "--native" | "--freestanding" | "--standalone" | "--link" | "--runtime-object",
+            _
+        )
+    ) => "Target and linking",
+    (("--cache-dir" | "--no-cache" | "--locked" | "--offline" | "--cache-stats", _)) => "Inputs and cache",
+    (("-o" | "--emit" | "--entry" | "--entry-only", _)) => "Output and entry",
+    (_) => "Debugging and optimization",
+}
+
+optionGroups :: Terminal.Style -> Text -> Array((Text, Text)) -> Text {
+    (_, _, items) if (isEmpty(items)) => "",
+    (style, cmd, items) if (cmd == "build" || cmd == "emit" || cmd == "run") => {
+        groups := [
+            "Output and entry",
+            "Target and linking",
+            "Inputs and cache",
+            "Debugging and optimization"
+        ];
+        concat(
+            map(
+                fn(label) {
+                    selected := filter(pair => category(pair) == label, items);
+                    concat([section(style, label), rows(style, 25, map(option(cmd), selected))])
+                },
+                groups
+            )
+        )
+    },
+    (style, cmd, items) => concat(
+        [section(style, "Options"), rows(style, 19, map(option(cmd), items))]
+    ),
+}
+
+pub detail :: Terminal.Style -> Text -> Text {
+    (style, cmd) => {
+        options := spec(cmd);
+        concat(
+            [
+                title(style, cmd),
+                paragraph(style, "  ", concat([summary(cmd), "."])),
+                section(style, "Usage"),
+                paragraph(style, "    ", usage(cmd)),
+                paragraph(style, "    ", note(cmd)),
+                section(style, "Examples"),
+                concat(
+                    map(
+                        s => concat(["    ", accent(style, concat(["eidosc ", s])), "\n"]),
+                        examples(cmd)
+                    )
+                ),
+                optionGroups(style, cmd, options),
+                "\n"
+            ]
+        )
+    },
+}
+
+group :: Terminal.Style -> Group -> Text {
+    (style, Group(name, entries)) => concat([section(style, name), rows(style, 12, entries)]),
+}
+
+pub home :: Terminal.Style -> bool -> bool -> Text {
+    (style, project, full) => {
+        start := match (project) {
+            (true) => [
+                ("eidosc check", "Check this project"),
+                ("eidosc fmt . --check", "Review formatting"),
+                ("eidosc interpret", "Run an application")
+            ],
+            (false) => [
+                ("eidosc new hello", "Create an application"),
+                ("eidosc check hello", "Check types and effects"),
+                ("eidosc interpret hello", "Run without a linker")
+            ],
+        };
+        intro := match (project) {
+            (true) => "Current project  /  Eidos.toml",
+            (false) => "Quick start",
+        };
+        shortcuts := [
+            ("eidosc new", "Start guided setup in a terminal"),
+            ("eidosc init --dry-run", "Preview an existing folder"),
+            ("eidosc repl", "Try expressions without a project"),
+            ("eidosc learn", "Solve six short exercises"),
+            ("eidosc doc Console", "Browse standard library definitions"),
+            ("eidosc doctor", "Check the SDK and locate the library"),
+            ("eidosc help build", "Explore native build options"),
+            ("eidosc --help", "Browse every command")
+        ];
+        concat(
+            [
+                title(style, concat([version(), "   /   Command guide"])),
+                section(style, intro),
+                rows(style, 22, start),
+                match (full) {
+                    (false) => concat([section(style, "Explore"), rows(style, 22, shortcuts)]),
+                    (true) => concat(
+                        [
+                            section(style, "Usage"),
+                            paragraph(style, "    ", usage("")),
+                            rows(style, 22, Array.take(2, shortcuts)),
+                            concat(map(group(style), catalog())),
+                            section(style, "Global options"),
+                            rows(
+                                style,
+                                16,
+                                [
+                                    ("-h, --help", "Open this guide"),
+                                    ("--version", "Show the compiler version"),
+                                    ("--capabilities", "List host services and restrictions"),
+                                    ("--color=MODE", "Use auto, always or never before the command")
+                                ]
+                            ),
+                            "\n",
+                            Terminal.row(
+                                style,
+                                18,
+                                ("eidosc help build", "View examples and options for a command")
+                            )
+                        ]
+                    ),
+                },
+                "\n"
+            ]
+        )
+    },
+}
+
+pub known :: Text -> bool {
+    (cmd) => contains(cmd, commands()) || contains(cmd, ["--version", "--capabilities"]),
+}
+
+suggestion :: Text -> Array(Text) -> Option(Text) {
+    ("", _) => None,
+    (cmd, _) if (!known(cmd)) => Spelling.closest(
+        cmd,
+        commands().append("--version").append("--help").append("--capabilities")
+    ),
+    (cmd, args) => {
+        names := flags(cmd);
+        (before, _) := Array.span(arg => arg != "--", args);
+        word := Array.find(arg => startsWith("-", arg) && !contains(arg, names), before)?;
+        Spelling.closest(word, names)
+    },
+}
+
+pub problem :: Terminal.Style -> Text -> Array(Text) -> Driver.Failure -> Driver.Failure {
+    (style, cmd, args, Driver.Failure(2, reason)) => {
+        command := match (known(cmd)) {
+            (true) => cmd,
+            (false) => "",
+        };
+        tip := match (suggestion(cmd, args)) {
+            (Some(s)) => concat(["  Did you mean ", accent(style, s), "?\n"]),
+            (None) if (reason == "missing project path" && cmd == "new") => "  Try eidosc new hello or eidosc new --interactive.\n",
+            (None) if (reason == "missing project path") => concat(
+                ["  Try eidosc ", cmd, " . in a project folder.\n"]
+            ),
+            (None) => "",
+        };
+        more := match (command) {
+            ("" | "--capabilities" | "--version") => "eidosc --help",
+            (name) => concat(["eidosc help ", name]),
+        };
+        Driver.Failure(
+            2,
+            concat(
+                [
+                    Terminal.paint(style, "1;31", "error"),
+                    "  ",
+                    Terminal.literal(reason),
+                    "\n",
+                    tip,
+                    "\n  usage: ",
+                    usage(command),
+                    "\n  help:  ",
+                    accent(style, more)
+                ]
+            )
+        )
+    },
+    (style, _, _, Driver.Failure(1, msg)) if (
+        Text.contains("prelude.eidos", msg) || Text.contains("builtins.txt", msg) || Text.contains(
+            "manifest.json",
+            msg
+        )
+    ) => Driver.Failure(
+        1,
+        concat([msg, "\n  Check the SDK paths with ", accent(style, "eidosc doctor"), "."])
+    ),
+    (style, _, _, Driver.Issue(_, _, _, code, _, rendered, _)) if (style.color) => {
+        label := concat(["[", code, "]"]);
+        Driver.Failure(1, Text.replace(label, Terminal.paint(style, "1;31", label), rendered))
+    },
+    (style, _, _, error) if (style.color) => Driver.Failure(
+        1,
+        concat([Terminal.paint(style, "1;31", "error"), "  ", Driver.describe(error)])
+    ),
+    (_, _, _, error) => error,
+}

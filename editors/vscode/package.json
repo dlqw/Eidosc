@@ -81,6 +81,31 @@
     ],
     "commands": [
       {
+        "command": "eidos.library",
+        "category": "Eidos",
+        "title": "Search Standard Library…",
+        "icon": "$(library)"
+      },
+      {
+        "command": "eidos.learn",
+        "category": "Eidos",
+        "title": "Start Interactive Lessons",
+        "icon": "$(book)"
+      },
+      {
+        "command": "eidos.repl",
+        "category": "Eidos",
+        "title": "Open Playground",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "eidos.test",
+        "category": "Eidos",
+        "title": "Run Project Tests",
+        "icon": "$(beaker)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
         "command": "eidos.tree",
         "category": "Eidos",
         "title": "Explore Syntax Tree",
@@ -205,6 +230,22 @@
       ],
       "eidos.tools": [
         {
+          "command": "eidos.library",
+          "group": "0@3"
+        },
+        {
+          "command": "eidos.test",
+          "group": "1@6"
+        },
+        {
+          "command": "eidos.repl",
+          "group": "1@7"
+        },
+        {
+          "command": "eidos.learn",
+          "group": "1@8"
+        },
+        {
           "command": "eidos.tree",
           "group": "0@0"
         },
@@ -254,6 +295,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "eidos.test",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
         {
           "command": "eidos.tree",
           "when": "editorLangId == eidos && resourceScheme == file"

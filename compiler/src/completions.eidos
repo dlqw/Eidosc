@@ -1,0 +1,90 @@
+// Only fixed command and flag names enter these scripts. No shell executes
+// the user's partially typed arguments and no startup files are modified.
+use Text.{concat, join};
+
+options :: Text -> Text {
+    ("help") => join(" ", Guide.commands()),
+    ("completions") => "powershell bash zsh fish",
+    (cmd) => join(" ", Guide.flags(cmd)),
+}
+
+top :: () => join(
+    " ",
+    Items.concat(Guide.commands(), ["--help", "--version", "--capabilities", "--color="])
+);
+
+shellCase :: Text -> Text {
+    (cmd) => concat(["      ", cmd, ") choices='", options(cmd), "' ;;\n"]),
+}
+
+posix :: bool -> Text {
+    (bash) => concat(
+        [
+            "_eidosc() {\n  local choices current command\n",
+            match (bash) {
+                (true) => "  current=${COMP_WORDS[COMP_CWORD]}\n  command=${COMP_WORDS[1]}\n  if (( COMP_CWORD == 1 )); then\n",
+                (false) => "  current=${words[CURRENT]}\n  command=${words[2]}\n  if (( CURRENT == 2 )); then\n",
+            },
+            "    choices='",
+            top(),
+            "'\n  else\n    case \"$command\" in\n",
+            concat(map(shellCase, Guide.commands())),
+            "    esac\n  fi\n",
+            match (bash) {
+                (true) => "  COMPREPLY=( $(compgen -W \"$choices\" -- \"$current\") )\n}\ncomplete -o default -F _eidosc eidosc\n",
+                (false) => "  compadd -- ${=choices} || _files\n}\ncompdef _eidosc eidosc\n",
+            }
+        ]
+    ),
+}
+
+powershell :: () => concat(
+    [
+        "Register-ArgumentCompleter -Native -CommandName eidosc -ScriptBlock {\n",
+        "    param($wordToComplete, $commandAst, $cursorPosition)\n",
+        "    $tokens = $commandAst.CommandElements\n",
+        "    if ($tokens.Extent.Text -contains '--') { return }\n",
+        "    $items = if ($tokens.Count -lt 2 -or $cursorPosition -le $tokens[1].Extent.EndOffset) {\n",
+        "        '",
+        top(),
+        "'\n    } else {\n        switch ($tokens[1].Extent.Text) {\n",
+        concat(
+            map(
+                cmd => concat(["            '", cmd, "' { '", options(cmd), "' }\n"]),
+                Guide.commands()
+            )
+        ),
+        "        }\n    }\n",
+        "    $items -split ' ' | Where-Object { $_ -and $_.StartsWith($wordToComplete) }\n}\n"
+    ]
+);
+
+fish :: () => concat(
+    [
+        "complete -c eidosc -f -n '__fish_use_subcommand' -a '",
+        top(),
+        "'\n",
+        concat(
+            map(
+                cmd => concat(
+                    [
+                        "complete -c eidosc -n '__fish_seen_subcommand_from ",
+                        cmd,
+                        "' -a '",
+                        options(cmd),
+                        "'\n"
+                    ]
+                ),
+                Guide.commands()
+            )
+        )
+    ]
+);
+
+pub command :: Text ->{IO} Result(Driver.Failure, ()) {
+    ("bash") => Driver.output(posix(true)),
+    ("zsh") => Driver.output(posix(false)),
+    ("powershell") => Driver.output(powershell()),
+    ("fish") => Driver.output(fish()),
+    (_) => Err(Driver.Failure(2, "choose powershell, bash, zsh or fish")),
+}

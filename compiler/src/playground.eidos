@@ -1,0 +1,237 @@
+// An in-memory unit uses the same resolver, checker and interpreter as a
+// file. Keep definitions, never a transcript of expressions with effects.
+use Text.concat;
+use Terminal.{accent, section};
+
+pub program :: Array(Library.Decl) -> Array(Text) -> Text -> Result(Driver.Failure, Resolve.Program) {
+    (lib, definitions, expression) => {
+        text := Text.join("\n", definitions.append(concat(["main :: () => ", expression, "\n;"])));
+        unit := Project.Unit("", "", 0, Source.fromText("<input>", text), []);
+        user := Library.parse(Library.User, [], unit)?;
+        (isolated, base, input) := Resolve.indexed(lib, user)?;
+        Schedule.project(isolated, base, input)
+    },
+}
+
+inspect :: Resolve.Program -> Text -> Result(Driver.Failure, Text) {
+    (input, key) => match (Groups.analyze(input)?) {
+        (Groups.Checked(world, _)) => Inspect.signature(world, key),
+    },
+}
+
+evaluate :: Array(Library.Decl) -> Array(Text) -> Text -> bool -> Array(Text) ->{IO} Result(
+    Driver.Failure,
+    u8
+) {
+    (_, _, "", _, _) => Err(Driver.Failure(2, "expected an expression")),
+    (lib, defs, text, types, args) => {
+        input := program(lib, defs, text)?;
+        (result, status) := match (types) {
+            (true) => Ok((concat([inspect(input, "main")?, "\n"]), 0)),
+            (false) => Interpret.program(input, "main", args),
+        }?;
+        Driver.output(result)?;
+        Ok(status)
+    },
+}
+
+pub eval :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (args) => {
+        (before, rest) := Array.span(s => s != "--", args);
+        (flags, values) := Array.partition(s => startsWith("--", s), before);
+        match (values.at(0), size(values)) {
+            (Some(text), 1) if (isEmpty(flags) || flags == ["--type"]) => evaluate(
+                Library.load()?,
+                [],
+                Text.trim(text),
+                !isEmpty(flags),
+                Array.drop(1, rest)
+            ),
+            (_, _) => Err(
+                Driver.Failure(2, "pass a single quoted expression, optionally with --type")
+            ),
+        }
+    },
+}
+
+help :: Terminal.Style -> Text {
+    (style) => concat(
+        [
+            section(style, "Enter an expression or a command"),
+            Terminal.rows(
+                style,
+                23,
+                [
+                    ("Array.reverse([1,2,3])", "Evaluate an expression"),
+                    (":type println(42)", "Inspect the signature without running"),
+                    (":def twice :: (x) => x + x;", "Keep a function and try twice(21)"),
+                    (":defs", "Show saved definitions"),
+                    (":undo", "Remove the last definition"),
+                    (":reset", "Clear all definitions"),
+                    (":doc Console", "Browse library declarations"),
+                    (":source Array.reverse", "Read a definition"),
+                    (":search ConsoleWrite", "Search names, types and effects"),
+                    (":quit", "End this session")
+                ]
+            ),
+            "\n"
+        ]
+    ),
+}
+
+define :: Array(Library.Decl) -> Array(Text) -> Text ->{IO} Result(Driver.Failure, Array(Text)) {
+    (lib, defs, body) => {
+        unit := Project.Unit("", "", 0, Source.fromText("<definition>", body), []);
+        decls := Library.parse(Library.User, [], unit)?;
+        match (decls.at(0), size(decls)) {
+            (Some(d), 1) if (
+                Tree.form(Library.node(d)) == Tree.Function && Library.key(d) != "main"
+            ) => {
+                next := defs.append(body);
+                key := Library.key(d);
+                signature := inspect(program(lib, next, "()")?, key)?;
+                Driver.output(concat([key, " :: ", signature, "\n"]))?;
+                Ok(next)
+            },
+            (_, _) => Err(
+                Driver.Failure(
+                    1,
+                    "Use one function other than main. Try :def twice :: (x) => x + x;"
+                )
+            ),
+        }
+    },
+}
+
+step :: Terminal.Style -> Array(Library.Decl) -> Array(Text) -> Text ->{IO} Result(
+    Driver.Failure,
+    Array(Text)
+) {
+    (_, _, defs, "") => Ok(defs),
+    (style, lib, defs, line) => {
+        parts := Text.split(" ", line);
+        cmd := parts.at(0) orelse "";
+        words := filter(s => s != "", Array.drop(1, parts));
+        body := Text.trim(Text.join(" ", Array.drop(1, parts)));
+        match (cmd, body) {
+            (":help" | ":h", "") => {
+                Driver.output(help(style))?;
+                Ok(defs)
+            },
+            (":defs", "") => {
+                text := match (isEmpty(defs)) {
+                    (true) => "No definitions yet. Try :def twice :: (x) => x + x;",
+                    (false) => Text.join("\n", map(Terminal.literal, defs)),
+                };
+                Driver.output(concat([text, "\n"]))?;
+                Ok(defs)
+            },
+            (":reset", "") => {
+                Driver.output("Definitions cleared.\n")?;
+                Ok([])
+            },
+            (":undo", "") if (!isEmpty(defs)) => {
+                Driver.output("Last definition removed.\n")?;
+                Ok(Array.take(size(defs) - 1, defs))
+            },
+            (":undo", "") => Err(Driver.Failure(1, "No definitions to remove.")),
+            (":def", _) => define(lib, defs, body),
+            (":doc" | ":search" | ":source", _) => {
+                query := match (cmd) {
+                    (":search") => Explorer.query(style, lib, "search", words),
+                    (":source") => Explorer.query(style, lib, "doc", words.append("--source")),
+                    (_) => Explorer.query(style, lib, "doc", words),
+                }?;
+                Driver.output(concat([query, "\n"]))?;
+                Ok(defs)
+            },
+            (":type", _) => {
+                _ := evaluate(lib, defs, body, true, [])?;
+                Ok(defs)
+            },
+            (_, _) if (startsWith(":", cmd)) => Err(
+                Driver.Failure(1, "Unknown command or extra input. Try :help.")
+            ),
+            (_, _) => {
+                status := evaluate(lib, defs, line, false, [])?;
+                match (status) {
+                    (0) => Ok(defs),
+                    (_) => Err(
+                        Driver.Failure(1, concat(["Expression exited with status ", show(status)]))
+                    ),
+                }
+            },
+        }
+    },
+}
+
+@tailrec
+pub read :: Array(u8) ->{IO} Result(Driver.Failure, Option(Text)) {
+    (bytes) => {
+        data := Option.toResult(
+            Driver.Failure(1, "cannot read standard input"),
+            Console.readBytes(1)
+        )?;
+        match (data.at(0)) {
+            (None) if (isEmpty(bytes)) => Ok(None),
+            (None | Some(10)) => {
+                text := Option.toResult(
+                    Driver.Failure(1, "expected UTF-8 input"),
+                    Text.fromBytes(bytes)
+                )?;
+                Ok(Some(Text.trim(text)))
+            },
+            (Some(_)) if (size(bytes) >= 65536) => Err(
+                Driver.Failure(1, "expression exceeds 65536 bytes")
+            ),
+            (Some(b)) => read(bytes.append(b)),
+        }
+    },
+}
+
+@tailrec
+loop :: Terminal.Style -> Array(Library.Decl) -> Array(Text) -> u8 ->{IO} Result(Driver.Failure, u8) {
+    (style, lib, defs, status) => {
+        match (style.tty) {
+            (true) => Driver.output(accent(style, "  eidos > ")),
+            (false) => Ok(()),
+        }?;
+        match (read([])?) {
+            (None | Some(":quit" | ":q")) => Ok(status),
+            (Some(line)) => match (step(style, lib, defs, line)) {
+                (Ok(next)) => loop(style, lib, next, status),
+                (Err(reason)) => {
+                    _ := Console.errorText(concat([Driver.describe(reason), "\n"]));
+                    code := match (style.tty) {
+                        (true) => status,
+                        (false) => 1,
+                    };
+                    loop(style, lib, defs, code)
+                },
+            },
+        }
+    },
+}
+
+pub repl :: Terminal.Style ->{IO} Result(Driver.Failure, u8) {
+    (style) => {
+        lib := Library.load()?;
+        match (style.tty) {
+            (true) => Driver.output(
+                concat(
+                    [
+                        Terminal.title(style, "Playground"),
+                        Terminal.paragraph(
+                            style,
+                            "    ",
+                            "Try 6 * 7 or :doc Console. Use :help for commands and :quit to exit."
+                        ),
+                        "\n"
+                    ]
+                )
+            ),
+            (false) => Ok(()),
+        }?;
+        loop(style, lib, [], 0)
+    },
+}

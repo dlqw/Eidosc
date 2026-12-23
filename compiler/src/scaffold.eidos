@@ -1,42 +1,25 @@
 use Result.mapError;
 use Text.{concat, startsWith};
 
-pub usage :: Text -> Text {
-    ("new") => "eidosc new PATH [--name NAME] [--bin | --lib]\n",
-    (_) => "eidosc init [PATH] [--name NAME] [--bin | --lib | --entry FILE]\n",
-}
-
-help :: Text -> Text {
-    (cmd) => concat(
-        [
-            usage(cmd),
-            match (cmd) {
-                ("new") => "Create a new project directory, including missing parents.\n",
-                (_) => concat(
-                    [
-                        "Initialize an existing directory (default: current directory).\n",
-                        "Reuse main.eidos or lib.eidos in src/ or the project root.\n",
-                        "  --entry FILE  Adopt an existing relative .eidos file without editing it.\n"
-                    ]
-                ),
-            },
-            "  --name NAME   Override the directory name (ASCII letters, digits, _ and -).\n",
-            "  --bin         Application with src/main.eidos (default for empty projects).\n",
-            "  --lib         Library with src/lib.eidos.\n",
-            "  --            Treat the next argument as a path, even if it begins with -.\n",
-            "Existing projects are never overwritten. No network access is required.\n"
-        ]
-    ),
-}
-
 Kind :: union { Auto, App, Library, Existing(Text) }
 
-Options :: union { Options(path: Option(Text), name: Option(Text), kind: Kind) }
+Options :: union {
+    Options(
+        path: Option(Text),
+        name: Option(Text),
+        kind: Kind,
+        preview: bool,
+        interactive: bool,
+        tests: bool
+    )
+}
 
 @tailrec
 parse :: Text -> Array(Text) -> usize -> Options -> Result(Text, Options) {
     (cmd, args, i, options) => match (args.at(i)) {
-        (None) if (cmd == "new" && options.path == None) => Err("missing project path"),
+        (None) if (cmd == "new" && options.path == None && !options.interactive) => Err(
+            "missing project path"
+        ),
         (None) => Ok(options),
         (Some("--")) => match (args.at(i + 1)) {
             (Some(path)) if (path != "" && size(args) == i + 2 && options.path == None) => Ok(
@@ -44,6 +27,25 @@ parse :: Text -> Array(Text) -> usize -> Options -> Result(Text, Options) {
             ),
             (_) => Err("expected exactly one project path after --"),
         },
+        (Some("--interactive")) if (!options.interactive) => parse(
+            cmd,
+            args,
+            i + 1,
+            options with { interactive = true }
+        ),
+        (Some("--dry-run")) if (!options.preview) => parse(
+            cmd,
+            args,
+            i + 1,
+            options with { preview = true }
+        ),
+        (Some("--dry-run" | "--interactive")) => Err("duplicate project option"),
+        (Some("--with-tests")) if (cmd == "new" && !options.tests) => parse(
+            cmd,
+            args,
+            i + 1,
+            options with { tests = true }
+        ),
         (Some("--name")) if (options.name != None) => Err("duplicate --name"),
         (Some("--name")) => match (args.at(i + 1)) {
             (Some(name)) if (!startsWith("--", name) && Manifest.validName(name)) => parse(
@@ -81,6 +83,34 @@ template :: Kind -> (Text, Option(Text)) {
     (_) => (
         "src/main.eidos",
         Some("main :: () {\n    _ := Console.writeText(\"Hello, World!\\n\");\n}\n")
+    ),
+}
+
+tested :: Kind -> (Text, Option(Text)) {
+    (Library) => (
+        "src/lib.eidos",
+        Some(
+            concat(
+                [
+                    "pub add :: i32 -> i32 -> i32 { (x, y) => x + y }\n\n",
+                    "test_add :: () => add(20, 22) == 42;\n\n",
+                    "test_zero :: () => add(7, 0) == 7;\n"
+                ]
+            )
+        )
+    ),
+    (_) => (
+        "src/main.eidos",
+        Some(
+            concat(
+                [
+                    "greeting :: (name) => Text.concat([\"Hello, \", name, \"!\\n\"]);\n\n",
+                    "main :: () {\n    _ := Console.writeText(greeting(\"World\"));\n}\n\n",
+                    "test_greeting :: () => greeting(\"Eidos\") == \"Hello, Eidos!\\n\";\n\n",
+                    "test_world :: () => greeting(\"World\") == \"Hello, World!\\n\";\n"
+                ]
+            )
+        )
     ),
 }
 
@@ -148,8 +178,10 @@ entry :: Location.Root -> Kind ->{IO} Result(Text, (Text, Option(Text))) {
     },
 }
 
-create :: Text -> Options ->{IO} Result(Text, Text) {
-    (cmd, Options(input, override, kind)) => {
+Plan :: union { Plan(root: Location.Root, name: Text, file: Text, source: Option(Text)) }
+
+prepare :: Text -> Options ->{IO} Result(Text, Plan) {
+    (cmd, Options(input, override, kind, _, _, tests)) => {
         here := Location.current()?;
         root := Location.child(here, input orelse ".")?;
         path := Location.path(root);
@@ -169,7 +201,10 @@ create :: Text -> Options ->{IO} Result(Text, Text) {
                     path,
                     "destination already exists; use eidosc init for an existing directory"
                 )?;
-                Ok(template(kind))
+                match (tests) {
+                    (true) => Ok(tested(kind)),
+                    (false) => Ok(template(kind)),
+                }
             },
             (_) => {
                 _ := ScaffoldFiles.directory(here, path)?;
@@ -184,28 +219,236 @@ create :: Text -> Options ->{IO} Result(Text, Text) {
                 entry(root, kind)
             },
         }?;
-        manifest := Manifest.renderPackage(name, file);
-        ScaffoldFiles.install(root, cmd == "new", file, source, manifest)?;
-        action := match (cmd) {
-            ("new") => "Created",
-            (_) => "Initialized"
-        };
-        Ok(concat([action, " package ", name, " in ", path, "\nEntry: ", file, "\n"]))
+        Ok(Plan(root, name, file, source))
     },
 }
 
-pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
-    (args) => {
-        cmd := args.at(0) orelse "";
-        match (size(args), args.at(1)) {
-            (2, Some("-h" | "--help")) => Driver.output(help(cmd)),
-            (_, _) => {
-                options := mapError(
-                    e => Driver.Failure(2, concat([e, "\nusage: ", Text.trim(usage(cmd))])),
-                    parse(cmd, args, 1, Options(None, None, Auto))
+// Read one line at a time so a cancelled prompt cannot consume commands
+// intended for the parent shell. Never publish anything before confirmation.
+@tailrec
+readLine :: Array(u8) ->{IO} Result(Text, Text) {
+    (bytes) if (size(bytes) >= 4096) => Err("answer too long"),
+    (bytes) => {
+        part := Option.toResult("cannot read standard input", Console.readBytes(1))?;
+        match (part.at(0)) {
+            (None) => Err("input closed before confirmation"),
+            (Some(10)) => Ok(
+                Text.trim(Option.toResult("expected UTF-8 input", Text.fromBytes(bytes))?)
+            ),
+            (Some(b)) => readLine(bytes.append(b)),
+        }
+    },
+}
+
+prompt :: Terminal.Style -> Text ->{IO} Result(Text, Text) {
+    (style, question) => {
+        mapError(
+            Driver.describe,
+            Driver.output(concat(["  ", Terminal.accent(style, question), "  "]))
+        )?;
+        readLine([])
+    },
+}
+
+@tailrec
+chooseKind :: Terminal.Style -> Text -> bool ->{IO} Result(Text, (Kind, bool)) {
+    (style, cmd, tests) => {
+        label := match (cmd, tests) {
+            ("new", false) => "Template  [1] Application   2 Library\n            3 Application + tests   4 Library + tests\n  Choice",
+            ("new", true) => "Template with tests  [1] Application   2 Library",
+            (_, _) => "Template  [Enter] Detect existing   1 Application   2 Library",
+        };
+        match (Unicode.toLower(prompt(style, label)?)) {
+            ("") if (cmd == "init") => Ok((Auto, false)),
+            ("" | "1" | "bin" | "app") => Ok((App, tests)),
+            ("2" | "lib" | "library") => Ok((Library, tests)),
+            ("3") if (cmd == "new" && !tests) => Ok((App, true)),
+            ("4") if (cmd == "new" && !tests) => Ok((Library, true)),
+            (_) => {
+                mapError(
+                    Driver.describe,
+                    Driver.output("  Choose a listed number or press Enter for the default.\n")
                 )?;
-                Driver.output(mapError(Driver.Failure(1), create(cmd, options))?)
+                chooseKind(style, cmd, tests)
             },
         }
+    },
+}
+
+@tailrec
+chooseName :: Terminal.Style -> Text ->{IO} Result(Text, Text) {
+    (style, fallback) => {
+        label := match (Manifest.validName(fallback)) {
+            (true) => concat(["Package name  [", fallback, "]"]),
+            (false) => "Package name",
+        };
+        match (prompt(style, label)?) {
+            ("") if (Manifest.validName(fallback)) => Ok(fallback),
+            (s) if (Manifest.validName(s)) => Ok(s),
+            (_) => {
+                mapError(Driver.describe, Driver.output("  Use letters A-Z, digits, _ or -.\n"))?;
+                chooseName(style, fallback)
+            },
+        }
+    },
+}
+
+wizard :: Terminal.Style -> Text -> Options ->{IO} Result(Text, Options) {
+    (style, cmd, options) => {
+        mapError(Driver.describe, Driver.output(Terminal.title(style, "Project setup\n")))?;
+        path := match (options.path, cmd) {
+            (Some(s), _) => Ok(s),
+            (_, "init") => Ok("."),
+            (_, _) => match (prompt(style, "Project folder  [hello]")?) {
+                ("") => Ok("hello"),
+                (s) => Ok(s),
+            },
+        }?;
+        here := Location.current()?;
+        name := match (options.name) {
+            (Some(s)) => Ok(s),
+            (None) => chooseName(style, Location.name(here, Location.join(here, path)?)?),
+        }?;
+        (kind, tests) := match (options.kind) {
+            (Auto) => chooseKind(style, cmd, options.tests),
+            (k) => Ok((k, options.tests)),
+        }?;
+        Ok(options with { path = Some(path), name = Some(name), kind = kind, tests = tests })
+    },
+}
+
+preview :: Terminal.Style -> Plan -> bool -> Text {
+    (style, Plan(root, name, file, source), tests) => concat(
+        [
+            Terminal.section(style, concat(["Preview  /  ", name])),
+            "    ",
+            Terminal.literal(Location.path(root)),
+            "\n",
+            "    +  Eidos.toml\n    +  Eidos.lock\n    ",
+            match (source) {
+                (Some(_)) => "+  ",
+                (None) => "=  ",
+            },
+            Terminal.literal(file),
+            match (source, tests) {
+                (Some(_), true) => "  (includes two tests)\n",
+                (Some(_), false) => "\n",
+                (None, _) => "  (kept unchanged)\n",
+            },
+            "\n"
+        ]
+    ),
+}
+
+argument :: Location.Root -> Text -> Text {
+    (Location.Root(style, _), input) => {
+        path := match (startsWith("-", input)) {
+            (true) => concat(["./", input]),
+            (false) => input,
+        };
+        match {
+            (_) if (
+                Array.all(
+                    s => s == "." || s == ".." || Manifest.validName(s),
+                    Text.split("/", path)
+                )
+            ) => path,
+            (Path.Windows) => concat(["'", Text.replace("'", "''", path), "'"]),
+            (_) => concat(["'", Text.replace("'", "'\\''", path), "'"]),
+        }(style)
+    },
+}
+
+finish :: Terminal.Style -> Text -> Options -> Plan ->{IO} Result(Text, Text) {
+    (style, cmd, options, Plan(root, name, file, source)) => {
+        ScaffoldFiles.install(root, cmd == "new", file, source, Manifest.renderPackage(name, file))?;
+        action := match (cmd) {
+            ("new") => "Created",
+            (_) => "Initialized",
+        };
+        path := argument(root, options.path orelse ".");
+        app := Option.isSome(source) && file == "src/main.eidos";
+        next := match (app) {
+            (true) => concat(["eidosc interpret ", path]),
+            (false) => concat(["eidosc fmt ", path, " --check"]),
+        };
+        Ok(
+            concat(
+                [
+                    Terminal.paint(style, "1;32", concat([action, " package ", name])),
+                    " in ",
+                    Terminal.literal(Location.path(root)),
+                    "\nEntry: ",
+                    Terminal.literal(file),
+                    match (source) {
+                        (None) => "  (kept unchanged)",
+                        (_) => "",
+                    },
+                    "\n",
+                    Terminal.section(style, "Next steps"),
+                    "    ",
+                    Terminal.accent(style, Terminal.literal(concat(["eidosc check ", path]))),
+                    "\n",
+                    "    ",
+                    Terminal.accent(style, Terminal.literal(next)),
+                    "\n",
+                    match (options.tests) {
+                        (true) => concat(
+                            [
+                                "    ",
+                                Terminal.accent(
+                                    style,
+                                    Terminal.literal(concat(["eidosc test ", path]))
+                                ),
+                                "\n"
+                            ]
+                        ),
+                        (false) => "",
+                    },
+                    match (app) {
+                        (true) => Terminal.paragraph(
+                            style,
+                            "    ",
+                            "In VS Code, open src/main.eidos and press F12 on Console."
+                        ),
+                        (false) => "",
+                    }
+                ]
+            )
+        )
+    },
+}
+
+create :: Terminal.Style -> Text -> Options ->{IO} Result(Text, Text) {
+    (style, cmd, parsed) => {
+        options := match (parsed.interactive) {
+            (true) => wizard(style, cmd, parsed),
+            (false) => Ok(parsed),
+        }?;
+        plan := prepare(cmd, options)?;
+        match {
+            (_) if (options.preview) => Ok(
+                concat([preview(style, plan, options.tests), "  No files written.\n"])
+            ),
+            (_) if (options.interactive) => {
+                mapError(Driver.describe, Driver.output(preview(style, plan, options.tests)))?;
+                match (Unicode.toLower(prompt(style, "Create these files?  [y/N]")?)) {
+                    ("yes" | "y") => finish(style, cmd, options, plan),
+                    (_) => Ok("  Cancelled. No files written.\n"),
+                }
+            },
+            (_) => finish(style, cmd, options, plan),
+        }(())
+    },
+}
+
+pub command :: Terminal.Style -> Array(Text) -> bool ->{IO} Result(Driver.Failure, ()) {
+    (style, args, interactive) => {
+        cmd := args.at(0) orelse "";
+        options := mapError(
+            Driver.Failure(2),
+            parse(cmd, args, 1, Options(None, None, Auto, false, interactive, false))
+        )?;
+        Driver.output(mapError(Driver.Failure(1), create(style, cmd, options))?)
     },
 }

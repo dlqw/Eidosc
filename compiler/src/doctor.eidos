@@ -1,0 +1,99 @@
+use Text.concat;
+use Terminal.{accent, literal, paint, section};
+
+// Exercise the same loaders used by check, LSP and native linking. Report
+// independent failures together, even if a library is missing altogether.
+library :: () ->{IO} Result(Driver.Failure, Text) {
+    () => {
+        declarations := Library.load()?;
+        match (Array.find(d => Library.key(d) == "Console.writeText", declarations)) {
+            (Some(Library.Decl(Library.Standard, Project.Unit(_, _, _, src, _), _, _))) => Ok(
+                concat(["Console.writeText  /  ", src.path])
+            ),
+            (_) => Err(Driver.Failure(1, "Missing Console.writeText in the standard library")),
+        }
+    },
+}
+
+runtime :: Text ->{IO} Result(Driver.Failure, Text) {
+    (root) => {
+        bundle := Targets.load(root)?;
+        target := Targets.host(bundle)?;
+        _ := Targets.object(bundle, target, true)?;
+        Ok(concat([Targets.triple(target), "  /  verified standalone object"]))
+    },
+}
+
+report :: Terminal.Style -> Text -> Text -> Text -> Result(Driver.Failure, Text) -> Text {
+    (style, label, root, variable, result) => concat(
+        [
+            section(style, label),
+            "    ",
+            accent(style, variable),
+            "  ",
+            literal(root),
+            "\n",
+            match (result) {
+                (Ok(detail)) => concat(
+                    ["    ", paint(style, "1;32", "OK"), "    ", literal(detail), "\n"]
+                ),
+                (Err(reason)) => concat(
+                    [
+                        "    ",
+                        paint(style, "1;31", "FAIL"),
+                        "  ",
+                        literal(Driver.describe(reason)),
+                        "\n",
+                        Terminal.paragraph(
+                            style,
+                            "    ",
+                            concat(["Set ", variable, " to the root of a matching unpacked SDK."])
+                        )
+                    ]
+                ),
+            }
+        ]
+    ),
+}
+
+pub command :: Terminal.Style ->{IO} Result(Driver.Failure, u8) {
+    (style) => {
+        here := Result.mapError(Driver.Failure(1), Location.current())?;
+        sys := Targets.setting("EIDOS_SYSROOT", ".")?;
+        rt := Targets.setting("EIDOS_RUNTIME_ROOT", ".")?;
+        sources := library();
+        object := runtime(rt);
+        Driver.output(
+            concat(
+                [
+                    Terminal.title(style, concat([Guide.version(), "   /   SDK checks"])),
+                    report(
+                        style,
+                        "Library",
+                        Result.unwrapOr(sys, Location.join(here, sys)),
+                        "EIDOS_SYSROOT",
+                        sources
+                    ),
+                    report(
+                        style,
+                        "Native runtime",
+                        Result.unwrapOr(rt, Location.join(here, rt)),
+                        "EIDOS_RUNTIME_ROOT",
+                        object
+                    ),
+                    section(style, "VS Code"),
+                    Terminal.paragraph(
+                        style,
+                        "    ",
+                        "Open an Eidos file and compare the library path in the status bar. Use Eidos: Select Toolchain to change it."
+                    ),
+                    "\n"
+                ]
+            )
+        )?;
+        match (Result.isErr(sources) || Result.isErr(object)) {
+            (true) => Ok(1),
+            (false) => Ok(0),
+        }
+    },
+}

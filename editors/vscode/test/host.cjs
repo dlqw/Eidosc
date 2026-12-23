@@ -13,6 +13,9 @@ exports.run = async function () {
     const folder = fs.mkdtempSync(path.join(process.env.TEMP || require('node:os').tmpdir(), 'eidos-host-'))
     const file = path.join(folder, 'scratch.eidos')
     const library = path.join(folder, 'library.eidos')
+    const project = path.join(folder, 'helloworld')
+    const sdk = path.join(extension.extensionPath, 'dist', 'sdk')
+    const exe = path.join(sdk, 'bin', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
     fs.writeFileSync(library, 'main :: () => (Array.get(Array.reverse([42]), 0), Some(42));')
     fs.writeFileSync(file, '// 中文 🌙\r\ninc :: (x) => x + 1;\r\nmain :: () {inc(41)}')
     try {
@@ -29,18 +32,22 @@ exports.run = async function () {
         )
         const defs = await execute('vscode.executeDefinitionProvider', uri, at)
         assert.equal(defs[0].range.start.line, 1)
+        execFileSync(exe, ['new', project, '--with-tests'], { cwd: folder, windowsHide: true })
+        const hello = await vs.workspace.openTextDocument(path.join(project, 'src', 'main.eidos'))
         const example = await vs.workspace.openTextDocument(library)
-        for (const [word, source] of [
-            ['reverse', 'stdlib/array.eidos'],
-            ['get', 'src/builtins.txt'],
-            ['Some', 'src/prelude.eidos'],
+        for (const [document, word, source] of [
+            [hello, 'Console', 'stdlib/system.eidos'],
+            [hello, 'writeText', 'stdlib/system.eidos'],
+            [example, 'reverse', 'stdlib/array.eidos'],
+            [example, 'get', 'src/builtins.txt'],
+            [example, 'Some', 'src/prelude.eidos'],
         ]) {
-            const pos = example.positionAt(example.getText().indexOf(word) + 1)
-            const locations = await execute('vscode.executeDefinitionProvider', example.uri, pos)
+            const pos = document.positionAt(document.getText().indexOf(word) + 1)
+            const locations = await execute('vscode.executeDefinitionProvider', document.uri, pos)
             assert.equal(locations.length, 1, word)
             const { uri: target, range } = locations[0]
             assert.equal(target.scheme, 'file')
-            const expected = path.join(extension.extensionPath, 'dist', 'sdk', source)
+            const expected = path.join(process.env.EIDOS_TEST_LIBRARY || sdk, source)
             assert.equal(fs.realpathSync.native(target.fsPath), fs.realpathSync.native(expected))
             const line = fs.readFileSync(expected, 'utf8').split(/\r?\n/)[range.start.line]
             assert.equal(line.slice(range.start.character, range.end.character), word)
@@ -70,15 +77,17 @@ exports.run = async function () {
         assert(hints.length)
         const rename = await execute('vscode.executeDocumentRenameProvider', uri, at, 'increment')
         assert.equal(rename.get(uri).length, 2)
-        const checked = new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(Error('Check task did not finish')), 15000)
-            const listener = vs.tasks.onDidEndTaskProcess((event) => {
-                if (event.execution.task.source !== 'Eidos') return
-                clearTimeout(timer)
-                listener.dispose()
-                resolve(event.exitCode)
+        const taskResult = () =>
+            new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(Error('Eidos task did not finish')), 25000)
+                const listener = vs.tasks.onDidEndTaskProcess((event) => {
+                    if (event.execution.task.source !== 'Eidos') return
+                    clearTimeout(timer)
+                    listener.dispose()
+                    resolve(event.exitCode)
+                })
             })
-        })
+        const checked = taskResult()
         await execute('eidos.check')
         assert.equal(await checked, 0)
         await vs.window.showTextDocument(doc)
@@ -113,7 +122,6 @@ exports.run = async function () {
         // then pass the default expansion through the bundled Eidos parser.
         const root = extension.extensionPath
         const snippets = JSON.parse(fs.readFileSync(path.join(root, 'snippets.json'), 'utf8'))
-        const exe = path.join(root, 'dist', 'sdk', 'bin', process.platform === 'win32' ? 'eidosc.exe' : 'eidosc')
         const template = path.join(folder, 'template.eidos')
         try {
             for (const snippet of Object.values(snippets)) {
@@ -131,9 +139,38 @@ exports.run = async function () {
         } finally {
             if (fs.existsSync(template)) fs.unlinkSync(template)
         }
-        console.log('Eidos extension host checks passed')
         await execute('workbench.action.revertAndCloseActiveEditor')
+        await vs.window.showTextDocument(hello)
+        const tested = taskResult()
+        await execute('eidos.test')
+        assert.equal(await tested, 0)
+        for (const [name, source] of [
+            ['Console.writeText', 'stdlib/system.eidos'],
+            ['Array.get', 'src/builtins.txt'],
+            ['Some', 'src/prelude.eidos'],
+        ]) {
+            const location = await execute('eidos.library', name)
+            assert(location, name)
+            const expected = path.join(process.env.EIDOS_TEST_LIBRARY || sdk, source)
+            assert.equal(fs.realpathSync.native(location.uri.fsPath), fs.realpathSync.native(expected))
+            const opened = vs.window.activeTextEditor
+            assert.equal(opened.document.getText(opened.selection), name.split('.').pop())
+        }
+        for (const [command, name] of [
+            ['eidos.repl', 'Eidos Playground'],
+            ['eidos.learn', 'Learn Eidos'],
+        ]) {
+            await execute(command)
+            await waitFor(() => vs.window.terminals.some((t) => t.name === name))
+            const terminal = vs.window.terminals.find((t) => t.name === name)
+            assert(await terminal.processId)
+            terminal.sendText(':quit')
+            await waitFor(() => terminal.exitStatus !== undefined)
+            assert.equal(terminal.exitStatus.code, 0)
+        }
+        console.log('Eidos extension host checks passed')
     } finally {
+        fs.rmSync(project, { recursive: true, force: true })
         fs.unlinkSync(library)
         fs.unlinkSync(file)
         fs.rmdirSync(folder)
