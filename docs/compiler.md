@@ -219,7 +219,6 @@ eidosc build examples/updates.eidos --offline --no-cache --emit llvm --memory-re
 ```powershell
 $env:EIDOS_SYSROOT = (Get-Location).Path
 python scripts/bootstrap/test_maintenance.py $compiler -v
-python -B scripts/bootstrap/test_cli.py $compiler -v
 python scripts/bootstrap/test_native.py $compiler $env:EIDOS_RUNTIME_ROOT -v
 python scripts/bootstrap/test_runtime.py $compiler -v
 python scripts/bootstrap/test_fields.py $compiler
@@ -455,6 +454,7 @@ let unit = program.compile_llvm(Some("main"), None)?;
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_cli.py $compiler -v
 python -B scripts/bootstrap/test_scaffold.py $compiler -v
 python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v
