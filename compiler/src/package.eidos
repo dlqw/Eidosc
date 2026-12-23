@@ -117,9 +117,7 @@ pub command :: Array(Text) ->{IO} Result(Driver.Failure, ()) {
                 path := Result.mapError(Driver.Failure(1), package(project, output))?;
                 Driver.output(Text.concat([path, "\n"]))
             },
-            (_, _) => Err(
-                Driver.Failure(2, "usage: eidosc package PROJECT -o REGISTRY_DIRECTORY [--offline]")
-            ),
+            (_, _) => Err(Driver.Failure(2, "expected a project and -o DIRECTORY")),
         }(size(rest), rest.at(1))
     },
 }

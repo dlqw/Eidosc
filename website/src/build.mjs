@@ -510,7 +510,7 @@ function article(id, manual) {
         continue
       }
       if (
-        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|CONTRIBUTING\.md|tasklist\.md)$)/.test(
+        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|CONTRIBUTING\.md|tasklist\.md|editors\/vscode\/README\.md)$)/.test(
           src,
         )
       )

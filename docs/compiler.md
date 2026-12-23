@@ -1,8 +1,18 @@
-# 如何使用 eidosc 1.4.1
+# 如何使用 eidosc 1.5.0
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
 ## 我们怎样使用独立工具包
+
+我们先解压适用于本机的工具包，然后在解压目录中打开 PowerShell 并运行 `& .\Enable-Eidos.ps1`。这个脚本会为当前会话选择工具包，并且会运行 `eidosc doctor`。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 `Get-Command eidosc -All` 检查命令的查找顺序。第一项应当指向当前工具包中的 `bin\eidosc.exe`。
+
+如果我们使用 Linux，就会在解压目录中运行下面的命令。我们启用了工具包后，就可以在当前终端中切换到项目目录，再运行 `eidosc help` 或 `eidosc learn`。即使我们还没有安装 LLVM，解释器也能运行这些练习。
+
+```sh
+export EIDOS_SYSROOT="$PWD" EIDOS_RUNTIME_ROOT="$PWD"
+export PATH="$PWD/bin:$PATH"
+eidosc doctor
+```
 
 我们可以在解压后的工具包根目录中运行下面的命令。编译器会先检查工具包中的编译器源码，再使用清单中的本机运行时对象构建应用程序。因为工具包只包含独立运行时，所以我们在构建应用程序时需要指定 `--standalone`。我们可以把[示例源码](../examples/readings.eidos)放在工具包外面，并且将命令中的路径换成它的实际位置。
 
@@ -20,6 +30,65 @@
 
 这个示例会输出 `(42, [3, 7], [42, 43, 44])`。构建程序时，系统需要提供 LLVM 的 `opt` 和 `llc`。Linux 需要提供 `ld.lld`，Windows 需要提供 `lld-link` 和 Windows SDK 的系统导入库。
 
+## 我们怎样查看命令帮助
+
+我们运行 `eidosc` 时，编译器会根据当前目录中是否存在 `Eidos.toml` 来选择示例。
+
+| 我们将要完成的操作 | 我们将会使用的命令 |
+| --- | --- |
+| 我们将会查看所有命令。 | `eidosc --help` |
+| 我们将会查看构建选项和示例。 | `eidosc help build` 或 `eidosc build -h` |
+| 我们将会预览新库的文件。 | `eidosc new math --lib --dry-run` |
+| 我们将会检查标准库和本机的运行时对象。 | `eidosc doctor` |
+| 我们将会检查当前目录中的项目。 | `eidosc check` |
+| 我们将会用解释器运行这个项目。 | `eidosc interpret` |
+
+我们会用 `eidosc check . --offline` 离线检查当前项目。至于 `run`、`interpret` 和 `eval`，编译器会把 `--` 后面的参数原样传给程序。我们拼错了命令或选项时，编译器会在能够确定候选项时给出修改建议，并且会返回退出码 2。
+
+接下来，我们可以用 `eidosc doctor` 核对标准库和运行时的路径。只要其中一项检查失败，编译器就会返回退出码 1。该命令不会运行项目中的代码，也不会检查外部的 LLVM 工具。
+
+说到终端的显示方式，编译器会分别检测标准输出和标准错误，并且会根据终端的宽度调整说明文字的布局。我们也可以用 `COLUMNS` 指定宽度。在自动模式下，如果我们重定向了输出、设置了非空的 `NO_COLOR`，或者把 `TERM` 设为了 `dumb`，编译器就会停用相应输出中的颜色。我们还可以在命令之前指定 `--color=always` 或 `--color=never`。这些选项不会改变程序的输出、语言服务器的消息和增量检查的 JSON 响应。
+
+最后，我们可以用 `eidosc completions` 为 PowerShell、Bash、Zsh 或 Fish 生成补全脚本。我们会在没有同名文件的目录中运行下面的第一条命令，检查生成的脚本后，再运行第二条命令。PowerShell 将只会在当前会话中加载补全功能。
+
+```powershell
+eidosc completions powershell > eidosc-completion.ps1
+. ./eidosc-completion.ps1
+```
+
+## 我们怎样在终端中练习 Eidos
+
+我们可以先运行 `eidosc learn`，也可以用 `eidosc learn --list` 选择一个主题。比如，我们运行 `eidosc learn options` 后，练习会要求我们取出数组 `x` 的第一个元素，并且在数组为空时返回零。我们输入 `7` 后，解释器会指出空数组这个反例。接下来，我们可以输入 `:hint` 查看提示，或者输入 `:doc Array.get` 阅读签名。我们输入 `Array.get(x, 0) orelse 0` 后，解释器会用三组输入验证答案。我们还可以用 `:solution` 查看参考答案，用 `:skip` 跳过当前练习，或者用 `:quit` 退出。
+
+如果我们只想验证一个表达式，就可以在 PowerShell 或 Bash 中运行 `eidosc eval '6 * 7'`。至于 `eidosc eval --type 'println(42)'`，编译器只会显示入口函数的类型和效果，并且不会执行这个调用。因为解释器可以访问本机资源，所以我们只应当运行可信的代码。
+
+我们运行 `eidosc repl` 后，可以按顺序输入下面的内容。解释器会在当前会话中保留函数定义。一次求值失败后，解释器仍然会接受下一行输入，并且不会重新执行之前的表达式。
+
+```text
+:def twice :: (x) => x + x;
+twice(21)
+:type println(42)
+:search ConsoleWrite
+:source Console.writeText
+:defs
+:undo
+:quit
+```
+
+我们可以用 `:reset` 清空定义。每个表达式或定义都需要写在一行内。脚本通过管道传入多行内容时，解释器会关闭提示符。如果其中任何一行失败了，解释器就会在会话结束时返回退出码 1。
+
+### 我们怎样查询标准库并读取诊断
+
+我们会先用 `eidosc search Text ConsoleWrite` 查找同时匹配两个词的名称和签名。接下来，我们会用 `eidosc doc Console` 查看模块成员，再用 `eidosc doc Console.writeText --source` 阅读当前 SDK 中的[函数实现](../stdlib/system.eidos)。如果我们正在使用 VS Code，就可以运行 `Eidos: Search Standard Library…`。我们按回车键后，编辑器会打开选中的定义。
+
+| 命令 | 工具将会收到的数据 |
+| --- | --- |
+| `eidosc search --json` | 编译器会返回完整的声明列表。每个条目都会包含名称、类别、签名、路径和定位范围。行号和 UTF-16 列号都会从零开始。 |
+| `eidosc doc Array.reverse --source --json` | 编译器还会在 `source` 中返回声明的源代码。 |
+| `eidosc check . --json` | 编译器会输出含有 `ok` 和 `diagnostics` 的单行 JSON。源码诊断会把 UTF-8 字节范围记录在 `startByte` 和 `endByte` 中。范围会包含起点并且排除终点。 |
+
+检查成功时，编译器会返回退出码 0，并且会列出警告。检查失败时，编译器会返回退出码 1，并且会报告遇到的第一个错误。我们可以把 `--json` 与 `--locked` 或 `--offline` 一起使用。如果我们要收集耗时或进行增量检查，就需要另行使用 `--timings` 或 `--incremental`。
+
 ## 我们怎样用 Eidos 重建编译器
 
 我们使用 1.3.1 工具包时，需要先在 Windows x64 上运行[隔离自举脚本](../scripts/bootstrap/selfhost.py)。我们将把 `$sdk` 设为已解压的工具包目录，再把 `$out` 设为尚未创建的输出目录。脚本会先用旧标准库构建过渡编译器。随后，过渡编译器会读取 1.4.0 的内建表和标准库，并且会为各个目标重新构建运行时。如果我们已经使用了 1.4.0 工具包，就可以直接执行后面的重建命令。
@@ -31,7 +100,7 @@ python -B scripts/bootstrap/selfhost.py --sdk $sdk $out
 
 如果我们已经取得了独立的 Eidos 编译器，就可以从源码构建对应目标的运行时，再用新对象链接[下一代编译器](../compiler/Eidos.toml)。我们可以在工具包的根目录中运行 `bin/eidosc`。如果我们要在其他目录中使用编译器，就要把 `EIDOS_SYSROOT` 和 `EIDOS_RUNTIME_ROOT` 都设为工具包根目录的绝对路径。编译器会从 `EIDOS_SYSROOT` 读取标准库、LLVM 片段和 Rust 运行时源码。工具包已经包含了 `--emit rust` 所需的源码模板。如果我们要执行生成的 Rust 程序，我们还需要安装 `rustc`。
 
-我们在 Windows x64 上重建[运行时](../runtime/native/win64/Eidos.toml)和编译器时，会先把 `$seed` 设为独立编译器的完整路径，再把 `$out` 设为新的输出目录。下面的命令会在源码仓库的根目录中执行。系统的搜索路径中需要有 `opt`、`llc` 和 `lld-link`，并且 `LIB` 需要包含 Windows SDK 的系统导入库目录。
+我们在 Windows x64 上重建[运行时](../runtime/native/win64/Eidos.toml)和编译器时，会先把 `$seed` 设为独立编译器的完整路径，再把 `$out` 设为新的输出目录。因为旧版运行时没有提供[终端查询函数](../runtime/native/host.eidos)，所以我们会先重建运行时对象，再用它链接编译器。下面的命令会在源码仓库的根目录中执行。系统的搜索路径中需要有 `opt`、`llc` 和 `lld-link`，并且 `LIB` 需要包含 Windows SDK 的系统导入库目录。
 
 ```powershell
 New-Item -ItemType Directory -Path $out
@@ -385,6 +454,7 @@ let unit = program.compile_llvm(Some("main"), None)?;
 $env:EIDOS_SYSROOT = (Get-Location).Path
 & $compiler check compiler --offline --locked
 python -B scripts/bootstrap/test_maintenance.py $compiler
+python -B scripts/bootstrap/test_cli.py $compiler -v
 python -B scripts/bootstrap/test_scaffold.py $compiler -v
 python -B scripts/bootstrap/test_effects_14.py $compiler -v
 python -B scripts/bootstrap/test_short_names.py $compiler -v

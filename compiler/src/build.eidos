@@ -4,7 +4,7 @@ use Text.{byteLength, concat, slice};
 Options :: union { Options(Text, Dict.Map(Text, Text), Array(Text), Array(Text)) }
 
 // The parser and help share one list. An empty operand denotes a switch.
-spec :: () -> Array((Text, Text)) {
+pub spec :: () -> Array((Text, Text)) {
     () => [
         ("--backend", "llvm|rust"),
         ("--standalone", ""),
@@ -42,26 +42,8 @@ accepts :: Text -> bool -> bool {
     ),
 }
 
-pub usage :: () -> Text {
-    () => concat(
-        [
-            "eidosc build|run|emit PROJECT",
-            concat(
-                map(
-                    match {
-                        ((flag, "")) => concat([" [", flag, "]"]),
-                        ((flag, arg)) => concat([" [", flag, " ", arg, "]"]),
-                    },
-                    spec()
-                )
-            ),
-            " [-- ARGS...]\n"
-        ]
-    ),
-}
-
 bad :: Text -> Driver.Failure {
-    (s) => Driver.Failure(2, concat([s, "\nusage: ", Text.trim(usage())])),
+    (s) => Driver.Failure(2, s),
 }
 
 @tailrec

@@ -11,7 +11,7 @@ pub Message :: union {
 }
 
 pub capabilities :: () -> Text {
-    () => "{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"1.4.1\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true},\"documentFormattingProvider\":true}}"
+    () => "{\"serverInfo\":{\"name\":\"eidosc\",\"version\":\"1.5.0\"},\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\")\"]},\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[\"namespace\",\"function\",\"method\",\"enum\",\"enumMember\",\"interface\",\"variable\",\"type\",\"macro\"],\"tokenModifiers\":[\"declaration\"]}},\"inlayHintProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.eidos\"]},\"experimental\":{\"eidosSyntaxTree\":true,\"eidosLibraryDefinitions\":true,\"eidosLibrarySymbols\":true},\"documentFormattingProvider\":true}}"
 }
 
 pub supports :: Text -> bool {
@@ -28,6 +28,7 @@ pub supports :: Text -> bool {
     ("textDocument/codeAction") => true,
     ("textDocument/formatting") => true,
     ("eidos/syntaxTree") => true,
+    ("eidos/librarySymbols") => true,
     (_) => false,
 }
 

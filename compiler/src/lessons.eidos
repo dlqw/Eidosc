@@ -1,0 +1,257 @@
+// A lesson specifies a pure function, not an expected spelling. Check the
+// learner's expression on unseen inputs as well as the displayed example.
+use Text.concat;
+use Terminal.{accent, paragraph, section};
+
+Lesson :: union {
+    Lesson(
+        id: Text,
+        title: Text,
+        signature: Text,
+        goal: Text,
+        hint: Text,
+        solution: Text,
+        examples: Array((Text, Text))
+    )
+}
+
+lessons :: () => [
+    Lesson(
+        "numbers",
+        "Expressions",
+        "i32 -> i32",
+        "Double x. Enter only the expression that belongs after the arrow.",
+        "Both addition and multiplication work. Use x on the right side of the arrow.",
+        "x * 2",
+        [("21", "42"), ("3", "6"), ("0", "0")]
+    ),
+    Lesson(
+        "arrays",
+        "Arrays",
+        "Array(i32) -> Array(i32)",
+        "Reverse the order of the numbers in x.",
+        "Try :doc Array.reverse to see its parameter and result.",
+        "Array.reverse(x)",
+        [("[2, 3, 5]", "[5, 3, 2]"), ("[]", "[]"), ("[1, 1, 2]", "[2, 1, 1]")]
+    ),
+    Lesson(
+        "map",
+        "Functions as arguments",
+        "Array(i32) -> Array(i32)",
+        "Square every number in x. Keep the original order.",
+        "map takes a function and an array. The function n => n + 1 would increment each element.",
+        "map(n => n * n, x)",
+        [("[2, 3]", "[4, 9]"), ("[0, 1, 5]", "[0, 1, 25]"), ("[]", "[]")]
+    ),
+    Lesson(
+        "options",
+        "Missing values",
+        "Array(i32) -> i32",
+        "Return the first element of x, or 0 if the array is empty.",
+        "Array.get(x, 0) returns Option(i32). Use orelse to supply a fallback.",
+        "Array.get(x, 0) orelse 0",
+        [("[7, 9]", "7"), ("[]", "0"), ("[11]", "11")]
+    ),
+    Lesson(
+        "text",
+        "Unicode text",
+        "Text -> usize",
+        "Count Unicode scalars in x. One scalar may take several UTF-8 bytes.",
+        "Compare :doc Text.scalarCount with :doc Text.byteLength.",
+        "Text.scalarCount(x)",
+        [("\"eidos\"", "5"), ("\"月🌙\"", "2"), ("\"\"", "0")]
+    ),
+    Lesson(
+        "compose",
+        "Combining operations",
+        "Array(i32) -> Array(i32)",
+        "Keep only positive numbers in x, then return them in increasing order.",
+        "Use filter(n => n > 0, x) as the argument to Array.sort.",
+        "Array.sort(filter(n => n > 0, x))",
+        [("[3, 0, 1]", "[1, 3]"), ("[4, -2, 4, 2]", "[2, 4, 4]"), ("[0]", "[]")]
+    )
+];
+
+label :: Lesson -> (Text, Text) { (item) => (item.id, item.title) }
+
+question :: Terminal.Style -> Lesson -> usize -> usize -> Text {
+    (style, item, step, total) => {
+        (x, expected) := item.examples.at(0) orelse ("", "");
+        concat(
+            [
+                section(style, concat([show(step), " / ", show(total), "    ", item.title])),
+                paragraph(style, "    ", item.goal),
+                "\n    ",
+                accent(style, concat(["answer :: ", item.signature])),
+                "\n",
+                "    (x) => ",
+                Terminal.paint(style, "1;33", "?"),
+                "\n",
+                "    answer(",
+                x,
+                ") = ",
+                expected,
+                "\n\n"
+            ]
+        )
+    },
+}
+
+example :: (Text, Text) -> Text {
+    ((input, expected)) => concat(["{ got := answer(", input, "); (got == ", expected, ", got) }"]),
+}
+
+compare :: Catalog.World -> Array((Text, Text)) -> Array(Value.Data) -> Result(Driver.Failure, Text) {
+    (world, cases, results) => {
+        wrong := Array.find(
+            match {
+                ((_, Value.Product(fields))) => !Value.flag(Value.at(fields, 0)),
+                (_) => true,
+            },
+            Array.zip(cases, results)
+        );
+        match (wrong) {
+            (Some(((x, want), Value.Product(fields)))) => {
+                got := Result.mapError(
+                    Driver.Failure(1),
+                    Display.publicText(world, Value.at(fields, 1), 100)
+                )?;
+                Ok(
+                    concat(
+                        [
+                            "answer(",
+                            x,
+                            ") returned ",
+                            Terminal.literal(got),
+                            ". Expected ",
+                            want,
+                            "."
+                        ]
+                    )
+                )
+            },
+            (None) if (size(cases) == size(results)) => Ok(""),
+            (_) => Err(Driver.Failure(1, "invalid lesson result")),
+        }
+    },
+}
+
+attempt :: Array(Library.Decl) -> Lesson -> Text ->{IO} Result(Driver.Failure, Text) {
+    (lib, item, text) => {
+        definition := concat(["answer :: ", item.signature, " { (x) => ", text, "\n}"]);
+        tests := concat(["[", Text.join(", ", map(example, item.examples)), "]"]);
+        input := Playground.program(lib, [definition], tests)?;
+        checked := Groups.checkProgram(input, true)?;
+        m := Lower.build(checked)?;
+        defs := match (checked) {
+            (Groups.Checked(_, bodies)) => bodies,
+        };
+        result := Runtime.mainEntry(Eval.Context(m, Eval.Runtime, []), "main");
+        match (Result.mapError(Interpret.report(defs), result)?) {
+            ((_, Value.Elements(xs))) => compare(Ir.world(m), item.examples, xs),
+            (_) => Err(Driver.Failure(1, "expected a lesson result")),
+        }
+    },
+}
+
+feedback :: Terminal.Style -> Array(Library.Decl) -> Lesson -> Text ->{IO} Text {
+    (_, _, item, ":hint") => item.hint,
+    (_, _, item, ":solution") => concat(["Try ", item.solution]),
+    (_, _, _, "") => "Enter an expression or use :hint.",
+    (style, lib, _, line) if (startsWith(":doc ", line)) => match (
+        Explorer.query(style, lib, "doc", Array.drop(1, Text.split(" ", line)))
+    ) {
+        (Ok(text)) => text,
+        (Err(error)) => Driver.describe(error),
+    },
+    (_, _, _, line) if (startsWith(":", line)) => "Use :hint, :doc NAME, :solution, :skip or :quit.",
+    (_, lib, item, line) => match (attempt(lib, item, line)) {
+        (Ok(text)) => text,
+        (Err(error)) => Driver.describe(error),
+    },
+}
+
+@tailrec
+loop :: Terminal.Style -> Array(Library.Decl) -> Array(Lesson) -> usize -> usize -> bool ->{IO} Result(
+    Driver.Failure,
+    u8
+) {
+    (style, lib, items, i, passed, repeat) => match (items.at(i)) {
+        (None) => {
+            Driver.output(section(style, concat([show(passed), " / ", show(i), " completed"])))?;
+            Driver.output(concat(["    Continue with ", accent(style, "eidosc repl"), ".\n\n"]))?;
+            Ok(0)
+        },
+        (Some(item)) => {
+            match (repeat) {
+                (false) => Driver.output(question(style, item, i + 1, size(items))),
+                (true) => Ok(()),
+            }?;
+            match (style.tty) {
+                (true) => Driver.output(accent(style, "  answer > ")),
+                (false) => Ok(()),
+            }?;
+            match (Playground.read([])?) {
+                (None | Some(":quit" | ":q")) => {
+                    Driver.output(concat(["\n    Resume with eidosc learn ", item.id, "\n"]))?;
+                    Ok(0)
+                },
+                (Some(":skip")) => loop(style, lib, items, i + 1, passed, false),
+                (Some(line)) => match (feedback(style, lib, item, line)) {
+                    ("") => {
+                        Driver.output(
+                            Terminal.paint(style, "1;32", "    Passed all three examples.\n")
+                        )?;
+                        loop(style, lib, items, i + 1, passed + 1, false)
+                    },
+                    (message) => {
+                        Driver.output(concat(["    ", message, "\n"]))?;
+                        loop(style, lib, items, i, passed, true)
+                    },
+                },
+            }
+        },
+    },
+}
+
+pub command :: Terminal.Style -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (style, args) if (args == ["--list"]) => {
+        Driver.output(
+            concat(
+                [
+                    Terminal.title(style, "Lessons"),
+                    Terminal.rows(style, 12, map(label, lessons())),
+                    "\n"
+                ]
+            )
+        )?;
+        Ok(0)
+    },
+    (style, args) => {
+        id := args.at(0) orelse "";
+        items := filter(
+            match {
+                (Lesson(name, _, _, _, _, _, _)) => id == "" || name == id,
+            },
+            lessons()
+        );
+        match (isEmpty(items) || size(args) > 1) {
+            (true) => Err(Driver.Failure(2, "choose one topic from eidosc learn --list")),
+            (false) => {
+                Driver.output(
+                    concat(
+                        [
+                            Terminal.title(style, "Learn Eidos"),
+                            paragraph(
+                                style,
+                                "    ",
+                                "Use :hint, :doc NAME, :solution, :skip or :quit. Enter your own code only."
+                            )
+                        ]
+                    )
+                )?;
+                loop(style, Library.load()?, items, 0, 0, false)
+            },
+        }
+    },
+}

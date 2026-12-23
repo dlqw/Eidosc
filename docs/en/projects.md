@@ -43,6 +43,27 @@ main :: () {
 
 For a library, run `& $compiler new libs/math --lib`. The compiler creates missing parents and exports an `add` function from `src/lib.eidos`. Check the library with `& $compiler check libs/math --locked --offline`.
 
+### Guided project setup
+
+With Eidos 1.5.0 or later, run `eidosc new` in an interactive terminal. The wizard asks for a directory, package name and template. Review the preview and enter `y` to create the files. Pressing Enter at the final prompt cancels. Use `eidosc init --interactive` for an existing folder. The preview marks new files with `+` and preserved sources with `=`. Use `--dry-run` with either command to check the plan without writing files. Scripts can pass the path and options directly. With redirected input or output, the wizard starts only with an explicit `--interactive`.
+
+Open the generated `src/main.eidos` with the [matching VS Code extension](../../editors/vscode/README.md). Press F12 on `Console` to open the module in [system.eidos](../../stdlib/system.eidos). Press F12 on `writeText` to open the function. If the SDK differs from the one in your terminal, compare the path from `eidosc doctor` with the status bar tooltip.
+
+### Create and run tests
+
+Choose a template with tests in the wizard or run these commands. Both application and library templates support `--with-tests`. The preview indicates that the entry file will contain two tests.
+
+```powershell
+eidosc new hello --with-tests
+eidosc test hello --list
+eidosc test hello
+eidosc test hello --filter greeting --fail-fast
+```
+
+Name each test with the prefix `test_`, accept `()` and return `bool`. For example, add `test_sum :: () => 1 + 2 == 3;` to the entry. The runner checks the project once and runs tests in the current package in name order. Each test starts a new interpreter session. Files written by tests remain on disk. The runner skips dependency packages and does not invoke `main` automatically.
+
+Omit the path for the current directory. Use `--filter` to match part of a qualified name or `--list` to inspect names without running tests. The runner continues after failures unless you pass `--fail-fast`. A failure or an empty selection returns status 1.
+
 ## Initialize an existing directory
 
 If you already have `demo/hello.eidos`, run these commands from the parent directory. The compiler registers the existing file as the entry and preserves its location and contents.

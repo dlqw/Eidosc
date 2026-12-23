@@ -1035,6 +1035,31 @@ pub stdio :: u32 ->{FFI} usize {
     (index) => unsafe { GetStdHandle(4294967286 - index) },
 }
 
+extern "C" GetConsoleMode: usize -> usize ->{FFI} i32;
+extern "C" GetConsoleScreenBufferInfo: usize -> usize ->{FFI} i32;
+
+pub terminal :: u32 -> usize ->{FFI, IO} i32 {
+    (index, work) => unsafe {
+        handle := stdio(index);
+        match {
+            (0) => 0,
+            (_) if (index == 0) => 1,
+            (_) => {
+                vt := Int.bitAnd(Ram.int(work), 4) != 0;
+                // srWindow.Left and Right are signed shorts at offsets 10 and 14.
+                width: i32 = match (GetConsoleScreenBufferInfo(handle, work)) {
+                    (0) => 80,
+                    (_) => Int.wrapCast(Ram.half(work + 14)) - Int.wrapCast(Ram.half(work + 10)) + 1,
+                };
+                match (vt) {
+                    (true) => width,
+                    (false) => 0 - width,
+                }
+            },
+        }(GetConsoleMode(handle, work))
+    },
+}
+
 pub output :: usize -> usize ->{FFI, IO} bool {
     (p, used) => {
         ok := unsafe { WriteFile(stdio(1), p, 1, used, 0) };

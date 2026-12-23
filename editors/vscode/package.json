@@ -3,7 +3,7 @@
   "displayName": "Eidos IDE",
   "icon": "media/eidos.png",
   "publisher": "dlqw",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
   "engines": {
@@ -81,6 +81,31 @@
     ],
     "commands": [
       {
+        "command": "eidos.library",
+        "category": "Eidos",
+        "title": "Search Standard Library…",
+        "icon": "$(library)"
+      },
+      {
+        "command": "eidos.learn",
+        "category": "Eidos",
+        "title": "Start Interactive Lessons",
+        "icon": "$(book)"
+      },
+      {
+        "command": "eidos.repl",
+        "category": "Eidos",
+        "title": "Open Playground",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "eidos.test",
+        "category": "Eidos",
+        "title": "Run Project Tests",
+        "icon": "$(beaker)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
         "command": "eidos.tree",
         "category": "Eidos",
         "title": "Explore Syntax Tree",
@@ -137,6 +162,24 @@
         "enablement": "editorLangId == eidos && resourceScheme == file"
       },
       {
+        "command": "eidos.selectToolchain",
+        "category": "Eidos",
+        "title": "Select Toolchain",
+        "icon": "$(package)"
+      },
+      {
+        "command": "eidos.quickSetup",
+        "category": "Eidos",
+        "title": "Quick Setup",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "eidos.useBundledSDK",
+        "category": "Eidos",
+        "title": "Use Bundled SDK",
+        "icon": "$(package)"
+      },
+      {
         "command": "eidos.restart",
         "category": "Eidos",
         "title": "Restart Language Server",
@@ -171,6 +214,11 @@
           "command": "eidos.interpret",
           "when": "editorLangId == eidos && resourceScheme == file",
           "group": "navigation@3"
+        },
+        {
+          "command": "eidos.quickSetup",
+          "when": "editorLangId == eidos && resourceScheme == file",
+          "group": "navigation@4"
         }
       ],
       "editor/context": [
@@ -181,6 +229,22 @@
         }
       ],
       "eidos.tools": [
+        {
+          "command": "eidos.library",
+          "group": "0@3"
+        },
+        {
+          "command": "eidos.test",
+          "group": "1@6"
+        },
+        {
+          "command": "eidos.repl",
+          "group": "1@7"
+        },
+        {
+          "command": "eidos.learn",
+          "group": "1@8"
+        },
         {
           "command": "eidos.tree",
           "group": "0@0"
@@ -218,11 +282,23 @@
           "group": "2@8"
         },
         {
+          "command": "eidos.selectToolchain",
+          "group": "3@0"
+        },
+        {
+          "command": "eidos.quickSetup",
+          "group": "3@1"
+        },
+        {
           "command": "eidos.logs",
           "group": "3@9"
         }
       ],
       "commandPalette": [
+        {
+          "command": "eidos.test",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
         {
           "command": "eidos.tree",
           "when": "editorLangId == eidos && resourceScheme == file"
@@ -264,7 +340,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Absolute path to eidosc. Uses the bundled compiler by default, then tries PATH in development."
+          "description": "Absolute path to eidosc. Quick Setup uses this compiler if set. Otherwise it uses the bundled compiler with workspace library sources when available."
         },
         "eidos.inlayHints": {
           "type": "boolean",

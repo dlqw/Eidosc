@@ -46,6 +46,15 @@ pub eidos_rt_pause :: () ->{FFI, IO} () {
     () => Os.sleep(1),
 }
 
+// Zero denotes a pipe or file. A negative width denotes a console without
+// virtual terminal processing. Querying a handle never changes its mode.
+@workspace(32)
+@export
+pub eidos_rt_terminal :: u32 -> usize ->{FFI, IO} i32 {
+    (index, work) if (index <= 2) => Os.terminal(index, work),
+    (_, _) => 0,
+}
+
 @export
 pub eidos_rt_sleep :: u32 ->{FFI, IO} () {
     (ms) => Os.sleep(ms),

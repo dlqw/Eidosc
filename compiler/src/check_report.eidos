@@ -1,0 +1,67 @@
+// Use the original half-open UTF-8 offsets, even for diagnostics in
+// dependencies or expanded code. Never parse the terminal rendering.
+use Text.jsonString;
+
+related :: Driver.Related -> Text {
+    (Driver.Related(path, first, last, message, _)) => Rpc.object(
+        [
+            ("path", jsonString(path)),
+            ("startByte", show(first)),
+            ("endByte", show(last)),
+            ("message", jsonString(message))
+        ]
+    ),
+}
+
+issue :: Text -> Driver.Failure -> Text {
+    (level, Driver.Issue(path, first, last, code, message, _, notes)) => Rpc.object(
+        [
+            ("severity", jsonString(level)),
+            ("path", jsonString(path)),
+            ("startByte", show(first)),
+            ("endByte", show(last)),
+            ("code", jsonString(code)),
+            ("message", jsonString(message)),
+            ("related", Rpc.array(map(related, notes)))
+        ]
+    ),
+    (level, Driver.Failure(_, message)) => Rpc.object(
+        [("severity", jsonString(level)), ("message", jsonString(message)), ("related", "[]")]
+    ),
+}
+
+check :: Text -> Array(Text) ->{IO} Result(Driver.Failure, Array(Driver.Failure)) {
+    (path, flags) => {
+        project := Result.mapError(
+            Driver.Failure(1),
+            Project.load(path, contains("--locked", flags), false, contains("--offline", flags))
+        )?;
+        checked := Groups.checkProgram(Resolve.project(project)?, true)?;
+        _ := Lower.build(checked)?;
+        Ok(Warnings.collect(checked))
+    },
+}
+
+pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (args) => {
+        (flags, paths) := Array.partition(startsWith("-"), args);
+        match (paths.at(0), size(paths)) {
+            (_, _) if (Array.any(s => !contains(s, ["--json", "--offline", "--locked"]), flags)) => Err(
+                Driver.Failure(2, "--json only accepts --locked and --offline")
+            ),
+            (Some(path), 1) => {
+                (ok, diagnostics) := match (check(path, flags)) {
+                    (Ok(warnings)) => (true, map(issue("warning"), warnings)),
+                    (Err(error)) => (false, [issue("error", error)]),
+                };
+                text := Rpc.object([("ok", show(ok)), ("diagnostics", Rpc.array(diagnostics))]);
+                Driver.output(Text.concat([text, "\n"]))?;
+                match (ok) {
+                    (true) => Ok(0),
+                    (false) => Ok(1),
+                }
+            },
+            (_, _) => Err(Driver.Failure(2, "expected a project path")),
+        }
+    },
+}

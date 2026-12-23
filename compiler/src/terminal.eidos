@@ -1,0 +1,119 @@
+// This boundary is used only by the command-line frontend. Protocols,
+// diagnostics consumed by editors and program output keep their own writers.
+use Text.{byteLength, concat};
+
+pub Style :: union { Style(columns: usize, color: bool, tty: bool) }
+
+setting :: Text ->{IO} Text {
+    (name) => Result.unwrapOr("", Env.get(name)),
+}
+
+pub detect :: i32 -> Text ->{IO} Style {
+    (width, mode) => {
+        fallback: usize = match {
+            (0) => 80,
+            (n) if (n < 0) => Int.wrapCast(0 - n),
+            (n) => Int.wrapCast(n),
+        }(width);
+        columns: usize = Result.unwrapOr(fallback, Int.parse(setting("COLUMNS")));
+        color := match (mode) {
+            ("always") => true,
+            ("never") => false,
+            (_) => width > 0 && setting("TERM") != "dumb" && setting("NO_COLOR") == "",
+        };
+        Style(
+            match {
+                (n) if (n < 24) => 24,
+                (n) if (n > 96) => 96,
+                (n) => n,
+            }(columns),
+            color,
+            width != 0
+        )
+    },
+}
+
+// User-controlled names should never control the terminal.
+pub literal :: Text -> Text {
+    (s) => match (Array.any(c => c < 32 || c == 127, Text.bytes(s))) {
+        (true) => Text.jsonString(s),
+        (false) => s,
+    },
+}
+
+pub paint :: Style -> Text -> Text -> Text {
+    (Style(_, false, _), _, s) => s,
+    (_, code, s) => {
+        esc := Text.fromBytes([27, 91]) orelse "";
+        concat([esc, code, "m", s, esc, "0m"])
+    },
+}
+
+pub accent :: Style -> Text -> Text {
+    (style, s) => paint(style, "1;36", s),
+}
+
+pub title :: Style -> Text -> Text {
+    (style, name) => {
+        mark := match (style.color) {
+            (true) => paint(style, "1;36", "⬡  "),
+            (false) => "",
+        };
+        concat(["\n  ", mark, accent(style, "EIDOS"), "  ", paint(style, "1", name), "\n"])
+    },
+}
+
+pub section :: Style -> Text -> Text {
+    (style, name) => concat(["\n  ", paint(style, "1;32", name), "\n"]),
+}
+
+// Wrap only the explanatory text. Commands, option names and filesystem
+// paths remain intact for selection and copy/paste, even on narrow panes.
+wrap :: usize -> Text -> (usize, Array(Text)) -> Text -> (usize, Array(Text)) {
+    (_, _, (0, parts), word) => (Text.scalarCount(word), parts.append(word)),
+    (width, indent, (used, parts), word) => {
+        n := Text.scalarCount(word);
+        match (used + 1 + n > width) {
+            (true) => (n, parts.append("\n").append(indent).append(word)),
+            (false) => (used + 1 + n, parts.append(" ").append(word)),
+        }
+    },
+}
+
+pub paragraph :: Style -> Text -> Text -> Text {
+    (style, indent, s) => {
+        (_, parts) := fold(
+            wrap(style.columns - byteLength(indent), indent),
+            (0, [indent]),
+            Text.split(" ", s)
+        );
+        concat(parts.append("\n"))
+    },
+}
+
+spaces :: usize -> Text {
+    (n) => Text.slice("                                ", 0, n) orelse "",
+}
+
+pub row :: Style -> usize -> (Text, Text) -> Text {
+    (style, width, (key, value)) => {
+        n := Text.scalarCount(key);
+        label := concat(["    ", accent(style, key)]);
+        match (style.columns >= width + 36 && n <= width) {
+            (true) => {
+                indent := spaces(width + 6);
+                (_, parts) := fold(
+                    wrap(style.columns - width - 6, indent),
+                    (0, [label, spaces(width + 2 - n)]),
+                    Text.split(" ", value)
+                );
+                concat(parts.append("\n"))
+            },
+            (false) => concat([label, "\n", paragraph(style, "      ", value)]),
+        }
+    },
+}
+
+pub rows :: Style -> usize -> Array((Text, Text)) -> Text {
+    (style, width, entries) => concat(map(row(style, width), entries)),
+}

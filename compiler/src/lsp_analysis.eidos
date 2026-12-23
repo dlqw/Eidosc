@@ -4,7 +4,7 @@ pub View :: union {
     View(
         Array(LspFile.File),
         bool,
-        Groups.Checked,
+        Editor.Analysis,
         Array(LspBindings.Bindings),
         Array(Dict.Map(usize, LspFields.Field))
     )
@@ -18,8 +18,16 @@ pub checked :: View -> bool {
     (View(_, ok, _, _, _)) => ok,
 }
 
+pub editable :: View -> bool {
+    (View(_, ok, Editor.Analysis(_, _, sdk), _, _)) => ok && sdk == false,
+}
+
 pub world :: View -> Catalog.World {
-    (View(_, _, Groups.Checked(w, _), _, _)) => w,
+    (View(_, _, Editor.Analysis(_, Groups.Checked(w, _), _), _, _)) => w,
+}
+
+pub names :: View -> Names.Index {
+    (View(_, _, Editor.Analysis(index, _, _), _, _)) => index,
 }
 
 pub locals :: View -> LspFile.File -> LspBindings.Bindings {
@@ -47,13 +55,10 @@ partial :: Array(Library.Decl) -> LspFile.File -> Array(Library.Decl) {
     ),
 }
 
-recover :: Array(Library.Decl) -> Array(LspFile.File) -> Result(Driver.Failure, Groups.Checked) {
+recover :: Array(Library.Decl) -> Array(LspFile.File) -> Result(Driver.Failure, Editor.Analysis) {
     (library, files) => {
         (isolated, base, p) := Resolve.indexed(library, fold(partial, [], files))?;
-        program := Schedule.project(isolated, base, p)?;
-        value := Groups.checkProgram(program, true)?;
-        _ := Lower.build(value)?;
-        Ok(value)
+        Editor.check(Schedule.project(isolated, base, p)?, false)
     },
 }
 
@@ -98,10 +103,13 @@ lexical :: Array(Library.Decl) -> LspFile.File -> LspBindings.Bindings {
     ),
 }
 
-prelude :: Array(Library.Decl) -> Result(Driver.Failure, Groups.Checked) {
+prelude :: Array(Library.Decl) -> Result(Driver.Failure, Editor.Analysis) {
     (library) => {
         (_, _, program) := Resolve.indexed(library, [])?;
-        Ok(Groups.Checked(Catalog.build(program)?, Dict.empty()))
+        catalog := Groups.Checked(Catalog.build(program)?, Dict.empty());
+        match (program) {
+            (Resolve.Program(index, _, _)) => Ok(Editor.Analysis(index, catalog, false)),
+        }
     },
 }
 
@@ -109,7 +117,7 @@ pub belongs :: Library.Decl -> LspFile.File -> bool {
     (Library.Decl(Library.User, Project.Unit(prefix, _, base, _, _), _, _), file) => match {
         (Project.Unit(name, _, i, _, _)) => prefix == name && base == i,
     }(LspFile.unit(file)),
-    (_, _) => false,
+    (Library.Decl(_, unit, _, _), file) => Editor.file(unit) == LspFile.name(file),
 }
 
 bindings :: Array(Typed.Definition) -> LspFile.File -> LspBindings.Bindings {
@@ -119,13 +127,18 @@ bindings :: Array(Typed.Definition) -> LspFile.File -> LspBindings.Bindings {
     },
 }
 
-view :: Array(LspFile.File) -> bool -> Groups.Checked -> View {
-    (files, ok, Groups.Checked(w, definitions)) => {
-        defs := filter(d => Library.origin(Typed.decl(d)) == Library.User, Dict.values(definitions));
+view :: Array(LspFile.File) -> bool -> Editor.Analysis -> View {
+    (files, ok, Editor.Analysis(index, Groups.Checked(w, definitions), sdk)) => {
+        defs := filter(
+            d => Library.origin(Typed.decl(d)) == Library.User || (
+                sdk && Array.any(belongs(Typed.decl(d)), files)
+            ),
+            Dict.values(definitions)
+        );
         View(
             files,
             ok,
-            Groups.Checked(w, definitions),
+            Editor.Analysis(index, Groups.Checked(w, definitions), sdk),
             map(bindings(defs), files),
             map(LspFields.index(w, defs), files)
         )
@@ -180,7 +193,12 @@ pub completion :: View -> LspFile.File -> usize ->{IO} Result(Driver.Failure, Vi
         inputs := Array.replace(files(v), id, LspFile.index(id, unit)) orelse files(v);
         (isolated, base, p) := Resolve.indexed(Library.load()?, fold(probeFile(id, at), [], inputs))?;
         program := Schedule.project(isolated, base, p)?;
-        Ok(view(inputs, false, Groups.checkProgram(program, true)?))
+        checked := Groups.checkProgram(program, true)?;
+        match (program) {
+            (Resolve.Program(index, _, _)) => Ok(
+                view(inputs, false, Editor.Analysis(index, checked, false))
+            ),
+        }
     },
 }
 

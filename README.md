@@ -49,7 +49,7 @@ With `@derive(Functor)`, the compiler generates `map` from the definition of `Tr
 
 ## Using Eidos
 
-With Eidos 1.4.1 or later, run `eidosc new hello` and then `eidosc interpret hello`. For an existing directory, see [initializing a project](docs/en/projects.md#initialize-an-existing-directory).
+After [activating the SDK](docs/en/compiler.md#use-the-standalone-sdk), try `eidosc learn` for guided exercises. Run `eidosc new hello --with-tests`, then `eidosc test hello` and `eidosc interpret hello`. For an existing directory, see [initializing a project](docs/en/projects.md#initialize-an-existing-directory).
 
 Run code and inspect function types in the [Playground](https://rdququ.top/Eidosc/en/playground.html). The [compiler guide](docs/en/compiler.md) covers local builds, and the [project guide](docs/en/projects.md) explains modules and dependencies.
 
@@ -67,4 +67,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.4.1.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.5.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

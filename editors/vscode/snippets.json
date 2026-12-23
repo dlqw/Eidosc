@@ -15,6 +15,13 @@
     ],
     "description": "Function"
   },
+  "Test function": {
+    "prefix": "test",
+    "body": [
+      "test_${1:sum} :: () => ${2:1 + 2 == 3};"
+    ],
+    "description": "A boolean test for eidosc test"
+  },
   "Typed function": {
     "prefix": "typed",
     "body": [

@@ -8,6 +8,66 @@ pub locate :: Editor.Documents -> LspSymbols.Index -> (usize, usize) -> Option(T
     (docs, idx, (n, at)) => Some(LspFile.location(docs, Array.get(files(idx), n)?, at)),
 }
 
+// Only project sites participate in workspace edits. For library definitions
+// use the declaration selected by this snapshot, including its source buffer.
+declaration :: LspAnalysis.View -> LspFile.File -> usize -> LspSymbols.Symbol -> Option(
+    (Project.Unit, usize)
+) {
+    (v, file, at, symbol) if (kind(symbol) == 8) => match (LspAnalysis.field(v, file, at)) {
+        (Some(LspFields.Field(_, Library.Decl(_, unit, _, _), first, _, _))) => Some((unit, first)),
+        (_) => None,
+    },
+    (v, _, _, symbol) => {
+        space := match (kind(symbol)) {
+            (2) => Names.Module,
+            (10) => Names.Data,
+            (26) => Names.Data,
+            (11) => Names.Protocol,
+            (_) => Names.Value,
+        };
+        entry := Names.find(LspAnalysis.names(v), space, LspSymbols.key(symbol))?;
+        match (entry) {
+            (Names.Symbol(Library.Decl(_, unit, _, _), node, _)) => {
+                first := match (Tree.form(node)) {
+                    (Tree.Foreign) => Some(Tree.start(node)),
+                    (Tree.Module) if (Tree.end(node) == 0) => Some(0),
+                    (_) => {
+                        src := Editor.source(unit);
+                        tokens := Result.toOption(Lexer.scan(src))?;
+                        match (Tree.cursor(src, tokens)) {
+                            (Tree.Cursor(words, _, _, _)) => Some(LspParse.anchor(words, node)),
+                        }
+                    },
+                }?;
+                Some((unit, first))
+            },
+        }
+    },
+}
+
+external :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> usize -> LspSymbols.Symbol ->{IO} Option(
+    Text
+) {
+    (docs, idx, file, at, symbol) => {
+        (unit, first) := declaration(view(idx), file, at, symbol)?;
+        src := Editor.source(unit);
+        last := Source.wordEnd(src.bytes, first);
+        // Generated intrinsics have a signature but no source name.
+        end := match (unit) {
+            (Project.Unit(prefix, _, _, _, _)) if (
+                kind(symbol) == 2 && prefix == LspSymbols.key(symbol)
+            ) => Some(first),
+            (_) if (Text.slice(src.text, first, last) == Some(Names.leaf(LspSymbols.key(symbol)))) => Some(
+                last
+            ),
+            (_) => None,
+        }?;
+        uri := Editor.url(docs, LspPath.identity(src.path));
+        range := LspText.range(LspText.Doc(src.text, src.bytes, src.starts), first, end);
+        Some(Rpc.object([("uri", Text.jsonString(uri)), ("range", range)]))
+    },
+}
+
 find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> LspFile.File -> usize -> Tree.Word -> Option(
     (usize, usize)
 ) {
@@ -29,13 +89,19 @@ find :: LspSymbols.Index -> LspSymbols.Symbol -> bool -> bool -> LspFile.File ->
             (_) => resolve(idx, file, i),
         }(kind(symbol))?;
         here := (LspFile.number(file), LspParse.start(token));
+        // A field and its generated accessor share one project token.
+        // Library symbols without a project token still need a namespace.
+        same := match (site(symbol), site(def)) {
+            (None, None) => kind(symbol) == kind(def),
+            (a, b) => a == b,
+        };
         match {
             (true) => Some(here),
             (false) => None,
         }(
-            (include || Some(here) != site(symbol)) && site(symbol) == site(def) && LspSymbols.key(
-                symbol
-            ) == LspSymbols.key(def)
+            (include || Some(here) != site(symbol)) && same && LspSymbols.key(symbol) == LspSymbols.key(
+                def
+            )
         )
     },
     (_, _, _, _, _, _, _) => None,
@@ -61,7 +127,7 @@ unique :: (Set.Set(Text), Array(Text)) -> Text -> (Set.Set(Text), Array(Text)) {
 pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Json.Value -> (
     usize,
     LspSymbols.Symbol
-) -> Text {
+) ->{IO} Text {
     (docs, idx, file, "textDocument/definition", _, (_, symbol)) if (kind(symbol) == 13) => {
         (_, first) := site(symbol) orelse (LspFile.number(file), 0);
         defs := LspBindings.definitions(
@@ -75,10 +141,10 @@ pub lookup :: Editor.Documents -> LspSymbols.Index -> LspFile.File -> Text -> Js
             (false) => Option.andThen(locate(docs, idx), site(symbol)) orelse "null",
         }(size(defs) > 1)
     },
-    (docs, idx, _, "textDocument/definition", _, (_, symbol)) => Option.andThen(
-        locate(docs, idx),
-        site(symbol)
-    ) orelse "null",
+    (docs, idx, file, "textDocument/definition", _, (at, symbol)) => match (site(symbol)) {
+        (Some(pos)) => locate(docs, idx, pos) orelse "null",
+        (None) => external(docs, idx, file, at, symbol) orelse "null",
+    },
     (docs, idx, _, "textDocument/references", params, (_, symbol)) => {
         include := Rpc.flag(params, ["context", "includeDeclaration"]);
         refs := Array.filterMap(locate(docs, idx), occurrences(idx, symbol, include, true));

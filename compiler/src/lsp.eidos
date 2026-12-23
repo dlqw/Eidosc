@@ -34,6 +34,7 @@ query :: Service -> Editor.Documents -> Editor.Sessions -> Text -> Json.Value ->
     Text,
     Text
 ) {
+    (_, _, _, "eidos/librarySymbols", _) => Result.mapError(Driver.describe, Explorer.symbols()),
     (Service(ask), docs, sessions, method, params) => {
         id := Editor.id(params)?;
         ask(docs, sessions, id, method, params)

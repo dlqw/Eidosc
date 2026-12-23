@@ -1,9 +1,19 @@
 [package]
 name = "eidosc"
-version = "1.4.1"
+version = "1.5.0"
 entry = "src/main.eidos"
 
 [modules]
+Terminal = "src/terminal.eidos"
+Spelling = "src/spelling.eidos"
+Completions = "src/completions.eidos"
+Guide = "src/guide.eidos"
+Explorer = "src/explorer.eidos"
+Playground = "src/playground.eidos"
+Lessons = "src/lessons.eidos"
+TestRunner = "src/test_runner.eidos"
+CheckReport = "src/check_report.eidos"
+Doctor = "src/doctor.eidos"
 Driver = "src/driver.eidos"
 Items = "src/items.eidos"
 EffectLabels = "src/effect_labels.eidos"

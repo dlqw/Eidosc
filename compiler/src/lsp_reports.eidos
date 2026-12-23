@@ -158,7 +158,11 @@ report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (Text, Result(Te
     (docs, links, _, items, (root, Ok(Editor.Snapshot(project, result)))) => {
         files := Project.files(project);
         match {
-            (Ok(checked)) => fold(issue(docs, links, root, files), items, Warnings.collect(checked)),
+            (Ok(Editor.Analysis(_, checked, _))) => fold(
+                issue(docs, links, root, files),
+                items,
+                Warnings.collect(checked)
+            ),
             (Err(Driver.Issue(path, i, last, code, msg, rendered, refs))) if (
                 code == "E001" || code == "E002" || code == "E003" || code == "E004"
             ) => fold(faults(Driver.Issue(path, i, last, code, msg, rendered, refs)), items, files),
