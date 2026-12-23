@@ -98,7 +98,16 @@ export async function activate(context: vs.ExtensionContext) {
     showSelector()
 
     async function start(tool: Toolchain): Promise<Toolchain> {
-        await client?.dispose()
+        // A busy server can finish a document check before reading shutdown.
+        // Once its providers are detached, a late shutdown reply must not
+        // change the chosen compiler or library during the server switch.
+        const previous = client
+        try {
+            await previous?.dispose(10000)
+        } catch (err) {
+            if (previous?.state !== State.Stopped) throw err
+            output.appendLine('Previous language server stopped during shutdown. ' + String(err))
+        }
         client = undefined
         active = undefined
         status.busy = true
