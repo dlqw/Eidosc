@@ -47,7 +47,7 @@ pub select :: Dict.Map(Text, Text) -> Text -> Text -> Text -> Array(Text) -> Tex
             }(flags.contains("--entry-only"));
             parts := [
                 "eidos-opt-llc-v1",
-                "1.4.1",
+                "1.5.0",
                 "io-effects-v1",
                 reach,
                 table,

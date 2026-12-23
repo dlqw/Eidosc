@@ -1,8 +1,18 @@
-# 如何使用 eidosc 1.4.1
+# 如何使用 eidosc 1.5.0
 
 项目已经弃用了 [Rust 种子编译器](../src/main.rs)。我们将通过[自举编译器](../compiler/src/main.eidos)开发和验证新的语言功能。下文中的 Cargo 命令只会用于旧版实现的兼容性检查。自举编译器仍然会通过 `--emit rust` 生成 Rust 源码。
 
 ## 我们怎样使用独立工具包
+
+我们先解压适用于本机的工具包，然后在解压目录中打开 PowerShell 并运行 `& .\Enable-Eidos.ps1`。这个脚本会为当前会话选择工具包，并且会运行 `eidosc doctor`。如果 PowerShell 仍然调用了旧的启动脚本，我们可以用 `Get-Command eidosc -All` 检查命令的查找顺序。第一项应当指向当前工具包中的 `bin\eidosc.exe`。
+
+如果我们使用 Linux，就会在解压目录中运行下面的命令。我们启用了工具包后，就可以在当前终端中切换到项目目录，再运行 `eidosc help` 或 `eidosc learn`。即使我们还没有安装 LLVM，解释器也能运行这些练习。
+
+```sh
+export EIDOS_SYSROOT="$PWD" EIDOS_RUNTIME_ROOT="$PWD"
+export PATH="$PWD/bin:$PATH"
+eidosc doctor
+```
 
 我们可以在解压后的工具包根目录中运行下面的命令。编译器会先检查工具包中的编译器源码，再使用清单中的本机运行时对象构建应用程序。因为工具包只包含独立运行时，所以我们在构建应用程序时需要指定 `--standalone`。我们可以把[示例源码](../examples/readings.eidos)放在工具包外面，并且将命令中的路径换成它的实际位置。
 
@@ -20,9 +30,9 @@
 
 这个示例会输出 `(42, [3, 7], [42, 43, 44])`。构建程序时，系统需要提供 LLVM 的 `opt` 和 `llc`。Linux 需要提供 `ld.lld`，Windows 需要提供 `lld-link` 和 Windows SDK 的系统导入库。
 
-## 我们怎样查看开发版的命令帮助
+## 我们怎样查看命令帮助
 
-下表中的命令将会使用从当前源码重建的编译器。因为最初发布的 1.4.1 工具包还没有提供这份指南，所以我们需要先按下文的步骤重建编译器。随后，我们运行 `eidosc` 时，编译器会根据当前目录中是否存在 `Eidos.toml` 来选择示例。
+我们运行 `eidosc` 时，编译器会根据当前目录中是否存在 `Eidos.toml` 来选择示例。
 
 | 我们将要完成的操作 | 我们将会使用的命令 |
 | --- | --- |

@@ -43,9 +43,9 @@ main :: () {
 
 For a library, run `& $compiler new libs/math --lib`. The compiler creates missing parents and exports an `add` function from `src/lib.eidos`. Check the library with `& $compiler check libs/math --locked --offline`.
 
-### Guided setup in a development build
+### Guided project setup
 
-With the compiler rebuilt from this checkout, run `eidosc new` in an interactive terminal. The wizard asks for a directory, package name and template. Review the preview and enter `y` to create the files. Pressing Enter at the final prompt cancels. Use `eidosc init --interactive` for an existing folder. The preview marks new files with `+` and preserved sources with `=`. Use `--dry-run` with either command to check the plan without writing files. Scripts can pass the path and options directly. With redirected input or output, the wizard starts only with an explicit `--interactive`.
+With Eidos 1.5.0 or later, run `eidosc new` in an interactive terminal. The wizard asks for a directory, package name and template. Review the preview and enter `y` to create the files. Pressing Enter at the final prompt cancels. Use `eidosc init --interactive` for an existing folder. The preview marks new files with `+` and preserved sources with `=`. Use `--dry-run` with either command to check the plan without writing files. Scripts can pass the path and options directly. With redirected input or output, the wizard starts only with an explicit `--interactive`.
 
 Open the generated `src/main.eidos` with the [matching VS Code extension](../../editors/vscode/README.md). Press F12 on `Console` to open the module in [system.eidos](../../stdlib/system.eidos). Press F12 on `writeText` to open the function. If the SDK differs from the one in your terminal, compare the path from `eidosc doctor` with the status bar tooltip.
 

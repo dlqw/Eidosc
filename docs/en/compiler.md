@@ -1,8 +1,18 @@
-# The Eidos 1.4.1 compiler
+# The Eidos 1.5.0 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 
 ## Use the standalone SDK
+
+Extract the SDK for your platform. In PowerShell, run `& .\Enable-Eidos.ps1` from the extracted directory. The script selects this SDK for the current session and runs `eidosc doctor`. If an old launcher still takes precedence, check `Get-Command eidosc -All`. The selected executable should be the SDK's `bin\eidosc.exe`.
+
+On Linux, run these commands from the extracted directory. In either shell, you can then change to a project directory and run `eidosc help` or `eidosc learn`. The interpreter works without LLVM.
+
+```sh
+export EIDOS_SYSROOT="$PWD" EIDOS_RUNTIME_ROOT="$PWD"
+export PATH="$PWD/bin:$PATH"
+eidosc doctor
+```
 
 From the unpacked SDK root, check the compiler sources and build [the readings example](../../examples/readings.eidos). Replace the input path with the location of your copy. Pass `--standalone` to use the runtime objects listed in `manifest.json`. Install LLVM's `opt` and `llc`, plus `ld.lld` on Linux or `lld-link` and the Windows SDK import libraries on Windows.
 
@@ -20,9 +30,9 @@ From the unpacked SDK root, check the compiler sources and build [the readings e
 
 The program prints `(42, [3, 7], [42, 43, 44])`.
 
-## Find a command in a development build
+## Find a command
 
-These commands use the compiler rebuilt from this checkout. The original 1.4.1 binaries predate the guide. Run `eidosc` to see a short list of examples for the current directory. Use `eidosc --help` for the complete catalog. Both `eidosc help build` and `eidosc build -h` show the available build options. A misspelled command or flag can suggest a correction and exits with status 2. Arguments after `--` belong to the program when using `run` or `interpret`.
+Run `eidosc` to see a short list of examples for the current directory. Use `eidosc --help` for the complete catalog. Both `eidosc help build` and `eidosc build -h` show the available build options. A misspelled command or flag can suggest a correction and exits with status 2. Arguments after `--` belong to the program when using `run`, `interpret` or `eval`.
 
 | Task | Command |
 | --- | --- |
