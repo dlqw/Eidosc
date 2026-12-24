@@ -53,8 +53,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install llvm -y --no-progress
-          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          $archive = 'clang+llvm-22.1.5-x86_64-pc-windows-msvc.tar.xz'
+          $sha = '52c15696665ec3010e100261cb2919d40712dbf871c9a2886a2e60b665bcd2c6'
+          Set-Location $env:RUNNER_TEMP
+          curl.exe --fail --location --retry 3 --output $archive "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.5/$archive"
+          if ($LASTEXITCODE -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) { throw 'LLVM archive verification failed' }
+          New-Item -ItemType Directory -Name llvm | Out-Null
+          tar -xf $archive -C llvm --strip-components=1 '*/bin/*'
+          if ($LASTEXITCODE) { throw 'LLVM extraction failed' }
+          $bin = (Resolve-Path llvm/bin).Path
+          foreach ($tool in 'opt', 'llc', 'lld-link', 'llvm-readobj') {
+            if (!(Test-Path "$bin/$tool.exe")) { throw "Missing LLVM tool $tool" }
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Verify bootstrap SDK
         shell: bash
         env:
