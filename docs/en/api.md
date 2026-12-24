@@ -38,7 +38,14 @@ The receiver determines which protocol instance handles a call. `map` transforms
 
 ```text
 bind :: f(a) -> (a ->{e} f(b)) ->{e} f(b) where Bind(f)
+Collections.append :: a -> f(a) -> f(a) where Collections.Appendable(f)
+Collections.at :: usize -> f(a) -> Option(a) where Collections.Indexable(f)
+Collections.contains :: k -> t -> bool where Collections.Contains((k, t))
 Collections.foldLeft :: (s -> a ->{e} s) -> s -> f(a) ->{e} s where Collections.Foldable(f)
+Collections.isEmpty :: t -> bool where Collections.Sized(t)
+Collections.member :: t -> bool where Collections.Contains(t)
+Collections.reverse :: t -> t where Collections.Reversible(t)
+Collections.size :: t -> usize where Collections.Sized(t)
 map :: (a -> b) -> f(a) -> f(b) where Functor(f)
 serialize :: a -> Text where Serialize(a)
 mapEffect :: (a ->{e0} b) -> c(a) ->{e0} c(b) where Traverse(c)

@@ -18,7 +18,7 @@ pub(super) fn infer(
         bounds: vec![],
     };
     for (name, ty) in declared {
-        resolver.require(name, world.solver.resolve(&ty))?;
+        resolver.require_bound(name, world.solver.resolve(&ty), true)?;
     }
     let allowed = resolver.bounds.len();
     for obligation in obligations {
@@ -114,6 +114,10 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     fn require(&mut self, name: String, target: Ty) -> Result<()> {
+        self.require_bound(name, target, false)
+    }
+
+    fn require_bound(&mut self, name: String, target: Ty, declared: bool) -> Result<()> {
         let key = (name, target);
         if self.solved.contains(&key) {
             return Ok(());
@@ -166,8 +170,18 @@ impl Resolver<'_> {
                 .instances
                 .iter()
                 .filter(|i| i.class == *name)
-                .find_map(|instance| self.world.match_instance(instance, target))
-                .ok_or_else(|| {
+                .find_map(|instance| self.world.match_instance(instance, target));
+            // A declared constraint on an open tuple can depend on a component
+            // of the tuple. Resolve it once the caller supplies that type.
+            if prerequisites.is_none()
+                && declared
+                && matches!(target, Ty::Tuple(_))
+                && !target.vars().is_empty()
+                && self.world.protocols.contains_key(name)
+            {
+                self.bounds.push(key.clone());
+            } else {
+                let prerequisites = prerequisites.ok_or_else(|| {
                     Error::new(
                         "E303",
                         self.at,
@@ -177,8 +191,9 @@ impl Resolver<'_> {
                         ),
                     )
                 })?;
-            for (class, ty) in prerequisites {
-                self.require(class, ty)?;
+                for (class, ty) in prerequisites {
+                    self.require(class, ty)?;
+                }
             }
         }
         self.active.remove(&key);

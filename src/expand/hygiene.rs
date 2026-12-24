@@ -478,8 +478,7 @@ impl SyntaxHost for Host<'_> {
             invocation.generated.reserve(2, self.at)?;
             invocation.charge(param)?;
             invocation.charge(body)?;
-            let pat = build::pattern(param.as_ref().clone())?;
-            let mut e = Expr::lambda(self.at, vec![pat], body.as_ref().clone());
+            let mut e = bind_pattern(param, body, invocation.bindings)?;
             e.expansion = origin;
             return Ok(Value::Syntax(Arc::new(e)));
         }
@@ -677,30 +676,61 @@ fn bind(param: &Expr, body: &Expr, bindings: &mut usize) -> Result<Expr> {
     let Node::Var(name) = &param.node else {
         return Err(Error::new("E502", param.at, "expected binding identifier"));
     };
-    let mut body = body.clone();
-    let bound = if let Some(site) = &param.expansion {
-        *bindings += 1;
-        let fresh = format!("#macro{}_param", bindings);
-        // Only occurrences introduced by the same quote can be captured.
-        fn rename(x: &mut Expr, site: &Arc<Expansion>, name: &str, fresh: &str) -> Result<()> {
-            if let Node::Var(n) = &mut x.node
-                && n == name
-                && x.expansion.as_ref().is_some_and(|s| Arc::ptr_eq(site, s))
-            {
-                *n = fresh.into();
-            }
-            x.visit_mut(&mut |child| rename(child, site, name, fresh))
-        }
-        rename(&mut body, site, name, &fresh)?;
-        fresh
-    } else if name.contains('.') {
+    if param.expansion.is_none() && name.contains('.') {
         return Err(Error::new(
             "E502",
             param.at,
             "binding requires a local name",
         ));
-    } else {
-        name.clone()
-    };
-    Ok(Expr::lambda(param.at, vec![Pat::Bind(bound)], body))
+    }
+    bind_pattern(param, body, bindings)
+}
+
+fn bind_pattern(param: &Expr, body: &Expr, bindings: &mut usize) -> Result<Expr> {
+    // Generated token trees qualify identifiers during instantiation. Freshen
+    // each binder, preserving constructor paths and the origin of each splice.
+    type LocalNames = BTreeMap<String, (Arc<Expansion>, String)>;
+    fn prepare(x: &mut Expr, bindings: &mut usize, names: &mut LocalNames) -> Result<()> {
+        match &mut x.node {
+            Node::Var(name) => {
+                let local = name.rsplit('.').next().unwrap().trim_start_matches("::");
+                if local.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    return Ok(());
+                }
+                if local == "_" {
+                    *name = "_".into();
+                } else if let Some(site) = &x.expansion {
+                    let (_, fresh) = names.entry(name.clone()).or_insert_with(|| {
+                        *bindings += 1;
+                        (site.clone(), format!("#macro{}_param", bindings))
+                    });
+                    *name = fresh.clone();
+                }
+            }
+            Node::Tuple(args) | Node::Call(_, args) => {
+                for arg in args {
+                    prepare(arg, bindings, names)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn rename(x: &mut Expr, names: &LocalNames) -> Result<()> {
+        if let Node::Var(n) = &mut x.node
+            && let Some((site, fresh)) = names.get(n)
+            && x.expansion.as_ref().is_some_and(|s| Arc::ptr_eq(site, s))
+        {
+            *n = fresh.clone();
+        }
+        x.visit_mut(&mut |child| rename(child, names))
+    }
+    let mut param = param.clone();
+    let mut names = LocalNames::new();
+    prepare(&mut param, bindings, &mut names)?;
+    let mut body = body.clone();
+    if !names.is_empty() {
+        rename(&mut body, &names)?;
+    }
+    Ok(Expr::lambda(param.at, vec![build::pattern(param)?], body))
 }

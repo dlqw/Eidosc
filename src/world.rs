@@ -180,9 +180,23 @@ pub(crate) fn library() -> Result<&'static Program> {
                     include_str!("../stdlib/unicode.eidos"),
                 ),
                 ("stdlib/text.eidos", include_str!("../stdlib/text.eidos")),
+                (
+                    "stdlib/collections.eidos",
+                    include_str!("../stdlib/collections.eidos"),
+                ),
             ] {
                 let unit = crate::parse::parse_library(source)?;
                 library.modules.extend(unit.modules);
+                for mut proto in unit.protocols {
+                    proto.head.source = Some((path, source));
+                    library.protocols.push(proto);
+                }
+                for mut instance in unit.instances {
+                    for method in &mut instance.methods {
+                        method.head.source = Some((path, source));
+                    }
+                    library.instances.push(instance);
+                }
                 for mut f in unit.functions {
                     f.head.source = Some((path, source));
                     library.functions.push(f);
@@ -242,7 +256,7 @@ impl World {
             packages: p.packages.clone(),
             ..Self::default()
         };
-        for proto in &p.protocols {
+        for proto in p.protocols.iter().chain(&library()?.protocols) {
             if w.protocols
                 .insert(proto.head.path(), proto.clone())
                 .is_some()
@@ -327,6 +341,9 @@ impl World {
             w.insert_instance(inst)?;
         }
         w.check_instance_owners()?;
+        for inst in &library()?.instances {
+            w.insert_instance(inst.clone())?;
+        }
         // Prelude instances are rooted at the top level. Compare them only
         // after resolving both binders in every user and derived instance.
         for inst in defaults {
@@ -645,7 +662,7 @@ impl World {
         sol.unify(&ty, t, 0).ok()?;
         let (class, head) = bounds.first()?;
         let target = sol.resolve(head);
-        if target.root().is_empty() {
+        if matches!(target.parts().0, Ty::Var(_)) {
             return None;
         }
         if class == "Functor" && target.root() == "Array" {
