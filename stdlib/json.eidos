@@ -48,11 +48,38 @@ Json :: module {
         (Members(_, xs, _)) => Ok(xs),
         (x) => mismatch(x, "object"),
     }
+    // Small records already have their keys in the contiguous entries.
+    // Build a complete index once when adding the ninth field.
+    @tailrec
+    scanKey :: Array((Text, usize, Value)) -> Text -> usize -> Option(usize) {
+        (xs, key, i) => match (Array.get(xs, i)) {
+            (None) => None,
+            (Some((name, _, _))) if (name == key) => Some(i),
+            (_) => scanKey(xs, key, i + 1),
+        },
+    }
+
+    locate :: Array((Text, usize, Value)) -> Dict.Map(Text, usize) -> Text -> Option(usize) {
+        (xs, keys, key) if (Dict.size(keys) == 0) => scanKey(xs, key, 0),
+        (_, keys, key) => Dict.get(keys, key),
+    }
+
+    extendIndex :: Array((Text, usize, Value)) -> Dict.Map(Text, usize) -> Text -> Dict.Map(Text, usize) {
+        (xs, keys, _) if (Array.size(xs) < 8) => keys,
+        (xs, keys, key) if (Array.size(xs) == 8) => {
+            all := fold(match {
+                (index, (name, _, _)) => Dict.insert(index, name, Dict.size(index)),
+            }, keys, xs);
+            Dict.insert(all, key, Array.size(xs))
+        },
+        (xs, keys, key) => Dict.insert(keys, key, Array.size(xs)),
+    }
+
     pub field :: Text -> Value -> Result(Error, Value) {
         (key, Members(i, xs, keys)) => match {
             (Some((_, _, child))) => Ok(child),
             (None) => Err(At(i, Cons(Field(key), Nil), MissingField(key))),
-        }(Option.andThen(j => Array.get(xs, j), Dict.get(keys, key))),
+        }(Array.get(xs, locate(xs, keys, key) orelse Array.size(xs))),
         (_, x) => mismatch(x, "object"),
     }
 
@@ -81,6 +108,34 @@ Json :: module {
             child := field(key, obj)?;
             Result.mapError(e => prepend(Field(key), e), deserialize(child))
         },
+    }
+
+    // Probe only the permitted
+    // spellings and keep the first two distinct positions in input order.
+    @tailrec
+    selectField :: Array((Text, usize, Value)) -> Dict.Map(Text, usize) -> List(Text) -> usize -> usize -> (usize, usize) {
+        (_, _, Nil, a, b) => (a, b),
+        (xs, keys, Cons(name, rest), a, b) => match (locate(xs, keys, name)) {
+            (Some(i)) if (i < a) => selectField(xs, keys, rest, i, a),
+            (Some(i)) if (i > a && i < b) => selectField(xs, keys, rest, a, i),
+            (_) => selectField(xs, keys, rest, a, b),
+        },
+    }
+
+    pub decodeMapped :: Text -> List(Text) -> Option(() -> a) -> Value -> Result(Error, a) where Deserialize(a) {
+        (key, aliases, fallback, Members(start, xs, keys)) => {
+            end := Array.size(xs);
+            (first, second) := selectField(xs, keys, aliases, locate(xs, keys, key) orelse end, end);
+            match (Array.get(xs, second)) {
+                (Some((name, pos, _))) => Err(At(pos, Cons(Field(name), Nil), DuplicateKey(name))),
+                (None) => match (Array.get(xs, first), fallback) {
+                    (Some((name, _, value)), _) => Result.mapError(e => prepend(Field(name), e), deserialize(value)),
+                    (None, Some(make)) => Ok(make()),
+                    (None, None) => Err(At(start, Cons(Field(key), Nil), MissingField(key))),
+                },
+            }
+        },
+        (_, _, _, x) => mismatch(x, "object"),
     }
 
     // 255 cannot appear in valid UTF-8.
@@ -254,14 +309,25 @@ Json :: module {
         (_, xs, stack, _, Key(_, i, _, _)) if (at(xs, i) != 34) => failed(stack, At(i, Nil, Expected("object key"))),
         (text, xs, stack, depth, Key(start, i, values, keys)) => match {
             (Err(e)) => failed(stack, e),
-            (Ok((key, _))) if (Option.isSome(Dict.get(keys, key))) =>
+            (Ok((key, _))) if (Option.isSome(locate(values, keys, key))) =>
                 failed(stack, At(i, Cons(Field(key), Nil), DuplicateKey(key))),
             (Ok((key, end))) => {
                 colon := space(xs, end);
                 match {
                     (58) => {
-                        frame := InField(start, key, i, values, keys);
-                        drive(text, xs, Cons(frame, stack), depth, Read(space(xs, colon + 1)))
+                        next := space(xs, colon + 1);
+                        // Only nested containers need a continuation on the stack.
+                        match (at(xs, next)) {
+                            (c) if (c == 91 || c == 123) => {
+                                frame := InField(start, key, i, values, keys);
+                                drive(text, xs, Cons(frame, stack), depth, Read(next))
+                            },
+                            (_) => match (atom(text, xs, next)) {
+                                (Err(e)) => failed(stack, prepend(Field(key), e)),
+                                (Ok((value, after))) => drive(text, xs, stack, depth,
+                                    Member(start, key, i, values, keys, value, after)),
+                            },
+                        }
                     },
                     (_) => failed(stack, At(colon, Cons(Field(key), Nil), Expected(":"))),
                 }(at(xs, colon))
@@ -284,9 +350,11 @@ Json :: module {
                 (_) => failed(rest, At(i, Nil, Expected("comma or closing bracket"))),
             }(at(xs, i))
         },
-        (text, xs, Cons(InField(start, key, offset, values, keys), rest), depth, Ready(value, end)) => {
+        (text, xs, Cons(InField(start, key, offset, values, keys), rest), depth, Ready(value, end)) =>
+            drive(text, xs, rest, depth, Member(start, key, offset, values, keys, value, end)),
+        (text, xs, rest, depth, Member(start, key, offset, values, keys, value, end)) => {
             i := space(xs, end);
-            index := Dict.insert(keys, key, Array.size(values));
+            index := extendIndex(values, keys, key);
             items := Array.append(values, (key, offset, value));
             match {
                 (125) => drive(text, xs, rest, depth + 1, Ready(Members(start, items, index), i + 1)),
@@ -302,9 +370,167 @@ Json :: module {
         },
     }
     pub parse :: Text -> Result(Error, Value) { (text) => parseWithDepth(128, text) }
+    // Small records with scalar fields can be parsed without allocating
+    // a continuation per container. Unrecognized input returns to drive
+    // before user code runs, preserving error precedence and source paths.
+    @tailrec
+    scalarFields :: Text -> Array(u8) -> usize -> usize -> Array((Text, usize, Value)) -> Option((Value, usize)) {
+        (text, xs, start, i, items) if (at(xs, i) == 34 && Array.size(items) < 8) => {
+            (key, end) := Result.toOption(string(text, xs, i + 1, i + 1))?;
+            colon := space(xs, end);
+            match (at(xs, colon) == 58 && scanKey(items, key, 0) == None) {
+                (false) => None,
+                (true) => {
+                    offset := space(xs, colon + 1);
+                    (value, after) := Result.toOption(atom(text, xs, offset))?;
+                    next := space(xs, after);
+                    updated := Array.append(items, (key, i, value));
+                    match (at(xs, next)) {
+                        (125) => Some((Members(start, updated, Dict.empty()), next + 1)),
+                        (44) => scalarFields(text, xs, start, space(xs, next + 1), updated),
+                        (_) => None,
+                    }
+                },
+            }
+        },
+        (_, _, _, _, _) => None,
+    }
+
+    record :: Text -> Array(u8) -> usize -> Option(Value) {
+        (text, xs, start) if (at(xs, start) == 123) => {
+            pos := space(xs, start + 1);
+            match (at(xs, pos)) {
+                (34) => {
+                    (tag, end) := Result.toOption(string(text, xs, pos + 1, pos + 1))?;
+                    colon := space(xs, end);
+                    payload := space(xs, colon + 1);
+                    match (at(xs, colon) == 58 && at(xs, payload) == 123) {
+                        (false) => None,
+                        (true) => {
+                            (value, next) := scalarFields(text, xs, payload, space(xs, payload + 1), [])?;
+                            close := space(xs, next);
+                            match (at(xs, close) == 125 && space(xs, close + 1) == Array.size(xs)) {
+                                (true) => Some(Members(start, [(tag, pos, value)], Dict.empty())),
+                                (false) => None,
+                            }
+                        },
+                    }
+                },
+                (_) => None,
+            }
+        },
+        (_, _, _) => None,
+    }
+
+    // The native planner supplies canonical, quoted field names only
+    // for records generated by the standard Deserialize derivation.
+    // A miss always resumes the ordinary decoder from byte zero.
+    @tailrec
+    literalEnd :: Array(u8) -> usize -> Array(u8) -> usize -> Option(usize) {
+        (_, i, expected, j) if (j == Array.size(expected)) => Some(i),
+        (xs, i, expected, j) if (at(xs, i) == at(expected, j)) => literalEnd(xs, i + 1, expected, j + 1),
+        (_, _, _, _) => None,
+    }
+
+    fieldStart :: Array(u8) -> usize -> Text -> Option(usize) {
+        (xs, i, name) if (at(xs, i) == 123 || at(xs, i) == 44) => {
+            end := literalEnd(xs, space(xs, i + 1), Text.bytes(name), 0)?;
+            colon := space(xs, end);
+            match (at(xs, colon)) {
+                (58) => Some(space(xs, colon + 1)),
+                (_) => None,
+            }
+        },
+        (_, _, _) => None,
+    }
+
+    recordStart :: Text -> Text -> Option(usize) {
+        (text, name) => {
+            xs := Text.bytes(text);
+            pos := space(xs, 0);
+            match (at(xs, pos)) {
+                (123) => {
+                    start := fieldStart(xs, pos, name)?;
+                    match (at(xs, start)) {
+                        (123) => Some(start),
+                        (_) => None,
+                    }
+                },
+                (_) => None,
+            }
+        },
+    }
+
+    // Return the position of the comma (or the closing brace). Check
+    // delimiters here to reject prefixes and adjacent object openings.
+    fieldEnd :: Array(u8) -> usize -> Option(usize) {
+        (xs, end) => {
+            i := space(xs, end);
+            match (at(xs, i)) {
+                (44) => Some(i),
+                (125) => Some(i),
+                (_) => None,
+            }
+        },
+    }
+
+    scalarInt :: Text -> usize -> Text -> Option((usize, a)) where ScalarInteger(a) {
+        (text, i, name) => {
+            xs := Text.bytes(text);
+            start := fieldStart(xs, i, name)?;
+            first := match (at(xs, start)) { (45) => start + 1, (_) => start };
+            end := Result.toOption(whole(xs, first))?;
+            next := fieldEnd(xs, end)?;
+            Some((next, Result.toOption(Int.parse(Text.slice(text, start, end)?))?))
+        },
+    }
+
+    scalarText :: Text -> usize -> Text -> Option((usize, Text)) {
+        (text, i, name) => {
+            xs := Text.bytes(text);
+            start := fieldStart(xs, i, name)?;
+            match (at(xs, start)) {
+                (34) => {
+                    (value, end) := Result.toOption(string(text, xs, start + 1, start + 1))?;
+                    Some((fieldEnd(xs, end)?, value))
+                },
+                (_) => None,
+            }
+        },
+    }
+
+    scalarBool :: Text -> usize -> Text -> Option((usize, bool)) {
+        (text, i, name) => {
+            xs := Text.bytes(text);
+            start := fieldStart(xs, i, name)?;
+            match (at(xs, start)) {
+                (116) => Some((fieldEnd(xs, literalEnd(xs, start, Text.bytes("true"), 0)?)?, true)),
+                (102) => Some((fieldEnd(xs, literalEnd(xs, start, Text.bytes("false"), 0)?)?, false)),
+                (_) => None,
+            }
+        },
+    }
+
+    recordEnd :: Text -> usize -> bool {
+        (text, i) => {
+            xs := Text.bytes(text);
+            outer := space(xs, i + 1);
+            at(xs, i) == 125 && at(xs, outer) == 125 && space(xs, outer + 1) == Array.size(xs)
+        },
+    }
+
     pub decode :: Text -> Result(Error, a) where Deserialize(a) {
+        (text) => decodeValue(text),
+    }
+
+    decodeValue :: Text -> Result(Error, a) where Deserialize(a) {
         (text) => {
-            x := parse(text)?;
+            xs := Text.bytes(text);
+            start := space(xs, 0);
+            x := match (record(text, xs, start)) {
+                (Some(value)) => Ok(value),
+                (None) => drive(text, xs, Nil, 128, Read(start)),
+            }?;
             deserialize(x)
         },
     }
@@ -369,10 +595,17 @@ Json :: module {
     }
 
     @tailrec
+    listed :: Text -> List(Text) -> bool {
+        (_, Nil) => false,
+        (key, Cons(name, _)) if (name == key) => true,
+        (key, Cons(_, rest)) => listed(key, rest),
+    }
+
+    @tailrec
     known :: Array((Text, usize, Value)) -> usize -> List(Text) -> Result(Error, ()) {
         (xs, i, names) => match {
             (None) => Ok(()),
-            (Some((key, _, _))) if (List.any(name => name == key, names)) => known(xs, i + 1, names),
+            (Some((key, _, _))) if (listed(key, names)) => known(xs, i + 1, names),
             (Some((key, start, _))) => Err(At(start, Cons(Field(key), Nil), UnknownField(key))),
         }(Array.get(xs, i)),
     }

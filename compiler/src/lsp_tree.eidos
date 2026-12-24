@@ -54,6 +54,10 @@ add :: Anchors -> usize -> Array(Text) -> usize -> Text -> Text -> Option(usize)
 }
 
 pattern :: Tree.Node -> Text {
+    (node) if (Tree.form(node) == Tree.ArrayPattern) => Tree.arrayPattern(
+        value(node),
+        map(pattern, Tree.parts(node))
+    ),
     (node) if (Tree.form(node) == Tree.NamedPattern) => Text.concat(
         [value(node), " { ", Text.join(", ", map(pattern, Tree.parts(node))), " }"]
     ),
@@ -109,6 +113,7 @@ describe :: Tree.Node -> (Text, Text, Option(usize)) {
             (Tree.Guard) => ("Guard", "if", None),
             (Tree.Try) => ("Try", "?", None),
             (Tree.Update) => ("Update", show(n - 1), None),
+            (Tree.NamedBuild) => ("Construct", Tree.value(first), Some(n - 1)),
             (Tree.Call) => ("Call", call(first), None),
             (Tree.MethodCall) => ("Call", key, None),
             (Tree.Tuple) => ("Tuple", show(n), None),
@@ -174,6 +179,7 @@ visit :: Anchors -> usize -> Array(Text) -> Tree.Node -> Array(Text) {
                 );
                 visit(env, size(next) - 1, next, Kind.child(node, 0))
             },
+            (Tree.ArrayPattern) => rows,
             (Tree.Let) if (Tree.value(node) == ";") => visit(env, parent, rows, Kind.child(node, 1)),
             (Tree.Tuple) if (Tree.start(node) == Tree.end(node)) => rows,
             (f) if (

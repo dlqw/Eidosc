@@ -39,7 +39,7 @@ Get-Content -Raw -Encoding utf8 target/inventory.json | ConvertFrom-Json | Conve
 Text -> Result(Text, Movement.Entry)
 ```
 
-`Movement.parse` 会先用 `Text.split` 分隔字段，再用 `map` 对每个字段调用 `Text.trim`。随后，程序会检查字段数量和三次读取的结果。如果某个字段不存在，`get` 就会返回 `None`。解析成功时，函数会用 `Ok` 返回一条出入库记录。解析失败时，函数会用 `Err` 说明原因。
+`Movement.parse` 会先用 `Text.split` 分隔字段，再用 `map` 对每个字段调用 `Text.trim`。随后，数组模式 `[id, item, quantity]` 会同时检查字段数量并绑定三个值。编译器会生成长度检查和读取操作。业务代码只需要说明哪些字段可以为空、哪些数量有效，以及字段数量不符时应该返回什么错误。
 
 我们可以在[接口参考](../../docs/api.md)中查阅每个函数的参数顺序、效果和类型约束。如果我们修改了解析包，那么 `--locked` 将会检测到依赖内容的变化。我们确认变更后可以用 `& $compiler lock $project` 重新生成锁文件。
 
@@ -70,7 +70,7 @@ Get-Content -Raw -Encoding utf8 target/limits.json
 
 ## 把结果写入 JSON 文件
 
-[报告模块](src/report.eidos)会按键的升序遍历映射，并且会按入队顺序读取错误。编译器会通过 `@derive(Serialize)` 生成记录的序列化实例。随后，`serialize` 会把完整的报告编码成 JSON。
+[报告模块](src/report.eidos)会用 `Dict.mapEntries(Balance, stock)` 把商品和库存数量交给 `Balance` 构造器。[标准库](../../stdlib/containers.eidos)会按键的升序遍历映射，并且会按入队顺序读取错误。编译器会通过 `@derive(Serialize)` 生成记录的序列化实例。随后，`serialize` 会把完整的报告编码成 JSON。
 
 [入口函数](src/main.eidos)会把[文件操作](../../docs/files.md)限制在回调中。程序会先完整读取输入，再构造报告，所以输入文件的大小会影响峰值内存。读取失败时程序会保留原有的输出文件。省略输出路径时，程序会显示转义后的文本值。指定输出路径时，程序将会通过 `File.withCreate` 独占创建报告。因为已有的文件和链接都会使创建失败，所以再次运行时需要选择新的输出路径。
 

@@ -47,15 +47,27 @@ cleanup :: Files ->{IO} Result(Driver.Failure, ()) {
     },
 }
 
+pub linker :: Targets.Target ->{IO} Result(Driver.Failure, (Text, Text)) {
+    (Targets.Windows) => Ok(("LLD_LINK", Targets.setting("LLD_LINK", "lld-link")?)),
+    (_) => {
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        defaultLinker := match (cwd) {
+            (Location.Root(Path.Windows, _)) => "ld.lld.exe",
+            (_) => "ld.lld",
+        };
+        Ok(("LD_LLD", Targets.setting("LD_LLD", defaultLinker)?))
+    },
+}
+
 link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Result(
     Driver.Failure,
     ()
 ) {
     (target, output, obj, rt, links, debug) => {
         files := Array.tryMap(absolute, links)?;
-        (program, flags) := match {
+        (_, program) := linker(target)?;
+        flags := match {
             (Targets.Windows) => {
-                linker := Targets.setting("LLD_LINK", "lld-link")?;
                 args := [
                     "/nologo",
                     "/machine:x64",
@@ -72,38 +84,25 @@ link :: Targets.Target -> Text -> Text -> Text -> Array(Text) -> bool ->{IO} Res
                     "bcrypt.lib",
                     "synchronization.lib"
                 ];
-                options := match {
+                match {
                     (true) => args.append("/debug:full"),
                     (false) => args,
-                }(debug);
-                Ok((linker, options))
+                }(debug)
             },
             (_) => {
-                // Windows does not append .exe to a name with a suffix.
-                cwd := mapError(Driver.Failure(1), Location.current())?;
-                defaultLinker := match {
-                    (Location.Root(Path.Windows, _)) => "ld.lld.exe",
-                    (_) => "ld.lld",
-                }(cwd);
-                linker := Targets.setting("LD_LLD", defaultLinker)?;
-                Ok(
-                    (
-                        linker,
-                        [
-                            "-static",
-                            "--no-undefined",
-                            "--gc-sections",
-                            "-z",
-                            "noexecstack",
-                            "-e",
-                            "_start",
-                            "-o",
-                            output
-                        ]
-                    )
-                )
+                [
+                    "-static",
+                    "--no-undefined",
+                    "--gc-sections",
+                    "-z",
+                    "noexecstack",
+                    "-e",
+                    "_start",
+                    "-o",
+                    output
+                ]
             },
-        }(target)?;
+        }(target);
         Driver.tool(program, Items.concat(Items.concat(flags, [obj, rt]), files))
     },
 }
@@ -163,7 +162,16 @@ build :: Options -> Files -> (Text, Array(SimdSource.Need)) -> Option(Targets.Bu
             (Targets.Arm) => ["-mattr=-outline-atomics"],
             (_) => [],
         }(Targets.platform(target));
-        base := Items.concat(Items.concat([triple, level, mode], cpu), features);
+        // Runtime exports share a single object. Let the existing linker
+        // garbage collection discard unused services and their imports.
+        sections := match (kind) {
+            (RuntimeObject) => ["-function-sections", "-data-sections"],
+            (_) => [],
+        };
+        base := Items.concat(
+            Items.concat(Items.concat([triple, level, mode], cpu), features),
+            sections
+        );
         args := match {
             (true) => base.append("-relocation-model=pic"),
             (false) => base,

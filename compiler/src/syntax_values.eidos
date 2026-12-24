@@ -50,6 +50,9 @@ pub pattern :: Eval.Site -> Tree.Node -> Result(Eval.Error, Tree.Node) {
             (Tree.Variable) if (startsWith("::", name)) => Ok(node(n, Tree.Constructor, name, [])),
             (Tree.Variable) => Ok(node(n, Tree.Bind, name, [])),
             (Tree.Tuple) => Ok(node(n, Tree.TuplePattern, "", Array.tryMap(pattern(site), xs)?)),
+            (Tree.ArrayLiteral) => Ok(
+                node(n, Tree.ArrayPattern, "", Array.tryMap(pattern(site), xs)?)
+            ),
             (Tree.Call) if (Tree.form(Kind.child(n, 0)) == Tree.Variable) => {
                 tag := Tree.value(Kind.child(n, 0));
                 Ok(node(n, Tree.Constructor, tag, Array.tryMap(pattern(site), Array.drop(1, xs))?))

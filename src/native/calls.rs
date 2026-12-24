@@ -368,6 +368,8 @@ impl Native<'_> {
                 xs[1]
             ),
             "Graph.empty" => format!("{{let _={x};<{}>::empty()}}", self.rust_ty(ty)),
+            "Graph.hasEdge" => format!("({x}).has_edge({},{})", xs[1], xs[2]),
+            "Graph.edges" => format!("Arc::new(({x}).edges())"),
             "Graph.nodes" => format!("Arc::new(({x}).nodes())"),
             "Graph.neighbors" => format!("Arc::new(({x}).neighbors({}))", xs[1]),
             _ if n.starts_with("Graph.") => format!("({x}).{}({})", label(n), xs[1..].join(",")),

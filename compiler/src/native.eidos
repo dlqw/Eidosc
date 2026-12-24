@@ -67,6 +67,18 @@ body :: Llvm.Context -> Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.E
             Ir.Invalid(0, "unplanned definition"),
             NativeLoans.lookup(Llvm.loans(ctx), source)
         )?;
+        match (LlvmArrays.library(ctx, code, name, item, mask)?) {
+            (Some(done)) => Ok(done),
+            (None) => ordinary(ctx, code, name, item, mask),
+        }
+    },
+}
+
+ordinary :: Llvm.Context -> Llvm.Code -> Text -> NativePlan.Definition -> Array(usize) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (ctx, code, name, item, mask) => {
         reducers := match {
             (NativePlan.Definition(_, _, b)) => Folds.loops(Llvm.moduleOf(ctx), b),
         }(item);
@@ -74,7 +86,19 @@ body :: Llvm.Context -> Llvm.Code -> Text -> Text -> Array(usize) -> Result(Ir.E
         (f, prepared) := SharedCode.prepare(base, item, code);
         (start, plan) := DebugFlow.prepare(f, item, prepared)?;
         traced := MemoryReport.enter(f, item, start);
-        done := LlvmFlow.function(plan, f, traced, reducers, instruction(f, reducers))?;
+        cursor := match (item) {
+            (NativePlan.Definition(_, NativePlan.Instance(key, _, _), _)) => Llvm.multiversion(ctx) && endsWith(
+                "$lambdaCursor",
+                key
+            ) && Constraints.integer(Ir.result(Llvm.body(f))),
+        };
+        json := match (item) {
+            (NativePlan.Definition(_, NativePlan.Instance("Json.decode", _, _), _)) => DebugMeta.enabled(
+                Llvm.debug(traced)
+            ) == false && Llvm.dispatch(f) == SharedCode.Direct,
+            (_) => false,
+        };
+        done := LlvmFlow.function(plan, f, traced, cursor, json, reducers, instruction(f, reducers))?;
         Ok(Llvm.withTrace(done, MemoryTrace.leave(Llvm.trace(done))))
     },
 }
@@ -255,11 +279,11 @@ exported :: Mode -> Llvm.Context -> Llvm.Code -> NativePlan.Instance -> Result(I
     },
 }
 
-pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> bool -> usize -> Result(
+pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> bool -> usize -> bool -> Result(
     Ir.Error,
     (Llvm.Code, Array(SimdSource.Need))
 ) {
-    (m, target, mode, key, debug, memory, reuse, budget) => {
+    (m, target, mode, key, debug, memory, reuse, budget, wide) => {
         free := mode == Free || mode == RuntimeImage;
         executable := mode == Program || mode == EntryOnly;
         optimized := ListFusion.optimize(m)?;
@@ -292,7 +316,8 @@ pub generate :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -
             free,
             mode == RuntimeImage,
             loans,
-            SharedCode.select(plan, loans, storage, budget)
+            SharedCode.select(plan, loans, storage, budget),
+            wide && DebugMeta.enabled(debug) == false
         );
         init := fold(
             snippet,
@@ -338,11 +363,11 @@ resource :: Text -> Dict.Map(Text, Text) -> (Text, Text) ->{IO} Result(Driver.Fa
     (_, _, (_, value)) => Ok(value),
 }
 
-pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> bool -> usize ->{IO} Result(
+pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State -> bool -> bool -> usize -> bool ->{IO} Result(
     Driver.Failure,
     (Text, Array(SimdSource.Need))
 ) {
-    (m, target, mode, key, debug, memory, reuse, budget) => {
+    (m, target, mode, key, debug, memory, reuse, budget, wide) => {
         (code, needs) := Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => Driver.Failure(
@@ -350,7 +375,7 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
                     Text.concat(["code generation at ", show(at), ": ", msg])
                 ),
             },
-            generate(m, target, mode, key, debug, memory, reuse, budget)
+            generate(m, target, mode, key, debug, memory, reuse, budget, wide)
         )?;
         (unit, functions) := Llvm.finish(code);
         _ := match {

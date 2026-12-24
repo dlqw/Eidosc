@@ -107,7 +107,19 @@ pub prepare :: Llvm.Frame -> NativePlan.Definition -> Llvm.Code -> (Llvm.Frame, 
                 (None) => Dict.empty(),
             }(Dict.get(entries, symbol)),
         }(Llvm.loans(context(f)));
-        (next, slots, values) := fold(slot(f), (code, Dict.empty(), []), Dict.entries(sites));
+        // Wide recursive returns require an output slot even for a
+        // monomorphic body. Only its tail transfers need the worker ABI.
+        // Keep ordinary calls direct so LLVM can inline them in the loop.
+        targets := match {
+            (true) => Dict.entries(sites),
+            (false) => filter(
+                match {
+                    ((r, _)) => Set.contains(Ir.tails(Llvm.body(f)), r),
+                },
+                Dict.entries(sites)
+            ),
+        }(generic(Llvm.moduleOf(context(f)), key));
+        (next, slots, values) := fold(slot(f), (code, Dict.empty(), []), targets);
         (Llvm.withDispatch(f, Slots(key, slots, values)), next)
     },
     (f, _, code) => (f, code),
@@ -151,7 +163,27 @@ pub result :: Llvm.Frame -> Llvm.Code -> Ir.Operand -> Llvm.Code {
         (Direct) => line(code, ["ret ", operand(f, v)]),
         (_) if (target(f, Ir.reg(v)) == Some((0, true))) => {
             label := concat(["back.", show(Ir.reg(v))]);
-            emit(code, ["  br label %", label, "\n", label, ":\n  br label %again\n"])
+            b := Llvm.body(f);
+            (tagged, metadata) := LlvmWide.checked(
+                code,
+                Ty.root(Ir.result(b)) == "Result" && Array.all(
+                    Constraints.integer,
+                    Ty.arguments(Ir.result(b))
+                ) && size(Ir.blocks(b)) <= 16 && Array.any(
+                    match {
+                        (Ir.Instruction(_, _, Ir.Invoke(k, _), _, _)) => endsWith(
+                            "$lambdaCursor",
+                            k
+                        ),
+                        (_) => false,
+                    },
+                    TailCalls.code(b)
+                )
+            );
+            emit(
+                tagged,
+                ["  br label %", label, "\n", label, ":\n  br label %again", metadata, "\n"]
+            )
         },
         (_) if (Ir.tails(Llvm.body(f)).contains(Ir.reg(v))) => line(code, ["ret void"]),
         (_) => line(code, ["store ", operand(f, v), ", ptr %output\n  ret void"]),

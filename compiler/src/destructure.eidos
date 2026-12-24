@@ -11,6 +11,7 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
         (Tree.Bind) => (Emit.bind(s, value(p), r, start(p)), Dict.insert(env, value(p), r)),
         (Tree.Alternatives) => alternatives(ctx, no, s, env, p, r),
         (Tree.PatternLiteral) => (Emit.test(s, Ir.Equal(value(p)), r, no), env),
+        (Tree.ArrayPattern) => array(ctx, no, s, env, p, r),
         (form) => {
             (next, tag) := match {
                 (Tree.TuplePattern) => (s, None),
@@ -20,6 +21,77 @@ pub bind :: Emit.Context -> usize -> (Emit.State, Dict.Map(Text, usize)) -> (Tre
             fold(project(ctx, no, r, tag), (next, env), fields)
         },
     }(Tree.form(p)),
+}
+
+// Coverage models [] and a nonempty array recursively, but runtime matching
+// tests the length once and reads only the elements required by this arm.
+array :: Emit.Context -> usize -> Emit.State -> Dict.Map(Text, usize) -> Tree.Node -> usize -> (
+    Emit.State,
+    Dict.Map(Text, usize)
+) {
+    (ctx, no, state, env, p, r) => {
+        ty := Emit.typeOf(state, r);
+        index := Ty.Name("usize");
+        rest := value(p) == "..";
+        count := size(Tree.parts(p));
+        width := match (rest) {
+            (true) => count - 1,
+            (false) => count,
+        };
+        at := start(p);
+        (ready, n) := Emit.op(state, at, index, Ir.Literal(show(width)), []);
+        (s, length) := Emit.op(
+            ready,
+            at,
+            index,
+            Ir.Direct(Ir.Callee("Array.size", Ty.function([ty], index), Ir.Ordinary)),
+            [r]
+        );
+        op := match (rest) {
+            (true) => ">=",
+            (false) => "==",
+        };
+        (tested, ok) := Emit.op(s, at, Ty.Name("bool"), Ir.Binary(op), [length, n]);
+        active := Emit.test(tested, Ir.True, ok, no);
+        (after, bindings) := fold(
+            element(ctx, no, r, ty),
+            (active, env),
+            Items.indexed(Array.take(width, Tree.parts(p)))
+        );
+        match (rest) {
+            (false) => (after, bindings),
+            (true) => {
+                tail := Kind.child(p, width);
+                match {
+                    (_) if (value(tail) == "_") => (after, bindings),
+                    (0) => bind(ctx, no, (after, bindings), (tail, r)),
+                    (_) => {
+                        drop := Ir.Callee("Array.drop", Ty.function([index, ty], ty), Ir.Ordinary);
+                        (done, suffix) := Emit.op(after, start(tail), ty, Ir.Direct(drop), [n, r]);
+                        bind(ctx, no, (done, bindings), (tail, suffix))
+                    },
+                }(width)
+            },
+        }
+    },
+}
+
+element :: Emit.Context -> usize -> usize -> Ty.Type -> (Emit.State, Dict.Map(Text, usize)) -> (
+    usize,
+    Tree.Node
+) -> (Emit.State, Dict.Map(Text, usize)) {
+    (_, _, _, _, pair, (_, child)) if (Tree.form(child) == Tree.Bind && value(child) == "_") => pair,
+    (ctx, no, r, ty, (state, env), (i, child)) => {
+        t := Emit.ty(ctx, child);
+        option := Ty.applied("Option", [t]);
+        index := Ty.Name("usize");
+        get := Ir.Callee("Array.get", Ty.function([ty, index], option), Ir.Ordinary);
+        (first, key) := Emit.op(state, start(child), index, Ir.Literal(show(i)), []);
+        (next, result) := Emit.op(first, start(child), option, Ir.Direct(get), [r, key]);
+        some := Emit.test(next, Ir.Tag("Some"), result, no);
+        (after, item) := Emit.op(some, start(child), t, Ir.Project(Some("Some"), 0), [result]);
+        bind(ctx, no, (after, env), (child, item))
+    },
 }
 
 // The guard is outside the choice. Success jumps to one common block

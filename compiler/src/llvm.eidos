@@ -10,7 +10,8 @@ pub Context :: union {
         bool,
         bool,
         NativeLoans.Table,
-        Set.Set(Text)
+        Set.Set(Text),
+        bool
     )
 }
 
@@ -61,31 +62,31 @@ pub Unit :: union {
 pub Code :: union { Code(Unit, Array(Text)) }
 
 pub plan :: Context -> NativePlan.Plan {
-    (Context(p, _, _, _, _, _, _)) => p,
+    (Context(p, _, _, _, _, _, _, _)) => p,
 }
 
 pub storage :: Context -> Storage.Context {
-    (Context(_, ctx, _, _, _, _, _)) => ctx,
+    (Context(_, ctx, _, _, _, _, _, _)) => ctx,
 }
 
 pub target :: Context -> Targets.Target {
-    (Context(_, _, target, _, _, _, _)) => Targets.platform(target),
+    (Context(_, _, target, _, _, _, _, _)) => Targets.platform(target),
 }
 
 pub bare :: Context -> bool {
-    (Context(_, _, target, free, _, _, _)) => free && Targets.isBare(target),
+    (Context(_, _, target, free, _, _, _, _)) => free && Targets.isBare(target),
 }
 
 pub freestanding :: Context -> bool {
-    (Context(_, _, _, flag, _, _, _)) => flag,
+    (Context(_, _, _, flag, _, _, _, _)) => flag,
 }
 
 pub runtimeImage :: Context -> bool {
-    (Context(_, _, _, _, flag, _, _)) => flag,
+    (Context(_, _, _, _, flag, _, _, _)) => flag,
 }
 
 pub loans :: Context -> NativeLoans.Table {
-    (Context(_, _, _, _, _, table, _)) => table,
+    (Context(_, _, _, _, _, table, _, _)) => table,
 }
 
 pub world :: Context -> Catalog.World {
@@ -346,7 +347,7 @@ pub record :: Code -> usize -> Text -> Text -> Code {
 }
 
 pub shared :: Context -> Set.Set(Text) {
-    (Context(_, _, _, _, _, _, names)) => names,
+    (Context(_, _, _, _, _, _, names, _)) => names,
 }
 
 pub dispatch :: Frame -> SharedCode.Dispatch {
@@ -355,4 +356,11 @@ pub dispatch :: Frame -> SharedCode.Dispatch {
 
 pub withDispatch :: Frame -> SharedCode.Dispatch -> Frame {
     (Frame(ctx, k, b, ts, abi, out, loans, _), v) => Frame(ctx, k, b, ts, abi, out, loans, v),
+}
+
+pub multiversion :: Context -> bool {
+    (Context(_, _, target, false, _, _, _, enabled)) => enabled && (
+        target == Targets.Windows || target == Targets.Linux
+    ),
+    (_) => false,
 }

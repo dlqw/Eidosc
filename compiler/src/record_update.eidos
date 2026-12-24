@@ -30,6 +30,81 @@ site :: Tree.Node -> usize -> Tree.Form -> Text -> Array(Tree.Node) -> Tree.Node
     (n, slot, form, name, xs) => Tree.Node(form, start(n), end(n) + 4294967296 * slot, name, xs),
 }
 
+// Evaluate the base and all leaf expressions before grouping paths. This
+// preserves the order of interleaved siblings, effects and early returns.
+child :: Tree.Node -> Tree.Node {
+    (n) => Kind.child(n, 0),
+}
+
+deep :: Tree.Node -> bool {
+    (n) => Tree.form(child(n)) == Tree.Assignment,
+}
+
+capture :: Text -> Tree.Node -> Tree.Node -> (Tree.Node, Tree.Node) {
+    (key, anchor, rhs) => {
+        bind := site(anchor, 2048, Tree.Bind, key, []);
+        letNode := site(anchor, 2048, Tree.Let, "", [bind, rhs]);
+        (letNode, site(anchor, 2048, Tree.Variable, key, []))
+    },
+}
+
+save :: usize -> Tree.Node -> (Tree.Node, Tree.Node) {
+    (i, edit) => {
+        (stmt, expr) := match (deep(edit)) {
+            (true) => save(i, child(edit)),
+            (false) => capture(Text.concat(["#edit.", show(i)]), edit, child(edit)),
+        };
+        (stmt, Quotes.children(edit, [expr]))
+    },
+}
+
+combine :: Library.Decl -> Tree.Node -> (Text, Array(Tree.Node)) -> Result(
+    Driver.Failure,
+    Tree.Node
+) {
+    (d, base, (label, edits)) => {
+        first := edits.at(0) orelse base;
+        match {
+            (_) if (Array.all(deep, edits)) => {
+                name := site(first, 0, Tree.Name, label, []);
+                read := site(first, 2, Tree.FieldRead, label, [base, name]);
+                nested := rebuild(d, first, read, map(child, edits))?;
+                Ok(Quotes.children(first, [nested]))
+            },
+            (1) => Ok(first),
+            (_) => Err(
+                Library.fault(
+                    d,
+                    first,
+                    "E103",
+                    Text.concat(["overlapping update paths for ", label])
+                )
+            ),
+        }(size(edits))
+    },
+}
+
+rebuild :: Library.Decl -> Tree.Node -> Tree.Node -> Array(Tree.Node) -> Result(
+    Driver.Failure,
+    Tree.Node
+) {
+    (d, anchor, base, edits) => {
+        groups := Array.groupBy(value, edits);
+        fields := Array.tryMap(combine(d, base), groups)?;
+        Ok(site(anchor, 0, Tree.Update, "", Items.concat([base], fields)))
+    },
+}
+
+pub paths :: Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (d, n) if (Array.any(deep, Array.drop(1, parts(n)))) => {
+        (base, read) := capture("#update.base", n, child(n));
+        (lets, edits) := Array.unzip(Array.mapIndexed(save, Array.drop(1, parts(n))));
+        result := rebuild(d, n, read, edits)?;
+        Ok(site(n, 4096, Tree.Block, "", Items.concat([base], lets).append(result)))
+    },
+    (_, n) => Ok(n),
+}
+
 pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
@@ -38,6 +113,33 @@ pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         base := Kind.child(node, 0);
         (first, raw) := Infer.value(scope, state, base)?;
         ty := Typing.resolve(first, raw);
+        match (ty) {
+            (Ty.Var(_)) => {
+                (after, types) := Array.tryFold(
+                    fn(pair, edit) {
+                        (s, ts) := pair;
+                        (next, t) := Infer.value(scope, s, Kind.child(edit, 0))?;
+                        Ok((next, ts.append(t)))
+                    },
+                    (first, []),
+                    Array.drop(1, parts(node))
+                )?;
+                Ok((Typing.defer(after, Typing.PendingUpdate(node, ty, types)), ty))
+            },
+            (_) => known(scope, first, node, ty, None),
+        }
+    },
+}
+
+pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Option(Array(Ty.Type)) -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, _, node, Ty.Var(_), _) => Err(
+        Typing.fail(scope, node, "E101", "cannot infer field receiver type; add a type annotation")
+    ),
+    (scope, first, node, ty, supplied) => {
+        base := Kind.child(node, 0);
         (tag, v) := variant(scope, node, ty)?;
         fields := Tree.parts(v);
         edits := Array.drop(1, parts(node));
@@ -87,7 +189,24 @@ pub check :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         inputs := map(e => Kind.child(e, 0), edits);
         call := site(node, 1, Tree.Call, "", Items.concat([body, read], inputs));
         inner := Typing.define(scope, source, Typing.Mono(ty));
-        (next, actual) := Infer.value(inner, Typing.fact(first, local, ty), call)?;
+        ready := Typing.fact(first, local, ty);
+        (next, actual) := match (supplied) {
+            (None) => Infer.value(inner, ready, call),
+            (Some(types)) => {
+                (env, refs) := fold(
+                    fn(pair, entry) {
+                        (env, refs) := pair;
+                        (i, t) := entry;
+                        key := Text.concat(["#rhs.", show(i)]);
+                        ref := site(node, i + size(fields) + 2, Tree.Variable, key, []);
+                        (Typing.define(env, key, Typing.Mono(t)), refs.append(ref))
+                    },
+                    (inner, []),
+                    Items.indexed(types)
+                );
+                Infer.value(env, ready, Quotes.children(call, Items.concat([body, read], refs)))
+            },
+        }?;
         checked := Typing.unify(scope, node, next, ty, actual)?;
         block := make(Tree.Block, "", [make(Tree.Let, "", [local, base]), call]);
         rewritten := Typing.note(checked, Typing.Rewrite(start(node), block));

@@ -151,6 +151,20 @@ pub call :: Eval.Invocation -> Eval.Site -> Text -> Value.Data -> Value.Data -> 
         at := Tree.start(member);
         match {
             ("Syntax.fieldName") => Ok(Value.String(Tree.fieldName(index, member))),
+            ("Syntax.jsonNames") => Ok(
+                SyntaxValues.list(map(Value.String, Tree.wireNames(index, member)))
+            ),
+            ("Syntax.jsonSkip") => Ok(
+                Value.Truth(Option.isSome(Tree.fieldAttribute("jsonSkip", member)))
+            ),
+            ("Syntax.jsonDefault") => Ok(
+                Value.optional(
+                    Option.map(
+                        attr => Value.Syntax(Kind.child(attr, 0)),
+                        Tree.fieldAttribute("jsonDefault", member)
+                    )
+                )
+            ),
             ("Syntax.failField") => Err(Eval.Error("#field", at, "E501", Value.raw(b))),
             ("Syntax.atField") => {
                 expr := SyntaxValues.expect(site, b)?;

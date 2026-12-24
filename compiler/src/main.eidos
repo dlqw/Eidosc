@@ -160,11 +160,6 @@ project :: Text -> Array(Text) ->{IO} Result(Driver.Failure, ()) {
                         path := Result.mapError(Driver.Failure(1), Project.writeLock(loaded))?;
                         Driver.output(concat([path, "\n"]))
                     },
-                    ("expand") => {
-                        checked := Groups.checkProgram(Resolve.project(loaded)?, true)?;
-                        _ := Warnings.lower(checked)?;
-                        Driver.output(Expanded.describe(checked))
-                    },
                     ("check") if (timed) => profile(loaded, start),
                     ("check") => {
                         _ := Warnings.lower(Groups.checkProgram(Resolve.project(loaded)?, true)?)?;
@@ -262,10 +257,7 @@ execute :: Terminal.Style -> Array(Text) ->{IO, FFI} Result(Driver.Failure, ()) 
         },
         (_, "type") => Inspect.query(drop(1, arguments)),
         (_, cmd) if (
-            contains(
-                cmd,
-                ["expand", "lock", "deps", "resolve", "kinds", "instances", "infer", "check", "ir"]
-            )
+            contains(cmd, ["lock", "deps", "resolve", "kinds", "instances", "infer", "check", "ir"])
         ) => project(cmd, drop(1, arguments)),
         (_, _) => Err(Driver.Failure(2, "expected the arguments shown below")),
     }(size(arguments), Array.get(arguments, 0) orelse ""),
@@ -300,6 +292,7 @@ dispatch :: Terminal.Style -> Text -> Array(Text) ->{IO, FFI} Result(Driver.Fail
                 Driver.Failure(2, concat(["unknown command ", cmd]))
             ),
             ("doctor", 0) => Doctor.command(style),
+            ("doctor", 1) if (rest == ["--check-native"]) => Doctor.nativeCheck(style),
             ("eval", _) => Playground.eval(rest),
             ("learn", _) => Lessons.command(style, rest),
             ("repl", 0) => {
@@ -309,6 +302,7 @@ dispatch :: Terminal.Style -> Text -> Array(Text) ->{IO, FFI} Result(Driver.Fail
                 )
             },
             ("test", _) => TestRunner.command(style, rest),
+            ("expand", _) => ExpansionReport.command(rest),
             ("check", _) if (contains("--json", rest)) => CheckReport.command(rest),
             ("emit", _) => Build.command(false, Items.concat(["--emit", "llvm"], rest)),
             ("build" | "run", _) => Build.command(cmd == "run", rest),

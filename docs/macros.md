@@ -100,8 +100,27 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 | `Syntax.isLiteral(x)` 和 `Syntax.isIdentifier(x)` | 求值器会检查表达式的语法类别，并且会返回布尔值。 |
 | `Syntax.apply(f, x)` | 求值器会构造一次函数调用，并且会保留两个表达式的来源。 |
 | `Syntax.lambda(name, body)` | 求值器会使用传入的标识符为匿名函数引入一个参数。 |
+| `Syntax.parsePattern(input)` | 1.6.0 的解析器会把完整的词法树解析成 `Syntax(Pattern)`，并且会拒绝多余的词法单元。 |
+| `Syntax.bindPattern(pattern, body)` | 1.6.0 的求值器会构造一个接收单个参数的匿名函数。模式中的名字会在函数体中生效。 |
 
 因为 `@pair` 只会在最外层分割输入，所以 `@do` 内部的分号会被保留。随后，[标准库中的顺序绑定宏](../stdlib/syntax.eidos)会收集绑定行，再从最后一行开始构造 `bind` 调用。运行时，具体的协议实现会决定是否执行后续计算。
+
+在 1.6.0 中，[标准库](../stdlib/syntax.eidos)已经用这两个接口处理了 `<-` 和 `:=` 左侧的模式。`@do` 会用 `<-` 取出成功的值，`@collect` 会用 `<-` 逐个访问集合元素。两个宏都会用 `:=` 保存普通表达式的结果。程序每次执行到这个绑定时只会计算一次右侧表达式，绑定的名字会在后续子句中生效。
+
+```eidos
+main :: () {
+    points := Queue.fromArray([(2, 3), (4, 5)]);
+    sums := @collect{ (x, y) <- points; total := x + y; if total > 5; total };
+    bonus := @do{ pair <- Some((2, 3)); (a, b) := pair; Some(a + b) };
+    (sums, bonus)
+}
+```
+
+这段程序会返回 `([9], Some(5))`。因为[绑定协议](../src/prelude.eidos)会保留回调的效应，所以我们可以在 `@do` 的成功分支中执行输出操作。如果前一步返回了 `None` 或 `Err`，程序就会跳过后面的绑定。可能失败的模式仍然需要程序员用 `match` 指明处理方式。
+
+说到错误定位，如果我们在[玩家示例](../examples/pattern_bindings.eidos)中把 `p.name` 写成了 `p.nmae`，编译器就会标出 `nmae`。如果我们把整数 `p.score` 直接用作筛选条件，编译器就会标出 `p.score`，并且会说明这里需要布尔值。两种诊断都会保留宏展开的位置。
+
+因为普通绑定没有指定匹配失败后的处理方式，所以编译器会拒绝 `Some(x) <- xs` 并报告 `E102`。开发者可以使用 `match` 处理不同的构造器。宏模板里的绑定只会影响相应的函数体，调用者传入的表达式仍然会引用原来的变量。
 
 ## 如何用管道和数组推导式处理数据
 
@@ -123,7 +142,7 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 | 示例中的语法 | [标准库宏](../stdlib/syntax.eidos)生成的程序将会怎样执行 |
 | --- | --- |
 | `@pipe{ trace(1) \| offset(trace(saved)) }` | 程序会先保存 `trace(1)` 的结果，再计算 `offset(trace(saved))`，随后会把保存的值传给这个函数。每个竖线后面的表达式都将接收前一步的结果。 |
-| `@collect{ x <- xs; y <- range(0, x); if y > 0; (x, y) }` | 外层的 `fold` 会按顺序读取 `xs`。内层的 `fold` 会为每个 `x` 遍历从零开始且小于 `x` 的整数。因为区间只在这里使用，所以[融合分析器](../src/ir/fusion.rs)会省去内层的输入数组。因为条件要求 `y` 大于零，所以程序只会对符合条件的元素计算最后一个表达式，并且会通过 `Array.append` 把结果追加到数组中。 |
+| `@collect{ x <- xs; y <- range(0, x); if y > 0; (x, y) }` | [标准库](../stdlib/collections.eidos)会通过 `Collections.foldLeft` 遍历数组、链表、队列、有序集合或哈希集合。程序会把通过筛选的结果追加到数组中。哈希集合不会保证排序。 |
 | `@when(len(pairs) > 0, pairs, trace([]))` | 程序会求值一次条件，并且会通过匿名函数中的模式匹配选择一个分支。因为数组中已经有三个元素了，所以程序会跳过 `trace([])`。 |
 
 当其他代码还在使用原数组时，[原生后端](../src/llvm/update.rs)会为追加结果复制数组。至于独占的数组，后端会复用它的缓冲区，并且会在容量不足时扩容。
@@ -131,6 +150,8 @@ duplicate :: macro Syntax(Expr) -> Syntax(Expr) {
 `fold` 和 `filter` 会按照数组的下标顺序执行回调。类型检查器会把回调的效果计入接收数组的那次调用。因为推导式会生成普通的匿名函数，所以推导式中的回调也会遵守相同的效果规则。至于分支或循环体内的 `?`，它将从最近的匿名函数返回。我们可以用 `expand` 查看这些函数的边界。
 
 ## 如何为联合类型生成协议实例
+
+如果我们需要读写同一种 JSON 记录，就可以在 1.6.0 中使用 [`@derive(Json)`](json.md#我们怎样兼容旧数据)。编译器会分别调用 `Serialize` 和 `Deserialize`。如果当前作用域中已经定义了名为 `Json` 的派生宏，编译器就会优先调用该宏。宏作者可以通过 [`Syntax.jsonNames`、`Syntax.jsonSkip` 和 `Syntax.jsonDefault`](../compiler/src/stage.eidos) 读取字段的名称列表、跳过标记和默认表达式。
 
 我们接下来会运行[声明宏示例](../examples/derive.eidos)。程序中的 `@derive(autoLabel, Functor)` 会为同一个类型生成两个实例。
 
@@ -222,9 +243,24 @@ main :: () {
 | 数组和链表 | 序列化函数会按元素顺序生成 JSON 数组。 |
 | 可选值和结果 | `None` 会生成 `null`，`Some(x)` 会直接使用内部值的表示。`Ok` 和 `Err` 会各自使用同名的键。 |
 
-开发者需要为其他字段类型提供 `Serialize` 实例。因为派生函数会输出所有字段，所以开发者在需要隐藏字段时应该手写协议实现。函数和显式量化的字段无法自动派生。遇到这类字段时，[反射接口](../src/expand/hygiene/build.rs)会把错误定位到对应的声明处。宏可以通过 `Syntax.fieldName` 读取可见的字段名，并且可以用 `Syntax.atField` 为生成的表达式指定字段位置。编译器会先验证构造器所属的类型和字段下标。
+开发者需要为参与编码的其他字段类型提供 `Serialize` 实例。在 1.6.0 中，我们可以用 `@jsonSkip` 省略本地缓存等字段。函数和显式量化的字段如果参与编码，[反射接口](../compiler/src/reflect.eidos)就会把错误定位到对应的声明处。宏可以通过 `Syntax.fieldName` 读取可见的字段名，并且可以用 `Syntax.atField` 为生成的表达式指定字段位置。编译器会先验证构造器所属的类型和字段下标。
 
-[反序列化示例](../examples/json_decode.eidos)已经同时使用了 `@derive(Serialize, Deserialize)`。派生的解码器会按照字段的声明顺序构造值，并且会拒绝未知字段。泛型的值类型参数会获得 `Deserialize` 约束。[数据交换说明](json.md)已经列出了错误位置、数值范围和可选值的规则。
+[反序列化示例](../examples/json_decode.eidos)已经同时使用了 `@derive(Serialize, Deserialize)`。派生的解码器会按照字段的声明顺序构造值，并且会拒绝未知字段。参与解码的字段所使用的泛型值参数会获得 `Deserialize` 约束。[数据交换说明](json.md)已经列出了错误位置、数值范围和可选值的规则。
+
+### 我们怎样兼容旧版 JSON 记录
+
+下面的 `Player` 已经把输出字段名改成了 `display_name`。因为 `@jsonAlias` 保留了旧名称，所以解码器仍然可以读取 `name`。如果输入中没有分数，解码器就会将分数设为零。编码器会跳过本地缓存。
+
+```eidos
+@derive(Json)
+Player :: union {
+    Player(
+        @jsonName("display_name") @jsonAlias("name") name: Text,
+        @jsonDefault(0) score: i32,
+        @jsonSkip cache: Option(Text)
+    )
+}
+```
 
 ## 带类型的宏如何接收实参
 

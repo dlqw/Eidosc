@@ -47,7 +47,7 @@ demo :: i32 ->{IO} (i32, i32) {
 
 ```text
 Bind :: protocol(m: Type -> Type) {
-    bind: m(a) -> (a -> m(b)) -> m(b);
+    bind: m(a) -> (a ->{e} m(b)) ->{e} m(b);
 }
 
 impl Bind(Result(err)) {

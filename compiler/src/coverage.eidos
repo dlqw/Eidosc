@@ -2,14 +2,85 @@ use Dict.{empty, insert};
 
 // A subject is an immutable value or a path of projections. Multiple
 // tests of the same finite subject must agree, even across a guard.
-Choice :: union { Choice(usize, usize) }
+Choice :: union { Choice(usize, usize), Length(usize, usize, bool), Shorter(usize, usize) }
+
+// An exact length and a lower bound refer to the same immutable subject.
+// A successful indexed read also implies a lower bound on its length.
+// Keep distinct offsets in separate domains. Only combine index expressions
+// with the exact literal-plus-cursor shape emitted by ArrayCursor.
+bound :: Array(Ir.Instruction) -> usize -> Option((usize, usize, Text)) {
+    (code, i) => match (code.at(i)) {
+        (Some(Ir.Instruction(_, n, Ir.Literal(raw), _, _))) => Some(
+            (n, Result.toOption(Int.parse(raw))?, "")
+        ),
+        (Some(Ir.Instruction(location, n, Ir.Binary("+"), args, _))) if (i > 0) => match (
+            code.at(i - 1)
+        ) {
+            (Some(Ir.Instruction(pos, tmp, Ir.Literal(raw), _, _))) if (
+                location == pos && Option.map(Ir.reg, args.at(1)) == Some(tmp)
+            ) => Some(
+                (
+                    n,
+                    Result.toOption(Int.parse(raw))?,
+                    Text.concat(["/from#", show(Ir.reg(args.at(0)?))])
+                )
+            ),
+            (_) => None,
+        },
+        (_) => None,
+    },
+}
+
+lengthTest :: Array(Ir.Instruction) -> Ir.Test -> usize -> Option((usize, usize, bool, bool, Text)) {
+    (code, Ir.True, r) if (size(code) >= 3) => match {
+        // ArrayCursor spells the one-item lower bound as length > cursor.
+        // Require the same base register as the adjacent cursor + 1.
+        (
+            Some(Ir.Instruction(_, len, Ir.Direct(Ir.Callee("Array.size", _, Ir.Ordinary)), xs, _)),
+            Some(Ir.Instruction(_, dst, Ir.Binary(">"), args, _))
+        ) if (dst == r && Option.map(Ir.reg, args.at(0)) == Some(len)) => {
+            (_, width, offset) := bound(code, size(code) - 3)?;
+            cursor := Ir.reg(args.at(1)?);
+            match (width == 1 && offset == Text.concat(["/from#", show(cursor)])) {
+                (true) => Some((Ir.reg(xs.at(0)?), 1, true, false, offset)),
+                (false) => None,
+            }
+        },
+        (
+            Some(Ir.Instruction(_, len, Ir.Direct(Ir.Callee("Array.size", _, Ir.Ordinary)), xs, _)),
+            Some(Ir.Instruction(_, dst, Ir.Binary(op), args, _))
+        ) if (dst == r && (op == ">=" || op == "==")) => {
+            (n, width, offset) := bound(code, size(code) - 3)?;
+            match (map(Ir.reg, args) == [len, n]) {
+                (true) => Some((Ir.reg(xs.at(0)?), width, op == ">=", false, offset)),
+                (false) => None,
+            }
+        },
+        (_, _) => None,
+    }(code.at(size(code) - 2), code.at(size(code) - 1)),
+    (code, Ir.Tag("Some"), r) if (size(code) >= 2) => match (code.at(size(code) - 1)) {
+        (Some(Ir.Instruction(_, dst, Ir.Direct(Ir.Callee("Array.get", _, Ir.Ordinary)), xs, _))) if (
+            dst == r
+        ) => {
+            (n, i, offset) := bound(code, size(code) - 2)?;
+            match (Option.map(Ir.reg, xs.at(1)) == Some(n)) {
+                (true) => Some((Ir.reg(xs.at(0)?), checkedAdd(i, 1)?, true, true, offset)),
+                (false) => None,
+            }
+        },
+        (_) => None,
+    },
+    (_, _, _) => None,
+}
 
 Index :: union {
     Index(
         Dict.Map(usize, Text),
         Dict.Map(Text, usize),
         Array(Array(usize)),
-        Dict.Map(usize, Choice)
+        Dict.Map(usize, Choice),
+        Dict.Map(usize, (usize, usize)),
+        Dict.Map(usize, Set.Set(usize))
     )
 }
 
@@ -51,27 +122,59 @@ domain :: Catalog.World -> Ir.Body -> Dict.Map(usize, Text) -> usize -> Ir.Test 
 }
 
 index :: Catalog.World -> Ir.Body -> Index -> usize -> Result(Ir.Error, Index) {
-    (w, body, Index(prev, subjects, widths, tests), id) => {
+    (w, body, Index(prev, subjects, widths, tests, reads, samples), id) => {
         block := Ir.block(body, id);
         paths := fold(project, prev, Ir.code(block));
         match {
+            (Ir.Branch(Ir.Tag(tag), v, _, _)) if (Option.isSome(Dict.get(reads, Ir.reg(v)))) => {
+                (s, k) := Dict.get(reads, Ir.reg(v)) orelse (0, 0);
+                test := match (tag) {
+                    ("Some") => Length(s, k, true),
+                    (_) => Shorter(s, k),
+                };
+                Ok(Index(paths, subjects, widths, insert(tests, id, test), reads, samples))
+            },
             (Ir.Branch(test, v, _, _)) => {
-                (key, values, caseId) := domain(w, body, paths, id, test, Ir.reg(v))?;
+                r := Ir.reg(v);
+                length := lengthTest(Ir.code(block), test, r);
+                (key, values, caseId, lower, after) := match {
+                    (Some((parent, width, minimum, read, offset))) => {
+                        src := Text.concat([path(paths, parent), offset]);
+                        next := match (read) {
+                            (true) => insert(paths, r, Text.concat([src, "/at#", show(width)])),
+                            (false) => paths,
+                        };
+                        Ok((Text.concat([src, "/size"]), [0], width, Some(minimum), next))
+                    },
+                    (None) => {
+                        (name, cases, k) := domain(w, body, paths, id, test, r)?;
+                        Ok((name, cases, k, None, paths))
+                    },
+                }(length)?;
                 n := Dict.get(subjects, key) orelse size(widths);
+                choice := match (lower) {
+                    (Some(minimum)) => Length(n, caseId, minimum),
+                    (None) => Choice(n, caseId),
+                };
                 table := match {
                     (true) => widths.append(values),
                     (false) => widths,
                 }(n == size(widths));
                 Ok(
                     Index(
-                        paths,
+                        after,
                         insert(subjects, key, n),
                         table,
-                        insert(tests, id, Choice(n, caseId))
+                        insert(tests, id, choice),
+                        match (length) {
+                            (Some((_, k, _, true, _))) => insert(reads, r, (n, k)),
+                            (_) => reads,
+                        },
+                        boundaries(samples, choice)
                     )
                 )
             },
-            (_) => Ok(Index(paths, subjects, widths, tests)),
+            (_) => Ok(Index(paths, subjects, widths, tests, reads, samples)),
         }(Ir.end(block))
     },
 }
@@ -124,30 +227,51 @@ least :: usize -> usize -> usize {
     (_, b) => b,
 }
 
-caseOf :: Choice -> usize -> usize -> usize -> (Dag, Array(usize)) -> usize -> (Dag, Array(usize)) {
-    (Choice(s, k), yes, no, subject, (dag, edges), i) => {
+subjectOf :: Choice -> usize {
+    (Choice(s, _)) => s,
+    (Length(s, _, _)) => s,
+    (Shorter(s, _)) => s,
+}
+
+accepts :: Choice -> usize -> bool {
+    (Choice(_, k), i) => i == k,
+    (Length(_, k, true), i) => i >= k,
+    (Length(_, k, false), i) => i == k,
+    (Shorter(_, k), i) => i < k,
+}
+
+caseOf :: Choice -> usize -> usize -> usize -> (Dag, Array(usize)) -> (usize, usize) -> (
+    Dag,
+    Array(usize)
+) {
+    (choice, yes, no, subject, (dag, edges), (i, sample)) => {
         a := restrict(dag, yes, subject, i);
         b := restrict(dag, no, subject, i);
         (next, v) := match {
             (true, true) => (dag, a),
             (true, false) => (dag, b),
-            (false, _) => select(dag, Choice(s, k), a, b),
-        }(subject == s, i == k);
+            (false, _) => select(dag, choice, a, b),
+        }(subject == subjectOf(choice), accepts(choice, sample));
         (next, edges.append(v))
     },
 }
 
 select :: Dag -> Choice -> usize -> usize -> (Dag, usize) {
     (dag, _, yes, no) if (yes == no) => (dag, yes),
-    (Dag(widths, nodes, unique, cache), Choice(s, k), yes, no) => {
-        key := show((s, k, yes, no));
+    (Dag(widths, nodes, unique, cache), choice, yes, no) => {
+        s := subjectOf(choice);
+        key := show((choice, yes, no));
         dag := Dag(widths, nodes, unique, cache);
         match {
             (Some(i)) => (dag, i),
             (None) => {
                 subject := least(s, least(first(dag, yes), first(dag, no)));
                 values := widths.at(subject) orelse [];
-                (after, edges) := fold(caseOf(Choice(s, k), yes, no, subject), (dag, []), values);
+                (after, edges) := fold(
+                    caseOf(choice, yes, no, subject),
+                    (dag, []),
+                    Items.indexed(values)
+                );
                 intern(after, key, subject, edges)
             },
         }(Dict.get(cache, key))
@@ -178,13 +302,42 @@ visit :: Ir.Body -> Dict.Map(usize, Choice) -> (Dag, Dict.Map(usize, usize)) -> 
     },
 }
 
+// All length predicates are constant between consecutive boundaries.
+// Check one representative per interval, independent of literal magnitude.
+boundaries :: Dict.Map(usize, Set.Set(usize)) -> Choice -> Dict.Map(usize, Set.Set(usize)) {
+    (acc, Length(s, k, _)) => {
+        before := Dict.get(acc, s) orelse Set.insert(Set.empty(), 0);
+        insert(acc, s, Set.insert(Set.insert(before, k), checkedAdd(k, 1) orelse k))
+    },
+    (acc, _) => acc,
+}
+
+// Flow has checked the edges and Verify has typed every test. A reserved
+// failure block without incoming edges needs no symbolic coverage proof.
+canFail :: Ir.Body -> bool {
+    (body) => {
+        failed := fn(i) { Ir.end(Ir.block(body, i)) == Ir.Fail };
+        failed(0) || Array.any(b => Array.any(failed, Ir.successors(Ir.end(b))), Ir.blocks(body))
+    },
+}
+
 pub verify :: Catalog.World -> Ir.Body -> Array(usize) -> Result(Ir.Error, ()) {
+    (_, body, _) if (canFail(body) == false) => Ok(()),
     (world, body, order) => {
-        init := Index(empty(), empty(), [], empty());
+        init := Index(empty(), empty(), [], empty(), empty(), empty());
         indexed := Array.tryFold(index(world, body), init, order)?;
         match {
-            (Index(_, _, widths, tests)) => {
-                dag := Dag(widths, [], empty(), empty());
+            (Index(_, _, widths, tests, _, samples)) => {
+                domains := match (Dict.size(samples)) {
+                    (0) => widths,
+                    (_) => Array.mapIndexed(
+                        fn(i, values) {
+                            Option.map(Set.toArray, Dict.get(samples, i)) orelse values
+                        },
+                        widths
+                    ),
+                };
+                dag := Dag(domains, [], empty(), empty());
                 (_, fails) := fold(visit(body, tests), (dag, empty()), reverse(order));
                 Shape.ensure(
                     Ir.start(body),

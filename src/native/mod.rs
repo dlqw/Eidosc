@@ -481,29 +481,12 @@ impl Native<'_> {
         let logical = self.w.equatable(t)
             && match t.root() {
                 "Queue.Queue" => {
-                    // Make the Cons variant available even for empty queues.
-                    let list = FieldLayout::new(d, t).fields(self.w, &d.variants[0].1)[0].clone();
-                    let (cons, _) = self.variant(&list, "Cons");
                     writeln!(
                         self.out,
                         r#"impl PartialEq for {name} {{
                     fn eq(&self, other: &Self) -> bool {{
                         let (Self::Parts(a,b,n), Self::Parts(c,d,m)) = (self, other);
-                        if n != m {{ return false }}
-                        macro_rules! items {{ ($front:expr,$back:expr) => {{{{
-                            let mut items = Vec::new();
-                            for (side,list) in [$front, $back].into_iter().enumerate() {{
-                                let start = items.len();
-                                let mut node = &**list;
-                                while let {cons}(v,next) = node {{
-                                    items.push(v);
-                                    node = &**next;
-                                }}
-                                if side == 1 {{ items[start..].reverse(); }}
-                            }}
-                            items
-                        }}}} }}
-                        items!(a,b) == items!(c,d)
+                        n == m && a[*b as usize..] == c[*d as usize..]
                     }}
                 }}"#
                     )

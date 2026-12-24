@@ -4,7 +4,7 @@ literal :: Tree.Cursor -> bool {
     (p) => kind(p) == Lexer.Number || kind(p) == Lexer.Quoted || peek(p) == "true" || peek(p) == "false",
 }
 
-pattern :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+pub pattern :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
         (first, rest) := nested(patternBody, p)?;
         alternatives(p, rest, [first])
@@ -64,7 +64,35 @@ namedPattern :: Tree.Cursor -> Text -> Tree.Cursor -> Result(Tree.Fault, (Tree.N
     },
 }
 
+arrayItem :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (peek(p) == "..") => {
+        next := advance(p);
+        (binding, rest) := match (peek(next)) {
+            ("," | "]") => Ok((make(Tree.Bind, p, next, "_", []), next)),
+            (_) => {
+                (_, after) := fieldLabel(next)?;
+                Ok((leaf(Tree.Bind, next), after))
+            },
+        }?;
+        Ok((make(Tree.RestPattern, p, rest, "..", [binding]), rest))
+    },
+    (p) => pattern(p),
+}
+
 patternBody :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (peek(p) == "[") => {
+        (items, rest) := list(arrayItem, "]", advance(p))?;
+        match (Array.find(x => Tree.form(x) == Tree.RestPattern, items)) {
+            (None) => Ok((make(Tree.ArrayPattern, p, rest, "", items), rest)),
+            (Some(tail)) if (items.at(size(items) - 1) == Some(tail)) => {
+                children := Array.take(size(items) - 1, items).append(Kind.child(tail, 0));
+                Ok((make(Tree.ArrayPattern, p, rest, "..", children), rest))
+            },
+            (Some(tail)) => Err(
+                Tree.Fault(Tree.start(tail), "E001", "array rest must appear once at the end")
+            ),
+        }
+    },
     (p) if (peek(p) == "(") => {
         (items, rest) := list(pattern, ")", advance(p))?;
         Ok((make(Tree.TuplePattern, p, rest, "", items), rest))
@@ -190,16 +218,7 @@ namedStart :: Tree.Cursor -> bool {
 }
 
 binding :: Tree.Cursor -> Result(Tree.Fault, Option((Tree.Node, Tree.Cursor))) {
-    // A constructor followed by '{' cannot start a value expression.
-    // Preserve errors in its fields rather than retrying it as a call.
-    (p) if (namedStart(p)) => {
-        (pat, op) := pattern(p)?;
-        match {
-            (true) => Ok(Some((pat, op))),
-            (_) => Err(failure(op, "expected ':=' after named pattern")),
-        }(peek(op) == ":" || peek(op) == ":=")
-    },
-    (p) if (peek(p) == "(" || look(p) == ":" || look(p) == ":=") => match {
+    (p) if (namedStart(p) || peek(p) == "(" || peek(p) == "[" || look(p) == ":" || look(p) == ":=") => match {
         (Ok((pat, op))) if (peek(op) == ":" || peek(op) == ":=") => Ok(Some((pat, op))),
         (_) => Ok(None),
     }(pattern(p)),
@@ -292,18 +311,37 @@ begin :: usize -> Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
 
 assignment :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
-        (name, op) := identifier(p)?;
-        start := expect(op, "=")?;
-        (rhs, rest) := expression(start)?;
+        (name, op) := fieldLabel(p)?;
+        (rhs, rest) := match (peek(op)) {
+            ("," | "}") => Ok((leaf(Tree.Variable, p), op)),
+            (_) => expression(expect(op, "=")?),
+        }?;
         Ok((make(Tree.Assignment, p, rest, value(name), [rhs]), rest))
     },
 }
 
+// Keep each component's token span for field navigation and diagnostics.
+edit :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (look(p) == ".") => {
+        (name, dot) := fieldLabel(p)?;
+        (next, rest) := nested(edit, advance(dot))?;
+        Ok((make(Tree.Assignment, p, dot, value(name), [next]), rest))
+    },
+    (p) => assignment(p),
+}
+
+editPath :: Tree.Node -> Text {
+    (n) if (Tree.form(Kind.child(n, 0)) == Tree.Assignment) => Text.concat(
+        [value(n), ".", editPath(Kind.child(n, 0))]
+    ),
+    (n) => value(n),
+}
+
 distinct :: Set.Set(Text) -> Tree.Node -> Result(Tree.Fault, Set.Set(Text)) {
-    (seen, item) if (seen.contains(value(item))) => Err(
+    (seen, item) if (seen.contains(editPath(item))) => Err(
         Tree.Fault(Tree.start(item), "E001", "duplicate field in update")
     ),
-    (seen, item) => Ok(Set.insert(seen, value(item))),
+    (seen, item) => Ok(Set.insert(seen, editPath(item))),
 }
 
 // An empty argument list supplies the unit value for both ordinary
@@ -364,7 +402,7 @@ suffix :: Tree.Cursor -> Tree.Node -> Tree.Cursor -> usize -> bool -> Result(
         },
         ("with") => {
             start := expect(advance(p), "{")?;
-            (edits, rest) := list(assignment, "}", start)?;
+            (edits, rest) := list(edit, "}", start)?;
             match {
                 (true) => Err(failure(p, "expected a field in update")),
                 (false) => {
@@ -526,7 +564,8 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
             Ok((make(Tree.Lambda, p, rest, "", items), rest))
         },
         ("fn") => {
-            (args, after) := arguments(formal, advance(p))?;
+            (params, after) := arguments(pattern, advance(p))?;
+            args := Quotes.rename(params, "binding");
             (body, rest) := block(after)?;
             branch := make(Tree.Branch, p, rest, "", [args, body]);
             Ok((make(Tree.Lambda, p, rest, "", [branch]), rest))
@@ -573,6 +612,11 @@ atom :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
         (_) => {
             (name, after) := path(p)?;
             match {
+                ("{") if (Tree.upper(value(name))) => {
+                    (fields, rest) := list(assignment, "}", advance(after))?;
+                    ctor := make(Tree.Variable, p, after, value(name), []);
+                    Ok((make(Tree.NamedBuild, p, rest, "", Items.concat([ctor], fields)), rest))
+                },
                 ("=>") => {
                     (body, rest) := expression(advance(after))?;
                     param := make(Tree.Bind, p, after, value(name), []);

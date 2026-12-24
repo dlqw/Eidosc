@@ -175,19 +175,11 @@ drain :: RustTypes.Context -> Ty.Type -> Tree.Node -> Text {
 // Compare the contents in traversal order. Two persistent trees or
 // queues may have the same elements and different internal shapes.
 logical :: RustTypes.Context -> Text -> Ty.Type -> Text {
-    (ctx, name, t) if (root(t) == "Queue.Queue") => {
-        field := Array.flatMap(RustTypes.fields(ctx, t), cases(ctx, t)).at(0) orelse Ty.Hole;
-        cons := RustTypes.variant(ctx, field, "Cons");
-        replace(
-            "{cons}",
-            cons,
-            replace(
-                "{name}",
-                name,
-                "impl PartialEq for {name} {\n fn eq(&self, other: &Self) -> bool {\n let (Self::Parts(a,b,n), Self::Parts(c,d,m)) = (self, other);\n if n != m { return false }\n macro_rules! items { ($front:expr,$back:expr) => {{\n let mut items = Vec::new();\n for (side,list) in [$front, $back].into_iter().enumerate() {\n let start = items.len();\n let mut node = &**list;\n while let {cons}(v,next) = node {\n items.push(v);\n node = &**next;\n }\n if side == 1 { items[start..].reverse(); }\n }\n items\n }} }\n items!(a,b) == items!(c,d)\n }\n }"
-            )
-        )
-    },
+    (_, name, t) if (root(t) == "Queue.Queue") => replace(
+        "{name}",
+        name,
+        "impl PartialEq for {name} {\n fn eq(&self, other: &Self) -> bool {\n let (Self::Parts(a,b,n), Self::Parts(c,d,m)) = (self, other);\n n == m && a[*b as usize..] == c[*d as usize..]\n }\n }"
+    ),
     (_, name, t) if (root(t) == "Dict.Map") => replace(
         "{name}",
         name,

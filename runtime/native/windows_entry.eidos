@@ -1,27 +1,153 @@
 extern "C" GetCommandLineW: () ->{FFI} usize;
 
-extern "C" CommandLineToArgvW: usize -> usize ->{FFI} usize;
-
-extern "C" LocalFree: usize ->{FFI} usize;
+extern "C" GetModuleFileNameW: usize -> usize -> u32 ->{FFI} u32;
 
 extern "C" eidos_main: i32 -> usize ->{FFI} i32;
 
-@storage(4, 4)
-count :: () ->{IO} usize;
+@tailrec
+length :: usize -> usize ->{IO} usize {
+    (p, n) => match (Ram.half(p)) {
+        (0) => n,
+        (_) => length(p + 2, n + 1)
+    },
+}
+
+// argv[0] ends at the first closing quote or, for an unquoted path,
+// the first control character or space. Backslashes are literal here.
+@tailrec
+program :: usize -> usize -> bool ->{IO} (usize, usize) {
+    (p, out, quoted) => match {
+        (0) => (p, out),
+        (c) if ((quoted && c == 34) || (quoted == false && c <= 32)) => (p + 2, out),
+        (c) => {
+            Ram.putHalf(out, c);
+            program(p + 2, out + 2, quoted)
+        },
+    }(Ram.half(p)),
+}
+
+@tailrec
+skip :: usize ->{IO} usize {
+    (p) => match {
+        (9) => skip(p + 2),
+        (32) => skip(p + 2),
+        (_) => p,
+    }(Ram.half(p)),
+}
+
+// A run of quotes starts with the current quote state. Each complete
+// group of three produces one literal quote. Two close the quoted part.
+@tailrec
+quotes :: usize -> usize -> usize ->{IO} (usize, usize, bool) {
+    (p, out, level) => match (Ram.half(p)) {
+        (34) if (level == 2) => {
+            Ram.putHalf(out, 34);
+            quotes(p + 2, out + 2, 0)
+        },
+        (34) => quotes(p + 2, out, level + 1),
+        (_) => (p, out, level == 1),
+    },
+}
+
+// Slashes have already been copied. Only before a quote do pairs
+// collapse, and an odd last slash escapes that quote.
+@tailrec
+word :: usize -> usize -> bool -> usize ->{IO} (usize, usize) {
+    (p, out, quoted, slashes) => match {
+        (0) => (p, out),
+        (c) if (quoted == false && (c == 9 || c == 32)) => (p, out),
+        (34) if (slashes % 2 == 1) => {
+            dst := out - (slashes + 1);
+            Ram.putHalf(dst, 34);
+            word(p + 2, dst + 2, quoted, 0)
+        },
+        (34) => {
+            level := match (quoted) {
+                (true) => 1,
+                (false) => 0
+            };
+            (next, dst, inside) := quotes(p, out - slashes, level);
+            word(next, dst, inside, 0)
+        },
+        (c) => {
+            Ram.putHalf(out, c);
+            run := match (c) {
+                (92) => slashes + 1,
+                (_) => 0
+            };
+            word(p + 2, out + 2, quoted, run)
+        },
+    }(Ram.half(p)),
+}
+
+@tailrec
+arguments :: usize -> usize -> usize -> i32 ->{IO} i32 {
+    (p, out, slot, n) => match (Ram.half(p)) {
+        (0) => {
+            Ram.putWord(slot, 0);
+            n
+        },
+        (_) => {
+            Ram.putWord(slot, out);
+            (end, dst) := word(p, out, false, 0);
+            Ram.putHalf(dst, 0);
+            arguments(skip(end), dst + 2, slot + 8, n + 1)
+        },
+    },
+}
+
+decode :: usize -> usize -> usize ->{IO} i32 {
+    (cmd, argv, out) => {
+        Ram.putWord(argv, out);
+        quoted := Ram.half(cmd) == 34;
+        start := match (quoted) {
+            (true) => cmd + 2,
+            (false) => cmd
+        };
+        (end, dst) := program(start, out, quoted);
+        Ram.putHalf(dst, 0);
+        arguments(skip(end), dst + 2, argv + 8, 1)
+    },
+}
+
+// Windows can launch an executable with an empty command line.
+emptyCommand :: usize ->{FFI, IO} i32 {
+    (argv) => {
+        Ram.putWord(argv, argv + 16);
+        Ram.putWord(argv + 8, 0);
+        match {
+            (0) => 127,
+            (32768) => 127,
+            (_) => unsafe { eidos_main(1, argv) },
+        }(unsafe { GetModuleFileNameW(0, argv + 16, 32768) })
+    },
+}
 
 @export
 pub eidos_host_main :: i32 -> usize -> usize ->{FFI, IO} i32 {
-    (_, _, _) => unsafe {
+    (_, _, _) => {
         Os.initialize();
-        argv := CommandLineToArgvW(GetCommandLineW(), count());
+        cmd := unsafe { GetCommandLineW() };
+        n := length(cmd, 0);
+        // At most n+1 arguments, a null sentinel, and n+1 UTF-16 units.
+        bytes := match (n) {
+            (0) => 65552,
+            (_) => (n + 2) * 8 + (n + 1) * 2
+        };
         match {
             (0) => 127,
-            (_) => {
-                status := eidos_main(Int.wrapCast(Ram.int(count())), argv);
-                _ := LocalFree(argv);
+            (argv) => {
+                status := match (n) {
+                    (0) => emptyCommand(argv),
+                    (_) => {
+                        argc := decode(cmd, argv, argv + (n + 2) * 8);
+                        unsafe { eidos_main(argc, argv) }
+                    },
+                };
+                Os.unmap(argv, bytes);
                 status
             },
-        }(argv)
+        }(Os.mapPages(bytes))
     },
 }
 

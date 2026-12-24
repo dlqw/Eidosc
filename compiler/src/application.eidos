@@ -201,10 +201,10 @@ pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> (Typing.Scope, Typing
 ) -> Result(Solve.Error, Typing.State) {
     // Only callback constraints need the set of fixed variables. Preserve
     // the original state, including ordinary bounds appended by arguments.
-    (Typing.State(s, bs, n, e, f), start, Edges(edges), _, _, _) if (
+    (Typing.State(s, bs, n, e, f, projections), start, Edges(edges), _, _, _) if (
         isEmpty(edges) && (start == size(bs) || any(Ty.inclusion, drop(start, bs)) == false)
-    ) => Ok(Typing.State(s, bs, n, e, f)),
-    (Typing.State(s, bs, n, e, f), start, Edges(edges), out, (scope, state), before) => {
+    ) => Ok(Typing.State(s, bs, n, e, f, projections)),
+    (Typing.State(s, bs, n, e, f, projections), start, Edges(edges), out, (scope, state), before) => {
         current := Typing.fixed(scope, state);
         (saved, plain) := Array.partition(Ty.inclusion, drop(start, bs));
         all := concat(edges, Array.filterMap(pair, saved));
@@ -234,11 +234,11 @@ pub finish :: Typing.State -> usize -> Edges -> Ty.Type -> (Typing.Scope, Typing
                     },
                     items
                 );
-                Ok(Typing.State(s, concat(known, deferred), n, e, f))
+                Ok(Typing.State(s, concat(known, deferred), n, e, f, projections))
             },
             (false) => {
                 next := solve(s, Edges(items), t, fixed)?;
-                Ok(Typing.State(next, known, n, e, f))
+                Ok(Typing.State(next, known, n, e, f, projections))
             },
         }(any(pending(future), items))
     },

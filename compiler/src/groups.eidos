@@ -42,7 +42,7 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
             },
             (Tree.Branch) => fold(
                 references(bound(locals, Kind.child(node, 0))),
-                edges,
+                patternDependencies(edges, Kind.child(node, 0)),
                 drop(1, parts(node))
             ),
             (kind) if (
@@ -50,6 +50,20 @@ pub references :: Array(Text) -> Array(Text) -> Tree.Node -> Array(Text) {
             ) => fold(references(locals), edges.append(name), parts(node)),
             (_) => fold(references(locals), edges, parts(node)),
         }(form(node))
+    },
+}
+
+// Binding a suffix needs the library implementation even in interpreter
+// builds that load only the declarations reachable from the entry.
+patternDependencies :: Array(Text) -> Tree.Node -> Array(Text) {
+    (edges, n) => {
+        next := match (form(n)) {
+            (Tree.ArrayPattern) if (
+                value(n) == ".." && size(parts(n)) > 1 && value(Kind.child(n, size(parts(n)) - 1)) != "_"
+            ) => edges.append("Array.drop"),
+            (_) => edges,
+        };
+        fold(patternDependencies, next, parts(n))
     },
 }
 
@@ -83,7 +97,11 @@ prepare :: Group -> Library.Decl -> Group {
     },
 }
 
-check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (Expand.Pass, Solve.Solver, Array((Definition, Typing.State))) -> Definition -> Result(
+check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (
+    Expand.Pass,
+    Solve.Solver,
+    Array((Definition, Typing.State))
+) -> Definition -> Result(
     Driver.Failure,
     (Expand.Pass, Solve.Solver, Array((Definition, Typing.State)))
 ) {
@@ -91,7 +109,7 @@ check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (Expand.Pass, Solv
         scope := Typing.context(types, Typing.staged(pass, Typing.start(world, d, vars)));
         node := Library.node(d);
         Regions.validate(world, d)?;
-        state := Infer.arms(scope, Typing.empty(s), node, t, Ty.signature(node) != None)?;
+        state := Infer.definition(scope, Typing.empty(s), node, t, Ty.signature(node) != None)?;
         def := ByValue.rewrite(world, d, state, node)?;
         Ok(
             (
@@ -104,7 +122,7 @@ check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (Expand.Pass, Solv
 }
 
 numbers :: Solve.Solver -> (Definition, Typing.State) -> Result(Driver.Failure, Solve.Solver) {
-    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, facts))) => tryFold(
+    (s, (Definition(d, _, _, _), Typing.State(_, _, nums, _, facts, _))) => tryFold(
         fn(current, literal) {
             Result.mapError(
                 propagationError(d, facts, current, literal),
@@ -149,7 +167,7 @@ propagationError :: Library.Decl -> Array(Typing.Fact) -> Solve.Solver -> Number
 }
 
 requirements :: (Definition, Typing.State) -> Array(Ty.Bound) {
-    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _))) => Items.concat(bs, required),
+    ((Definition(_, _, bs, _), Typing.State(_, required, _, _, _, _))) => Items.concat(bs, required),
 }
 
 publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.State) -> Result(
@@ -160,7 +178,7 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
         s,
         requirements,
         Checked(world, types),
-        (Definition(d, t, bs, vars), Typing.State(_, _, _, _, facts))
+        (Definition(d, t, bs, vars), Typing.State(_, _, _, _, facts, _))
     ) => {
         node := Library.node(d);
         scope := Typing.start(world, d, vars);
@@ -202,8 +220,12 @@ component :: (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Ex
                 (after, next, items) := tryFold(check(types, env), (pass, s, []), defs)?;
                 required := Array.flatMap(requirements, items);
                 refined := fold(Constraints.refine(env), next, required);
-                solved := tryFold(numbers, refined, items)?;
-                Ok((after, tryFold(publish(solved, required), Checked(world, types), items)?))
+                solved := Result.mapError(Expand.annotate(after), tryFold(numbers, refined, items))?;
+                results := Result.mapError(
+                    Expand.annotate(after),
+                    tryFold(publish(solved, required), Checked(world, types), items)
+                )?;
+                Ok((after, results))
             },
         }(group)
     },
@@ -254,7 +276,10 @@ reuseGroup :: Dict.Map(Text, Saved) -> (Expand.Pass, Checked) -> Array(Text) -> 
         next := tryFold(restore(previous), state, keys)?;
         Ok((pass, next))
     },
-    (_, state, keys) => component(state, keys),
+    (_, (pass, state), keys) => Result.mapError(
+        Expand.annotate(pass),
+        component((pass, state), keys)
+    ),
 }
 
 pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
@@ -263,7 +288,10 @@ pub cached :: Resolve.Program -> bool -> Dict.Map(Text, Saved) -> Result(
 ) {
     (Resolve.Program(index, decls, pass), withLibrary, previous) => {
         world := validate(Catalog.build(Resolve.Program(index, decls, pass))?, decls)?;
-        analyzeBodies(world, decls, pass, withLibrary, previous, Execution.All)
+        Result.mapError(
+            Expand.annotate(pass),
+            analyzeBodies(world, decls, pass, withLibrary, previous, Execution.All)
+        )
     },
 }
 

@@ -3,10 +3,13 @@ use Text.concat;
 
 // Operands are typed before construction. A sum keeps one product per
 // variant, with all inactive fields initialized to zero.
-insert :: Text -> Text -> Text -> bool -> (Llvm.Code, Text) -> (usize, Text) -> (Llvm.Code, Text) {
-    (base, repr, path, vector, (code, prev), (n, arg)) => {
+insert :: Text -> Text -> Text -> bool -> usize -> (Llvm.Code, Text) -> (usize, Text) -> (Llvm.Code, Text) {
+    (base, repr, path, vector, final, (code, prev), (n, arg)) => {
         i := show(n);
-        dst := concat([base, ".field", i]);
+        dst := match {
+            (true) => base,
+            (false) => concat([base, ".field", i]),
+        }(n + 1 == final);
         (op, index) := match {
             (true) => ("insertelement", "i32 "),
             (false) => ("insertvalue", path),
@@ -15,11 +18,11 @@ insert :: Text -> Text -> Text -> bool -> (Llvm.Code, Text) -> (usize, Text) -> 
     },
 }
 
-pub product :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> (
+make :: usize -> Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> (
     Llvm.Code,
     Text
 ) {
-    (code, base, repr, tag, vector, args) => {
+    (final, code, base, repr, tag, vector, args) => {
         (start, init, path) := match {
             (Some(n)) => {
                 dst := concat([base, ".tag"]);
@@ -34,14 +37,26 @@ pub product :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text)
             },
             (None) => (code, "zeroinitializer", ""),
         }(tag);
-        fold(insert(base, repr, path, vector), (start, init), Items.indexed(args))
+        fold(insert(base, repr, path, vector, final), (start, init), Items.indexed(args))
     },
 }
 
+pub product :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> (
+    Llvm.Code,
+    Text
+) {
+    (code, base, repr, tag, vector, args) => make(0, code, base, repr, tag, vector, args),
+}
+
+// All lanes and all inactive fields start at zero. Name the final
+// insertion directly, so scalar replacement can see through the product.
 pub inline :: Llvm.Code -> Text -> Text -> Option(usize) -> bool -> Array(Text) -> Llvm.Code {
     (code, base, repr, tag, vector, args) => {
-        (next, value) := product(code, base, repr, tag, vector, args);
-        line(next, [base, " = freeze ", repr, " ", value])
+        (next, value) := make(size(args), code, base, repr, tag, vector, args);
+        match {
+            (true) => line(next, [base, " = freeze ", repr, " ", value]),
+            (false) => next,
+        }(isEmpty(args))
     },
 }
 

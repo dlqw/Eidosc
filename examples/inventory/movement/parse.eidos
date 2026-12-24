@@ -10,10 +10,9 @@ fields :: Text -> Text -> Option(i32) -> Result(Text, Entry) {
 
 pub parse :: Text -> Result(Text, Entry) {
     (line) => {
-        parts := Text.split("|", line).map(Text.trim);
-        match {
-            (3, Some(id), Some(item), Some(quantity)) => fields(id, item, parseInt(quantity)),
-            (_, _, _, _) => Err("expected three fields"),
-        }(len(parts), get(parts, 0), get(parts, 1), get(parts, 2))
+        match (Text.split("|", line).map(Text.trim)) {
+            ([id, item, quantity]) => fields(id, item, parseInt(quantity)),
+            (_) => Err("expected three fields"),
+        }
     },
 }

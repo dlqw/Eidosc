@@ -1,0 +1,269 @@
+use Text.concat;
+use Llvm.{emit, line};
+
+// Validate a compact object in declaration order. On any mismatch
+// the original decoder runs with its input and ownership unchanged.
+// Do not allocate text fields until every delimiter has matched.
+Scan :: union { Scan(Llvm.Code, Text, Array(Text), Array(Text)) }
+
+expect :: Llvm.Code -> Text -> Text -> Text -> Llvm.Code {
+    (c, prefix, pos, literal) => {
+        (next, name) := Llvm.text(c, literal);
+        line(
+            next,
+            [
+                "%",
+                prefix,
+                " = call i64 @json.literal(ptr %json.data, i64 %json.n, i64 ",
+                pos,
+                ", ptr ",
+                name,
+                ")"
+            ]
+        )
+    },
+}
+
+check :: Llvm.Code -> Text -> Llvm.Code {
+    (c, name) => emit(
+        c,
+        [
+            "  %",
+            name,
+            ".ok = icmp ne i64 %",
+            name,
+            ", 0\n",
+            "  br i1 %",
+            name,
+            ".ok, label %",
+            name,
+            ".pass, label %bb0\n",
+            name,
+            ".pass:\n"
+        ]
+    ),
+}
+
+integer :: Llvm.Code -> Text -> Text -> Ty.Type -> (Llvm.Code, Text) {
+    (c, name, start, t) => {
+        width := Integers.width(t);
+        bits := match (Integers.signed(t)) {
+            (true) => width - 1,
+            (false) => width
+        };
+        id := concat(["%", name]);
+        read := emit(
+            c,
+            [
+                "  ",
+                id,
+                ".raw = call {i64, i64} @json.unsigned(ptr %json.data, i64 %json.n, i64 ",
+                start,
+                ")\n",
+                "  ",
+                id,
+                " = extractvalue {i64, i64} ",
+                id,
+                ".raw, 0\n",
+                "  ",
+                id,
+                ".number = extractvalue {i64, i64} ",
+                id,
+                ".raw, 1\n"
+            ]
+        );
+        valid := check(read, name);
+        safe := match (bits < 63) {
+            (true) => emit(
+                valid,
+                [
+                    "  ",
+                    id,
+                    ".high = lshr i64 ",
+                    id,
+                    ".number, ",
+                    show(bits),
+                    "\n",
+                    "  ",
+                    id,
+                    ".fits = icmp eq i64 ",
+                    id,
+                    ".high, 0\n",
+                    "  br i1 ",
+                    id,
+                    ".fits, label ",
+                    id,
+                    ".safe, label %bb0\n",
+                    name,
+                    ".safe:\n"
+                ]
+            ),
+            (false) => valid,
+        };
+        match (width) {
+            (64) => (safe, concat(["i64 ", id, ".number"])),
+            (_) => {
+                op := match (width < 64) {
+                    (true) => "trunc",
+                    (false) => "zext"
+                };
+                value := line(safe, [id, ".value = ", op, " i64 ", id, ".number to i", show(width)]);
+                (value, concat(["i", show(width), " ", id, ".value"]))
+            },
+        }
+    },
+}
+
+field :: Scan -> (usize, JsonDecoder.Field) -> Scan {
+    (Scan(c, pos, values, copies), (i, JsonDecoder.Field(key, t, _))) => {
+        name := concat(["json.", show(i)]);
+        id := concat(["%", name]);
+        separator := match (i) {
+            (0) => "",
+            (_) => ","
+        };
+        literal := concat(
+            [
+                separator,
+                Text.jsonString(key),
+                match (t) {
+                    (Ty.Name("Text")) => ":\"",
+                    (_) => ":",
+                }
+            ]
+        );
+        label := concat([name, ".start"]);
+        start := concat(["%", label]);
+        ready := check(expect(c, label, pos, literal), label);
+        match (t) {
+            (Ty.Name("Text")) => {
+                after := line(
+                    ready,
+                    [id, " = call i64 @json.quoted(ptr %json.data, i64 %json.n, i64 ", start, ")"]
+                );
+                copy := concat(
+                    [
+                        "  ",
+                        id,
+                        ".data = getelementptr i8, ptr %json.data, i64 ",
+                        start,
+                        "\n",
+                        "  ",
+                        id,
+                        ".end = sub i64 ",
+                        id,
+                        ", 1\n",
+                        "  ",
+                        id,
+                        ".size = sub i64 ",
+                        id,
+                        ".end, ",
+                        start,
+                        "\n",
+                        "  ",
+                        id,
+                        ".value = call ptr @text.copy(ptr ",
+                        id,
+                        ".data, i64 ",
+                        id,
+                        ".size)\n"
+                    ]
+                );
+                Scan(
+                    check(after, name),
+                    id,
+                    values.append(concat(["ptr ", id, ".value"])),
+                    copies.append(copy)
+                )
+            },
+            (Ty.Name("bool")) => {
+                yes := expect(ready, concat([name, ".true"]), start, "true");
+                both := expect(yes, concat([name, ".false"]), start, "false");
+                after := emit(
+                    both,
+                    [
+                        "  ",
+                        id,
+                        ".value = icmp ne i64 ",
+                        id,
+                        ".true, 0\n",
+                        "  ",
+                        id,
+                        " = or i64 ",
+                        id,
+                        ".true, ",
+                        id,
+                        ".false\n"
+                    ]
+                );
+                Scan(check(after, name), id, values.append(concat(["i1 ", id, ".value"])), copies)
+            },
+            (_) => {
+                (after, value) := integer(ready, name, start, t);
+                Scan(after, id, values.append(value), copies)
+            },
+        }
+    },
+}
+
+decode :: Llvm.Frame -> Llvm.Code -> Ty.Type -> JsonDecoder.Schema -> Result(Ir.Error, Llvm.Code) {
+    (frame, code, t, JsonDecoder.Schema(tag, fields)) => {
+        ctx := Llvm.context(frame);
+        body := Llvm.body(frame);
+        arg := Array.get(Ir.params(Ir.block(body, 0)), 0) orelse 0;
+        input := Llvm.reg(arg);
+        out := Ir.result(body);
+        f := LlvmAbi.create(ctx, Llvm.name(frame), "Json.decode", [Ty.Name("Text")], out)?;
+        c := Llvm.snippet(LlvmText.storage(code), "json_scalar.ll");
+        start := emit(
+            c,
+            [
+                "json.entry:\n  %json.n = call i64 @text.length(ptr ",
+                input,
+                ")\n",
+                "  %json.data = call ptr @text.data(ptr ",
+                input,
+                ")\n"
+            ]
+        );
+        header := concat(["{", Text.jsonString(tag), ":{"]);
+        first := check(expect(start, "json.tag", "0", header), "json.tag");
+        (scanned, pos, values, copies) := match {
+            (Scan(buf, offset, items, texts)) => (buf, offset, items, texts),
+        }(fold(field, Scan(first, "%json.tag", [], []), Items.indexed(fields)));
+        last := expect(scanned, "json.end", pos, "}}");
+        valid := emit(
+            last,
+            [
+                "  %json.done = icmp eq i64 %json.end, %json.n\n",
+                "  br i1 %json.done, label %json.accept, label %bb0\njson.accept:\n"
+            ]
+        );
+        obj := LlvmAbi.variant(f, emit(valid, copies), "%json.object", t, tag, values)?;
+        repr := Llvm.ty(ctx, 0, t)?;
+        result := LlvmAbi.variant(
+            f,
+            obj,
+            "%json.result",
+            out,
+            "Ok",
+            [concat([repr, " %json.object"])]
+        )?;
+        end := match (Llvm.borrowed(frame, arg)) {
+            (true) => Ok(result),
+            (false) => NativeRefs.reference(ctx, 0, false, Ty.Name("Text"), input, result),
+        }?;
+        Ok(line(end, ["ret ", Llvm.result(frame), " %json.result"]))
+    },
+}
+
+pub prefix :: Llvm.Frame -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
+    (f, c) => {
+        m := Llvm.moduleOf(Llvm.context(f));
+        t := Array.get(Ty.arguments(Ir.result(Llvm.body(f))), 1) orelse Ty.Hole;
+        match (JsonDecoder.schema(m, t)) {
+            (Some(s)) if (CollectionFusion.standard(m, "Json.decode")) => decode(f, c, t, s),
+            (_) => Ok(c),
+        }
+    },
+}

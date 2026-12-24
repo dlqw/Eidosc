@@ -1,6 +1,6 @@
 // Lower the project once, then run each selected entry in its own interpreter
 // session. Dependency tests and generated helper functions are never entries.
-use Text.concat;
+use Text.{concat, jsonString};
 
 Options :: union { Options(path: Text, pattern: Text, flags: Array(Text)) }
 
@@ -11,17 +11,17 @@ parse :: Array(Text) -> usize -> Text -> Text -> Array(Text) -> Result(Driver.Fa
             Driver.Failure(2, "choose --list or --fail-fast")
         ),
         (None) => Ok(Options(path, pattern, flags)),
-        (Some("--filter")) => match (args.at(i + 1)) {
+        (Some(flag)) if (flag == "--filter" || flag == "--exact") => match (args.at(i + 1)) {
             (Some(s)) if (pattern == "" && !startsWith("-", s) && s != "") => parse(
                 args,
                 i + 2,
                 path,
                 s,
-                flags
+                flags.append(flag)
             ),
-            (_) => Err(Driver.Failure(2, "expected one nonempty --filter value")),
+            (_) => Err(Driver.Failure(2, "choose one nonempty --filter or --exact value")),
         },
-        (Some(s)) if (contains(s, ["--list", "--locked", "--offline", "--fail-fast"])) => parse(
+        (Some(s)) if (contains(s, ["--json", "--list", "--locked", "--offline", "--fail-fast"])) => parse(
             args,
             i + 1,
             path,
@@ -33,13 +33,18 @@ parse :: Array(Text) -> usize -> Text -> Text -> Array(Text) -> Result(Driver.Fa
     },
 }
 
-candidate :: Text -> Typed.Definition -> Option(Text) {
-    (pattern, def) => {
+selected :: Options -> Text -> bool {
+    (options, name) if (contains("--exact", options.flags)) => options.pattern == name,
+    (options, name) => Text.contains(options.pattern, name),
+}
+
+candidate :: Options -> Typed.Definition -> Option(Text) {
+    (options, def) => {
         d := Typed.decl(def);
         name := Library.key(d);
         match (Library.origin(d), Library.owner(d), Tree.form(Library.node(d))) {
             (Library.User, "", Tree.Function) if (
-                startsWith("test_", Names.leaf(name)) && Text.contains(pattern, name)
+                startsWith("test_", Names.leaf(name)) && selected(options, name)
             ) => Some(name),
             (_, _, _) => None,
         }
@@ -48,116 +53,207 @@ candidate :: Text -> Typed.Definition -> Option(Text) {
 
 Suite :: union { Suite(Ir.Module, Dict.Map(Text, Typed.Definition)) }
 
-run :: Suite -> Text ->{IO} Result(Driver.Failure, Text) {
-    (Suite(m, defs), key) => {
-        body := Option.toResult(
-            Driver.Failure(1, concat(["missing test body ", key])),
-            Dict.get(Ir.bodies(m), key)
-        )?;
-        (params, out, _) := Ty.split(Ir.signature(body), Ir.arity(body));
-        match (params == [Ty.unit()] && out == Ty.Name("bool")) {
-            (false) => Err(
-                TailCalls.fail(
-                    defs,
-                    key,
-                    Ir.start(body),
-                    "E201",
-                    "a test must accept () and return bool"
-                )
-            ),
-            (true) => {
-                result := Runtime.mainEntry(Eval.Context(m, Eval.Runtime, []), key);
-                (state, value) := Result.mapError(Interpret.report(defs), result)?;
-                match (value) {
-                    (Value.Truth(true)) => Ok(Eval.output(state)),
-                    (_) => Err(Driver.Failure(1, concat([Eval.output(state), "returned false"]))),
-                }
-            },
-        }
+// Binary instructions carry the operator's byte offset. Recover the whole
+// source expression without parsing the formatted diagnostic.
+expression :: Tree.Node -> usize -> Option(Tree.Node) {
+    (node, at) if (at < Tree.start(node) || at >= Tree.end(node)) => None,
+    (node, at) if (
+        Tree.form(node) == Tree.Infix && Tree.end(Kind.child(node, 0)) <= at && at < Tree.start(
+            Kind.child(node, 1)
+        )
+    ) => Some(node),
+    (node, at) if (
+        Tree.start(node) == at && contains(
+            Tree.form(node),
+            [Tree.Call, Tree.MethodCall, Tree.Literal, Tree.FieldRead, Tree.Variable]
+        )
+    ) => Some(node),
+    (node, at) => {
+        child := Array.find(n => Tree.start(n) <= at && at < Tree.end(n), Tree.parts(node))?;
+        expression(child, at)
     },
 }
 
-site :: Suite -> Text -> Text {
-    (Suite(_, defs), key) => match (Option.map(Typed.decl, Dict.get(defs, key))) {
-        (Some(Library.Decl(_, Project.Unit(_, _, _, src, _), _, node))) => {
-            (n, _) := Source.position(src, Tree.start(node));
-            concat([Terminal.literal(src.path), ":", show(n)])
+failure :: Dict.Map(Text, Typed.Definition) -> Eval.Error -> Driver.Failure {
+    (defs, Eval.Error(key, at, "T001", message)) => match (Dict.get(defs, key)) {
+        (Some(def)) => {
+            d := Typed.decl(def);
+            n := expression(Library.node(d), at) orelse Library.node(d);
+            Library.fault(d, n, "T001", message)
         },
-        (_) => "",
+        (_) => Driver.Failure(1, message),
     },
+    (defs, error) => Interpret.report(defs, error),
 }
 
-@tailrec
-execute :: Terminal.Style -> Suite -> Array(Text) -> bool -> usize -> usize ->{IO} Result(
-    Driver.Failure,
-    u8
-) {
-    (style, suite, names, stop, i, failed) => match (names.at(i), failed > 0 && stop) {
-        (Some(name), false) => {
-            errors := match (run(suite, name)) {
-                (Ok(output)) => {
-                    Driver.output(
-                        concat(
-                            [
-                                "    ",
-                                Terminal.paint(style, "1;32", "PASS"),
-                                "  ",
-                                name,
-                                "\n",
-                                output
-                            ]
+Outcome :: union { Outcome(status: Text, output: Text, error: Option(Driver.Failure)) }
+
+run :: Suite -> Text -> bool ->{IO} Outcome {
+    (Suite(m, defs), key, json) => match (Dict.get(Ir.bodies(m), key)) {
+        (None) => Outcome(
+            "failed",
+            "",
+            Some(Driver.Failure(1, concat(["missing test body ", key])))
+        ),
+        (Some(body)) => {
+            (params, out, _) := Ty.split(Ir.signature(body), Ir.arity(body));
+            match (params == [Ty.unit()] && out == Ty.Name("bool")) {
+                (false) => Outcome(
+                    "failed",
+                    "",
+                    Some(
+                        TailCalls.fail(
+                            defs,
+                            key,
+                            Ir.start(body),
+                            "E201",
+                            "a test must accept () and return bool"
                         )
-                    )?;
-                    Ok(failed)
+                    )
+                ),
+                (true) => {
+                    (output, result) := Runtime.testEntry(m, key, json);
+                    match (result) {
+                        (Ok(_)) => Outcome("passed", output, None),
+                        (Err(reason)) => Outcome("failed", output, Some(failure(defs, reason))),
+                    }
                 },
-                (Err(reason)) => {
-                    Driver.output(
-                        concat(
-                            [
-                                "    ",
-                                Terminal.paint(style, "1;31", "FAIL"),
-                                "  ",
-                                name,
-                                "  ",
-                                site(suite, name),
-                                "\n",
-                                "          ",
-                                Driver.describe(reason),
-                                "\n"
-                            ]
-                        )
-                    )?;
-                    Ok(failed + 1)
-                },
-            }?;
-            execute(style, suite, names, stop, i + 1, errors)
-        },
-        (_, _) => {
-            summary := concat(
-                [
-                    show(i - failed),
-                    " passed   ",
-                    show(failed),
-                    " failed   ",
-                    show(size(names) - i),
-                    " skipped"
-                ]
-            );
-            Driver.output(concat([Terminal.section(style, summary), "\n"]))?;
-            match (failed) {
-                (0) => Ok(0),
-                (_) => Ok(1),
             }
         },
     },
 }
 
-pub command :: Terminal.Style -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
-    (style, args) => {
-        options := parse(args, 0, "", "", [])?;
+location :: Suite -> Text -> Array((Text, Text)) {
+    (Suite(_, defs), key) => match (Option.map(Typed.decl, Dict.get(defs, key))) {
+        (Some(Library.Decl(_, Project.Unit(_, _, _, src, _), _, node))) => [
+            ("path", jsonString(src.path)),
+            ("startByte", show(Tree.start(node))),
+            ("endByte", show(Tree.end(node)))
+        ],
+        (_) => [],
+    },
+}
+
+entry :: Suite -> Text -> Outcome -> Text {
+    (suite, key, result) => {
+        error := Option.map(CheckReport.issue("error"), result.error) orelse "null";
+        Rpc.object(
+            Items.concat(
+                [
+                    ("name", jsonString(key)),
+                    ("status", jsonString(result.status)),
+                    ("output", jsonString(result.output)),
+                    ("error", error)
+                ],
+                location(suite, key)
+            )
+        )
+    },
+}
+
+report :: Array(Text) -> usize -> usize -> usize -> Array(Driver.Failure) ->{IO} Result(
+    Driver.Failure,
+    u8
+) {
+    (entries, passed, failed, skipped, errors) => {
+        ok := failed == 0 && isEmpty(errors);
+        text := Rpc.object(
+            [
+                ("ok", show(ok)),
+                ("tests", Rpc.array(entries)),
+                ("passed", show(passed)),
+                ("failed", show(failed)),
+                ("skipped", show(skipped)),
+                ("diagnostics", Rpc.array(map(CheckReport.issue("error"), errors)))
+            ]
+        );
+        Driver.output(concat([text, "\n"]))?;
+        Ok(
+            match (ok) {
+                (true) => 0,
+                (false) => 1
+            }
+        )
+    },
+}
+
+display :: Terminal.Style -> Text -> Outcome ->{IO} Result(Driver.Failure, ()) {
+    (style, name, Outcome(_, output, None)) => Driver.output(
+        concat(["    ", Terminal.paint(style, "1;32", "PASS"), "  ", name, "\n", output])
+    ),
+    (style, name, Outcome(_, output, Some(reason))) => Driver.output(
+        concat(
+            [
+                "    ",
+                Terminal.paint(style, "1;31", "FAIL"),
+                "  ",
+                name,
+                "\n",
+                output,
+                "          ",
+                Driver.describe(reason),
+                "\n"
+            ]
+        )
+    ),
+}
+
+@tailrec
+execute :: Terminal.Style -> Suite -> Array(Text) -> Options -> usize -> usize -> usize -> Array(
+    Text
+) ->{IO} Result(Driver.Failure, u8) {
+    (style, suite, names, options, i, passed, failed, entries) => {
+        json := contains("--json", options.flags);
+        match (names.at(i)) {
+            (Some(name)) => {
+                result := match (failed > 0 && contains("--fail-fast", options.flags)) {
+                    (true) => Outcome("skipped", "", None),
+                    (false) => run(suite, name, json),
+                };
+                next := match (json, result.status) {
+                    (true, _) => Ok(entries.append(entry(suite, name, result))),
+                    (_, "skipped") => Ok(entries),
+                    (_, _) => {
+                        display(style, name, result)?;
+                        Ok(entries)
+                    },
+                }?;
+                (p, f) := match (result.status) {
+                    ("passed") => (passed + 1, failed),
+                    ("failed") => (passed, failed + 1),
+                    (_) => (passed, failed),
+                };
+                execute(style, suite, names, options, i + 1, p, f, next)
+            },
+            (None) if (json) => report(entries, passed, failed, i - passed - failed, []),
+            (None) => {
+                summary := concat(
+                    [
+                        show(passed),
+                        " passed   ",
+                        show(failed),
+                        " failed   ",
+                        show(i - passed - failed),
+                        " skipped"
+                    ]
+                );
+                Driver.output(concat([Terminal.section(style, summary), "\n"]))?;
+                Ok(
+                    match (failed) {
+                        (0) => 0,
+                        (_) => 1
+                    }
+                )
+            },
+        }
+    },
+}
+
+discover :: Options ->{IO} Result(Driver.Failure, (Suite, Array(Text))) {
+    (options) => {
         path := match (options.path) {
             ("") => ".",
-            (s) => s,
+            (s) => s
         };
         project := Result.mapError(
             Driver.Failure(1),
@@ -170,10 +266,8 @@ pub command :: Terminal.Style -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
         )?;
         checked := Groups.checkProgram(Resolve.project(project)?, true)?;
         m := Warnings.lower(checked)?;
-        defs := match (checked) {
-            (Groups.Checked(_, items)) => items,
-        };
-        names := Array.sort(Array.filterMap(candidate(options.pattern), Dict.values(defs)));
+        defs := match (checked) { (Groups.Checked(_, items)) => items };
+        names := Array.sort(Array.filterMap(candidate(options), Dict.values(defs)));
         match (size(names)) {
             (0) if (options.pattern != "") => Err(
                 Driver.Failure(1, "No matching tests. Use --list to see all names.")
@@ -184,13 +278,39 @@ pub command :: Terminal.Style -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                     "No tests found. Add a function such as test_sum :: () => 1 + 2 == 3;"
                 )
             ),
-            (_) if (contains("--list", options.flags)) => {
-                Driver.output(concat([Text.join("\n", names), "\n"]))?;
-                Ok(0)
+            (_) => Ok((Suite(m, defs), names)),
+        }
+    },
+}
+
+pub command :: Terminal.Style -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (style, args) => {
+        options := parse(args, 0, "", "", [])?;
+        json := contains("--json", options.flags);
+        match (discover(options)) {
+            (Err(reason)) if (json) => report([], 0, 0, 0, [reason]),
+            (Err(reason)) => Err(reason),
+            (Ok((suite, names))) if (contains("--list", options.flags)) => match (json) {
+                (true) => report(
+                    map(name => entry(suite, name, Outcome("listed", "", None)), names),
+                    0,
+                    0,
+                    0,
+                    []
+                ),
+                (false) => {
+                    Driver.output(concat([Text.join("\n", names), "\n"]))?;
+                    Ok(0)
+                },
             },
-            (n) => {
-                Driver.output(Terminal.title(style, concat(["Tests  /  ", show(n)])))?;
-                execute(style, Suite(m, defs), names, contains("--fail-fast", options.flags), 0, 0)
+            (Ok((suite, names))) => {
+                match (json) {
+                    (true) => Ok(()),
+                    (false) => Driver.output(
+                        Terminal.title(style, concat(["Tests  /  ", show(size(names))]))
+                    ),
+                }?;
+                execute(style, suite, names, options, 0, 0, 0, [])
             },
         }
     },

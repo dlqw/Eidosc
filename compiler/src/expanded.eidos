@@ -103,8 +103,15 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
         match {
             (Tree.Alternatives) => join(" | ", xs),
             (Tree.Constructor) => constructor(name, xs),
+            (Tree.NamedPattern) => concat([name, group(" { ", xs, " }")]),
+            (Tree.NamedBuild) => concat([a, group(" { ", Array.drop(1, xs), " }")]),
+            (Tree.FieldPattern) => concat([name, " = ", a]),
+            (Tree.RestPattern) => "..",
+            (Tree.Instance) => concat(["impl ", name, group(" { ", Array.drop(2, xs), " }")]),
+            (Tree.Function) => concat([name, " :: ", group("{ ", xs, " }")]),
             (Tree.ArgumentList) => tuple(xs),
             (Tree.TuplePattern) => tuple(xs),
+            (Tree.ArrayPattern) => Tree.arrayPattern(name, xs),
             (Tree.Tuple) => tuple(xs),
             (Tree.ArrayLiteral) => group("[", xs, "]"),
             (Tree.Lambda) => group("match { ", xs, " }"),
@@ -117,6 +124,9 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
             (Tree.Try) => concat([a, "?"]),
             (Tree.FieldRead) => concat(["(", a, ".", name, ")"]),
             (Tree.Update) => concat([a, " with ", group("{ ", Array.drop(1, xs), " }")]),
+            (Tree.Assignment) if (Array.any(x => Tree.form(x) == Tree.Assignment, children)) => concat(
+                [name, ".", a]
+            ),
             (Tree.Assignment) => concat([name, " = ", a]),
             (Tree.Negate) => concat(["(0 - ", a, ")"]),
             (Tree.Unsafe) => concat(["unsafe { ", a, " }"]),
@@ -132,16 +142,19 @@ render :: Catalog.World -> Typed.Definition -> Array(Text) -> Tree.Node -> Text 
                     ["{ ", temp, " := ", a, "; ", call, tuple(Array.drop(1, xs).append(temp)), " }"]
                 )
             },
+            (Tree.MacroCall) if (
+                size(xs) == 1 && Array.any(x => Tree.form(x) == Tree.Group, children)
+            ) => concat(["@", Expand.key(name), a]),
             (Tree.MacroCall) => match {
                 (Some(x)) => constant(x),
-                (None) => concat(["@", name, tuple(xs)]),
+                (None) => concat(["@", Expand.key(name), tuple(xs)]),
             }(Typed.constant(def, Tree.Node(form, i, j, name, children))),
             (_) => name,
         }(form)
     },
 }
 
-definition :: Catalog.World -> (Text, Typed.Definition) -> Option(Text) {
+pub definition :: Catalog.World -> (Text, Typed.Definition) -> Option(Text) {
     (world, (k, def)) => {
         arms := Catalog.branches(Typed.node(def));
         name := match {
@@ -163,6 +176,13 @@ definition :: Catalog.World -> (Text, Typed.Definition) -> Option(Text) {
                 )
             },
         }(isEmpty(arms))
+    },
+}
+
+pub step :: Catalog.World -> Expand.Step -> Text {
+    (world, frame) => {
+        def := Typed.make(frame.owner, frame.output, Ty.Hole, [], []);
+        render(world, def, [], frame.output)
     },
 }
 

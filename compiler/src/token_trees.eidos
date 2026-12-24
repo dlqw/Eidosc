@@ -65,13 +65,18 @@ word :: Tree.Node -> Tree.Word {
     (Tree.Node(_, start, end, s, _)) => Tree.Word(Lexer.tokenKind(s), s, start, end),
 }
 
-pub parse :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Result(
+pub parse :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> bool -> Result(
     Eval.Error,
     Tree.Node
 ) {
-    (inv, state, site, group) => {
+    (inv, state, site, group, asPattern) => {
         end := Tree.end(group);
         items := map(word, parts(group)).append(Tree.Word(Lexer.End, "", end, end));
+        cursor := Tree.Cursor(items, 0, 0, false);
+        parsed := match (asPattern) {
+            (true) => ExprSyntax.pattern(cursor),
+            (false) => ExprSyntax.expression(cursor),
+        };
         match {
             (Err(Tree.Fault(at, code, message))) => Err(Eval.Error("", at, code, message)),
             (Ok((expr, rest))) if (Tree.kind(rest) == Lexer.End) => Hygiene.parsed(
@@ -81,9 +86,12 @@ pub parse :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Result(
                 group,
                 expr
             ),
+            (Ok((_, rest))) if (asPattern) => Err(
+                Eval.Error("", Tree.at(rest), "E001", "unexpected token after pattern")
+            ),
             (Ok((_, rest))) => Err(
                 Eval.Error("", Tree.at(rest), "E001", "unexpected token after expression")
             ),
-        }(ExprSyntax.expression(Tree.Cursor(items, 0, 0, false)))
+        }(parsed)
     },
 }

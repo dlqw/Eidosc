@@ -122,8 +122,15 @@ graph :: Text -> Value.Data -> Value.Data -> Value.Data -> Result(Text, Value.Da
     },
     ("Graph.get", Value.Network(g), Value.Id(id), _) => Ok(Value.optional(Graph.get(g, id))),
     ("Graph.nodes", Value.Network(g), _, _) => Ok(Value.Elements(map(Value.Id, Graph.nodes(g)))),
+    ("Graph.edges", Value.Network(g), _, _) => Ok(Value.Elements(map(match {
+        ((a, b)) => Value.Product([Value.Id(a), Value.Id(b)]),
+    }, Graph.edges(g)))),
+    ("Graph.size", Value.Network(g), _, _) => Ok(Value.size(Graph.size(g))),
     ("Graph.remove", Value.Network(g), Value.Id(id), _) => Ok(Value.Network(Graph.remove(g, id))),
     ("Graph.update", Value.Network(g), Value.Id(id), v) => Ok(Value.Network(Graph.update(g, id, v))),
+    ("Graph.hasEdge", Value.Network(g), Value.Id(a), Value.Id(b)) => Ok(
+        Value.Truth(Graph.hasEdge(g, a, b))
+    ),
     ("Graph.connect", Value.Network(g), Value.Id(a), Value.Id(b)) => Ok(
         Value.Network(Graph.connect(g, a, b))
     ),

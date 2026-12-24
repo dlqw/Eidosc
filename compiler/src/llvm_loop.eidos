@@ -110,9 +110,14 @@ pub direct :: Llvm.Frame -> Llvm.Code -> usize -> usize -> Ir.Callee -> Array(Ir
         }(op)?;
         indexed := Items.indices(fields);
         captures := filter(i => intrinsic || NativeLoans.readOnly(loans(ctx), target, i), indexed);
-        view := intrinsic || NativeLoans.readOnly(loans(ctx), target, arity - 1);
+        // The right fold passes the item before the owned accumulator.
+        item := match {
+            ("Array.foldRight") => arity - 2,
+            (_) => arity - 1,
+        }(key);
+        view := intrinsic || NativeLoans.readOnly(loans(ctx), target, item);
         mask := match {
-            (true) => captures.append(arity - 1),
+            (true) => captures.append(item),
             (false) => captures,
         }(view);
         (ready, callback) := match {
@@ -170,13 +175,36 @@ pub specialized :: Llvm.Context -> Llvm.Code -> Text -> Text -> Text -> Array(Ty
     (ctx, code, name, target, k, types, out, captures, view) => {
         f := create(ctx, name, k, types, out)?;
         callback := Known(target, captures, view);
-        init := open(f, code);
+        wide := Llvm.multiversion(ctx) && (k == "fold" || k == "Array.foldRight") && Option.map(
+            Constraints.integer,
+            Array.get(Ty.arguments(LlvmAbi.input(f, 2)), 0)
+        ) == Some(true) && (Constraints.integer(out) || isEmpty(LlvmWide.lanes(f)) == false) && Text.contains(
+            "ptr",
+            LlvmAbi.repr(f, 0)
+        ) == false;
+        init := match (wide, code) {
+            (true, Llvm.Code(unit, _)) => emit(Llvm.begin(unit), ["entry:\n"]),
+            (_, _) => open(f, code),
+        };
         end := match {
             (_) if (startsWith("#list.", k)) => LlvmList.emit(f, init, callback),
+            (_) if (k == "Array.tryFold") => checked(f, init, callback),
             (true) => reduction(f, init, callback),
             (false) => transformWith(f, init, callback),
-        }(k == "fold" || k == "#fold.range")?;
-        Ok(emit(end, ["}\n"]))
+        }(k == "fold" || k == "#fold.range" || k == "Array.foldRight")?;
+        match (wide) {
+            (true) => Ok(
+                LlvmWide.variants(
+                    code,
+                    end,
+                    name,
+                    LlvmAbi.out(f),
+                    join(", ", LlvmAbi.args(f)),
+                    "%z"
+                )
+            ),
+            (false) => Ok(emit(end, ["}\n"])),
+        }
     },
 }
 
@@ -245,9 +273,79 @@ pub reduce :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
     (f, code) => reduction(f, code, Indirect),
 }
 
+// Keep the source array intact until the outcome is known. An early
+// error then releases the unvisited suffix along with the visited prefix.
+// The Result owns the accumulator on both paths through the callback.
+checked :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.Code) {
+    (f, code, target) => {
+        ctx := context(f);
+        t := LlvmArrays.element(LlvmAbi.input(f, 2))?;
+        a := LlvmAbi.repr(f, 1);
+        b := ty(ctx, 0, t)?;
+        out := LlvmAbi.out(f);
+        index := LlvmAbi.tag(f, LlvmAbi.result(f), "Ok")?;
+        start := arrayStart(code, "%z");
+        loop := emit(
+            start,
+            [
+                "  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %step ]\n  %acc = phi ",
+                a,
+                " [ %y, %entry ], [ %result, %step ]\n",
+                "  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n"
+            ]
+        );
+        item := read(loop, false, b);
+        owned := match {
+            (true) => Ok(item),
+            (false) => NativeRefs.reference(ctx, 0, true, t, "%value", item),
+        }(reads(target))?;
+        call := invoke(
+            f,
+            owned,
+            target,
+            "%returned",
+            out,
+            [concat([a, " %acc"]), concat([b, " %value"])]
+        )?;
+        (tagged, metadata) := LlvmWide.checked(
+            call,
+            reads(target) == false && Constraints.integer(t) && Constraints.integer(
+                LlvmAbi.input(f, 1)
+            ) && Array.all(Constraints.integer, Ty.arguments(LlvmAbi.result(f))) && target != Indirect
+        );
+        branch := emit(
+            tagged,
+            [
+                "  %tag = extractvalue ",
+                out,
+                " %returned, 0\n  %ok = icmp eq i32 %tag, ",
+                show(index),
+                "\n  br i1 %ok, label %step, label %error\nstep:\n  %result = extractvalue ",
+                out,
+                " %returned, ",
+                show(index + 1),
+                ", 0\n  %next = add i64 %i, 1\n  br label %test",
+                metadata,
+                "\nerror:\n"
+            ]
+        );
+        early := close(f, branch, "%returned", [0, 2])?;
+        success := LlvmAbi.variant(
+            f,
+            emit(early, ["done:\n"]),
+            "%success",
+            LlvmAbi.result(f),
+            "Ok",
+            [concat([a, " %acc"])]
+        )?;
+        close(f, success, "%success", [0, 2])
+    },
+}
+
 reduction :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.Code) {
     (f, code, target) => {
         ctx := context(f);
+        backwards := LlvmAbi.name(f) == "Array.foldRight";
         range := LlvmAbi.name(f) == "#fold.range";
         t := match {
             (true) => Ok(Ty.Name("i32")),
@@ -259,16 +357,29 @@ reduction :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.
             (true) => rangeStart(code, "%z", "%w"),
             (false) => arrayStart(code, "%z"),
         }(range);
+        fields := LlvmWide.lanes(f);
         loop := emit(
             start,
             [
-                "  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %step ]\n  %acc = phi ",
-                a,
-                " [ %y, %entry ], [ %result, %step ]\n",
+                LlvmWide.unpack(a, "%y", fields),
+                "  br label %test\ntest:\n  %i = phi i64 [ 0, %entry ], [ %next, %step ]\n",
+                LlvmWide.accumulator(a, fields),
                 "  %end = icmp eq i64 %i, %n\n  br i1 %end, label %done, label %read\nread:\n"
             ]
         );
-        input := read(loop, range, b);
+        input := match {
+            (true) => emit(
+                loop,
+                [
+                    "  %last = sub i64 %n, 1\n  %pos = sub i64 %last, %i\n  %addr = getelementptr ",
+                    b,
+                    ", ptr %src, i64 %pos\n  %value = load ",
+                    b,
+                    ", ptr %addr, align 1\n"
+                ]
+            ),
+            (false) => read(loop, range, b),
+        }(backwards);
         item := match {
             (true) => Ok(input),
             (false) => onOwner(ctx, input, t, true, "copy"),
@@ -279,7 +390,10 @@ reduction :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.
             target,
             "%result",
             a,
-            [concat([a, " %acc"]), concat([b, " %value"])]
+            match {
+                (true) => [concat([b, " %value"]), concat([a, " %acc"])],
+                (false) => [concat([a, " %acc"]), concat([b, " %value"])],
+            }(backwards)
         )?;
         call := match {
             (true) => onOwner(ctx, reduced, t, false, "release"),
@@ -287,7 +401,11 @@ reduction :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, Llvm.
         }(reads(target))?;
         done := emit(
             call,
-            ["  br label %step\nstep:\n  %next = add i64 %i, 1\n  br label %test\ndone:\n"]
+            [
+                "  br label %step\nstep:\n",
+                LlvmWide.unpack(a, "%result", fields),
+                "  %next = add i64 %i, 1\n  br label %test\ndone:\n"
+            ]
         );
         end := match {
             (true) => done,
@@ -378,7 +496,7 @@ transformWith :: LlvmAbi.Function -> Llvm.Code -> Callback -> Result(Ir.Error, L
             (true) => numericMap(f, start, target, src, a),
             (false) => generalMap(f, start, target, range, keep, src, dst, a, z),
         }(
-            range == false && keep == false && src == dst && (
+            LlvmAbi.name(f) != "Array.mapIndexed" && range == false && keep == false && src == dst && (
                 Constraints.integer(src) || Constraints.floating(src)
             ) && Text.contains("ptr", a) == false
         )
@@ -408,7 +526,11 @@ generalMap :: LlvmAbi.Function -> Llvm.Code -> Callback -> bool -> bool -> Ty.Ty
                     (true) => Ok(item),
                     (false) => onOwner(ctx, item, src, true, "copy.item"),
                 }(reads(target))?;
-                mapped := invoke(f, owned, target, "%mapped", z, [concat([a, " %value"])])?;
+                args := match {
+                    ("Array.mapIndexed") => ["i64 %i", concat([a, " %value"])],
+                    (_) => [concat([a, " %value"])],
+                }(LlvmAbi.name(f));
+                mapped := invoke(f, owned, target, "%mapped", z, args)?;
                 result := match {
                     (true) => onOwner(ctx, mapped, src, false, "drop.item"),
                     (false) => Ok(mapped),

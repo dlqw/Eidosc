@@ -11,7 +11,7 @@ source :: Library.Decl -> Source.Buffer {
     (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => src,
 }
 
-related :: Library.Decl -> Tree.Node -> Text -> Driver.Related {
+pub related :: Library.Decl -> Tree.Node -> Text -> Driver.Related {
     (d, node, msg) => {
         src := source(d);
         (line, col) := Source.position(src, start(node));
@@ -203,16 +203,26 @@ explain :: Typing.Scope -> Typing.State -> Typed.Definition -> (Array(Driver.Rel
     },
 }
 
-attach :: Array(Driver.Related) -> Driver.Failure -> Driver.Failure {
-    (refs, Driver.Issue(path, i, j, code, msg, rendered, _)) => {
+pub attach :: Array(Driver.Related) -> Driver.Failure -> Driver.Failure {
+    (refs, Driver.Issue(path, i, j, code, msg, rendered, existing, origin)) => {
+        extra := filter(r => !contains(r, existing), refs);
         details := Array.filterMap(
             match {
                 (Driver.Related(file, a, b, _, _)) if (file == path && a == i && b == j) => None,
                 (Driver.Related(_, _, _, label, pos)) => Some(concat(["\n  ", label, " at ", pos])),
             },
-            Array.take(17, refs)
+            Array.take(17, extra)
         );
-        Driver.Issue(path, i, j, code, msg, concat([rendered, concat(details)]), refs)
+        Driver.Issue(
+            path,
+            i,
+            j,
+            code,
+            msg,
+            concat([rendered, concat(details)]),
+            Items.concat(existing, extra),
+            origin
+        )
     },
     (_, other) => other,
 }

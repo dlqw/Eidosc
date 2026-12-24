@@ -520,7 +520,10 @@ pub verify :: Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
 
 finish :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
     (source, Groups.Checked(world, defs), input) => {
-        m := Saturate.optimize(source, input, defs)?;
+        saturated := Saturate.optimize(source, input, defs)?;
+        collections := CollectionFusion.optimize(saturated, defs)?;
+        folds := FoldFusion.optimize(collections, defs)?;
+        m := TextFusion.optimize(folds, defs)?;
         layout := Layout.prepare(world);
         checked := TailCalls.verify(layout, m, defs)?;
         Allocation.verify(layout, checked, defs)

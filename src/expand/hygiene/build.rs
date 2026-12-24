@@ -34,11 +34,26 @@ impl Host<'_> {
                     self.generated,
                 );
             }
-            ("Syntax.fieldName", [site]) => {
+            // This historical parser accepts only unannotated fields.
+            // Validate the field handle for every reflection operation.
+            ("Syntax.jsonSkip" | "Syntax.jsonDefault", [site]) => {
+                self.field_site(site)?;
+                return Ok(if op == "Syntax.jsonSkip" {
+                    Value::Bool(false)
+                } else {
+                    Value::tag("None", vec![])
+                });
+            }
+            ("Syntax.fieldName" | "Syntax.jsonNames", [site]) => {
                 let (data, variant, index) = self.field_site(site)?;
                 let name = data.field_name(variant, index);
                 self.generated.spelling(name.len(), self.at)?;
-                return Ok(Value::Text(name.into()));
+                let key = Value::Text(name.into());
+                if op == "Syntax.jsonNames" {
+                    self.generated.reserve(2, self.at)?;
+                    return Ok(Value::tag("Cons", vec![key, Value::tag("Nil", vec![])]));
+                }
+                return Ok(key);
             }
             ("Syntax.atField", [site, Value::Syntax(expr)]) => {
                 let at = self.position(site)?;
@@ -141,7 +156,7 @@ impl Host<'_> {
     }
 }
 
-fn pattern(x: Expr) -> Result<Pat> {
+pub(super) fn pattern(x: Expr) -> Result<Pat> {
     match x.node {
         Node::Lit(s) => Ok(Pat::Lit(s)),
         Node::Var(n) if n.starts_with("::") => Ok(Pat::Tag(n, vec![])),

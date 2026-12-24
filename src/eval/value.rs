@@ -131,20 +131,12 @@ fn entries<'a>(root: &'a Value, machine: &mut Machine<'_>, at: usize) -> Flow<Ve
     if let Tag(tag, parts) = root
         && tag == "Queue.Parts"
     {
-        for (side, list) in parts[..2].iter().enumerate() {
-            let start = items.len();
-            let mut node = list;
-            while let Tag(n, xs) = node
-                && n == "Cons"
-            {
+        if let [Value::Array(xs), Value::Int(head, _), _] = &parts[..] {
+            for item in &xs[*head as usize..] {
                 if machine.constant {
                     machine.step_budget(at, 1)?;
                 }
-                items.push(&xs[0]);
-                node = &xs[1];
-            }
-            if side == 1 {
-                items[start..].reverse();
+                items.push(item);
             }
         }
     } else {

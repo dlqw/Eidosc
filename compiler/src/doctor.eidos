@@ -56,6 +56,88 @@ report :: Terminal.Style -> Text -> Text -> Text -> Result(Driver.Failure, Text)
     ),
 }
 
+// Use the installed compiler pipeline, with a fixed in-memory input. No
+// project discovery, cache hits or execution of the resulting binary.
+probe :: () ->{IO} Result(Driver.Failure, ()) {
+    () => {
+        bundle := Targets.load(Targets.setting("EIDOS_RUNTIME_ROOT", ".")?)?;
+        target := Targets.host(bundle)?;
+        (variable, linker) := Toolchain.linker(target)?;
+        opt := Targets.setting("OPT", "opt")?;
+        llc := Targets.setting("LLC", "llc")?;
+        Driver.output(
+            concat(
+                [
+                    "    OPT  ",
+                    literal(opt),
+                    "\n    LLC  ",
+                    literal(llc),
+                    "\n    ",
+                    variable,
+                    "  ",
+                    literal(linker),
+                    "\n"
+                ]
+            )
+        )?;
+        input := Playground.program(Library.load()?, [], "42")?;
+        m := Lower.build(Groups.checkProgram(input, true)?)?;
+        unit := Native.compile(
+            m,
+            target,
+            Native.Program,
+            "main",
+            DebugMeta.empty(),
+            false,
+            true,
+            4096,
+            true
+        )?;
+        dir := Result.mapError(Driver.Failure(1), AtomicFile.scratch())?;
+        path := concat([dir, "/probe.exe"]);
+        flags := Dict.insert(Dict.insert(Dict.empty(), "--no-cache", ""), "--standalone", "");
+        options := Toolchain.Options(target, Toolchain.Executable, path, [], flags, []);
+        result := Toolchain.writeUnit(options, unit, Some(bundle));
+        checked := match (result) {
+            (Ok(())) => match (File.metadata(path)) {
+                (Ok(File.Metadata(bytes, _, true, _, _))) if (bytes > 0) => Ok(()),
+                (_) => Err("linker produced no executable"),
+            },
+            (Err(reason)) => Err(Driver.describe(reason)),
+        };
+        cleaned := AtomicFile.discard(AtomicFile.Stage(dir, path, ""));
+        Result.mapError(Driver.Failure(1), AtomicFile.combine(checked, cleaned))
+    },
+}
+
+pub nativeCheck :: Terminal.Style ->{IO} Result(Driver.Failure, u8) {
+    (style) => match (command(style)?) {
+        (0) => {
+            Driver.output(section(style, "Native build"))?;
+            match (probe()) {
+                (Ok(())) => {
+                    Driver.output("    OK    Compiled and linked a standalone executable.\n")?;
+                    Ok(0)
+                },
+                (Err(reason)) => {
+                    Driver.output(
+                        concat(
+                            [
+                                "    FAIL  ",
+                                literal(Driver.describe(reason)),
+                                "\n",
+                                "    Check OPT, LLC and the linker on PATH. On Windows also check LIB for the Windows SDK.\n"
+                            ]
+                        )
+                    )?;
+                    Ok(1)
+                },
+            }
+        },
+        (code) => Ok(code),
+    },
+}
+
 pub command :: Terminal.Style ->{IO} Result(Driver.Failure, u8) {
     (style) => {
         here := Result.mapError(Driver.Failure(1), Location.current())?;

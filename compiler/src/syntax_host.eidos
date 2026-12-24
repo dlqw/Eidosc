@@ -52,7 +52,19 @@ build :: Eval.Invocation -> Eval.State -> Eval.Site -> Tree.Node -> Text -> Valu
             param,
             SyntaxValues.expect(site, b)?
         ),
-        ("Syntax.parse", Value.Syntax(group)) => TokenTrees.parse(inv, state, site, group),
+        ("Syntax.parse" | "Syntax.parsePattern", Value.Syntax(group)) => TokenTrees.parse(
+            inv,
+            state,
+            site,
+            group,
+            name == "Syntax.parsePattern"
+        ),
+        ("Syntax.bindPattern", Value.Syntax(param)) => {
+            body := SyntaxValues.expect(site, b)?;
+            args := SyntaxValues.node(param, Tree.ArgumentList, "binding", [param]);
+            arm := SyntaxValues.node(origin, Tree.Branch, "", [args, body]);
+            Ok(SyntaxValues.node(origin, Tree.Lambda, "", [arm]))
+        },
         (_, _) => Err(Eval.fail(site, "E502", Text.concat(["invalid syntax operation ", name]))),
     }(name, a),
 }
@@ -74,6 +86,9 @@ pub call :: Eval.Context -> Eval.State -> Eval.Site -> Text -> Value.Data -> Val
                     [
                         "Syntax.reflect",
                         "Syntax.fieldName",
+                        "Syntax.jsonNames",
+                        "Syntax.jsonDefault",
+                        "Syntax.jsonSkip",
                         "Syntax.typeOf",
                         "Syntax.atField",
                         "Syntax.failField",

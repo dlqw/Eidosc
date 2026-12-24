@@ -1,9 +1,12 @@
 measure :: Text ->{IO} Option((usize, usize)) {
-    (path) => File.withRead(path, input =>
-        File.foldBytes(input, 16384, fn(state, bytes) {
-            (blocks, size) := state;
-            (blocks + 1, size + Array.size(bytes))
-        }, (0, 0))
+    (path) => File.withRead(
+        path,
+        input => File.foldBytes(
+            input,
+            16384,
+            fn((blocks, size), bytes) { (blocks + 1, size + Array.size(bytes)) },
+            (0, 0)
+        )
     ) orelse None,
 }
 

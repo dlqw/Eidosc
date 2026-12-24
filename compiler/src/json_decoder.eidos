@@ -1,0 +1,134 @@
+use Ir.{bodies, world};
+use Tree.{parts, value};
+
+// A user may implement Deserialize for the very same shape. Only the
+// standard derivation carries this provenance from macro expansion.
+derived :: Ty.Type -> Catalog.Instance -> bool {
+    (t, Catalog.Instance(d, Ty.Bound("Deserialize", target), _)) if (target == t) => Option.map(
+        value,
+        Kinds.head(Library.node(d), Tree.Requires)
+    ) == Some("#derived.Deserialize"),
+    (_, _) => false,
+}
+
+scalar :: Ty.Type -> Option(Text) {
+    (Ty.Name("Text")) => Some("Json.scalarText"),
+    (Ty.Name("bool")) => Some("Json.scalarBool"),
+    (t) if (Constraints.integer(t) && Integers.width(t) > 0) => Some("Json.scalarInt"),
+    (_) => None,
+}
+
+pub Field :: union { Field(Text, Ty.Type, Text) }
+
+field :: Array(Ty.Type) -> (usize, Tree.Node) -> Option(Field) {
+    (ts, (i, f)) if (
+        Tree.fieldAttribute("jsonSkip", f) == None && Tree.fieldAttribute("jsonDefault", f) == None && Tree.fieldAttribute(
+            "jsonAlias",
+            f
+        ) == None
+    ) => {
+        t := Array.get(ts, i)?;
+        key := Array.get(Tree.wireNames(i, f), 0)?;
+        Some(Field(key, t, scalar(t)?))
+    },
+    (_, _) => None,
+}
+
+pub Schema :: union { Schema(Text, Array(Field)) }
+
+pub schema :: Ir.Module -> Ty.Type -> Option(Schema) {
+    (m, Ty.Name(name)) if (Array.any(derived(Ty.Name(name)), Catalog.instances(world(m)))) => {
+        d := Catalog.data(world(m), name)?;
+        variants := Tree.variants(Library.node(d));
+        v := Array.get(variants, 0)?;
+        args := Constraints.fields(d, Ty.Name(name), v);
+        fs := Array.filterMap(field(args), Items.indexed(parts(v)));
+        match (
+            size(variants) == 1 && size(fs) > 0 && size(fs) <= 8 && size(fs) == size(args) && Array.all(
+                k => Dict.contains(bodies(m), k) && CollectionFusion.standard(m, k),
+                [
+                    "Json.recordStart",
+                    "Json.scalarText",
+                    "Json.scalarBool",
+                    "Json.scalarInt",
+                    "Json.recordEnd",
+                    "Json.decodeValue"
+                ]
+            )
+        ) {
+            (true) => Some(Schema(Project.qualify(Library.moduleName(d), value(v)), fs)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+call :: Emit.State -> usize -> Text -> Ty.Type -> Array(usize) -> (Emit.State, usize) {
+    (s, at, key, t, args) => {
+        sig := Ty.function(map(Emit.typeOf(s), args), t);
+        Emit.op(s, at, t, Ir.Direct(Ir.Callee(key, sig, Ir.Ordinary)), args)
+    },
+}
+
+// Every miss goes to the same fallback with the original text. Ownership
+// scheduling releases all fields that were already decoded on that edge.
+read :: usize -> usize -> Emit.State -> Text -> Text -> Ty.Type -> Array(usize) -> (
+    Emit.State,
+    usize
+) {
+    (at, miss, s, key, label, t, args) => {
+        literal := Ir.Literal(Text.jsonString(Text.jsonString(label)));
+        (a, name) := Emit.op(s, at, Ty.Name("Text"), literal, []);
+        (b, opt) := call(a, at, key, Ty.applied("Option", [t]), args.append(name));
+        (c, ok) := Emit.reserve(b);
+        next := Emit.end(
+            c,
+            Ir.Branch(Ir.Tag("Some"), Ir.Take(opt), Ir.edge(ok, []), Ir.edge(miss, []))
+        );
+        Emit.op(Emit.enter(next, ok), at, t, Ir.Project(Some("Some"), 0), [opt])
+    },
+}
+
+step :: usize -> usize -> usize -> (Emit.State, usize, Array(usize)) -> Field -> (
+    Emit.State,
+    usize,
+    Array(usize)
+) {
+    (at, miss, text, (s, cursor, values), Field(label, t, key)) => {
+        pair := Ty.Tuple([Ty.Name("usize"), t]);
+        (a, row) := read(at, miss, s, key, label, pair, [text, cursor]);
+        (b, next) := Emit.op(a, at, Ty.Name("usize"), Ir.Project(None, 0), [row]);
+        (c, item) := Emit.op(b, at, t, Ir.Project(None, 1), [row]);
+        (c, next, values.append(item))
+    },
+}
+
+decoder :: Ir.Body -> Ty.Type -> Schema -> Ir.Body {
+    (body, target, Schema(tag, fields)) => {
+        at := Ir.start(body);
+        out := Ir.result(body);
+        (a, text) := Emit.parameter(Emit.empty(), Ty.Name("Text"));
+        (b, miss) := Emit.reserve(a);
+        (c, start) := read(at, miss, b, "Json.recordStart", tag, Ty.Name("usize"), [text]);
+        (d, last, values) := fold(step(at, miss, text), (c, start, []), fields);
+        (e, valid) := call(d, at, "Json.recordEnd", Ty.Name("bool"), [text, last]);
+        (f, done) := Emit.reserve(e);
+        g := Emit.end(f, Ir.Branch(Ir.True, Ir.Take(valid), Ir.edge(done, []), Ir.edge(miss, [])));
+        (h, item) := Emit.op(Emit.enter(g, done), at, target, Ir.Construct(tag, None), values);
+        (i, result) := Emit.op(h, at, out, Ir.Construct("Ok", None), [item]);
+        j := Emit.end(i, Ir.Return(Ir.Take(result)));
+        (k, general) := call(Emit.enter(j, miss), at, "Json.decodeValue", out, [text]);
+        Emit.body(Emit.end(k, Ir.Return(Ir.Take(general))), at, Ir.signature(body), 1, out)
+    },
+}
+
+pub lower :: Ir.Module -> Text -> Ir.Body -> Result(Ir.Error, Ir.Body) {
+    (m, "Json.decode", body) if (CollectionFusion.standard(m, "Json.decode")) => {
+        target := Array.get(Ty.arguments(Ir.result(body)), 1) orelse Ty.Hole;
+        match (schema(m, target)) {
+            (None) => Ok(body),
+            (Some(row)) => Verify.schedule(m, decoder(body, target, row)),
+        }
+    },
+    (_, _, body) => Ok(body),
+}

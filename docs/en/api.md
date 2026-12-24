@@ -1,10 +1,10 @@
-# Eidos 1.4.0 standard library
+# Eidos standard library
 
-The [compiler tests](../../src/expand/stage.rs) check these signatures against the registered functions, protocol methods and macros. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a specific declaration.
+This reference includes the Eidos 1.6.0 interfaces. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a declaration in your SDK.
 
 The [prelude](../../src/prelude.eidos) defines `Option(a)` as `None` or `Some(a)`, `Result(e, a)` as `Err(e)` or `Ok(a)`, and `List(a)` as `Nil` or `Cons(a, List(a))`. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces `E401`.
 
-Equality compares queues in removal order, maps by key and value, and sets by membership. Insertion order, tree shape and internal list boundaries do not affect `==` or `!=`, even in nested containers. Floating-point `NaN` remains unequal to itself. These comparisons can require temporary storage proportional to the number of elements, so `@noalloc` rejects them.
+Equality compares queues in removal order, maps by key and value, and sets by membership. Insertion order, tree shape and internal queue storage do not affect `==` or `!=`, even in nested containers. Floating-point `NaN` remains unequal to itself. These comparisons can require temporary storage proportional to the number of elements, so `@noalloc` rejects them.
 
 `show`, `trace`, `print`, `println` and the entry point's result printer display opaque values as `<opaque>`. The defining module can expose a public function that returns the data to display.
 
@@ -37,7 +37,8 @@ Scoped byte readers and writers and transferable network services use a shared l
 The receiver determines which protocol instance handles a call. `map` transforms the contents of a container. `bind` passes a successful result to the next step. The [standard instances](../../src/prelude.eidos) of `serialize` encode non-finite floats and `None` as JSON `null`.
 
 ```text
-bind :: a(b) -> (b -> a(c)) -> a(c) where Bind(a)
+bind :: f(a) -> (a ->{e} f(b)) ->{e} f(b) where Bind(f)
+Collections.foldLeft :: (s -> a ->{e} s) -> s -> f(a) ->{e} s where Collections.Foldable(f)
 map :: (a -> b) -> f(a) -> f(b) where Functor(f)
 serialize :: a -> Text where Serialize(a)
 mapEffect :: (a ->{e0} b) -> c(a) ->{e0} c(b) where Traverse(c)
@@ -83,6 +84,7 @@ Json.bigInteger :: Json.Value -> Result(Json.Error, BigInt.BigInt)
 Json.decode :: Text -> Result(Json.Error, a) where Deserialize(a)
 Json.decodeArray :: Json.Value -> Result(Json.Error, Array(a)) where Deserialize(a)
 Json.decodeField :: Text -> Json.Value -> Result(Json.Error, a) where Deserialize(a)
+Json.decodeMapped :: Text -> List(Text) -> Option(() -> a) -> Json.Value -> Result(Json.Error, a) where Deserialize(a)
 Json.decodeRecord :: Json.Value -> List(Text) -> (Json.Value -> Result(Json.Error, a)) -> Result(Json.Error, a)
 Json.decodeTagged :: Json.Value -> (Text -> usize -> Json.Value -> Result(Json.Error, a)) -> Result(Json.Error, a)
 Json.entries :: Json.Value -> Result(Json.Error, Array((Text, usize, Json.Value)))
@@ -193,6 +195,15 @@ trace :: a ->{IO.ConsoleWrite} a
 
 [Arrays](../../stdlib/array.eidos) and [lists](../../stdlib/list.eidos) search in input order. `foldLeft` and `foldRight` start at opposite ends. `mapReverse` stores results in reverse order. Both `get` and `Array.get` return `None` for an invalid index. `range` excludes the upper bound. `Array.modify` validates the index before calling its callback. `tryFold` and `tryMap` stop at the first error. `partitionPoint` requires all matching elements to form a prefix. `buildArray` confines the effect of `push` to its builder callback.
 
+This program doubles the even numbers and returns their sum, `12`. The LLVM backend can combine the filter, integer projection and reduction in one traversal when only the sum is needed. If the program also uses the filtered array later, that array remains available.
+
+```eidos
+main :: () {
+    xs := [1, 2, 3, 4];
+    fold(fn(s, x) { s + x }, 0, map(x => x * 2, filter(x => x % 2 == 0, xs)))
+}
+```
+
 ```text
 Array.all :: (a ->{e0} bool) -> Array(a) ->{e0} bool
 Array.any :: (a ->{e0} bool) -> Array(a) ->{e0} bool
@@ -272,9 +283,9 @@ range :: i32 -> i32 -> Array(i32)
 
 ## Queues, maps and sets
 
-[Queues](../../stdlib/containers.eidos) are first in, first out. `dequeue` returns the front element and the remaining queue, or `None` for an empty queue. Operations cost amortized constant time when each step uses the latest version. Repeatedly removing from the same old version may reverse the same list more than once.
+[Queues](../../stdlib/containers.eidos) are first in, first out. `dequeue` returns the front element and the remaining queue, or `None` for an empty queue. Operations cost amortized constant time when each step uses the latest version. An enqueue can copy the backing array if you keep the old queue. A dequeue occasionally copies the remaining elements to reclaim space.
 
-Ordered maps and sets use persistent AVL trees. Lookup, insertion and deletion follow a path of at most the tree height. An existing key receives the new value. Sets ignore duplicates. A NaN key has no total order, so fallible operations return `Err(InvalidKey)`. Older insertion functions can produce warning `W104`. `entries`, `foldLeft` and set conversion to an array visit keys in ascending order. Queues, ordered maps and sets store their size.
+Ordered maps and sets normally use persistent AVL trees. When a bulk-built integer dictionary is only used for point lookups, the LLVM backend can build an index into the key-value pairs. Long collision chains trigger a stable sort followed by binary search. The last value for a repeated key wins. Lookup, insertion and deletion follow a path of at most the tree height. An existing key receives the new value. Sets ignore duplicates. A NaN key has no total order, so fallible operations return `Err(InvalidKey)`. Older insertion functions can produce warning `W104`. `entries`, `foldLeft` and set conversion to an array visit keys in ascending order. Queues, ordered maps and sets store their size.
 
 ```text
 Dict.InvalidKey :: Dict.KeyError
@@ -282,6 +293,7 @@ Dict.contains :: Dict.Map(a, b) -> a -> bool where Ordered(a)
 Dict.difference :: Dict.Map(a, b) -> Dict.Map(a, c) -> Dict.Map(a, b) where Ordered(a)
 Dict.empty :: () -> Dict.Map(a, b)
 Dict.entries :: Dict.Map(a, b) -> Array((a, b))
+Dict.mapEntries :: (a -> b ->{e1} c) -> Dict.Map(a, b) ->{e1} Array(c)
 Dict.filter :: (a -> b ->{e1} bool) -> Dict.Map(a, b) ->{e1} Dict.Map(a, b) where Ordered(a)
 Dict.foldLeft :: (a -> b -> c ->{e2} a) -> a -> Dict.Map(b, c) ->{e2} a
 Dict.fromArray :: Array((a, b)) -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
@@ -330,7 +342,7 @@ Set.unite :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
 
 ## Hash maps and hash sets
 
-[Hash containers](../../stdlib/hash.eidos) accept a built-in hash function or a custom pure function. Equal keys must have the same hash. A collision alone does not establish equality.
+[Hash containers](../../stdlib/hash.eidos) accept a built-in hash function or a custom pure function. Equal keys must have the same hash. A collision alone does not establish equality. Probing checks neighboring slots, so heavy collisions can make lookup linear. Iteration order can change after updates. On the LLVM backend, a small update to a large shared table can copy just the affected pages and their index. The underlying table can keep replaced values alive. Updates to small tables, widespread changes and resizing can still copy the full table. Ordered maps and sets can reuse nodes that no other version needs. Earlier versions keep their original contents.
 
 ```text
 Hash.bytes :: Array(u8) -> u64
@@ -339,6 +351,7 @@ HashMap.contains :: HashMap.Map(a, b) -> a -> bool where Equatable(a)
 HashMap.difference :: HashMap.Map(a, b) -> HashMap.Map(a, c) -> HashMap.Map(a, b) where Equatable(a)
 HashMap.empty :: () -> HashMap.Map(a, b) where Hashable(a)
 HashMap.entries :: HashMap.Map(a, b) -> Array((a, b))
+HashMap.mapEntries :: (a -> b ->{e1} c) -> HashMap.Map(a, b) ->{e1} Array(c)
 HashMap.equal :: HashMap.Map(a, b) -> HashMap.Map(a, b) -> bool where Equatable(a), Equatable(b)
 HashMap.filter :: (a -> b ->{e1} bool) -> HashMap.Map(a, b) ->{e1} HashMap.Map(a, b) where Equatable(a)
 HashMap.foldLeft :: (a -> b -> c ->{e2} a) -> a -> HashMap.Map(b, c) ->{e2} a
@@ -356,6 +369,7 @@ HashSet.contains :: HashSet.Set(a) -> a -> bool where Equatable(a)
 HashSet.difference :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
 HashSet.empty :: () -> HashSet.Set(a) where Hashable(a)
 HashSet.equal :: HashSet.Set(a) -> HashSet.Set(a) -> bool where Equatable(a)
+HashSet.foldLeft :: (a -> b ->{e1} a) -> a -> HashSet.Set(b) ->{e1} a
 HashSet.fromArray :: Array(a) -> Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
 HashSet.intersection :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
 HashSet.isEmpty :: HashSet.Set(a) -> bool
@@ -645,7 +659,7 @@ In [standalone mode](compiler.md#standalone-programs-on-windows-and-linux), `Mem
 
 The compiler prevents `Memory.Block` from escaping the callback. The runtime releases the storage when the callback returns. Reads and writes check bounds and natural alignment. See the [memory tests](../../tests/fixtures/standalone_memory.eidos).
 
-The [native allocator](../../runtime/native/heap.eidos) retains the last available page in each of 11 size classes for reuse. At most 704 KiB of empty pages can remain mapped. `Memory.withBuffer` zeroes reused storage before invoking the callback.
+The [native allocator](../../runtime/native/heap.eidos) retains the last available page in each of 10 size classes for reuse. Small allocations can retain up to 640 KiB of empty pages. The allocator can also keep up to 15 larger mappings with a combined requested size of at most 2,573,248 bytes before OS page rounding. `Memory.withBuffer` zeroes reused storage before invoking the callback.
 
 ```text
 Memory.functionValue :: Memory.FunctionAddress(f) -> usize
@@ -1057,6 +1071,7 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.bindPattern :: Syntax(Pattern) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.call :: Syntax(Expr) -> List(Syntax(Expr)) -> Syntax(Expr)
 Syntax.cases :: List((List(Syntax(Expr)), Syntax(Expr))) -> Syntax(Expr)
 Syntax.error :: Syntax(Tokens) -> Text -> Syntax(Expr)
@@ -1069,8 +1084,12 @@ Syntax.integer :: i32 -> Syntax(Expr)
 Syntax.isEmpty :: Syntax(Tokens) -> bool
 Syntax.isIdentifier :: Syntax(Expr) -> bool
 Syntax.isLiteral :: Syntax(Expr) -> bool
+Syntax.jsonDefault :: (Syntax(Expr), i32) -> Option(Syntax(Expr))
+Syntax.jsonNames :: (Syntax(Expr), i32) -> List(Text)
+Syntax.jsonSkip :: (Syntax(Expr), i32) -> bool
 Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
+Syntax.parsePattern :: Syntax(Tokens) -> Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))
 Syntax.resource :: Text -> Text
 Syntax.split :: Syntax(Tokens) -> Text -> Option((Syntax(Tokens), Syntax(Tokens)))

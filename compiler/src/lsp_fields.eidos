@@ -40,22 +40,40 @@ declare :: LspFile.File -> Dict.Map(usize, Field) -> Library.Decl -> Dict.Map(us
     (_, out, _) => out,
 }
 
-labels :: Library.Decl -> Tree.Node -> Ty.Type -> Dict.Map(usize, Field) -> Tree.Node -> Dict.Map(
+labels :: Catalog.World -> Library.Decl -> Tree.Node -> Ty.Type -> Dict.Map(usize, Field) -> Tree.Node -> Dict.Map(
     usize,
     Field
 ) {
-    (d, v, ty, out, label) => match {
+    (w, d, v, ty, out, label) => match {
         (Some((i, field))) => {
-            short := form(label) == Tree.FieldPattern && start(Kind.child(label, 0)) == start(label);
+            short := (form(label) == Tree.FieldPattern || form(label) == Tree.Assignment) && start(
+                Kind.child(label, 0)
+            ) == start(label);
             t := Constraints.fields(d, ty, v).at(i) orelse Ty.Hole;
-            Dict.insert(out, start(label), make(d, v, field, t, short))
+            next := Dict.insert(out, start(label), make(d, v, field, t, short));
+            match {
+                (Tree.Assignment) if (form(Kind.child(label, 0)) == Tree.Assignment) => match (
+                    RecordFields.single(w, t)
+                ) {
+                    (Some((owner, _, variant))) => labels(
+                        w,
+                        owner,
+                        variant,
+                        t,
+                        next,
+                        Kind.child(label, 0)
+                    ),
+                    (_) => next,
+                },
+                (_) => next,
+            }(form(label))
         },
         (_) => out,
     }(RecordFields.field(v, value(label))),
 }
 
 raw :: Dict.Map(usize, Tree.Node) -> Tree.Node -> Dict.Map(usize, Tree.Node) {
-    (m, n) if (form(n) == Tree.NamedPattern || form(n) == Tree.Update) => Dict.insert(
+    (m, n) if (form(n) == Tree.NamedPattern || form(n) == Tree.NamedBuild || form(n) == Tree.Update) => Dict.insert(
         m,
         start(n),
         n
@@ -73,7 +91,7 @@ collect :: Catalog.World -> Dict.Map(usize, Tree.Node) -> Typed.Definition -> Di
     (w, _, def, out, n) if (form(n) == Tree.FieldRead) => {
         ty := Typed.typeOf(def, Kind.child(n, 0));
         match {
-            (Some((d, _, v))) => labels(d, v, ty, out, Kind.child(n, 1)),
+            (Some((d, _, v))) => labels(w, d, v, ty, out, Kind.child(n, 1)),
             (_) => out,
         }(RecordFields.single(w, ty))
     },
@@ -82,16 +100,31 @@ collect :: Catalog.World -> Dict.Map(usize, Tree.Node) -> Typed.Definition -> Di
     ) => match {
         (Some(source)) if (form(source) == Tree.NamedPattern && form(n) == Tree.Constructor) => match {
             (Some(Catalog.Symbol(d, v, _))) => fold(
-                labels(d, v, Typed.typeOf(def, n)),
+                labels(w, d, v, Typed.typeOf(def, n)),
                 out,
                 parts(source)
             ),
             (_) => out,
         }(Catalog.get(w, value(n))),
+        (Some(source)) if (form(source) == Tree.NamedBuild && form(n) == Tree.Block) => {
+            ctor := Kind.child(n, size(parts(n)) - 1);
+            tag := match (form(ctor)) {
+                (Tree.Call) => Kind.child(ctor, 0),
+                (_) => ctor,
+            };
+            match (Catalog.get(w, value(tag))) {
+                (Some(Catalog.Symbol(d, v, _))) => fold(
+                    labels(w, d, v, Typed.typeOf(def, n)),
+                    out,
+                    Array.drop(1, parts(source))
+                ),
+                (_) => out,
+            }
+        },
         (Some(source)) if (form(source) == Tree.Update && form(n) != Tree.Constructor) => {
             ty := Typed.typeOf(def, n);
             match {
-                (Some((d, _, v))) => fold(labels(d, v, ty), out, Array.drop(1, parts(source))),
+                (Some((d, _, v))) => fold(labels(w, d, v, ty), out, Array.drop(1, parts(source))),
                 (_) => out,
             }(RecordFields.single(w, ty))
         },

@@ -1,5 +1,7 @@
 Option :: union(a) { None, Some(a) }
+
 Result :: union(e, a) { Err(e), Ok(a) }
+
 List :: union(a) { Nil, Cons(a, List(a)) }
 
 Memory :: module {
@@ -16,8 +18,17 @@ Process :: module {
 
 System :: module {
     pub Error :: union {
-        InvalidName, InvalidPath, NotFound, AlreadyExists, PermissionDenied,
-        InvalidEncoding, NotDirectory, NotEmpty, Unavailable, Other, InvalidArgument,
+        InvalidName,
+        InvalidPath,
+        NotFound,
+        AlreadyExists,
+        PermissionDenied,
+        InvalidEncoding,
+        NotDirectory,
+        NotEmpty,
+        Unavailable,
+        Other,
+        InvalidArgument,
     }
 }
 
@@ -28,7 +39,13 @@ Random :: module {
 Calendar :: module {
     pub Date :: opaque union { Ymd(i32, i32, i32) }
     pub DateTime :: opaque union { Local(Date, i32, i32, i32, i32, i32) }
-    pub Error :: union { InvalidDate, InvalidTime, InvalidOffset, OutOfRange, InvalidTransition(usize) }
+    pub Error :: union {
+        InvalidDate,
+        InvalidTime,
+        InvalidOffset,
+        OutOfRange,
+        InvalidTransition(usize)
+    }
 }
 
 TimeZone :: module {
@@ -44,7 +61,10 @@ Path :: module {
 Unicode :: module {
     pub Form :: union { NFD, NFC, NFKD, NFKC }
     pub Error :: union {
-        InvalidScalar(usize, u32), UnpairedSurrogate(usize), InvalidBoundary(usize), EndOfInput(usize),
+        InvalidScalar(usize, u32),
+        UnpairedSurrogate(usize),
+        InvalidBoundary(usize),
+        EndOfInput(usize),
     }
 }
 
@@ -55,9 +75,21 @@ Net :: module {
     Lease :: union { Available(usize), Busy(bool), Closed }
     pub Service :: opaque union(a) { Service(Async.Mutex(Lease)) }
     pub Reason :: union {
-        InvalidAddress, OpenFailed, BindFailed, ListenFailed, ConnectFailed, AcceptFailed,
-        Timeout, ClockFailed, ReadFailed, WriteFailed, EndOfStream, InvalidSize,
-        LocalAddressFailed, CloseFailed, WaitFailed,
+        InvalidAddress,
+        OpenFailed,
+        BindFailed,
+        ListenFailed,
+        ConnectFailed,
+        AcceptFailed,
+        Timeout,
+        ClockFailed,
+        ReadFailed,
+        WriteFailed,
+        EndOfStream,
+        InvalidSize,
+        LocalAddressFailed,
+        CloseFailed,
+        WaitFailed,
     }
     pub Error :: union { Failed(Reason, usize) }
     pub Packet :: union { Datagram(Text, u16, Array(u8)) }
@@ -67,12 +99,26 @@ Async :: module {
     pub Atomic :: opaque union { Word(Async.Shared(u64)) }
     pub Mutex :: opaque union(a) { Protected(Async.Shared(a)) }
     pub Condition :: opaque union { Event(Async.Shared(u64)) }
-    pub Error :: union { Cancelled, Timeout, WouldBlock, Closed, InvalidCapacity, ClockFailed, SpawnFailed }
+    pub Error :: union {
+        Cancelled,
+        Timeout,
+        WouldBlock,
+        Closed,
+        InvalidCapacity,
+        ClockFailed,
+        SpawnFailed
+    }
     State :: union(a) { Pending, Stopped, Finished(a) }
     pub Token :: opaque union { Probe(() ->{IO} bool) }
     pub Task :: opaque union(a) { Job(Async.Shared(State(a)), Condition) }
     pub Channel :: opaque union(a) { Pipe(usize, Async.Shared((bool, Queue.Queue(a))), Condition) }
-    pub Wait :: union { NoWait, Forever, ForMillis(u64), UntilCancelled(Token), ForTask(Token, u64) }
+    pub Wait :: union {
+        NoWait,
+        Forever,
+        ForMillis(u64),
+        UntilCancelled(Token),
+        ForTask(Token, u64)
+    }
 }
 
 Locale :: module {
@@ -83,28 +129,57 @@ Locale :: module {
 Compression :: module {
     pub Format :: union { Deflate, Zlib, Gzip }
     pub Reason :: union {
-        Truncated, InvalidHeader, UnsupportedDictionary, InvalidBlock, InvalidTree,
-        InvalidDistance, OutputLimit, ChecksumMismatch, TrailingInput,
+        Truncated,
+        InvalidHeader,
+        UnsupportedDictionary,
+        InvalidBlock,
+        InvalidTree,
+        InvalidDistance,
+        OutputLimit,
+        ChecksumMismatch,
+        TrailingInput,
     }
     pub Error :: union { At(usize, Reason) }
 }
 
 Encoding :: module {
     pub Alphabet :: union { Base16, Base32, Base64, Base64Url }
-    pub Reason :: union { InvalidCharacter, InvalidLength, InvalidPadding, NonZeroPadBits, InvalidSurrogate }
+    pub Reason :: union {
+        InvalidCharacter,
+        InvalidLength,
+        InvalidPadding,
+        NonZeroPadBits,
+        InvalidSurrogate
+    }
     pub Error :: union { At(usize, Reason) }
 }
 
 Regex :: module {
     pub Reason :: union {
-        UnclosedGroup, UnexpectedClose, UnclosedClass, EmptyClass, InvalidRange,
-        InvalidEscape, InvalidRepeat, MissingOperand, TooLarge, InvalidBoundary,
+        UnclosedGroup,
+        UnexpectedClose,
+        UnclosedClass,
+        EmptyClass,
+        InvalidRange,
+        InvalidEscape,
+        InvalidRepeat,
+        MissingOperand,
+        TooLarge,
+        InvalidBoundary,
     }
     pub Error :: union { At(usize, Reason) }
     Item :: union { Range(u32, u32), Digit(bool), Word(bool), Space(bool) }
     Op :: union {
-        Test(Item), Class(bool, Array(Item)), Dot, Begin, End, Boundary(bool),
-        Split(usize), Jump(usize), Cycle(usize), Accept,
+        Test(Item),
+        Class(bool, Array(Item)),
+        Dot,
+        Begin,
+        End,
+        Boundary(bool),
+        Split(usize),
+        Jump(usize),
+        Cycle(usize),
+        Accept,
     }
     pub Regex :: opaque union { Program(Array(Op)) }
     Group :: union { Save(usize, Array(Op), List(Array(Op))) }
@@ -113,46 +188,104 @@ Regex :: module {
 Json :: module {
     pub Kind :: union { Null, Boolean, Number, String, Sequence, Object }
     pub Value :: opaque union {
-        NullValue(usize), BooleanValue(usize, bool), Numeric(usize, Text), StringValue(usize, Text),
-        Elements(usize, Array(Value)), Members(usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),
+        NullValue(usize),
+        BooleanValue(usize, bool),
+        Numeric(usize, Text),
+        StringValue(usize, Text),
+        Elements(usize, Array(Value)),
+        Members(usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),
     }
     Output :: union {
-        Emit(Value), EmitArray(Array(Value), usize), EmitObject(Array((Text, usize, Value)), usize),
+        Emit(Value),
+        EmitArray(Array(Value), usize),
+        EmitObject(Array((Text, usize, Value)), usize),
     }
     Frame :: union {
         InArray(usize, Array(Value)),
         InField(usize, Text, usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),
     }
     State :: union {
-        Read(usize), Ready(Value, usize),
+        Read(usize),
+        Ready(Value, usize),
         Key(usize, usize, Array((Text, usize, Value)), Dict.Map(Text, usize)),
+        Member(usize, Text, usize, Array((Text, usize, Value)), Dict.Map(Text, usize), Value, usize),
     }
     pub Segment :: union { Field(Text), Index(usize) }
     pub Reason :: union {
-        Expected(Text), InvalidEscape, InvalidUnicode, InvalidNumber, DuplicateKey(Text),
-        TrailingInput, DepthLimit, TypeMismatch(Text), MissingField(Text), UnknownField(Text),
-        UnknownVariant(Text), IntegerError(Int.ParseError), OutOfRange,
+        Expected(Text),
+        InvalidEscape,
+        InvalidUnicode,
+        InvalidNumber,
+        DuplicateKey(Text),
+        TrailingInput,
+        DepthLimit,
+        TypeMismatch(Text),
+        MissingField(Text),
+        UnknownField(Text),
+        UnknownVariant(Text),
+        IntegerError(Int.ParseError),
+        OutOfRange,
     }
     pub Error :: union { At(usize, List(Segment), Reason) }
 }
 
-pub Deserialize :: protocol(a: Type) { deserialize: Json.Value -> Result(Json.Error, a); }
-impl Deserialize(f32) { deserialize :: (x) => Json.asF32(x); }
-impl Deserialize(f64) { deserialize :: (x) => Json.asF64(x); }
-impl Deserialize(Decimal.Decimal) { deserialize :: (x) => Json.asDecimalWithLimit(65535, x); }
-impl Deserialize(Text) { deserialize :: (x) => Json.asText(x); }
-impl Deserialize(bool) { deserialize :: (x) => Json.asBool(x); }
-impl Deserialize(Json.Value) { deserialize :: (x) => Ok(x); }
-impl Deserialize(Int(n)) { deserialize :: (x) => Json.integer(x); }
-impl Deserialize(UInt(n)) { deserialize :: (x) => Json.integer(x); }
-impl Deserialize(isize) { deserialize :: (x) => Json.integer(x); }
-impl Deserialize(usize) { deserialize :: (x) => Json.integer(x); }
-impl Deserialize(BigInt.BigInt) { deserialize :: (x) => Json.bigInteger(x); }
+pub Deserialize :: protocol(a: Type) {
+    deserialize: Json.Value -> Result(Json.Error, a);
+}
+
+impl Deserialize(f32) {
+    deserialize :: (x) => Json.asF32(x);
+}
+
+impl Deserialize(f64) {
+    deserialize :: (x) => Json.asF64(x);
+}
+
+impl Deserialize(Decimal.Decimal) {
+    deserialize :: (x) => Json.asDecimalWithLimit(65535, x);
+}
+
+impl Deserialize(Text) {
+    deserialize :: (x) => Json.asText(x);
+}
+
+impl Deserialize(bool) {
+    deserialize :: (x) => Json.asBool(x);
+}
+
+impl Deserialize(Json.Value) {
+    deserialize :: (x) => Ok(x);
+}
+
+impl Deserialize(Int(n)) {
+    deserialize :: (x) => Json.integer(x);
+}
+
+impl Deserialize(UInt(n)) {
+    deserialize :: (x) => Json.integer(x);
+}
+
+impl Deserialize(isize) {
+    deserialize :: (x) => Json.integer(x);
+}
+
+impl Deserialize(usize) {
+    deserialize :: (x) => Json.integer(x);
+}
+
+impl Deserialize(BigInt.BigInt) {
+    deserialize :: (x) => Json.bigInteger(x);
+}
 
 Parser :: module {
     pub Reason :: union {
-        EndOfInput, UnexpectedToken, Expected(Text), TrailingInput,
-        InvalidPosition, InvalidCursor(usize), NoProgress,
+        EndOfInput,
+        UnexpectedToken,
+        Expected(Text),
+        TrailingInput,
+        InvalidPosition,
+        InvalidCursor(usize),
+        NoProgress,
     }
     pub Error :: union { At(usize, Reason) }
 }
@@ -163,15 +296,21 @@ File :: module {
         Metadata(size: u64, modified: Timestamp, isFile: bool, isDirectory: bool, isSymlink: bool)
     }
     pub Error :: union {
-        InvalidPath, NotFound, AlreadyExists, PermissionDenied, OpenFailed,
-        InvalidCount, ReadFailed, InvalidUtf8(usize), WriteFailed, CloseFailed,
+        InvalidPath,
+        NotFound,
+        AlreadyExists,
+        PermissionDenied,
+        OpenFailed,
+        InvalidCount,
+        ReadFailed,
+        InvalidUtf8(usize),
+        WriteFailed,
+        CloseFailed,
     }
 }
 
 Int :: module {
-    pub ParseError :: union {
-        EmptyInput, InvalidDigit(usize), Overflow(usize), NegativeUnsigned
-    }
+    pub ParseError :: union { EmptyInput, InvalidDigit(usize), Overflow(usize), NegativeUnsigned }
 }
 
 BigInt :: module {
@@ -189,8 +328,25 @@ FloatFormat :: module {
 
 Decimal :: module {
     pub Decimal :: opaque union { Parts(BigInt.BigInt, usize) }
-    pub Rounding :: union { TowardZero, AwayFromZero, Floor, Ceiling, HalfUp, HalfDown, HalfEven, Exact }
-    pub Error :: union { EmptyInput, InvalidDigit(usize), DivisionByZero, ScaleOverflow, ZeroPrecision, Overflow, Inexact }
+    pub Rounding :: union {
+        TowardZero,
+        AwayFromZero,
+        Floor,
+        Ceiling,
+        HalfUp,
+        HalfDown,
+        HalfEven,
+        Exact
+    }
+    pub Error :: union {
+        EmptyInput,
+        InvalidDigit(usize),
+        DivisionByZero,
+        ScaleOverflow,
+        ZeroPrecision,
+        Overflow,
+        Inexact
+    }
 }
 
 Callback :: module {
@@ -198,15 +354,12 @@ Callback :: module {
 }
 
 Queue :: module {
-    pub Queue :: opaque union(a) { Parts(List(a), List(a), usize) }
+    pub Queue :: opaque union(a) { Parts(Array(a), usize, usize) }
 }
 
 Dict :: module {
     pub KeyError :: union { InvalidKey }
-    pub Map :: opaque union(k, v) {
-        Empty,
-        Node(k, v, Map(k, v), Map(k, v), usize, usize),
-    }
+    pub Map :: opaque union(k, v) { Empty, Node(k, v, Map(k, v), Map(k, v), usize, usize), }
 }
 
 Set :: module {
@@ -214,31 +367,55 @@ Set :: module {
 }
 
 HashMap :: module {
-    Tree :: union(k, v) {
-        Empty,
-        Bucket(u64, List((k, v)), usize),
-        Branch(u64, u64, Tree(k, v), Tree(k, v), usize),
+    Slot :: union(k, v) { Vacant, Removed, Occupied(u32, k, v) }
+    Pages :: union(k, v) { Flat, Changed(Array(Option(Array(Slot(k, v)))), usize) }
+    pub Map :: opaque union(k, v) {
+        Table((k -> u64), Array(Slot(k, v)), usize, usize, Pages(k, v))
     }
-    pub Map :: opaque union(k, v) { Table((k -> u64), Tree(k, v)) }
 }
 
 HashSet :: module {
     pub Set :: opaque union(a) { Keys(HashMap.Map(a, ())) }
 }
 
-pub Hashable :: protocol(a: Type) { hash: a -> u64; }
-impl Hashable(Int(n)) { hash :: (x) => Hash.integer(x); }
-impl Hashable(UInt(n)) { hash :: (x) => Hash.integer(x); }
-impl Hashable(isize) { hash :: (x) => Hash.integer(x); }
-impl Hashable(usize) { hash :: (x) => Hash.integer(x); }
-impl Hashable(Text) { hash :: (x) => Hash.bytes(Text.bytes(x)); }
-impl Hashable(bool) { hash :: match { (true) => 1, (false) => 0, } }
+pub Hashable :: protocol(a: Type) {
+    hash: a -> u64;
+}
+
+impl Hashable(Int(n)) {
+    hash :: (x) => Hash.integer(x);
+}
+
+impl Hashable(UInt(n)) {
+    hash :: (x) => Hash.integer(x);
+}
+
+impl Hashable(isize) {
+    hash :: (x) => Hash.integer(x);
+}
+
+impl Hashable(usize) {
+    hash :: (x) => Hash.integer(x);
+}
+
+impl Hashable(Text) {
+    hash :: (x) => Hash.bytes(Text.bytes(x));
+}
+
+impl Hashable(bool) {
+    hash :: match {
+        (true) => 1,
+        (false) => 0,
+    }
+}
+
 impl Hashable(f32) {
     hash :: match {
         (x) if (x == 0.0) => 0,
         (x) => Hash.bytes(Text.bytes(show(x))),
     }
 }
+
 impl Hashable(f64) {
     hash :: match {
         (x) if (x == 0.0) => 0,
@@ -271,7 +448,7 @@ impl Traverse(Array) {
 }
 
 Bind :: protocol(f: Type -> Type) {
-    bind: f(a) -> (a -> f(b)) -> f(b);
+    bind: f(a) -> (a ->{e} f(b)) ->{e} f(b);
 }
 
 impl Bind(Option) {
@@ -308,61 +485,104 @@ impl Functor(List) {
     }
 }
 
-Serialize :: protocol(a: Type) { serialize: a -> Text; }
-impl Serialize(Json.Value) { serialize :: (x) => Json.render(x); }
+Serialize :: protocol(a: Type) {
+    serialize: a -> Text;
+}
+
+impl Serialize(Json.Value) {
+    serialize :: (x) => Json.render(x);
+}
+
 impl Deserialize(Array(a)) where Deserialize(a) {
     deserialize :: (x) => Json.decodeArray(x);
 }
+
 impl Deserialize(List(a)) where Deserialize(a) {
     deserialize :: (x) => Result.map(List.fromArray, Json.decodeArray(x));
 }
+
 impl Deserialize(Option(a)) where Deserialize(a) {
     deserialize :: (x) => match {
         (Json.Null) => Ok(None),
         (_) => Result.map(Some, deserialize(x)),
     }(Json.kind(x));
 }
-impl Deserialize(Result(e, a)) where Deserialize(e), Deserialize(a) {
-    deserialize :: (x) => Json.decodeTagged(x, match {
-        ("Ok", _, payload) => Result.map(Ok, deserialize(payload)),
-        ("Err", _, payload) => Result.map(Err, deserialize(payload)),
-        (tag, i, _) => Err(Json.At(i, Nil, Json.UnknownVariant(tag))),
-    });
+
+impl Deserialize(Result(e, a)) where Deserialize(e),
+Deserialize(a) {
+    deserialize :: (x) => Json.decodeTagged(
+        x,
+        match {
+            ("Ok", _, payload) => Result.map(Ok, deserialize(payload)),
+            ("Err", _, payload) => Result.map(Err, deserialize(payload)),
+            (tag, i, _) => Err(Json.At(i, Nil, Json.UnknownVariant(tag))),
+        }
+    );
 }
 
-impl Serialize(Decimal.Decimal) { serialize :: (x) => Decimal.toText(x); }
-impl Serialize(BigInt.BigInt) { serialize :: (x) => BigInt.toText(x); }
-impl Serialize(Int(n)) { serialize :: (x) => show(x); }
-impl Serialize(UInt(n)) { serialize :: (x) => show(x); }
-impl Serialize(isize) { serialize :: (x) => show(x); }
-impl Serialize(usize) { serialize :: (x) => show(x); }
-impl Serialize(bool) { serialize :: (x) => show(x); }
+impl Serialize(Decimal.Decimal) {
+    serialize :: (x) => Decimal.toText(x);
+}
+
+impl Serialize(BigInt.BigInt) {
+    serialize :: (x) => BigInt.toText(x);
+}
+
+impl Serialize(Int(n)) {
+    serialize :: (x) => show(x);
+}
+
+impl Serialize(UInt(n)) {
+    serialize :: (x) => show(x);
+}
+
+impl Serialize(isize) {
+    serialize :: (x) => show(x);
+}
+
+impl Serialize(usize) {
+    serialize :: (x) => show(x);
+}
+
+impl Serialize(bool) {
+    serialize :: (x) => show(x);
+}
+
 impl Serialize(f32) {
     serialize :: match {
         (x) if (x - x == 0.0) => show(x),
         (_) => "null",
     }
 }
+
 impl Serialize(f64) {
     serialize :: match {
         (x) if (x - x == 0.0) => show(x),
         (_) => "null",
     }
 }
-impl Serialize(Text) { serialize :: (x) => Text.jsonString(x); }
+
+impl Serialize(Text) {
+    serialize :: (x) => Text.jsonString(x);
+}
+
 impl Serialize(Array(a)) where Serialize(a) {
     serialize :: (xs) => Text.concat(["[", Text.join(",", xs.map(x => serialize(x))), "]"]);
 }
+
 impl Serialize(List(a)) where Serialize(a) {
     serialize :: (xs) => serialize(List.toArray(xs));
 }
+
 impl Serialize(Option(a)) where Serialize(a) {
     serialize :: match {
         (None) => "null",
         (Some(x)) => serialize(x),
     }
 }
-impl Serialize(Result(e, a)) where Serialize(e), Serialize(a) {
+
+impl Serialize(Result(e, a)) where Serialize(e),
+Serialize(a) {
     serialize :: match {
         (Err(e)) => Text.concat(["{\"Err\":", serialize(e), "}"]),
         (Ok(x)) => Text.concat(["{\"Ok\":", serialize(x), "}"]),

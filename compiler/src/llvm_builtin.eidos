@@ -74,7 +74,6 @@ array :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
             (next, alloc) := require(code, Llvm.ArrayNew(LlvmArrays.element(LlvmAbi.result(f))?));
             Ok(ret(f, line(next, ["%xs = call ptr @", alloc, "(i64 0)"]), "%xs"))
         },
-        ("#graph.size") => LlvmArrays.count(f, code),
         ("#graph.append") => LlvmArrays.append(f, code),
         ("#graph.replace") => LlvmArrays.replace(f, code),
         ("#graph.atIndex") => LlvmArrays.get(f, code),

@@ -220,8 +220,7 @@ define internal i64 @TimeZone.resolve(ptr %s) {
                 let key = b.build_array(&self.types[i.dst], i.at)?;
                 Ok(format!("call ptr @{key}({})", args.join(", ")))
             }
-            "lanes" | "load" | "get" | "Array.get" | "len" | "range" | "#graph.size"
-            | "#graph.atIndex" => {
+            "lanes" | "load" | "get" | "Array.get" | "len" | "range" | "#graph.atIndex" => {
                 let mode = access::Read::select(self, i);
                 let key = b.access(
                     n.trim_start_matches("#graph.").trim_start_matches("Array."),

@@ -3,7 +3,7 @@
   "displayName": "Eidos IDE",
   "icon": "media/eidos.png",
   "publisher": "dlqw",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
   "engines": {
@@ -155,6 +155,13 @@
         "enablement": "editorLangId == eidos && resourceScheme == file"
       },
       {
+        "command": "eidos.trace",
+        "category": "Eidos",
+        "title": "Preview Macro Steps",
+        "icon": "$(list-ordered)",
+        "enablement": "editorLangId == eidos && resourceScheme == file"
+      },
+      {
         "command": "eidos.ir",
         "category": "Eidos",
         "title": "Inspect Intermediate Representation",
@@ -274,6 +281,10 @@
           "group": "2@6"
         },
         {
+          "command": "eidos.trace",
+          "group": "2@6.5"
+        },
+        {
           "command": "eidos.ir",
           "group": "2@7"
         },
@@ -325,6 +336,10 @@
         },
         {
           "command": "eidos.expand",
+          "when": "editorLangId == eidos && resourceScheme == file"
+        },
+        {
+          "command": "eidos.trace",
           "when": "editorLangId == eidos && resourceScheme == file"
         },
         {

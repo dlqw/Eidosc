@@ -1,4 +1,4 @@
-# The Eidos 1.5.0 compiler
+# The Eidos 1.6.0 compiler
 
 The [Rust seed compiler](../../src/main.rs) is deprecated. Use the [self-hosted compiler](../../compiler/src/main.eidos) for new language work. Cargo commands on this page cover the historical implementation and its compatibility tests. The optional `--emit rust` backend remains available.
 
@@ -43,6 +43,10 @@ Run `eidosc` to see a short list of examples for the current directory. Use `eid
 | Generate completion definitions for the current shell | `eidosc completions powershell`, `bash`, `zsh` or `fish` |
 
 With no arguments, `check`, `interpret`, `run`, `type`, `deps`, `ir`, `expand`, `infer`, `resolve`, `kinds` and `instances` use the current directory if it contains `Eidos.toml`. Supply an explicit path when passing options, for example `eidosc check . --offline`. The SDK check displays both roots and verifies the host runtime object. It exits with status 1 if either check fails. It does not test the external LLVM installation.
+
+In Eidos 1.6.0, run `eidosc doctor --check-native` to check native compilation and linking. After the SDK checks pass, the compiler prints the configured tools, compiles a built-in example and links a standalone executable in a temporary directory. It skips the build cache and removes the files afterwards. It never loads the current project or runs the executable.
+
+For a missing tool, check `PATH` and the `OPT`, `LLC` and linker overrides. Windows uses `LLD_LINK` and Linux uses `LD_LLD`. If the Windows linker cannot find import libraries such as `kernel32.lib`, check that `LIB` includes the Windows SDK's x64 library directory.
 
 Use `eidosc --color=never --help` for plain text or `eidosc --color=always --help` to force ANSI colors. Automatic mode checks each output stream, respects a nonempty `NO_COLOR` and `TERM=dumb`, and uses `COLUMNS` to override the terminal width. Redirected output is plain by default. Program output, LSP messages, completion scripts and incremental JSON replies bypass styling.
 
@@ -157,6 +161,12 @@ $env:EIDOS_RUNTIME_ROOT = $sdk
 
 An entry point takes `()`. If it returns `()`, you see only output produced by the program. Otherwise the launcher also prints the return value in debug format. Diagnostics include a filename, line, column and error code. [Diagnostic tests](../../tests/diagnostics.rs) illustrate incomplete matches (`E102`) and effect mismatches (`E304`).
 
+## Inspecting macro steps
+
+Run `eidosc expand examples/pattern_bindings.eidos --entry main --step` to see the calls made while expanding `main` and its final definition. Use an exact qualified name for a module member. Omitting `--entry` and using `--step` shows the project steps alone. Plain `expand` still prints the full checked program.
+
+Add `--json` to get `ok`, `entry`, `expanded`, `steps` and `diagnostics`. Each step records its owner, macro name, call, definition and output before nested expansion. Source ranges are half-open UTF-8 byte offsets. When the compiler cannot identify the exact template, the definition points to the macro declaration if available. A failed check exits with status 1. Completed steps remain available, and diagnostics link the failing call to its templates. See the [report implementation](../../compiler/src/expansion_report.eidos).
+
 ## Measuring checks and memory use
 
 Run these commands with the standalone compiler on your PATH. Compare a cold check with a repeated incremental check using the same inputs. The ownership report identifies transfers and reuse decisions.
@@ -220,6 +230,8 @@ Select-String -Path target/simd.s -Pattern '^ed_affine4:' -Context 0,10
 ```
 
 In the [SIMD example](../../examples/simd.eidos), `affine4` multiplies and adds four single-precision values. On x86_64, look for `fmul <4 x float>` and `fadd <4 x float>` in LLVM IR and `mulps` and `addps` in assembly. With `--native`, code can depend on instructions specific to the build machine.
+
+On x86-64 Windows and Linux, a default LLVM build can include two versions of selected integer reductions. Short arrays can use the baseline loop before the first feature check. For longer inputs the program checks whether both the CPU and the operating system support AVX2 and caches the result. If either check fails, it runs the baseline version. Shipping both versions can increase the executable size. `--native` targets the build host directly. `--scalar` and `--debug` disable this automatic selection.
 
 `--scalar` disables LLVM's loop and basic-block vectorizers. This example requires SIMD, so `run examples/simd.eidos --scalar` fails with `E602`. The native backend invokes `llvm-objdump` on new and cached objects to verify `@requireSimd`. For assembly output it reads the assembly directly. Override the tool path with `LLVM_OBJDUMP`.
 

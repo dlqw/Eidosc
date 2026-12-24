@@ -13,13 +13,21 @@ pub Fact :: union {
     Rewrite(usize, Tree.Node)
 }
 
+// Pending projections are rare. Keep them out of the ordinary type facts
+// so local generalization and finalization never traverse unrelated terms.
+pub Pending :: union {
+    PendingRead(Tree.Node, Ty.Type, Ty.Type),
+    PendingUpdate(Tree.Node, Ty.Type, Array(Ty.Type))
+}
+
 pub State :: union {
     State(
         Solve.Solver,
         Array(Ty.Bound),
         Array(Numbers.Literal),
         Array((Ty.Type, Tree.Node)),
-        Array(Fact)
+        Array(Fact),
+        Array(Pending)
     )
 }
 
@@ -39,19 +47,28 @@ pub Scope :: union {
 }
 
 pub empty :: Solve.Solver -> State {
-    (s) => State(s, [], [], [], []),
+    (s) => State(s, [], [], [], [], []),
 }
 
 pub start :: Catalog.World -> Library.Decl -> Dict.Map(Text, Ty.Type) -> Scope {
-    (world, decl, names) => Scope(world, decl, Dict.empty(), names, Ty.Hole, false, Expand.Inactive, Dict.empty()),
+    (world, decl, names) => Scope(
+        world,
+        decl,
+        Dict.empty(),
+        names,
+        Ty.Hole,
+        false,
+        Expand.Inactive,
+        Dict.empty()
+    ),
 }
 
 pub solver :: State -> Solve.Solver {
-    (State(s, _, _, _, _)) => s,
+    (State(s, _, _, _, _, _)) => s,
 }
 
 pub replace :: State -> Solve.Solver -> State {
-    (State(_, b, n, e, f), s) => State(s, b, n, e, f),
+    (State(_, b, n, e, f, pending), s) => State(s, b, n, e, f, pending),
 }
 
 pub data :: State -> (
@@ -60,7 +77,7 @@ pub data :: State -> (
     Array((Ty.Type, Tree.Node)),
     Array(Fact)
 ) {
-    (State(_, b, n, e, f)) => (b, n, e, f),
+    (State(_, b, n, e, f, _)) => (b, n, e, f),
 }
 
 // Share the completed definitions for lazy diagnostics. No source
@@ -156,45 +173,54 @@ pub freshMany :: State -> usize -> Array(Ty.Type) -> (State, Array(Ty.Type)) {
 }
 
 pub fact :: State -> Tree.Node -> Ty.Type -> State {
-    (State(s, b, n, e, f), node, t) if (
+    (State(s, b, n, e, f, pending), node, t) if (
         Tree.form(node) == Tree.ArrayLiteral && isEmpty(Tree.parts(node))
-    ) => State(s, b, n, e, f.append(EmptyArray(node, t))),
-    (State(s, b, n, e, f), node, t) => State(
+    ) => State(s, b, n, e, f.append(EmptyArray(node, t)), pending),
+    (State(s, b, n, e, f, pending), node, t) => State(
         s,
         b,
         n,
         e,
-        f.append(Fact(Tree.start(node), Tree.end(node), Tree.form(node), t))
+        f.append(Fact(Tree.start(node), Tree.end(node), Tree.form(node), t)),
+        pending
     ),
 }
 
+pub deferred :: State -> Array(Pending) {
+    (State(_, _, _, _, _, pending)) => pending,
+}
+
+pub defer :: State -> Pending -> State {
+    (State(s, b, n, e, f, pending), item) => State(s, b, n, e, f, pending.append(item)),
+}
+
 pub note :: State -> Fact -> State {
-    (State(s, b, n, e, f), item) => State(s, b, n, e, f.append(item)),
+    (State(s, b, n, e, f, pending), item) => State(s, b, n, e, f.append(item), pending),
 }
 
 pub effect :: State -> Ty.Type -> Tree.Node -> State {
-    (State(s, b, n, e, f), t, site) => State(s, b, n, e.append((t, site)), f),
+    (State(s, b, n, e, f, pending), t, site) => State(s, b, n, e.append((t, site)), f, pending),
 }
 
 pub obligations :: State -> Array(Ty.Bound) -> State {
-    (State(s, b, n, e, f), items) => State(s, Items.concat(b, items), n, e, f),
+    (State(s, b, n, e, f, pending), items) => State(s, Items.concat(b, items), n, e, f, pending),
 }
 
 pub literal :: State -> Tree.Node -> (State, Ty.Type) {
-    (State(s, b, n, e, f), node) => match {
-        (Some(t)) => (State(s, b, n, e, f), t),
+    (State(s, b, n, e, f, pending), node) => match {
+        (Some(t)) => (State(s, b, n, e, f, pending), t),
         (None) => {
             (next, v) := Solve.fresh(s);
-            (State(next, b, n.append(Numbers.Literal(node, v)), e, f), v)
+            (State(next, b, n.append(Numbers.Literal(node, v)), e, f, pending), v)
         },
     }(Numbers.fixed(Tree.value(node))),
 }
 
 pub numbers :: Scope -> usize -> State -> Result(Driver.Failure, State) {
-    (scope, start, State(s, b, n, e, f)) => {
+    (scope, start, State(s, b, n, e, f, pending)) => {
         refined := fold(Constraints.refine(world(scope)), s, b);
         result := Array.tryFold(Numbers.finish(decl(scope)), refined, Array.drop(start, n))?;
-        Ok(State(result, b, Array.take(start, n), e, f))
+        Ok(State(result, b, Array.take(start, n), e, f, pending))
     },
 }
 

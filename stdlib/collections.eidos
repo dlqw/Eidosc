@@ -69,6 +69,9 @@ Collections :: module {
     impl Foldable(Set.Set) {
         foldLeft :: (f, z, xs) => Set.foldLeft(f, z, xs);
     }
+    impl Foldable(HashSet.Set) {
+        foldLeft :: (f, z, xs) => HashSet.foldLeft(f, z, xs);
+    }
     pub Indexable :: protocol(f: Type -> Type) {
         at: usize -> f(a) -> Option(a);
     }

@@ -123,7 +123,9 @@ operation :: Proof -> Ir.Instruction -> Result(Text, Option(Task)) {
         to := Ty.rename(env, Ir.ty(body, dst));
         match {
             (_) if (Dict.contains(folds, dst)) => Ok(None),
-            (Ir.Direct(Ir.Callee(key, _, _))) if (key == "fold" || key == "#fold.range") => {
+            (Ir.Direct(Ir.Callee(key, _, _))) if (
+                key == "fold" || key == "#fold.range" || key == "Array.tryFold" || key == "Array.foldRight"
+            ) => {
                 def := Option.toResult("indirect reducer", Dict.get(folds, r))?;
                 callback(Proof(m, layout, bounds, body, env, folds, path), def)
             },

@@ -1,5 +1,14 @@
+// Node storage grows independently of the outgoing edges. A node that
+// has never been used as a source needs no adjacency record.
 empty :: () -> Graph(a) {
-    () => wrap((emptyArray(), Nil)),
+    () => wrap((emptyArray(), emptyArray(), Nil, 0)),
+}
+
+size :: Graph(a) -> usize {
+    (graph) => {
+        (_, _, _, live) := unpack(graph);
+        live
+    },
 }
 
 insert :: Graph(a) -> a -> (Graph(a), NodeId) {
@@ -7,26 +16,26 @@ insert :: Graph(a) -> a -> (Graph(a), NodeId) {
 }
 
 allocate :: match {
-    ((slots, Nil), value) => {
-        id := key((size(slots), 0));
-        updated := append(slots, (0, Some(value), emptyArray()));
-        (wrap((updated, Nil)), id)
+    ((slots, links, Nil, live), value) => {
+        id := key((Array.size(slots), 0));
+        updated := append(slots, (0, Some(value)));
+        (wrap((updated, links, Nil, live + 1)), id)
     },
-    ((slots, Cons(id, rest)), value) => {
+    ((slots, links, Cons(id, rest), live), value) => {
         (i, version) := parts(id);
-        updated := replace(slots, i, (version, Some(value), emptyArray()));
-        (wrap((updated, rest)), id)
+        updated := replace(slots, i, (version, Some(value)));
+        (wrap((updated, links, rest, live + 1)), id)
     },
 }
 
 find :: (graph, id) => {
-    (slots, _) := unpack(graph);
+    (slots, _, _, _) := unpack(graph);
     (i, version) := parts(id);
     validate(atIndex(slots, i), version)
 };
 
 validate :: match {
-    (Some((v, Some(x), edges)), version) if (v == version) => Some((x, edges)),
+    (Some((v, value)), version) if (v == version) => value,
     (_, _) => None,
 }
 
@@ -36,18 +45,23 @@ present :: match {
 }
 
 get :: Graph(a) -> NodeId -> Option(a) {
-    (graph, id) => {
-        (value, _) := find(graph, id)?;
-        Some(value)
-    },
+    (graph, id) => find(graph, id),
+}
+
+blank :: () -> ((usize, usize, List(NodeId)), Dict.Map(usize, u64)) {
+    () => ((0, 0, Nil), Dict.empty()),
 }
 
 remove :: Graph(a) -> NodeId -> Graph(a) {
     (graph, id) if (present(find(graph, id))) => {
-        (slots, free) := unpack(graph);
+        (slots, links, free, live) := unpack(graph);
         (i, version) := parts(id);
-        updated := replace(slots, i, (version, None, emptyArray()));
-        wrap((updated, recycle(i, version, free)))
+        updated := replace(slots, i, (version, None));
+        reset := match (i < Array.size(links)) {
+            (true) => replace(links, i, blank()),
+            (false) => links,
+        };
+        wrap((updated, reset, recycle(i, version, free), live - 1))
     },
     (graph, _) => graph,
 }
@@ -57,61 +71,242 @@ recycle :: usize -> u64 -> List(NodeId) -> List(NodeId) {
     (i, version, free) => Cons(key((i, version + 1)), free),
 }
 
+valid :: Array((u64, Option(a))) -> NodeId -> bool {
+    (slots, id) => {
+        (i, version) := parts(id);
+        present(validate(atIndex(slots, i), version))
+    },
+}
+
 connect :: Graph(a) -> NodeId -> NodeId -> Graph(a) {
-    (graph, from, to) if (present(find(graph, to))) => link(graph, from, to, find(graph, from)),
-    (graph, _, _) => graph,
+    (graph, from, to) => {
+        (slots, links, free, live) := unpack(graph);
+        (i, _) := parts(from);
+        (j, generation) := parts(to);
+        match (valid(slots, from) && valid(slots, to)) {
+            (false) => wrap((slots, links, free, live)),
+            (true) if (i == Array.size(links) && generation == 0) => {
+                first := ((j, j + 1, Nil), Dict.empty());
+                wrap((slots, append(links, first), free, live))
+            },
+            (true) => match (link(atIndex(links, i) orelse blank(), to)) {
+                (None) => wrap((slots, links, free, live)),
+                (Some(item)) => wrap((slots, store(links, i, item), free, live)),
+            },
+        }
+    },
+}
+
+@tailrec
+store :: match {
+    (links, i, next) if (i == Array.size(links)) => append(links, next),
+    (links, i, next) if (i < Array.size(links)) => replace(links, i, next),
+    (links, i, next) => store(append(links, blank()), i, next),
+}
+
+// Prepend edges without copying the old adjacency list. A slot can
+// have only one live generation. Small lists need no separate index.
+@tailrec
+containsEdge :: List(NodeId) -> NodeId -> bool {
+    (Nil, _) => false,
+    (Cons(x, _), to) if (x == to) => true,
+    (Cons(_, xs), to) => containsEdge(xs, to),
+}
+
+// The first contiguous run of fresh destinations needs only its bounds.
+// Later edges keep insertion order separately, including reused slots.
+inRun :: usize -> usize -> NodeId -> bool {
+    (lo, hi, id) => {
+        (slot, generation) := parts(id);
+        generation == 0 && lo <= slot && slot < hi
+    },
+}
+
+known :: match {
+    ((lo, hi, _), _, to) if (inRun(lo, hi, to)) => true,
+    ((_, _, extra), index, to) => {
+        (slot, generation) := parts(to);
+        match {
+            (0) => containsEdge(extra, to),
+            (_) => Dict.get(index, slot) == Some(generation),
+        }(Dict.size(index))
+    },
+}
+
+remember :: (index, to) => {
+    (slot, generation) := parts(to);
+    Dict.insert(index, slot, generation)
+};
+
+extend :: match {
+    (_, index, to) if (Dict.size(index) != 0) => remember(index, to),
+    (Cons(a, Cons(b, Cons(c, Cons(d, rest)))), index, to) => {
+        // Visit older generations first, even after the last live edge
+        // has been disconnected and the index has become empty.
+        older := List.foldLeft(remember, index, List.reverse(rest));
+        remember(List.foldLeft(remember, older, Cons(d, Cons(c, Cons(b, Cons(a, Nil))))), to)
+    },
+    (_, index, _) => index,
+}
+
+hasEdge :: Graph(a) -> NodeId -> NodeId -> bool {
+    (graph, from, to) if (present(find(graph, to)) && present(find(graph, from))) => {
+        (_, links, _, _) := unpack(graph);
+        (i, _) := parts(from);
+        match (atIndex(links, i)) {
+            (Some((edges, index))) => known(edges, index, to),
+            (_) => false,
+        }
+    },
+    (_, _, _) => false,
 }
 
 link :: match {
-    (graph, from, to, Some((value, edges))) if (fold(fn(found, x) { found || x == to }, false, edges) == false) => {
-        (slots, free) := unpack(graph);
-        (i, version) := parts(from);
-        updated := replace(slots, i, (version, Some(value), append(edges, to)));
-        wrap((updated, free))
+    (((lo, hi, Nil), index), to) if (canExtend(lo, hi, to)) => {
+        (j, _) := parts(to);
+        first := match { (true) => j, (false) => lo }(lo == hi);
+        Some(((first, j + 1, Nil), index))
     },
-    (graph, _, _, _) => graph,
+    (((lo, hi, extra), index), to) if (known((lo, hi, extra), index, to) == false) =>
+        Some(((lo, hi, Cons(to, extra)), extend(extra, index, to))),
+    (_, _) => None,
+}
+
+canExtend :: usize -> usize -> NodeId -> bool {
+    (lo, hi, id) => {
+        (i, generation) := parts(id);
+        generation == 0 && (lo == hi || i == hi)
+    },
 }
 
 neighbors :: Graph(a) -> NodeId -> Array(NodeId) {
-    (graph, id) => outgoing(graph, find(graph, id)),
+    (graph, id) if (present(find(graph, id))) => {
+        (_, links, _, _) := unpack(graph);
+        (i, _) := parts(id);
+        match (atIndex(links, i)) {
+            (None) => emptyArray(),
+            (Some(((lo, hi, extra), _))) => {
+                run := liveRun(graph, lo, hi, emptyArray());
+                List.foldLeft(match {
+                    (out, to) if (present(find(graph, to))) => append(out, to),
+                    (out, _) => out,
+                }, run, List.reverse(extra))
+            },
+        }
+    },
+    (_, _) => emptyArray(),
 }
 
-outgoing :: match {
-    (_, None) => emptyArray(),
-    (graph, Some((_, edges))) => filter(id => present(find(graph, id)), edges),
+@tailrec
+liveRun :: Graph(a) -> usize -> usize -> Array(NodeId) -> Array(NodeId) {
+    (_, i, hi, out) if (i >= hi) => out,
+    (graph, i, hi, out) => {
+        id := key((i, 0));
+        next := match (present(find(graph, id))) {
+            (true) => append(out, id),
+            (false) => out,
+        };
+        liveRun(graph, i + 1, hi, next)
+    },
+}
+
+@tailrec
+emitRun :: Array((u64, Option(a))) -> NodeId -> usize -> usize -> Array((NodeId, NodeId)) -> Array((NodeId, NodeId)) {
+    (_, _, i, hi, out) if (i >= hi) => out,
+    (slots, from, i, hi, out) => {
+        to := key((i, 0));
+        next := match (valid(slots, to)) {
+            (true) => append(out, (from, to)),
+            (false) => out,
+        };
+        emitRun(slots, from, i + 1, hi, next)
+    },
+}
+
+edges :: Graph(a) -> Array((NodeId, NodeId)) {
+    (graph) => {
+        (slots, links, _, _) := unpack(graph);
+        (_, result) := fold(match {
+            ((i, out), ((lo, hi, extra), _)) => {
+                next := match (atIndex(slots, i)) {
+                    (Some((v, Some(_)))) => {
+                        from := key((i, v));
+                        run := emitRun(slots, from, lo, hi, out);
+                        match (extra) {
+                            (Nil) => run,
+                            (_) => List.foldLeft(match {
+                                (acc, to) if (valid(slots, to)) => append(acc, (from, to)),
+                                (acc, _) => acc,
+                            }, run, List.reverse(extra)),
+                        }
+                    },
+                    (_) => out,
+                };
+                (i + 1, next)
+            },
+        }, (0, emptyArray()), links);
+        result
+    },
 }
 
 nodes :: Graph(a) -> Array(NodeId) {
     (graph) => {
-        (slots, _) := unpack(graph);
+        (slots, _, _, _) := unpack(graph);
         (_, ids) := fold(match {
-            ((i, out), (v, Some(_), _)) => (i + 1, append(out, key((i, v)))),
-            ((i, out), (_, None, _)) => (i + 1, out),
+            ((i, out), (v, Some(_))) => (i + 1, append(out, key((i, v)))),
+            ((i, out), _) => (i + 1, out),
         }, (0, emptyArray()), slots);
         ids
     },
 }
 
 update :: Graph(a) -> NodeId -> a -> Graph(a) {
-    (graph, id, value) => match {
-        (None) => graph,
-        (Some((_, edges))) => {
-            (slots, free) := unpack(graph);
-            (i, version) := parts(id);
-            wrap((replace(slots, i, (version, Some(value), edges)), free))
-        },
-    }(find(graph, id)),
+    (graph, id, value) if (present(find(graph, id))) => {
+        (slots, links, free, live) := unpack(graph);
+        (i, version) := parts(id);
+        wrap((replace(slots, i, (version, Some(value))), links, free, live))
+    },
+    (graph, _, _) => graph,
+}
+
+// Splitting the initial range materializes only the suffix after the
+// hole. Restore older edges before newer ones when rebuilding the index.
+without :: match {
+    ((lo, hi, extra), index, to) if (inRun(lo, hi, to)) => {
+        (i, _) := parts(to);
+        match {
+            (true, _) => ((lo + 1, hi, extra), index),
+            (_, true) => ((lo, hi - 1, extra), index),
+            (_, _) => {
+                suffix := materialize(i + 1, hi, Nil);
+                rest := List.foldLeft(fn(out, x) { Cons(x, out) }, suffix, List.reverse(extra));
+                rebuilt := List.foldLeft(remember, Dict.empty(), List.reverse(rest));
+                ((lo, i, rest), rebuilt)
+            },
+        }(i == lo, i + 1 == hi)
+    },
+    ((lo, hi, extra), index, to) => {
+        (slot, _) := parts(to);
+        kept := List.filterMap(match {
+            (id) if (id == to) => None,
+            (id) => Some(id),
+        }, extra);
+        ((lo, hi, kept), Dict.remove(index, slot))
+    },
+}
+
+@tailrec
+materialize :: usize -> usize -> List(NodeId) -> List(NodeId) {
+    (i, hi, out) if (i < hi) => materialize(i + 1, hi, Cons(key((i, 0)), out)),
+    (_, _, out) => out,
 }
 
 disconnect :: Graph(a) -> NodeId -> NodeId -> Graph(a) {
-    (graph, from, to) if (present(find(graph, to))) => match {
-        (None) => graph,
-        (Some((value, edges))) => {
-            (slots, free) := unpack(graph);
-            (i, version) := parts(from);
-            kept := filter(id => id != to, edges);
-            wrap((replace(slots, i, (version, Some(value), kept)), free))
-        },
-    }(find(graph, from)),
+    (graph, from, to) if (hasEdge(graph, from, to)) => {
+        (slots, links, free, live) := unpack(graph);
+        (i, _) := parts(from);
+        (adj, index) := atIndex(links, i) orelse blank();
+        wrap((slots, replace(links, i, without(adj, index, to)), free, live))
+    },
     (graph, _, _) => graph,
 }

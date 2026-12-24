@@ -11,6 +11,7 @@ item :: Items -> usize -> Option(Value.Data) {
 }
 
 Resume :: union {
+    TestResult(Eval.Site, Text),
     Store(Frame.Cursor, usize, bool),
     Then(Eval.Site, Value.Data),
     Build(Eval.Site),
@@ -71,6 +72,63 @@ terminate :: Eval.Context -> Eval.State -> Stack -> Frame.Code -> Frame.Slots ->
     },
 }
 
+// A branch can pass its result through empty join blocks. Only inspect the
+// value forwarded to the test's return, never a discarded comparison.
+forwards :: Ir.Body -> Ir.End -> usize -> bool {
+    (_, Ir.Return(value), dst) => Ir.reg(value) == dst,
+    (body, Ir.Jump(Ir.Edge(to, args, _)), dst) => {
+        next := Ir.block(body, to);
+        isEmpty(Ir.code(next)) && Array.any(
+            match {
+                ((arg, param)) => Ir.reg(arg) == dst && forwards(body, Ir.end(next), param),
+            },
+            Array.zip(args, Ir.params(next))
+        )
+    },
+    (_, _, _) => false,
+}
+
+// The observer belongs only to the entry continuation, never to a nested
+// callback or a worker. Reuse evaluated values and respect opaque types.
+observe :: Eval.Context -> Stack -> Frame.Code -> Ir.Block -> Eval.Site -> usize -> Ir.Op -> Array(
+    Value.Data
+) -> Actions.Action -> Stack {
+    (
+        ctx,
+        Stack(1, Cons(TestResult(Eval.Site(key, old), previous), Nil)),
+        code,
+        block,
+        site,
+        dst,
+        op,
+        values,
+        action
+    ) => {
+        match (key == Frame.name(code) && forwards(Frame.body(code), Ir.end(block), dst)) {
+            (false) => Stack(1, Cons(TestResult(Eval.Site(key, old), previous), Nil)),
+            (true) => {
+                detail := match (op, action) {
+                    (Ir.Binary(symbol), Actions.Done(Value.Truth(false))) => {
+                        shown := map(
+                            v => Result.unwrapOr(
+                                "<large value>",
+                                Display.publicText(Eval.world(ctx), v, 512)
+                            ),
+                            values
+                        );
+                        Text.concat(
+                            ["returned false: ", Text.join(Text.concat([" ", symbol, " "]), shown)]
+                        )
+                    },
+                    (_, _) => "returned false",
+                };
+                Stack(1, Cons(TestResult(site, detail), Nil))
+            },
+        }
+    },
+    (_, stack, _, _, _, _, _, _, _) => stack,
+}
+
 execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Error, Step) {
     (ctx, state, stack, Frame.Cursor(code, id, i, s)) => {
         b := Ir.block(Frame.body(code), id);
@@ -90,14 +148,28 @@ execute :: Eval.Context -> Eval.State -> Stack -> Frame.Cursor -> Result(Eval.Er
                 cursor := Frame.Cursor(code, id, i + 1, slots);
                 inst := Ir.Instruction(at, dst, op, args, unused);
                 (next, action) := Actions.execute(ctx, site, charged, code, inst, values)?;
+                active := match (ctx) {
+                    (Eval.Context(_, Eval.Test(_), _)) => observe(
+                        ctx,
+                        stack,
+                        code,
+                        b,
+                        site,
+                        dst,
+                        op,
+                        values,
+                        action
+                    ),
+                    (_) => stack,
+                };
                 match {
                     (Actions.Done(v)) => Ok(
-                        Next(next, Run(Frame.write(cursor, dst, unused, v)), stack)
+                        Next(next, Run(Frame.write(cursor, dst, unused, v)), active)
                     ),
                     (_) if (i + 1 == size(Ir.code(b)) && Ir.end(b) == Ir.Return(Ir.Take(dst))) => Ok(
-                        Next(next, Act(action), stack)
+                        Next(next, Act(action), active)
                     ),
-                    (_) => Ok(Next(next, Act(action), push(stack, Store(cursor, dst, unused)))),
+                    (_) => Ok(Next(next, Act(action), push(active, Store(cursor, dst, unused)))),
                 }(action)
             },
         }(Array.get(Ir.code(b), i))
@@ -126,6 +198,8 @@ resume :: Eval.State -> Stack -> Value.Data -> Result(Eval.Error, Step) {
     (state, Stack(n, Cons(frame, rest)), v) => {
         stack := Stack(n - 1, rest);
         match {
+            (TestResult(site, message)) if (!Value.flag(v)) => Err(Eval.fail(site, "T001", message)),
+            (TestResult(_, _)) => Ok(Yield(Answer(state, v))),
             (Store(cursor, r, unused)) => Ok(
                 Next(state, Run(Frame.write(cursor, r, unused, v)), stack)
             ),
@@ -309,7 +383,14 @@ pub begin :: Eval.Context -> Eval.State -> Text -> Array(Value.Data) -> Result(E
         )?;
         target := Value.Lifted(name, Ir.signature(body), Ir.arity(body), [], []);
         call := Actions.Call(Eval.Site(name, Ir.start(body)), target, args);
-        run(ctx, Next(state, Act(call), Stack(0, Nil)))
+        stack := match (ctx) {
+            (Eval.Context(_, Eval.Test(_), _)) => push(
+                Stack(0, Nil),
+                TestResult(Eval.Site(name, Ir.start(body)), "returned false")
+            ),
+            (_) => Stack(0, Nil),
+        };
+        run(ctx, Next(state, Act(call), stack))
     },
 }
 

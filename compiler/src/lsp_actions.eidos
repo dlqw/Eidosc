@@ -6,7 +6,7 @@ Fix :: union { Fix(usize, usize, Text, Text, bool) }
 
 first :: Source.Buffer -> Option(Tree.Fault) {
     (src) => match {
-        (Err(Driver.Issue(_, at, _, code, msg, _, _))) => Some(Tree.Fault(at, code, msg)),
+        (Err(Driver.Issue(_, at, _, code, msg, _, _, _))) => Some(Tree.Fault(at, code, msg)),
         (Ok(tokens)) => match {
             (Err(e)) => Some(e),
             (Ok(_)) => None,

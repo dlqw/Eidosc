@@ -11,51 +11,14 @@ impl Backend<'_> {
         t: &Ty,
         at: usize,
     ) -> Result<()> {
-        let queue = t.root() == "Queue.Queue";
-        let node = if queue {
-            layout::variants(self.world, t, at)?[0].1[0].clone()
-        } else {
-            t.clone()
-        };
-        let tag = layout::tag_index(
-            self.world,
-            &node,
-            if queue { "Cons" } else { "Dict.Node" },
-            at,
-        )?;
+        let tag = layout::tag_index(self.world, t, "Dict.Node", at)?;
         let payload = tag + 1;
-        if !self.has_payload(&node, tag) {
+        if !self.has_payload(t, tag) {
             out.push_str("  ret i1 true\n");
             return Ok(());
         }
-        let repr = layout::payload(self.world, &node, at)?;
-        let root = layout::ty(self.world, t, at)?;
-        if queue {
-            // The front is stored forwards and the back in reverse order.
-            writeln!(
-                self.output,
-                r#"define internal void @{key}.fill(ptr %list, ptr %start, i64 %stride) {{
-entry:
-  br label %test
-test:
-  %node = phi ptr [ %list, %entry ], [ %tail, %cons ]
-  %slot = phi ptr [ %start, %entry ], [ %next, %cons ]
-  %data = getelementptr %header, ptr %node, i64 1
-  %tag = load i32, ptr %data, align 1
-  %nil = icmp ne i32 %tag, {tag}
-  br i1 %nil, label %done, label %cons
-cons:
-  store ptr %data, ptr %slot
-  %rest = getelementptr {repr}, ptr %data, i32 0, i32 {payload}, i32 1
-  %tail = load ptr, ptr %rest, align 1
-  %next = getelementptr ptr, ptr %slot, i64 %stride
-  br label %test
-done:
-  ret void
-}}"#
-            )
-            .unwrap();
-        } else {
+        let repr = layout::payload(self.world, t, at)?;
+        {
             // Recursion is bounded by the height of the private AVL tree.
             writeln!(
                 self.output,
@@ -81,24 +44,16 @@ visit:
             .unwrap();
         }
         for s in ["a", "b"] {
-            if queue {
-                writeln!(
-                    out,
-                    "  %{s}.size = getelementptr {root}, ptr %{s}, i32 0, i32 1, i32 2"
-                )
-                .unwrap();
-            } else {
-                writeln!(
-                    out,
-                    r#"  %{s}.root = load ptr, ptr %{s}, align 1
+            writeln!(
+                out,
+                r#"  %{s}.root = load ptr, ptr %{s}, align 1
   %{s}.data = getelementptr %header, ptr %{s}.root, i64 1
   %{s}.tag = load i32, ptr %{s}.data, align 1
   %{s}.size = getelementptr {repr}, ptr %{s}.data, i32 0, i32 {payload}, i32 5"#
-                )
-                .unwrap();
-            }
+            )
+            .unwrap();
         }
-        if !queue {
+        {
             out.push_str(
                 r#"  %both = or i32 %a.tag, %b.tag
   %empty = icmp eq i32 %both, 0
@@ -130,25 +85,10 @@ fail:
   unreachable
 fill:
   %b.items = getelementptr ptr, ptr %a.items, i64 %n
-  %last = sub i64 %n, 1
 "#,
         );
         for s in ["a", "b"] {
-            if queue {
-                writeln!(
-                    out,
-                    r#"  %{s}.fp = getelementptr {root}, ptr %{s}, i32 0, i32 1, i32 0
-  %{s}.bp = getelementptr {root}, ptr %{s}, i32 0, i32 1, i32 1
-  %{s}.front = load ptr, ptr %{s}.fp, align 1
-  %{s}.back = load ptr, ptr %{s}.bp, align 1
-  %{s}.end = getelementptr ptr, ptr %{s}.items, i64 %last
-  call void @{key}.fill(ptr %{s}.front, ptr %{s}.items, i64 1)
-  call void @{key}.fill(ptr %{s}.back, ptr %{s}.end, i64 -1)"#
-                )
-                .unwrap();
-            } else {
-                writeln!(out, "  call ptr @{key}.fill(ptr %{s}.root, ptr %{s}.items)").unwrap();
-            }
+            writeln!(out, "  call ptr @{key}.fill(ptr %{s}.root, ptr %{s}.items)").unwrap();
         }
         out.push_str(
             r#"  br label %push

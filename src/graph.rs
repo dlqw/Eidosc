@@ -1,6 +1,7 @@
 //! Persistent graph storage. Back edges are indices, never strong pointers.
+use std::collections::HashSet;
 use std::sync::Arc;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId {
     slot: usize,
     generation: u64,
@@ -10,11 +11,13 @@ struct Slot<T> {
     generation: u64,
     value: Option<T>,
     edges: Vec<NodeId>,
+    index: Option<HashSet<NodeId>>,
 }
 #[derive(Debug, Clone)]
 struct Store<T> {
     slots: Vec<Slot<T>>,
     free: Vec<usize>,
+    live: usize,
 }
 #[derive(Debug, Clone)]
 pub struct Graph<T>(Arc<Store<T>>);
@@ -23,6 +26,7 @@ impl<T: Clone> Graph<T> {
         Self(Arc::new(Store {
             slots: vec![],
             free: vec![],
+            live: 0,
         }))
     }
     pub fn insert(mut self, value: T) -> (Self, NodeId) {
@@ -32,9 +36,11 @@ impl<T: Clone> Graph<T> {
                 generation: 0,
                 value: None,
                 edges: vec![],
+                index: None,
             });
             store.slots.len() - 1
         });
+        store.live += 1;
         let node = &mut store.slots[slot];
         node.value = Some(value);
         let generation = node.generation;
@@ -52,15 +58,20 @@ impl<T: Clone> Graph<T> {
     pub fn remove(mut self, id: NodeId) -> Self {
         if self.find(id).is_some() {
             let store = Arc::make_mut(&mut self.0);
+            store.live -= 1;
             let node = &mut store.slots[id.slot];
             node.value = None;
             node.edges.clear();
+            node.index = None;
             if let Some(next) = node.generation.checked_add(1) {
                 node.generation = next;
                 store.free.push(id.slot)
             }
         }
         self
+    }
+    pub fn size(&self) -> usize {
+        self.0.live
     }
     pub fn nodes(&self) -> Vec<NodeId> {
         self.0
@@ -83,20 +94,53 @@ impl<T: Clone> Graph<T> {
     }
     pub fn disconnect(mut self, from: NodeId, to: NodeId) -> Self {
         if self.find(from).is_some() && self.find(to).is_some() {
-            Arc::make_mut(&mut self.0).slots[from.slot]
-                .edges
-                .retain(|&id| id != to);
+            let slot = &mut Arc::make_mut(&mut self.0).slots[from.slot];
+            slot.edges.retain(|&id| id != to);
+            if let Some(index) = &mut slot.index {
+                index.remove(&to);
+            }
         }
         self
     }
     pub fn connect(mut self, from: NodeId, to: NodeId) -> Self {
         if self.find(from).is_some() && self.find(to).is_some() {
-            let edges = &mut Arc::make_mut(&mut self.0).slots[from.slot].edges;
-            if !edges.contains(&to) {
-                edges.push(to)
+            let slot = &mut Arc::make_mut(&mut self.0).slots[from.slot];
+            if slot.index.is_none() && slot.edges.len() >= 8 {
+                slot.index = Some(slot.edges.iter().copied().collect());
+            }
+            let fresh = match &mut slot.index {
+                Some(index) => index.insert(to),
+                None => !slot.edges.contains(&to),
+            };
+            if fresh {
+                slot.edges.push(to)
             }
         }
         self
+    }
+    pub fn has_edge(&self, from: NodeId, to: NodeId) -> bool {
+        self.find(to).is_some()
+            && self.find(from).is_some_and(|slot| match &slot.index {
+                Some(index) => index.contains(&to),
+                None => slot.edges.contains(&to),
+            })
+    }
+    pub fn edges(&self) -> Vec<(NodeId, NodeId)> {
+        let mut result = Vec::new();
+        for (slot, node) in self.0.slots.iter().enumerate() {
+            if node.value.is_some() {
+                let from = NodeId {
+                    slot,
+                    generation: node.generation,
+                };
+                for &to in &node.edges {
+                    if self.find(to).is_some() {
+                        result.push((from, to));
+                    }
+                }
+            }
+        }
+        result
     }
     pub fn neighbors(&self, id: NodeId) -> Vec<NodeId> {
         self.find(id)

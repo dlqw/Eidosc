@@ -1,3 +1,4 @@
+examples/*.eidos text eol=lf
 examples/weather/** text eol=lf
 examples/inventory/** text eol=lf
 packages/game-tui/** text eol=lf

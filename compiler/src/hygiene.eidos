@@ -143,6 +143,11 @@ visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tre
                 Ok(Quotes.children(n, Items.concat([pattern(ctx, names, params)], rest)))
             },
             (Tree.Variable) => Ok(Quotes.rename(n, Dict.get(env, name) orelse scoped(ctx, name))),
+            // A token macro can parse its pattern and body in separate calls.
+            // Retain the quotation identity on both until locals() binds them.
+            (Tree.Bind) if (name != "_") => Ok(
+                Quotes.rename(n, Dict.get(env, name) orelse scoped(ctx, name))
+            ),
             (Tree.Group) => Ok(tokens(ctx, env, n)),
             (Tree.MacroCall) if (name == "pack") => {
                 rest := tryMap(visit(ctx, env), drop(1, xs))?;
@@ -150,6 +155,7 @@ visit :: Template -> Dict.Map(Text, Text) -> Tree.Node -> Result(Eval.Error, Tre
             },
             (kind) => {
                 key := match {
+                    (Tree.Constructor | Tree.NamedPattern) => global(ctx, name),
                     (Tree.MethodCall) => global(ctx, name),
                     (Tree.MacroCall) if (name != "eval" && name != "typeName") => global(ctx, name),
                     (_) => name,

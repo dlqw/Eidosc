@@ -4,4 +4,4 @@ format = 1
 module = "Movement"
 package = "movement"
 version = "1.0.0"
-checksum = "d9dd517720155130019cf1e4edace62c6ebc1bc163261ec2240a6e8cbed0d2bc"
+checksum = "b9af194a084745a8c518e3e51524e27ca078934d579968d61f4fda3be8f1669e"

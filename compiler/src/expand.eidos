@@ -5,10 +5,111 @@ pub Engine :: union { Engine(Names.Index, Ir.Module, Catalog.World) }
 
 pub Pass :: union { Inactive, Active(Engine, Budget, usize) }
 
-pub Budget :: union { Budget(usize, usize, usize) }
+// Retain the result of each invocation before recursive expansion. A persistent
+// list lets type checking share the history without replaying user macros.
+pub Step :: union {
+    Step(
+        owner: Library.Decl,
+        name: Text,
+        call: Driver.Related,
+        definition: Option(Driver.Related),
+        output: Tree.Node,
+        before: usize,
+        parent: usize
+    )
+}
+
+pub Budget :: union { Budget(usize, usize, usize, List(Step)) }
 
 pub empty :: () -> Budget {
-    () => Budget(0, 0, 0),
+    () => Budget(0, 0, 0, Nil),
+}
+
+pub Log :: union { NoLog, Log(Catalog.World, List(Step)) }
+
+pub log :: Pass -> Log {
+    (Active(Engine(_, _, world), Budget(_, _, _, history), _)) => Log(world, history),
+    (_) => NoLog,
+}
+
+pub recorded :: Pass -> Result(Driver.Failure, Text) -> Log {
+    (_, Err(Driver.Issue(_, _, _, _, _, _, _, (_, Log(w, xs))))) => Log(w, xs),
+    (pass, _) => log(pass),
+}
+
+// A template is useful only if it belongs to the defining declaration.
+// A returned splice may carry a byte offset from a different file.
+definition :: Names.Index -> Text -> Tree.Node -> Option(Driver.Related) {
+    (index, name, output) => {
+        (d, n) := match (Names.find(index, Names.Value, name)?) {
+            (Names.Symbol(decl, node, _)) => (decl, node),
+        };
+        quoteSite := Array.find(
+            x => start(x) == start(output) && end(x) == end(output) && form(x) == form(output),
+            templates([], n)
+        );
+        Some(EffectTrace.related(d, quoteSite orelse n, Text.concat(["expanded @", name])))
+    },
+}
+
+templates :: Array(Tree.Node) -> Tree.Node -> Array(Tree.Node) {
+    (out, n) if (form(n) == Tree.Quote) => out.append(Quotes.one(Kind.child(n, 0))),
+    (out, n) => fold(templates, out, Tree.parts(n)),
+}
+
+pub record :: Names.Index -> Library.Decl -> Tree.Node -> Text -> Tree.Node -> Budget -> Budget {
+    (index, d, n, name, output, Budget(id, count, bytes, history)) if (
+        Library.origin(d) == Library.User
+    ) => {
+        call := EffectTrace.related(d, n, Text.concat(["invoked @", name]));
+        frame := Step(
+            d,
+            name,
+            call,
+            definition(index, name, output),
+            output,
+            count,
+            start(n) / 4294967296
+        );
+        Budget(id, count, bytes, Cons(frame, history))
+    },
+    (_, _, _, _, _, budget) => budget,
+}
+
+// Walk stamp intervals backwards. Sibling calls inside a quote often share a
+// physical range, but only one of them generated the failing expression.
+@tailrec
+ancestry :: usize -> List(Step) -> Array(Driver.Related) -> Array(Driver.Related) {
+    (0, _, notes) => reverse(notes),
+    (_, Nil, notes) => reverse(notes),
+    (id, Cons(frame, rest), notes) if (id <= frame.before) => ancestry(id, rest, notes),
+    (_, Cons(frame, rest), notes) => {
+        next := match (frame.definition) {
+            (Some(note)) => notes.append(note),
+            (None) => notes,
+        };
+        ancestry(frame.parent, rest, next)
+    },
+}
+
+pub annotate :: Pass -> Driver.Failure -> Driver.Failure {
+    (
+        Active(Engine(_, _, world), Budget(_, _, _, history), _),
+        Driver.Issue(path, first, last, code, msg, rendered, existing, (id, NoLog))
+    ) => {
+        error := Driver.Issue(
+            path,
+            first,
+            last,
+            code,
+            msg,
+            rendered,
+            existing,
+            (id, Log(world, history))
+        );
+        EffectTrace.attach(ancestry(id, history, []), error)
+    },
+    (_, other) => other,
 }
 
 pub ordinary :: Text -> bool {
@@ -55,7 +156,7 @@ pub diagnostic :: Library.Decl -> Tree.Node -> Text -> Eval.Error -> Driver.Fail
 // alone. A token parsed as a variable can become a Syntax.lambda binder.
 anchors :: Dict.Map(usize, (usize, Text)) -> Tree.Node -> Dict.Map(usize, (usize, Text)) {
     (seen, node) => match {
-        (f) if (f == Tree.Raw || f == Tree.Variable || f == Tree.Bind) => Dict.insert(
+        (f) if (f == Tree.Raw || f == Tree.Variable || f == Tree.Bind || f == Tree.Name) => Dict.insert(
             seen,
             start(node),
             (end(node), value(node))
@@ -70,7 +171,7 @@ stamp :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> (Budget,
     Driver.Failure,
     (Budget, Array(Tree.Node))
 ) {
-    (positions, d, call, (Budget(id, count, bytes), out), n) => {
+    (positions, d, call, (Budget(id, count, bytes, history), out), n) => {
         total := saturatingAdd(bytes, Text.byteLength(value(n)));
         match {
             (_) if (count >= 200000 || total > 25600000) => Err(
@@ -79,13 +180,19 @@ stamp :: Dict.Map(usize, (usize, Text)) -> Library.Decl -> Tree.Node -> (Budget,
             (_) => {
                 (after, items) := Array.tryFold(
                     stamp(positions, d, call),
-                    (Budget(id, count + 1, total), []),
+                    (Budget(id, count + 1, total, history), []),
                     Tree.parts(n)
                 )?;
                 loc := 4294967296 * (1 + count);
                 origin := match {
+                    (Tree.FieldRead) if (
+                        Option.isSome(Dict.get(positions, start(n))) && Dict.get(
+                            positions,
+                            start(Kind.child(n, 1))
+                        ) == Some((end(n), value(n)))
+                    ) => n,
                     (f) if (
-                        (f == Tree.Bind || f == Tree.Variable || f == Tree.Raw) && Dict.get(
+                        (f == Tree.Bind || f == Tree.Variable || f == Tree.Raw || f == Tree.Name) && Dict.get(
                             positions,
                             start(n)
                         ) == Some((end(n), value(n)))
@@ -115,16 +222,24 @@ pub invoke :: Engine -> Library.Decl -> Tree.Node -> Budget -> Text -> Array(Val
     Text,
     Ty.Type
 ) -> Result(Driver.Failure, (Budget, Value.Data)) {
-    (Engine(index, m, world), d, node, Budget(id, count, bytes), name, args, types) => {
+    (Engine(index, m, world), d, node, Budget(id, count, bytes, history), name, args, types) => {
         invocation := Eval.Invocation(index, d, node, id, types, world);
         mode := Eval.Macro(invocation);
         ctx := Eval.Context(m, mode, []);
         (state, v) := Result.mapError(
-            diagnostic(d, node, name),
+            fn(error) {
+                notes := Array.filterMap(x => x, [definition(index, name, node)]);
+                EffectTrace.attach(notes, diagnostic(d, node, name, error))
+            },
             Machine.invoke(ctx, Eval.withSyntax(Eval.start(mode), (count, bytes)), name, args)
         )?;
         (used, spelling) := Eval.syntax(state);
-        Ok((Budget(id + 1, used, spelling), v))
+        budget := Budget(id + 1, used, spelling, history);
+        next := match (v) {
+            (Value.Syntax(x)) => record(index, d, node, name, x, budget),
+            (_) => budget,
+        };
+        Ok((next, v))
     },
 }
 
@@ -197,7 +312,10 @@ pub visit :: Engine -> Library.Decl -> usize -> Budget -> Tree.Node -> Result(
                 match {
                     (Value.Syntax(x)) => {
                         (next, item) := generated(d, n, after, x)?;
-                        visit(engine, d, depth + 1, next, item)
+                        Result.mapError(
+                            annotate(Active(engine, next, depth)),
+                            visit(engine, d, depth + 1, next, item)
+                        )
                     },
                     (_) => Err(fault(d, n, "E502", "macro must return expression syntax")),
                 }(v)
@@ -230,7 +348,10 @@ pub declaration :: Engine -> (Budget, Array(Library.Decl)) -> Library.Decl -> Re
     }(state),
     (Engine(index, m, world), (budget, items), d) => {
         (next, expanded) := syntax(Engine(index, m, world), budget, d)?;
-        resolved := Resolve.resolve(index, expanded)?;
+        resolved := Result.mapError(
+            annotate(Active(Engine(index, m, world), next, 0)),
+            Resolve.resolve(index, expanded)
+        )?;
         Ok((next, items.append(resolved)))
     },
 }

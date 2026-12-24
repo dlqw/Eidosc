@@ -44,6 +44,15 @@ producer :: Dict.Map(usize, usize) -> Dict.Map(usize, Array(Ir.Operand)) -> Ir.I
 
 target :: Ir.Callee -> usize -> Option(Text) {
     (Ir.Callee("fold", _, Ir.Ordinary), 3) => Some("#fold.range"),
+    (
+        Ir.Callee(
+            "Collections.foldLeft",
+            _,
+            Ir.Static("#impl.Collections.Foldable(Array).foldLeft")
+        ),
+        3
+    ) => Some("#fold.range"),
+    (Ir.Callee("Array.foldLeft", _, Ir.Ordinary), 3) => Some("#fold.range"),
     (Ir.Callee("filter", _, Ir.Ordinary), 2) => Some("#filter.range"),
     (Ir.Callee("map", _, Ir.Static("#map_array")), 2) => Some("#map.range"),
     (_, _) => None,
@@ -103,38 +112,28 @@ pub ranges :: Ir.Body -> Ir.Body {
     (body) => fuse(body) orelse body,
 }
 
+rangeCall :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("range", _, Ir.Ordinary)), _, _)) => true,
+    (_) => false,
+}
+
 pub fuse :: Ir.Body -> Option(Ir.Body) {
+    (body) if (Array.any(b => Array.any(rangeCall, Ir.code(b)), blocks(body)) == false) => None,
     (body) => {
         code := TailCalls.code(body);
-        ranges := Array.filterMap(
+        counts := fold(block, Dict.empty(), blocks(body));
+        bounds := fold(producer(counts), Dict.empty(), code);
+        edits := Array.filterMap(consumer(bounds), code);
+        (removed, replacements) := fold(
             match {
-                (Ir.Instruction(at, r, Ir.Direct(Ir.Callee("range", sig, Ir.Ordinary)), xs, u)) => Some(
-                    Ir.Instruction(at, r, Ir.Direct(Ir.Callee("range", sig, Ir.Ordinary)), xs, u)
-                ),
-                (_) => None,
+                ((s, m), (old, r, inst)) => (Set.insert(s, old), Dict.insert(m, r, inst)),
             },
-            code
+            (Set.empty(), Dict.empty()),
+            edits
         );
         match {
-            (0) => None,
-            (_) => {
-                counts := fold(block, Dict.empty(), blocks(body));
-                bounds := fold(producer(counts), Dict.empty(), ranges);
-                edits := Array.filterMap(consumer(bounds), code);
-                (removed, replacements) := fold(
-                    match {
-                        ((s, m), (old, r, inst)) => (Set.insert(s, old), Dict.insert(m, r, inst)),
-                    },
-                    (Set.empty(), Dict.empty()),
-                    edits
-                );
-                match {
-                    (true) => None,
-                    (false) => Some(
-                        Ir.replace(body, map(rewrite(removed, replacements), blocks(body)))
-                    ),
-                }(isEmpty(edits))
-            },
-        }(size(ranges))
+            (true) => None,
+            (false) => Some(Ir.replace(body, map(rewrite(removed, replacements), blocks(body)))),
+        }(isEmpty(edits))
     },
 }

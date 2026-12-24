@@ -322,7 +322,7 @@ impl<'a> Flow<'a> {
             "Array.append" | "#graph.append" => {
                 vec![dest, self.graph.wrap(Field::Element(None), dest)]
             }
-            "len" | "Array.size" | "#graph.size" => vec![self.graph.place()],
+            "len" | "Array.size" => vec![self.graph.place()],
             _ => vec![],
         }
     }

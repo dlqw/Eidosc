@@ -399,7 +399,8 @@ impl SyntaxHost for Host<'_> {
             }
             (
                 "Syntax.fresh" | "Syntax.tuple" | "Syntax.call" | "Syntax.cases"
-                | "Syntax.variants" | "Syntax.failField" | "Syntax.fieldName" | "Syntax.atField",
+                | "Syntax.jsonSkip" | "Syntax.jsonNames" | "Syntax.jsonDefault" | "Syntax.variants"
+                | "Syntax.failField" | "Syntax.fieldName" | "Syntax.atField",
                 _,
             ) => return self.build(op, args),
             ("Syntax.typeOf", [Value::Syntax(x)]) => {
@@ -428,7 +429,11 @@ impl SyntaxHost for Host<'_> {
                 return Ok(Value::Bool(matches!(x.node, Node::Var(_))));
             }
             (
-                "Syntax.split" | "Syntax.isEmpty" | "Syntax.parse" | "Syntax.error",
+                "Syntax.split"
+                | "Syntax.isEmpty"
+                | "Syntax.parse"
+                | "Syntax.parsePattern"
+                | "Syntax.error",
                 [Value::Syntax(x), rest @ ..],
             ) => {
                 return self.token_operation(op, x, rest);
@@ -466,6 +471,15 @@ impl SyntaxHost for Host<'_> {
             invocation.charge(x)?;
             let mut e = f.as_ref().clone().call(vec![x.as_ref().clone()]);
             e.at = self.at;
+            e.expansion = origin;
+            return Ok(Value::Syntax(Arc::new(e)));
+        }
+        if let ("Syntax.bindPattern", [Value::Syntax(param), Value::Syntax(body)]) = (op, args) {
+            invocation.generated.reserve(2, self.at)?;
+            invocation.charge(param)?;
+            invocation.charge(body)?;
+            let pat = build::pattern(param.as_ref().clone())?;
+            let mut e = Expr::lambda(self.at, vec![pat], body.as_ref().clone());
             e.expansion = origin;
             return Ok(Value::Syntax(Arc::new(e)));
         }
@@ -640,11 +654,14 @@ impl Host<'_> {
                     .collect();
                 Ok(Value::tag("Some", vec![Value::Product(parts)]))
             }
-            ("Syntax.parse", []) => {
+            ("Syntax.parse" | "Syntax.parsePattern", []) => {
                 let mut parsed = group.expression()?;
                 inv.charge(&parsed)?;
                 if x.expansion.is_some() {
                     inv.instantiate(&mut parsed, &group.names)?;
+                }
+                if op == "Syntax.parsePattern" {
+                    build::pattern(parsed.clone())?;
                 }
                 Ok(Value::Syntax(Arc::new(parsed)))
             }

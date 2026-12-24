@@ -34,6 +34,37 @@ pub program :: Plan -> Ir.Module {
     (Plan(m, _, _, _)) => m,
 }
 
+// Only fixed-width integers up to the machine width have an injective
+// index conversion. Other ordered domains keep their comparison rules.
+sequence :: Ir.Module -> Text -> Ty.Type -> Text {
+    (m, "Array.distinct", Ty.Arrow(input, _, _)) => match (Ty.arguments(input)) {
+        ([key]) if (
+            Ty.root(input) == "Array" && Constraints.integer(key) && Integers.width(key) > 0 && Integers.width(
+                key
+            ) <= 64 && CollectionFusion.standard(m, "Array.distinct") && Dict.contains(
+                Ir.bodies(m),
+                "Array.distinctIntegral"
+            ) && CollectionFusion.standard(m, "Array.distinctIntegral")
+        ) => "Array.distinctIntegral",
+        (_) => "Array.distinct",
+    },
+    (m, target, Ty.Arrow(Ty.Arrow(_, _, key), _, _)) if (
+        (target == "Array.groupBy" || target == "Array.sortBy") && Constraints.integer(key) && Integers.width(
+            key
+        ) > 0 && Integers.width(key) <= 64 && CollectionFusion.standard(m, target)
+    ) => {
+        method := match (target) {
+            ("Array.groupBy") => "Array.groupIntegral",
+            (_) => "Array.sortIntegral",
+        };
+        match (Dict.contains(Ir.bodies(m), method) && CollectionFusion.standard(m, method)) {
+            (true) => method,
+            (false) => target,
+        }
+    },
+    (_, target, _) => target,
+}
+
 pub staticCall :: Ir.Module -> Ir.Callee -> Option(Instance) {
     (m, Ir.Callee(name, sig, mode)) => {
         target := Ir.target(Ir.Callee(name, sig, mode))?;
@@ -41,7 +72,7 @@ pub staticCall :: Ir.Module -> Ir.Callee -> Option(Instance) {
             (Some(sym)) if (
                 startsWith("Graph.", target) && Library.origin(decl(sym)) == Library.Builtin
             ) => Text.concat(["#graph.", Tree.value(node(sym))]),
-            (_) => target,
+            (_) => sequence(m, target, sig),
         }(Catalog.get(Ir.world(m), target));
         Some(Instance(key, sig, []))
     },
@@ -142,7 +173,8 @@ walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> R
                 Specialize.body(m, raw, sig, logicalCaptures(raw, env))
             )
         )?;
-        b := ListPipeline.lower(m, lowered);
+        decoded := JsonDecoder.lower(m, name, lowered)?;
+        b := ListPipeline.lower(m, decoded);
         next := tryFold(
             fn(q, block) { tryFold(discover(m, b), q, Ir.code(block)) },
             Pending(symbols, rest),

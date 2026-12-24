@@ -1,0 +1,182 @@
+use Text.concat;
+
+// A process can run the baseline on every x86-64 host. Execute XGETBV
+// only after CPUID advertises AVX and OSXSAVE. XCR0 must enable both
+// the XMM and YMM state before leaf 7's AVX2 bit is usable. The cache
+// publishes a single value, so racing first calls need no other ordering.
+detect :: Llvm.Code -> Llvm.Code {
+    (c) => Llvm.snippet(c, "x86_avx2.ll"),
+}
+
+// Only a single array parameter is unambiguous. Pass null when the
+// cursor has more inputs so dispatch never reads an unrelated length.
+pub cursorArray :: Ir.Body -> Text {
+    (body) => match {
+        ([r]) => Llvm.reg(r),
+        (_) => "null",
+    }(filter(r => Ty.root(Ir.ty(body, r)) == "Array", Ir.params(Ir.block(body, 0)))),
+}
+
+// Each variant receives exactly the same owned arguments. Only the
+// chosen branch consumes them. A recursive cursor must recurse into its
+// own variant to keep the feature test outside the tail loop.
+pub variants :: Llvm.Code -> Llvm.Code -> Text -> Text -> Text -> Text -> Llvm.Code {
+    (Llvm.Code(_, lines), local, name, result, args, source) => {
+        (unit, body) := Llvm.finish(local);
+        prefix := concat(["define internal fastcc ", result, " @"]);
+        params := concat(["(", args, ")"]);
+        self := concat(["@", name, "("]);
+        base := concat([name, ".base"]);
+        wide := concat([name, ".avx2"]);
+        Llvm.emit(
+            detect(Llvm.Code(unit, lines)),
+            [
+                prefix,
+                name,
+                params,
+                " {\nentry:\n",
+                "  %fast = call i1 @eidos.avx2(ptr ",
+                source,
+                ")\n  br i1 %fast, label %wide, label %base\nwide:\n",
+                "  %wider = tail call fastcc ",
+                result,
+                " @",
+                wide,
+                params,
+                "\n  ret ",
+                result,
+                " %wider\nbase:\n",
+                "  %normal = tail call fastcc ",
+                result,
+                " @",
+                base,
+                params,
+                "\n  ret ",
+                result,
+                " %normal\n}\n",
+                prefix,
+                base,
+                params,
+                " {\n",
+                Text.replace(self, concat(["@", base, "("]), body),
+                "}\n",
+                prefix,
+                wide,
+                params,
+                " \"target-features\"=\"+avx2\" \"prefer-vector-width\"=\"256\" {\n",
+                Text.replace(self, concat(["@", wide, "("]), body),
+                "}\n"
+            ]
+        )
+    },
+}
+
+// Store an aggregate loop variable in scalar phis. LLVM can then
+// recognize each field's induction or reduction independently.
+pub Lane :: union { Lane(Text, Text) }
+
+leaves :: Text -> Layout.Kind -> Option(Array(Lane)) {
+    (path, Layout.Integer(bits)) if (bits != "0") => Some([Lane(path, concat(["i", bits]))]),
+    (path, Layout.Product(fields)) if (size(fields) <= 8) => {
+        parts := Array.mapIndexed(fn(i, t) { leaves(concat([path, ", ", show(i)]), t) }, fields);
+        match (Array.all(x => x != None, parts)) {
+            (true) => Some(Array.flatMap(x => x orelse [], parts)),
+            (false) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+pub lanes :: LlvmAbi.Function -> Array(Lane) {
+    (f) if (startsWith("{", LlvmAbi.out(f))) => match {
+        (Ok(kind)) => match {
+            (Some(xs)) if (size(xs) <= 8) => xs,
+            (_) => [],
+        }(leaves("", kind)),
+        (_) => [],
+    }(NativeLayout.of(Llvm.storage(LlvmAbi.context(f)), 0, LlvmAbi.result(f))),
+    (_) => [],
+}
+
+pub unpack :: Text -> Text -> Array(Lane) -> Text {
+    (a, value, fields) => concat(
+        Array.mapIndexed(
+            match {
+                (i, Lane(path, _)) => concat(
+                    ["  ", value, ".", show(i), " = extractvalue ", a, " ", value, path, "\n"]
+                ),
+            },
+            fields
+        )
+    ),
+}
+
+pub accumulator :: Text -> Array(Lane) -> Text {
+    (a, []) => concat(["  %acc = phi ", a, " [ %y, %entry ], [ %result, %step ]\n"]),
+    (a, fields) => {
+        phis := Array.mapIndexed(
+            match {
+                (i, Lane(_, t)) => concat(
+                    [
+                        "  %lane.",
+                        show(i),
+                        " = phi ",
+                        t,
+                        " [ %y.",
+                        show(i),
+                        ", %entry ], [ %result.",
+                        show(i),
+                        ", %step ]\n"
+                    ]
+                ),
+            },
+            fields
+        );
+        writes := Array.mapIndexed(
+            match {
+                (i, Lane(path, t)) => {
+                    old := match (i) {
+                        (0) => "zeroinitializer",
+                        (_) => concat(["%pack.", show(i)])
+                    };
+                    dst := match (i + 1 == size(fields)) {
+                        (true) => "%acc",
+                        (false) => concat(["%pack.", show(i + 1)]),
+                    };
+                    concat(
+                        [
+                            "  ",
+                            dst,
+                            " = insertvalue ",
+                            a,
+                            " ",
+                            old,
+                            ", ",
+                            t,
+                            " %lane.",
+                            show(i),
+                            path,
+                            "\n"
+                        ]
+                    )
+                },
+            },
+            fields
+        );
+        concat(Items.concat(phis, writes))
+    },
+}
+
+// The single back edge is taken only on success. Keep the early exit
+// of each iteration when LLVM unrolls a small checked loop.
+pub checked :: Llvm.Code -> bool -> (Llvm.Code, Text) {
+    (code, true) if (DebugMeta.enabled(Llvm.debug(code)) == false) => (
+        Llvm.define(
+            code,
+            "checked.unroll",
+            "!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.unroll.count\", i32 2}\n"
+        ),
+        ", !llvm.loop !0"
+    ),
+    (code, _) => (code, ""),
+}

@@ -444,7 +444,15 @@ impl Machine<'_> {
             }
             ("Graph.remove", [Graph(g), Id(id)]) => Graph(g.clone().remove(*id)),
             ("Graph.get", [Graph(g), Id(id)]) => optional(g.get(*id)),
+            ("Graph.edges", [Graph(g)]) => Array(Arc::new(
+                g.edges()
+                    .into_iter()
+                    .map(|(a, b)| Product(vec![Id(a), Id(b)]))
+                    .collect(),
+            )),
             ("Graph.nodes", [Graph(g)]) => Array(Arc::new(g.nodes().into_iter().map(Id).collect())),
+            ("Graph.hasEdge", [Graph(g), Id(a), Id(b)]) => Bool(g.has_edge(*a, *b)),
+            ("Graph.size", [Graph(g)]) => Int(g.size() as i128, Integer::USIZE),
             ("Graph.update", [Graph(g), Id(id), v]) => Graph(g.clone().update(*id, v.clone())),
             ("Graph.disconnect", [Graph(g), Id(a), Id(b)]) => Graph(g.clone().disconnect(*a, *b)),
             ("Graph.connect", [Graph(g), Id(a), Id(b)]) => Graph(g.clone().connect(*a, *b)),

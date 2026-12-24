@@ -68,22 +68,15 @@ unlink :: usize ->{IO} () {
     },
 }
 
-@tailrec
-slots :: usize -> usize -> usize -> usize ->{IO} usize {
-    (_, _, 0, last) => last,
-    (p, step, count, last) => {
-        Ram.putWord(p, last);
-        slots(p + step, step, count - 1, p)
-    },
-}
-
+// Keep a cursor into untouched storage at offset 40. The free list
+// contains only returned slots. Creating a size class touches one OS
+// page, even if the first allocation is its only live object.
 create :: usize ->{FFI, IO} usize {
     (class) => match {
         (0) => 0,
         (page) => {
-            step := stride(class);
-            free := slots(page + 48, step, (65536 - 48) / step, 0);
-            Ram.putWord(page + 16, free);
+            Ram.putWord(page + 16, 0);
+            Ram.putWord(page + 40, page + 48);
             Ram.putWord(page + 24, 0);
             Ram.putWord(page + 32, class);
             insert(page);
@@ -110,23 +103,116 @@ small :: usize -> usize ->{FFI, IO} usize {
         match {
             (0) => 0,
             (_) => {
-                b := Ram.word(p + 16);
-                next := Ram.word(b);
-                Ram.putWord(p + 16, next);
+                fresh := Ram.word(p + 40);
+                b := match (Ram.word(p + 16)) {
+                    (0) => {
+                        step := stride(class);
+                        next := fresh + step;
+                        match (next + step <= p + 65536) {
+                            (true) => Ram.putWord(p + 40, next),
+                            (false) => {
+                                Ram.putWord(p + 40, 0);
+                                unlink(p)
+                            },
+                        };
+                        fresh
+                    },
+                    (free) => {
+                        next := Ram.word(free);
+                        Ram.putWord(p + 16, next);
+                        match (next == 0 && fresh == 0) {
+                            (true) => unlink(p),
+                            (false) => (),
+                        };
+                        free
+                    },
+                };
                 Ram.putWord(p + 24, Ram.word(p + 24) + 1);
-                match {
-                    (0) => unlink(p),
-                    (_) => (),
-                }(next);
                 prepare(b, p, n)
             },
         }(p)
     },
 }
 
+// Hold up to three of the more common small mappings, and one
+// mapping each above 128 KiB. All lists are private to the allocator.
+// A detached block is either reused at the same size or unmapped.
+// No cached span includes live data or needs a new header word: the
+// inactive page pointer is the next link while the block is cached.
+@storage(64, 16)
+largeSlots :: () ->{IO} usize;
+
+bucket :: usize ->{IO} usize {
+    (n) if (n <= 16448) => unsafe { largeSlots() } + 40,
+    (n) if (n <= 32832) => unsafe { largeSlots() },
+    (n) if (n <= 65600) => unsafe { largeSlots() } + 8,
+    (n) if (n <= 131136) => unsafe { largeSlots() } + 16,
+    (n) if (n <= 262208) => unsafe { largeSlots() } + 24,
+    (n) if (n <= 524352) => unsafe { largeSlots() } + 32,
+    (_) => unsafe { largeSlots() } + 48,
+}
+
+pop :: usize ->{FFI, IO} usize {
+    (n) => {
+        slot := bucket(n);
+        lock := unsafe { index() };
+        Lock.eidos_lock(lock);
+        base := Ram.word(slot);
+        match (base) {
+            (0) => (),
+            (_) => Ram.putWord(slot, Ram.word(base)),
+        };
+        Lock.eidos_unlock(lock);
+        base
+    },
+}
+
+keep :: usize -> usize ->{FFI, IO} bool {
+    (n, base) => {
+        slot := bucket(n);
+        lock := unsafe { index() };
+        Lock.eidos_lock(lock);
+        old := Ram.word(slot);
+        room := old == 0 || (n <= 131136 && (Ram.word(old) == 0 || Ram.word(Ram.word(old)) == 0));
+        match (room) {
+            (true) => {
+                Ram.putWord(base, old);
+                Ram.putWord(slot, base)
+            },
+            (false) => (),
+        };
+        Lock.eidos_unlock(lock);
+        room
+    },
+}
+
+large :: usize ->{FFI, IO} usize {
+    (n) if (n > 1048640) => Os.mapPages(n),
+    (n) => match {
+        (0) => Os.mapPages(n),
+        (base) => match (Ram.word(base + 8) + 16) {
+            (old) if (old == n) => base,
+            (old) => {
+                Os.unmap(base, old);
+                Os.mapPages(n)
+            },
+        },
+    }(pop(n)),
+}
+
+releaseLarge :: usize -> usize ->{FFI, IO} () {
+    (base, n) if (n > 1048640) => Os.unmap(base, n),
+    (base, n) => match {
+        (true) => (),
+        (false) => Os.unmap(base, n),
+    }(keep(n, base)),
+}
+
 pub allocate :: usize ->{FFI, IO} usize {
     (n) if (n > 9223372036854775791) => 0,
-    (n) if (n > 32752) => prepare(Os.mapPages(n + 16), 0, n),
+    // A 32 KiB slot is alone on its 64 KiB page after the header.
+    // Treat it as a mapping so several live buffers can be reused.
+    (n) if (n > 16368) => prepare(large(n + 16), 0, n),
     (n) => {
         lock := unsafe { index() };
         Lock.eidos_lock(lock);
@@ -141,10 +227,10 @@ recycle :: usize -> usize ->{FFI, IO} () {
         lock := unsafe { index() };
         Lock.eidos_lock(lock);
         free := Ram.word(page + 16);
-        match {
-            (0) => insert(page),
-            (_) => (),
-        }(free);
+        match (free == 0 && Ram.word(page + 40) == 0) {
+            (true) => insert(page),
+            (false) => (),
+        };
         Ram.putWord(block, free);
         Ram.putWord(page + 16, block);
         live := Ram.word(page + 24) - 1;
@@ -170,7 +256,7 @@ recycle :: usize -> usize ->{FFI, IO} () {
 pub release :: usize ->{FFI, IO} () {
     (0) => (),
     (p) => match {
-        (0) => Os.unmap(p - 16, Ram.word(p - 8) + 16),
+        (0) => releaseLarge(p - 16, Ram.word(p - 8) + 16),
         (page) => recycle(p - 16, page),
     }(Ram.word(p - 16)),
 }

@@ -1,0 +1,208 @@
+// Consume the compiler's actual expansion history. A failed type check can
+// still show ordinary expansions without evaluating a macro a second time.
+use Text.{concat, jsonString};
+
+Options :: union { Options(path: Text, entry: Text, flags: Array(Text)) }
+
+@tailrec
+parse :: Array(Text) -> usize -> Text -> Text -> Array(Text) -> Result(Driver.Failure, Options) {
+    (args, i, path, entry, flags) => match (args.at(i)) {
+        (None) => Ok(
+            Options(
+                match (path) {
+                    ("") => ".",
+                    (_) => path,
+                },
+                entry,
+                flags
+            )
+        ),
+        (Some("--entry")) => match (args.at(i + 1)) {
+            (Some(name)) if (entry == "" && name != "" && !startsWith("-", name)) => parse(
+                args,
+                i + 2,
+                path,
+                name,
+                flags
+            ),
+            (_) => Err(Driver.Failure(2, "expected one declaration name after --entry")),
+        },
+        (Some(flag)) if (contains(flag, ["--locked", "--offline", "--json", "--step"])) => parse(
+            args,
+            i + 1,
+            path,
+            entry,
+            flags.append(flag)
+        ),
+        (Some(p)) if (path == "" && !startsWith("-", p)) => parse(args, i + 1, p, entry, flags),
+        (Some(p)) => Err(Driver.Failure(2, concat(["unexpected expand argument ", p]))),
+    },
+}
+
+load :: Options ->{IO} Result(Driver.Failure, Resolve.Program) {
+    (options) => {
+        project := Result.mapError(
+            Driver.Failure(1),
+            Project.load(
+                options.path,
+                contains("--locked", options.flags),
+                false,
+                contains("--offline", options.flags)
+            )
+        )?;
+        Resolve.project(project)
+    },
+}
+
+render :: bool -> Catalog.World -> Expand.Step -> Text {
+    (true, world, frame) => Rpc.object(
+        [
+            ("owner", jsonString(Library.key(frame.owner))),
+            ("name", jsonString(frame.name)),
+            ("call", CheckReport.related(frame.call)),
+            (
+                "definition",
+                match (frame.definition) {
+                    (Some(site)) => CheckReport.related(site),
+                    (None) => "null",
+                }
+            ),
+            ("output", jsonString(Expanded.step(world, frame)))
+        ]
+    ),
+    (false, world, frame) => {
+        site := match (frame.call) {
+            (Driver.Related(_, _, _, _, pos)) => pos,
+        };
+        origin := match (frame.definition) {
+            (Some(Driver.Related(_, _, _, _, pos))) => concat(["\n    defined at ", pos]),
+            (None) => "",
+        };
+        concat(
+            [
+                Library.key(frame.owner),
+                "  @",
+                frame.name,
+                "  ",
+                site,
+                origin,
+                "\n    ",
+                Expanded.step(world, frame),
+                "\n"
+            ]
+        )
+    },
+}
+
+// Keep the bootstrap compiler's receiver type explicit.
+requested :: Text -> Expand.Step -> bool {
+    (entry, frame) => entry == "" || Library.key(frame.owner) == entry,
+}
+
+history :: Options -> Expand.Log -> Array(Text) {
+    (options, Expand.Log(world, frames)) => {
+        selected := filter(
+            requested(options.entry),
+            reverse(List.toArray(frames))
+        );
+        map(render(contains("--json", options.flags), world), selected)
+    },
+    (_, _) => [],
+}
+
+finish :: Options -> Expand.Pass -> Result(Driver.Failure, Text) -> Array(Driver.Failure) ->{IO} Result(
+    Driver.Failure,
+    u8
+) {
+    (options, pass, result, warnings) if (contains("--json", options.flags)) => {
+        (ok, body, diagnostics) := match (result) {
+            (Ok(body)) => (true, body, map(CheckReport.issue("warning"), warnings)),
+            (Err(error)) => (false, "", [CheckReport.issue("error", error)]),
+        };
+        text := Rpc.object(
+            [
+                ("ok", show(ok)),
+                ("entry", jsonString(options.entry)),
+                ("expanded", jsonString(body)),
+                ("steps", Rpc.array(history(options, Expand.recorded(pass, result)))),
+                ("diagnostics", Rpc.array(diagnostics))
+            ]
+        );
+        Driver.output(concat([text, "\n"]))?;
+        match (ok) {
+            (true) => Ok(0),
+            (false) => Ok(1),
+        }
+    },
+    (options, pass, result, _) => {
+        match (contains("--step", options.flags)) {
+            (true) => Driver.output(concat(history(options, Expand.recorded(pass, result)))),
+            (false) => Ok(()),
+        }?;
+        Driver.output(result?)?;
+        Ok(0)
+    },
+}
+
+derived :: Text -> Expand.Log -> Array(Text) {
+    (entry, Expand.Log(world, frames)) => Array.filterMap(
+        fn(frame) {
+            match (Library.key(frame.owner)) {
+                (key) if (key == entry) => Some(Expanded.step(world, frame)),
+                (_) => None,
+            }
+        },
+        reverse(List.toArray(frames))
+    ),
+    (_, _) => [],
+}
+
+select :: Options -> Expand.Pass -> Groups.Checked -> Result(Driver.Failure, Text) {
+    (options, _, _) if (options.entry == "" && contains("--step", options.flags)) => Ok(""),
+    (options, _, checked) if (options.entry == "") => Ok(Expanded.describe(checked)),
+    (options, pass, Groups.Checked(world, defs)) => {
+        missing := Driver.Failure(1, concat(["no expanded definition for ", options.entry]));
+        match (Dict.get(defs, options.entry)) {
+            (Some(def)) => Option.toResult(
+                missing,
+                Expanded.definition(world, (options.entry, def))
+            ),
+            (None) => {
+                items := derived(options.entry, Expand.log(pass));
+                match (isEmpty(items)) {
+                    (true) => Err(missing),
+                    (false) => Ok(concat([Text.join("\n", items), "\n"])),
+                }
+            },
+        }
+    },
+}
+
+pub command :: Array(Text) ->{IO} Result(Driver.Failure, u8) {
+    (args) => {
+        options := parse(args, 0, "", "", [])?;
+        match (load(options)) {
+            (Err(error)) => finish(options, Expand.Inactive, Err(error), []),
+            (Ok(Resolve.Program(index, decls, pass))) => match (
+                Groups.staged(Resolve.Program(index, decls, pass), true)
+            ) {
+                (Err(error)) => finish(options, pass, Err(error), []),
+                (Ok((finalPass, checked))) => {
+                    result := match (contains("--json", options.flags)) {
+                        (true) => Lower.build(checked),
+                        (false) => Warnings.lower(checked),
+                    };
+                    match (result) {
+                        (Err(error)) => finish(options, finalPass, Err(error), []),
+                        (Ok(_)) => finish(
+                            options,
+                            finalPass,
+                            select(options, finalPass, checked),
+                            Warnings.collect(checked)
+                        ),
+                    }
+                },
+            },
+        }
+    },
+}

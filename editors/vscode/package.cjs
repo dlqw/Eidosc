@@ -31,6 +31,8 @@ function checkServer(binary, root) {
         throw Error('SDK lacks F12 navigation to library sources. Rebuild the SDK from this checkout.')
     if (!init.result.capabilities.experimental.eidosLibrarySymbols)
         throw Error('SDK lacks the library search index. Rebuild the SDK from this checkout.')
+    if (!init.result.capabilities.experimental.eidosExpansionTrace)
+        throw Error('SDK lacks macro steps. Rebuild the SDK from this checkout.')
 }
 
 function build() {

@@ -13,6 +13,14 @@ drive :: (
         a := Value.at(args, 0);
         b := Value.at(args, 1);
         (next, v) := match {
+            ("Console.writeBytes") if (Eval.capturing(Concurrent.context(session))) => {
+                bytes := Strings.bytes(a);
+                Concurrent.capture(session, Text.fromBytes(bytes) orelse show(bytes));
+                Ok((state, Value.Truth(true)))
+            },
+            ("Process.invoke") if (Eval.capturing(Concurrent.context(session))) => Ok(
+                (state, Services.child(session, site, a)?)
+            ),
             (_) if (name == "print" || name == "println" || name == "trace") => Concurrent.print(
                 session,
                 site,
@@ -122,16 +130,34 @@ checkHost :: Ir.Module -> Set.Set(Text) -> List(Text) -> Result(Eval.Error, ()) 
     },
 }
 
-pub mainEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
-    (ctx, key) => {
+runEntry :: Concurrent.Session -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
+    (session, key) => {
+        ctx := Concurrent.context(session);
         checkHost(Eval.program(ctx), Set.empty(), Cons(key, Nil))?;
-        session := Concurrent.create(ctx);
-        (state, v) := drive(
+        drive(
             apply(session),
             session,
             [],
             Machine.begin(ctx, Eval.start(Eval.Runtime), key, [Value.unit()])?
-        )?;
+        )
+    },
+}
+
+pub testEntry :: Ir.Module -> Text -> bool ->{IO} (
+    Text,
+    Result(Eval.Error, (Eval.State, Value.Data))
+) {
+    (m, key, json) => {
+        session := Concurrent.create(Eval.Context(m, Eval.Test(json), []));
+        result := runEntry(session, key);
+        (Concurrent.output(session), result)
+    },
+}
+
+pub mainEntry :: Eval.Context -> Text ->{IO} Result(Eval.Error, (Eval.State, Value.Data)) {
+    (ctx, key) => {
+        session := Concurrent.create(ctx);
+        (state, v) := runEntry(session, key)?;
         Ok((Eval.write(state, Concurrent.output(session)), v))
     },
 }
