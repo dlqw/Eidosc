@@ -18,6 +18,20 @@ riderModule.iml
 /debug/
 
 /.codex/
+/tasklist.md
+/docs/plans/
+/docs/architecture/
+/changelogs/*-handoff.md
+/design/*
+!/design/language.md
+!/design/sugar.md
+!/design/application.rs
+!/design/experience/
+/design/experience/*
+!/design/experience/language-1.3.md
+!/design/experience/samples.md
+!/design/native.md
+!/design/metaprogramming.md
 **/AGENTS.md
 **/Agents.md
 **/.agents/

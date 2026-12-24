@@ -107,7 +107,10 @@ jobs:
           $bindgen = if ($rid.StartsWith('win-')) { 'eidos-bindgen.exe' } else { 'eidos-bindgen' }
           Move-Item (Join-Path $bindgenDir $publishedBindgen) (Join-Path $bindgenDir $bindgen)
           $docsDir = Join-Path $publishDir 'docs'
-          Copy-Item docs $docsDir -Recurse
+          New-Item -ItemType Directory -Path $docsDir -Force | Out-Null
+          Get-ChildItem -LiteralPath docs |
+            Where-Object { $_.Name -notin 'plans', 'architecture' } |
+            Copy-Item -Destination $docsDir -Recurse
           $topicIndex = [ordered]@{
             schema = 1
             eidoscVersion = $version
@@ -117,7 +120,7 @@ jobs:
               components = 'eidosup/components-profiles-targets.md'
               project = 'eidosup/project-selection.md'
               sources = 'eidosup/distribution-sources.md'
-              compiler = 'architecture/compiler-overview.md'
+              compiler = 'en/compiler.md'
             }
           }
           $topicIndex | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $docsDir 'index.json') -Encoding utf8NoBOM

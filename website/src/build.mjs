@@ -524,7 +524,7 @@ function article(id, manual) {
         continue
       }
       if (
-        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks|design)\/|(?:build\.rs|Cargo\.lock|CONTRIBUTING\.md|tasklist\.md|editors\/vscode\/README\.md)$)/.test(
+        !/^(?:(?:src|compiler|scripts\/bootstrap|examples|packages|tests|runtime|stdlib|benchmarks)\/|design\/(?:language|sugar|experience\/language-1\.3)\.md$|(?:build\.rs|Cargo\.lock|CONTRIBUTING\.md|editors\/vscode\/README\.md)$)/.test(
           src,
         )
       )
@@ -587,6 +587,25 @@ function article(id, manual) {
     body,
     doc: true,
   })
+}
+
+// Old listing URLs may still be reachable after a guide drops a link.
+// Only remove pages generated for this exact source path.
+function pruneListings(prefix, sources, folder = '') {
+  const base = prefix + 'source/'
+  const directory = join(output, base, folder)
+  if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const name = folder + entry.name
+    if (entry.isDirectory()) {
+      pruneListings(prefix, sources, name + '/')
+    } else if (entry.isFile() && name.endsWith('.html') && !sources.has(name.slice(0, -5))) {
+      const path = join(directory, entry.name)
+      const page = fs.readFileSync(path, 'utf8')
+      if (page.includes('<link rel="canonical" href="' + esc(canonical(base + name)) + '">') &&
+          page.includes(' · Eidos</title>')) fs.unlinkSync(path)
+    }
+  }
 }
 
 function sourcePage(file, en) {
@@ -718,6 +737,7 @@ function build() {
     }
   }
   for (const { sources, prefix, en } of Object.values(manuals)) {
+    pruneListings(prefix, sources)
     for (const file of sources) {
       write(prefix + 'source/' + file + '.html', sourcePage(file, en))
       listings++

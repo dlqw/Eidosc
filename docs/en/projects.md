@@ -167,7 +167,7 @@ Imports apply to the enclosing scope and nested modules in the same file. They d
 
 If ordinary lookup fails at a call, the compiler can select a public function from the known nominal type's companion module or the module declaring that type. A plain call considers supplied arguments. A chained call considers only its receiver. Type arguments do not contribute modules. An unresolved call produces `E200`, and an ambiguous call lists candidates in `E303`. Use a qualified name or an explicit import when passing the function itself. The [runnable fixture](../../tests/fixtures/short_names.eidos) combines all three mechanisms.
 
-When choosing among these forms, follow the [project conventions](../../CONTRIBUTING.md#eidos-calls-and-imports). Explicitly importing frequent names shared across modules reduces the candidate dependencies considered during inference. Keep a qualifier when it explains the contract, such as the constant-time emptiness check in `List.isEmpty(xs)`.
+Explicitly importing frequent names shared across modules reduces the candidate dependencies considered during inference. Keep a qualifier when it explains the contract, such as the constant-time emptiness check in `List.isEmpty(xs)`.
 
 ## Versions and resources
 

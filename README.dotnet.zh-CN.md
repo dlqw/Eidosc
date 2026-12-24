@@ -134,7 +134,6 @@ dotnet run --project src/Eidosc.Cli -- run hello-eidos
 | --- | --- | --- |
 | 语言教程 | [阅读教程][tutorial-zh] | [Read the tutorial][tutorial-en] |
 | 语法参考 | [BNF][grammar-zh] | [BNF][grammar-en] |
-| 编译器架构 | — | [Overview](docs/architecture/compiler-overview.md) |
 | Eidosup | — | [Bootstrap](docs/eidosup/bootstrap.md) · [Toolchain management](docs/eidosup/toolchain-management.md) · [Components, profiles, and targets](docs/eidosup/components-profiles-targets.md) |
 | 编辑器支持 | [Visual Studio Code](https://github.com/dlqw/vscode-eidosc) | [Visual Studio Code](https://github.com/dlqw/vscode-eidosc) |
 | 发布说明 | [Changelogs](changelogs) | [Changelogs](changelogs) |

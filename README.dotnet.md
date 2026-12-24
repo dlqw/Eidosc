@@ -141,7 +141,6 @@ Common development commands:
 | --- | --- | --- |
 | Language tutorial | [Read the tutorial][tutorial-en] | [阅读教程][tutorial-zh] |
 | Grammar reference | [BNF][grammar-en] | [BNF][grammar-zh] |
-| Compiler architecture | [Overview](docs/architecture/compiler-overview.md) | — |
 | Eidosup | [Bootstrap](docs/eidosup/bootstrap.md) · [Toolchain management](docs/eidosup/toolchain-management.md) · [Components, profiles, and targets](docs/eidosup/components-profiles-targets.md) | — |
 | Editor support | [Visual Studio Code](https://github.com/dlqw/vscode-eidosc) | [Visual Studio Code](https://github.com/dlqw/vscode-eidosc) |
 | Release notes | [Changelogs](changelogs) | [Changelogs](changelogs) |
