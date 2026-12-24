@@ -117,7 +117,7 @@ if ($LASTEXITCODE) { throw "Compiler build failed" }
 & "$out/eidosc.exe" check compiler --offline --locked
 ```
 
-Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项目换成 `linux-x64`，并且会把目标设为 `x86_64-unknown-linux-gnu`。我们在 AArch64 上会选择 `linux-arm64` 和 `aarch64-unknown-linux-gnu`。[自举指南](../design/bootstrap.md)已经给出了隔离环境中的两轮重建命令和依赖检查方法。
+Linux 上的编译器会使用 `ld.lld`。我们在 x86_64 上会把运行时项目换成 `linux-x64`，并且会把目标设为 `x86_64-unknown-linux-gnu`。我们在 AArch64 上会选择 `linux-arm64` 和 `aarch64-unknown-linux-gnu`。
 
 ## 我们怎样复现已弃用的 Rust 种子编译器
 
@@ -421,7 +421,7 @@ assert_eq!(program.interpret("main")?.trim(), "42");
 let unit = program.compile_llvm(Some("main"), None)?;
 ```
 
-[解析器](../src/parse/mod.rs)和[宏展开器](../src/expand.rs)会产生供[检查器](../src/check/mod.rs)使用的语法树。[解释器](../src/eval/execute.rs)和[直接生成 LLVM IR 的后端](control-flow.md)会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 `compile` 和 `Build::write` 仍然会使用 [Rust 源码后端](../src/native/mod.rs)。[任务清单](../tasklist.md)已经列出了该实现与[获批设计](../design/native.md)之间的差距。
+[解析器](../src/parse/mod.rs)和[宏展开器](../src/expand.rs)会产生供[检查器](../src/check/mod.rs)使用的语法树。[解释器](../src/eval/execute.rs)和[直接生成 LLVM IR 的后端](control-flow.md)会读取同一份已经验证的中间表示。为了兼容已有调用方，库中的 `compile` 和 `Build::write` 仍然会使用 [Rust 源码后端](../src/native/mod.rs)。
 
 ## 如何运行测试
 

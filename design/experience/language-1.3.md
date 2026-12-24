@@ -1,6 +1,6 @@
 # Eidos 1.3 的语法示例与运行结果
 
-开发者可以把下列每个代码块单独保存成一个源文件，再使用[自举编译器](../../docs/compiler.md)的 `interpret` 命令执行它。[语言规范](../language.md)已经说明了相应的规则，[语法测试](../../scripts/bootstrap/test_language_13.py)和[字段测试](../../scripts/bootstrap/test_named_fields.py)会直接运行下列示例。
+开发者可以把下列每个代码块单独保存成一个源文件，再使用[自举编译器](../../docs/compiler.md)的 `interpret` 命令执行它。[语言规范](../language.md)已经说明了相应的规则。
 
 ## 具名字段的读取与部分解构
 
