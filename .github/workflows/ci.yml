@@ -68,7 +68,7 @@ jobs:
           printf '%s  %s\n' "$SHA" "$SDK" | sha256sum --check
           mkdir sdk
           case "$SDK" in
-            *.zip) unzip -q "$SDK" -d sdk ;;
+            *.zip) python -m zipfile -e "$SDK" sdk ;;
             *) tar -xzf "$SDK" -C sdk ;;
           esac
       - name: Rebuild native runtime and compiler
