@@ -73,153 +73,72 @@ containerField :: Text -> Text -> Llvm.Code -> (usize, Ty.Type) -> Llvm.Code {
     },
 }
 
-container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
-    (ctx, code, key, t, root) => {
-        queue := Ty.root(t) == "Queue.Queue";
+container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (ctx, code, key, t) => {
         args := arguments(t);
-        (node, name) := match {
-            (true) => (Ty.applied("List", args), "Cons"),
-            (false) => (t, "Dict.Node"),
-        }(queue);
+        node := t;
+        name := "Dict.Node";
         storage := Llvm.storage(ctx);
         index := Storage.tag(storage, 0, node, name)?;
         tag := show(index);
         payload := show(index + 1);
         repr := ty(ctx, 0, Storage.payload(storage, 0, node)?)?;
-        fill := match {
-            (true) => concat(
-                [
-                    "define internal void @",
-                    key,
-                    ".fill(ptr %list, ptr %start, i64 %stride) {\nentry:\n  br label %test\ntest:\n  %node = phi ptr [ %list, %entry ], [ %tail, %cons ]\n  %slot = phi ptr [ %start, %entry ], [ %next, %cons ]\n  %data = getelementptr %header, ptr %node, i64 1\n  %tag = load i32, ptr %data, align 1\n  %nil = icmp ne i32 %tag, ",
-                    tag,
-                    "\n  br i1 %nil, label %done, label %cons\ncons:\n  store ptr %data, ptr %slot\n  %rest = getelementptr ",
-                    repr,
-                    ", ptr %data, i32 0, i32 ",
-                    payload,
-                    ", i32 1\n  %tail = load ptr, ptr %rest, align 1\n  %next = getelementptr ptr, ptr %slot, i64 %stride\n  br label %test\ndone:\n  ret void\n}",
-                    "\n"
-                ]
-            ),
-            (false) => concat(
-                [
-                    "define internal ptr @",
-                    key,
-                    ".fill(ptr %node, ptr %start) {\n  %data = getelementptr %header, ptr %node, i64 1\n  %tag = load i32, ptr %data, align 1\n  %empty = icmp eq i32 %tag, 0\n  br i1 %empty, label %done, label %visit\ndone:\n  ret ptr %start\nvisit:\n  %lp = getelementptr ",
-                    repr,
-                    ", ptr %data, i32 0, i32 ",
-                    payload,
-                    ", i32 2\n  %rp = getelementptr ",
-                    repr,
-                    ", ptr %data, i32 0, i32 ",
-                    payload,
-                    ", i32 3\n  %left = load ptr, ptr %lp, align 1\n  %right = load ptr, ptr %rp, align 1\n  %slot = call ptr @",
-                    key,
-                    ".fill(ptr %left, ptr %start)\n  store ptr %data, ptr %slot\n  %next = getelementptr ptr, ptr %slot, i64 1\n  %end = tail call ptr @",
-                    key,
-                    ".fill(ptr %right, ptr %next)\n  ret ptr %end\n}",
-                    "\n"
-                ]
-            ),
-        }(queue);
+        fill := concat(
+            [
+                "define internal ptr @",
+                key,
+                ".fill(ptr %node, ptr %start) {\n  %data = getelementptr %header, ptr %node, i64 1\n  %tag = load i32, ptr %data, align 1\n  %empty = icmp eq i32 %tag, 0\n  br i1 %empty, label %done, label %visit\ndone:\n  ret ptr %start\nvisit:\n  %lp = getelementptr ",
+                repr,
+                ", ptr %data, i32 0, i32 ",
+                payload,
+                ", i32 2\n  %rp = getelementptr ",
+                repr,
+                ", ptr %data, i32 0, i32 ",
+                payload,
+                ", i32 3\n  %left = load ptr, ptr %lp, align 1\n  %right = load ptr, ptr %rp, align 1\n  %slot = call ptr @",
+                key,
+                ".fill(ptr %left, ptr %start)\n  store ptr %data, ptr %slot\n  %next = getelementptr ptr, ptr %slot, i64 1\n  %end = tail call ptr @",
+                key,
+                ".fill(ptr %right, ptr %next)\n  ret ptr %end\n}",
+                "\n"
+            ]
+        );
         start := Llvm.define(code, concat([key, ".fill"]), fill);
         sizes := map(
             fn(s) {
-                match {
-                    (true) => concat(
-                        [
-                            "  %",
-                            s,
-                            ".size = getelementptr ",
-                            root,
-                            ", ptr %",
-                            s,
-                            ", i32 0, i32 1, i32 2\n"
-                        ]
-                    ),
-                    (false) => concat(
-                        [
-                            "  %",
-                            s,
-                            ".root = load ptr, ptr %",
-                            s,
-                            ", align 1\n  %",
-                            s,
-                            ".data = getelementptr %header, ptr %",
-                            s,
-                            ".root, i64 1\n  %",
-                            s,
-                            ".tag = load i32, ptr %",
-                            s,
-                            ".data, align 1\n  %",
-                            s,
-                            ".size = getelementptr ",
-                            repr,
-                            ", ptr %",
-                            s,
-                            ".data, i32 0, i32 ",
-                            payload,
-                            ", i32 5",
-                            "\n"
-                        ]
-                    ),
-                }(queue)
+                concat(
+                    [
+                        "  %",
+                        s,
+                        ".root = load ptr, ptr %",
+                        s,
+                        ", align 1\n  %",
+                        s,
+                        ".data = getelementptr %header, ptr %",
+                        s,
+                        ".root, i64 1\n  %",
+                        s,
+                        ".tag = load i32, ptr %",
+                        s,
+                        ".data, align 1\n  %",
+                        s,
+                        ".size = getelementptr ",
+                        repr,
+                        ", ptr %",
+                        s,
+                        ".data, i32 0, i32 ",
+                        payload,
+                        ", i32 5",
+                        "\n"
+                    ]
+                )
             },
             ["a", "b"]
         );
-        check := match {
-            (true) => "",
-            (false) => "  %both = or i32 %a.tag, %b.tag\n  %empty = icmp eq i32 %both, 0\n  br i1 %empty, label %done, label %check\ncheck:\n  %same = icmp eq i32 %a.tag, %b.tag\n  br i1 %same, label %sizes, label %different\nsizes:\n",
-        }(queue);
+        check := "  %both = or i32 %a.tag, %b.tag\n  %empty = icmp eq i32 %both, 0\n  br i1 %empty, label %done, label %check\ncheck:\n  %same = icmp eq i32 %a.tag, %b.tag\n  br i1 %same, label %sizes, label %different\nsizes:\n";
         calls := map(
             fn(s) {
-                match {
-                    (true) => concat(
-                        [
-                            "  %",
-                            s,
-                            ".fp = getelementptr ",
-                            root,
-                            ", ptr %",
-                            s,
-                            ", i32 0, i32 1, i32 0\n  %",
-                            s,
-                            ".bp = getelementptr ",
-                            root,
-                            ", ptr %",
-                            s,
-                            ", i32 0, i32 1, i32 1\n  %",
-                            s,
-                            ".front = load ptr, ptr %",
-                            s,
-                            ".fp, align 1\n  %",
-                            s,
-                            ".back = load ptr, ptr %",
-                            s,
-                            ".bp, align 1\n  %",
-                            s,
-                            ".end = getelementptr ptr, ptr %",
-                            s,
-                            ".items, i64 %last\n  call void @",
-                            key,
-                            ".fill(ptr %",
-                            s,
-                            ".front, ptr %",
-                            s,
-                            ".items, i64 1)\n  call void @",
-                            key,
-                            ".fill(ptr %",
-                            s,
-                            ".back, ptr %",
-                            s,
-                            ".end, i64 -1)",
-                            "\n"
-                        ]
-                    ),
-                    (false) => concat(
-                        ["  call ptr @", key, ".fill(ptr %", s, ".root, ptr %", s, ".items)\n"]
-                    ),
-                }(queue)
+                concat(["  call ptr @", key, ".fill(ptr %", s, ".root, ptr %", s, ".items)\n"])
             },
             ["a", "b"]
         );
@@ -228,7 +147,7 @@ container :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.E
             [
                 concat(sizes),
                 check,
-                "  %n = load i64, ptr %a.size, align 1\n  %m = load i64, ptr %b.size, align 1\n  %equal = icmp eq i64 %n, %m\n  br i1 %equal, label %test, label %different\ndifferent:\n  ret i1 false\ntest:\n  %zero = icmp eq i64 %n, 0\n  br i1 %zero, label %done, label %allocate\nallocate:\n  %bytes = call i64 @array.size(i64 %n, i64 16)\n  %a.items = call ptr @host.allocate(i64 %bytes)\n  %oom = icmp eq ptr %a.items, null\n  br i1 %oom, label %fail, label %fill\nfail:\n  call void @host.abort()\n  unreachable\nfill:\n  %b.items = getelementptr ptr, ptr %a.items, i64 %n\n  %last = sub i64 %n, 1\n",
+                "  %n = load i64, ptr %a.size, align 1\n  %m = load i64, ptr %b.size, align 1\n  %equal = icmp eq i64 %n, %m\n  br i1 %equal, label %test, label %different\ndifferent:\n  ret i1 false\ntest:\n  %zero = icmp eq i64 %n, 0\n  br i1 %zero, label %done, label %allocate\nallocate:\n  %bytes = call i64 @array.size(i64 %n, i64 16)\n  %a.items = call ptr @host.allocate(i64 %bytes)\n  %oom = icmp eq ptr %a.items, null\n  br i1 %oom, label %fail, label %fill\nfail:\n  call void @host.abort()\n  unreachable\nfill:\n  %b.items = getelementptr ptr, ptr %a.items, i64 %n\n",
                 concat(calls),
                 "  br label %push\npush:\n  %remaining = phi i64 [ %n, %fill ], [ %i, %push ]\n  %i = sub i64 %remaining, 1\n  %left = getelementptr ptr, ptr %a.items, i64 %i\n  %right = getelementptr ptr, ptr %b.items, i64 %i\n  %x = load ptr, ptr %left\n  %y = load ptr, ptr %right\n"
             ]
@@ -361,21 +280,53 @@ variant :: Llvm.Context -> Llvm.Code -> Library.Decl -> Ty.Type -> Text -> Resul
     },
 }
 
-arrayStep :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
-    (ctx, code, key, t) => {
+arrayStep :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Option(Text) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (ctx, code, key, t, queue) => {
         repr := ty(ctx, 0, t)?;
         (next, step) := require(code, Llvm.Compare(t));
         Ok(
             emit(
                 next,
                 [
-                    "  %x = load ptr, ptr %a, align 1\n  %y = load ptr, ptr %b, align 1\n  %left = getelementptr %header, ptr %x, i64 1\n  %right = getelementptr %header, ptr %y, i64 1\n  %n = load i64, ptr %left, align 1\n  %m = load i64, ptr %right, align 1\n  %same = icmp eq i64 %n, %m\n  br i1 %same, label %test, label %different\ndifferent:\n  ret i1 false\ntest:\n  %end = icmp eq i64 %index, %n\n  br i1 %end, label %done, label %advance\nadvance:\n  %next = add i64 %index, 1\n  %last = icmp eq i64 %next, %n\n  br i1 %last, label %item, label %more\nmore:\n  call void @work.push(ptr %work, ptr @",
+                    match {
+                        (None) => "  %x = load ptr, ptr %a, align 1\n  %y = load ptr, ptr %b, align 1\n  %left = getelementptr %header, ptr %x, i64 1\n  %right = getelementptr %header, ptr %y, i64 1\n  %n = load i64, ptr %left, align 1\n  %m = load i64, ptr %right, align 1\n  %ix = add i64 %index, 0\n  %iy = add i64 %index, 0\n",
+                        (Some(root)) => concat(
+                            [
+                                "  %qx = load ",
+                                root,
+                                ", ptr %a, align 1\n  %qy = load ",
+                                root,
+                                ", ptr %b, align 1\n",
+                                "  %x = extractvalue ",
+                                root,
+                                " %qx, 1, 0\n  %y = extractvalue ",
+                                root,
+                                " %qy, 1, 0\n",
+                                "  %hx = extractvalue ",
+                                root,
+                                " %qx, 1, 1\n  %hy = extractvalue ",
+                                root,
+                                " %qy, 1, 1\n",
+                                "  %n = extractvalue ",
+                                root,
+                                " %qx, 1, 2\n  %m = extractvalue ",
+                                root,
+                                " %qy, 1, 2\n",
+                                "  %left = getelementptr %header, ptr %x, i64 1\n  %right = getelementptr %header, ptr %y, i64 1\n",
+                                "  %ix = add i64 %index, %hx\n  %iy = add i64 %index, %hy\n"
+                            ]
+                        ),
+                    }(queue),
+                    "  %same = icmp eq i64 %n, %m\n  br i1 %same, label %test, label %different\ndifferent:\n  ret i1 false\ntest:\n  %end = icmp eq i64 %index, %n\n  br i1 %end, label %done, label %advance\nadvance:\n  %next = add i64 %index, 1\n  %last = icmp eq i64 %next, %n\n  br i1 %last, label %item, label %more\nmore:\n  call void @work.push(ptr %work, ptr @",
                     key,
                     ", ptr %a, ptr %b, i64 %next)\n  br label %item\nitem:\n  %xs = getelementptr i64, ptr %left, i64 1\n  %ys = getelementptr i64, ptr %right, i64 1\n  %px = getelementptr ",
                     repr,
-                    ", ptr %xs, i64 %index\n  %py = getelementptr ",
+                    ", ptr %xs, i64 %ix\n  %py = getelementptr ",
                     repr,
-                    ", ptr %ys, i64 %index\n  call void @work.push(ptr %work, ptr @",
+                    ", ptr %ys, i64 %iy\n  call void @work.push(ptr %work, ptr @",
                     step,
                     ", ptr %px, ptr %py, i64 0)\n  br label %done\ndone:\n  ret i1 true",
                     "\n"
@@ -386,7 +337,14 @@ arrayStep :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Ll
 }
 
 compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Error, Llvm.Code) {
-    (ctx, code, key, Ty.Apply(Ty.Name("Array"), t), _) => arrayStep(ctx, code, key, t),
+    (ctx, code, key, Ty.Apply(Ty.Name("Array"), t), _) => arrayStep(ctx, code, key, t, None),
+    (ctx, code, key, Ty.Apply(Ty.Name("Queue.Queue"), t), repr) => arrayStep(
+        ctx,
+        code,
+        key,
+        t,
+        Some(repr)
+    ),
     (_, code, _, Ty.Tuple(ts), repr) => Ok(fields(code, repr, 0, ts)),
     (ctx, code, key, t, repr) if (Ty.root(t) == "NodeId") => compare(
         ctx,
@@ -395,13 +353,7 @@ compare :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Text -> Result(Ir.Err
         Storage.graph(Llvm.storage(ctx), 0, t)?,
         repr
     ),
-    (ctx, code, key, t, repr) if (Ty.root(t) == "Queue.Queue" || Ty.root(t) == "Dict.Map") => container(
-        ctx,
-        code,
-        key,
-        t,
-        repr
-    ),
+    (ctx, code, key, t, _) if (Ty.root(t) == "Dict.Map") => container(ctx, code, key, t),
     (ctx, code, _, t, repr) => match {
         (Some(d)) => variant(ctx, code, d, t, repr),
         (None) => {

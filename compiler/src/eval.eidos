@@ -2,7 +2,7 @@ pub Invocation :: union {
     Invocation(Names.Index, Library.Decl, Tree.Node, usize, Dict.Map(Text, Ty.Type), Catalog.World)
 }
 
-pub Mode :: union { Runtime, Constant, Macro(Invocation) }
+pub Mode :: union { Runtime, Test(bool), Constant, Macro(Invocation) }
 
 pub Context :: union { Context(Ir.Module, Mode, Array(Text)) }
 
@@ -49,7 +49,13 @@ pub world :: Context -> Catalog.World {
 
 pub constant :: Context -> bool {
     (Context(_, Runtime, _)) => false,
+    (Context(_, Test(_), _)) => false,
     (_) => true,
+}
+
+pub capturing :: Context -> bool {
+    (Context(_, Test(json), _)) => json,
+    (_) => false,
 }
 
 pub invocation :: Context -> Site -> Result(Error, Invocation) {

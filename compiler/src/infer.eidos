@@ -175,7 +175,7 @@ propagate :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
 }
 
 count :: Typing.State -> (usize, usize, usize) {
-    (Typing.State(_, b, n, e, _)) => (size(b), size(n), size(e)),
+    (Typing.State(_, b, n, e, _, _)) => (size(b), size(n), size(e)),
 }
 
 universal :: Typing.Scope -> Tree.Node -> Typing.State -> usize -> Ty.Type -> Ty.Type -> Result(
@@ -307,16 +307,64 @@ argument :: Typing.Scope -> Tree.Node -> Option(Ty.Type) -> Call -> Tree.Node ->
     },
 }
 
+// A projection needs a nominal receiver. Pass the callback's fresh arrow
+// through the ordinary application constraints first, then check its body
+// once the other arguments have supplied their types. No IR is reordered.
+needsReceiver :: Tree.Node -> bool {
+    (node) => form(node) == Tree.Lambda && Tree.anyWhere(
+        Tree.unquoted,
+        n => match (form(n)) {
+            (Tree.FieldRead | Tree.FieldCompletion | Tree.Update) => true,
+            (_) => false,
+        },
+        node
+    ),
+}
+
+Delayed :: union { Delayed(Tree.Node, Ty.Type) }
+
+collect :: Typing.Scope -> Tree.Node -> (Call, Array(Delayed)) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Call, Array(Delayed))
+) {
+    (scope, site, (Call(state, callee, edges, before), pending), node) if (needsReceiver(node)) => {
+        match (resolve(state, callee)) {
+            (Ty.Arrow(input, _, _)) if (isArrow(input) && !Ty.quantified(input)) => {
+                (next, sig) := prototype(state, Catalog.arity(node), input);
+                callState := Call(next, callee, edges, before);
+                result := argument(scope, site, Some(sig), callState, node)?;
+                Ok((result, pending.append(Delayed(node, sig))))
+            },
+            (_) => Ok(
+                (argument(scope, site, None, Call(state, callee, edges, before), node)?, pending)
+            ),
+        }
+    },
+    (scope, site, (current, pending), node) => Ok(
+        (argument(scope, site, None, current, node)?, pending)
+    ),
+}
+
+checkCallback :: Typing.Scope -> Call -> Delayed -> Result(Driver.Failure, Call) {
+    (scope, Call(state, result, edges, before), Delayed(node, sig)) => {
+        next := arms(scope, state, node, resolve(state, sig), false)?;
+        Ok(Call(fact(next, node, resolve(next, sig)), result, edges, before))
+    },
+}
+
 pub call :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Array(Tree.Node) -> usize -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
 ) {
     (scope, state, node, callee, args, start) => {
-        result := tryFold(
-            argument(scope, node, None),
-            Call(state, callee, Application.empty(), None),
-            args
-        )?;
+        initial := Call(state, callee, Application.empty(), None);
+        result := match (Array.any(needsReceiver, args)) {
+            (false) => tryFold(argument(scope, node, None), initial, args),
+            (true) => {
+                (checked, pending) := tryFold(collect(scope, node), (initial, []), args)?;
+                tryFold(checkCallback(scope), checked, pending)
+            },
+        }?;
         finish(scope, node, start, result)
     },
 }
@@ -334,8 +382,9 @@ finish :: Typing.Scope -> Tree.Node -> usize -> Call -> Result(
     },
 }
 
-// A missing lexical name has no parameter types to provide hints. Infer the
-// arguments once, select by nominal type, then check the one chosen signature.
+// An arrow cannot supply a nominal home for associated lookup. Leave
+// field-dependent callbacks for the selected signature, and retain every
+// other argument's inferred type so its effects and facts are recorded once.
 associated :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
     Driver.Failure,
     (Typing.State, Ty.Type)
@@ -345,26 +394,29 @@ associated :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
         args := drop(1, parts(node));
         (after, types) := tryFold(
             match {
+                ((s, xs), arg) if (needsReceiver(arg)) => Ok((s, xs.append(None))),
                 ((s, xs), arg) => {
                     (next, t) := value(scope, s, arg)?;
-                    Ok((next, xs.append(t)))
+                    Ok((next, xs.append(Some(t))))
                 },
             },
             (state, []),
             args
         )?;
         (start, _, _) := count(after);
-        (selected, name) := Associated.selectName(scope, after, callee, types)?;
+        known := Array.filterMap(t => t, types);
+        (selected, name) := Associated.selectName(scope, after, callee, known)?;
         (next, ty) := lookup(scope, callee, selected, name)?;
-        checked := Array.tryFold2(
+        (checked, pending) := Array.tryFold2(
             match {
-                ((c, arg, t)) => argument(scope, node, Some(t), c, arg),
+                ((acc, arg, None)) => collect(scope, node, acc, arg),
+                (((c, delayed), arg, t)) => Ok((argument(scope, node, t, c, arg)?, delayed)),
             },
-            Call(fact(next, callee, ty), ty, Application.empty(), None),
+            (Call(fact(next, callee, ty), ty, Application.empty(), None), []),
             args,
             types
         )?;
-        finish(scope, node, start, checked)
+        finish(scope, node, start, tryFold(checkCallback(scope), checked, pending)?)
     },
 }
 
@@ -427,12 +479,39 @@ project :: Solve.Solver -> Array(usize) -> Array(Ty.Bound) -> (Typing.Scope, Arr
     }(form(node), Typing.local(scope, Tree.value(node))),
 }
 
-generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> (usize, usize, usize) -> (
+// A pending field relationship must be shared by all uses of this local.
+// Only freeze variables that actually participate in the relationship.
+fieldVariables :: Solve.Solver -> Typing.Pending -> Array(usize) {
+    (s, Typing.PendingRead(_, receiver, result)) => Ty.variables(
+        Solve.resolve(s, Ty.Tuple([receiver, result]))
+    ),
+    (s, Typing.PendingUpdate(_, receiver, fields)) => Ty.variables(
+        Solve.resolve(s, Ty.Tuple(fields.append(receiver)))
+    ),
+}
+
+// A binding that propagates failure must test one concrete value.
+// A constraint on its payload can determine whether the test succeeds
+// (for example, parsing the same text as i8 or i32). Keep that variable
+// shared with the continuation, leaving unrelated parameters polymorphic.
+propagated :: Solve.Solver -> Array(Ty.Bound) -> Tree.Node -> Array(Typing.Fact) -> Array(usize) {
+    (s, needs, body, facts) if (form(body) == Tree.Try && isEmpty(needs) == false) => {
+        shared := flatMap(b => Ty.variables(Ty.subject(b)), needs);
+        flatMap(match {
+            (Typing.Propagated(site, t)) if (Tree.start(site) == Tree.start(body) && Tree.end(site) == Tree.end(body)) =>
+                filter(v => Array.any(x => x == v, shared), Ty.variables(Solve.resolve(s, t))),
+            (_) => [],
+        }, facts)
+    },
+    (_, _, _, _) => [],
+}
+
+generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> Tree.Node -> (usize, usize, usize) -> usize -> (
     Typing.Scope,
     Typing.State
 ) {
-    (outer, inner, Typing.State(s, bs, nums, e, f), pattern, (b, n, c)) => {
-        state := Typing.State(s, bs, nums, e, f);
+    (outer, inner, Typing.State(s, bs, nums, e, f, pending), pattern, body, (b, n, c), firstPending) => {
+        state := Typing.State(s, bs, nums, e, f, pending);
         effects := Ty.row(
             [],
             map(
@@ -446,7 +525,10 @@ generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> (usiz
             (false) => (inner, state),
             (true) => {
                 fixed := Items.concat(
-                    Typing.fixed(outer, state),
+                    Items.concat(
+                        Typing.fixed(outer, state),
+                        flatMap(fieldVariables(s), drop(firstPending, pending))
+                    ),
                     flatMap(
                         match {
                             (Numbers.Literal(_, v)) => Ty.variables(Solve.resolve(s, v)),
@@ -455,9 +537,10 @@ generalize :: Typing.Scope -> Typing.Scope -> Typing.State -> Tree.Node -> (usiz
                     )
                 );
                 required := map(Constraints.resolve(s), drop(b, bs));
-                (scope, vars) := project(s, fixed, required, (inner, []), pattern);
+                frozen := Items.concat(fixed, propagated(s, required, body, f));
+                (scope, vars) := project(s, frozen, required, (inner, []), pattern);
                 shared := filter(x => affected(vars, x) == false, required);
-                (scope, Typing.State(s, Items.concat(take(b, bs), shared), nums, e, f))
+                (scope, Typing.State(s, Items.concat(take(b, bs), shared), nums, e, f, pending))
             },
         }(effects == Ty.pure())
     },
@@ -498,12 +581,70 @@ binding :: (Typing.Scope, Typing.State) -> Tree.Node -> Result(
             (_) => checked,
         }(Tree.value(node));
         (inner, bound) := Patterns.bind(scope, pending, node, [pattern], [t])?;
-        Ok(generalize(scope, inner, bound, pattern, start))
+        prior := Typing.deferred(state);
+        Ok(generalize(scope, inner, bound, pattern, body, start, size(prior)))
+    },
+}
+
+// Resolve after checking all uses, including partial applications. No term
+// is evaluated or inferred a second time and no field name selects a type.
+complete :: Typing.Scope -> Typing.State -> Typing.Pending -> Result(Driver.Failure, Typing.State) {
+    (scope, state, Typing.PendingRead(n, receiver, result)) => {
+        (after, actual) := RecordFields.known(scope, state, n, resolve(state, receiver))?;
+        unify(scope, Kind.child(n, 1), after, actual, result)
+    },
+    (scope, state, Typing.PendingUpdate(n, receiver, fields)) => {
+        (after, _) := RecordUpdate.known(scope, state, n, resolve(state, receiver), Some(fields))?;
+        Ok(after)
+    },
+}
+
+// A later projection may supply the receiver of an earlier one, as in
+// read := p => p.score; lead := t => read(t.lead). Only revisit unresolved
+// relationships. Each further pass must discharge at least one of them.
+@tailrec
+completeFields :: Typing.Scope -> Typing.State -> Array(Typing.Pending) -> Result(
+    Driver.Failure,
+    Typing.State
+) {
+    (scope, state, facts) => {
+        (next, pending) := tryFold(
+            match {
+                ((s, rest), Typing.PendingRead(n, t, out)) if (Ty.variable(resolve(s, t))) => Ok(
+                    (s, rest.append(Typing.PendingRead(n, t, out)))
+                ),
+                ((s, rest), Typing.PendingUpdate(n, t, fields)) if (Ty.variable(resolve(s, t))) => Ok(
+                    (s, rest.append(Typing.PendingUpdate(n, t, fields)))
+                ),
+                ((s, rest), item) => Ok((complete(scope, s, item)?, rest)),
+            },
+            (state, []),
+            facts
+        )?;
+        match (pending.at(0)) {
+            (None) => Ok(next),
+            (Some(first)) if (size(pending) == size(facts)) => complete(scope, next, first),
+            (_) => completeFields(scope, next, pending),
+        }
+    },
+}
+
+pub definition :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> bool -> Result(
+    Driver.Failure,
+    Typing.State
+) {
+    (scope, state, node, sig, declared) => {
+        inferred := arms(scope, state, node, sig, declared)?;
+        pending := Typing.deferred(inferred);
+        match (isEmpty(pending)) {
+            (true) => Ok(inferred),
+            (false) => completeFields(scope, inferred, pending),
+        }
     },
 }
 
 sites :: Typing.State -> Array((Ty.Type, Tree.Node)) {
-    (Typing.State(_, _, _, e, _)) => e,
+    (Typing.State(_, _, _, e, _, _)) => e,
 }
 
 effects :: Typing.State -> Array(Ty.Type) {
@@ -516,7 +657,7 @@ effects :: Typing.State -> Array(Ty.Type) {
 }
 
 reset :: Typing.State -> Array((Ty.Type, Tree.Node)) -> Typing.State {
-    (Typing.State(s, b, n, _, f), e) => Typing.State(s, b, n, e, f),
+    (Typing.State(s, b, n, _, f, pending), e) => Typing.State(s, b, n, e, f, pending),
 }
 
 guard :: Typing.Scope -> Typing.State -> Tree.Node -> Result(Driver.Failure, Typing.State) {
@@ -803,6 +944,20 @@ expression :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
                     Tree.value(Kind.child(node, 0))
                 )
             ) => associated(scope, state, node),
+            // Immediate matches and syntax-generated projections have a lambda
+            // in callee position. Constrain its inputs before checking fields.
+            (Tree.Call) if (needsReceiver(Kind.child(node, 0))) => {
+                fnNode := Kind.child(node, 0);
+                (start, _, _) := count(state);
+                (next, sig) := prototype(state, Catalog.arity(fnNode), Ty.Hole);
+                args := drop(1, items);
+                prepared := contextual(next, sig, size(args), hint);
+                initial := Call(prepared, sig, Application.empty(), None);
+                (checked, pending) := tryFold(collect(scope, node), (initial, []), args)?;
+                bound := tryFold(checkCallback(scope), checked, pending)?;
+                done := checkCallback(scope, bound, Delayed(fnNode, sig))?;
+                finish(scope, node, start, done)
+            },
             (Tree.Call) => {
                 (start, _, _) := count(state);
                 (next, callee) := value(scope, state, Kind.child(node, 0))?;

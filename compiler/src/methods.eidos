@@ -93,7 +93,7 @@ method :: Catalog.World -> Catalog.Instance -> Library.Decl -> (
         vars := Dict.foldLeft(rename, Dict.remove(methodNames, parameter), outer);
         (start, labels) := annotation(world, d, node, s, vars, t, premises)?;
         scope := Typing.staged(pass, Typing.start(world, d, labels));
-        checked := Infer.arms(scope, Typing.empty(start), node, t, true)?;
+        checked := Infer.definition(scope, Typing.empty(start), node, t, true)?;
         state := Typing.numbers(scope, 0, checked)?;
         solver := Typing.solver(state);
         (required, _, _, facts) := Typing.data(state);

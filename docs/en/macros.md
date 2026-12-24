@@ -100,8 +100,27 @@ The [parser](../../src/parse/tokens.rs) balances delimiters and preserves source
 | `Syntax.isLiteral(x)` and `Syntax.isIdentifier(x)` | Inspect the syntax category. |
 | `Syntax.apply(f, x)` | Construct a function application. |
 | `Syntax.lambda(name, body)` | Construct a function with the given binding and body. |
+| `Syntax.parsePattern(input)` | In 1.6.0, parse the complete token tree as `Syntax(Pattern)` and reject trailing tokens. |
+| `Syntax.bindPattern(pattern, body)` | Construct a single-argument lambda whose parameter binds the names of the pattern in its body. |
 
 The example's `@pair` ignores separators inside `@do`. The [sequential binding macro](../../stdlib/syntax.eidos) then constructs `bind` calls from the last line backward. The selected protocol implementation determines whether later computations run.
+
+The [1.6.0 standard macros](../../stdlib/syntax.eidos) accept patterns on the left of both `<-` and `:=`. In `@do`, `<-` binds a successful result. In `@collect` it visits each element. In either macro, `:=` evaluates an ordinary expression once each time execution reaches that clause. The binding is visible in subsequent clauses.
+
+```eidos
+main :: () {
+    points := Queue.fromArray([(2, 3), (4, 5)]);
+    sums := @collect{ (x, y) <- points; total := x + y; if total > 5; total };
+    bonus := @do{ pair <- Some((2, 3)); (a, b) := pair; Some(a + b) };
+    (sums, bonus)
+}
+```
+
+This returns `([9], Some(5))`. The [Bind protocol](../../src/prelude.eidos) propagates the callback's effects. A failed step returning `None` or `Err` skips all later clauses, including their effects. Use an explicit `match` for patterns that can fail.
+
+In the [player example](../../examples/pattern_bindings.eidos), a misspelled `p.nmae` highlights `nmae`. Using the integer `p.score` directly as a condition highlights the expression and reports the expected boolean type. Both diagnostics retain the expansion location.
+
+Patterns must match every input. A refutable binding such as `Some(x) <- xs` triggers `E102`. Use `match` to decide what happens on failure. Template bindings scope over their bodies, and spliced arguments keep the caller's bindings.
 
 ## Pipelines and comprehensions
 
@@ -123,7 +142,7 @@ The first two lines come from `trace`. The last line is the result.
 | Form | Evaluation |
 | --- | --- |
 | `@pipe{ trace(1) \| offset(trace(saved)) }` | Save the first result, evaluate the next function, then pass the saved value to it. Each stage consumes the previous result. |
-| `@collect{ x <- xs; y <- range(0, x); if y > 0; (x, y) }` | Fold over `xs` in order, then visit each inner range. [Fusion](../../src/ir/fusion.rs) eliminates the single-use range array. Only positive `y` values reach the final expression and append. |
+| `@collect{ x <- xs; y <- range(0, x); if y > 0; (x, y) }` | [`Collections.foldLeft`](../../stdlib/collections.eidos) visits arrays, lists, queues, ordered sets or hash sets. The macro appends matching results to an array. Hash sets have no guaranteed sort order. |
 | `@when(len(pairs) > 0, pairs, trace([]))` | Evaluate the condition once and run the selected branch. Here the array is nonempty, so the trace never runs. |
 
 The [native backend](../../src/llvm/update.rs) copies a shared array on append and reuses a unique buffer, growing it when necessary.
@@ -218,7 +237,31 @@ The serialization deriver generates one branch per constructor and calls `serial
 
 Other field types need a `Serialize` instance.
 
-The [decoding example](../../examples/json_decode.eidos) derives both `Serialize` and `Deserialize`. Generated decoders construct fields in declaration order and reject unknown fields. Generic value parameters receive `Deserialize` constraints.
+The [decoding example](../../examples/json_decode.eidos) derives both `Serialize` and `Deserialize`. Generated decoders construct fields in declaration order and reject unknown fields. Only value parameters used by included fields need the corresponding protocol bounds.
+
+### Evolving a JSON record
+
+In 1.6.0, `@derive(Json)` requests both instances. An existing derivation named `Json` in scope takes precedence. The [scoreboard example](../../examples/scoreboard.eidos) reads `{"Player":{"name":"Lin"}}` and can immediately write it back as `{"Player":{"display_name":"Lin","score":0}}`.
+
+```eidos
+@derive(Json)
+Player :: union {
+    Player(
+        @jsonName("display_name") @jsonAlias("name") name: Text,
+        @jsonDefault(0) score: i32,
+        @jsonSkip cache: Option(Text)
+    )
+}
+```
+
+| Attribute | Behavior |
+| --- | --- |
+| `@jsonName("display_name")` | Read and write the given key. Source code still reads `player.name`. |
+| `@jsonAlias("name", "nickname")` | Accept old spellings on input. Supplying multiple names for one field reports `DuplicateKey` at the second key. |
+| `@jsonDefault(0)` | Evaluate the default only when the key is missing. A present value, including `null`, must still decode at the declared type. |
+| `@jsonSkip` | Omit the field on output and ignore its original key on input. Decoding uses the declared default, or `None` for an optional field. Other skipped fields require a default when deriving `Deserialize`. |
+
+Names and aliases must be unique within a constructor. Skipped fields cannot declare new names or aliases. Macro authors can query [`Syntax.jsonNames`, `Syntax.jsonDefault` and `Syntax.jsonSkip`](../../compiler/src/stage.eidos) with a constructor and a zero-based field index.
 
 ## Typed macro arguments
 

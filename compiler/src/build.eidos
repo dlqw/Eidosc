@@ -307,7 +307,10 @@ pub command :: bool -> Array(Text) ->{IO} Result(Driver.Failure, u8) {
                 info,
                 flags.contains("--memory-report"),
                 flags.contains("--no-node-reuse") == false,
-                budget
+                budget,
+                flags.contains("--scalar") == false && flags.contains("--native") == false && flags.contains(
+                    "--debug"
+                ) == false && flags.contains("-g") == false
             )?;
             sourceText := match {
                 (true) => Hosted.imports(target, raw),

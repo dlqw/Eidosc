@@ -60,9 +60,25 @@ eidosc test hello
 eidosc test hello --filter greeting --fail-fast
 ```
 
-Name each test with the prefix `test_`, accept `()` and return `bool`. For example, add `test_sum :: () => 1 + 2 == 3;` to the entry. The runner checks the project once and runs tests in the current package in name order. Each test starts a new interpreter session. Files written by tests remain on disk. The runner skips dependency packages and does not invoke `main` automatically.
+Name each test with the prefix `test_`, accept `()` and return `bool`. The runner checks the project once and runs tests in the current package in name order. Each test starts a new interpreter session. Files written by tests remain on disk. The runner skips dependency packages and does not invoke `main` automatically.
 
 Omit the path for the current directory. Use `--filter` to match part of a qualified name or `--list` to inspect names without running tests. The runner continues after failures unless you pass `--fail-fast`. A failure or an empty selection returns status 1.
+
+### Rerun a single test
+
+These options are available in Eidos 1.6.0.
+
+```powershell
+eidosc test hello --list --json
+eidosc test hello --exact test_greeting
+eidosc test hello --fail-fast --json
+```
+
+Use the full name, including the module when applicable, as in `--exact Suite.test_sum`. Choose either `--exact` or `--filter`. Invalid arguments return status 2. A false result produces `T001`. For a returned comparison, the runner shows both operands from the original evaluation. If it cannot identify the expression, it points to the test declaration.
+
+With `--json`, stdout contains one JSON object. The top-level fields include `ok`, `passed`, `failed`, `skipped`, `tests` and `diagnostics`. Discovery reports zero counts and lists tests with status `listed`. Execution assigns `passed`, `failed` or `skipped`. Each test has a qualified `name`, `status`, `output` and nullable `error`. Source locations on tests and diagnostics use `path` and zero-based UTF-8 byte offsets from `startByte` up to but excluding `endByte`. Project errors and empty selections populate `diagnostics` and return status 1.
+
+The runner collects printed text, console stdout and stdout from children launched by `Process.run` into each test's `output` field. Stderr remains separate.
 
 ## Initialize an existing directory
 

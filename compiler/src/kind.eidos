@@ -96,6 +96,7 @@ pub builtin :: Text -> Option(Kind) {
                 "File.Reader",
                 "File.Writer",
                 "#reflection.Expr",
+                "#reflection.Pattern",
                 "#reflection.Tokens"
             ]
         )

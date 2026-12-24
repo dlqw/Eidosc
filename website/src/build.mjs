@@ -7,6 +7,10 @@ import MarkdownIt from 'markdown-it'
 import { zipSync } from 'fflate'
 const root = join(import.meta.dirname, '../..')
 const read = (path) => fs.readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n')
+// Keep repository-only material out of the offline user manual.
+const release = process.argv.includes('--release')
+const output = join(root, 'website', release ? 'dist-release' : 'dist')
+const publicSource = /^(?:examples\/|packages\/|stdlib\/|runtime\/|editors\/vscode\/README\.md$)/
 const version = read('compiler/Eidos.toml').match(/^version = "([^"]+)"/m)[1]
 const playgroundVersion = read('Cargo.toml').match(/^version = "([^"]+)"/m)[1]
 const siteRoot = 'https://rdququ.top/Eidosc/'
@@ -16,7 +20,7 @@ function write(path, content) {
   if (path.endsWith('.html') && !/^(en\/)?source\//.test(path)) {
     sitemap.push('  <url><loc>' + esc(canonical(path)) + '</loc></url>')
   }
-  const file = join(root, 'website/dist', path)
+  const file = join(output, path)
   fs.mkdirSync(join(file, '..'), { recursive: true })
   fs.writeFileSync(file, content)
 }
@@ -413,7 +417,7 @@ function homepage(en) {
         ['macros', '宏和反射'],
         ['control-flow', 'LLVM 后端'],
         ['parallel', '并行计算'],
-        ['benchmarks', '性能实验'],
+        ...(release ? [] : [['benchmarks', '性能实验']]),
       ]
   const resources = `<section class="wrap spread resources"><h2>${t('文档', 'Guides')}</h2>
   <nav aria-label="${t('文档索引', 'Guides')}">${links.map(([path, title]) => `<a href="docs/${path}.html">${title}</a>`).join('')}</nav></section>`
@@ -449,7 +453,7 @@ const chineseTopics = {
     callbacks: 'C 回调',
     freestanding: '独立环境',
     'cross-linux': '交叉编译',
-    benchmarks: '性能实验',
+    ...(release ? {} : { benchmarks: '性能实验' }),
   },
 }
 const englishTopics = {
@@ -498,7 +502,12 @@ function article(id, manual) {
       tok.attrSet('id', key)
       if (tok.tag === 'h2') toc.push(`<a href="#${key}">${esc(title)}</a>`)
     }
+    let skipLink = false
     for (const child of tok.children || []) {
+      if (child.type === 'link_close' && skipLink) {
+        child.hidden = true
+        skipLink = false
+      }
       if (child.type !== 'link_open') continue
       const href = child.attrGet('href')
       if (/^(?:https?:|#)/.test(href)) continue
@@ -507,6 +516,11 @@ function article(id, manual) {
       const slug = routes.get(src)
       if (slug) {
         child.attrSet('href', slug + '.html' + (anchor ? '#' + anchor : ''))
+        continue
+      }
+      if (release && !publicSource.test(src)) {
+        child.hidden = true
+        skipLink = true
         continue
       }
       if (
@@ -684,8 +698,9 @@ function build() {
     write('demos/' + name + '.png', fs.readFileSync(join(root, 'docs/showcase', name + '.png')))
   }
   drawFrames(read, write)
+  const gameSources = release ? tankFiles.filter(path => !path.startsWith('tests/')) : tankFiles
   const gameFiles = Object.fromEntries(
-    tankFiles.map((path) => ['ion-relay/' + path, Buffer.from(read(path))]),
+    gameSources.map((path) => ['ion-relay/' + path, Buffer.from(read(path))]),
   )
   write('examples/ion-relay.zip', zipSync(gameFiles, { mtime: new Date(2000, 0, 1) }))
   for (const name of demos) write('demos/' + name + '.eidos', read('website/demos/' + name + '.eidos'))

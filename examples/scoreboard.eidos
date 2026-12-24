@@ -1,0 +1,29 @@
+@derive(Json)
+Player :: union {
+    Player(
+        @jsonName("display_name")
+        @jsonAlias("name") name: Text,
+        @jsonDefault(0) score: i32,
+        @jsonSkip cache: Option(Text)
+    )
+}
+
+Team :: union { Team(lead: Player, members: Array(Player)) }
+
+readPlayer :: Text -> Result(Json.Error, Player) {
+    (text) => Json.decode(text),
+}
+
+main :: () {
+    player := readPlayer("{\"Player\":{\"name\":\"Lin\"}}")?;
+    team := Team(player, [player]);
+    updated := team with { lead.score = 7 };
+    scores := map(p => p.score);
+    winners := @collect{
+        p <- [updated.lead, player];
+        points := p.score * 2;
+        if points > 10;
+        (p.name, points)
+    };
+    Ok((scores(team.members), winners, serialize(updated.lead)))
+}

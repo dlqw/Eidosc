@@ -32,10 +32,13 @@ impl Backend<'_> {
         let mut out =
             format!("define internal i1 @{key}(ptr %work, ptr %a, ptr %b, i64 %index) {{\n");
         crate::recurse(|| {
-            if matches!(t.root(), "Queue.Queue" | "Dict.Map") {
+            if t.root() == "Dict.Map" {
                 self.container_step(&mut out, &key, t, at)
             } else if t.root() == "Array" {
-                self.eq_array_step(&mut out, &key, array::element(t, at)?, at)
+                self.eq_array_step(&mut out, &key, array::element(t, at)?, at, None)
+            } else if t.root() == "Queue.Queue" {
+                let root = layout::ty(self.world, t, at)?;
+                self.eq_array_step(&mut out, &key, &t.parts().1[0], at, Some(&root))
             } else if let Ty::Tuple(fields) = t {
                 let repr = layout::ty(self.world, t, at)?;
                 self.eq_queue(&mut out, &repr, None, fields, at)
@@ -114,18 +117,49 @@ impl Backend<'_> {
         Ok(())
     }
 
-    fn eq_array_step(&mut self, out: &mut String, key: &str, item: &Ty, at: usize) -> Result<()> {
+    fn eq_array_step(
+        &mut self,
+        out: &mut String,
+        key: &str,
+        item: &Ty,
+        at: usize,
+        queue: Option<&str>,
+    ) -> Result<()> {
         let step = self.eq_step(item, at)?;
         let repr = layout::ty(self.world, item, at)?;
-        writeln!(
-            out,
-            r#"  %x = load ptr, ptr %a, align 1
+        if let Some(root) = queue {
+            writeln!(
+                out,
+                r#"  %qx = load {root}, ptr %a, align 1
+  %qy = load {root}, ptr %b, align 1
+  %x = extractvalue {root} %qx, 1, 0
+  %y = extractvalue {root} %qy, 1, 0
+  %hx = extractvalue {root} %qx, 1, 1
+  %hy = extractvalue {root} %qy, 1, 1
+  %n = extractvalue {root} %qx, 1, 2
+  %m = extractvalue {root} %qy, 1, 2
+  %left = getelementptr %header, ptr %x, i64 1
+  %right = getelementptr %header, ptr %y, i64 1
+  %ix = add i64 %index, %hx
+  %iy = add i64 %index, %hy"#
+            )
+            .unwrap();
+        } else {
+            out.push_str(
+                r#"  %x = load ptr, ptr %a, align 1
   %y = load ptr, ptr %b, align 1
   %left = getelementptr %header, ptr %x, i64 1
   %right = getelementptr %header, ptr %y, i64 1
   %n = load i64, ptr %left, align 1
   %m = load i64, ptr %right, align 1
-  %same = icmp eq i64 %n, %m
+  %ix = add i64 %index, 0
+  %iy = add i64 %index, 0
+"#,
+            );
+        }
+        writeln!(
+            out,
+            r#"  %same = icmp eq i64 %n, %m
   br i1 %same, label %test, label %different
 different:
   ret i1 false
@@ -142,8 +176,8 @@ more:
 item:
   %xs = getelementptr i64, ptr %left, i64 1
   %ys = getelementptr i64, ptr %right, i64 1
-  %px = getelementptr {repr}, ptr %xs, i64 %index
-  %py = getelementptr {repr}, ptr %ys, i64 %index
+  %px = getelementptr {repr}, ptr %xs, i64 %ix
+  %py = getelementptr {repr}, ptr %ys, i64 %iy
   call void @work.push(ptr %work, ptr @{step}, ptr %px, ptr %py, i64 0)
   br label %done
 done:

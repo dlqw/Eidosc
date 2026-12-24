@@ -16,6 +16,10 @@ pub output :: Session ->{IO} Text {
     (Session(_, log, _)) => Text.concat(Async.modify(log, xs => ([], xs))),
 }
 
+pub capture :: Session -> Text ->{IO} () {
+    (Session(_, log, _), text) => Async.modify(log, xs => (xs.append(text), ())),
+}
+
 pub print :: Session -> Eval.Site -> Eval.State -> Text -> Value.Data ->{IO} Result(
     Eval.Error,
     (Eval.State, Value.Data)

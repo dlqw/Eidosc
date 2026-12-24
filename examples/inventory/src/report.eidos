@@ -9,11 +9,7 @@ pub Summary :: union { Summary(accepted: usize, stock: Array(Balance), rejected:
 
 pub render :: usize -> Dict.Map(Text, i32) -> Queue.Queue(Issue) -> Text {
     (count, stock, issues) => {
-        balances := Dict.foldLeft(
-            fn(rows, name, n) { Array.append(rows, Balance(name, n)) },
-            [],
-            stock
-        );
+        balances := Dict.mapEntries(Balance, stock);
         serialize(Summary(count, balances, Queue.toArray(issues)))
     },
 }

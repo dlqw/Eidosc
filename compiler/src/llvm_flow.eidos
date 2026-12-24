@@ -53,7 +53,14 @@ edge :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Text -> Ir.Edge -> Result(I
             (DebugFlow.Off) => start,
             (_) => fold(DebugFlow.consume(debug), fold(DebugFlow.end(debug), start, drops), args),
         }(debug);
-        live := tryFold(NativeRefs.release(f, at), marked, drops)?;
+        // Coverage has proved an empty failure block unreachable.
+        // A release there would make the impossible path observable to LLVM.
+        target := Ir.block(Llvm.body(f), to);
+        releases := match (Ir.end(target) == Ir.Fail && isEmpty(Ir.code(target))) {
+            (true) => [],
+            (false) => drops,
+        };
+        live := tryFold(NativeRefs.release(f, at), marked, releases)?;
         params := Ir.params(Ir.block(Llvm.body(f), to));
         next := tryFold(
             match {
@@ -165,7 +172,6 @@ pub reader :: Text -> bool {
             "len",
             "Array.size",
             "load",
-            "#graph.size",
             "show",
             "print",
             "println",
@@ -266,14 +272,142 @@ step :: DebugFlow.Plan -> (Llvm.Code -> Ir.Instruction -> Result(Ir.Error, Llvm.
     },
 }
 
-block :: DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Array(Text)) -> Dict.Map(
+// LLVM can merge two short returns into an aggregate select. Keeping
+// the discriminator and the two scalar lanes separate through the join
+// lets the caller branch on the original condition after inlining.
+// Preserve the ordinary ABI, including zeroed inactive payloads.
+scalarWidth :: Ty.Type -> Option(Text) {
+    (t) if (Constraints.integer(t) && Integers.width(t) > 0 && Integers.width(t) <= 64) => Some(
+        concat(["i", show(Integers.width(t))])
+    ),
+    (_) => None,
+}
+
+lanes :: DebugFlow.Plan -> SharedCode.Dispatch -> Ty.Type -> Option(Array(Text)) {
+    (DebugFlow.Off, SharedCode.Direct, Ty.Apply(Ty.Apply(Ty.Name("Result"), a), b)) => Some(
+        ["i32", scalarWidth(a)?, scalarWidth(b)?]
+    ),
+    (DebugFlow.Off, SharedCode.Direct, Ty.Apply(Ty.Name("Option"), a)) => Some(
+        ["i32", "{}", scalarWidth(a)?]
+    ),
+    (_, _, _) => None,
+}
+
+returns :: DebugFlow.Plan -> Llvm.Frame -> Array((Text, Ir.Block)) -> Option(
+    (Array(Text), Array(Text))
+) {
+    (plan, f, blocks) => {
+        ts := lanes(plan, dispatch(f), Ir.result(Llvm.body(f)))?;
+        ids := Array.filterMap(
+            match {
+                ((id, Ir.Block(_, _, _, Ir.Return(_)))) => Some(id),
+                (_) => None,
+            },
+            blocks
+        );
+        match (size(ids) >= 2 && Set.isEmpty(Ir.tails(Llvm.body(f))) && Llvm.result(f) != "ptr") {
+            (true) => Some((ts, ids)),
+            (false) => None,
+        }
+    },
+}
+
+path :: usize -> Text -> Text {
+    (0, _) => "0",
+    (i, "{}") => show(i),
+    (i, _) => concat([show(i), ", 0"]),
+}
+
+exit :: Llvm.Frame -> Llvm.Code -> Text -> Ir.Operand -> Array(Text) -> Llvm.Code {
+    (f, code, id, v, ts) => {
+        start := Llvm.emit(code, ["  br label %exit.", id, "\nexit.", id, ":\n"]);
+        fields := fold(
+            match {
+                (out, (i, t)) => line(
+                    out,
+                    [
+                        "%out.",
+                        id,
+                        ".",
+                        show(i),
+                        " = extractvalue ",
+                        Llvm.operand(f, v),
+                        ", ",
+                        path(i, t)
+                    ]
+                ),
+            },
+            start,
+            Items.indexed(ts)
+        );
+        line(fields, ["br label %return.value"])
+    },
+}
+
+finish :: Text -> Llvm.Code -> Option((Array(Text), Array(Text))) -> Llvm.Code {
+    (_, code, None) => code,
+    (t, code, Some((ts, ids))) => {
+        start := Llvm.emit(code, ["return.value:\n"]);
+        fields := fold(
+            match {
+                (out, (i, lane)) => {
+                    incoming := map(
+                        id => concat(["[ %out.", id, ".", show(i), ", %exit.", id, " ]"]),
+                        ids
+                    );
+                    line(out, ["%lane.", show(i), " = phi ", lane, " ", join(", ", incoming)])
+                },
+            },
+            start,
+            Items.indexed(ts)
+        );
+        (done, result) := fold(
+            match {
+                ((out, prev), (i, lane)) => {
+                    dst := concat(["%result.", show(i)]);
+                    next := line(
+                        out,
+                        [
+                            dst,
+                            " = insertvalue ",
+                            t,
+                            " ",
+                            prev,
+                            ", ",
+                            lane,
+                            " %lane.",
+                            show(i),
+                            ", ",
+                            path(i, lane)
+                        ]
+                    );
+                    (next, dst)
+                },
+            },
+            (fields, "zeroinitializer"),
+            Items.indexed(ts)
+        );
+        line(done, ["ret ", t, " ", result])
+    },
+}
+
+block :: Option((Array(Text), Array(Text))) -> DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(
     usize,
-    Ir.Instruction
-) -> (Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error, Llvm.Code)) -> Llvm.Code -> (
-    Text,
-    Ir.Block
-) -> Result(Ir.Error, Llvm.Code) {
-    (plan, f, moves, joins, reducers, emit, initial, (id, Ir.Block(params, discard, ops, end))) => {
+    Array(Text)
+) -> Dict.Map(usize, Ir.Instruction) -> (
+    Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error, Llvm.Code)
+) -> Llvm.Code -> (Text, Ir.Block) -> Result(Ir.Error, Llvm.Code) {
+    (
+        pieces,
+        plan,
+        f,
+        moves,
+        joins,
+        reducers,
+        emit,
+        initial,
+        (id, Ir.Block(params, discard, ops, end))
+    ) => {
         code := MemoryReport.block(initial, id, Ir.start(Llvm.body(f)));
         (previous, part) := match {
             (DebugFlow.Off) => (begin(empty()), code),
@@ -298,7 +432,10 @@ block :: DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Arr
             ),
         }(Llvm.trace(before))?;
         match {
-            (DebugFlow.Off) => terminate(plan, f, ready, id, end),
+            (DebugFlow.Off) => match (pieces, end) {
+                (Some((ts, _)), Ir.Return(v)) => Ok(exit(f, ready, id, v, ts)),
+                (_, _) => terminate(plan, f, ready, id, end),
+            },
             (_) => Ok(
                 DebugFlow.merge(
                     plan,
@@ -311,10 +448,14 @@ block :: DebugFlow.Plan -> Llvm.Frame -> NativeMoves.Plan -> Dict.Map(usize, Arr
     },
 }
 
-pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.Instruction) -> (
-    Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error, Llvm.Code)
-) -> Result(Ir.Error, Llvm.Code) {
-    (plan, f, code, reducers, emit) => {
+pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> bool -> bool -> Dict.Map(
+    usize,
+    Ir.Instruction
+) -> (Llvm.Code -> Ir.Instruction -> bool -> Result(Ir.Error, Llvm.Code)) -> Result(
+    Ir.Error,
+    Llvm.Code
+) {
+    (plan, f, code, cursor, json, reducers, emit) => {
         b := Llvm.body(f);
         indexed := Array.mapIndexed(fn(i, v) { (show(i), v) }, Ir.blocks(b));
         joins := fold(gather(b), Dict.empty(), indexed);
@@ -323,8 +464,9 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
             (true) => "define fastcc ",
             (false) => "define internal fastcc ",
         }(startsWith("ed_", Llvm.name(f)));
-        (previous, start) := match {
-            (SharedCode.Direct) => (
+        (previous, start) := match (dispatch(f), code) {
+            (SharedCode.Direct, Llvm.Code(unit, _)) if (cursor) => (code, begin(unit)),
+            (SharedCode.Direct, _) => (
                 begin(empty()),
                 Llvm.emit(
                     code,
@@ -341,12 +483,16 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
                     ]
                 )
             ),
-            (_) => match {
-                (Llvm.Code(unit, _)) => (code, begin(unit)),
-            }(code),
-        }(dispatch(f));
+            (_, Llvm.Code(unit, _)) => (code, begin(unit)),
+        };
+        ready := match (json) {
+            (true) => LlvmJson.prefix(f, start),
+            (false) => Ok(start),
+        }?;
+        pieces := returns(plan, f, indexed);
         done := tryFold(
             block(
+                pieces,
                 plan,
                 f,
                 NativeMoves.analyze(f, NativeLoans.registers(info(f))),
@@ -354,11 +500,21 @@ pub function :: DebugFlow.Plan -> Llvm.Frame -> Llvm.Code -> Dict.Map(usize, Ir.
                 reducers,
                 emit
             ),
-            start,
+            ready,
             indexed
         )?;
         match {
-            (SharedCode.Direct) => Ok(Llvm.emit(done, ["}\n"])),
+            (SharedCode.Direct) if (cursor) => Ok(
+                LlvmWide.variants(
+                    previous,
+                    finish(Llvm.result(f), done, pieces),
+                    Llvm.name(f),
+                    Llvm.result(f),
+                    params,
+                    LlvmWide.cursorArray(b)
+                )
+            ),
+            (SharedCode.Direct) => Ok(Llvm.emit(finish(Llvm.result(f), done, pieces), ["}\n"])),
             (_) => Ok(SharedCode.finish(f, previous, done, linkage, params, DebugFlow.suffix(plan))),
         }(dispatch(f))
     },

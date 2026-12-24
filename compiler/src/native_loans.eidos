@@ -40,11 +40,22 @@ target :: NativePlan.Plan -> Ir.Body -> Ir.Instruction -> Option(NativePlan.Inst
     (_, _, _) => None,
 }
 
-site :: NativePlan.Plan -> Ir.Body -> Dict.Map(usize, Text) -> Ir.Instruction -> Dict.Map(
+site :: NativePlan.Plan -> Ir.Body -> Dict.Map(usize, Ir.Instruction) -> Dict.Map(usize, Text) -> Ir.Instruction -> Dict.Map(
     usize,
     Text
 ) {
-    (plan, b, m, Ir.Instruction(at, d, op, args, u)) => match {
+    // Specialized array loops own their input even when the library
+    // fallback only reads it. Never borrow across that ABI boundary.
+    (_, _, reducers, m, Ir.Instruction(_, _, Ir.Direct(c), args, _)) if (
+        match {
+            (Some((key, _)), Some(fnValue)) => startsWith("#list.", key) == false && Dict.contains(
+                reducers,
+                Ir.reg(fnValue)
+            ),
+            (_, _) => false,
+        }(Folds.loop(c), Array.get(args, 0))
+    ) => m,
+    (plan, b, _, m, Ir.Instruction(at, d, op, args, u)) => match {
         (Some(instance)) => match {
             (Ok(symbol)) => Dict.insert(m, d, symbol),
             (_) => m,
@@ -62,7 +73,8 @@ index :: bool -> Layout.Context -> NativePlan.Plan -> Dict.Map(Text, Info) -> Na
             (true) => NativeMoves.schedule(layout, b),
             (false) => Ok(b),
         }(reuse)?;
-        sites := fold(site(plan, body), Dict.empty(), TailCalls.code(body));
+        reducers := Folds.loops(NativePlan.program(plan), body);
+        sites := fold(site(plan, body, reducers), Dict.empty(), TailCalls.code(body));
         Ok(
             Dict.insert(
                 m,

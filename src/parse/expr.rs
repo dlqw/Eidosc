@@ -186,6 +186,13 @@ impl Parser<'_> {
             }
             "match" => {
                 self.take();
+                if self.eat("(") {
+                    let values = self.list(")", Self::expr)?;
+                    if values.is_empty() {
+                        return self.err("E001", "match requires an input");
+                    }
+                    return Ok(Expr::new(at, Node::Lambda(self.arms()?)).call(values));
+                }
                 Node::Lambda(self.arms()?)
             }
             "fn" => {

@@ -70,6 +70,77 @@ pub normalize :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failu
     }(Names.find(index, Names.Value, value(p))),
 }
 
+// Bind each initializer in source order. Reordering the initializers
+// themselves would change effects, including early exits through '?'.
+buildField :: Library.Decl -> Tree.Node -> (Dict.Map(Text, Tree.Node), Array(Tree.Node)) -> Tree.Node -> Result(
+    Driver.Failure,
+    (Dict.Map(Text, Tree.Node), Array(Tree.Node))
+) {
+    (d, variant, (fields, statements), f) => {
+        label := value(f);
+        match {
+            (_) if (fields.contains(label)) => Err(
+                fault(d, f, "E103", Text.concat(["duplicate field ", label]))
+            ),
+            (None) => Err(fault(d, f, "E101", Text.concat(["unknown field ", label]))),
+            (Some((i, _))) => {
+                name := Text.concat(["#constructor.", show(i)]);
+                pos := end(f) + 4294967296;
+                bind := Tree.Node(Tree.Bind, start(f), pos, name, []);
+                read := Tree.Node(Tree.Variable, start(f), pos, name, []);
+                stmt := Tree.Node(Tree.Let, start(f), pos, "", [bind, Kind.child(f, 0)]);
+                Ok((Dict.insert(fields, label, read), statements.append(stmt)))
+            },
+        }(field(variant, label))
+    },
+}
+
+pub construct :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
+    (index, d, n) => {
+        ctor := Kind.child(n, 0);
+        match (Names.find(index, Names.Value, value(ctor))) {
+            (Some(Names.Symbol(_, v, _))) if (form(v) == Tree.Variant) => {
+                (fields, statements) := Array.tryFold(
+                    buildField(d, v),
+                    (Dict.empty(), []),
+                    Array.drop(1, parts(n))
+                )?;
+                args := Array.tryMap(
+                    fn(f) {
+                        match (value(f)) {
+                            ("") => Err(
+                                fault(
+                                    d,
+                                    n,
+                                    "E101",
+                                    "unnamed field requires positional construction"
+                                )
+                            ),
+                            (label) => Option.toResultElse(
+                                fn() { fault(d, n, "E101", Text.concat(["missing field ", label])) },
+                                Dict.get(fields, label)
+                            ),
+                        }
+                    },
+                    parts(v)
+                )?;
+                result := match (isEmpty(args)) {
+                    (true) => ctor,
+                    (false) => Tree.Node(
+                        Tree.Call,
+                        start(n),
+                        end(n),
+                        "",
+                        Items.concat([ctor], args)
+                    ),
+                };
+                Ok(Tree.Node(Tree.Block, start(n), end(n), "", statements.append(result)))
+            },
+            (_) => Err(fault(d, ctor, "E101", "named construction requires a constructor")),
+        }
+    },
+}
+
 // Local declarations have no failure continuation. Check every nested
 // constructor, even when the outer pattern is an irrefutable tuple.
 pub local :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, ()) {
@@ -77,6 +148,7 @@ pub local :: Names.Index -> Library.Decl -> Tree.Node -> Result(Driver.Failure, 
     (index, d, p) => {
         safe := match {
             (Tree.TuplePattern) => true,
+            (Tree.ArrayPattern) => value(p) == ".." && size(parts(p)) == 1,
             (Tree.Constructor) => match {
                 (Some(Names.Symbol(owner, v, _))) => form(v) == Tree.Variant && size(
                     Tree.variants(node(owner))
@@ -113,9 +185,24 @@ pub read :: Typing.Scope -> Typing.State -> Tree.Node -> Result(
 ) {
     (scope, state, n) => {
         base := Kind.child(n, 0);
-        label := Kind.child(n, 1);
         (next, raw) := Infer.value(scope, state, base)?;
         ty := Typing.resolve(next, raw);
+        match (ty) {
+            (Ty.Var(_)) => {
+                (after, result) := Typing.fresh(next);
+                Ok((Typing.defer(after, Typing.PendingRead(n, ty, result)), result))
+            },
+            (_) => known(scope, next, n, ty),
+        }
+    },
+}
+
+pub known :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> Result(
+    Driver.Failure,
+    (Typing.State, Ty.Type)
+) {
+    (scope, next, n, ty) => {
+        label := Kind.child(n, 1);
         match {
             (Some((d, tag, v))) => {
                 _ := Names.access(

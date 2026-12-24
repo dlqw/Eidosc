@@ -26,6 +26,8 @@ For an older configured SDK that lacks library definitions or search, the extens
 
 ## Eidos commands
 
+**Testing in 1.6.0.** Open a saved Eidos file, then expand its project in the **Testing** view. Discovery lists tests offline. Use the run button beside a test to run its full name, or run a project to see individual results. Select a failure to open the expression and inspect its output. The extension asks you to save modified sources before execution. If the selected language server lacks structured reports, use **Run Project Tests** in the terminal.
+
 - **Search Standard Library** finds declarations by name, signature, effect or source file. Try `ConsoleWrite`, press Enter to jump to the definition, or use the copy button to copy a qualified name. The index comes from the active SDK.
 - **Start Interactive Lessons** opens six exercises in the terminal. Enter an expression using `x`, or ask for `:hint` or `:solution`. Each exercise checks three examples.
 - **Open Playground** starts an interpreter session. Try `:def twice :: (x) => x + x;` followed by `twice(21)`. Use `:help` for more commands. Only enter trusted code.
@@ -34,6 +36,7 @@ For an older configured SDK that lacks library definitions or search, the extens
 - **Generate Code** offers match functions for unions and implementation skeletons for protocols in the current buffer, plus snippet templates. Insert the skeleton at a declaration boundary. Press Tab to replace default expressions with bodies of the required types. Module-qualified patterns require visible constructors.
 - **Fix All Safe Syntax Errors** inserts missing semicolons and final closing delimiters when the whole result parses. For explicit save actions use the following settings.
 - **Check Project**, **Interpret Program**, **Build Native Program**, **Show Macro Expansion** and **Inspect Intermediate Representation** use the saved project entry or the current standalone file. Native builds also require Clang and a linker. The interpreter runs your program.
+- **Preview Macro Steps** opens a read-only view beside the source. Place the cursor in a call and run the command to focus its first expansion. Follow the links to the call and the template or declaration. The view includes completed steps and diagnostics even when type checking fails. The command runs offline and requires a server with expansion reports. **Show Macro Expansion** still prints the full program in a terminal.
 - **Restart Language Server** and **Show Language Server Output** help diagnose a failed launch. Set `eidos.compilerPath` to an absolute path to override the included binary. Custom builds must support the same LSP extensions.
 
 When a folder is open, the task working directory is the manifest directory or the standalone file's directory. In a window with no folder, VS Code runs tasks from the user home directory. Open the project folder before interpreting programs that use relative file paths.

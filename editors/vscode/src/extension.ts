@@ -5,6 +5,8 @@ import { LanguageClient, State } from 'vscode-languageclient/node'
 import { generators, Snapshot } from './generate'
 import { Inspector } from './inspector'
 import { browse } from './library'
+import { projectTests } from './projectTests'
+import { MacroPreview } from './macroPreview'
 import { navigationServer, resolveToolchain, Selection, Toolchain, validate } from './toolchain'
 import { compilerPath, describe, pickToolchain, quickSetup, remember, selectionKey } from './selectToolchain'
 import snippets = require('../snippets.json')
@@ -20,9 +22,7 @@ function project(file: string) {
     }
 }
 
-async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
-    const target = project(doc.fileName)
-    const cwd = path.dirname(target)
+async function saveProject(target: string, action: string) {
     const dirty = vs.workspace.textDocuments.filter(
         (d) =>
             d.isDirty &&
@@ -34,8 +34,15 @@ async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
             'Save modified Eidos project files before running ' + action + '?',
             'Save and continue',
         )
-        if (!choice || !(await Promise.all(dirty.map((d) => d.save()))).every(Boolean)) return
+        if (!choice || !(await Promise.all(dirty.map((d) => d.save()))).every(Boolean)) return false
     }
+    return true
+}
+
+async function task(tool: Toolchain, doc: vs.TextDocument, action: string) {
+    const target = project(doc.fileName)
+    const cwd = path.dirname(target)
+    if (!(await saveProject(target, action))) return
     const { command, env } = tool
     const args = [action, target]
     if (action === 'build') {
@@ -81,13 +88,16 @@ export async function activate(context: vs.ExtensionContext) {
         return snapshot
     }
     const inspector = new Inspector(context.extensionUri, inspect)
-    context.subscriptions.push(watcher, status, output, inspector)
+    const preview = new MacroPreview()
+    context.subscriptions.push(watcher, status, output, inspector, preview)
 
     const bundled = context.asAbsolutePath('dist/sdk')
     const selector = vs.window.createStatusBarItem('eidos.toolchain', vs.StatusBarAlignment.Right, 80)
     selector.name = 'Eidos Toolchain'
     selector.command = 'eidos.selectToolchain'
     let active: Toolchain | undefined
+    let tests: vs.Disposable | undefined
+    context.subscriptions.push({ dispose: () => tests?.dispose() })
 
     function showSelector() {
         const doc = vs.window.activeTextEditor?.document
@@ -109,6 +119,8 @@ export async function activate(context: vs.ExtensionContext) {
             output.appendLine('Previous language server stopped during shutdown. ' + String(err))
         }
         client = undefined
+        tests?.dispose()
+        tests = undefined
         active = undefined
         status.busy = true
         status.text = 'Starting eidosc'
@@ -162,6 +174,9 @@ export async function activate(context: vs.ExtensionContext) {
             }
         }
         active = tool
+        if (server.initializeResult?.capabilities.experimental?.eidosTestReport) {
+            tests = projectTests(tool, project, (file) => saveProject(file, 'test'), watcher)
+        }
         status.detail = tool.label
         selector.text = '$(package) Eidos · ' + tool.label
         selector.tooltip = describe(tool) + '\nClick to switch toolchains'
@@ -265,6 +280,14 @@ export async function activate(context: vs.ExtensionContext) {
         return { ...active, command: active.server }
     }
     register('test', async () => task(await interpreter(), editor().document, 'test'))
+    register('trace', async () => {
+        const source = editor()
+        const target = project(source.document.fileName)
+        await queue
+        if (!active || !client?.initializeResult?.capabilities.experimental?.eidosExpansionTrace)
+            throw Error('Select an Eidos SDK with macro step support.')
+        if (await saveProject(target, 'macro expansion')) await preview.open(active, target, source)
+    })
     for (const action of ['learn', 'repl']) {
         register(action, async () => {
             const tool = await interpreter()

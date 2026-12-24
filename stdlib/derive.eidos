@@ -151,14 +151,25 @@ Derive :: module {
         (site, _, x) => Syntax.atField(site, quote { serialize($x) }),
     }
 
-    entries :: Syntax(Expr) -> List(FieldType) -> i32 -> (List(Syntax(Expr)), Syntax(Expr)) {
-        (_, Nil, _) => (Nil, Syntax.text("")),
-        (ctor, Cons(ty, rest), i) => {
+    wireName :: (Syntax(Expr), i32) -> Text {
+        (site) => match (Syntax.jsonNames(site)) {
+            (Cons(name, _)) => name,
+            (Nil) => Syntax.fieldName(site),
+        },
+    }
+
+    entries :: Syntax(Expr) -> List(FieldType) -> i32 -> Text -> (List(Syntax(Expr)), Syntax(Expr)) {
+        (_, Nil, _, _) => (Nil, Syntax.text("")),
+        (ctor, Cons(_, rest), i, prefix) if (Syntax.jsonSkip((ctor, i))) => {
+            (xs, tail) := entries(ctor, rest, i + 1, prefix);
+            (Cons(Syntax.fresh(), xs), tail)
+        },
+        (ctor, Cons(ty, rest), i, prefix) => {
             x := Syntax.fresh();
             site := (ctor, i);
-            key := Syntax.text(Text.concat([@when(i == 0, "", ","), "\"", Syntax.fieldName(site), "\":"]));
+            key := Syntax.text(Text.concat([prefix, Text.jsonString(wireName(site)), ":"]));
             part := value(site, ty, x);
-            (xs, tail) := entries(ctor, rest, i + 1);
+            (xs, tail) := entries(ctor, rest, i + 1, ",");
             (Cons(x, xs), quote { Text.concat([$key, $part, $tail]) })
         },
     }
@@ -166,23 +177,62 @@ Derive :: module {
     pub serializers :: List(Variant(Syntax(Expr))) -> List((List(Syntax(Expr)), Syntax(Expr))) {
         (Nil) => Nil,
         (Cons(Constructor(name, ctor, types), rest)) => {
-            (xs, fields) := entries(ctor, types, 0);
+            (xs, fields) := entries(ctor, types, 0, "");
             prefix := Syntax.text(Text.concat(["{\"", name, "\":{"]));
             body := quote { Text.concat([$prefix, $fields, "}}"]) };
             Cons((Cons(Syntax.call(ctor, xs), Nil), body), serializers(rest))
         },
     }
 
-    pub bounds :: Text -> List((Text, ParameterKind)) -> List((Text, FieldType)) {
-        (_, Nil) => Nil,
-        (protocolName, Cons((p, ValueKind), rest)) => Cons((protocolName, NamedType(p)), bounds(protocolName, rest)),
-        (protocolName, Cons(_, rest)) => bounds(protocolName, rest),
+    uses :: Text -> Syntax(Expr) -> i32 -> List(FieldType) -> bool {
+        (_, _, _, Nil) => false,
+        (p, ctor, i, Cons(t, rest)) =>
+            (contains(p, t) && Syntax.jsonSkip((ctor, i)) == false) || uses(p, ctor, i + 1, rest),
+    }
+
+    pub bounds :: Text -> List((Text, ParameterKind)) -> List(Variant(Syntax(Expr))) -> List((Text, FieldType)) {
+        (_, Nil, _) => Nil,
+        (protocolName, Cons((p, ValueKind), rest), variants) => {
+            needs := bounds(protocolName, rest, variants);
+            match (List.any(match { (Constructor(_, ctor, fields)) => uses(p, ctor, 0, fields) }, variants)) {
+                (true) => Cons((protocolName, NamedType(p)), needs),
+                (false) => needs,
+            }
+        },
+        (protocolName, Cons(_, rest), variants) => bounds(protocolName, rest, variants),
+    }
+
+    keys :: List(Text) -> Syntax(Expr) -> Syntax(Expr) {
+        (Nil, tail) => tail,
+        (Cons(name, rest), tail) => {
+            key := Syntax.text(name);
+            names := keys(rest, tail);
+            quote { Cons($key, $names) }
+        },
+    }
+
+    skipped :: (Syntax(Expr), i32) -> FieldType -> Option(Syntax(Expr)) -> Syntax(Expr) {
+        (_, _, Some(expr)) => expr,
+        (_, AppliedType(NamedType("Option"), _), None) => quote { None },
+        (site, _, None) => Syntax.failField(site, "@jsonSkip requires @jsonDefault for a non-Option field"),
     }
 
     decodeValue :: (Syntax(Expr), i32) -> FieldType -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+        (site, ty, _, _) if (Syntax.jsonSkip(site)) => skipped(site, ty, Syntax.jsonDefault(site)),
         (site, FunctionType(_, _, _), _, _) => Syntax.failField(site, "cannot deserialize a function field"),
         (site, QuantifiedType(_, _), _, _) => Syntax.failField(site, "cannot deserialize a quantified field"),
-        (site, _, key, obj) => Syntax.atField(site, quote { Json.decodeField($key, $obj)? }),
+        (site, _, key, obj) => match (Syntax.jsonNames(site), Syntax.jsonDefault(site)) {
+            (Cons(_, Nil), None) => Syntax.atField(site, quote { Json.decodeField($key, $obj)? }),
+            (Cons(_, rest), defaultValue) => {
+                aliases := keys(rest, quote { Nil });
+                fallback := match (defaultValue) {
+                    (None) => quote { None },
+                    (Some(expr)) => quote { Some(fn() { $expr }) },
+                };
+                Syntax.atField(site, quote { Json.decodeMapped($key, $aliases, $fallback, $obj)? })
+            },
+            (Nil, _) => Syntax.failField(site, "missing JSON field name"),
+        },
     }
 
     inputs :: Syntax(Expr) -> List(FieldType) -> i32 -> Syntax(Expr) ->
@@ -190,10 +240,58 @@ Derive :: module {
         (_, Nil, _, _) => (Nil, quote { Nil }),
         (ctor, Cons(ty, rest), i, obj) => {
             site := (ctor, i);
-            key := Syntax.text(Syntax.fieldName(site));
+            key := Syntax.text(wireName(site));
             arg := decodeValue(site, ty, key, obj);
             (args, names) := inputs(ctor, rest, i + 1, obj);
-            (Cons(arg, args), quote { Cons($key, $names) })
+            (Cons(arg, args), keys(Syntax.jsonNames(site), names))
+        },
+    }
+
+    // For a small record in declaration order, match the complete set
+    // of names before decoding any value. Reordering, aliases, defaults
+    // and unexpected fields keep the usual diagnostic path.
+    orderedInputs :: Syntax(Expr) -> List(FieldType) -> i32 -> Syntax(Expr) ->
+        Option((List(Syntax(Expr)), List(Syntax(Expr)), List(Syntax(Expr)), i32)) {
+        (_, Nil, i, _) => Some((Nil, Nil, Nil, i)),
+        (_, _, 8, _) => None,
+        (ctor, Cons(_, rest), i, items) => {
+            site := (ctor, i);
+            match (Syntax.jsonNames(site), Syntax.jsonDefault(site), Syntax.jsonSkip(site)) {
+                (Cons(name, Nil), None, false) => {
+                    (values, pats, fields, n) := orderedInputs(ctor, rest, i + 1, items)?;
+                    key := Syntax.text(name);
+                    index := Syntax.integer(i);
+                    read := quote { Array.get($items, $index) };
+                    value := Syntax.fresh();
+                    entry := Syntax.tuple(Cons(key, Cons(Syntax.fresh(), Cons(value, Nil))));
+                    pat := Syntax.call(quote { Some }, Cons(entry, Nil));
+                    field := Syntax.atField(site, quote {
+                        Result.mapError(e => Json.prepend(Json.Field($key), e), deserialize($value))?
+                    });
+                    Some((Cons(read, values), Cons(pat, pats), Cons(field, fields), n))
+                },
+                (_, _, _) => None,
+            }
+        },
+    }
+
+    record :: Syntax(Expr) -> List(FieldType) -> Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr) {
+        (_, Nil, _, fallback) => fallback,
+        (ctor, types, payload, fallback) => {
+            items := Syntax.fresh();
+            match (orderedInputs(ctor, types, 0, items)) {
+                (None) => fallback,
+                (Some((values, pats, fields, n))) => {
+                    arg := Syntax.tuple(Cons(quote { Array.size($items) }, values));
+                    pattern := Syntax.tuple(Cons(Syntax.integer(n), pats));
+                    value := Syntax.call(ctor, fields);
+                    direct := (Cons(pattern, Nil), quote { Ok($value) });
+                    other := (Cons(Syntax.fresh(), Nil), fallback);
+                    choose := Syntax.cases(Cons(direct, Cons(other, Nil)));
+                    body := Syntax.apply(choose, arg);
+                    Syntax.apply(Syntax.lambda(items, body), quote { Json.entries($payload)? })
+                },
+            }
         },
     }
 
@@ -211,7 +309,8 @@ Derive :: module {
             (fields, names) := inputs(ctor, types, 0, obj);
             value := Syntax.call(ctor, fields);
             construct := Syntax.lambda(obj, quote { Ok($value) });
-            body := quote { Json.decodeRecord($payload, $names, $construct) };
+            fallback := quote { Json.decodeRecord($payload, $names, $construct) };
+            body := record(ctor, types, payload, fallback);
             args := Cons(Syntax.text(name), Cons(Syntax.fresh(), Cons(payload, Nil)));
             Cons((args, body), decoders(rest))
         },
@@ -253,13 +352,13 @@ pub Updates :: macro Declaration(Syntax(Expr)) -> Replacements(Syntax(Expr)) {
 pub Serialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
     (Declaration(_, params, variants)) => {
         method := Syntax.cases(Derive.serializers(variants));
-        Implementation("Serialize", Derive.bounds("Serialize", params), Cons(("serialize", method), Nil))
+        Implementation("Serialize", Derive.bounds("Serialize", params, variants), Cons(("serialize", method), Nil))
     },
 }
 
 pub Deserialize :: macro Declaration(Syntax(Expr)) -> Implementation(Syntax(Expr)) {
     (Declaration(_, params, variants)) => {
         method := Derive.deserializer(variants);
-        Implementation("Deserialize", Derive.bounds("Deserialize", params), Cons(("deserialize", method), Nil))
+        Implementation("Deserialize", Derive.bounds("Deserialize", params, variants), Cons(("deserialize", method), Nil))
     },
 }

@@ -31,6 +31,10 @@ inline :: Storage.Context -> usize -> Set.Set(Text) -> Ty.Type -> Result(Ir.Erro
     ),
     (ctx, at, path, Ty.Apply(Ty.Name("#adapters"), Ty.Tuple(xs))) => product(ctx, at, path, xs),
     (_, _, _, Ty.Name("#empty")) => Ok(Layout.Product([])),
+    // A residual type variable under an uninhabited payload has no values.
+    // Stored Arrow fields can retain it even after Storage.physical has
+    // erased the same variable in the caller's result.
+    (_, _, _, Ty.Var(_)) => Ok(Layout.Product([])),
     (ctx, at, path, Ty.Forall(xs, t)) => product(
         ctx,
         at,

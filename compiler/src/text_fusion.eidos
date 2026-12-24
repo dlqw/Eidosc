@@ -1,0 +1,236 @@
+use Ir.{bodies, code, params, reg, types, ty, world};
+
+// A fold can collect pieces only if no code can observe the intermediate
+// prefix. Keep fragment evaluation inside the original callback, including
+// effects, captures and the original range bounds.
+parts :: () -> Ty.Type {
+    () => Ty.applied("Array", [Ty.Name("Text")]),
+}
+
+single :: Dict.Map(usize, usize) -> usize -> bool {
+    (counts, r) => Dict.get(counts, r) == Some(1),
+}
+
+appendPart :: usize -> (Array(Ty.Type), Array(Ir.Instruction), usize) -> Ir.Operand -> (
+    Array(Ty.Type),
+    Array(Ir.Instruction),
+    usize
+) {
+    (at, (ts, ops, prev), next) => {
+        sig := Ty.function([parts(), Ty.Name("Text")], parts());
+        call := Ir.Direct(Ir.Callee("Array.append", sig, Ir.Ordinary));
+        inst := Ir.Instruction(at, size(ts), call, [Ir.Take(prev), next], false);
+        (ts.append(parts()), ops.append(inst), size(ts))
+    },
+}
+
+builder :: Ir.Body -> Option(Ir.Body) {
+    (
+        Ir.Body(
+            at,
+            Ty.Arrow(Ty.Name("Text"), e, Ty.Arrow(item, fx, Ty.Name("Text"))),
+            2,
+            _,
+            ts,
+            bs,
+            schemes,
+            tails,
+            names
+        )
+    ) => {
+        entry := Array.get(bs, 0)?;
+        inputs := params(entry);
+        acc := Array.get(inputs, size(inputs) - 2)?;
+        ops := code(entry);
+        counts := fold(Fusion.block, Dict.empty(), bs);
+        match {
+            (
+                Ir.Return(v),
+                Some(Ir.Instruction(_, arr, Ir.Elements, pieces, _)),
+                Some(
+                    Ir.Instruction(
+                        _,
+                        dst,
+                        Ir.Direct(Ir.Callee("Text.concat", _, Ir.Ordinary)),
+                        args,
+                        _
+                    )
+                )
+            ) if (
+                size(pieces) > 1 && size(args) == 1 && reg(v) == dst && single(counts, acc) && single(
+                    counts,
+                    arr
+                ) && single(counts, dst)
+            ) => {
+                first := Array.get(pieces, 0)?;
+                source := Array.get(args, 0)?;
+                match {
+                    (true) => {
+                        regs := Array.replace(ts, acc, parts())?;
+                        prefix := Array.take(size(ops) - 2, ops);
+                        (after, steps, last) := fold(
+                            appendPart(at),
+                            (regs, prefix, acc),
+                            Array.drop(1, pieces)
+                        );
+                        sig := Ty.Arrow(parts(), e, Ty.Arrow(item, fx, parts()));
+                        block := Ir.Block(inputs, [], steps, Ir.Return(Ir.Take(last)));
+                        Some(
+                            Ir.Body(
+                                at,
+                                sig,
+                                2,
+                                parts(),
+                                after,
+                                Array.replace(bs, 0, block)?,
+                                schemes,
+                                tails,
+                                names
+                            )
+                        )
+                    },
+                    (false) => None,
+                }(reg(first) == acc && reg(source) == arr)
+            },
+            (_, _, _) => None,
+        }(Ir.end(entry), Array.get(ops, size(ops) - 2), Array.get(ops, size(ops) - 1))
+    },
+    (_) => None,
+}
+
+foldType :: Ty.Type -> Ty.Type -> Option(Ty.Type) {
+    (cb, Ty.Arrow(_, e, Ty.Arrow(_, f, Ty.Arrow(xs, g, Ty.Name("Text"))))) => Some(
+        Ty.Arrow(cb, e, Ty.Arrow(parts(), f, Ty.Arrow(xs, g, parts())))
+    ),
+    (cb, Ty.Arrow(_, e, Ty.Arrow(_, f, Ty.Arrow(lo, g, Ty.Arrow(hi, h, Ty.Name("Text")))))) => Some(
+        Ty.Arrow(cb, e, Ty.Arrow(parts(), f, Ty.Arrow(lo, g, Ty.Arrow(hi, h, parts()))))
+    ),
+    (_, _) => None,
+}
+
+Change :: union {
+    Change(Text, Ir.Body, Array(Ty.Type), usize, Ir.Instruction, usize, Array(Ir.Instruction))
+}
+
+plan :: Ir.Module -> Ir.Body -> Ir.Instruction -> Option(Change) {
+    (m, b, Ir.Instruction(at, dst, Ir.Direct(Ir.Callee(key, sig, Ir.Ordinary)), args, unused)) if (
+        (key == "fold" || key == "#fold.range") && ty(b, dst) == Ty.Name("Text")
+    ) => {
+        callback := Array.get(args, 0)?;
+        initial := Array.get(args, 1)?;
+        r := reg(callback);
+        counts := fold(Fusion.block, Dict.empty(), Ir.blocks(b));
+        match {
+            (Some((pos, name, fields))) if (single(counts, r)) => {
+                child := builder(Dict.get(bodies(m), name)?)?;
+                worker := Text.concat([name, "$pieces"]);
+                cb := Ir.signature(child);
+                newSig := foldType(cb, sig)?;
+                regs := Array.replace(types(b), r, cb)?;
+                base := size(regs);
+                make := Ir.Instruction(pos, r, Ir.Closure(worker), fields, false);
+                seed := Ir.Instruction(at, base, Ir.Elements, [initial], false);
+                run := Ir.Direct(Ir.Callee(key, newSig, Ir.Ordinary));
+                operands := Array.replace(args, 1, Ir.Take(base))?;
+                loop := Ir.Instruction(at, base + 1, run, operands, false);
+                join := Ir.Callee(
+                    "Text.concat",
+                    Ty.function([parts()], Ty.Name("Text")),
+                    Ir.Ordinary
+                );
+                finish := Ir.Instruction(at, dst, Ir.Direct(join), [Ir.Take(base + 1)], unused);
+                Some(
+                    Change(
+                        worker,
+                        child,
+                        regs.append(parts()).append(parts()),
+                        r,
+                        make,
+                        dst,
+                        [seed, loop, finish]
+                    )
+                )
+            },
+            (_) => None,
+        }(
+            Array.get(
+                Array.filterMap(
+                    match {
+                        (Ir.Instruction(pos, d, Ir.Closure(name), fields, _)) if (d == r) => Some(
+                            (pos, name, fields)
+                        ),
+                        (_) => None,
+                    },
+                    TailCalls.code(b)
+                ),
+                0
+            )
+        )
+    },
+    (_, _, _) => None,
+}
+
+replace :: Change -> Ir.Block -> Ir.Block {
+    (Change(_, _, _, r, make, dst, loop), Ir.Block(xs, _, ops, end)) => {
+        next := Array.flatMap(
+            match {
+                (Ir.Instruction(_, d, _, _, _)) if (d == r) => [make],
+                (Ir.Instruction(_, d, _, _, _)) if (d == dst) => loop,
+                (inst) => [inst],
+            },
+            ops
+        );
+        Ir.Block(xs, [], next, end)
+    },
+}
+
+apply :: Text -> Ir.Module -> Ir.Instruction -> Result(Ir.Error, Ir.Module) {
+    (key, m, inst) => {
+        b := Option.toResult(Ir.Invalid(0, "missing fold owner"), Dict.get(bodies(m), key))?;
+        match {
+            (None) => Ok(m),
+            (Some(Change(name, raw, ts, r, make, dst, loop))) => {
+                child := Verify.schedule(m, raw)?;
+                next := Dict.insert(bodies(m), name, child);
+                change := Change(name, raw, ts, r, make, dst, loop);
+                updated := Ir.withTypesAndBlocks(b, ts, map(replace(change), Ir.blocks(b)));
+                checked := Verify.schedule(Ir.Module(world(m), next), updated)?;
+                Ok(Ir.Module(world(m), Dict.insert(next, key, checked)))
+            },
+        }(plan(m, b, inst))
+    },
+}
+
+owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Result(
+    Driver.Failure,
+    Ir.Module
+) {
+    (defs, m, (key, b)) => {
+        folds := filter(
+            match {
+                (Ir.Instruction(_, d, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), _, _)) => (
+                    k == "fold" || k == "#fold.range"
+                ) && ty(b, d) == Ty.Name("Text"),
+                (_) => false,
+            },
+            TailCalls.code(b)
+        );
+        Result.mapError(
+            match {
+                (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),
+            },
+            Array.tryFold(apply(key), m, folds)
+        )
+    },
+}
+
+pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs) => match {
+        (Some(sym)) if (Library.origin(Catalog.decl(sym)) == Library.Standard) => Array.tryFold(
+            owner(defs),
+            m,
+            Dict.entries(bodies(m))
+        ),
+        (_) => Ok(m),
+    }(Catalog.get(world(m), "Text.concat")),
+}

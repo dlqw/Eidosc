@@ -184,6 +184,9 @@ pub verify :: Layout.Context -> Ir.Module -> Dict.Map(Text, Typed.Definition) ->
             (_) => Array.tryMap(provider(defs, hosts, graph), groups),
         }(size(hosts))?;
         next := Array.tryFold(check(layout, defs, names), bs, groups)?;
-        Ok(Ir.Module(world, next))
+        // Check user contracts on the original graph. The worker preserves
+        // verified tail destinations and cannot introduce a new cycle.
+        result := Array.tryFold(ArrayCursor.optimize(world, defs, graph), next, groups)?;
+        Ok(Ir.Module(world, result))
     },
 }

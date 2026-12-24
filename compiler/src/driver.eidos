@@ -1,13 +1,14 @@
 // Return through all file and task scopes before the entry adapter exits.
 pub Related :: union { Related(Text, usize, usize, Text, Text) }
+
 pub Failure :: union {
     Failure(u8, Text),
-    Issue(Text, usize, usize, Text, Text, Text, Array(Related))
+    Issue(Text, usize, usize, Text, Text, Text, Array(Related), (usize, Expand.Log))
 }
 
 pub describe :: Failure -> Text {
     (Failure(_, msg)) => msg,
-    (Issue(_, _, _, _, _, rendered, _)) => rendered,
+    (Issue(_, _, _, _, _, rendered, _, _)) => rendered,
 }
 
 status :: Failure -> u8 {

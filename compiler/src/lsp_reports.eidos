@@ -42,10 +42,12 @@ end :: Array(u8) -> usize -> usize {
 related :: Editor.Documents -> Array(Project.Unit) -> Driver.Related -> Option(Text) {
     (docs, files, Driver.Related(path, at, last, msg, _)) => {
         unit := Array.find(u => Editor.file(u) == path, files)?;
-        location := Rpc.object([
-            ("uri", Text.jsonString(Editor.url(docs, path))),
-            ("range", LspText.range(Editor.doc(unit), at, last))
-        ]);
+        location := Rpc.object(
+            [
+                ("uri", Text.jsonString(Editor.url(docs, path))),
+                ("range", LspText.range(Editor.doc(unit), at, last))
+            ]
+        );
         Some(Rpc.object([("location", location), ("message", Text.jsonString(msg))]))
     },
 }
@@ -63,12 +65,12 @@ diagnostic :: Array(Text) -> LspText.Doc -> usize -> usize -> Text -> Text -> Te
             (false) => "1",
         }(startsWith("W", code));
         fields := [
-                ("range", span),
-                ("severity", severity),
-                ("source", "\"eidosc\""),
-                ("code", Text.jsonString(code)),
-                ("message", Text.jsonString(message))
-            ];
+            ("range", span),
+            ("severity", severity),
+            ("source", "\"eidosc\""),
+            ("code", Text.jsonString(code)),
+            ("message", Text.jsonString(message))
+        ];
         match (isEmpty(refs)) {
             (true) => Rpc.object(fields),
             (false) => Rpc.object(fields.append(("relatedInformation", Rpc.array(refs)))),
@@ -84,7 +86,7 @@ insert :: Dict.Map(usize, Tree.Fault) -> Tree.Fault -> Dict.Map(usize, Tree.Faul
 }
 
 limit :: Driver.Failure -> Text -> usize -> usize {
-    (Driver.Issue(file, start, last, _, _, _, _), path, i) if (file == path && start == i) => last,
+    (Driver.Issue(file, start, last, _, _, _, _, _), path, i) if (file == path && start == i) => last,
     (_, _, i) => i,
 }
 
@@ -93,7 +95,7 @@ faults :: Driver.Failure -> Reports -> Project.Unit -> Reports {
         path := Editor.file(unit);
         doc := Editor.doc(unit);
         initial := match {
-            (Driver.Issue(file, at, _, code, msg, _, _)) if (path == file) => insert(
+            (Driver.Issue(file, at, _, code, msg, _, _, _)) if (path == file) => insert(
                 Dict.empty(),
                 Tree.Fault(at, code, msg)
             ),
@@ -130,7 +132,7 @@ problem :: Reports -> Text -> Text -> Reports {
 }
 
 issue :: Editor.Documents -> bool -> Text -> Array(Project.Unit) -> Reports -> Driver.Failure -> Reports {
-    (docs, links, _, files, items, Driver.Issue(path, at, last, code, msg, _, refs)) => match {
+    (docs, links, _, files, items, Driver.Issue(path, at, last, code, msg, _, refs, _)) => match {
         (Some(unit)) => {
             notes := match (links) {
                 (true) => Array.filterMap(related(docs, files), refs),
@@ -153,7 +155,10 @@ loadError :: Text -> Text -> Reports -> Text ->{IO} Reports {
     },
 }
 
-report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (Text, Result(Text, Editor.Snapshot)) ->{IO} Reports {
+report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (
+    Text,
+    Result(Text, Editor.Snapshot)
+) ->{IO} Reports {
     (_, _, open, items, (root, Err(e))) => Array.foldLeft(loadError(root, e), items, open),
     (docs, links, _, items, (root, Ok(Editor.Snapshot(project, result)))) => {
         files := Project.files(project);
@@ -163,9 +168,13 @@ report :: Editor.Documents -> bool -> Array(Text) -> Reports -> (Text, Result(Te
                 items,
                 Warnings.collect(checked)
             ),
-            (Err(Driver.Issue(path, i, last, code, msg, rendered, refs))) if (
+            (Err(Driver.Issue(path, i, last, code, msg, rendered, refs, origin))) if (
                 code == "E001" || code == "E002" || code == "E003" || code == "E004"
-            ) => fold(faults(Driver.Issue(path, i, last, code, msg, rendered, refs)), items, files),
+            ) => fold(
+                faults(Driver.Issue(path, i, last, code, msg, rendered, refs, origin)),
+                items,
+                files
+            ),
             (Err(error)) => issue(docs, links, root, files, items, error),
         }(result)
     },

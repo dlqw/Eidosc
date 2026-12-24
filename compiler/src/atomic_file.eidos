@@ -16,6 +16,23 @@ pub reserve :: Location.Root -> usize ->{IO} Result(Text, Text) {
     },
 }
 
+// Keep compiler probes and redirected child output out of the user's project.
+pub scratch :: () ->{IO} Result(Text, Text) {
+    () => {
+        here := Location.current()?;
+        (name, fallback) := match (here) {
+            (Location.Root(Path.Windows, _)) => ("TEMP", Location.path(here)),
+            (_) => ("TMPDIR", "/tmp"),
+        };
+        configured := Result.mapError(show, Env.lookup(name))?;
+        folder := match (configured) {
+            (Some(path)) if (path != "") => path,
+            (_) => fallback,
+        };
+        reserve(Location.child(here, folder)?, 8)
+    },
+}
+
 pub mkdir :: Location.Root ->{IO} Result(Text, ()) {
     (Location.Root(style, path)) => match {
         (Ok(_)) => Ok(()),

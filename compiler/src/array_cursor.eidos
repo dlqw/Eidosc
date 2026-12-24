@@ -1,0 +1,240 @@
+use Ir.{reg, types};
+use Items.concat;
+
+// A cursor is internal to one recursive definition. Its entry point keeps
+// the public signature and starts the worker at index zero. The worker sees
+// the original immutable array, so neither shared inputs nor captures change.
+Plan :: union { Plan(Text, Text, Ty.Type, usize, usize, usize, Dict.Map(usize, usize)) }
+
+eligible :: usize -> Tree.Node -> bool {
+    (i, branch) => match (Tree.parts(Kind.child(branch, 0)).at(i)) {
+        (Some(Tree.Node(Tree.ArrayPattern, _, _, "..", xs))) => size(xs) > 1,
+        (Some(Tree.Node(Tree.ArrayPattern, _, _, _, _))) => true,
+        (Some(Tree.Node(Tree.Bind, _, _, "_", _))) => true,
+        (_) => false,
+    },
+}
+
+suffix :: usize -> Dict.Map(usize, usize) -> Ir.Instruction -> Dict.Map(usize, usize) {
+    (source, m, Ir.Instruction(_, dst, Ir.Direct(Ir.Callee("Array.drop", _, Ir.Ordinary)), args, _)) if (
+        size(args) == 2 && Option.map(reg, args.at(1)) == Some(source)
+    ) => Dict.insert(m, dst, reg(args.at(0) orelse Ir.Take(0))),
+    (_, m, _) => m,
+}
+
+// Require a single use in the same argument position. A captured, returned
+// or shared suffix needs a real array. Partial recursion keeps the old ABI.
+plan :: Text -> Ir.Body -> usize -> Option(Plan) {
+    (key, body, i) => {
+        source := Ir.params(Ir.block(body, 0)).at(i)?;
+        code := TailCalls.code(body);
+        tails := fold(suffix(source), Dict.empty(), code);
+        calls := filter(inst => TailCalls.target(inst) == Some(key), code);
+        uses := fold(Fusion.block, Dict.empty(), Ir.blocks(body));
+        inputs := Array.filterMap(
+            match {
+                (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(_, _, Ir.Ordinary)), args, _)) if (
+                    size(args) == Ir.arity(body)
+                ) => Option.map(reg, args.at(i)),
+                (_) => None,
+            },
+            calls
+        );
+        unique := Array.all(r => Dict.contains(tails, r) && Dict.get(uses, r) == Some(1), inputs);
+        match (
+            isEmpty(inputs) == false && unique && size(inputs) == size(calls) && size(inputs) == Dict.size(
+                tails
+            )
+        ) {
+            (false) => None,
+            (true) => {
+                name := Text.concat([key, "$lambdaCursor"]);
+                sig := Ty.Arrow(Ty.Name("usize"), Ty.pure(), Ir.signature(body));
+                Some(Plan(key, name, sig, i, source, size(types(body)), tails))
+            },
+        }
+    },
+}
+
+// Destructure emits a literal immediately before each length test or read.
+// Shift that literal, retaining its original destination. The shifted width
+// that passed the lower-bound test is also the next recursive offset.
+shift :: usize -> usize -> Ir.Instruction -> bool {
+    (source, location, Ir.Instruction(pos, _, Ir.Direct(Ir.Callee(name, _, Ir.Ordinary)), args, _)) => pos == location && (
+        name == "Array.size" || name == "Array.get"
+    ) && Option.map(reg, args.at(0)) == Some(source),
+    (_, _, _) => false,
+}
+
+// For a single-item prefix, compare the current position directly
+// with the length. This also proves the following Array.get is in
+// bounds, without asking LLVM to assume unsigned addition never wraps.
+unitPrefix :: usize -> Array(Ir.Instruction) -> usize -> Array(Ir.Operand) -> bool {
+    (source, ops, i, args) if (i >= 2) => match (ops.at(i - 2), ops.at(i - 1)) {
+        (Some(Ir.Instruction(pos, width, Ir.Literal("1"), _, _)),
+         Some(Ir.Instruction(loc, n, Ir.Direct(Ir.Callee("Array.size", _, Ir.Ordinary)), vs, _))) =>
+            pos == loc && Option.map(reg, vs.at(0)) == Some(source) &&
+            Option.map(reg, args.at(0)) == Some(n) && Option.map(reg, args.at(1)) == Some(width),
+        (_, _) => false,
+    },
+    (_, _, _, _) => false,
+}
+
+step :: Plan -> Array(Ir.Instruction) -> (Array(Ty.Type), Array(Ir.Instruction)) -> (
+    usize,
+    Ir.Instruction
+) -> (Array(Ty.Type), Array(Ir.Instruction)) {
+    (Plan(_, _, _, _, _, _, tails), _, state, (_, Ir.Instruction(_, dst, _, _, _))) if (
+        Dict.contains(tails, dst)
+    ) => state,
+    (
+        Plan(_, _, _, _, source, offset, _),
+        code,
+        (ts, out),
+        (i, Ir.Instruction(location, dst, Ir.Literal(n), _, _))
+    ) if (Option.map(shift(source, location), code.at(i + 1)) == Some(true)) => {
+        tmp := size(ts);
+        literal := Ir.Instruction(location, tmp, Ir.Literal(n), [], false);
+        index := Ir.Instruction(
+            location,
+            dst,
+            Ir.Binary("+"),
+            [Ir.Take(offset), Ir.Take(tmp)],
+            false
+        );
+        (ts.append(Ty.Name("usize")), out.append(literal).append(index))
+    },
+    (Plan(_, _, _, _, source, offset, _), ops, (ts, out),
+     (i, Ir.Instruction(pos, dst, Ir.Binary(">="), args, u))) if (unitPrefix(source, ops, i, args)) => {
+        length := args.at(0) orelse Ir.Take(0);
+        test := Ir.Instruction(pos, dst, Ir.Binary(">"), [length, Ir.Take(offset)], u);
+        (ts, out.append(test))
+    },
+    (
+        Plan(key, name, sig, slot, source, _, tails),
+        _,
+        (ts, out),
+        (_, Ir.Instruction(location, dst, Ir.Direct(Ir.Callee(k, _, _)), args, u))
+    ) if (k == key) => {
+        r := reg(args.at(slot) orelse Ir.Take(0));
+        next := Dict.get(tails, r) orelse 0;
+        inputs := map(
+            fn(x) {
+                match (reg(x) == r) {
+                    (true) => Ir.Take(source),
+                    (false) => x,
+                }
+            },
+            args
+        );
+        call := Ir.Instruction(
+            location,
+            dst,
+            Ir.Invoke(name, sig),
+            concat([Ir.Take(next)], inputs),
+            u
+        );
+        (ts, out.append(call))
+    },
+    (_, _, (ts, out), (_, inst)) => (ts, out.append(inst)),
+}
+
+rewrite :: Plan -> (Array(Ty.Type), Array(Ir.Block)) -> (usize, Ir.Block) -> (
+    Array(Ty.Type),
+    Array(Ir.Block)
+) {
+    (p, (ts, bs), (i, Ir.Block(params, drops, code, end))) => {
+        (next, instructions) := fold(step(p, code), (ts, []), Items.indexed(code));
+        added := match (p) {
+            (Plan(_, _, _, _, _, offset, _)) if (i == 0) => concat([offset], params),
+            (_) => params,
+        };
+        (next, bs.append(Ir.Block(added, drops, instructions, end)))
+    },
+}
+
+worker :: Plan -> Ir.Body -> Ir.Body {
+    (
+        Plan(key, name, sig, slot, source, offset, tails),
+        Ir.Body(location, _, n, out, ts, bs, schemes, jumps, bindings)
+    ) => {
+        p := Plan(key, name, sig, slot, source, offset, tails);
+        (after, blocks) := fold(rewrite(p), (ts.append(Ty.Name("usize")), []), Items.indexed(bs));
+        kept := filter(
+            match {
+                (Ir.Binding(_, _, r, _, _)) => Dict.contains(tails, r) == false,
+            },
+            bindings
+        );
+        Ir.Body(location, sig, n + 1, out, after, blocks, schemes, jumps, kept)
+    },
+}
+
+wrapper :: Plan -> Ir.Body -> Ir.Body {
+    (Plan(_, name, sig, _, _, _, _), b) => {
+        location := Ir.start(b);
+        (params, out, _) := Ty.split(Ir.signature(b), Ir.arity(b));
+        (s, args) := Emit.parameters(Emit.empty(), params);
+        (first, zero) := Emit.op(s, location, Ty.Name("usize"), Ir.Literal("0"), []);
+        (last, result) := Emit.op(first, location, out, Ir.Invoke(name, sig), concat([zero], args));
+        Emit.body(
+            Emit.end(last, Ir.Return(Ir.Take(result))),
+            location,
+            Ir.signature(b),
+            Ir.arity(b),
+            out
+        )
+    },
+}
+
+lower :: Ir.Module -> Text -> Tree.Node -> Ir.Body -> Result(Ir.Error, Dict.Map(Text, Ir.Body)) {
+    (m, key, node, body) => {
+        params := Ir.params(Ir.block(body, 0));
+        arms := Catalog.branches(node);
+        candidates := filter(i => Array.all(eligible(i), arms), Items.indices(params));
+        plans := Array.filterMap(plan(key, body), candidates);
+        match (plans.at(0)) {
+            (None) => Ok(Ir.bodies(m)),
+            (Some(p)) => {
+                name := Text.concat([key, "$lambdaCursor"]);
+                raw := worker(p, body);
+                world := Ir.world(m);
+                checked := Verify.schedule(
+                    Ir.Module(world, Dict.insert(Ir.bodies(m), name, raw)),
+                    raw
+                )?;
+                table := Dict.insert(Ir.bodies(m), name, checked);
+                entry := Verify.schedule(Ir.Module(world, table), wrapper(p, body))?;
+                Ok(Dict.insert(table, key, entry))
+            },
+        }
+    },
+}
+
+// Restrict the transformation to isolated self recursion. Mutual recursion
+// needs a common calling convention across the entire component.
+pub optimize :: Catalog.World -> Dict.Map(Text, Typed.Definition) -> Dict.Map(Text, Array(Text)) -> Dict.Map(
+    Text,
+    Ir.Body
+) -> Array(Text) -> Result(Driver.Failure, Dict.Map(Text, Ir.Body)) {
+    (world, defs, graph, bs, group) if (size(group) == 1) => {
+        key := group.at(0) orelse "";
+        match {
+            (Some(d), Some(b)) if (
+                contains(key, Dict.get(graph, key) orelse []) && Tree.form(Typed.node(d)) == Tree.Function && size(
+                    Ir.params(Ir.block(b, 0))
+                ) == Ir.arity(b) && Array.any(
+                    r => Ty.root(Ir.ty(b, r)) == "Array",
+                    Ir.params(Ir.block(b, 0))
+                )
+            ) => Result.mapError(
+                match {
+                    (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),
+                },
+                lower(Ir.Module(world, bs), key, Typed.node(d), b)
+            ),
+            (_, _) => Ok(bs),
+        }(Dict.get(defs, key), Dict.get(bs, key))
+    },
+    (_, _, _, bs, _) => Ok(bs),
+}

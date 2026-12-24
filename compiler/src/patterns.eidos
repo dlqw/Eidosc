@@ -86,6 +86,21 @@ introduce :: (Env, Tree.Node, Ty.Type) -> Result(Driver.Failure, Env) {
             (form) => {
                 (next, fields) := match {
                     (Tree.TuplePattern) => tuple(scope, node, state, t),
+                    (Tree.ArrayPattern) => {
+                        (fresh, element) := Typing.fresh(state);
+                        array := Ty.applied("Array", [element]);
+                        checked := unify(scope, node, fresh, t, array)?;
+                        ts := Array.mapIndexed(
+                            fn(i, _) {
+                                match (value(node) == ".." && i + 1 == size(parts(node))) {
+                                    (true) => array,
+                                    (false) => element,
+                                }
+                            },
+                            parts(node)
+                        );
+                        Ok((checked, ts))
+                    },
                     (_) => constructor(scope, node, state, t),
                 }(form)?;
                 tryFold2(introduce, Env(scope, next, seen), parts(node), fields)
@@ -154,6 +169,7 @@ Case :: union { Case(Tree.Node, Array(Ty.Type)) }
 wild :: () => Tree.Node(Tree.Bind, 0, 0, "_", []);
 
 any :: Tree.Node -> bool {
+    (p) if (Tree.form(p) == Tree.ArrayPattern) => value(p) == ".." && size(parts(p)) == 1,
     (p) if (Tree.form(p) == Tree.Alternatives) => {
         alts := parts(p);
         Array.any(any, alts) || (
@@ -167,6 +183,13 @@ any :: Tree.Node -> bool {
 }
 
 cases :: Catalog.World -> Ty.Type -> Tree.Node -> Array(Case) {
+    (_, Ty.Apply(Ty.Name("Array"), element), _) => [
+        Case(Tree.Node(Tree.ArrayPattern, 0, 0, "[]", []), []),
+        Case(
+            Tree.Node(Tree.ArrayPattern, 0, 0, "cons", []),
+            [element, Ty.applied("Array", [element])]
+        )
+    ],
     (_, _, query) if (Tree.form(query) == Tree.PatternLiteral) => [Case(query, [])],
     (_, Ty.Tuple(xs), _) => [Case(Tree.Node(Tree.TuplePattern, 0, 0, "", []), xs)],
     (_, Ty.Name("bool"), _) => map(
@@ -200,6 +223,16 @@ specialize :: Case -> Array(Tree.Node) -> Option(Array(Tree.Node)) {
         tail := drop(1, row);
         match {
             (_) if (any(first)) => Some(Items.concat(map(_ => wild(), fields), tail)),
+            (_) if (Tree.form(head) == Tree.ArrayPattern && Tree.form(first) == Tree.ArrayPattern) => match (
+                value(head),
+                parts(first).at(0)
+            ) {
+                ("[]", None) => Some(tail),
+                ("cons", Some(item)) => Some(
+                    Items.concat([item, Quotes.children(first, drop(1, parts(first)))], tail)
+                ),
+                (_, _) => None,
+            },
             (_) if (Tree.form(first) == Tree.form(head) && value(first) == value(head)) => Some(
                 Items.concat(parts(first), tail)
             ),
@@ -292,8 +325,23 @@ row :: Catalog.World -> Array(Ty.Type) -> (Array(Array(Tree.Node)), Array(Tree.N
     },
 }
 
+arrayText :: Tree.Node -> Array(Text) {
+    (Tree.Node(Tree.ArrayPattern, _, _, "cons", xs)) => Items.concat(
+        [render(xs.at(0) orelse wild())],
+        arrayText(xs.at(1) orelse wild())
+    ),
+    (Tree.Node(Tree.ArrayPattern, _, _, "..", xs)) => map(render, take(size(xs) - 1, xs)).append(
+        ".."
+    ),
+    (Tree.Node(Tree.ArrayPattern, _, _, _, xs)) => map(render, xs),
+    (_) => [".."],
+}
+
 render :: Tree.Node -> Text {
     (node) if (any(node)) => "_",
+    (node) if (Tree.form(node) == Tree.ArrayPattern) => Text.concat(
+        ["[", Text.join(", ", arrayText(node)), "]"]
+    ),
     (node) if (isEmpty(parts(node)) && Tree.form(node) != Tree.TuplePattern) => value(node),
     (node) => Text.concat([value(node), "(", Text.join(", ", map(render, parts(node))), ")"]),
 }

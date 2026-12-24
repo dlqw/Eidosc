@@ -46,7 +46,7 @@ pub graph :: Context -> usize -> Ty.Type -> Result(Ir.Error, Ty.Type) {
 
 pub tag :: Context -> usize -> Ty.Type -> Text -> Result(Ir.Error, usize) {
     (ctx, at, t, key) => {
-        d := Option.toResult(Ir.Invalid(at, "unknown union"), Catalog.data(world(ctx), root(t)))?;
+        d := Option.toResult(Ir.Invalid(at, Text.concat(["unknown union ", Ty.render(t), " for variant ", key])), Catalog.data(world(ctx), root(t)))?;
         names := map(v => Project.qualify(Library.moduleName(d), Tree.value(v)), Layout.variants(d));
         Option.toResult(
             Ir.Invalid(at, Text.concat(["unknown variant ", key])),

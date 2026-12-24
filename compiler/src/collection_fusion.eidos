@@ -1,0 +1,146 @@
+use Ir.{bodies, code, reg, ty, world};
+
+// Limit rewrites to standard definitions and single-use producers in
+// the consumer's block. Recompute ownership after changing operands.
+pub standard :: Ir.Module -> Text -> bool {
+    (m, key) => match {
+        (Some(sym)) => Library.origin(Catalog.decl(sym)) == Library.Standard,
+        (_) => false,
+    }(Catalog.get(world(m), key)),
+}
+
+listType :: Ty.Type -> Ty.Type -> Option(Ty.Type) {
+    (Ty.Arrow(cb, a, Ty.Arrow(s, b, Ty.Arrow(_, c, out))), array) => Some(
+        Ty.Arrow(cb, a, Ty.Arrow(s, b, Ty.Arrow(array, c, out)))
+    ),
+    (_, _) => None,
+}
+
+Change :: union { Edit(Array(usize), usize, Array(Ir.Instruction)) }
+
+producer :: Dict.Map(usize, Ir.Instruction) -> Dict.Map(usize, usize) -> Ir.Operand -> Option(Ir.Instruction) {
+    (ops, counts, v) if (Dict.get(counts, reg(v)) == Some(1)) => Dict.get(ops, reg(v)),
+    (_, _, _) => None,
+}
+
+// The state must flow unchanged into a single, unconditional insertion.
+// Conditional builders and callbacks that inspect the map keep the normal
+// allocation policy. A private library helper bounds speculative capacity.
+inserts :: Ir.Body -> bool {
+    (child) => {
+        entry := Ir.block(child, 0);
+        ps := Ir.params(entry);
+        ops := code(entry);
+        uses := fold(Fusion.block, Dict.empty(), Ir.blocks(child));
+        match (Ir.end(entry), Array.get(ops, size(ops) - 1), Array.get(ps, 0)) {
+            (Ir.Return(out), Some(Ir.Instruction(_, d, Ir.Direct(Ir.Callee("HashMap.tryInsert", _, Ir.Ordinary)), args, _)), Some(state)) =>
+                size(ps) == 2 && reg(out) == d && Dict.get(uses, state) == Some(1) &&
+                Option.map(reg, Array.get(args, 0)) == Some(state),
+            (_, _, _) => false,
+        }
+    },
+}
+
+plan :: Ir.Module -> Ir.Body -> Dict.Map(usize, usize) -> Dict.Map(usize, Ir.Instruction) -> Ir.Instruction -> Option(Change) {
+    (m, b, counts, ops, Ir.Instruction(at, d, Ir.Direct(Ir.Callee("List.foldLeft", sig, Ir.Ordinary)), args, u)) if (
+        size(args) == 3 && standard(m, "List.fromArray") && standard(m, "List.foldLeft")
+    ) => {
+        xs := Array.get(args, 2)?;
+        match {
+            (Ir.Instruction(_, r, Ir.Direct(Ir.Callee("List.fromArray", _, Ir.Ordinary)), vs, _)) => {
+                array := Array.get(vs, 0)?;
+                f := Ir.Callee("fold", listType(sig, ty(b, reg(array)))?, Ir.Ordinary);
+                next := Array.replace(args, 2, array)?;
+                Some(Edit([r], d, [Ir.Instruction(at, d, Ir.Direct(f), next, u)]))
+            },
+            (_) => None,
+        }(producer(ops, counts, xs)?)
+    },
+    (m, b, counts, ops, Ir.Instruction(at, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), args, u)) if (
+        size(args) == 3 && standard(m, "Queue.empty") && standard(m, "Queue.enqueue") &&
+        standard(m, "Queue.fromArray") && Dict.contains(bodies(m), "Queue.fromArray")
+    ) => {
+        cb := producer(ops, counts, Array.get(args, 0)?)?;
+        init := producer(ops, counts, Array.get(args, 1)?)?;
+        xs := Array.get(args, 2)?;
+        match {
+            (Ir.Instruction(_, f, Ir.Partial(Ir.Callee("Queue.enqueue", _, Ir.Ordinary)), fields, _),
+             Ir.Instruction(_, z, Ir.Direct(Ir.Callee("Queue.empty", _, Ir.Ordinary)), _, _)) if (isEmpty(fields)) => {
+                sig := Ty.function([ty(b, reg(xs))], ty(b, d));
+                call := Ir.Direct(Ir.Callee("Queue.fromArray", sig, Ir.Ordinary));
+                Some(Edit([f, z], d, [Ir.Instruction(at, d, call, [xs], u)]))
+            },
+            (_, _) => None,
+        }(cb, init)
+    },
+    (m, b, counts, ops, Ir.Instruction(at, d, Ir.Direct(Ir.Callee("Array.tryFold", sig, Ir.Ordinary)), args, u)) if (
+        size(args) == 3 && standard(m, "HashMap.empty") && standard(m, "HashMap.tryInsert") &&
+        standard(m, "HashMap.emptyFor") && standard(m, "Array.tryFold") && Dict.contains(bodies(m), "HashMap.emptyFor")
+    ) => {
+        cb := producer(ops, counts, Array.get(args, 0)?)?;
+        init := producer(ops, counts, Array.get(args, 1)?)?;
+        xs := Array.get(args, 2)?;
+        match (cb, init) {
+            (Ir.Instruction(_, _, Ir.Closure(child), fields, _),
+             Ir.Instruction(pos, z, Ir.Direct(Ir.Callee("HashMap.empty", _, Ir.Ordinary)), _, _)) if (
+                isEmpty(fields) && Option.map(inserts, Dict.get(bodies(m), child)) == Some(true)
+            ) => {
+                prepare := Ty.function([ty(b, reg(xs))], ty(b, z));
+                call := Ir.Direct(Ir.Callee("HashMap.emptyFor", prepare, Ir.Ordinary));
+                seed := Ir.Instruction(pos, z, call, [xs], false);
+                loop := Ir.Instruction(at, d, Ir.Direct(Ir.Callee("Array.tryFold", sig, Ir.Ordinary)), args, u);
+                Some(Edit([z], d, [seed, loop]))
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _, _, _, _) => None,
+}
+
+candidate :: Ir.Instruction -> bool {
+    (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), _, _)) =>
+        k == "Queue.empty" || k == "List.fromArray" || k == "HashMap.empty",
+    (_) => false,
+}
+
+rewrite :: Ir.Module -> Ir.Body -> Dict.Map(usize, usize) -> Ir.Block -> (bool, Ir.Block) {
+    (m, b, counts, Ir.Block(ps, drops, ops, end)) if (Array.any(candidate, ops)) => {
+        index := fold(match {
+            (out, Ir.Instruction(at, d, op, args, u)) =>
+                Dict.insert(out, d, Ir.Instruction(at, d, op, args, u)),
+        }, Dict.empty(), ops);
+        edits := Array.filterMap(plan(m, b, counts, index), ops);
+        (removed, replacements) := fold(match {
+            ((xs, ys), Edit(ids, d, inst)) => (fold(Set.insert, xs, ids), Dict.insert(ys, d, inst)),
+        }, (Set.empty(), Dict.empty()), edits);
+        next := Array.flatMap(match {
+            (Ir.Instruction(_, r, _, _, _)) if (Set.contains(removed, r)) => [],
+            (Ir.Instruction(at, r, op, args, u)) =>
+                Dict.get(replacements, r) orelse [Ir.Instruction(at, r, op, args, u)],
+        }, ops);
+        (isEmpty(edits) == false, Ir.Block(ps, drops, next, end))
+    },
+    (_, _, _, block) => (false, block),
+}
+
+owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Result(Driver.Failure, Ir.Module) {
+    (defs, m, (key, b)) if (Array.any(candidate, TailCalls.code(b))) => {
+        counts := fold(Fusion.block, Dict.empty(), Ir.blocks(b));
+        changes := map(rewrite(m, b, counts), Ir.blocks(b));
+        match {
+            (false) => Ok(m),
+            (true) => {
+                blocks := map(match { ((_, block)) => block }, changes);
+                next := Result.mapError(match {
+                    (Ir.Invalid(at, message)) => TailCalls.fail(defs, key, at, "E610", message),
+                }, Verify.schedule(m, Ir.replace(b, blocks)))?;
+                Ok(Ir.Module(world(m), Dict.insert(bodies(m), key, next)))
+            },
+        }(Array.any(match { ((changed, _)) => changed }, changes))
+    },
+    (_, m, _) => Ok(m),
+}
+
+pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs) => Array.tryFold(owner(defs), m, Dict.entries(bodies(m))),
+}

@@ -1,0 +1,1073 @@
+use Ir.{bodies, blocks, code, params, reg, ty, types, world};
+use CollectionFusion.standard;
+
+// A new worker is local to a certified call site. Keep the source
+// closure intact in case another specialization uses it elsewhere.
+Edit :: union { Edit(Array((Text, Ir.Body)), Array(Ty.Type), Array(usize), Array(Ir.Instruction)) }
+
+Site :: union { Site(Ir.Module, Ir.Body, Dict.Map(usize, usize), Array(Ir.Instruction)) }
+
+single :: Dict.Map(usize, usize) -> usize -> bool {
+    (counts, r) => Dict.get(counts, r) == Some(1),
+}
+
+producer :: Site -> Ir.Operand -> Option(Ir.Instruction) {
+    (Site(_, _, counts, ops), v) if (single(counts, reg(v))) => Array.find(
+        match {
+            (Ir.Instruction(_, d, _, _, _)) => d == reg(v),
+        },
+        ops
+    ),
+    (_, _) => None,
+}
+
+first :: Array(Ir.Operand) -> usize -> bool {
+    (args, r) => Option.map(reg, Array.get(args, 0)) == Some(r),
+}
+
+entry :: Ir.Body -> Ty.Type -> Option(Ir.Body) {
+    (Ir.Body(at, _, 2, _, ts, bs, schemes, tails, names), pair) => {
+        start := Array.get(bs, 0)?;
+        ps := params(start);
+        state := Array.get(ps, 0)?;
+        x := Array.get(ps, 1)?;
+        ops := code(start);
+        counts := fold(Fusion.block, Dict.empty(), bs);
+        match (Ir.end(start), Array.get(ops, size(ops) - 1)) {
+            (
+                Ir.Return(v),
+                Some(
+                    Ir.Instruction(
+                        pos,
+                        d,
+                        Ir.Direct(Ir.Callee("Dict.insert", _, Ir.Ordinary)),
+                        args,
+                        _
+                    )
+                )
+            ) if (size(ps) == 2 && reg(v) == d && single(counts, state) && first(args, state)) => {
+                make := Ir.Instruction(pos, d, Ir.Tuple, Array.drop(1, args), false);
+                next := Ir.Block([x], [], Array.replace(ops, size(ops) - 1, make)?, Ir.Return(v));
+                sig := Ty.function([Array.get(ts, x)?], pair);
+                Some(
+                    Ir.Body(
+                        at,
+                        sig,
+                        1,
+                        pair,
+                        Array.replace(ts, d, pair)?,
+                        Array.replace(bs, 0, next)?,
+                        schemes,
+                        tails,
+                        names
+                    )
+                )
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+read :: usize -> Ty.Type -> Ir.Instruction -> Option(Ir.Instruction) {
+    (
+        r,
+        index,
+        Ir.Instruction(
+            at,
+            d,
+            Ir.Direct(Ir.Callee("Dict.get", Ty.Arrow(_, e, rest), Ir.Ordinary)),
+            args,
+            u
+        )
+    ) if (first(args, r)) => {
+        op := Ir.Direct(Ir.Callee("Dict.readLookup", Ty.Arrow(index, e, rest), Ir.Ordinary));
+        Some(Ir.Instruction(at, d, op, args, u))
+    },
+    (_, _, _) => None,
+}
+
+// No iteration, equality, insertion, return or alias may observe a
+// different tree. Count uses across all blocks, including edge operands.
+reader :: Ir.Body -> Ty.Type -> Option(Ir.Body) {
+    (body, index) => {
+        ps := params(Ir.block(body, 0));
+        r := Array.get(ps, 0)?;
+        counts := fold(Fusion.block, Dict.empty(), blocks(body));
+        reads := Array.filterMap(read(r, index), TailCalls.code(body));
+        match (size(ps) == Ir.arity(body) + 1 && Dict.get(counts, r) == Some(size(reads))) {
+            (true) => {
+                ts := Array.replace(types(body), r, index)?;
+                bs := map(
+                    match {
+                        (Ir.Block(inputs, _, ops, end)) => Ir.Block(
+                            inputs,
+                            [],
+                            map(inst => read(r, index, inst) orelse inst, ops),
+                            end
+                        ),
+                    },
+                    blocks(body)
+                );
+                Some(Ir.withTypesAndBlocks(body, ts, bs))
+            },
+            (false) => None,
+        }
+    },
+}
+
+ordered :: Site -> Ir.Instruction -> Option(Edit) {
+    (
+        Site(m, b, counts, ops),
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), args, u)
+    ) if (
+        Ty.root(ty(b, d)) == "Dict.Map" && single(counts, d) && Array.all(
+            standard(m),
+            ["Dict.empty", "Dict.insert", "Dict.get", "Dict.buildLookup", "Dict.readLookup"]
+        ) && Dict.contains(bodies(m), "Dict.buildLookup") && Dict.contains(
+            bodies(m),
+            "Dict.readLookup"
+        )
+    ) => {
+        site := Site(m, b, counts, ops);
+        cb := producer(site, Array.get(args, 0)?)?;
+        seed := producer(site, Array.get(args, 1)?)?;
+        xs := Array.get(args, 2)?;
+        client := Array.find(
+            match {
+                (Ir.Instruction(_, _, Ir.Closure(_), fields, _)) => size(fields) == 1 && first(
+                    fields,
+                    d
+                ),
+                (_) => false,
+            },
+            ops
+        )?;
+        kv := Ty.arguments(ty(b, d));
+        k := Array.get(kv, 0)?;
+        match (cb, seed, client) {
+            (
+                Ir.Instruction(pos, f, Ir.Closure(build), env, _),
+                Ir.Instruction(_, z, Ir.Direct(Ir.Callee("Dict.empty", _, Ir.Ordinary)), _, _),
+                Ir.Instruction(loc, g, Ir.Closure(useMap), fields, unused)
+            ) if (
+                isEmpty(env) && Constraints.integer(k) && Integers.width(k) > 0 && ty(b, f) == Ty.function(
+                    [ty(b, d), Array.get(Ty.arguments(ty(b, reg(xs))), 0) orelse Ty.Hole],
+                    ty(b, d)
+                )
+            ) => {
+                pair := Ty.Tuple(kv);
+                index := Ty.Tuple(
+                    [Ty.applied("Array", [pair]), Ty.applied("Array", [Ty.Name("usize")])]
+                );
+                write := entry(Dict.get(bodies(m), build)?, pair)?;
+                query := reader(Dict.get(bodies(m), useMap)?, index)?;
+                writer := Text.concat([build, "$entry"]);
+                consumer := Text.concat([useMap, "$index"]);
+                sig := Ty.function([Ir.signature(write), ty(b, reg(xs))], index);
+                ts := Array.replace(Array.replace(types(b), f, Ir.signature(write))?, d, index)?;
+                Some(
+                    Edit(
+                        [(writer, write), (consumer, query)],
+                        ts,
+                        [z],
+                        [
+                            Ir.Instruction(pos, f, Ir.Closure(writer), [], false),
+                            Ir.Instruction(
+                                at,
+                                d,
+                                Ir.Direct(Ir.Callee("Dict.buildLookup", sig, Ir.Ordinary)),
+                                [Ir.Take(f), xs],
+                                u
+                            ),
+                            Ir.Instruction(loc, g, Ir.Closure(consumer), fields, unused)
+                        ]
+                    )
+                )
+            },
+            (_, _, _) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+// Interleaving a user reduction with the producer is unsafe in general.
+// Accept only total, built-in integer operations, with both inputs used
+// exactly once. In particular division and user calls are excluded.
+reducer :: Ty.Type -> Ir.Body -> Option(Text) {
+    (t, body) if (Constraints.integer(t) && Ir.signature(body) == Ty.function([t, t], t)) => {
+        start := Ir.block(body, 0);
+        ps := params(start);
+        a := Array.get(ps, 0)?;
+        b := Array.get(ps, 1)?;
+        match (Ir.end(start), Array.get(code(start), 0)) {
+            (Ir.Return(out), Some(Ir.Instruction(_, d, Ir.Binary(op), args, _))) if (
+                size(ps) == 2 && size(code(start)) == 1 && d == reg(out) && first(args, a) && Option.map(
+                    reg,
+                    Array.get(args, 1)
+                ) == Some(b) && (op == "+" || op == "-" || op == "*")
+            ) => Some(op),
+            (_, _) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+returning :: usize -> Ir.Block -> bool {
+    (s, Ir.Block(_, _, _, Ir.Return(v))) => reg(v) == s,
+    (_, _) => false,
+}
+
+appendEnd :: usize -> Dict.Map(usize, usize) -> Ir.Block -> Option(usize) {
+    (s, counts, Ir.Block(_, _, ops, Ir.Return(v))) => match {
+        (Some(Ir.Instruction(_, d, Ir.Direct(Ir.Callee("Array.append", _, Ir.Ordinary)), args, _))) if (
+            reg(v) == d && single(counts, d) && first(args, s)
+        ) => Some(d),
+        (_) => None,
+    }(Array.get(ops, size(ops) - 1)),
+    (_, _, _) => None,
+}
+
+reduce :: Ty.Type -> Text -> Ir.Body -> Option(Ir.Body) {
+    (t, op, Ir.Body(at, Ty.Arrow(_, e, Ty.Arrow(item, fx, _)), 2, _, ts, bs, schemes, tails, names)) => {
+        ps := params(Array.get(bs, 0)?);
+        state := Array.get(ps, 0)?;
+        counts := fold(Fusion.block, Dict.empty(), bs);
+        writes := Array.filterMap(appendEnd(state, counts), bs);
+        uses := size(writes) + size(filter(returning(state), bs));
+        match (
+            size(ps) == 2 && size(writes) > 0 && Dict.get(counts, state) == Some(uses) && e == Ty.pure() && fx == Ty.pure()
+        ) {
+            (true) => {
+                regs := fold(
+                    fn(out, r) { Array.replace(out, r, t) orelse out },
+                    ts,
+                    writes.append(state)
+                );
+                next := map(
+                    match {
+                        (Ir.Block(inputs, _, ops, end)) => {
+                            steps := map(
+                                match {
+                                    (Ir.Instruction(pos, d, _, args, u)) if (
+                                        Array.any(x => x == d, writes)
+                                    ) => Ir.Instruction(pos, d, Ir.Binary(op), args, u),
+                                    (inst) => inst,
+                                },
+                                ops
+                            );
+                            Ir.Block(inputs, [], steps, end)
+                        },
+                    },
+                    bs
+                );
+                Some(
+                    Ir.Body(at, Ty.function([t, item], t), 2, t, regs, next, schemes, tails, names)
+                )
+            },
+            (false) => None,
+        }
+    },
+    (_, _, _) => None,
+}
+
+arrayFold :: Ir.Callee -> bool {
+    (Ir.Callee("fold", _, Ir.Ordinary)) => true,
+    (Ir.Callee("Array.foldLeft", _, Ir.Ordinary)) => true,
+    (Ir.Callee("Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft"))) => true,
+    (_) => false,
+}
+
+adjacent :: Array(Ir.Instruction) -> usize -> usize -> bool {
+    (ops, a, b) => {
+        (_, found) := fold(
+            match {
+                ((prev, yes), Ir.Instruction(_, d, _, _, _)) => (
+                    Some(d),
+                    yes || (prev == Some(a) && d == b)
+                ),
+            },
+            (None, false),
+            ops
+        );
+        found
+    },
+}
+
+collect :: Site -> Ir.Instruction -> Option(Edit) {
+    (
+        Site(m, b, counts, ops),
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), args, u)
+    ) if (Constraints.integer(ty(b, d))) => {
+        site := Site(m, b, counts, ops);
+        cb := producer(site, Array.get(args, 0)?)?;
+        init := Array.get(args, 1)?;
+        source := producer(site, Array.get(args, 2)?)?;
+        match (cb, source) {
+            (
+                Ir.Instruction(_, r, Ir.Closure(name), env, _),
+                Ir.Instruction(_, result, Ir.Direct(foldCall), vs, _)
+            ) if (
+                arrayFold(foldCall) && adjacent(ops, result, d) && isEmpty(env) && ty(b, result) == Ty.applied(
+                    "Array",
+                    [ty(b, d)]
+                )
+            ) => {
+                f := producer(site, Array.get(vs, 0)?)?;
+                z := producer(site, Array.get(vs, 1)?)?;
+                xs := Array.get(vs, 2)?;
+                match (f, z) {
+                    (
+                        Ir.Instruction(pos, dst, Ir.Closure(child), fields, _),
+                        Ir.Instruction(_, empty, Ir.Elements, values, _)
+                    ) if (isEmpty(fields) && isEmpty(values)) => {
+                        t := ty(b, d);
+                        op := reducer(t, Dict.get(bodies(m), name)?)?;
+                        body := reduce(t, op, Dict.get(bodies(m), child)?)?;
+                        key := Text.concat([child, "$reduce", show(d)]);
+                        ts := Array.replace(types(b), dst, Ir.signature(body))?;
+                        sig := Ty.function([Ir.signature(body), t, ty(b, reg(xs))], t);
+                        Some(
+                            Edit(
+                                [(key, body)],
+                                ts,
+                                [r, result, empty],
+                                [
+                                    Ir.Instruction(pos, dst, Ir.Closure(key), [], false),
+                                    Ir.Instruction(
+                                        at,
+                                        d,
+                                        Ir.Direct(Ir.Callee("fold", sig, Ir.Ordinary)),
+                                        [Ir.Take(dst), init, xs],
+                                        u
+                                    )
+                                ]
+                            )
+                        )
+                    },
+                    (_, _) => None,
+                }
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+// Only pure, total integer projections may run during filtering. In
+// particular, a division by a variable or a negative one can trap.
+arithmetic :: Ir.Body -> Array(Ir.Instruction) -> Ir.Instruction -> bool {
+    (_, _, Ir.Instruction(_, _, Ir.Literal(_), _, _)) => true,
+    (b, ops, Ir.Instruction(_, d, Ir.Binary(op), args, _)) if (Constraints.integer(ty(b, d))) => op == "+" || op == "-" || op == "*" || (
+        (op == "%" || op == "/") && Array.any(
+            match {
+                (Ir.Instruction(_, i, Ir.Literal(text), _, _)) => (parseInt(text) orelse 0) > 0 && Option.map(
+                    reg,
+                    Array.get(args, 1)
+                ) == Some(i),
+                (_) => false,
+            },
+            ops
+        )
+    ),
+    (_, _, _) => false,
+}
+
+unary :: Ir.Module -> Ty.Type -> Ty.Type -> bool -> Ir.Instruction -> Option((usize, Ir.Op)) {
+    (m, t, out, total, Ir.Instruction(_, d, op, [], _)) => {
+        sig := Ty.function([t], out);
+        (key, call) := match (op) {
+            (Ir.Closure(k)) => Some((k, Ir.Invoke(k, sig))),
+            (Ir.Partial(Ir.Callee(k, f, Ir.Ordinary))) if (f == sig) => Some(
+                (k, Ir.Direct(Ir.Callee(k, f, Ir.Ordinary)))
+            ),
+            (_) => None,
+        }?;
+        b := Dict.get(bodies(m), key)?;
+        start := Ir.block(b, 0);
+        ok := match (Ir.end(start)) {
+            (Ir.Return(_)) => Array.all(arithmetic(b, code(start)), code(start)),
+            (_) => false,
+        };
+        match (Ir.signature(b) == sig && size(params(start)) == 1 && (total == false || ok)) {
+            (true) => Some((d, call)),
+            (false) => None,
+        }
+    },
+    (_, _, _, _, _) => None,
+}
+
+filtered :: usize -> Ty.Type -> Ty.Type -> Ir.Op -> Ir.Op -> Text -> Ir.Body {
+    (at, t, a, predicate, transform, op) => {
+        (s0, sum) := Emit.parameter(Emit.empty(), a);
+        (s1, x) := Emit.parameter(s0, t);
+        (s2, keep) := Emit.op(s1, at, Ty.Name("bool"), predicate, [x]);
+        (s3, yes) := Emit.reserve(s2);
+        (s4, no) := Emit.reserve(s3);
+        branch := Emit.end(s4, Ir.Branch(Ir.True, Ir.Take(keep), Ir.edge(yes, []), Ir.edge(no, [])));
+        (s5, y) := Emit.op(Emit.enter(branch, yes), at, a, transform, [x]);
+        (s6, next) := Emit.op(s5, at, a, Ir.Binary(op), [sum, y]);
+        done := Emit.end(s6, Ir.Return(Ir.Take(next)));
+        end := Emit.end(Emit.enter(done, no), Ir.Return(Ir.Take(sum)));
+        Emit.body(end, at, Ty.function([a, t], a), 2, a)
+    },
+}
+
+pipeline :: Site -> Ir.Instruction -> Option(Edit) {
+    (
+        Site(m, b, counts, ops),
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), args, u)
+    ) if (Constraints.integer(ty(b, d)) && size(args) == 3) => {
+        site := Site(m, b, counts, ops);
+        a := ty(b, d);
+        cb := producer(site, Array.get(args, 0)?)?;
+        seed := Array.get(args, 1)?;
+        outer := producer(site, Array.get(args, 2)?)?;
+        match (cb, outer) {
+            (
+                Ir.Instruction(pos, f, Ir.Closure(name), [], _),
+                Ir.Instruction(
+                    _,
+                    mapped,
+                    Ir.Direct(Ir.Callee("map", _, Ir.Static("#map_array"))),
+                    parts,
+                    _
+                )
+            ) => {
+                op := reducer(a, Dict.get(bodies(m), name)?)?;
+                source := producer(site, Array.get(parts, 1)?)?;
+                match (source) {
+                    (
+                        Ir.Instruction(
+                            _,
+                            kept,
+                            Ir.Direct(Ir.Callee("filter", _, Ir.Ordinary)),
+                            inputs,
+                            _
+                        )
+                    ) if (adjacent(ops, kept, mapped) && adjacent(ops, mapped, d)) => {
+                        xs := Array.get(inputs, 1)?;
+                        t := Array.get(Ty.arguments(ty(b, reg(xs))), 0)?;
+                        (p, test) := unary(
+                            m,
+                            t,
+                            Ty.Name("bool"),
+                            false,
+                            producer(site, Array.get(inputs, 0)?)?
+                        )?;
+                        (g, project) := unary(m, t, a, true, producer(site, Array.get(parts, 0)?)?)?;
+                        child := filtered(at, t, a, test, project, op);
+                        key := Text.concat([name, "$filter", show(d)]);
+                        sig := Ty.function([Ir.signature(child), a, ty(b, reg(xs))], a);
+                        Some(
+                            Edit(
+                                [(key, child)],
+                                Array.replace(types(b), f, Ir.signature(child))?,
+                                [p, g, mapped, kept],
+                                [
+                                    Ir.Instruction(pos, f, Ir.Closure(key), [], false),
+                                    Ir.Instruction(
+                                        at,
+                                        d,
+                                        Ir.Direct(Ir.Callee("fold", sig, Ir.Ordinary)),
+                                        [Ir.Take(f), seed, xs],
+                                        u
+                                    )
+                                ]
+                            )
+                        )
+                    },
+                    (_) => None,
+                }
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+// Text.concat has additive UTF-8 byte length. Keep the mapper's one
+// evaluation per element, but do not materialize either collection.
+lengths :: Text -> Site -> Ir.Instruction -> Option(Edit) {
+    (
+        ownerKey,
+        Site(m, b, counts, ops),
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("Text.byteLength", len, Ir.Ordinary)), args, u)
+    ) => {
+        site := Site(m, b, counts, ops);
+        join := producer(site, Array.get(args, 0)?)?;
+        match (join) {
+            (Ir.Instruction(_, text, Ir.Direct(Ir.Callee("Text.concat", _, Ir.Ordinary)), parts, _)) => match (
+                producer(site, Array.get(parts, 0)?)?
+            ) {
+                (
+                    Ir.Instruction(
+                        _,
+                        mapped,
+                        Ir.Direct(Ir.Callee("map", _, Ir.Static("#map_array"))),
+                        inputs,
+                        _
+                    )
+                ) if (adjacent(ops, mapped, text) && adjacent(ops, text, d)) => {
+                    xs := Array.get(inputs, 1)?;
+                    t := Array.get(Ty.arguments(ty(b, reg(xs))), 0)?;
+                    (f, transform) := unary(
+                        m,
+                        t,
+                        Ty.Name("Text"),
+                        false,
+                        producer(site, Array.get(inputs, 0)?)?
+                    )?;
+                    acc := Ty.Name("usize");
+                    (s0, sum) := Emit.parameter(Emit.empty(), acc);
+                    (s1, x) := Emit.parameter(s0, t);
+                    (s2, part) := Emit.op(s1, at, Ty.Name("Text"), transform, [x]);
+                    sizeOp := Ir.Direct(Ir.Callee("Text.byteLength", len, Ir.Ordinary));
+                    (s3, n) := Emit.op(s2, at, acc, sizeOp, [part]);
+                    (s4, next) := Emit.op(s3, at, acc, Ir.Binary("+"), [sum, n]);
+                    cb := Ty.function([acc, t], acc);
+                    body := Emit.body(Emit.end(s4, Ir.Return(Ir.Take(next))), at, cb, 2, acc);
+                    key := Text.concat([ownerKey, "$length", show(at), "_", show(d), "_", show(f)]);
+                    sig := Ty.function([cb, acc, ty(b, reg(xs))], acc);
+                    ts := Array.replace(Array.replace(types(b), f, cb)?, text, acc)?;
+                    Some(
+                        Edit(
+                            [(key, body)],
+                            ts,
+                            [mapped],
+                            [
+                                Ir.Instruction(at, f, Ir.Closure(key), [], false),
+                                Ir.Instruction(at, text, Ir.Literal("0"), [], false),
+                                Ir.Instruction(
+                                    at,
+                                    d,
+                                    Ir.Direct(Ir.Callee("fold", sig, Ir.Ordinary)),
+                                    [Ir.Take(f), Ir.Take(text), xs],
+                                    u
+                                )
+                            ]
+                        )
+                    )
+                },
+                (_) => None,
+            },
+            (_) => None,
+        }
+    },
+    (_, _, _) => None,
+}
+
+// Recognize a tail consumer that returns its state on an empty queue
+// and forwards the unobserved remainder to itself. All control edges
+// are checked, so a guard, an extra call or an escaping snapshot fails.
+drain :: Text -> Ty.Type -> Ir.Body -> Option(Ir.Callee) {
+    (key, step, body) => match (Ir.block(body, 0)) {
+        (
+            Ir.Block(
+                [q, s],
+                _,
+                [
+                    Ir.Instruction(
+                        _,
+                        opt,
+                        Ir.Direct(Ir.Callee("Queue.dequeue", _, Ir.Ordinary)),
+                        [input],
+                        _
+                    )
+                ],
+                Ir.Branch(Ir.Tag("None"), test, Ir.Edge(empty, [], _), Ir.Edge(more, [], _))
+            )
+        ) if (reg(input) == q && reg(test) == opt && Ir.arity(body) == 2) => match (
+            Ir.block(body, empty),
+            Ir.block(body, more)
+        ) {
+            (
+                Ir.Block([], _, [], Ir.Return(done)),
+                Ir.Block([], _, [], Ir.Branch(Ir.Tag("Some"), tag, Ir.Edge(take, [], _), _))
+            ) if (reg(done) == s && reg(tag) == opt) => match (Ir.block(body, take)) {
+                (
+                    Ir.Block(
+                        [],
+                        _,
+                        [
+                            Ir.Instruction(_, pair, Ir.Project(Some("Some"), 0), [a], _),
+                            Ir.Instruction(_, x, Ir.Project(None, 0), [b], _),
+                            Ir.Instruction(_, rest, Ir.Project(None, 1), [c], _),
+                            Ir.Instruction(
+                                _,
+                                next,
+                                Ir.Direct(Ir.Callee(fnName, sig, Ir.Ordinary)),
+                                [left, right],
+                                _
+                            ),
+                            Ir.Instruction(
+                                _,
+                                out,
+                                Ir.Direct(Ir.Callee(recur, _, Ir.Ordinary)),
+                                [tail, value],
+                                _
+                            )
+                        ],
+                        Ir.Return(v)
+                    )
+                ) if (
+                    reg(a) == opt && reg(b) == pair && reg(c) == pair && reg(left) == s && reg(
+                        right
+                    ) == x && sig == step && reg(tail) == rest && reg(value) == next && recur == key && reg(
+                        v
+                    ) == out
+                ) => Some(Ir.Callee(fnName, sig, Ir.Ordinary)),
+                (_) => None,
+            },
+            (_, _) => None,
+        },
+        (_) => None,
+    },
+}
+
+queue :: Site -> Ir.Instruction -> Option(Edit) {
+    (
+        Site(m, b, counts, ops),
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, _, Ir.Ordinary)), [q, seed], u)
+    ) if (
+        Ty.root(ty(b, reg(q))) == "Queue.Queue" && standard(m, "Queue.dequeue") && standard(
+            m,
+            "Queue.fromArray"
+        )
+    ) => match (producer(Site(m, b, counts, ops), q)?) {
+        (Ir.Instruction(pos, f, Ir.Direct(Ir.Callee("Queue.fromArray", _, Ir.Ordinary)), [xs], _)) => {
+            t := ty(b, d);
+            item := Array.get(Ty.arguments(ty(b, reg(xs))), 0)?;
+            step := Ty.function([t, item], t);
+            callback := drain(key, step, Dict.get(bodies(m), key)?)?;
+            sig := Ty.function([step, t, ty(b, reg(xs))], t);
+            Some(
+                Edit(
+                    [],
+                    Array.replace(types(b), f, step)?,
+                    [],
+                    [
+                        Ir.Instruction(pos, f, Ir.Partial(callback), [], false),
+                        Ir.Instruction(
+                            at,
+                            d,
+                            Ir.Direct(Ir.Callee("fold", sig, Ir.Ordinary)),
+                            [Ir.Take(f), seed, xs],
+                            u
+                        )
+                    ]
+                )
+            )
+        },
+        (_) => None,
+    },
+    (_, _) => None,
+}
+
+// Track one field of a product accumulator. An insertion adds exactly
+// one node. Its ID and payload must never be observed and the graph may
+// escape the callback only through that same accumulator field.
+countStep :: Ir.Body -> Ty.Type -> usize -> Option(Ir.Body) {
+    (Ir.Body(at, sig, 2, out, ts, bs, schemes, tails, names), state, slot) => {
+        entryBlock := Array.get(bs, 0)?;
+        ps := params(entryBlock);
+        input := Array.get(ps, 0)?;
+        x := Array.get(ps, 1)?;
+        ops := code(entryBlock);
+        counts := fold(Fusion.block, Dict.empty(), bs);
+        ret := match (Ir.end(entryBlock)) {
+            (Ir.Return(v)) => Some(reg(v)),
+            (_) => None
+        }?;
+        projections := Array.filterMap(
+            match {
+                (Ir.Instruction(_, d, Ir.Project(None, i), [src], _)) if (reg(src) == input) => Some(
+                    (i, d)
+                ),
+                (_) => None,
+            },
+            ops
+        );
+        field := Array.filterMap(
+            match {
+                ((i, d)) if (i == slot) => Some(d),
+                (_) => None,
+            },
+            projections
+        );
+        old := Array.get(field, 0)?;
+        add := Array.find(
+            match {
+                (
+                    Ir.Instruction(
+                        _,
+                        _,
+                        Ir.Direct(Ir.Callee("Graph.insert", _, Ir.Ordinary)),
+                        [g, _],
+                        _
+                    )
+                ) => reg(g) == old,
+                (_) => false,
+            },
+            ops
+        )?;
+        match (add, Array.get(ops, size(ops) - 1)) {
+            (Ir.Instruction(_, pair, _, _, _), Some(Ir.Instruction(_, last, Ir.Tuple, values, _))) if (
+                last == ret && single(counts, last) && size(ps) == 2 && size(field) == 1 && single(
+                    counts,
+                    old
+                ) && single(counts, pair) && Dict.get(counts, input) == Some(size(projections)) && sig == Ty.function(
+                    [out, Array.get(ts, x) orelse Ty.Hole],
+                    out
+                )
+            ) => {
+                next := reg(Array.get(values, slot)?);
+                project := Array.any(
+                    match {
+                        (Ir.Instruction(_, d, Ir.Project(None, 0), [v], _)) => d == next && reg(v) == pair,
+                        (_) => false,
+                    },
+                    ops
+                );
+                reads := filter(
+                    match {
+                        (
+                            Ir.Instruction(
+                                _,
+                                _,
+                                Ir.Direct(Ir.Callee("Graph.size", _, Ir.Ordinary)),
+                                [v],
+                                _
+                            )
+                        ) => reg(v) == next,
+                        (_) => false,
+                    },
+                    ops
+                );
+                match (project && Dict.get(counts, next) == Some(size(reads) + 1)) {
+                    (false) => None,
+                    (true) => {
+                        n := Ty.Name("usize");
+                        newTypes := Array.replace(
+                            Array.replace(
+                                Array.replace(
+                                    Array.replace(Array.replace(ts, input, state)?, last, state)?,
+                                    old,
+                                    n
+                                )?,
+                                pair,
+                                n
+                            )?,
+                            next,
+                            n
+                        )?;
+                        cast := Ir.Direct(
+                            Ir.Callee("Int.wrapCast", Ty.function([n], n), Ir.Ordinary)
+                        );
+                        updated := map(
+                            match {
+                                (Ir.Instruction(pos, d, _, _, _)) if (d == pair) => Ir.Instruction(
+                                    pos,
+                                    d,
+                                    Ir.Literal("1"),
+                                    [],
+                                    false
+                                ),
+                                (Ir.Instruction(pos, d, _, _, _)) if (d == next) => Ir.Instruction(
+                                    pos,
+                                    d,
+                                    Ir.Binary("+"),
+                                    [Ir.Take(old), Ir.Take(pair)],
+                                    false
+                                ),
+                                (
+                                    Ir.Instruction(
+                                        pos,
+                                        d,
+                                        Ir.Direct(Ir.Callee("Graph.size", _, Ir.Ordinary)),
+                                        [v],
+                                        _
+                                    )
+                                ) if (reg(v) == next) => Ir.Instruction(pos, d, cast, [v], false),
+                                (inst) => inst,
+                            },
+                            ops
+                        );
+                        block := Ir.Block(ps, [], updated, Ir.end(entryBlock));
+                        newSig := Ty.function([state, Array.get(ts, x)?], state);
+                        Some(
+                            Ir.Body(
+                                at,
+                                newSig,
+                                2,
+                                state,
+                                newTypes,
+                                Array.replace(bs, 0, block)?,
+                                schemes,
+                                tails,
+                                names
+                            )
+                        )
+                    },
+                }
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _, _) => None,
+}
+
+cardinality :: Site -> Ir.Instruction -> Option(Edit) {
+    (
+        Site(m, b, counts, ops),
+        Ir.Instruction(at, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), [fnOp, init, xs], u)
+    ) if (single(counts, d)) => {
+        site := Site(m, b, counts, ops);
+        match (ty(b, d), producer(site, fnOp)?, producer(site, init)?) {
+            (
+                Ty.Tuple(fields),
+                Ir.Instruction(pos, f, Ir.Closure(name), [], _),
+                Ir.Instruction(_, seed, Ir.Tuple, values, _)
+            ) => {
+                slot := Array.get(
+                    Array.filterMap(
+                        match {
+                            ((i, t)) if (Ty.root(t) == "Graph") => Some(i),
+                            (_) => None,
+                        },
+                        Items.indexed(fields)
+                    ),
+                    0
+                )?;
+                onlyOther := Array.any(
+                    match {
+                        (Ir.Instruction(_, _, Ir.Project(None, i), [src], _)) => reg(src) == d && i != slot,
+                        (_) => false,
+                    },
+                    ops
+                );
+                match (producer(site, Array.get(values, slot)?)?) {
+                    (
+                        Ir.Instruction(
+                            start,
+                            g,
+                            Ir.Direct(Ir.Callee("Graph.empty", _, Ir.Ordinary)),
+                            _,
+                            _
+                        )
+                    ) if (onlyOther) => {
+                        n := Ty.Name("usize");
+                        acc := Ty.Tuple(Array.replace(fields, slot, n)?);
+                        child := countStep(Dict.get(bodies(m), name)?, acc, slot)?;
+                        key := Text.concat([name, "$count", show(d)]);
+                        step := Ir.signature(child);
+                        sig := Ty.function([step, acc, ty(b, reg(xs))], acc);
+                        ts := Array.replace(
+                            Array.replace(
+                                Array.replace(Array.replace(types(b), f, step)?, g, n)?,
+                                seed,
+                                acc
+                            )?,
+                            d,
+                            acc
+                        )?;
+                        Some(
+                            Edit(
+                                [(key, child)],
+                                ts,
+                                [],
+                                [
+                                    Ir.Instruction(pos, f, Ir.Closure(key), [], false),
+                                    Ir.Instruction(start, g, Ir.Literal("0"), [], false),
+                                    Ir.Instruction(
+                                        at,
+                                        d,
+                                        Ir.Direct(Ir.Callee("fold", sig, Ir.Ordinary)),
+                                        [fnOp, init, xs],
+                                        u
+                                    )
+                                ]
+                            )
+                        )
+                    },
+                    (_) => None,
+                }
+            },
+            (_, _, _) => None,
+        }
+    },
+    (_, _) => None,
+}
+
+plan :: Text -> Site -> Ir.Instruction -> Option(Edit) {
+    (name, site, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, sig, mode)), args, u)) => {
+        inst := Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, sig, mode)), args, u);
+        match (key, site) {
+            ("Text.byteLength", _) => lengths(name, site, inst),
+            ("fold", Site(_, b, _, _)) => match (ty(b, d)) {
+                (Ty.Tuple(_)) => cardinality(site, inst),
+                (t) if (Ty.root(t) == "Dict.Map") => ordered(site, inst),
+                (t) if (Constraints.integer(t)) => match (producer(site, Array.get(args, 2)?)?) {
+                    (
+                        Ir.Instruction(
+                            _,
+                            _,
+                            Ir.Direct(Ir.Callee("map", _, Ir.Static("#map_array"))),
+                            _,
+                            _
+                        )
+                    ) => pipeline(site, inst),
+                    (_) => collect(site, inst),
+                },
+                (_) => None,
+            },
+            (_, _) => queue(site, inst),
+        }
+    },
+    (_, _, _) => None,
+}
+
+patch :: Array(usize) -> Array(Ir.Instruction) -> Ir.Block -> Ir.Block {
+    (removed, changes, Ir.Block(ps, _, ops, end)) => {
+        next := Array.filterMap(
+            match {
+                (Ir.Instruction(_, r, _, _, _)) if (Array.any(i => i == r, removed)) => None,
+                (Ir.Instruction(pos, r, op, args, u)) => Some(
+                    Array.find(
+                        match {
+                            (Ir.Instruction(_, d, _, _, _)) => d == r,
+                        },
+                        changes
+                    ) orelse Ir.Instruction(pos, r, op, args, u)
+                ),
+            },
+            ops
+        );
+        Ir.Block(ps, [], next, end)
+    },
+}
+
+worker :: Ir.Module -> Dict.Map(Text, Ir.Body) -> (Text, Ir.Body) -> Result(
+    Ir.Error,
+    Dict.Map(Text, Ir.Body)
+) {
+    (m, out, (name, child)) => Ok(Dict.insert(out, name, Verify.schedule(m, child)?)),
+}
+
+apply :: Text -> Ir.Module -> usize -> Result(Ir.Error, Ir.Module) {
+    (key, m, dst) => {
+        b := Option.toResult(Ir.Invalid(0, "missing fold owner"), Dict.get(bodies(m), key))?;
+        counts := fold(Fusion.block, Dict.empty(), blocks(b));
+        changes := Array.filterMap(
+            fn(block) {
+                ops := code(block);
+                inst := Array.find(match { (Ir.Instruction(_, d, _, _, _)) => d == dst }, ops)?;
+                plan(key, Site(m, b, counts, ops), inst)
+            },
+            blocks(b)
+        );
+        match {
+            (None) => Ok(m),
+            (Some(Edit(workers, ts, removed, edits))) => {
+                children := Array.tryFold(worker(m), bodies(m), workers)?;
+                raw := Ir.withTypesAndBlocks(b, ts, map(patch(removed, edits), blocks(b)));
+                checked := Verify.schedule(Ir.Module(world(m), children), raw)?;
+                Ok(Ir.Module(world(m), Dict.insert(children, key, checked)))
+            },
+        }(Array.get(changes, 0))
+    },
+}
+
+owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Result(
+    Driver.Failure,
+    Ir.Module
+) {
+    (defs, m, (key, b)) => {
+        sites := Array.flatMap(
+            fn(block) {
+                ops := code(block);
+                enabled := Array.any(
+                    match {
+                        (
+                            Ir.Instruction(
+                                _,
+                                _,
+                                Ir.Direct(Ir.Callee("Dict.empty", _, Ir.Ordinary)),
+                                _,
+                                _
+                            )
+                        ) => true,
+                        (Ir.Instruction(_, _, Ir.Direct(Ir.Callee(k, _, Ir.Ordinary)), _, _)) if (
+                            k == "Graph.empty" || k == "filter"
+                        ) => true,
+                        (Ir.Instruction(_, _, Ir.Elements, values, _)) => isEmpty(values),
+                        (_) => false,
+                    },
+                    ops
+                );
+                joins := Array.any(
+                    match {
+                        (
+                            Ir.Instruction(
+                                _,
+                                _,
+                                Ir.Direct(Ir.Callee("Text.concat", _, Ir.Ordinary)),
+                                _,
+                                _
+                            )
+                        ) => true,
+                        (_) => false,
+                    },
+                    ops
+                );
+                queues := Array.any(
+                    match {
+                        (
+                            Ir.Instruction(
+                                _,
+                                _,
+                                Ir.Direct(Ir.Callee("Queue.fromArray", _, Ir.Ordinary)),
+                                _,
+                                _
+                            )
+                        ) => true,
+                        (_) => false,
+                    },
+                    ops
+                );
+                Array.filterMap(
+                    match {
+                        (Ir.Instruction(_, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), _, _)) if (
+                            enabled
+                        ) => Some(d),
+                        (
+                            Ir.Instruction(
+                                _,
+                                d,
+                                Ir.Direct(Ir.Callee("Text.byteLength", _, Ir.Ordinary)),
+                                _,
+                                _
+                            )
+                        ) if (joins) => Some(d),
+                        (Ir.Instruction(_, d, Ir.Direct(_), [q, _], _)) if (
+                            queues && Ty.root(ty(b, reg(q))) == "Queue.Queue"
+                        ) => Some(d),
+                        (_) => None,
+                    },
+                    ops
+                )
+            },
+            blocks(b)
+        );
+        Result.mapError(
+            match {
+                (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),
+            },
+            Array.tryFold(apply(key), m, sites)
+        )
+    },
+}
+
+pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs) => Array.tryFold(owner(defs), m, Dict.entries(bodies(m))),
+}

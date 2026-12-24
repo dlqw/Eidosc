@@ -28,7 +28,7 @@ same :: Value.Data -> Value.Data -> bool {
     (_, _) => false,
 }
 
-// The balancing tree and the split between the front and back of a
+// The balancing tree and the consumed prefix of a
 // queue are private. Only compare the ordered entries of each container.
 @tailrec
 ordered :: usize -> Array(Value.Data) -> List(Array(Value.Data)) -> Value.Data -> Result(
@@ -51,22 +51,15 @@ ordered :: usize -> Array(Value.Data) -> List(Array(Value.Data)) -> Value.Data -
     ),
 }
 
-@tailrec
-sequence :: usize -> Array(Value.Data) -> Value.Data -> Result(Text, (usize, Array(Value.Data))) {
-    (0, _, Value.Tag("Cons", _)) => Err("evaluation budget exhausted during comparison"),
-    (fuel, out, Value.Tag("Cons", xs)) => sequence(
-        fuel - 1,
-        out.append(Value.at(xs, 0)),
-        Value.at(xs, 1)
-    ),
-    (fuel, out, _) => Ok((fuel, out)),
-}
-
 entries :: usize -> Value.Data -> Result(Text, (usize, Array(Value.Data))) {
     (fuel, Value.Tag("Queue.Parts", xs)) => {
-        (after, front) := sequence(fuel, [], Value.at(xs, 0))?;
-        (left, back) := sequence(after, [], Value.at(xs, 1))?;
-        Ok((left, Items.concat(front, reverse(back))))
+        items := Value.fields(Value.at(xs, 0));
+        head := Value.index(Value.at(xs, 1));
+        n := size(items) - head;
+        match {
+            (true) => Err("evaluation budget exhausted during comparison"),
+            (false) => Ok((fuel - n, Array.drop(head, items))),
+        }(n > fuel)
     },
     (fuel, v) => ordered(fuel, [], Nil, v),
 }

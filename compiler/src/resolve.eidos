@@ -42,12 +42,17 @@ builtin :: Names.Space -> Text -> bool {
             "Syntax.failDeclaration",
             "Syntax.failField",
             "Syntax.fieldName",
+            "Syntax.jsonNames",
+            "Syntax.jsonDefault",
+            "Syntax.jsonSkip",
             "Syntax.fresh",
             "Syntax.integer",
             "Syntax.isEmpty",
             "Syntax.isIdentifier",
             "Syntax.isLiteral",
             "Syntax.lambda",
+            "Syntax.bindPattern",
+            "Syntax.parsePattern",
             "Syntax.parse",
             "Syntax.reflect",
             "Syntax.resource",
@@ -99,7 +104,7 @@ resolveName :: Scope -> Tree.Node -> Names.Space -> bool -> Result(Driver.Failur
             (Names.Data) if (
                 (origin(decl) == Library.Meta || form(Library.node(decl)) == Tree.Macro) && contains(
                     name,
-                    ["Syntax", "Expr", "Tokens", "Typed"]
+                    ["Syntax", "Expr", "Tokens", "Pattern", "Typed"]
                 )
             ) => Ok(Project.qualify("#reflection", name)),
             (Names.Value) if (
@@ -209,7 +214,7 @@ syntaxType :: Tree.Node -> bool {
         (
             Some(Tree.Node(Tree.TypeName, _, _, "Syntax", _)),
             Some(Tree.Node(Tree.TypeName, _, _, n, _))
-        ) => n == "Expr" || n == "Tokens",
+        ) => n == "Expr" || n == "Tokens" || n == "Pattern",
         (_, _) => false,
     }(parts.at(0), parts.at(1)),
     (_) => false,
@@ -262,9 +267,19 @@ visit :: Scope -> Tree.Node -> Result(Driver.Failure, Tree.Node) {
         }(form(node))?;
         result := Tree.Node(form(node), Tree.start(node), Tree.end(node), name, children);
         match {
+            (Tree.NamedBuild, Scope(index, d, _, _)) => RecordFields.construct(index, d, result),
+            (Tree.Update, Scope(_, d, _, _)) => RecordUpdate.paths(d, result),
+            (Tree.ArgumentList, Scope(index, d, _, _)) if (name == "binding") => {
+                Array.tryForEach(RecordFields.local(index, d), children)?;
+                Ok(result)
+            },
             (Tree.NamedPattern, Scope(index, d, _, _)) => RecordFields.normalize(index, d, result),
             (Tree.Let, Scope(index, d, _, _)) if (
-                Tree.anyWhere(_ => true, x => form(x) == Tree.NamedPattern, first(node))
+                Tree.anyWhere(
+                    _ => true,
+                    x => form(x) == Tree.NamedPattern || form(x) == Tree.ArrayPattern,
+                    first(node)
+                )
             ) => {
                 RecordFields.local(index, d, first(result))?;
                 Ok(result)

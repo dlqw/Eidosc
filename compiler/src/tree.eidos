@@ -43,11 +43,13 @@ pub Form :: union {
     Bind,
     Constructor,
     NamedPattern,
+    NamedBuild,
     FieldPattern,
     RestPattern,
     FieldRead,
     FieldCompletion,
     TuplePattern,
+    ArrayPattern,
     PatternLiteral,
     ArgumentList,
     Guard,
@@ -81,6 +83,23 @@ pub Node :: union { Node(Form, usize, usize, Text, Array(Node)) }
 
 pub form :: Node -> Form { (Node(f, _, _, _, _)) => f }
 
+pub arrayPattern :: Text -> Array(Text) -> Text {
+    (name, xs) => {
+        items := match (name) {
+            ("..") => {
+                last := Array.get(xs, size(xs) - 1) orelse "_";
+                tail := match (last) {
+                    ("_") => "..",
+                    (_) => Text.concat(["..", last]),
+                };
+                Array.take(size(xs) - 1, xs).append(tail)
+            },
+            (_) => xs,
+        };
+        Text.concat(["[", Text.join(", ", items), "]"])
+    },
+}
+
 pub value :: Node -> Text { (Node(_, _, _, v, _)) => v }
 
 pub parts :: Node -> Array(Node) { (Node(_, _, _, _, children)) => children }
@@ -98,6 +117,24 @@ pub variants :: Node -> Array(Node) { (node) => childrenOf(Variant, node) }
 pub fieldName :: usize -> Node -> Text {
     (i, Node(_, _, _, "", _)) => concat(["field", show(i)]),
     (_, field) => value(field),
+}
+
+pub fieldAttribute :: Text -> Node -> Option(Node) {
+    (name, field) => Array.find(n => form(n) == Attribute && value(n) == name, parts(field)),
+}
+
+pub wireNames :: usize -> Node -> Array(Text) {
+    (i, field) => {
+        name := match (fieldAttribute("jsonName", field)) {
+            (Some(attr)) => Value.unquote(value(Kind.child(attr, 0))),
+            (None) => fieldName(i, field),
+        };
+        aliases := match (fieldAttribute("jsonAlias", field)) {
+            (Some(attr)) => map(n => Value.unquote(value(n)), parts(attr)),
+            (None) => [],
+        };
+        Items.concat([name], aliases)
+    },
 }
 
 derives :: Text -> Node -> bool {

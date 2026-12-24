@@ -61,7 +61,6 @@ impl Op {
                     | "len"
                     | "Array.size"
                     | "load"
-                    | "#graph.size"
             ),
             _ => false,
         }

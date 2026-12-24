@@ -1,10 +1,10 @@
-# Eidos 1.4.0 的标准库接口
+# Eidos 的标准库接口
 
-[编译器测试](../src/expand/stage.rs)会把下列签名与实际注册的公开函数、协议方法和宏接口逐项比较。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效果变量会保留回调的效果。调用方可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称。
+本页已经收录了 1.6.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称，以便核对本机工具包中的声明。
 
 [基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 `E401`。
 
-运算符 `==` 和 `!=` 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的链表划分都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 `NaN` 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 `@noalloc` 会拒绝这些比较。
+运算符 `==` 和 `!=` 将会按出队顺序比较队列，按键值对比较映射，并且按成员比较集合。插入顺序、树的形状和队列内部的存储方式都不会影响结果。嵌套容器也会遵守同一规则。浮点数的比较仍会保留 `NaN` 不等于自身的行为。因为比较可能会使用与元素数量成正比的临时内存，所以 `@noalloc` 会拒绝这些比较。
 
 当程序使用 `show`、`trace`、`print`、`println` 或直接返回结果时，每个不透明值都会显示为 `<opaque>`。如果程序需要展示业务内容，定义模块可以通过公开函数返回可见的数据。
 
@@ -37,7 +37,15 @@
 [协议方法](protocols.md)会根据接收者选择实例。`map` 会转换容器内的值，`bind` 会把成功的结果传给下一步。`serialize` 会生成 JSON 文本。[标准实例](../src/prelude.eidos)会把非有限浮点数和 `None` 编码成 `null`。
 
 ```text
-bind :: a(b) -> (b -> a(c)) -> a(c) where Bind(a)
+bind :: f(a) -> (a ->{e} f(b)) ->{e} f(b) where Bind(f)
+Collections.append :: a -> f(a) -> f(a) where Collections.Appendable(f)
+Collections.at :: usize -> f(a) -> Option(a) where Collections.Indexable(f)
+Collections.contains :: k -> t -> bool where Collections.Contains((k, t))
+Collections.foldLeft :: (s -> a ->{e} s) -> s -> f(a) ->{e} s where Collections.Foldable(f)
+Collections.isEmpty :: t -> bool where Collections.Sized(t)
+Collections.member :: t -> bool where Collections.Contains(t)
+Collections.reverse :: t -> t where Collections.Reversible(t)
+Collections.size :: t -> usize where Collections.Sized(t)
 map :: (a -> b) -> f(a) -> f(b) where Functor(f)
 serialize :: a -> Text where Serialize(a)
 mapEffect :: (a ->{e0} b) -> c(a) ->{e0} c(b) where Traverse(c)
@@ -83,6 +91,7 @@ Json.bigInteger :: Json.Value -> Result(Json.Error, BigInt.BigInt)
 Json.decode :: Text -> Result(Json.Error, a) where Deserialize(a)
 Json.decodeArray :: Json.Value -> Result(Json.Error, Array(a)) where Deserialize(a)
 Json.decodeField :: Text -> Json.Value -> Result(Json.Error, a) where Deserialize(a)
+Json.decodeMapped :: Text -> List(Text) -> Option(() -> a) -> Json.Value -> Result(Json.Error, a) where Deserialize(a)
 Json.decodeRecord :: Json.Value -> List(Text) -> (Json.Value -> Result(Json.Error, a)) -> Result(Json.Error, a)
 Json.decodeTagged :: Json.Value -> (Text -> usize -> Json.Value -> Result(Json.Error, a)) -> Result(Json.Error, a)
 Json.entries :: Json.Value -> Result(Json.Error, Array((Text, usize, Json.Value)))
@@ -193,6 +202,15 @@ trace :: a ->{IO.ConsoleWrite} a
 
 [数组](arrays.md)和[链表](lists.md)会按照输入顺序查找元素。`foldLeft` 会从左向右处理输入，而 `foldRight` 会从右向左处理输入。`mapReverse` 会反向存放映射结果。`get` 和 `Array.get` 在下标越界时都会返回 `None`。`range` 会排除右端点。`Array.modify` 会先检查下标，`tryFold` 和 `tryMap` 遇到第一个错误时都会停止。`partitionPoint` 会要求满足条件的元素集中在前缀。`buildArray` 会把 `push` 的效果限制在构建回调中。
 
+下面的程序会把偶数乘以二，然后计算总和，得到 `12`。如果程序只使用总和，LLVM 后端就可以在一次遍历中完成筛选、乘法和求和。如果程序还会用到筛选后的数组，编译器就会保留它。
+
+```eidos
+main :: () {
+    xs := [1, 2, 3, 4];
+    fold(fn(s, x) { s + x }, 0, map(x => x * 2, filter(x => x % 2 == 0, xs)))
+}
+```
+
 ```text
 Array.all :: (a ->{e0} bool) -> Array(a) ->{e0} bool
 Array.any :: (a ->{e0} bool) -> Array(a) ->{e0} bool
@@ -272,9 +290,9 @@ range :: i32 -> i32 -> Array(i32)
 
 ## 队列、映射与集合
 
-[队列](../stdlib/containers.eidos)会按先进先出的顺序返回元素。`dequeue` 会同时返回队首和剩余队列，空队列会返回 `None`。沿着同一个版本连续入队和出队时，每次操作的均摊时间为常数。重复从同一旧版本出队可能会多次反转同一条链表。
+[队列](../stdlib/containers.eidos)会按先进先出的顺序返回元素。`dequeue` 会同时返回队首和剩余队列，空队列会返回 `None`。沿着同一个版本连续入队和出队时，每次操作的均摊时间为常数。程序如果保留了旧队列，入队时就可能复制底层数组。出队时，队列有时会复制剩余元素，以便释放已经用过的存储空间。
 
-[映射与集合](../stdlib/containers.eidos)已经采用了 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 `Err(InvalidKey)`。编译器会为可能遇到非数的旧插入接口给出 `W104` 警告。`entries`、`foldLeft` 和集合的 `toArray` 都会按键的升序访问元素。队列、有序映射和集合的 `size` 都会直接读取计数。
+[有序映射与集合](../stdlib/containers.eidos)通常会使用 AVL 树。查找、插入和删除会沿树高访问节点，并且保留旧版本。相同键的新值会覆盖旧值。如果程序从数组批量建立整数键字典，随后只按键查找，LLVM 后端就可以为[键值对建立索引](containers.md)。集合会忽略重复元素。因为非数无法参与全序比较，所以带有错误返回值的接口会报告 `Err(InvalidKey)`。编译器会为可能遇到非数的旧插入接口给出 `W104` 警告。`entries`、`foldLeft` 和集合的 `toArray` 都会按键的升序访问元素。队列、有序映射和集合的 `size` 都会直接读取计数。
 
 ```text
 Dict.InvalidKey :: Dict.KeyError
@@ -282,6 +300,7 @@ Dict.contains :: Dict.Map(a, b) -> a -> bool where Ordered(a)
 Dict.difference :: Dict.Map(a, b) -> Dict.Map(a, c) -> Dict.Map(a, b) where Ordered(a)
 Dict.empty :: () -> Dict.Map(a, b)
 Dict.entries :: Dict.Map(a, b) -> Array((a, b))
+Dict.mapEntries :: (a -> b ->{e1} c) -> Dict.Map(a, b) ->{e1} Array(c)
 Dict.filter :: (a -> b ->{e1} bool) -> Dict.Map(a, b) ->{e1} Dict.Map(a, b) where Ordered(a)
 Dict.foldLeft :: (a -> b -> c ->{e2} a) -> a -> Dict.Map(b, c) ->{e2} a
 Dict.fromArray :: Array((a, b)) -> Result(Dict.KeyError, Dict.Map(a, b)) where Ordered(a)
@@ -330,7 +349,7 @@ Set.unite :: Set.Set(a) -> Set.Set(a) -> Set.Set(a) where Ordered(a)
 
 ## 哈希映射与哈希集合
 
-[哈希容器](../stdlib/hash.eidos)已经支持内置的哈希函数和自定义的纯哈希函数。程序可以通过 [容器教程](containers.md)了解键相等时的约束、哈希冲突和非法键的处理方式。
+[哈希容器](../stdlib/hash.eidos)已经支持内置的哈希函数和自定义的纯哈希函数。程序可以通过 [容器教程](containers.md)了解键相等时的约束、哈希冲突和非法键的处理方式。LLVM 后端会在条件允许时复用独占的存储。保留旧版本时，较大的表可以只复制修改涉及的部分，但是调整容量仍然可能重建整张表。
 
 ```text
 Hash.bytes :: Array(u8) -> u64
@@ -339,6 +358,7 @@ HashMap.contains :: HashMap.Map(a, b) -> a -> bool where Equatable(a)
 HashMap.difference :: HashMap.Map(a, b) -> HashMap.Map(a, c) -> HashMap.Map(a, b) where Equatable(a)
 HashMap.empty :: () -> HashMap.Map(a, b) where Hashable(a)
 HashMap.entries :: HashMap.Map(a, b) -> Array((a, b))
+HashMap.mapEntries :: (a -> b ->{e1} c) -> HashMap.Map(a, b) ->{e1} Array(c)
 HashMap.equal :: HashMap.Map(a, b) -> HashMap.Map(a, b) -> bool where Equatable(a), Equatable(b)
 HashMap.filter :: (a -> b ->{e1} bool) -> HashMap.Map(a, b) ->{e1} HashMap.Map(a, b) where Equatable(a)
 HashMap.foldLeft :: (a -> b -> c ->{e2} a) -> a -> HashMap.Map(b, c) ->{e2} a
@@ -356,6 +376,7 @@ HashSet.contains :: HashSet.Set(a) -> a -> bool where Equatable(a)
 HashSet.difference :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
 HashSet.empty :: () -> HashSet.Set(a) where Hashable(a)
 HashSet.equal :: HashSet.Set(a) -> HashSet.Set(a) -> bool where Equatable(a)
+HashSet.foldLeft :: (a -> b ->{e1} a) -> a -> HashSet.Set(b) ->{e1} a
 HashSet.fromArray :: Array(a) -> Result(Dict.KeyError, HashSet.Set(a)) where Equatable(a), Hashable(a)
 HashSet.intersection :: HashSet.Set(a) -> HashSet.Set(a) -> HashSet.Set(a) where Equatable(a)
 HashSet.isEmpty :: HashSet.Set(a) -> bool
@@ -645,7 +666,7 @@ System.Unavailable :: System.Error
 
 在 [`--standalone` 模式](compiler.md#操作系统上的程序怎样独立链接)下，`Memory.withPages` 会向操作系统申请虚拟内存。`Memory.withBuffer` 会使用[通用分配器](../runtime/native/heap.eidos)，其中的小块内存会共用 64 KiB 的区域。两个接口都会按字节接收长度，并且会提供已经清零、至少按 16 字节对齐的内存。长度为零或分配失败时，函数会跳过回调并且返回 `None`。
 
-当某个大小类别只剩一页可分配的内存时，[原生分配器](../runtime/native/heap.eidos)会保留这一页供后续请求复用。因为分配器共有 11 个大小类别，所以它最多会保留 704 KiB 的空页。分配器会在交给 `Memory.withBuffer` 的回调之前将复用的内存清零。
+当某个大小类别只剩一页可分配的内存时，[原生分配器](../runtime/native/heap.eidos)会保留这一页供后续请求复用。因为分配器共有 10 个大小类别，所以它最多会为小对象保留 640 KiB 的空页。分配器还会为较大的请求保留最多 15 个内存区域。这些区域的申请长度合计最多为 2,573,248 字节，操作系统可能会按页向上取整。分配器会在交给 `Memory.withBuffer` 的回调之前将复用的内存清零。
 
 回调会通过 `Memory.Block` 访问内存。读写函数会检查边界和自然对齐。编译器会拒绝让内存块离开回调的代码，因为运行时会在回调返回时释放内存。[内存测试](../tests/fixtures/standalone_memory.eidos)已经覆盖了越界、未对齐和重复分配。
 
@@ -1059,6 +1080,7 @@ Parser.tryToken :: a -> Array(a) -> usize -> Result(Parser.Error, (a, usize)) wh
 ```text
 Syntax.apply :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.atField :: (Syntax(Expr), i32) -> Syntax(Expr) -> Syntax(Expr)
+Syntax.bindPattern :: Syntax(Pattern) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.call :: Syntax(Expr) -> List(Syntax(Expr)) -> Syntax(Expr)
 Syntax.cases :: List((List(Syntax(Expr)), Syntax(Expr))) -> Syntax(Expr)
 Syntax.error :: Syntax(Tokens) -> Text -> Syntax(Expr)
@@ -1071,8 +1093,12 @@ Syntax.integer :: i32 -> Syntax(Expr)
 Syntax.isEmpty :: Syntax(Tokens) -> bool
 Syntax.isIdentifier :: Syntax(Expr) -> bool
 Syntax.isLiteral :: Syntax(Expr) -> bool
+Syntax.jsonDefault :: (Syntax(Expr), i32) -> Option(Syntax(Expr))
+Syntax.jsonNames :: (Syntax(Expr), i32) -> List(Text)
+Syntax.jsonSkip :: (Syntax(Expr), i32) -> bool
 Syntax.lambda :: Syntax(Expr) -> Syntax(Expr) -> Syntax(Expr)
 Syntax.parse :: Syntax(Tokens) -> Syntax(Expr)
+Syntax.parsePattern :: Syntax(Tokens) -> Syntax(Pattern)
 Syntax.reflect :: Syntax(Expr) -> Declaration(Syntax(Expr))
 Syntax.resource :: Text -> Text
 Syntax.split :: Syntax(Tokens) -> Text -> Option((Syntax(Tokens), Syntax(Tokens)))

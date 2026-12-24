@@ -23,8 +23,17 @@ pub loop :: Ir.Callee -> Option((Text, usize)) {
         ("#list.map", 1)
     ),
     (Ir.Callee("#list.map", _, Ir.Ordinary)) => Some(("#list.map", 1)),
+    (Ir.Callee("Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft"))) =>
+        Some(("fold", 2)),
+    (Ir.Callee("Array.foldLeft", _, Ir.Ordinary)) => Some(("fold", 2)),
     (Ir.Callee("List.foldLeft", _, Ir.Ordinary)) => Some(("#list.fold", 2)),
     (Ir.Callee("#list.fold", _, Ir.Ordinary)) => Some(("#list.fold", 2)),
+    (Ir.Callee("mapEffect", _, Ir.Static("#impl.Traverse(Array).mapEffect"))) => Some(
+        ("#map_array", 1)
+    ),
+    (Ir.Callee(k, _, Ir.Ordinary)) if (
+        k == "Array.tryFold" || k == "Array.foldRight" || k == "Array.mapIndexed"
+    ) => Some((k, 2)),
     (Ir.Callee("map", _, Ir.Static("#map_array"))) => Some(("#map_array", 1)),
     (Ir.Callee(k, _, Ir.Ordinary)) if (k == "fold" || k == "#fold.range") => Some((k, 2)),
     (Ir.Callee(k, _, Ir.Ordinary)) if (k == "filter" || k == "#map.range" || k == "#filter.range") => Some(
@@ -80,8 +89,11 @@ selectLoops :: bool -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.
         code := TailCalls.code(body);
         used := fold(
             match {
-                (m, (r, n)) if (all || n == 2) => Dict.insert(m, r, n),
-                (m, _) => m,
+                // A single closure can be mapped as a unary partial
+                // and folded as a binary function. It needs its normal
+                // calling convention if the uses disagree on arity.
+                (m, (r, n)) if ((Dict.get(m, r) orelse n) != n) => Dict.insert(m, r, 0),
+                (m, (r, n)) => Dict.insert(m, r, n),
             },
             Dict.empty(),
             Array.filterMap(operand, code)
@@ -90,7 +102,7 @@ selectLoops :: bool -> Ir.Module -> Ir.Body -> Dict.Map(usize, Ty.Type) -> Dict.
             fn(out, inst) {
                 match {
                     (Ir.Instruction(_, r, _, _, _)) if (
-                        Dict.contains(used, r) && eligible(
+                        (Dict.get(used, r) == Some(2) || (all && Dict.get(used, r) == Some(1))) && eligible(
                             Dict.get(used, r) orelse 0,
                             m,
                             body,

@@ -104,11 +104,11 @@ unique :: (Set.Set(Text), Array(Tree.Node)) -> Tree.Node -> (Set.Set(Text), Arra
     },
 }
 
-pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
+decode :: bool -> Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
     Eval.Error,
     Array(Tree.Node)
 ) {
-    (_, d, site, Value.Tag(tag, xs)) if (
+    (_, _, d, site, Value.Tag(tag, xs)) if (
         tag == "#reflection.Projections" || tag == "#reflection.Replacements"
     ) => {
         (kind, message) := match {
@@ -127,7 +127,7 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
             (_, _) => Err(Eval.fail(site, "E501", message)),
         }(size(cases), cases.at(0))
     },
-    (index, d, site, Value.Tag("#reflection.Implementation", xs)) => {
+    (standard, index, d, site, Value.Tag("#reflection.Implementation", xs)) => {
         name := Value.raw(Value.at(xs, 0));
         missing := Eval.fail(site, "E301", Text.concat(["unknown protocol ", name]));
         (key, symbol) := Option.toResult(missing, Imports.lookup(index, Names.Protocol, d, name))?;
@@ -148,7 +148,13 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
                 head := SyntaxValues.node(origin, Tree.Constraint, key, [typeNode(origin, target)]);
                 raw := Array.tryMap(bound(site, origin), SyntaxValues.items(site, Value.at(xs, 1))?)?;
                 (_, bounds) := fold(unique, (Set.empty(), []), raw);
-                requires := SyntaxValues.node(origin, Tree.Requires, "", bounds);
+                // Preserve derivation provenance without adding a public method
+                // or changing the implementation's type constraints.
+                provenance := match (standard && name == "Deserialize") {
+                    (true) => "#derived.Deserialize",
+                    (false) => "",
+                };
+                requires := SyntaxValues.node(origin, Tree.Requires, provenance, bounds);
                 methods := Array.tryMap(
                     method(site, origin),
                     SyntaxValues.items(site, Value.at(xs, 2))?
@@ -166,16 +172,17 @@ pub decode :: Names.Index -> Library.Decl -> Eval.Site -> Value.Data -> Result(
             },
         }(count > size(params))
     },
-    (_, _, site, _) => Err(invalid(site)),
+    (_, _, _, site, _) => Err(invalid(site)),
 }
 
-publish :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) -> Tree.Node -> Result(
-    Driver.Failure,
-    (Expand.Budget, Array(Library.Decl))
-) {
-    (engine, d, (budget, items), node) => {
-        (next, item) := Expand.generated(d, node, budget, node)?;
-        Expand.declaration(engine, (next, items), Expand.body(d, item))
+publish :: Expand.Engine -> Library.Decl -> Tree.Node -> Text -> (
+    Expand.Budget,
+    Array(Library.Decl)
+) -> Tree.Node -> Result(Driver.Failure, (Expand.Budget, Array(Library.Decl))) {
+    (Expand.Engine(index, m, world), d, attribute, name, (budget, items), node) => {
+        traced := Expand.record(index, d, attribute, name, node, budget);
+        (next, item) := Expand.generated(d, node, traced, node)?;
+        Expand.declaration(Expand.Engine(index, m, world), (next, items), Expand.body(d, item))
     },
 }
 
@@ -199,15 +206,29 @@ derive :: Expand.Engine -> Library.Decl -> (Expand.Budget, Array(Library.Decl)) 
                 input := Reflect.declaration(world, d, origin);
                 (after, v) := Expand.invoke(engine, d, origin, budget, key, [input], Dict.empty())?;
                 site := Eval.Site(key, Tree.start(origin));
+                standard := match (sym) {
+                    (Names.Symbol(macroDecl, _, _)) => Library.origin(macroDecl) == Library.Meta && key == "Deserialize",
+                };
                 generated := Result.mapError(
                     Expand.diagnostic(d, origin, key),
-                    decode(index, d, site, v)
+                    decode(standard, index, d, site, v)
                 )?;
-                Array.tryFold(publish(engine, d), (after, items), generated)
+                Array.tryFold(publish(engine, d, attribute, key), (after, items), generated)
             },
             (false) => Err(missing()),
         }(params == [Ty.applied("#reflection.Declaration", [Quotes.expr()])])
     },
+}
+
+// A user-defined derivation in scope takes precedence over the shorthand.
+derivations :: Expand.Engine -> Library.Decl -> Tree.Node -> Array(Tree.Node) {
+    (Expand.Engine(index, _, _), d, attr) if (value(attr) == "Json") => match (
+        Imports.lookup(index, Names.Value, d, "Json")
+    ) {
+        (None) => [Quotes.rename(attr, "Serialize"), Quotes.rename(attr, "Deserialize")],
+        (_) => [attr],
+    },
+    (_, _, attr) => [attr],
 }
 
 pub apply :: Expand.Engine -> (Expand.Budget, Array(Library.Decl)) -> Library.Decl -> Result(
@@ -219,7 +240,7 @@ pub apply :: Expand.Engine -> (Expand.Budget, Array(Library.Decl)) -> Library.De
             x => form(x) == Tree.Attribute && value(x) == "derive",
             parts(Library.node(d))
         );
-        names := Array.flatMap(parts, attrs);
+        names := Array.flatMap(derivations(engine, d), Array.flatMap(parts, attrs));
         Array.tryFold(derive(engine, d), (budget, items.append(d)), names)
     },
 }

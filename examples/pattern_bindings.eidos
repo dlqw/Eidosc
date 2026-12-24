@@ -1,0 +1,18 @@
+Player :: union { Player(name: Text, score: i32) }
+
+main :: () {
+    player := Player { score = 2, name = "Lin" };
+    score := 7;
+    players := [player, player with { score }];
+    names := @collect{
+        p <- players;
+        if p.score > 5;
+        p.name
+    };
+    sums := map(fn((a, b)) { a + b }, [(1, 2), (3, 4)]);
+    bonus := @do{
+        (a, b) <- Some((2, 3));
+        Some(a + b)
+    };
+    (names, sums, bonus, (p => p.score)(player))
+}

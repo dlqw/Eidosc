@@ -2,7 +2,7 @@ use Text.concat;
 use Terminal.{accent, paragraph, rows, section, title};
 
 pub version :: () -> Text {
-    () => "1.5.0",
+    () => "1.6.0",
 }
 
 Group :: union { Group(Text, Array((Text, Text))) }
@@ -110,14 +110,24 @@ spec :: Text -> Array((Text, Text)) {
     ("eval") => [("--type", "")],
     ("doc") => [("--source", ""), ("--json", "")],
     ("search") => [("--json", "")],
+    ("doctor") => [("--check-native", "")],
+    ("expand") => [
+        ("--entry", "NAME"),
+        ("--step", ""),
+        ("--json", ""),
+        ("--locked", ""),
+        ("--offline", "")
+    ],
     ("test") => [
         ("--list", ""),
         ("--filter", "TEXT"),
+        ("--exact", "NAME"),
+        ("--json", ""),
         ("--fail-fast", ""),
         ("--locked", ""),
         ("--offline", "")
     ],
-    ("tokens" | "parse" | "recover" | "lsp" | "doctor" | "help" | "completions") => [],
+    ("tokens" | "parse" | "recover" | "lsp" | "help" | "completions") => [],
     ("build" | "run" | "emit") => Build.spec(),
     (cmd) if (cmd == "new" || cmd == "init") => {
         common := [
@@ -153,8 +163,9 @@ pub flags :: Text -> Array(Text) {
 }
 
 syntax :: Text -> Text {
-    ("test") => "[PROJECT] [--filter TEXT] [--list | --fail-fast] [OPTIONS]",
+    ("test") => "[PROJECT] [--filter TEXT | --exact NAME] [--list | --fail-fast] [OPTIONS]",
     ("eval") => "[--type] EXPRESSION [-- ARGS...]",
+    ("expand") => "[PROJECT] [--entry NAME] [--step] [--json] [OPTIONS]",
     ("repl") => "",
     ("learn") => "[TOPIC | --list]",
     ("doc") => "[NAME] [--source] [--json]",
@@ -165,7 +176,8 @@ syntax :: Text -> Text {
     ("fmt") => "FILE_OR_PROJECT [--check | --stdout] [--offline]",
     ("package") => "PROJECT -o DIRECTORY [--offline]",
     ("tokens" | "parse" | "recover") => "FILE",
-    ("lsp" | "doctor" | "--version" | "--capabilities") => "",
+    ("doctor") => "[--check-native]",
+    ("lsp" | "--version" | "--capabilities") => "",
     ("help") => "[COMMAND]",
     ("completions") => "powershell | bash | zsh | fish",
     (_) => "PROJECT [OPTIONS]",
@@ -178,6 +190,12 @@ pub usage :: Text -> Text {
 
 explain :: Text -> Text -> Text {
     ("check", "--json") => "Report errors and warnings with UTF-8 byte offsets. Use with --offline or --locked.",
+    ("test", "--json") => "Write one JSON report with test results and UTF-8 byte offsets.",
+    ("expand", "--json") => "Write expansions, UTF-8 source ranges and diagnostics as JSON.",
+    ("expand", "--step") => "Show each macro result before nested calls are expanded.",
+    ("expand", "--entry") => "Show only the exact qualified declaration and its expansions.",
+    (_, "--exact") => "Select one fully qualified test name.",
+    (_, "--check-native") => "Compile and link a temporary standalone program without running it.",
     (_, "--json") => "Write every match as JSON with UTF-16 source ranges.",
     (_, "--source") => "Show the declaration as written in the current SDK.",
     (_, "--type") => "Inspect the entry signature without executing it.",
@@ -239,7 +257,12 @@ examples :: Text -> Array(Text) {
     ("learn") => ["learn", "learn --list", "learn options"],
     ("doc") => ["doc", "doc Console", "doc Console.writeText --source"],
     ("search") => ["search reverse", "search Text ConsoleWrite", "search --json"],
-    ("test") => ["test", "test . --list", "test . --filter sum --fail-fast"],
+    ("test") => [
+        "test",
+        "test . --list --json",
+        "test . --exact test_sum",
+        "test . --filter sum --fail-fast"
+    ],
     ("new") => [
         "new hello",
         "new hello --with-tests",
@@ -247,7 +270,7 @@ examples :: Text -> Array(Text) {
         "new --interactive"
     ],
     ("init") => ["init --dry-run", "init . --entry src/app.eidos", "init --interactive"],
-    ("doctor") => ["doctor", "--capabilities"],
+    ("doctor") => ["doctor", "doctor --check-native", "--capabilities"],
     ("help") => ["help build", "check --help"],
     ("fmt") => ["fmt . --check", "fmt src/main.eidos --stdout"],
     ("check") => [
@@ -257,6 +280,7 @@ examples :: Text -> Array(Text) {
         "check src/main.eidos --timings"
     ],
     ("type") => ["type . --entry main"],
+    ("expand") => ["expand . --entry main", "expand . --step --json"],
     ("interpret") => ["interpret .", "interpret . -- hello"],
     ("run") => ["run . --standalone", "run . --standalone -- --help"],
     ("build") => [
@@ -485,7 +509,7 @@ pub problem :: Terminal.Style -> Text -> Array(Text) -> Driver.Failure -> Driver
         1,
         concat([msg, "\n  Check the SDK paths with ", accent(style, "eidosc doctor"), "."])
     ),
-    (style, _, _, Driver.Issue(_, _, _, code, _, rendered, _)) if (style.color) => {
+    (style, _, _, Driver.Issue(_, _, _, code, _, rendered, _, _)) if (style.color) => {
         label := concat(["[", code, "]"]);
         Driver.Failure(1, Text.replace(label, Terminal.paint(style, "1;31", label), rendered))
     },

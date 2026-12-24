@@ -78,7 +78,10 @@ standard :: RustTypes.Context -> Text -> Array(Ty.Type) -> Ty.Type -> Option(Tex
             ),
             ("push") => Some("x.lock().unwrap().push(y)"),
             ("Graph.empty") => Some("Graph::empty()"),
+            ("Graph.edges") => Some("Arc::new(x.edges())"),
             ("Graph.nodes") => Some("Arc::new(x.nodes())"),
+            ("Graph.hasEdge") => Some("x.has_edge(y,z)"),
+            ("Graph.size") => Some("x.size()"),
             ("Graph.neighbors") => Some("Arc::new(x.neighbors(y))"),
             (name) if (startsWith("Graph.", name)) => Some(
                 concat(

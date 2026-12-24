@@ -195,6 +195,9 @@ impl Stage {
             .insert(meta("Expr").root().into(), Kind::Type);
         self.world
             .kinds
+            .insert(meta("Pattern").root().into(), Kind::Type);
+        self.world
+            .kinds
             .insert(meta("Tokens").root().into(), Kind::Type);
         self.world
             .kinds
@@ -227,6 +230,18 @@ impl Stage {
             0,
         )?;
         self.operation("Syntax.isEmpty", vec![tokens.clone()], Ty::name("bool"), 0)?;
+        self.operation(
+            "Syntax.parsePattern",
+            vec![tokens.clone()],
+            syntax("Pattern"),
+            0,
+        )?;
+        self.operation(
+            "Syntax.bindPattern",
+            vec![syntax("Pattern"), expr.clone()],
+            expr.clone(),
+            0,
+        )?;
         self.operation("Syntax.parse", vec![tokens.clone()], expr.clone(), 0)?;
         self.operation(
             "Syntax.error",
@@ -298,6 +313,19 @@ impl Stage {
             "Syntax.variants",
             vec![site.clone(), meta("FieldType")],
             Ty::name("List").app(meta("Variant").app(s.clone())),
+            0,
+        )?;
+        self.operation(
+            "Syntax.jsonNames",
+            vec![site.clone()],
+            Ty::name("List").app(Ty::name("Text")),
+            0,
+        )?;
+        self.operation("Syntax.jsonSkip", vec![site.clone()], Ty::name("bool"), 0)?;
+        self.operation(
+            "Syntax.jsonDefault",
+            vec![site.clone()],
+            Ty::name("Option").app(s.clone()),
             0,
         )?;
         self.operation("Syntax.fieldName", vec![site.clone()], Ty::name("Text"), 0)?;

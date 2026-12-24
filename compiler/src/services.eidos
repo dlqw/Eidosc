@@ -108,6 +108,29 @@ pub memory :: Eval.Site -> Eval.State -> Text -> Array(Value.Data) -> Result(
     },
 }
 
+// A child inheriting stdout would corrupt the surrounding JSON document.
+// Preserve its exit status and collect its stdout before leaving the scope.
+pub child :: Concurrent.Session -> Eval.Site -> Value.Data ->{IO} Result(Eval.Error, Value.Data) {
+    (session, site, a) => {
+        parts := Text.split("\0", Value.raw(a));
+        dir := Result.mapError(Eval.fault(site), AtomicFile.scratch())?;
+        path := Text.concat([dir, "/stdout"]);
+        result := Process.runToFile(parts.at(0) orelse "", Array.drop(1, parts), path);
+        output := File.readAllBytes(path);
+        cleaned := AtomicFile.discard(AtomicFile.Stage(dir, path, ""));
+        Result.mapError(Eval.fault(site), cleaned)?;
+        match (result) {
+            (Ok(_)) => {
+                bytes := Result.mapError(e => Eval.fault(site, show(e)), output)?;
+                Concurrent.capture(session, Text.fromBytes(bytes) orelse show(bytes));
+                Ok(())
+            },
+            (_) => Ok(()),
+        }?;
+        Ok(system(Result.map(exit, result)))
+    },
+}
+
 pub call :: Eval.Site -> Text -> Array(Value.Data) ->{IO} Result(Eval.Error, Value.Data) {
     (site, name, args) => {
         a := Value.at(args, 0);

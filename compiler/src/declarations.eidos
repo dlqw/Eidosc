@@ -43,7 +43,63 @@ attributes :: Tree.Cursor -> Array(Tree.Node) -> Result(Tree.Fault, (Array(Tree.
     (p, items) => Ok((items, p)),
 }
 
+jsonKey :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (Tree.kind(p) == Lexer.Quoted && peek(p) != "\"\"") => Ok(
+        (leaf(Tree.Literal, p), advance(p))
+    ),
+    (p) => Err(failure(p, "expected a nonempty JSON field name in quotes")),
+}
+
+// Field attributes follow the type in the tree. The field token stays the
+// navigation anchor, and the first child remains the declared field type.
+@tailrec
+fieldAttributes :: Tree.Cursor -> Array(Tree.Node) -> Result(
+    Tree.Fault,
+    (Array(Tree.Node), Tree.Cursor)
+) {
+    (p, attrs) if (peek(p) == "@") => {
+        (name, after) := identifier(advance(p))?;
+        label := value(name);
+        (args, rest) := match (label) {
+            (_) if (has(attrs, label)) => Err(failure(p, "duplicate JSON field attribute")),
+            ("jsonSkip") => Ok(([], after)),
+            ("jsonDefault") => {
+                (expr, close) := ExprSyntax.expression(expect(after, "(")?)?;
+                Ok(([expr], expect(close, ")")?))
+            },
+            ("jsonName" | "jsonAlias") => {
+                (keys, end) := list(jsonKey, ")", expect(after, "(")?)?;
+                match {
+                    (0) => Err(failure(p, "expected a JSON field name")),
+                    (1) => Ok((keys, end)),
+                    (_) if (label == "jsonAlias") => Ok((keys, end)),
+                    (_) => Err(failure(p, "jsonName takes one field name")),
+                }(size(keys))
+            },
+            (_) => Err(failure(p, "unknown field attribute")),
+        }?;
+        item := make(Tree.Attribute, p, rest, label, args);
+        fieldAttributes(rest, attrs.append(item))
+    },
+    (p, attrs) => Ok((attrs, p)),
+}
+
 field :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
+    (p) if (peek(p) == "@") => {
+        (attrs, start) := fieldAttributes(p, [])?;
+        match {
+            (_) if (look(start) != ":") => Err(
+                failure(start, "JSON attributes require a named field")
+            ),
+            (_) if (has(attrs, "jsonSkip") && (has(attrs, "jsonName") || has(attrs, "jsonAlias"))) => Err(
+                failure(p, "a skipped field cannot have JSON names")
+            ),
+            (_) => {
+                (item, rest) := field(start)?;
+                Ok((Quotes.children(item, Items.concat(Tree.parts(item), attrs)), rest))
+            },
+        }(())
+    },
     (p) if (look(p) == ":") => {
         (name, after) := identifier(p)?;
         label := value(name);
@@ -75,6 +131,25 @@ fieldNames :: Array(Tree.Node) -> usize -> Array(Text) -> Result(Tree.Fault, ())
     }(fields.at(i)),
 }
 
+jsonNames :: Array(Text) -> (usize, Tree.Node) -> Result(Tree.Fault, Array(Text)) {
+    (seen, (i, item)) => {
+        at := Tree.start(item);
+        keys := Tree.wireNames(i, item);
+        Array.tryFold(
+            fn(current, key) {
+                match (contains(key, current)) {
+                    (true) => Err(
+                        Tree.Fault(at, "E501", Text.concat(["duplicate JSON field name ", key]))
+                    ),
+                    (false) => Ok(current.append(key)),
+                }
+            },
+            seen,
+            keys
+        )
+    },
+}
+
 variant :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
     (p) => {
         (name, after) := identifier(p)?;
@@ -87,6 +162,13 @@ variant :: Tree.Cursor -> Result(Tree.Fault, (Tree.Node, Tree.Cursor)) {
                     (_) => Ok(([], after)),
                 }(peek(after))?;
                 fieldNames(fields, 0, [])?;
+                match (Array.any(x => size(Tree.parts(x)) > 1, fields)) {
+                    (true) => {
+                        _ := Array.tryFold(jsonNames, [], Items.indexed(fields))?;
+                        Ok(())
+                    },
+                    (false) => Ok(()),
+                }?;
                 Ok((make(Tree.Variant, p, rest, label, fields), rest))
             },
         }(upper(label))

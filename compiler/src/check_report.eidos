@@ -2,7 +2,7 @@
 // dependencies or expanded code. Never parse the terminal rendering.
 use Text.jsonString;
 
-related :: Driver.Related -> Text {
+pub related :: Driver.Related -> Text {
     (Driver.Related(path, first, last, message, _)) => Rpc.object(
         [
             ("path", jsonString(path)),
@@ -13,8 +13,8 @@ related :: Driver.Related -> Text {
     ),
 }
 
-issue :: Text -> Driver.Failure -> Text {
-    (level, Driver.Issue(path, first, last, code, message, _, notes)) => Rpc.object(
+pub issue :: Text -> Driver.Failure -> Text {
+    (level, Driver.Issue(path, first, last, code, message, _, notes, _)) => Rpc.object(
         [
             ("severity", jsonString(level)),
             ("path", jsonString(path)),

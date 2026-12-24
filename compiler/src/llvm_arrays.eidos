@@ -358,3 +358,126 @@ pub replace :: LlvmAbi.Function -> Llvm.Code -> Result(Ir.Error, Llvm.Code) {
         }(checked)
     },
 }
+
+// These private library operations have portable fallback bodies. Only
+// slices of elements without managed edges may use a raw copy.
+pub library :: Llvm.Context -> Llvm.Code -> Text -> NativePlan.Definition -> Array(usize) -> Result(
+    Ir.Error,
+    Option(Llvm.Code)
+) {
+    (ctx, code, name, NativePlan.Definition(_, NativePlan.Instance("Array.reserved", sig, _), _), _) if (
+        Set.contains(Llvm.shared(ctx), name) == false && CollectionFusion.standard(
+            Llvm.moduleOf(ctx),
+            "Array.reserved"
+        )
+    ) => {
+        (args, result, _) := Ty.split(sig, 1);
+        f := LlvmAbi.create(ctx, name, "Array.reserved", args, result)?;
+        (start, alloc) := require(code, Llvm.ArrayNew(element(result)?));
+        // The allocator records capacity separately. No element is live
+        // until append initializes it, including on the destructor path.
+        Ok(
+            Some(
+                emit(
+                    LlvmAbi.open(f, start),
+                    [
+                        "  %fresh = call ptr @",
+                        alloc,
+                        "(i64 %x)\n",
+                        "  %used = getelementptr %header, ptr %fresh, i64 1\n",
+                        "  store i64 0, ptr %used, align 1\n  ret ptr %fresh\n}\n"
+                    ]
+                )
+            )
+        )
+    },
+    (
+        ctx,
+        code,
+        name,
+        NativePlan.Definition(_, NativePlan.Instance("HashMap.sharedStorage", sig, _), _),
+        mask
+    ) if (
+        Set.contains(Llvm.shared(ctx), name) == false && CollectionFusion.standard(
+            Llvm.moduleOf(ctx),
+            "HashMap.sharedStorage"
+        )
+    ) => {
+        (args, result, _) := Ty.split(sig, 1);
+        f := LlvmAbi.create(ctx, name, "HashMap.sharedStorage", args, result)?;
+        // The library still needs its own reference after this query.
+        // An owned argument includes a temporary retain by the caller.
+        borrowed := contains(0, mask);
+        threshold := match (borrowed) {
+            (true) => "1",
+            (false) => "2"
+        };
+        checked := emit(
+            LlvmAbi.open(f, code),
+            [
+                "  %refs = call i64 @rc.count(ptr %x)\n  %shared = icmp ugt i64 %refs, ",
+                threshold,
+                "\n"
+            ]
+        );
+        done := close(
+            f,
+            checked,
+            "%shared",
+            match (borrowed) {
+                (true) => [],
+                (false) => [0]
+            }
+        )?;
+        Ok(Some(emit(done, ["}\n"])))
+    },
+    (ctx, code, name, NativePlan.Definition(_, NativePlan.Instance(key, sig, _), _), mask) if (
+        key == "Array.copyRange" && Set.contains(Llvm.shared(ctx), name) == false && CollectionFusion.standard(
+            Llvm.moduleOf(ctx),
+            key
+        )
+    ) => {
+        (args, result, _) := Ty.split(sig, 3);
+        item := element(result)?;
+        (_, retain) := NativeRefs.snippet(ctx, code, true, item, "%value")?;
+        match (retain) {
+            ("") => {
+                raw := LlvmAbi.create(ctx, name, key, args, result)?;
+                f := match (contains(2, mask)) {
+                    (true) => LlvmAbi.withMode(LlvmAbi.ReadOnly, raw),
+                    (false) => raw,
+                };
+                repr := ty(ctx, 0, item)?;
+                (start, alloc) := require(code, Llvm.ArrayNew(item));
+                init := Llvm.declare(
+                    start,
+                    "llvm.memcpy.p0.p0.i64",
+                    "void",
+                    "ptr, ptr, i64, i1 immarg"
+                );
+                before := length(LlvmAbi.open(f, init), "%length", "%z");
+                copied := emit(
+                    before,
+                    [
+                        "  %within = icmp ult i64 %y, %length\n  %limit = select i1 %within, i64 %y, i64 %length\n",
+                        "  %valid = icmp ult i64 %x, %limit\n  %start = select i1 %valid, i64 %x, i64 %limit\n",
+                        "  %n = sub i64 %limit, %start\n  %out = call ptr @",
+                        alloc,
+                        "(i64 %n)\n  %base = getelementptr i8, ptr %z, i64 32\n",
+                        "  %src = getelementptr ",
+                        repr,
+                        ", ptr %base, i64 %start",
+                        "\n  %dst = getelementptr i8, ptr %out, i64 32\n  %stride = ptrtoint ptr getelementptr (",
+                        repr,
+                        ", ptr null, i64 1) to i64\n  %bytes = mul i64 %n, %stride\n",
+                        "  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %bytes, i1 false)\n"
+                    ]
+                );
+                done := close(f, copied, "%out", [2])?;
+                Ok(Some(emit(done, ["}\n"])))
+            },
+            (_) => Ok(None),
+        }
+    },
+    (_, _, _, _, _) => Ok(None),
+}

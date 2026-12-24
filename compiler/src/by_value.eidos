@@ -37,13 +37,11 @@ bind :: usize -> (Bindings, Tree.Node, Ty.Type) -> Result(Driver.Failure, Bindin
 }
 
 pub latest :: Expand.Budget -> Typing.State -> Expand.Budget {
-    (initial, Typing.State(_, _, _, _, facts)) => fold(
+    (initial, Typing.State(_, _, _, _, facts, _)) => fold(
         match {
-            (Expand.Budget(a, x, y), Typing.Expansion(_, _, Expand.Budget(b, u, v))) if (b > a) => Expand.Budget(
-                b,
-                u,
-                v
-            ),
+            (Expand.Budget(a, _, _, _), Typing.Expansion(_, _, Expand.Budget(b, u, v, history))) if (
+                b > a
+            ) => Expand.Budget(b, u, v, history),
             (b, _) => b,
         },
         initial,
@@ -70,14 +68,23 @@ run :: Expand.Engine -> Tree.Node -> usize -> Ty.Type -> Expand.Budget -> Bindin
             (Value.Syntax(body)) => {
                 (next, x) := Expand.generated(d, n, after, body)?;
                 (remaining, expanded) := Expand.visit(engine, d, depth + 1, next, x)?;
-                expr := Resolve.expression(index, d, Typing.locals(scope), expanded)?;
                 inner := Typing.staged(Expand.Active(engine, remaining, depth + 1), scope);
-                (checked, actual) := Infer.value(inner, state, expr)?;
-                done := Typing.constrain(
-                    scope,
-                    n,
-                    checked,
-                    Solve.accept(Typing.solver(checked), out, actual)
+                expr := Result.mapError(
+                    Expand.annotate(Typing.stage(inner)),
+                    Resolve.expression(index, d, Typing.locals(scope), expanded)
+                )?;
+                (checked, actual) := Result.mapError(
+                    Expand.annotate(Typing.stage(inner)),
+                    Infer.value(inner, state, expr)
+                )?;
+                done := Result.mapError(
+                    Expand.annotate(Typing.stage(inner)),
+                    Typing.constrain(
+                        scope,
+                        x,
+                        checked,
+                        Solve.accept(Typing.solver(checked), out, actual)
+                    )
                 )?;
                 block := Tree.Node(Tree.Block, Tree.start(n), Tree.end(n), "", lets.append(expr));
                 final := latest(remaining, done);
@@ -112,12 +119,12 @@ pub expand :: Typing.Scope -> Typing.State -> Tree.Node -> Expand.Pass -> Result
         (inputs, _, _) := Ty.split(resolve(checked, t), size(args));
         out := resolve(checked, ty);
         match {
-            (Expand.Budget(_, _, _)) if (isEmpty(Ty.variables(out)) == false) => Err(
+            (Expand.Budget(_, _, _, _)) if (isEmpty(Ty.variables(out)) == false) => Err(
                 fail(scope, n, "E502", "undetermined result type of typed macro")
             ),
-            (Expand.Budget(id, count, bytes)) => {
+            (Expand.Budget(id, count, bytes, history)) => {
                 cost := 3 * size(args);
-                budget := Expand.Budget(id, count + cost, bytes);
+                budget := Expand.Budget(id, count + cost, bytes, history);
                 bindings := Array.tryFold2(
                     bind(id),
                     Bindings(scope, checked, [], [], Dict.empty()),
@@ -157,7 +164,7 @@ pub rewrite :: Catalog.World -> Library.Decl -> Typing.State -> Tree.Node -> Res
     Driver.Failure,
     Tree.Node
 ) {
-    (world, d, Typing.State(_, _, _, _, facts), n) => {
+    (world, d, Typing.State(_, _, _, _, facts, _), n) => {
         (items, names) := fold(
             match {
                 ((m, ns), Typing.Expansion(at, x, _)) => (Dict.insert(m, at, x), ns),

@@ -131,16 +131,18 @@ Graph.insert: Graph(a) -> a -> (Graph(a), NodeId)
 Graph.get: Graph(a) -> NodeId -> Option(a)
 Graph.remove: Graph(a) -> NodeId -> Graph(a)
 Graph.nodes: Graph(a) -> Array(NodeId)
+Graph.edges: Graph(a) -> Array((NodeId, NodeId))
+Graph.size: Graph(a) -> usize
+Graph.hasEdge: Graph(a) -> NodeId -> NodeId -> bool
 Graph.disconnect: Graph(a) -> NodeId -> NodeId -> Graph(a)
 Graph.update: Graph(a) -> NodeId -> a -> Graph(a)
 Graph.connect: Graph(a) -> NodeId -> NodeId -> Graph(a)
 Graph.neighbors: Graph(a) -> NodeId -> Array(NodeId)
-#graph.wrap: (Array((u64, Option(a), Array(NodeId))), List(NodeId)) -> Graph(a)
-#graph.unpack: Graph(a) -> (Array((u64, Option(a), Array(NodeId))), List(NodeId))
+#graph.wrap: (Array((u64, Option(a))), Array(((usize, usize, List(NodeId)), Dict.Map(usize, u64))), List(NodeId), usize) -> Graph(a)
+#graph.unpack: Graph(a) -> (Array((u64, Option(a))), Array(((usize, usize, List(NodeId)), Dict.Map(usize, u64))), List(NodeId), usize)
 #graph.key: (usize, u64) -> NodeId
 #graph.parts: NodeId -> (usize, u64)
 #graph.emptyArray: () -> Array(a)
-#graph.size: Array(a) -> usize
 #graph.atIndex: Array(a) -> usize -> Option(a)
 #graph.replace: Array(a) -> usize -> a -> Array(a)
 #graph.append: Array(a) -> a -> Array(a)

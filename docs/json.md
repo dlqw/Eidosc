@@ -17,6 +17,32 @@ main :: () => read("{\"Counter\":{\"total\":340282366920938463463374607431768211
 
 如果程序需要根据输入内容选择类型，我们就可以先调用 `Json.parse`。解析器会返回一个 `Json.Value`。随后，程序可以用 `Json.kind` 检查种类，用 `Json.field` 按名称取值，或者用 `Json.entries` 按输入顺序读取键名、键名起始位置和值。`Json.asArray` 会返回数组，`Json.asNumber` 会保留数字原文。程序在确认类型后可以调用 `deserialize`。`Json.render` 会保留对象的键序和数字的原文，并且会重新编码字符串和去掉多余的空白。
 
+## 我们怎样兼容旧数据
+
+在 1.6.0 中，`@derive(Json)` 会为同一种类型生成序列化和反序列化实例。如果程序只需要写数据，我们仍然可以单独使用 `@derive(Serialize)`。下面的声明来自[计分示例](../examples/scoreboard.eidos)。
+
+```eidos
+@derive(Json)
+Player :: union {
+    Player(
+        @jsonName("display_name") @jsonAlias("name") name: Text,
+        @jsonDefault(0) score: i32,
+        @jsonSkip cache: Option(Text)
+    )
+}
+```
+
+解码器会把旧数据 `{"Player":{"name":"Lin"}}` 读成 `Player("Lin", 0, None)`。如果我们立即写回这条记录，编码器就会生成 `{"Player":{"display_name":"Lin","score":0}}`。
+
+| 字段标注 | [派生宏](../stdlib/derive.eidos)和[解码器](../stdlib/json.eidos)会怎样处理 |
+| --- | --- |
+| `@jsonName("display_name")` | 编码器会使用指定的键名。Eidos 代码仍然会通过 `player.name` 读取字段。 |
+| `@jsonAlias("name", "nickname")` | 解码器会接受列出的旧名称。如果输入同时提供了同一字段的两个名称，解码器就会在第二个键的位置报告 `DuplicateKey`。 |
+| `@jsonDefault(0)` | 解码器只会在字段缺失时计算默认表达式。如果字段已经存在，解码器就会按声明的类型检查实际值。错误类型和不符合类型的 `null` 仍会导致解码失败。 |
+| `@jsonSkip` | 编码器会省略这个字段。解码器会忽略旧数据中同名的值，并且会使用声明的默认值。`Option` 字段可以省略默认值，此时解码器会填入 `None`。其他字段在派生反序列化时必须提供默认值。 |
+
+同一个构造器的 JSON 键名和别名必须互不重复。因为跳过的字段只会保留原名以便读取旧数据，所以编译器会拒绝在该字段上同时使用 `@jsonName` 或 `@jsonAlias`。解码器仍然会拒绝未知字段。程序员需要明确选择允许兼容的变化。
+
 ## 解码器会怎样处理错误
 
 [解析器](../stdlib/json.eidos)会从零开始计算 UTF-8 字节偏移量。`Json.position` 会返回值的首字节位置，`Json.offset` 会返回错误位置。`Json.path` 会按从外到内的顺序返回字段名和数组下标。`Json.reason` 会返回具体原因。当输入中出现重复键时，解析器会在字符串转义处理后比较键名，并且会报告第二个键的起始位置。
@@ -34,7 +60,7 @@ main :: () => read("{\"Counter\":{\"total\":340282366920938463463374607431768211
 | `f32` 和 `f64` | 解码器会直接按目标精度舍入。上溢到无穷大的数值会产生 `Json.OutOfRange`，足够小的绝对值会被舍入为零。 |
 | `Option(a)` | 解码器会把 `null` 读成 `None`。因为原有编码会把 `Some(None)` 和非有限浮点数也写成 `null`，所以程序无法从这个值恢复原来的区别。 |
 | `Result(e, a)` | 解码器会要求一个只含 `Ok` 或 `Err` 键的对象，并且会按相应类型读取键值。 |
-| 派生的联合类型 | 解码器会要求最外层对象恰好包含一个构造器名称。内层对象会使用声明中的字段名或 `field0` 等位置名称。无字段的构造器会使用空对象。未知构造器、额外字段和缺少的字段都会引发错误。 |
+| 派生的联合类型 | 解码器会要求最外层对象恰好包含一个构造器名称。内层对象默认会使用声明中的字段名或 `field0` 等位置名称。无字段的构造器会使用空对象。未知构造器、额外字段和缺少的必填字段都会引发错误。 |
 
 ## Unicode 转换会怎样计算位置
 

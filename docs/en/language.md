@@ -1,5 +1,37 @@
 # Functions, types and modules
 
+## Concise code and runtime costs
+
+In the [inventory parser](../../examples/inventory/movement/parse.eidos), `[id, item, quantity]` matches exactly three fields. You decide which quantities are valid and what to return for a malformed row. The compiler handles length checks and extraction. The [report](../../examples/inventory/src/report.eidos) uses `Dict.mapEntries(Balance, stock)` to construct balances in key order.
+
+Eidos aims for zero-cost abstractions. Unused features should add no runtime work. A feature you use should cost as little as a direct implementation with the same guarantees. For example, reading a field through a locally inferred type needs no runtime search for a matching record type.
+
+In 1.6.0, you can sum an array by matching its elements.
+
+```eidos
+@tailrec
+total :: i32 -> Array(i32) -> i32 {
+    (acc, []) => acc,
+    (acc, [x, ..xs]) => total(acc + x, xs),
+}
+
+main :: () => total(0, [2, 4, 6]);
+```
+
+This program returns `12`. The only use of `xs` is as the second argument of the next recursive call. The compiler advances an index into the original array, avoiding a copy of the remaining elements at each step. Returning `xs` or using it more than once can require a new array.
+
+Likewise, `@collect{ x <- range(0, n); if x % 2 == 0; x }` iterates over the integers directly. It still builds the result array of even numbers. Accepting old JSON names also has a cost. The decoder checks whether the input supplies more than one spelling for the same field.
+
+A fold can assemble a path in input order.
+
+```eidos
+main :: () => fold(fn(s, x) { Text.concat([s, "/", x]) }, "root", ["a", "b"]);
+```
+
+The result is `"root/a/b"`. The callback uses `s` only as the prefix, so the compiler collects the fragments and joins them once at the end. Fragment expressions still run in input order. Reading the length of `s` inside the callback would require intermediate strings.
+
+When the LLVM backend can identify the callback, `Array.tryFold` and `Array.foldRight` can pass both arguments directly. This avoids constructing a temporary function for the second argument on each iteration. `Array.tryFold` still stops at the first error. The callback itself and storage for the result can still require memory.
+
 ## Function signatures and bodies
 
 ### Reading the arrows
@@ -234,7 +266,7 @@ To rewrite the chain as a plain call while preserving the log, bind `xs := readV
 
 #### Giving a field access enough type information
 
-In the example below, Eidos 1.3.1 cannot infer the receiver of `p.score` in either `map(p => p.score, points)` or `points.map(p => p.score)`. Both report `E101`. Give the callback a signature so that the checker knows the receiver type when it resolves the field.
+The explicit callback signature below also works in Eidos 1.5.0.
 
 ```eidos
 Point :: union { Point(score: i32) }
@@ -248,6 +280,50 @@ main :: () {
 ```
 
 Both calls return `[2, 3]`.
+
+With the [type checker in Eidos 1.6.0](../../compiler/src/infer.eidos), you can also write `map(p => p.score, points)` or `points.map(p => p.score)`. When checking a callback that reads or updates a field, the checker can use the parameter type supplied by the callee and the other arguments of the same call. Runtime evaluation order stays the same.
+
+The checker can also use a later call within the same definition. Both arrays in this result are `[2, 7]`.
+
+```eidos
+Player :: union { Player(score: i32) }
+
+main :: () {
+    read := p => p.score;
+    scores := map(p => p.score);
+    players := [Player(2), Player(7)];
+    (players.map(read), scores(players))
+}
+```
+
+Uses of a local field reader must agree on the receiver type. A standalone `read :: (p) => p.score;` or a partial application that never receives a collection still reports `E101`. A field name alone cannot select a type. Visibility checks continue to apply.
+
+Eidos 1.6.0 also uses the actual argument when checking an immediately applied lambda or match. Both `(p => p.score)(Point(2))` and `match (Point(2)) { (p) => p.score }` return `2`. The comprehension `@collect{ p <- points; p.score }` returns `[2, 3]`.
+
+### Named construction and parameter patterns
+
+The [player example](../../examples/pattern_bindings.eidos) constructs a value by name and updates one field from a local variable.
+
+```eidos
+Player :: union { Player(name: Text, score: i32) }
+
+main :: () {
+    player := Player { score = 2, name = "Lin" };
+    score := 7;
+    players := [player, player with { score }];
+    map(fn(Player { score, .. }) { score }, players)
+}
+```
+
+The result is `[2, 7]`. Named construction requires a constructor with names for every field. Supply each field exactly once. Initializers run once in source order before the constructor takes their values in declaration order. An early return through `?` skips subsequent initializers. In construction and updates, `score` is shorthand for `score = score`.
+
+An `fn` parameter can destructure a tuple or a single-constructor value. For example, `fn((a, b)) { a + b }` takes one pair. Each pattern must match every possible argument. Use `match` to handle alternatives such as `Some` and `None`. The same rule applies to [macro bindings](macros.md#local-syntax).
+
+### Match arrays and update nested records
+
+In the [inventory parser](../../examples/inventory/movement/parse.eidos), `[id, item, quantity]` matches exactly three elements. Use `[]` for an empty array, `[first, ..]` for any nonempty array and `[first, ..rest]` to bind its suffix. A rest pattern can appear only once, at the end. Use `match` when the pattern can fail. A plain binding must accept every possible input.
+
+The [scoreboard](../../examples/scoreboard.eidos) uses `team with { lead.score = 7 }` to return a new team. The original value remains available. The base and each right-hand side run once, in source order. Siblings can share a prefix. Replacing both `lead` and `lead.score` in one update is an error. An early return via `?` skips all subsequent expressions.
 
 ## Higher kinds and protocols
 

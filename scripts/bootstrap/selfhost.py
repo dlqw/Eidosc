@@ -150,13 +150,13 @@ def build(folder, metadata, compiler, target, label):
     return path, record
 
 
-def effect_bridge(folder, metadata, sdk, compiler, manifest=None):
-    """Build current compiler sources with the verified pre-1.4 library.
+def library_bridge(folder, metadata, sdk, compiler, manifest=None):
+    """Build current compiler sources with the verified seed library.
 
     Only the transitional build sees the old prelude, table and wrappers.
     Runtime sources, compiler sources and tool inputs stay on the new side.
     """
-    stage = folder / "effect-bridge"
+    stage = folder / "library-bridge"
     target = stage / "inputs"
     shutil.copytree(folder / "inputs", target,
                     ignore=lambda p, _: ["stdlib"] if Path(p) == folder / "inputs" else [])
@@ -172,8 +172,8 @@ def effect_bridge(folder, metadata, sdk, compiler, manifest=None):
     previous = {BINARY: digest(compiler), "library": digest(manifest)}
     inputs = snapshot(stage, previous, metadata["tools"], load(folder / "expected.json"))
     seed, record = build(stage, inputs, compiler, WINDOWS, "win64")
-    require_equal("effect bridge inputs", inputs["inputs"], inventory(target))
-    require_equal("effect bridge compiler", record["sha256"], digest(seed))
+    require_equal("library bridge inputs", inputs["inputs"], inventory(target))
+    require_equal("library bridge compiler", record["sha256"], digest(seed))
     return seed
 
 
@@ -246,8 +246,12 @@ def main():
             library = verified.parent.parent / "inputs"
             manifest = library.parent / "inputs.json"
         table = (library / "src/builtins.txt").read_text(encoding="utf8")
-        if "trace: a ->{IO} a" in table.splitlines():
-            verified = effect_bridge(folder, metadata, library, verified, manifest)
+        syntax = library / "stdlib/syntax.eidos"
+        derive = library / "stdlib/derive.eidos"
+        if ("trace: a ->{IO} a" in table.splitlines() or not syntax.is_file() or
+                "Syntax.parsePattern" not in syntax.read_text(encoding="utf8") or
+                not derive.is_file() or "Syntax.jsonNames" not in derive.read_text(encoding="utf8")):
+            verified = library_bridge(folder, metadata, library, verified, manifest)
     else:
         metadata = prepare(previous, folder)
         verified = previous / "stage2.exe"

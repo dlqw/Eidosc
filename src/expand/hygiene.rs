@@ -399,7 +399,8 @@ impl SyntaxHost for Host<'_> {
             }
             (
                 "Syntax.fresh" | "Syntax.tuple" | "Syntax.call" | "Syntax.cases"
-                | "Syntax.variants" | "Syntax.failField" | "Syntax.fieldName" | "Syntax.atField",
+                | "Syntax.jsonSkip" | "Syntax.jsonNames" | "Syntax.jsonDefault" | "Syntax.variants"
+                | "Syntax.failField" | "Syntax.fieldName" | "Syntax.atField",
                 _,
             ) => return self.build(op, args),
             ("Syntax.typeOf", [Value::Syntax(x)]) => {
@@ -428,7 +429,11 @@ impl SyntaxHost for Host<'_> {
                 return Ok(Value::Bool(matches!(x.node, Node::Var(_))));
             }
             (
-                "Syntax.split" | "Syntax.isEmpty" | "Syntax.parse" | "Syntax.error",
+                "Syntax.split"
+                | "Syntax.isEmpty"
+                | "Syntax.parse"
+                | "Syntax.parsePattern"
+                | "Syntax.error",
                 [Value::Syntax(x), rest @ ..],
             ) => {
                 return self.token_operation(op, x, rest);
@@ -466,6 +471,14 @@ impl SyntaxHost for Host<'_> {
             invocation.charge(x)?;
             let mut e = f.as_ref().clone().call(vec![x.as_ref().clone()]);
             e.at = self.at;
+            e.expansion = origin;
+            return Ok(Value::Syntax(Arc::new(e)));
+        }
+        if let ("Syntax.bindPattern", [Value::Syntax(param), Value::Syntax(body)]) = (op, args) {
+            invocation.generated.reserve(2, self.at)?;
+            invocation.charge(param)?;
+            invocation.charge(body)?;
+            let mut e = bind_pattern(param, body, invocation.bindings)?;
             e.expansion = origin;
             return Ok(Value::Syntax(Arc::new(e)));
         }
@@ -640,11 +653,14 @@ impl Host<'_> {
                     .collect();
                 Ok(Value::tag("Some", vec![Value::Product(parts)]))
             }
-            ("Syntax.parse", []) => {
+            ("Syntax.parse" | "Syntax.parsePattern", []) => {
                 let mut parsed = group.expression()?;
                 inv.charge(&parsed)?;
                 if x.expansion.is_some() {
                     inv.instantiate(&mut parsed, &group.names)?;
+                }
+                if op == "Syntax.parsePattern" {
+                    build::pattern(parsed.clone())?;
                 }
                 Ok(Value::Syntax(Arc::new(parsed)))
             }
@@ -660,30 +676,61 @@ fn bind(param: &Expr, body: &Expr, bindings: &mut usize) -> Result<Expr> {
     let Node::Var(name) = &param.node else {
         return Err(Error::new("E502", param.at, "expected binding identifier"));
     };
-    let mut body = body.clone();
-    let bound = if let Some(site) = &param.expansion {
-        *bindings += 1;
-        let fresh = format!("#macro{}_param", bindings);
-        // Only occurrences introduced by the same quote can be captured.
-        fn rename(x: &mut Expr, site: &Arc<Expansion>, name: &str, fresh: &str) -> Result<()> {
-            if let Node::Var(n) = &mut x.node
-                && n == name
-                && x.expansion.as_ref().is_some_and(|s| Arc::ptr_eq(site, s))
-            {
-                *n = fresh.into();
-            }
-            x.visit_mut(&mut |child| rename(child, site, name, fresh))
-        }
-        rename(&mut body, site, name, &fresh)?;
-        fresh
-    } else if name.contains('.') {
+    if param.expansion.is_none() && name.contains('.') {
         return Err(Error::new(
             "E502",
             param.at,
             "binding requires a local name",
         ));
-    } else {
-        name.clone()
-    };
-    Ok(Expr::lambda(param.at, vec![Pat::Bind(bound)], body))
+    }
+    bind_pattern(param, body, bindings)
+}
+
+fn bind_pattern(param: &Expr, body: &Expr, bindings: &mut usize) -> Result<Expr> {
+    // Generated token trees qualify identifiers during instantiation. Freshen
+    // each binder, preserving constructor paths and the origin of each splice.
+    type LocalNames = BTreeMap<String, (Arc<Expansion>, String)>;
+    fn prepare(x: &mut Expr, bindings: &mut usize, names: &mut LocalNames) -> Result<()> {
+        match &mut x.node {
+            Node::Var(name) => {
+                let local = name.rsplit('.').next().unwrap().trim_start_matches("::");
+                if local.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    return Ok(());
+                }
+                if local == "_" {
+                    *name = "_".into();
+                } else if let Some(site) = &x.expansion {
+                    let (_, fresh) = names.entry(name.clone()).or_insert_with(|| {
+                        *bindings += 1;
+                        (site.clone(), format!("#macro{}_param", bindings))
+                    });
+                    *name = fresh.clone();
+                }
+            }
+            Node::Tuple(args) | Node::Call(_, args) => {
+                for arg in args {
+                    prepare(arg, bindings, names)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn rename(x: &mut Expr, names: &LocalNames) -> Result<()> {
+        if let Node::Var(n) = &mut x.node
+            && let Some((site, fresh)) = names.get(n)
+            && x.expansion.as_ref().is_some_and(|s| Arc::ptr_eq(site, s))
+        {
+            *n = fresh.clone();
+        }
+        x.visit_mut(&mut |child| rename(child, names))
+    }
+    let mut param = param.clone();
+    let mut names = LocalNames::new();
+    prepare(&mut param, bindings, &mut names)?;
+    let mut body = body.clone();
+    if !names.is_empty() {
+        rename(&mut body, &names)?;
+    }
+    Ok(Expr::lambda(param.at, vec![build::pattern(param)?], body))
 }
