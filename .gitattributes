@@ -2,8 +2,12 @@ examples/*.eidos text eol=lf
 examples/weather/** text eol=lf
 examples/inventory/** text eol=lf
 packages/game-tui/** text eol=lf
+packages/store/** text eol=lf
+packages/line-server/** text eol=lf
+examples/notes/** text eol=lf
 examples/tanks/** text eol=lf
 docs/showcase/*.svg text eol=lf
 docs/showcase/*.gif binary
 docs/showcase/*.png binary
+website/examples/*.eidos text eol=lf
 website/data/*.wasm.gz binary

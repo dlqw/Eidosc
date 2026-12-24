@@ -90,6 +90,7 @@ Net :: module {
         LocalAddressFailed,
         CloseFailed,
         WaitFailed,
+        Cancelled,
     }
     pub Error :: union { Failed(Reason, usize) }
     pub Packet :: union { Datagram(Text, u16, Array(u8)) }

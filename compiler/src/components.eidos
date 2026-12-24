@@ -48,8 +48,14 @@ group :: Dict.Map(Text, Array(Text)) -> (Dict.Map(Text, bool), Array(Array(Text)
 pub dependents :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Dict.Map(Text, bool) {
     (graph, changed) => {
         inverse := Dict.foldLeft(reverse, empty(), graph);
-        todo := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, changed);
-        (seen, _) := walk(inverse, todo, empty(), []);
+        dependencies(inverse, changed)
+    },
+}
+
+pub dependencies :: Dict.Map(Text, Array(Text)) -> Array(Text) -> Dict.Map(Text, bool) {
+    (graph, roots) => {
+        todo := fold(fn(stack, name) { Cons(Enter(name), stack) }, Nil, roots);
+        (seen, _) := walk(graph, todo, empty(), []);
         seen
     },
 }

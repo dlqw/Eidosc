@@ -519,11 +519,22 @@ pub verify :: Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
 }
 
 finish :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
-    (source, Groups.Checked(world, defs), input) => {
+    (source, checked, input) => contracts(checked, optimized(source, checked, input)?),
+}
+
+// A stored snapshot ends before the whole-program proofs. Changes in
+// callers always require a new recursion and allocation check.
+pub optimized :: Saturate.Input -> Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
+    (source, Groups.Checked(_, defs), input) => {
         saturated := Saturate.optimize(source, input, defs)?;
         collections := CollectionFusion.optimize(saturated, defs)?;
         folds := FoldFusion.optimize(collections, defs)?;
-        m := TextFusion.optimize(folds, defs)?;
+        TextFusion.optimize(folds, defs)
+    },
+}
+
+pub contracts :: Groups.Checked -> Ir.Module -> Result(Driver.Failure, Ir.Module) {
+    (Groups.Checked(world, defs), m) => {
         layout := Layout.prepare(world);
         checked := TailCalls.verify(layout, m, defs)?;
         Allocation.verify(layout, checked, defs)

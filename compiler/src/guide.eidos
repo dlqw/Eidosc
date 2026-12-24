@@ -2,7 +2,7 @@ use Text.concat;
 use Terminal.{accent, paragraph, rows, section, title};
 
 pub version :: () -> Text {
-    () => "1.6.0",
+    () => "1.7.0",
 }
 
 Group :: union { Group(Text, Array((Text, Text))) }

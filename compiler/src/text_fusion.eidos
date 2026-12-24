@@ -225,11 +225,15 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
 }
 
 pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
-    (m, defs) => match {
+    (m, defs) => selected(m, defs, Dict.entries(bodies(m))),
+}
+
+pub selected :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Array((Text, Ir.Body)) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs, entries) => match {
         (Some(sym)) if (Library.origin(Catalog.decl(sym)) == Library.Standard) => Array.tryFold(
             owner(defs),
             m,
-            Dict.entries(bodies(m))
+            entries
         ),
         (_) => Ok(m),
     }(Catalog.get(world(m), "Text.concat")),

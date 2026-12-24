@@ -1,0 +1,35 @@
+// One UTF-8 request per connection. Keep the read deadline fixed even
+// if the peer sends one byte at a time.
+@tailrec
+line :: Net.Service(Net.Stream) -> Async.Token -> u64 -> u64 -> usize -> Array(u8) ->{IO} Result(Net.Error, Text) {
+    (stream, token, start, ms, limit, bytes) => {
+        now := Option.toResult(Net.Failed(Net.ClockFailed, 0), Clock.monotonicNanos())?;
+        elapsed := (now - start) / 1000000;
+        match (elapsed >= ms) {
+            (true) => Err(Net.Failed(Net.Timeout, 0)),
+            (false) => {
+                chunk := Net.serviceReadFor(stream, 4096, token, ms - elapsed)?;
+                prefix := Array.takeWhile(x => x != 10, chunk);
+                match {
+                    (true) => Err(Net.Failed(Net.InvalidSize, size(bytes))),
+                    (false) => {
+                        next := fold(fn(xs, x) { Array.append(xs, x) }, bytes, prefix);
+                        match (size(prefix) < size(chunk)) {
+                            (true) => Option.toResult(Net.Failed(Net.ReadFailed, 0), Text.fromBytes(next)),
+                            (false) => line(stream, token, start, ms, limit, next),
+                        }
+                    },
+                }(size(prefix) > limit - size(bytes))
+            },
+        }
+    },
+}
+
+pub serveOne :: Net.Service(Net.Listener) -> Async.Token -> u64 -> usize -> (Text ->{IO} Text) ->{IO} Result(Net.Error, ()) {
+    (server, token, ms, limit, reply) => Net.withAcceptedServiceFor(server, token, ms, stream => {
+        start := Option.toResult(Net.Failed(Net.ClockFailed, 0), Clock.monotonicNanos())?;
+        text := line(stream, token, start, ms, limit, [])?;
+        response := reply(text);
+        Net.serviceWriteAllFor(stream, Text.bytes(Text.concat([response, "\n"])), token, ms)
+    }),
+}

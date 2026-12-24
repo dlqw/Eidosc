@@ -603,9 +603,9 @@ complete :: Typing.Scope -> Typing.State -> Typing.Pending -> Result(Driver.Fail
 // read := p => p.score; lead := t => read(t.lead). Only revisit unresolved
 // relationships. Each further pass must discharge at least one of them.
 @tailrec
-completeFields :: Typing.Scope -> Typing.State -> Array(Typing.Pending) -> Result(
+pub settle :: Typing.Scope -> Typing.State -> Array(Typing.Pending) -> Result(
     Driver.Failure,
-    Typing.State
+    (Typing.State, Array(Typing.Pending))
 ) {
     (scope, state, facts) => {
         (next, pending) := tryFold(
@@ -621,10 +621,21 @@ completeFields :: Typing.Scope -> Typing.State -> Array(Typing.Pending) -> Resul
             (state, []),
             facts
         )?;
-        match (pending.at(0)) {
+        match (size(pending) == size(facts) || isEmpty(pending)) {
+            (true) => Ok((next, pending)),
+            (false) => settle(scope, next, pending),
+        }
+    },
+}
+
+pub finishFields :: Typing.Scope -> Typing.State -> Array(Typing.Pending) -> Result(
+    Driver.Failure, Typing.State
+) {
+    (scope, state, pending) => {
+        (next, rest) := settle(scope, state, pending)?;
+        match (rest.at(0)) {
             (None) => Ok(next),
-            (Some(first)) if (size(pending) == size(facts)) => complete(scope, next, first),
-            (_) => completeFields(scope, next, pending),
+            (Some(first)) => complete(scope, next, first),
         }
     },
 }
@@ -638,7 +649,7 @@ pub definition :: Typing.Scope -> Typing.State -> Tree.Node -> Ty.Type -> bool -
         pending := Typing.deferred(inferred);
         match (isEmpty(pending)) {
             (true) => Ok(inferred),
-            (false) => completeFields(scope, inferred, pending),
+            (false) => finishFields(scope, inferred, pending),
         }
     },
 }

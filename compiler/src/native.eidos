@@ -418,6 +418,10 @@ pub compile :: Ir.Module -> Targets.Target -> Mode -> Text -> DebugMeta.State ->
                         "target triple = \"",
                         Targets.triple(target),
                         "\"\n%header = type { i64, ptr, ptr }\n%builder = type { ptr, i64 }\n",
+                        match (target, mode) {
+                            (Targets.Windows, Free) => "@_fltused = weak_odr constant i32 39029\n",
+                            (_, _) => "",
+                        },
                         Text.join("\n", data),
                         "\n",
                         functions,

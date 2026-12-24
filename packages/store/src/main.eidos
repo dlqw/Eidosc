@@ -1,0 +1,77 @@
+// Store one sorted snapshot per database. A reader sees the previous
+// complete snapshot or the replacement, including during a transaction.
+// The on-disk representation is independent of the module alias used
+// by the importing application.
+encode :: Dict.Map(Text, Text) -> Text {
+    (rows) => Text.concat([
+        "{\"format\":1,\"rows\":", serialize(Dict.mapEntries(fn(k, v) { [k, v] }, rows)), "}"
+    ]),
+}
+
+row :: Dict.Map(Text, Text) -> Array(Text) -> Result(Text, Dict.Map(Text, Text)) {
+    (rows, [key, _]) if (Dict.contains(rows, key)) => Err("duplicate key"),
+    (rows, [key, value]) => Ok(Dict.insert(rows, key, value)),
+    (_, _) => Err("invalid row"),
+}
+
+decode :: Text -> Result(Text, Dict.Map(Text, Text)) {
+    (text) => {
+        invalid := fn(_) { "invalid database" };
+        value := Result.mapError(invalid, Json.parse(text))?;
+        fields := Result.mapError(invalid, Json.entries(value))?;
+        format: u32 = Result.mapError(invalid, Json.decodeField("format", value))?;
+        match (format) {
+            (1) if (size(fields) == 2) => {
+                data := Result.mapError(invalid, Json.decodeField("rows", value))?;
+                Array.tryFold(row, Dict.empty(), data)
+            },
+            (1) => Err("invalid database fields"),
+            (_) => Err("unsupported database format"),
+        }
+    },
+}
+
+pub read :: Text ->{IO.FileRead} Result(Text, Dict.Map(Text, Text)) {
+    (path) => match (File.metadata(path)) {
+        (Err(System.NotFound)) => Ok(Dict.empty()),
+        (Err(e)) => Err(show(e)),
+        (Ok(_)) => decode(Result.mapError(show, File.readAllText(path))?),
+    },
+}
+
+commit :: Text -> Text ->{IO} Result(Text, ()) {
+    (path, data) => {
+        salt := Option.toResult("cannot reserve snapshot name", Random.systemSeed())?;
+        temp := Text.concat([path, ".pending.", show(Process.id()), ".", show(salt)]);
+        created := File.tryWithCreate(temp, file => Ok(File.tryWriteText(file, data)));
+        saved := Result.mapError(show, created)?;
+        published := match (saved) {
+            (Err(e)) => Err(show(e)),
+            (Ok(_)) => match (File.sync(temp)) {
+                (Err(e)) => Err(show(e)),
+                (Ok(_)) => Result.mapError(show, File.replace(temp, path)),
+            },
+        };
+        match (published) {
+            (Ok(_)) => Ok(()),
+            (Err(e)) => {
+                _ := File.remove(temp);
+                Err(e)
+            },
+        }
+    },
+}
+
+// Lock the stable sidecar across both the read and publication. Use
+// create-only temporary files in the same directory as the destination.
+pub transact :: Text -> (Dict.Map(Text, Text) -> Result(Text, (Dict.Map(Text, Text), a))) ->{IO} Result(Text, a) {
+    (path, change) => {
+        lock := Text.concat([path, ".lock"]);
+        Result.mapError(show, File.withExclusive(lock, fn() {
+            current := read(path)?;
+            (next, answer) := change(current)?;
+            _ := commit(path, encode(next))?;
+            Ok(answer)
+        }))?
+    },
+}

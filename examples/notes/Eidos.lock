@@ -1,0 +1,13 @@
+format = 1
+
+[[packages]]
+module = "Lines"
+package = "line-server"
+version = "1.0.0"
+checksum = "41b40280e4717d2048f80c04020f6d5fa049ea9f91328c4d96d466c80026ee26"
+
+[[packages]]
+module = "Store"
+package = "store"
+version = "1.0.0"
+checksum = "c8b7c7cb0ba95bb57b672eee49385c0184f6f3bd4b43783b77700d7029bba149"

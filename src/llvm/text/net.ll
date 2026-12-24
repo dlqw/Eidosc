@@ -6,12 +6,21 @@ define internal {i32,i64,ptr,ptr} @Net.request(i32 %mode, i64 %socket, ptr %host
   %peer = alloca [48 x i8]
   %data = call ptr @text.data(ptr %input)
   %len = call i64 @text.length(ptr %input)
+  ; A retried stream write consumes a suffix of the same borrowed array.
+  ; Keep the platform ABI unchanged and report progress for this call only.
+  %writing = icmp eq i32 %mode, 5
+  %start = select i1 %writing, i64 %limit, i64 0
+  %valid = icmp ule i64 %start, %len
+  %offset = select i1 %valid, i64 %start, i64 %len
+  %suffix = getelementptr i8, ptr %data, i64 %offset
+  %remaining = sub i64 %len, %offset
+  %capacity = select i1 %writing, i64 0, i64 %limit
   %address = call ptr @text.data(ptr %host)
   %size = call i64 @text.length(ptr %host)
   %n = call i64 @eidos_rt_net_capacity(i32 %mode, i64 %limit)
   %buffer = call ptr @text.allocate(i64 %n)
   %dest = call ptr @text.data(ptr %buffer)
-  %code = call i32 @eidos_rt_net(i32 %mode, i64 %socket, ptr %address, i64 %size, i16 %port, i32 %ms, i64 %limit, ptr %data, i64 %len, ptr %dest, ptr %peer, ptr %info)
+  %code = call i32 @eidos_rt_net(i32 %mode, i64 %socket, ptr %address, i64 %size, i16 %port, i32 %ms, i64 %capacity, ptr %suffix, i64 %remaining, ptr %dest, ptr %peer, ptr %info)
   %value = load i64, ptr %info
   %used_ptr = getelementptr i64, ptr %info, i64 1
   %used = load i64, ptr %used_ptr

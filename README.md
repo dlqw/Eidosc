@@ -13,7 +13,7 @@
 
 **Write less code to express the rules of your program.** The compiler infers types when the evidence is sufficient and checks that every case is covered. The standard library handles traversal and data conversion. You decide which inputs are valid and how to handle failures.
 
-In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, quantity]` says that a row must contain exactly three fields. The compiler checks the length and extracts the fields. The program decides what makes a quantity valid. The [Eidos 1.6.0 language guide](docs/en/language.md#concise-code-and-runtime-costs) explains the design principle.
+In the [inventory parser](examples/inventory/movement/parse.eidos), `[id, item, quantity]` says that a row must contain exactly three fields. The compiler checks the length and extracts the fields. The program decides what makes a quantity valid. The [Eidos 1.7.0 language guide](docs/en/language.md#concise-code-and-runtime-costs) explains the design principle.
 
 This repository contains the [self-hosted Eidos compiler](compiler), [native runtime](runtime/native), [standard library](stdlib), [language design notes](docs/en/language.md), and [VS Code extension](editors/vscode/README.md).
 
@@ -71,4 +71,4 @@ Run code and inspect function types in the [Playground](https://rdququ.top/Eidos
 - The [Direct3D 11 example](examples/triangle/README.en.md) uses Win32 and DXGI to display a colored triangle.
 - A [software rasterizer](examples/cornell/README.en.md) written entirely in Eidos renders the Cornell Box on the CPU.
 
-[Release notes](changelogs/1.6.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)
+[Release notes](changelogs/1.7.0.en.md) · [Report an issue](https://github.com/dlqw/Eidosc/issues) · [MIT license](LICENSE)

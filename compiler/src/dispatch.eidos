@@ -1,5 +1,22 @@
 use Tree.value;
 
+// The default Sized predicate counts every element. Only the prelude
+// implementation on the built-in list can use the constructor test.
+// Resolve again after type substitution for generic callers and closures.
+pub implementation :: Catalog.World -> Text -> Ty.Type -> Text {
+    (world, "Collections.isEmpty", Ty.Arrow(Ty.Apply(Ty.Name("List"), _), _, Ty.Name("bool"))) =>
+        match {
+            (Some(base), Some(direct), Some(list)) if (
+                Library.origin(list) == Library.Prelude &&
+                Library.origin(Catalog.decl(base)) == Library.Prelude && Library.origin(
+                    Catalog.decl(direct)
+                ) == Library.Standard
+            ) => "List.isEmpty",
+            (_, _, _) => "Collections.isEmpty",
+        }(Catalog.get(world, "Collections.isEmpty"), Catalog.get(world, "List.isEmpty"), Catalog.data(world, "List")),
+    (_, key, _) => key,
+}
+
 // Preserve the selected implementation or the exact dictionary slot.
 // A non-static method consumes one argument before the next application.
 select :: Catalog.World -> Text -> Ty.Type -> Ty.Bound -> (Ir.Dispatch, usize) {
@@ -61,7 +78,11 @@ pub resolve :: Catalog.World -> usize -> Text -> Ty.Type -> Result(
             },
             (Tree.Variant) => Ok((Ir.Callee(name, sig, Ir.Ordinary), size(Tree.parts(node)), true)),
             (Tree.Field) => Ok((Ir.Callee(name, sig, Ir.Ordinary), 1, false)),
-            (_) => Ok((Ir.Callee(name, sig, Ir.Ordinary), Catalog.arity(node), false)),
+            (_) => Ok((
+                Ir.Callee(implementation(world, name, sig), sig, Ir.Ordinary),
+                Catalog.arity(node),
+                false
+            )),
         }(Tree.form(node)),
     }(Catalog.get(world, name)),
 }

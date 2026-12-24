@@ -1,6 +1,6 @@
 [package]
 name = "eidos-runtime-linux-arm64"
-version = "1.6.0"
+version = "1.7.0"
 entry = "../linux_entry.eidos"
 
 [modules]

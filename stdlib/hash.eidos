@@ -105,11 +105,32 @@ HashMap :: module {
             }
         },
     }
+    // Once the base is exclusive, replay just the saved pages into
+    // it. A replaced value can then be released instead of surviving
+    // until the next resize or until half the pages have changed.
+    @tailrec
+    replay :: Array(Slot(k, v)) -> usize -> Array(Slot(k, v)) -> usize -> Array(Slot(k, v)) {
+        (slots, start, page, i) => match (Array.get(page, i)) {
+            (None) => slots,
+            (Some(entry)) => replay(Array.replace(slots, start + i, entry) orelse [], start, page, i + 1),
+        },
+    }
+    @tailrec
+    restore :: Array(Slot(k, v)) -> Array(Option(Array(Slot(k, v)))) -> usize -> Array(Slot(k, v)) {
+        (slots, dir, i) => match (Array.get(dir, i)) {
+            (None) => slots,
+            (Some(None)) => restore(slots, dir, i + 1),
+            (Some(Some(page))) => restore(replay(slots, i * 128, page, 0), dir, i + 1),
+        },
+    }
     writeSlot :: Array(Slot(k, v)) -> Pages(k, v) -> usize -> Slot(k, v) -> (
         Array(Slot(k, v)),
         Pages(k, v)
     ) {
-        (slots, Changed(dir, n), i, entry) => changePage(slots, dir, n, i, entry),
+        (slots, Changed(dir, n), i, entry) => match (sharedStorage(slots)) {
+            (true) => changePage(slots, dir, n, i, entry),
+            (false) => (Array.replace(restore(slots, dir, 0), i, entry) orelse [], Flat),
+        },
         (slots, Flat, i, entry) => {
             n := Array.size(slots);
             match (n >= 1024 && n <= 2147483647 && sharedStorage(slots)) {
@@ -209,8 +230,43 @@ HashMap :: module {
             slots
         ),
     }
-    // Count occupied and removed slots together to guarantee that the
-    // probe will reach a vacancy, even under repeated delete/insert.
+    // A resize streams over the logical slots. An overlay never needs
+    // a second full-sized array just to materialize the old capacity.
+    @tailrec
+    transfer :: Array(Slot(k, v)) -> Pages(k, v) -> usize -> usize -> Array(Slot(k, v)) -> Array(Slot(k, v)) {
+        (slots, _, i, _, out) if (i == Array.size(slots)) => out,
+        (slots, pages, i, skip, out) => match (readSlot(slots, pages, i)) {
+            (Some(Occupied(h, key, value))) if (i != skip) => {
+                next := relocate(out, home(h, Array.size(out) - 1), Occupied(h, key, value));
+                transfer(slots, pages, i + 1, skip, next)
+            },
+            (_) => transfer(slots, pages, i + 1, skip, out),
+        },
+    }
+    // Keep the ordinary insertion path small. At the occupancy limit
+    // reuse a tombstone or update an existing slot before considering
+    // growth. Looking up an existing key must never resize the table.
+    reserve :: Map(k, v) -> k -> Map(k, v) where Equatable(k) {
+        (Table(digest, slots, n, used, pages), key) => {
+            cap := Array.size(slots);
+            h := fingerprint(digest(key));
+            i := locate(slots, pages, home(h, cap - 1), cap, h, key);
+            match (readSlot(slots, pages, i)) {
+                (Some(Vacant)) => {
+                    capacity := match (n <= cap / 2) {
+                        (true) => cap,
+                        (false) => cap * 2,
+                    };
+                    moved := match (pages) {
+                        (Flat) => resize(slots, capacity),
+                        (_) => transfer(slots, pages, 0, cap, allocate(capacity)),
+                    };
+                    Table(digest, moved, n, n, Flat)
+                },
+                (_) => Table(digest, slots, n, used, pages),
+            }
+        },
+    }
     put :: Map(k, v) -> k -> v -> Map(k, v) where Equatable(k) {
         (Table(digest, slots, n, used, pages), key, value) => {
             cap := Array.size(slots);
@@ -221,17 +277,7 @@ HashMap :: module {
                     key,
                     value
                 ),
-                (_) => {
-                    capacity := match (n <= cap / 2) {
-                        (true) => cap,
-                        (false) => cap * 2,
-                    };
-                    store(
-                        Table(digest, resize(flatten(slots, pages), capacity), n, n, Flat),
-                        key,
-                        value
-                    )
-                },
+                (_) => store(reserve(Table(digest, slots, n, used, pages), key), key, value),
             }
         },
     }
@@ -259,8 +305,15 @@ HashMap :: module {
                     }
                 },
             };
-            (next, changed) := writeSlot(slots, pages, i, Occupied(h, key, value));
-            Table(digest, next, live, filled, changed)
+            entry := Occupied(h, key, value);
+            match (pages) {
+                (Flat) if (cap < 1024 || cap > 2147483647 || sharedStorage(slots) == false) =>
+                    Table(digest, Array.replace(slots, i, entry) orelse [], live, filled, Flat),
+                (_) => {
+                    (next, changed) := writeSlot(slots, pages, i, entry);
+                    Table(digest, next, live, filled, changed)
+                },
+            }
         },
     }
     pub tryInsert :: Map(k, v) -> k -> v -> Result(Dict.KeyError, Map(k, v)) where Equatable(k) {
@@ -275,20 +328,13 @@ HashMap :: module {
             i := locate(slots, pages, home(h, cap - 1), cap, h, key);
             match {
                 (Some(Occupied(_, _, _))) if (n == 1) => Ok(withHasher(digest)),
+                (Some(Occupied(_, _, _))) if (cap > 8 && n - 1 <= cap / 8) => {
+                    moved := transfer(slots, pages, 0, i, allocate(cap / 2));
+                    Ok(Table(digest, moved, n - 1, n - 1, Flat))
+                },
                 (Some(Occupied(_, _, _))) => {
                     (next, changed) := writeSlot(slots, pages, i, Removed);
-                    match {
-                        (true) => Ok(
-                            Table(
-                                digest,
-                                resize(flatten(next, changed), cap / 2),
-                                n - 1,
-                                n - 1,
-                                Flat
-                            )
-                        ),
-                        (false) => Ok(Table(digest, next, n - 1, used, changed)),
-                    }(cap > 8 && n - 1 <= cap / 8)
+                    Ok(Table(digest, next, n - 1, used, changed))
                 },
                 (_) => Ok(Table(digest, slots, n, used, pages)),
             }(readSlot(slots, pages, i))

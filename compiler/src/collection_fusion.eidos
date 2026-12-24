@@ -142,5 +142,9 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
 }
 
 pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
-    (m, defs) => Array.tryFold(owner(defs), m, Dict.entries(bodies(m))),
+    (m, defs) => selected(m, defs, Dict.entries(bodies(m))),
+}
+
+pub selected :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Array((Text, Ir.Body)) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs, entries) => Array.tryFold(owner(defs), m, entries),
 }

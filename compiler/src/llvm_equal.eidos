@@ -1,11 +1,78 @@
 use Llvm.{emit, line, require, snippet, ty};
 use Text.concat;
 
+// A finite tagged value with scalar fields needs no work list. Compare
+// only the active payload. Inactive bytes may be undefined and floating
+// values still require ordered equality, even for two copies of one value.
+scalarCase :: Llvm.Context -> Text -> Llvm.Code -> (usize, Array(Ty.Type)) -> Result(
+    Ir.Error, Llvm.Code
+) {
+    (ctx, repr, code, (i, ts)) => {
+        tag := show(i);
+        start := emit(code, ["case", tag, ":\n"]);
+        (done, result) := Array.tryFold(
+            match {
+                ((out, prev), (j, t)) => {
+                    id := concat([tag, ".", show(j)]);
+                    path := concat([", ", show(i + 1), ", ", show(j), "\n"]);
+                    predicate := LlvmNumber.predicate("==", t) orelse "icmp eq";
+                    next := emit(out, [
+                        "  %a.", id, " = extractvalue ", repr, " %a", path,
+                        "  %b.", id, " = extractvalue ", repr, " %b", path,
+                        "  %eq.", id, " = ", predicate, " ", ty(ctx, 0, t)?, " %a.", id, ", %b.", id, "\n",
+                        "  %all.", id, " = and i1 ", prev, ", %eq.", id, "\n"
+                    ]);
+                    Ok((next, concat(["%all.", id])))
+                },
+            },
+            (start, "true"),
+            Items.indexed(ts)
+        )?;
+        Ok(emit(done, ["  ret i1 ", result, "\n"]))
+    },
+}
+
+scalarUnion :: Llvm.Context -> Ty.Type -> Text -> Option((Array(Tree.Node), Array(Array(Ty.Type)))) {
+    (_, _, "ptr") => None,
+    (ctx, t, _) => {
+        decl := Catalog.data(Llvm.world(ctx), Ty.root(t))?;
+        cases := Layout.variants(decl);
+        types := map(v => Storage.fields(Llvm.storage(ctx), decl, t, v), cases);
+        scalar := fn(x) { Constraints.integer(x) || Constraints.floating(x) || x == Ty.Name("bool") };
+        match (size(cases) > 1 && Array.all(Array.all(scalar), types)) {
+            (true) => Some((cases, types)),
+            (false) => None,
+        }
+    },
+}
+
 // Compare active fields in order without using pointer identity. A
 // shared value can contain NaN. No step owns either compared object.
 pub equal :: Llvm.Context -> Llvm.Code -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
     (ctx, code, key, t) => {
         repr := ty(ctx, 0, t)?;
+        match (scalarUnion(ctx, t, repr)) {
+            (Some((cases, types))) => {
+                start := emit(code, [
+                    "define internal i1 @", key, "(", repr, " %a, ", repr, " %b) {\n",
+                    "  %left = extractvalue ", repr, " %a, 0\n",
+                    "  %right = extractvalue ", repr, " %b, 0\n",
+                    "  %same = icmp eq i32 %left, %right\n",
+                    "  br i1 %same, label %match, label %different\nmatch:\n",
+                    "  switch i32 %left, label %different [\n",
+                    concat(Array.mapIndexed(LlvmData.caseLabel, cases)),
+                    "  ]\ndifferent:\n  ret i1 false\n"
+                ]);
+                done := Array.tryFold(scalarCase(ctx, repr), start, Items.indexed(types))?;
+                Ok(emit(done, ["}\n"]))
+            },
+            (None) => queued(code, key, repr, t),
+        }
+    },
+}
+
+queued :: Llvm.Code -> Text -> Text -> Ty.Type -> Result(Ir.Error, Llvm.Code) {
+    (code, key, repr, t) => {
         start := snippet(snippet(code, "work.ll"), "equality/work.ll");
         (next, step) := require(start, Llvm.Compare(t));
         Ok(
