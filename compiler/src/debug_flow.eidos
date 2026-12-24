@@ -157,13 +157,26 @@ binding :: Context -> (DebugMeta.State, Plan) -> Ir.Binding -> Result(
     (_, pair, _) => Ok(pair),
 }
 
+// Instance methods have synthetic IR names, but their source belongs
+// to the defining instance. Use the same key construction as lowering.
+declaration :: Catalog.World -> Text -> Option(Library.Decl) {
+    (world, name) if (Text.startsWith("#impl.", name)) => {
+        method := Names.leaf(name);
+        item := Array.find(
+            instance => Typed.method(Instances.head(instance), method) == name,
+            Catalog.instances(world)
+        )?;
+        Some(Instances.decl(item))
+    },
+    (world, name) => Option.map(Catalog.decl, Catalog.get(world, name)),
+}
+
 pub sourceOf :: Catalog.World -> Text -> Option(Source.Buffer) {
     (world, key) => {
         outer := Array.get(split("$lambda", key), 0) orelse key;
-        symbol := Catalog.get(world, outer)?;
-        match {
+        match (declaration(world, outer)?) {
             (Library.Decl(_, Project.Unit(_, _, _, src, _), _, _)) => Some(src),
-        }(Catalog.decl(symbol))
+        }
     },
 }
 

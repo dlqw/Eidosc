@@ -78,7 +78,19 @@ pub order :: Array(Library.Decl) -> Array(Array(Text)) {
             },
             table
         );
-        Components.order(edges)
+        groups := Components.order(edges);
+        // Infer independent dependencies before a projection asks its
+        // callers for evidence. This is a stable topological partition:
+        // no unmarked component can refer to a marked component.
+        seeds := map(Library.key, filter(contextual, decls));
+        match (isEmpty(seeds)) {
+            (true) => groups,
+            (false) => {
+                affected := Components.dependents(edges, seeds);
+                (after, before) := Array.partition(any(Dict.contains(affected)), groups);
+                Items.concat(before, after)
+            },
+        }
     },
 }
 
@@ -97,7 +109,188 @@ prepare :: Group -> Library.Decl -> Group {
     },
 }
 
-check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (
+// Only an unsolved private projection can consult callers. Never infer a
+// receiver by searching for a type with a matching field name.
+pub contextual :: Library.Decl -> bool {
+    (d) => Library.origin(d) == Library.User && Names.exported(d) == false &&
+        Ty.signature(Library.node(d)) == None && Tree.anyWhere(
+            Tree.unquoted,
+            n => Tree.form(n) == Tree.FieldRead || Tree.form(n) == Tree.Update,
+            Library.node(d)
+        ),
+}
+
+Probe :: union { Probe(Typing.Scope, Typing.State, Array(Typing.Pending)) }
+
+// Instantiate the provisional signature independently at each use. A
+// caller may pass Box(i32) and Box(Text) to the same private accessor.
+bindProbe :: Catalog.World -> Typing.Scope -> Text -> Typing.Scope {
+    (world, scope, name) => match (Catalog.get(world, name)) {
+        (Some(sym)) => Typing.define(scope, name, Typing.Poly(Catalog.scheme(sym), [])),
+        (None) => scope,
+    },
+}
+
+probe :: Typing.Scope -> Catalog.World -> Array(Text) -> (Solve.Solver, Array(Probe)) -> Definition -> Result(
+    Driver.Failure, (Solve.Solver, Array(Probe))
+) {
+    (outer, env, keys, (s, work), Definition(d, t, _, vars)) => {
+        scope := Typing.context(
+            Typing.definitions(outer),
+            Typing.staged(Typing.stage(outer), Typing.start(env, d, vars))
+        );
+        node := Library.node(d);
+        state := Infer.arms(fold(bindProbe(env), scope, keys), Typing.empty(s), node, t, Ty.signature(node) != None)?;
+        Ok((Typing.solver(state), work.append(Probe(scope, state, Typing.deferred(state)))))
+    },
+}
+
+@tailrec
+propagate :: Array((usize, Ty.Type)) -> Solve.Solver -> Array(Probe) -> Result(Driver.Failure, Solve.Solver) {
+    (links, initial, work) => {
+        (s, after, progress) := tryFold(
+            match {
+                ((s, out, progress), Probe(scope, state, pending)) => {
+                    // A projection in another reader can determine this
+                    // receiver through a later call. Resolve those links
+                    // before trying to discharge its field constraints.
+                    hinted := tryFold(hint(true, scope, s, links), Typing.replace(state, s), pending)?;
+                    (next, rest) := Infer.settle(scope, hinted, pending)?;
+                    Ok((Typing.solver(next), out.append(Probe(scope, next, rest)), progress || size(rest) < size(pending)))
+                },
+            },
+            (initial, [], false),
+            work
+        )?;
+        match (progress) {
+            (true) => propagate(links, s, after),
+            (false) => Ok(s),
+        }
+    },
+}
+
+// A speculative solver may learn caller-specific type arguments, numeric
+// defaults and effects. Transfer only a nominal head with fresh arguments.
+// The ordinary component checker still generalizes and verifies each use.
+receiver :: Typing.Pending -> (Tree.Node, Ty.Type) {
+    (Typing.PendingRead(n, t, _)) => (n, t),
+    (Typing.PendingUpdate(n, t, _)) => (n, t),
+}
+
+// A local alias may be generalized again before it is called. Follow
+// the solver's instantiation facts instead of matching source spelling.
+instances :: Probe -> Array((usize, Ty.Type)) {
+    (Probe(_, Typing.State(_, _, _, _, facts, _), _)) => filterMap(
+        match {
+            (Typing.Instance(i, t)) => Some((i, t)),
+            (_) => None,
+        },
+        facts
+    ),
+}
+
+@tailrec
+observed :: Solve.Solver -> Array((usize, Ty.Type)) -> Array(Ty.Type) -> Array(Ty.Type) {
+    (s, links, vars) => {
+        (used, rest) := Array.partition(
+            match {
+                ((i, t)) => contains(Solve.resolve(s, Ty.Var(i)), vars) || contains(Solve.resolve(s, t), vars),
+            },
+            links
+        );
+        match (isEmpty(used)) {
+            (true) => vars,
+            (false) => {
+                related := Array.flatMap(
+                    match { ((i, t)) => [Solve.resolve(s, Ty.Var(i)), Solve.resolve(s, t)] },
+                    used
+                );
+                observed(s, rest, Items.concat(vars, related))
+            },
+        }
+    },
+}
+
+hint :: bool -> Typing.Scope -> Solve.Solver -> Array((usize, Ty.Type)) -> Typing.State -> Typing.Pending -> Result(
+    Driver.Failure, Typing.State
+) {
+    (speculative, scope, evidence, links, state, item) => {
+        (site, t) := receiver(item);
+        types := observed(evidence, links, [Solve.resolve(evidence, t)]);
+        match (find(ty => Catalog.data(Typing.world(scope), Ty.root(ty)) != None, types)) {
+            (Some(resolved)) if (Ty.variable(Typing.resolve(state, t))) => {
+                // A concrete argument can inform a nested projection in
+                // this temporary solver only. Generalization must never
+                // capture a particular call site's type arguments.
+                (next, args) := match (speculative && isEmpty(Ty.variables(resolved))) {
+                    (true) => (state, Ty.arguments(resolved)),
+                    (false) => Typing.freshMany(state, size(Ty.arguments(resolved)), []),
+                };
+                Typing.unify(scope, site, next, t, Ty.applied(Ty.root(resolved), args))
+            },
+            (_) => Ok(state),
+        }
+    },
+}
+
+context :: Array(Library.Decl) -> Array(Text) -> Typing.Scope -> Typing.State -> Array(Typing.Pending) -> Result(
+    Driver.Failure, Typing.State
+) {
+    (functions, keys, scope, state, pending) => {
+        home := Typing.decl(scope);
+        local := filter(d => Library.origin(d) == Library.User && Library.moduleName(d) == Library.moduleName(home), functions);
+        graph := fold(
+            fn(table, d) { Dict.insert(table, Library.key(d), references([], [], Library.node(d))) },
+            Dict.empty(),
+            local
+        );
+        reachable := Components.dependents(graph, keys);
+        // A caller may use two unannotated readers side by side. Both
+        // need provisional signatures, even if only one is being solved.
+        needed := Components.dependencies(graph, Dict.keys(reachable));
+        callers := filter(
+            fn(d) {
+                key := Library.key(d);
+                Dict.contains(needed, key) && contains(key, keys) == false && (
+                    Dict.contains(reachable, key) || (
+                        Ty.signature(Library.node(d)) == None && Dict.contains(Typing.definitions(scope), key) == false
+                    )
+                )
+            },
+            local
+        );
+        initial := Group(Typing.world(scope), Typing.solver(state), []);
+        (env, s, defs) := match (fold(prepare, initial, callers)) {
+            (Group(world, solver, items)) => (world, solver, items),
+        };
+        readers := Items.concat(keys, map(Library.key, filter(contextual, callers)));
+        (next, work) := tryFold(probe(scope, env, readers), (s, [Probe(scope, state, pending)]), defs)?;
+        links := Array.flatMap(instances, work);
+        evidence := propagate(links, next, work)?;
+        hinted := tryFold(hint(false, scope, evidence, links), state, pending)?;
+        Infer.finishFields(scope, hinted, pending)
+    },
+}
+
+infer :: Array(Library.Decl) -> Array(Text) -> Typing.Scope -> Solve.Solver -> Tree.Node -> Ty.Type -> Result(
+    Driver.Failure, Typing.State
+) {
+    (functions, keys, scope, s, n, t) => {
+        state := Infer.arms(scope, Typing.empty(s), n, t, Ty.signature(n) != None)?;
+        match (Typing.deferred(state)) {
+            (pending) if (isEmpty(pending)) => Ok(state),
+            (pending) => {
+                (next, rest) := Infer.settle(scope, state, pending)?;
+                match (isEmpty(rest) || contextual(Typing.decl(scope)) == false) {
+                    (true) => Infer.finishFields(scope, next, rest),
+                    (false) => context(functions, keys, scope, next, rest),
+                }
+            },
+        }
+    },
+}
+
+check :: Array(Library.Decl) -> Array(Text) -> Dict.Map(Text, Typed.Definition) -> Catalog.World -> (
     Expand.Pass,
     Solve.Solver,
     Array((Definition, Typing.State))
@@ -105,11 +298,11 @@ check :: Dict.Map(Text, Typed.Definition) -> Catalog.World -> (
     Driver.Failure,
     (Expand.Pass, Solve.Solver, Array((Definition, Typing.State)))
 ) {
-    (types, world, (pass, s, items), Definition(d, t, bs, vars)) => {
+    (functions, keys, types, world, (pass, s, items), Definition(d, t, bs, vars)) => {
         scope := Typing.context(types, Typing.staged(pass, Typing.start(world, d, vars)));
         node := Library.node(d);
         Regions.validate(world, d)?;
-        state := Infer.definition(scope, Typing.empty(s), node, t, Ty.signature(node) != None)?;
+        state := infer(functions, keys, scope, s, node, t)?;
         def := ByValue.rewrite(world, d, state, node)?;
         Ok(
             (
@@ -211,13 +404,13 @@ publish :: Solve.Solver -> Array(Ty.Bound) -> Checked -> (Definition, Typing.Sta
     },
 }
 
-component :: (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Expand.Pass, Checked)) {
-    ((pass, Checked(world, types)), keys) => {
+component :: Array(Library.Decl) -> (Expand.Pass, Checked) -> Array(Text) -> Result(Driver.Failure, (Expand.Pass, Checked)) {
+    (functions, (pass, Checked(world, types)), keys) => {
         decls := filterMap(key => Option.map(Catalog.decl, Catalog.get(world, key)), keys);
         group := fold(prepare, Group(world, Solve.empty(), []), decls);
         match {
             (Group(env, s, defs)) => {
-                (after, next, items) := tryFold(check(types, env), (pass, s, []), defs)?;
+                (after, next, items) := tryFold(check(functions, keys, types, env), (pass, s, []), defs)?;
                 required := Array.flatMap(requirements, items);
                 refined := fold(Constraints.refine(env), next, required);
                 solved := Result.mapError(Expand.annotate(after), tryFold(numbers, refined, items))?;
@@ -260,7 +453,7 @@ restore :: Dict.Map(Text, Saved) -> Checked -> Text -> Result(Driver.Failure, Ch
             (Some(Saved(scheme, Typed.Definition(_, node, ty, bs, facts, values)))) => Ok(
                 Checked(
                     Catalog.define(world, d, scheme),
-                    Dict.insert(items, key, Typed.Definition(d, node, ty, bs, facts, values))
+                    Dict.insert(items, key, Typed.Definition(Expand.body(d, node), node, ty, bs, facts, values))
                 )
             ),
             (None) => Err(Driver.Failure(1, "missing cached definition")),
@@ -268,17 +461,17 @@ restore :: Dict.Map(Text, Saved) -> Checked -> Text -> Result(Driver.Failure, Ch
     },
 }
 
-reuseGroup :: Dict.Map(Text, Saved) -> (Expand.Pass, Checked) -> Array(Text) -> Result(
+reuseGroup :: Array(Library.Decl) -> Dict.Map(Text, Saved) -> (Expand.Pass, Checked) -> Array(Text) -> Result(
     Driver.Failure,
     (Expand.Pass, Checked)
 ) {
-    (previous, (pass, state), keys) if (all(Dict.contains(previous), keys)) => {
+    (_, previous, (pass, state), keys) if (all(Dict.contains(previous), keys)) => {
         next := tryFold(restore(previous), state, keys)?;
         Ok((pass, next))
     },
-    (_, (pass, state), keys) => Result.mapError(
+    (functions, _, (pass, state), keys) => Result.mapError(
         Expand.annotate(pass),
-        component((pass, state), keys)
+        component(functions, (pass, state), keys)
     ),
 }
 
@@ -320,7 +513,7 @@ pub analyzeBodies :: Catalog.World -> Array(Library.Decl) -> Expand.Pass -> bool
         };
         functions := filter(d => Tree.form(Library.node(d)) == Tree.Function && active(d), decls);
         (after, checked) := tryFold(
-            reuseGroup(previous),
+            reuseGroup(functions, previous),
             (pass, Checked(world, Dict.empty())),
             order(functions)
         )?;

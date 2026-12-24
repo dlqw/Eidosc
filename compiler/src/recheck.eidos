@@ -1,0 +1,149 @@
+// A library snapshot belongs to one checked project. Never trust a
+// compiled cache from disk, or transfer proofs across project boundaries.
+use Library.{node, origin, key};
+
+// Preserve each pass boundary. Reading a callee from a later pass could
+// otherwise change inlining or remove a proof needed for a rewrite.
+Layers :: union {
+    Layers(
+        Dict.Map(Text, Ir.Body),
+        Dict.Map(Text, Ir.Body),
+        Dict.Map(Text, Ir.Body),
+        Dict.Map(Text, Ir.Body),
+        Dict.Map(Text, Ir.Body)
+    )
+}
+
+pub Frozen :: opaque union {
+    Frozen(
+        Dict.Map(Text, Catalog.Symbol),
+        Dict.Map(Text, Typed.Definition),
+        Layers,
+        Dict.Map(Text, Lower.Entry)
+    )
+}
+
+frozen :: Groups.Checked -> Ir.Module -> Layers -> Dict.Map(Text, Lower.Entry) -> Option(Frozen) {
+    (Groups.Checked(world, defs), ir, layers, entries) => {
+        stable := Dict.filter(fn(_, d) { Library.executable(Typed.decl(d), false) == false }, defs);
+        // Library methods have synthetic identifiers, not catalog entries.
+        symbols := Dict.foldLeft(
+            fn(out, name, _) {
+                match (Catalog.get(world, name)) {
+                    (Some(s)) => Dict.insert(out, name, s),
+                    (None) => out,
+                }
+            },
+            Dict.empty(),
+            stable
+        );
+        code := Dict.filter(
+            fn(name, _) { Dict.contains(stable, Text.split("$", name).at(0) orelse name) },
+            Ir.bodies(ir)
+        );
+        // Reject a back edge to a user definition, including a selected
+        // implementation or a closure captured by a library function.
+        local := fn(name) { Dict.contains(Ir.bodies(ir), name) && Dict.contains(code, name) == false };
+        open := Array.any(
+            body => Array.any(local, Array.filterMap(TailCalls.target, TailCalls.code(body))),
+            Dict.values(code)
+        );
+        match (open) {
+            (true) => None,
+            (false) => Some(Frozen(symbols, stable, layers, Dict.filter(
+                fn(name, _) { Dict.contains(stable, name) },
+                entries
+            ))),
+        }
+    },
+}
+
+pub eligible :: Array(Library.Decl) -> bool {
+    (decls) => Array.all(
+        d => Library.executable(d, false) == false || Constants.required(node(d)) == false,
+        decls
+    ),
+}
+
+restore :: Catalog.World -> Text -> Catalog.Symbol -> Catalog.World {
+    (world, name, sym) => Catalog.set(world, name, sym),
+}
+
+pub first :: Groups.Checked -> Ir.Module -> Dict.Map(Text, Lower.Entry) -> Result(
+    Driver.Failure, Option(Frozen)
+) {
+    (Groups.Checked(world, defs), m, entries) => {
+        a := Saturate.optimize(Saturate.Recheck, m, defs)?;
+        b := CollectionFusion.optimize(a, defs)?;
+        c := FoldFusion.optimize(b, defs)?;
+        d := TextFusion.optimize(c, defs)?;
+        checked := Groups.Checked(world, defs);
+        _ := Lower.contracts(checked, d)?;
+        layers := Layers(Ir.bodies(m), Ir.bodies(a), Ir.bodies(b), Ir.bodies(c), Ir.bodies(d));
+        Ok(frozen(checked, d, layers, entries))
+    },
+}
+
+owner :: Text -> Text {
+    (name) => Text.split("$", name).at(0) orelse name,
+}
+
+// Newly generated workers can appear or disappear after an edit. Replace
+// the complete family of bodies belonging to each invalidated declaration.
+merge :: Catalog.World -> Set.Set(Text) -> Dict.Map(Text, Ir.Body) -> Dict.Map(Text, Ir.Body) -> Ir.Module {
+    (world, dirty, saved, changed) => {
+        live := fold(
+            fn(out, key) {
+                match (Set.contains(dirty, owner(key)) && Dict.contains(changed, key) == false) {
+                    (true) => Dict.remove(out, key),
+                    (false) => out,
+                }
+            },
+            saved,
+            Dict.keys(saved)
+        );
+        Ir.Module(world, Dict.unite(live, changed))
+    },
+}
+
+select :: Set.Set(Text) -> Ir.Module -> Dict.Map(Text, Ir.Body) {
+    (dirty, m) => Dict.filter(fn(k, _) { Set.contains(dirty, owner(k)) }, Ir.bodies(m)),
+}
+
+pub verify :: Frozen -> Resolve.Program -> Dict.Map(Text, Lower.Entry) -> Result(
+    Driver.Failure, (Groups.Checked, Dict.Map(Text, Lower.Entry), usize, Option(Frozen))
+) {
+    (Frozen(symbols, stable, Layers(raw, a, b, c, d), saved), Resolve.Program(index, decls, pass), old) => {
+        rebuilt := Catalog.build(Resolve.Program(index, decls, pass))?;
+        world := Groups.validate(Dict.foldLeft(restore, rebuilt, symbols), decls)?;
+        users := filter(item => Library.executable(item, false), decls);
+        (_, checked) := Result.mapError(
+            Expand.annotate(pass),
+            Groups.analyzeBodies(world, users, pass, false, Lower.saved(old), Execution.All)
+        )?;
+        (local, current, hits) := Lower.cached(checked, old)?;
+        env := Ir.world(local);
+        (defs, dirty) := match (checked) {
+            (Groups.Checked(_, items)) => (
+                Dict.unite(stable, items),
+                Items.set(map(owner, filter(k => Dict.contains(old, k) == false, Dict.keys(items))))
+            ),
+        };
+        changes := select(dirty, local);
+        input := merge(env, dirty, raw, changes);
+        step := Saturate.selected(Saturate.Recheck, input, defs, Dict.entries(changes))?;
+        one := select(dirty, step);
+        saturated := merge(env, dirty, a, one);
+        next := CollectionFusion.selected(saturated, defs, Dict.entries(one))?;
+        two := select(dirty, next);
+        collected := merge(env, dirty, b, two);
+        folds := FoldFusion.selected(collected, defs, Dict.entries(two))?;
+        three := select(dirty, folds);
+        folded := merge(env, dirty, c, three);
+        texts := TextFusion.selected(folded, defs, Dict.entries(three))?;
+        final := merge(env, dirty, d, select(dirty, texts));
+        _ := Lower.contracts(Groups.Checked(env, defs), final)?;
+        layers := Layers(Ir.bodies(input), Ir.bodies(saturated), Ir.bodies(collected), Ir.bodies(folded), Ir.bodies(final));
+        Ok((checked, Dict.unite(saved, current), hits + size(saved), Some(Frozen(symbols, stable, layers, saved))))
+    },
+}

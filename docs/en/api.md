@@ -1,6 +1,6 @@
 # Eidos standard library
 
-This reference includes the Eidos 1.6.0 interfaces. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a declaration in your SDK.
+This reference includes the Eidos 1.7.0 interfaces. Lowercase names stand for types, type constructors or vector widths within a signature. A repeated effect variable carries the effects of a callback through to its caller. Use [`eidosc type`](compiler.md) with `--entry` to inspect a declaration in your SDK.
 
 The [prelude](../../src/prelude.eidos) defines `Option(a)` as `None` or `Some(a)`, `Result(e, a)` as `Err(e)` or `Ok(a)`, and `List(a)` as `Nil` or `Cons(a, List(a))`. Use pattern matching to inspect these values. Access queues, maps and sets through their public functions. Redeclaring a reserved module in source or a manifest produces `E401`.
 
@@ -252,6 +252,7 @@ Array.zip :: Array(a) -> Array(b) -> Array((a, b))
 Array.zipWith :: (a -> b ->{e1} c) -> Array(a) -> Array(b) ->{e1} Array(c)
 List.all :: (a ->{e0} bool) -> List(a) ->{e0} bool
 List.any :: (a ->{e0} bool) -> List(a) ->{e0} bool
+List.append :: List(a) -> a -> List(a)
 List.drop :: usize -> List(a) -> List(a)
 List.dropWhile :: (a ->{e0} bool) -> List(a) ->{e0} List(a)
 List.filterMap :: (a ->{e0} Option(b)) -> List(a) ->{e0} List(b)
@@ -818,6 +819,7 @@ Programs that pass operations across stack frames can use `Net.Service`. When th
 ```text
 Net.AcceptFailed :: Net.Reason
 Net.BindFailed :: Net.Reason
+Net.Cancelled :: Net.Reason
 Net.ClockFailed :: Net.Reason
 Net.CloseFailed :: Net.Reason
 Net.ConnectFailed :: Net.Reason
@@ -839,12 +841,15 @@ Net.receiveFrom :: Net.Socket -> u32 ->{IO.Network} Result(Net.Error, Net.Packet
 Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 Net.servicePort :: Net.Service(a) ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, u16)
 Net.serviceRead :: Net.Service(Net.Stream) -> usize -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Array(u8))
+Net.serviceReadFor :: Net.Service(Net.Stream) -> usize -> Async.Token -> u64 ->{IO} Result(Net.Error, Array(u8))
 Net.serviceReceiveFrom :: Net.Service(Net.Socket) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Net.Packet)
 Net.serviceSendTo :: Net.Service(Net.Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
 Net.serviceWriteAll :: Net.Service(Net.Stream) -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAllFor :: Net.Service(Net.Stream) -> Array(u8) -> Async.Token -> u64 ->{IO} Result(Net.Error, ())
 Net.udpPort :: Net.Socket ->{IO.Network} Result(Net.Error, u16)
 Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
 Net.withAcceptedService :: Net.Service(Net.Listener) -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withAcceptedServiceFor :: Net.Service(Net.Listener) -> Async.Token -> u64 -> (Net.Service(Net.Stream) ->{IO} Result(Net.Error, a)) ->{IO} Result(Net.Error, a)
 Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
 Net.withListenerService :: Text -> u16 -> (Net.Service(Net.Listener) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
 Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)

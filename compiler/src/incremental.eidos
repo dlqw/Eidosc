@@ -3,6 +3,31 @@
 // lock, transitive source and resource inputs before considering a hit.
 Interface :: union { Interface(Text, Library.Origin, Text, Option(Tree.Node)) }
 
+// A source file can move to another diagnostic page after an earlier
+// edit. Its module, resources and byte base are part of its identity.
+Identity :: union { Identity(Text, Text, usize, Text, Array((Text, Text))) }
+
+Parsed :: union { Parsed(Identity, Text, Array(Library.Decl)) }
+
+parse :: Dict.Map(Text, Parsed) -> Project.Unit -> Result(Driver.Failure, Parsed) {
+    (old, Project.Unit(name, owner, start, source, resources)) => {
+        id := Identity(name, owner, start, source.path, resources);
+        match (Dict.get(old, source.path)) {
+            (Some(Parsed(before, text, items))) if (before == id && text == source.text) =>
+                Ok(Parsed(id, text, items)),
+            (_) => {
+                unit := Project.Unit(name, owner, start, source, resources);
+                Ok(Parsed(id, source.text, Library.parse(Library.User, [], unit)?))
+            },
+        }
+    },
+}
+
+Base :: union {
+    Base(Names.Index, Array(Library.Decl), Array(Library.Decl), Array(Interface),
+        Option(Recheck.Frozen), Dict.Map(Text, Parsed), Array(Library.Decl))
+}
+
 Cache :: union {
     Cache(
         Text,
@@ -10,20 +35,72 @@ Cache :: union {
         Array((Text, Text)),
         Option(Schedule.LibraryStage),
         Array(Interface),
+        Dict.Map(Text, Tree.Node),
         Dict.Map(Text, Lower.Entry),
-        Array(Text)
+        Array(Text),
+        Option(Base)
     )
 }
 
 empty :: () -> Cache {
-    () => Cache("", [], [], None, [], Dict.empty(), []),
+    () => Cache("", [], [], None, [], Dict.empty(), Dict.empty(), [], None),
 }
 
-source :: Library.Decl -> (Text, Text) {
-    (Library.Decl(_, Project.Unit(_, _, _, Source.Buffer(file, text, _, _), _), _, _)) => (
-        file,
-        text
-    ),
+// Reuse resolution only when names, owners, imports, visibility and all
+// non-function declarations agree. Rebuild the project index on each edit.
+// Source offsets belong to bodies and diagnostics, not to name lookup.
+shape :: Tree.Node -> Tree.Node {
+    (Tree.Node(form, _, _, name, parts)) => Tree.Node(form, 0, 0, name, map(shape, parts)),
+}
+
+header :: Library.Decl -> Interface {
+    (d) => {
+        n := Library.node(d);
+        headerNode := match (Tree.form(n)) {
+            (Tree.Function) => Tree.Node(Tree.Function, 0, 0, Tree.value(n),
+                map(shape, filter(x => Tree.form(x) != Tree.Branch, Tree.parts(n)))),
+            (_) => n,
+        };
+        Interface(Library.key(d), Library.origin(d), Library.owner(d), Some(headerNode))
+    },
+}
+
+resolveFile :: Names.Index -> (Library.Decl, Library.Decl) -> Result(Driver.Failure, Library.Decl) {
+    (_, (Library.Decl(_, a, _, _), Library.Decl(kind, b, scope, n))) if (a == b) =>
+        Ok(Library.Decl(kind, b, scope, n)),
+    (index, (d, _)) => Resolve.resolve(index, d),
+}
+
+snapshot :: Array((Text, Text)) -> Text ->{IO} Result(Driver.Failure, Source.Buffer) {
+    (sources, path) => match (Array.find(match { ((file, _)) => file == path }, sources)) {
+        (Some((_, text))) => Ok(Source.fromText(path, text)),
+        (None) => Err(Driver.Failure(1, Text.concat(["missing SDK source ", path]))),
+    },
+}
+
+resolve :: Array((Text, Text)) -> Option(Base) -> Array(Interface) -> Array(Library.Decl) ->{IO} Result(
+    Driver.Failure, (Names.Index, Array(Library.Decl), Resolve.Program, Option(Recheck.Frozen))
+) {
+    (_, Some(Base(isolated, library, resolved, previous, frozen, _, readyUsers)), headers, users) if (
+        previous == headers && size(resolved) == size(library) &&
+        size(readyUsers) == size(filter(d => Tree.form(Library.node(d)) != Tree.Import, users)) &&
+        Array.all(
+            d => Tree.form(Library.node(d)) != Tree.Alias, users
+        )
+    ) => {
+        (index, all) := Names.extend(isolated, library, users)?;
+        local := Array.tryMap(resolveFile(index), Array.zip(Array.drop(size(library), all), readyUsers))?;
+        ready := Aliases.expand(index, Items.concat(resolved, local))?;
+        Ok((isolated, library, ready, frozen))
+    },
+    (sources, base, _, users) => {
+        library := match (base) {
+            (Some(Base(_, items, _, _, _, _, _))) => Ok(items),
+            (None) => Library.loadWith(snapshot(sources)),
+        }?;
+        (isolated, items, ready) := Resolve.indexed(library, users)?;
+        Ok((isolated, items, ready, None))
+    },
 }
 
 // Adding a name or changing a union, class or instance can affect lookup,
@@ -43,22 +120,22 @@ staged :: Tree.Node -> bool {
     (node) => Tree.anyWhere(_ => true, n => Tree.form(n) == Tree.MacroCall, node),
 }
 
-changed :: Dict.Map(Text, Lower.Entry) -> Library.Decl -> Option(Text) {
+changed :: Dict.Map(Text, Tree.Node) -> Library.Decl -> Option(Text) {
     (old, d) => {
         key := Library.key(d);
         node := Library.node(d);
         match {
-            (Some(Lower.Entry(Groups.Saved(_, def), _))) if (
-                Typed.node(def) == node && staged(node) == false && Constants.required(node) == false
+            (Some(before)) if (
+                Groups.contextual(d) == false && before == node && staged(node) == false && Constants.required(node) == false
             ) => None,
             (_) => Some(key),
         }(Dict.get(old, key))
     },
 }
 
-candidates :: Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Dict.Map(Text, Lower.Entry) {
-    (_, old) if (Dict.isEmpty(old)) => old,
-    (decls, old) => {
+candidates :: Dict.Map(Text, Tree.Node) -> Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Dict.Map(Text, Lower.Entry) {
+    (_, _, old) if (Dict.isEmpty(old)) => old,
+    (original, decls, old) => {
         functions := filter(
             d => Library.executable(d, true) && Tree.form(Library.node(d)) == Tree.Function,
             decls
@@ -70,49 +147,95 @@ candidates :: Array(Library.Decl) -> Dict.Map(Text, Lower.Entry) -> Dict.Map(Tex
             Dict.empty(),
             functions
         );
-        dirty := Components.dependents(graph, Array.filterMap(changed(old), functions));
+        dirty := Components.dependents(graph, Array.filterMap(changed(original), functions));
         Dict.filter(fn(k, _) { Dict.contains(graph, k) && Dict.contains(dirty, k) == false }, old)
     },
 }
 
 check :: Project.Loaded -> Cache ->{IO} Result(Driver.Failure, (Cache, Array(Text), Text, usize)) {
-    (project, Cache(digest, paths, sources, stage, shapes, entries, warnings)) => {
+    (project, Cache(digest, paths, sources, stage, shapes, original, entries, warnings, base)) => {
         inputs := Result.mapError(Driver.Failure(1), Project.protected(project))?;
         fingerprint := Project.fingerprint(project);
-        library := Library.load()?;
-        current := map(source, library);
+        current := Library.inputs()?;
         valid := current == sources;
         match {
             (true) => Ok(
                 (
-                    Cache(digest, paths, sources, stage, shapes, entries, warnings),
+                    Cache(digest, paths, sources, stage, shapes, original, entries, warnings, base),
                     warnings,
                     "unchanged",
                     size(entries)
                 )
             ),
             (false) => {
-                users := Array.tryFold(Library.parse(Library.User), [], Project.files(project))?;
-                (isolated, base, program) := Resolve.indexed(library, users)?;
+                prior := match (valid && inputs == paths) {
+                    (true) => base,
+                    (false) => None,
+                };
+                before := match (prior) {
+                    (Some(Base(_, _, _, _, _, units, _))) => units,
+                    (None) => Dict.empty(),
+                };
+                parsed := Array.tryMap(parse(before), Project.files(project))?;
+                units := fold(
+                    match {
+                        (table, Parsed(Identity(m, owner, at, path, resources), text, items)) =>
+                            Dict.insert(table, path, Parsed(Identity(m, owner, at, path, resources), text, items)),
+                    },
+                    Dict.empty(),
+                    parsed
+                );
+                stable := Array.all(
+                    match {
+                        (Parsed(Identity(m, owner, at, path, resources), _, _)) => match (Dict.get(before, path)) {
+                            (Some(Parsed(id, _, _))) => id == Identity(m, owner, at, path, resources),
+                            (None) => false,
+                        },
+                    },
+                    parsed
+                ) && size(units) == size(before);
+                users := Array.flatMap(match { (Parsed(_, _, items)) => items }, parsed);
+                headers := map(header, users);
+                (isolated, library, program, frozen) := resolve(current, prior, headers, users)?;
+                (resolved, readyUsers) := match (program) {
+                    (Resolve.Program(_, items, _)) => Array.partition(d => Library.origin(d) != Library.User, items),
+                };
                 previous := match {
                     (true) => stage,
                     (false) => None,
                 }(valid);
-                (machine, next) := Schedule.prepare(isolated, base, program, previous)?;
+                (machine, next) := Schedule.prepare(isolated, library, program, previous)?;
                 expanded := Schedule.applyEngine(machine, program)?;
                 decls := match {
                     (Resolve.Program(_, items, _)) => items,
                 }(expanded);
                 keys := map(interface, decls);
-                old := match {
-                    (true) => candidates(decls, entries),
-                    (false) => Dict.empty(),
-                }(valid && inputs == paths && shapes == keys);
-                (_, checked) := Groups.cached(expanded, true, Lower.saved(old))?;
-                (m, saved, hits) := Lower.cached(checked, old)?;
-                _ := Lower.verify(checked, m)?;
+                compatible := stable && shapes == keys;
+                local := filter(d => Library.executable(d, false), decls);
+                (checked, saved, hits, proof) := match (frozen) {
+                    (Some(snapshot)) if (compatible && Recheck.eligible(local)) => {
+                        old := candidates(original, local, entries);
+                        Recheck.verify(snapshot, expanded, old)
+                    },
+                    (_) => {
+                        old := match (compatible) {
+                            (true) => candidates(original, decls, entries),
+                            (false) => Dict.empty(),
+                        };
+                        (_, checked) := Groups.cached(expanded, true, Lower.saved(old))?;
+                        (m, saved, hits) := Lower.cached(checked, old)?;
+                        proof := Recheck.first(checked, m, saved)?;
+                        Ok((checked, saved, hits, proof))
+                    },
+                }?;
                 messages := map(Driver.describe, Warnings.collect(checked));
-                cache := Cache(fingerprint, inputs, current, next, keys, saved, messages);
+                verified := Base(isolated, library, resolved, headers, proof, units, readyUsers);
+                raw := fold(
+                    fn(m, d) { Dict.insert(m, Library.key(d), Library.node(d)) },
+                    Dict.empty(),
+                    filter(d => Tree.form(Library.node(d)) == Tree.Function, decls)
+                );
+                cache := Cache(fingerprint, inputs, current, next, keys, raw, saved, messages, Some(verified));
                 mode := match {
                     (true) => "partial",
                     (false) => "miss",

@@ -368,8 +368,15 @@ pub optimize :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result
     Driver.Failure,
     Ir.Module
 ) {
-    (input, m, defs) => {
+    (input, m, defs) => selected(input, m, defs, Dict.entries(bodies(m))),
+}
+
+pub selected :: Input -> Ir.Module -> Dict.Map(Text, Typed.Definition) -> Array((Text, Ir.Body)) -> Result(
+    Driver.Failure,
+    Ir.Module
+) {
+    (input, m, defs, entries) => {
         bs := bodies(m);
-        Ok(Ir.Module(world(m), Array.tryFold(one(input, m, defs), bs, Dict.entries(bs))?))
+        Ok(Ir.Module(world(m), Array.tryFold(one(input, m, defs), bs, entries)?))
     },
 }

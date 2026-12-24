@@ -5,6 +5,8 @@ artifacts/
 **/.idea/
 /packages/*
 !/packages/game-tui/
+!/packages/store/
+!/packages/line-server/
 riderModule.iml
 /_ReSharper.Caches/
 *.DotSettings

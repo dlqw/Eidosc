@@ -37,7 +37,9 @@ select :: Eval.Context -> Eval.Site -> Ir.Callee -> Array(Value.Data) -> Result(
     Eval.Error,
     (Text, Ty.Type, Array(Value.Data))
 ) {
-    (_, _, Ir.Callee(name, sig, Ir.Ordinary), args) => Ok((name, sig, args)),
+    (ctx, _, Ir.Callee(name, sig, Ir.Ordinary), args) => Ok((
+        Dispatch.implementation(Eval.world(ctx), name, sig), sig, args
+    )),
     (_, _, Ir.Callee(_, sig, Ir.Static(key)), args) => Ok((key, sig, args)),
     (_, site, Ir.Callee(name, _, Ir.Dynamic(_)), args) => dynamic(site, name, args),
     (ctx, site, Ir.Callee(name, sig, Ir.Parameter(_)), args) => {

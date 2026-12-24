@@ -1,6 +1,6 @@
 [package]
 name = "eidosc"
-version = "1.6.0"
+version = "1.7.0"
 entry = "src/main.eidos"
 
 [modules]
@@ -20,6 +20,7 @@ Items = "src/items.eidos"
 EffectLabels = "src/effect_labels.eidos"
 EffectTrace = "src/effect_trace.eidos"
 Incremental = "src/incremental.eidos"
+Recheck = "src/recheck.eidos"
 Source = "src/source.eidos"
 Lexer = "src/lexer.eidos"
 Aliases = "src/aliases.eidos"

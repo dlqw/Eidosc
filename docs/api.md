@@ -1,6 +1,6 @@
 # Eidos 的标准库接口
 
-本页已经收录了 1.6.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称，以便核对本机工具包中的声明。
+本页已经收录了 1.7.0 的接口。每个签名中的小写字母会独立表示类型、类型构造器或向量宽度。相同的效应变量会保留回调的效应。我们可以在[类型查询命令](compiler.md)中使用 `--entry` 指定名称，以便核对本机工具包中的声明。
 
 [基础声明](../src/prelude.eidos)已经定义了 `Option(a)` 的 `None` 与 `Some(a)`、`Result(e, a)` 的 `Err(e)` 与 `Ok(a)`，以及 `List(a)` 的 `Nil` 与 `Cons(a, List(a))`。调用者可以用模式匹配拆解这些值。对于队列、映射和集合，调用者将通过模块的公开函数读写数据。编译器已经将这些模块的声明保留给了标准库。用户如果通过源文件或项目清单重新声明同名模块，编译器就会报告 `E401`。
 
@@ -252,6 +252,7 @@ Array.zip :: Array(a) -> Array(b) -> Array((a, b))
 Array.zipWith :: (a -> b ->{e1} c) -> Array(a) -> Array(b) ->{e1} Array(c)
 List.all :: (a ->{e0} bool) -> List(a) ->{e0} bool
 List.any :: (a ->{e0} bool) -> List(a) ->{e0} bool
+List.append :: List(a) -> a -> List(a)
 List.drop :: usize -> List(a) -> List(a)
 List.dropWhile :: (a ->{e0} bool) -> List(a) ->{e0} List(a)
 List.filterMap :: (a ->{e0} Option(b)) -> List(a) ->{e0} List(b)
@@ -820,6 +821,7 @@ Parallel.join :: (() -> a) -> (() -> b) -> (a, b)
 ```text
 Net.AcceptFailed :: Net.Reason
 Net.BindFailed :: Net.Reason
+Net.Cancelled :: Net.Reason
 Net.ClockFailed :: Net.Reason
 Net.CloseFailed :: Net.Reason
 Net.ConnectFailed :: Net.Reason
@@ -841,12 +843,15 @@ Net.receiveFrom :: Net.Socket -> u32 ->{IO.Network} Result(Net.Error, Net.Packet
 Net.sendTo :: Net.Socket -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network} Result(Net.Error, ())
 Net.servicePort :: Net.Service(a) ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, u16)
 Net.serviceRead :: Net.Service(Net.Stream) -> usize -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Array(u8))
+Net.serviceReadFor :: Net.Service(Net.Stream) -> usize -> Async.Token -> u64 ->{IO} Result(Net.Error, Array(u8))
 Net.serviceReceiveFrom :: Net.Service(Net.Socket) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, Net.Packet)
 Net.serviceSendTo :: Net.Service(Net.Socket) -> Text -> u16 -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
 Net.serviceWriteAll :: Net.Service(Net.Stream) -> Array(u8) -> u32 ->{IO.Network, IO.Shared, IO.Sleep} Result(Net.Error, ())
+Net.serviceWriteAllFor :: Net.Service(Net.Stream) -> Array(u8) -> Async.Token -> u64 ->{IO} Result(Net.Error, ())
 Net.udpPort :: Net.Socket ->{IO.Network} Result(Net.Error, u16)
 Net.withAccepted :: Net.Listener -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
 Net.withAcceptedService :: Net.Service(Net.Listener) -> u32 -> (Net.Service(Net.Stream) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
+Net.withAcceptedServiceFor :: Net.Service(Net.Listener) -> Async.Token -> u64 -> (Net.Service(Net.Stream) ->{IO} Result(Net.Error, a)) ->{IO} Result(Net.Error, a)
 Net.withListener :: Text -> u16 -> (Net.Listener ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)
 Net.withListenerService :: Text -> u16 -> (Net.Service(Net.Listener) ->{e0} Result(Net.Error, a)) ->{IO.Network, IO.Shared, IO.Sleep, ..e0} Result(Net.Error, a)
 Net.withTcp :: Text -> u16 -> u32 -> (Net.Stream ->{e0} Result(Net.Error, a)) ->{IO.Network, ..e0} Result(Net.Error, a)

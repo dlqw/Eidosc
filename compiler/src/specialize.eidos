@@ -61,6 +61,10 @@ instruction :: Context -> Array(Ir.Instruction) -> usize -> Ir.Instruction -> Re
     (Context(w, env, _), _, i, Ir.Instruction(at, dst, op, args, unused)) => {
         changed := match {
             (Ir.Invoke(k, sig)) => Ok(Ir.Invoke(k, Ty.rename(env, sig))),
+            (Ir.Direct(Ir.Callee(name, sig, Ir.Ordinary))) => {
+                concrete := Ty.rename(env, sig);
+                Ok(Ir.Direct(Ir.Callee(Dispatch.implementation(w, name, concrete), concrete, Ir.Ordinary)))
+            },
             (Ir.Direct(Ir.Callee(name, sig, mode))) => Ok(
                 Ir.Direct(Ir.Callee(name, Ty.rename(env, sig), mode))
             ),
@@ -77,6 +81,30 @@ instruction :: Context -> Array(Ir.Instruction) -> usize -> Ir.Instruction -> Re
     },
 }
 
+// A generic fold can be lowered as three applications. An empty
+// literal between the first two applications is pure and non-escaping.
+// Consume only consecutive, single-use links to the standard Array slot.
+collapse :: Context -> Array(Ir.Instruction) -> usize -> Ir.Instruction -> Option(
+    (usize, Ir.Instruction, Ir.Instruction)
+) {
+    (Context(_, _, schemes), code, i,
+        Ir.Instruction(at, start, Ir.Partial(Ir.Callee(
+            "Collections.foldLeft", sig, Ir.Static("#impl.Collections.Foldable(Array).foldLeft")
+        )), [step], false)) => {
+        seed := Array.get(code, i)?;
+        direct := Ir.Instruction(at, start, Ir.Direct(Ir.Callee(
+            "Collections.foldLeft", sig, Ir.Static("#impl.Collections.Foldable(Array).foldLeft")
+        )), [step], false);
+        (end, call) := consume(schemes, code, i + 1, 2, direct)?;
+        match (seed, call) {
+            (Ir.Instruction(_, r, Ir.Elements, [], _), Ir.Instruction(_, _, _, [_, Ir.Take(z), _], _)) if (r == z) =>
+                Some((end, seed, call)),
+            (_, _) => None,
+        }
+    },
+    (_, _, _, _) => None,
+}
+
 @tailrec
 scan :: Context -> Array(Ir.Instruction) -> usize -> Array(Ir.Instruction) -> Result(
     Ir.Error,
@@ -86,7 +114,10 @@ scan :: Context -> Array(Ir.Instruction) -> usize -> Array(Ir.Instruction) -> Re
         (None) => Ok(out),
         (Some(x)) => {
             (next, inst) := instruction(ctx, code, i, x)?;
-            scan(ctx, code, next, out.append(inst))
+            match (collapse(ctx, code, next, inst)) {
+                (Some((end, seed, call))) => scan(ctx, code, end, out.append(seed).append(call)),
+                (None) => scan(ctx, code, next, out.append(inst)),
+            }
         },
     }(Array.get(code, i)),
 }
@@ -103,7 +134,9 @@ children :: Array(Text) -> Ir.Instruction -> Array(Text) {
     (xs, _) => xs,
 }
 
-pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error, Ir.Body) {
+specialized :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
+    Ir.Error, (Ir.Body, Dict.Map(Text, Ir.Body))
+) {
     (m, b, sig, captures) => {
         env := Result.mapError(
             match {
@@ -129,6 +162,28 @@ pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error
             names
         )?;
         Verify.verify(Ir.Module(world(m), lifted), result)?;
+        Ok((result, lifted))
+    },
+}
+
+pub body :: Ir.Module -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(Ir.Error, Ir.Body) {
+    (m, b, sig, captures) => {
+        (result, _) := specialized(m, b, sig, captures)?;
         Ok(result)
+    },
+}
+
+pub planned :: Ir.Module -> Text -> Ir.Body -> Ty.Type -> Array(Ty.Type) -> Result(
+    Ir.Error, (Ir.Module, Ir.Body)
+) {
+    (m, symbol, b, sig, captures) => {
+        (result, lifted) := specialized(m, b, sig, captures)?;
+        match (Array.any(match {
+            (Ir.Instruction(_, _, Ir.Direct(Ir.Callee("Collections.foldLeft", _, Ir.Parameter(_))), _, _)) => true,
+            (_) => false,
+        }, TailCalls.code(b))) {
+            (true) => FoldFusion.concrete(m, symbol, result, lifted),
+            (false) => Ok((m, result)),
+        }
     },
 }

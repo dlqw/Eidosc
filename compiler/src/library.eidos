@@ -277,24 +277,47 @@ signature :: Origin -> Option((Source.Buffer, usize)) -> Array(Decl) -> Text -> 
 // A long-running service also checks this on every library reload.
 pub builtins :: Location.Root ->{IO} Result(Driver.Failure, Text) {
     (root) => {
-        source := table(root)?;
+        source := table(Source.read, root)?;
         Ok(source.text)
     },
 }
 
-table :: Location.Root ->{IO} Result(Driver.Failure, Source.Buffer) {
-    (root) => {
+table :: (Text ->{IO} Result(Driver.Failure, Source.Buffer)) -> Location.Root ->{IO} Result(Driver.Failure, Source.Buffer) {
+    (read, root) => {
         file := mapError(Driver.Failure(1), Location.join(root, "src/builtins.txt"))?;
-        symbols := mapError(Driver.Failure(1), Location.read(file))?;
+        source := read(file)?;
         match {
-            (true) => Ok(Source.fromText(file, symbols)),
+            (true) => Ok(source),
             (_) => Err(
                 Driver.Failure(
                     1,
-                    "incompatible builtin effects; use the matching Eidos 1.4 SDK (EIDOS_SYSROOT)"
+                    "incompatible builtin effects; use the matching Eidos SDK (EIDOS_SYSROOT)"
                 )
             ),
-        }(contains("trace: a ->{IO.ConsoleWrite} a", Text.lines(symbols)))
+        }(contains("trace: a ->{IO.ConsoleWrite} a", Text.lines(source.text)))
+    },
+}
+
+// Compare the complete bytes of each source, including empty files.
+// Synthetic declarations never stand in for filesystem inputs.
+pub inputs :: () ->{IO} Result(Driver.Failure, Array((Text, Text))) {
+    () => {
+        cwd := mapError(Driver.Failure(1), Location.current())?;
+        configured := mapError(e => Driver.Failure(1, show(e)), Env.lookup("EIDOS_SYSROOT"))?;
+        path := mapError(Driver.Failure(1), Location.join(cwd, configured orelse "."))?;
+        root := match (cwd) { (Location.Root(style, _)) => Location.Root(style, path) };
+        names := Items.concat(paths(), ["collections", "reflection", "derive", "syntax", "callback", "graph"]);
+        files := Items.concat(["src/builtins.txt", "src/prelude.eidos"], map(
+            s => Text.concat(["stdlib/", s, ".eidos"]),
+            names
+        ));
+        Array.tryMap(
+            fn(file) {
+                full := mapError(Driver.Failure(1), Location.join(root, file))?;
+                Ok((full, mapError(Driver.Failure(1), Location.read(full))?))
+            },
+            files
+        )
     },
 }
 
@@ -320,7 +343,7 @@ pub loadWith :: (Text ->{IO} Result(Driver.Failure, Source.Buffer)) ->{IO} Resul
             prelude,
             map(s => Text.concat(["stdlib/", s, ".eidos"]), paths())
         )?;
-        symbols := table(root)?;
+        symbols := table(read, root)?;
         reflection := mapError(Driver.Failure(1), Location.join(root, "stdlib/reflection.eidos"))?;
         types := parse(Meta, library, Project.Unit("#reflection", "", 0, read(reflection)?, []))?;
         macros := Array.tryFold(

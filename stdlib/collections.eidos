@@ -45,11 +45,7 @@ Collections :: module {
         append :: (x, xs) => Array.append(xs, x);
     }
     impl Appendable(List) {
-        append :: (x, xs) => List.foldLeft(
-            fn(out, y) { Cons(y, out) },
-            Cons(x, Nil),
-            List.reverse(xs)
-        );
+        append :: (x, xs) => List.append(xs, x);
     }
     impl Appendable(Queue.Queue) {
         append :: (x, q) => Queue.enqueue(q, x);

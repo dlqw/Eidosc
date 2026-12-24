@@ -1,0 +1,73 @@
+command :: Text -> Array(Text) ->{IO} Result(Text, Text) {
+    (path, ["get", key]) => {
+        rows := Store.read(path)?;
+        Ok(Dict.get(rows, key) orelse "missing")
+    },
+    (path, ["put", key, value]) => Store.transact(
+        path, rows => Ok((Dict.insert(rows, key, value), "saved"))
+    ),
+    (path, ["delete", key]) => Store.transact(
+        path, rows => Ok((Dict.remove(rows, key), "deleted"))
+    ),
+    (path, ["move", key, dest]) => Store.transact(path, rows => {
+        value := Option.toResult("missing", Dict.get(rows, key))?;
+        match (Dict.contains(rows, dest)) {
+            (true) => Err("destination exists"),
+            (false) => Ok((Dict.insert(Dict.remove(rows, key), dest, value), "moved")),
+        }
+    }),
+    (_, _) => Err("expected get, put, delete or move"),
+}
+
+reply :: Text -> Text ->{IO} Text {
+    (path, text) => match (command(path, Text.split(" ", Text.trim(text)))) {
+        (Ok(value)) => value,
+        (Err(reason)) => Text.concat(["error ", reason]),
+    },
+}
+
+@tailrec
+listen :: Net.Service(Net.Listener) -> Async.Token -> Text -> i32 ->{IO} Result(Net.Error, ()) {
+    (_, _, _, 0) => Ok(()),
+    (server, token, path, left) => match (Lines.serveOne(server, token, 1000, 8192, reply(path))) {
+        (Err(Net.Failed(Net.Cancelled, _))) => Ok(()),
+        (Err(Net.Failed(Net.AcceptFailed, n))) => Err(Net.Failed(Net.AcceptFailed, n)),
+        (Err(Net.Failed(Net.Timeout, _))) => listen(server, token, path, left),
+        (_) if (left < 0) => listen(server, token, path, left),
+        (_) => listen(server, token, path, left - 1),
+    },
+}
+
+serve :: Text -> u16 -> i32 -> Async.Wait ->{IO} Result(Net.Error, ()) {
+    (path, port, count, wait) => Net.withListenerService("127.0.0.1", port, server => {
+        bound := Net.servicePort(server)?;
+        _ := println(bound);
+        result := Async.withTask(
+            token => listen(server, token, path, count),
+            task => Async.await(task, wait)
+        );
+        match (result) {
+            (Ok(Ok(value))) => value,
+            (Ok(Err(Async.Timeout))) => Ok(()),
+            (_) => Err(Net.Failed(Net.WaitFailed, 0)),
+        }
+    }),
+}
+
+main :: () {
+    xs := args();
+    database := get(xs, 0) orelse "notes.json";
+    port := parseInt(get(xs, 1) orelse "4717");
+    count := parseInt(get(xs, 2) orelse "-1");
+    duration := parseInt(get(xs, 3) orelse "0");
+    match (port, count, duration) {
+        (Some(p), Some(n), Some(ms)) if (p >= 0 && p <= 65535 && n >= -1 && ms >= 0) => {
+            wait := match (ms) {
+                (0) => Async.Forever,
+                (_) => Async.ForMillis(Int.wrapCast(ms)),
+            };
+            serve(database, Int.wrapCast(p), n, wait)
+        },
+        (_, _, _) => Err(Net.Failed(Net.InvalidSize, 0)),
+    }
+}

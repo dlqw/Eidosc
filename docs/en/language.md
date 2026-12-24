@@ -296,7 +296,15 @@ main :: () {
 }
 ```
 
-Uses of a local field reader must agree on the receiver type. A standalone `read :: (p) => p.score;` or a partial application that never receives a collection still reports `E101`. A field name alone cannot select a type. Visibility checks continue to apply.
+In 1.7.0 a private function can also get its receiver type from callers in the same module. This example returns [2, 7].
+
+```eidos
+Player :: union { Player(score: i32) }
+read :: (p) => p.score;
+main :: () => map(read, [Player(2), Player(7)]);
+```
+
+All uses must agree on the record type. The checker reports `E101` when it lacks evidence, for example if nothing calls the reader. A field name alone cannot select a type. Public functions still need a signature, and ordinary visibility rules apply to every field.
 
 Eidos 1.6.0 also uses the actual argument when checking an immediately applied lambda or match. Both `(p => p.score)(Point(2))` and `match (Point(2)) { (p) => p.score }` return `2`. The comprehension `@collect{ p <- points; p.score }` returns `[2, 3]`.
 

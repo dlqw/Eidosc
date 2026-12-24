@@ -465,9 +465,12 @@ impl Request<'_> {
                 } else {
                     None
                 };
+                // Stream retries borrow the unwritten suffix. Datagram
+                // sends always use the entire buffer.
+                let offset = if self.mode == 5 { self.limit.min(self.data.len()) } else { 0 };
                 let budget = Budget::new(self.ms)?;
                 loop {
-                    let bytes = &self.data[reply.number..];
+                    let bytes = &self.data[offset + reply.number..];
                     if dest.is_none() && bytes.is_empty() {
                         break;
                     }

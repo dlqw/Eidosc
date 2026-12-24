@@ -101,3 +101,9 @@ python tests/cross_linux.py target/debug/eidosc.exe --tsan
 [LLVM 后端](../src/llvm/parallel.rs)会在工作线程启动前把闭包引用的数据标记为线程共享。通道每次写入新值时也会先完成共享标记，再允许其他线程读取。解释器和 Rust 后端会使用互斥锁保护状态。因为异步任务可以互相等待，所以线程创建失败时 `Async.withTask` 会直接返回 `SpawnFailed`。`Parallel.join` 仍然可以在当前线程依次完成两项纯计算。
 
 [作用域检查器](../src/check/regions.rs)会阻止工作线程捕获文件句柄、网络套接字和数组构建器。开发者可以在工作线程内打开资源，并且可以通过通道传递已经读出的数据。
+
+## 服务怎样在等待网络时响应任务取消
+
+程序可以把 `Async.withTask` 提供的令牌传给 [Net 模块](api.md)的 `withAcceptedServiceFor`、`serviceReadFor` 和 `serviceWriteAllFor`。每次调用都会使用以毫秒表示的等待预算。程序收到 `Net.Failed(Net.Cancelled, n)` 时，当前任务已经被取消了。程序收到 `Net.Failed(Net.Timeout, n)` 时，等待预算已经用完了。对于写入操作，`n` 会记录已经发送的字节数。调用方如果决定重试，就需要从尚未发送的部分继续。
+
+因为网络操作会在分段等待之间检查令牌，所以系统调度仍然会影响实际返回时间。取消不会强行终止任意用户回调。开发者可以在[记事服务](../examples/notes/README.md)中查看怎样限制请求长度和读取时间。

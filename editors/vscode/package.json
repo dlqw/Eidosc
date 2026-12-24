@@ -3,7 +3,7 @@
   "displayName": "Eidos IDE",
   "icon": "media/eidos.png",
   "publisher": "dlqw",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "Eidos language tools powered by eidosc. Explore syntax, generate code, navigate projects and repair errors.",
   "engines": {
@@ -25,6 +25,11 @@
   },
   "dependencies": {
     "vscode-languageclient": "9.0.1"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "11.0.22"
+    }
   },
   "devDependencies": {
     "@types/node": "22.20.8",

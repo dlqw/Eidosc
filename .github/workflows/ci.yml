@@ -9,6 +9,127 @@ on:
       - main
 
 jobs:
+  native:
+    name: Self-hosted compiler (${{ matrix.target }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: win64
+            triple: x86_64-pc-windows-msvc
+            archive: eidosc-1.6.0-windows-x64.zip
+            hash: 32f084ab6634e4484c6205090bc3ccd35614ca234f9840cc7e1f942384f21417
+            binary: eidosc.exe
+          - os: ubuntu-24.04
+            target: linux-x64
+            triple: x86_64-unknown-linux-gnu
+            archive: eidosc-1.6.0-linux-x64.tar.gz
+            hash: d71323209b8658732a26300bf6a91cdd891d3d98766ae2215f6a5bbc8d478695
+            binary: eidosc
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+            triple: aarch64-unknown-linux-gnu
+            archive: eidosc-1.6.0-linux-arm64.tar.gz
+            hash: c82aea047ea12156ad1baaf87f6038d0f373ae713066a7e85fda35100c20eae7
+            binary: eidosc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install LLVM and LLD
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm lld
+      - name: Install LLVM and LLD
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = 'clang+llvm-22.1.5-x86_64-pc-windows-msvc.tar.xz'
+          $sha = '52c15696665ec3010e100261cb2919d40712dbf871c9a2886a2e60b665bcd2c6'
+          Set-Location $env:RUNNER_TEMP
+          curl.exe --fail --location --retry 3 --output $archive "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.5/$archive"
+          if ($LASTEXITCODE -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) { throw 'LLVM archive verification failed' }
+          New-Item -ItemType Directory -Name llvm | Out-Null
+          tar -xf $archive -C llvm --strip-components=1 '*/bin/*'
+          if ($LASTEXITCODE) { throw 'LLVM extraction failed' }
+          $bin = (Resolve-Path llvm/bin).Path
+          foreach ($tool in 'opt', 'llc', 'lld-link', 'llvm-readobj') {
+            if (!(Test-Path "$bin/$tool.exe")) { throw "Missing LLVM tool $tool" }
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Verify bootstrap SDK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK: ${{ matrix.archive }}
+          SHA: ${{ matrix.hash }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download eidosc-v1.6.0 --repo dlqw/Eidosc --pattern "$SDK"
+          printf '%s  %s\n' "$SHA" "$SDK" | sha256sum --check
+          mkdir sdk
+          case "$SDK" in
+            *.zip) python -m zipfile -e "$SDK" sdk ;;
+            *) tar -xzf "$SDK" -C sdk ;;
+          esac
+      - name: Rebuild native runtime and compiler
+        shell: bash
+        run: |
+          python scripts/bootstrap/native_stages.py "$RUNNER_TEMP/sdk/bin/${{ matrix.binary }}" "${{ matrix.target }}" "$RUNNER_TEMP/rebuilt"
+      - name: Run the inventory project
+        shell: bash
+        env:
+          EIDOS_SYSROOT: ${{ github.workspace }}
+          EIDOS_RUNTIME_ROOT: ${{ runner.temp }}/sdk
+        run: |
+          compiler="$RUNNER_TEMP/rebuilt/stage3/${{ matrix.binary }}"
+          "$compiler" interpret examples/inventory --locked --offline
+          "$compiler" run examples/inventory --locked --offline --standalone --target "${{ matrix.triple }}" --runtime-object "$RUNNER_TEMP/rebuilt/stage3/runtime.o"
+      - uses: actions/setup-node@v4
+        if: matrix.target == 'win64'
+        with:
+          node-version: 22
+      - name: Verify website programs with the rebuilt compiler
+        if: matrix.target == 'win64'
+        shell: pwsh
+        run: |
+          $env:EIDOS_SYSROOT = $env:GITHUB_WORKSPACE
+          $env:EIDOS_RUNTIME_ROOT = Join-Path $env:RUNNER_TEMP sdk
+          New-Item -ItemType Directory -Force -Path target/release | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/rebuilt/stage3/eidosc.exe" -Destination target/release
+          Set-Location website
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+
+  tools:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and verify the editor
+        working-directory: editors/vscode
+        run: npm ci && npm test
+      - name: Build the public website
+        working-directory: website
+        run: npm ci && npm run build -- --release
+
   build-test:
     name: build-test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

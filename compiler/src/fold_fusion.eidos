@@ -899,6 +899,79 @@ cardinality :: Site -> Ir.Instruction -> Option(Edit) {
     (_, _) => None,
 }
 
+// A pure fold that extends an otherwise unobserved empty array exactly
+// once on every return is a map. Preserve the complete projection body,
+// including its captures, guards and failure paths. The input array may
+// be shared: the ordinary map implementation makes the reuse decision.
+projection :: Ir.Body -> Option(Ir.Body) {
+    (Ir.Body(at, Ty.Arrow(_, e, Ty.Arrow(item, fx, Ty.Apply(Ty.Name("Array"), elem))), 2, _, ts, bs, schemes, tails, names)) if (
+        e == Ty.pure() && fx == Ty.pure()
+    ) => {
+        ps := params(Array.get(bs, 0)?);
+        state := Array.get(ps, size(ps) - 2)?;
+        counts := fold(Fusion.block, Dict.empty(), bs);
+        checked := Array.filterMap(match {
+            (Ir.Block(inputs, _, ops, Ir.Return(result))) => {
+                last := Array.get(ops, size(ops) - 1)?;
+                match (last) {
+                    (Ir.Instruction(_, d, Ir.Direct(Ir.Callee("Array.append", _, Ir.Ordinary)), [seed, value], _)) if (
+                        reg(result) == d && single(counts, d) && reg(seed) == state
+                    ) => Some(Ir.Block(
+                        filter(r => r != state, inputs), [], Array.take(size(ops) - 1, ops), Ir.Return(value)
+                    )),
+                    (_) => None,
+                }
+            },
+            (Ir.Block(inputs, _, ops, end)) => Some(
+                Ir.Block(filter(r => r != state, inputs), [], ops, end)
+            ),
+        }, bs);
+        exits := size(filter(match {
+            (Ir.Block(_, _, _, Ir.Return(_))) => true,
+            (_) => false,
+        }, checked));
+        match (size(checked) == size(bs) && exits > 0 && Dict.get(counts, state) == Some(exits)) {
+            (true) => Some(Ir.Body(at, Ty.function([item], elem), 1, elem, ts, checked, schemes, tails, names)),
+            (false) => None,
+        }
+    },
+    (_) => None,
+}
+
+mapping :: Text -> Site -> Ir.Instruction -> Option(Edit) {
+    (owner, Site(m, b, counts, ops), Ir.Instruction(at, d, Ir.Direct(c), [f, z, xs], unused)) if (
+        arrayFold(c) && Ty.root(ty(b, d)) == "Array" && Ty.root(ty(b, reg(xs))) == "Array"
+    ) => {
+        site := Site(m, b, counts, ops);
+        step := producer(site, f)?;
+        seed := producer(site, z)?;
+        match (step, seed) {
+            (Ir.Instruction(pos, dst, Ir.Closure(child), captures, _), Ir.Instruction(_, empty, Ir.Elements, [], _)) => {
+                body := projection(Dict.get(bodies(m), child)?)?;
+                key := Text.concat([owner, "$project", show(d)]);
+                ts := Array.replace(types(b), dst, Ir.signature(body))?;
+                sig := Ty.function([Ir.signature(body), ty(b, reg(xs))], ty(b, d));
+                match (Dispatch.resolve(world(m), at, "map", sig)) {
+                    (Ok((Ir.Callee("map", _, Ir.Static("#map_array")), 2, false))) => Some(
+                        Edit(
+                            [(key, body)],
+                            ts,
+                            [empty],
+                            [
+                                Ir.Instruction(pos, dst, Ir.Closure(key), captures, false),
+                                Ir.Instruction(at, d, Ir.Direct(Ir.Callee("map", sig, Ir.Static("#map_array"))), [f, xs], unused)
+                            ]
+                        )
+                    ),
+                    (_) => None,
+                }
+            },
+            (_, _) => None,
+        }
+    },
+    (_, _, _) => None,
+}
+
 plan :: Text -> Site -> Ir.Instruction -> Option(Edit) {
     (name, site, Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, sig, mode)), args, u)) => {
         inst := Ir.Instruction(at, d, Ir.Direct(Ir.Callee(key, sig, mode)), args, u);
@@ -906,6 +979,7 @@ plan :: Text -> Site -> Ir.Instruction -> Option(Edit) {
             ("Text.byteLength", _) => lengths(name, site, inst),
             ("fold", Site(_, b, _, _)) => match (ty(b, d)) {
                 (Ty.Tuple(_)) => cardinality(site, inst),
+                (Ty.Apply(Ty.Name("Array"), _)) => mapping(name, site, inst),
                 (t) if (Ty.root(t) == "Dict.Map") => ordered(site, inst),
                 (t) if (Constraints.integer(t)) => match (producer(site, Array.get(args, 2)?)?) {
                     (
@@ -921,6 +995,8 @@ plan :: Text -> Site -> Ir.Instruction -> Option(Edit) {
                 },
                 (_) => None,
             },
+            ("Collections.foldLeft", _) => mapping(name, site, inst),
+            ("Array.foldLeft", _) => mapping(name, site, inst),
             (_, _) => queue(site, inst),
         }
     },
@@ -975,6 +1051,28 @@ apply :: Text -> Ir.Module -> usize -> Result(Ir.Error, Ir.Module) {
                 Ok(Ir.Module(world(m), Dict.insert(children, key, checked)))
             },
         }(Array.get(changes, 0))
+    },
+}
+
+// After dispatch the generic Foldable head may have become an Array.
+// Keep specialized closures local to this native instance. Only newly
+// certified workers are added to the persistent compilation module.
+pub concrete :: Ir.Module -> Text -> Ir.Body -> Dict.Map(Text, Ir.Body) -> Result(
+    Ir.Error, (Ir.Module, Ir.Body)
+) {
+    (m, symbol, b, lifted) => {
+        sites := Array.filterMap(match {
+            (Ir.Instruction(_, r, Ir.Direct(Ir.Callee(
+                "Collections.foldLeft", _, Ir.Static("#impl.Collections.Foldable(Array).foldLeft")
+            )), [_, _, _], _)) if (Ty.root(ty(b, r)) == "Array") => Some(r),
+            (_) => None,
+        }, TailCalls.code(b));
+        key := Text.concat(["#project.", symbol]);
+        local := Ir.Module(world(m), Dict.insert(lifted, key, b));
+        result := Array.tryFold(apply(key), local, Array.reverse(sites))?;
+        body := Dict.get(bodies(result), key) orelse b;
+        added := Dict.difference(bodies(result), bodies(local));
+        Ok((Ir.Module(world(m), Dict.unite(bodies(m), added)), body))
     },
 }
 
@@ -1037,8 +1135,8 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
                 );
                 Array.filterMap(
                     match {
-                        (Ir.Instruction(_, d, Ir.Direct(Ir.Callee("fold", _, Ir.Ordinary)), _, _)) if (
-                            enabled
+                        (Ir.Instruction(_, d, Ir.Direct(c), _, _)) if (
+                            enabled && arrayFold(c)
                         ) => Some(d),
                         (
                             Ir.Instruction(
@@ -1063,11 +1161,15 @@ owner :: Dict.Map(Text, Typed.Definition) -> Ir.Module -> (Text, Ir.Body) -> Res
             match {
                 (Ir.Invalid(at, msg)) => TailCalls.fail(defs, key, at, "E610", msg),
             },
-            Array.tryFold(apply(key), m, sites)
+            Array.tryFold(apply(key), m, Array.reverse(sites))
         )
     },
 }
 
 pub optimize :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Result(Driver.Failure, Ir.Module) {
-    (m, defs) => Array.tryFold(owner(defs), m, Dict.entries(bodies(m))),
+    (m, defs) => selected(m, defs, Dict.entries(bodies(m))),
+}
+
+pub selected :: Ir.Module -> Dict.Map(Text, Typed.Definition) -> Array((Text, Ir.Body)) -> Result(Driver.Failure, Ir.Module) {
+    (m, defs, entries) => Array.tryFold(owner(defs), m, entries),
 }

@@ -161,7 +161,7 @@ walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> R
     (compact, m, table, Pending(symbols, Nil), defs) => Ok(Plan(m, symbols, defs, table)),
     (compact, m, table, Pending(symbols, Cons((symbol, Instance(name, sig, env)), rest)), defs) => {
         raw := Option.toResult(Ir.Invalid(0, "missing function body"), Dict.get(Ir.bodies(m), name))?;
-        (newTable, lowered) := Result.mapError(
+        (updated, newTable, lowered) := Result.mapError(
             match {
                 (Ir.Invalid(at, msg)) => Ir.Invalid(
                     at,
@@ -169,19 +169,24 @@ walk :: bool -> Ir.Module -> Adapters.Table -> Pending -> Array(Definition) -> R
                 ),
             },
             Result.andThen(
-                Rank.lower(compact, m, table, env),
-                Specialize.body(m, raw, sig, logicalCaptures(raw, env))
+                match {
+                    ((program, item)) => {
+                        (next, body) := Rank.lower(compact, program, table, env, item)?;
+                        Ok((program, next, body))
+                    },
+                },
+                Specialize.planned(m, symbol, raw, sig, logicalCaptures(raw, env))
             )
         )?;
-        decoded := JsonDecoder.lower(m, name, lowered)?;
-        b := ListPipeline.lower(m, decoded);
+        decoded := JsonDecoder.lower(updated, name, lowered)?;
+        b := ListPipeline.lower(updated, decoded);
         next := tryFold(
-            fn(q, block) { tryFold(discover(m, b), q, Ir.code(block)) },
+            fn(q, block) { tryFold(discover(updated, b), q, Ir.code(block)) },
             Pending(symbols, rest),
             Ir.blocks(b)
         )?;
         item := Definition(symbol, Instance(name, sig, env), b);
-        walk(compact, m, newTable, next, defs.append(item))
+        walk(compact, updated, newTable, next, defs.append(item))
     },
 }
 

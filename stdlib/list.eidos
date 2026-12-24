@@ -25,6 +25,12 @@ List :: module {
         (xs) => reverseInto(xs, Nil),
     }
 
+    // Each prefix link must point to a different suffix. Both passes
+    // are tail recursive so appending never consumes the native stack.
+    pub append :: List(a) -> a -> List(a) {
+        (xs, x) => reverseInto(reverse(xs), Cons(x, Nil)),
+    }
+
     @tailrec
     mapInto :: (a ->{e} b) -> List(a) -> List(b) ->{e} List(b) {
         (_, Nil, out) => out,
@@ -51,7 +57,7 @@ List :: module {
     }
 
     pub fromArray :: Array(a) -> List(a) {
-        (xs) => reverse(fold(fn(out, x) { Cons(x, out) }, Nil, xs)),
+        (xs) => Array.foldRight(fn(x, out) { Cons(x, out) }, Nil, xs),
     }
 
     @tailrec

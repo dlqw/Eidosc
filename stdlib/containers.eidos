@@ -41,7 +41,10 @@ Queue :: module {
         (f, init, Parts(xs, head, _)) => foldFrom(f, init, xs, head),
     }
     pub map :: (a ->{e} b) -> Queue(a) ->{e} Queue(b) {
-        (f, q) => fromArray(mapEffect(f, toArray(q))),
+        (f, Parts(xs, 0, _)) => fromArray(mapEffect(f, xs)),
+        (f, Parts(xs, head, _)) => fromArray(
+            foldFrom(fn(out, x) { Array.append(out, f(x)) }, [], xs, head)
+        ),
     }
     pub toArray :: Queue(a) -> Array(a) {
         (Parts(xs, head, _)) => Array.drop(head, xs),
@@ -285,8 +288,12 @@ Dict :: module {
     pub isEmpty :: Map(k, v) -> bool {
         (tree) => size(tree) == 0,
     }
+    @tailrec
     pub contains :: Map(k, v) -> k -> bool where Ordered(k) {
-        (tree, key) => Option.isSome(get(tree, key)),
+        (Empty, _) => false,
+        (Node(x, _, _, _, _, _), key) if (key == x) => true,
+        (Node(x, _, l, _, _, _), key) if (key < x) => contains(l, key),
+        (Node(_, _, _, r, _, _), key) => contains(r, key),
     }
     pub tryGet :: Map(k, v) -> k -> Result(KeyError, Option(v)) where Ordered(k) {
         (tree, key) if (key == key) => Ok(get(tree, key)),
@@ -323,17 +330,41 @@ Dict :: module {
             Node(k, value, left, mapValues(f, r), h, n)
         },
     }
+    // Filtering can remove a whole subtree. Descend the taller side
+    // before balancing, even if the original tree was perfectly balanced.
+    join :: Map(k, v) -> Map(k, v) -> Map(k, v) -> Map(k, v) {
+        (root, l, r) if (height(l) > height(r) + 1) => {
+            (left, ll, lr) := detach(l);
+            balance(left, ll, join(root, lr, r))
+        },
+        (root, l, r) if (height(r) > height(l) + 1) => {
+            (right, rl, rr) := detach(r);
+            balance(right, join(root, l, rl), rr)
+        },
+        (root, l, r) => attach(root, l, r),
+    }
+    concat :: Map(k, v) -> Map(k, v) -> Map(k, v) {
+        (Empty, r) => r,
+        (l, Empty) => l,
+        (l, r) => {
+            (root, rest) := extract(r);
+            join(root, l, rest)
+        },
+    }
     pub filter :: (k -> v ->{e} bool) -> Map(k, v) ->{e} Map(k, v) where Ordered(k) {
-        (p, tree) => foldLeft(
-            fn(out, k, v) {
-                match {
-                    (true) => insert(out, k, v),
-                    (false) => out,
-                }(p(k, v))
+        (p, tree) => match (tree) {
+            (Empty) => Empty,
+            (Node(k, v, l, r, _, n)) => {
+                left := filter(p, l);
+                keep := p(k, v);
+                right := filter(p, r);
+                match (keep) {
+                    (false) => concat(left, right),
+                    (true) if (size(left) + size(right) + 1 == n) => tree,
+                    (true) => join(node(k, v, Empty, Empty), left, right),
+                }
             },
-            empty(),
-            tree
-        ),
+        },
     }
     pub unionWith :: (v -> v ->{e} v) -> Map(k, v) -> Map(k, v) ->{e} Map(k, v) where Ordered(k) {
         (combine, left, right) => foldLeft(
